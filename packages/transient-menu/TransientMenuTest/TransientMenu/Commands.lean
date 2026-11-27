@@ -17,7 +17,10 @@ driver over the editor's models and the test scheme, hosting the package
 beside the interface's probe and the kit's minibuffer as the contract does
 (`TransientApiTest.contractDriver`): `C-t` opens the probe's transient
 `contract-transient`, whose switch is `- s`, whose option is `- o` and whose
-suffix `x` runs the probe's recorder, and `C-y` accepts a prompt. The test
+suffix `x` runs the probe's recorder, and `C-y` accepts a prompt. The
+failing suffixes run on a probe written here instead (`failingProbe`,
+`failingAfter`): `C-t` opens its transient, whose suffixes name a command
+no package registers, one that gives up and one that throws. The test
 driver's root, `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -27,6 +30,55 @@ open Editor
 open Editor.Test
 open TransientApi
 open TransientMenu
+
+/-- The name of the failing probe's transient. -/
+def failingName : String :=
+  "failing-transient"
+
+/-- The name of a command no package registers, a suffix of the failing
+probe's transient. -/
+def unregisteredName : String :=
+  "transient-test-unregistered"
+
+/-- The name of the failing probe's command that gives up. -/
+def givesUpName : String :=
+  "transient-test-gives-up"
+
+/-- The name of the failing probe's command that throws. -/
+def throwsName : String :=
+  "transient-test-throws"
+
+/-- The failing probe's transient: the switch `- s` (`--switch`), and the
+suffixes `x`, which runs the contract probe's recorder, `n`, which names a
+command no package registers, `g`, whose command gives up, and `t`, whose
+command throws. -/
+def failingTransient : Transient :=
+  { name := failingName, title := "Failing"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- s", description := "A switch", argument := "--switch", kind := .switch }]
+          suffixes :=
+            #[{ key := "x", description := "Record", command := TransientApiTest.recorderName },
+              { key := "n", description := "Unregistered", command := unregisteredName },
+              { key := "g", description := "Gives up", command := givesUpName },
+              { key := "t", description := "Throws", command := throwsName }] }] }
+
+/-- The failing probe: a package that defines `failingTransient` and
+registers the recorder and the commands that give up and throw. -/
+def failingProbe : Package :=
+  { name := "transient-failing-probe"
+    setup := do
+      define failingTransient
+      commandWith TransientApiTest.recorderName fun call => message (TransientApiTest.recorded call)
+      commandWith givesUpName fun _ => giveUp "gave up"
+      commandWith throwsName fun _ => throw .badSelection }
+
+/-- The driver of the failing probe's transient, bound to `C-t`, once the
+keys `text` are pressed, every job settled. -/
+def failingAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, failingProbe] [("C-t", invoke failingName)]).map
+    fun driver => hostedSettled (fedTo driver (presses text)).1
 
 /-- The driver of the command checks once the keys `text` are pressed. -/
 def menuAfter (text : String) : Option TestDriver :=
@@ -149,6 +201,29 @@ def commandChecks : List Check :=
             ran.loop.state.echo == "transient-open: no transient named nobody" &&
               ran.loop.state.frame.floats.isEmpty
           | none => false },
+    { name := "a suffix naming a command no package registers says the command is no such command"
+      run :=
+        pure <|
+          match failingAfter "C-t n" with
+          | some driver => driver.loop.state.echo == s!"{unregisteredName}: no such command"
+          | none => false },
+    { name :=
+        "a suffix whose command gives up or throws is rolled back to the open menu: the float open and focused, its keys captured, the values chosen shown, and what is remembered unchanged"
+      run :=
+        pure <|
+          let remembered := #[(failingName, #["--switch"])]
+          match failingAfter "C-t - s x C-t - s", failingAfter "C-t - s x C-t - s g",
+            failingAfter "C-t - s x C-t - s t" with
+          | some opened, some gaveUp, some threw =>
+            let float := opened.loop.state.frame.focused
+            float != ⟨0⟩ && (recordOf opened).remembered == remembered &&
+              [gaveUp, threw].all fun driver =>
+                let state := driver.loop.state
+                state.frame.focused == float && state.frame.floats.map (·.view) == #[float] &&
+                  (state.captureFor? float).map (·.label) == some failingName &&
+                  focusedText driver == focusedText opened &&
+                  recordOf driver == recordOf opened
+          | _, _, _ => false },
     { name :=
         "a menu's command called where no menu is open says so: transient-infix from the origin runs nothing"
       run :=

@@ -19,7 +19,8 @@ interface's probe and contract (`TransientApiTest`).
 - `menuChecks`: the menu's text, pure;
 - `commandChecks`: the commands on the loop's driver over the editor's
   models: opening, toggling, asking, running a suffix, Escape, a key the
-  transient does not define, remembering and reopening;
+  transient does not define, remembering and reopening, and a suffix whose
+  command is not registered, gives up or throws;
 - `compiledChecks`: the `Package` value, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/
