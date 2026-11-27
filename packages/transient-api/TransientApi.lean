@@ -1,0 +1,315 @@
+import Editor.Api
+import Editor.Command.Call
+import Editor.Extension
+import Editor.Key.Notation
+import Editor.Setup
+
+/-!
+# The interface package `transient-api`
+
+The interface package of transients (`docs/design/extension-points.md`,
+"Three layers"; `docs/design/keymaps-and-modes.md`, "Transients (built)"):
+the contract between the default package `transient-menu`, which implements
+it, and every package that defines a transient, `version-control`'s
+`vc-dispatch` the first. A transient is magit's: a prefix key opens a menu
+whose infixes, switches (`--amend`) and options (`--author=`), are set
+before a suffix runs a command with them.
+
+## Its role among the three layers
+
+- **This package** declares the data a transient is (`Transient`, its
+  `Group`s, `Infix`es and `Suffix`es, all plain strings), the extension
+  point that data is registered at, the arguments codec (`Chosen`), the one
+  name it reaches (`openName`), and `define`, the setup operation a
+  defining package runs. It registers nothing itself. Its test library
+  publishes a fake (`TransientApiTest.fake`) and the contract every
+  implementation runs (`TransientApiTest.contractChecks`).
+- **The implementation**, `transient-menu`, registers `transient-open`: it
+  draws the menu in a float, takes its keys, keeps the values chosen and
+  runs the suffixes.
+- **The core** adds one mechanism no package can build, the key capture
+  (`Editor/KeyCapture.lean`): while the menu's view is focused, every key is
+  looked up in the menu's keymap alone.
+
+## The point is a choice by name
+
+`Transient` is a choice (`Extension.named`): the latest value of a name is
+the transient, so a value config registers under a package's transient's
+name replaces the package's. `Transient.choose` is that choice, pure.
+
+## `define`
+
+`define t` is a setup operation the defining package runs, as `compile-api`'s
+`compileContribution` is: it refuses a malformed transient
+(`Transient.problem?`), registers `t` at the point, and registers a command
+under `t.name` that runs `transient-open` by name with `t.name` as its one
+argument. So the prefix key is an ordinary binding, or a mode's suffix, to
+the command of the transient's name. With no implementation registered, the
+command says so.
+
+## The arguments protocol
+
+A suffix's command is handed the arguments chosen as its call's arguments
+(`Call.arguments`), each a string, in the order the infixes are declared:
+`--switch` for a switch that is on, `--option=<value>` for an option that
+is set, nothing for one that is off or unset. Nothing is held in global
+state. `Chosen` is the codec: a defining package's suffix decodes its call
+with `Chosen.ofCall`, `Chosen.switchOn` and `Chosen.optionValue?`.
+
+## The reserved keys
+
+`<Escape>` and `q` close a transient without running anything
+(`quitKeys`), so no infix or suffix may use one. Keys are key strings
+(`Key.parse`): magit's `-s` is the two strokes `- s`.
+
+## The contract
+
+What consumers rely on, held by `TransientApiTest.contractChecks` over the
+fake and over every implementation: `transient-open` and each defined
+transient's command are registered; once a transient is open the focused
+window's keys are captured, and a key the transient does not define runs
+nothing and keeps it open; a suffix runs its command with exactly the
+arguments chosen, in the window the transient was opened from, and leaves
+no capture with the focus back on that window; a switch toggled is handed
+as its argument, an option answered as `--option=<value>`; a quit key runs
+nothing, leaves no capture and gives the focus back; and opening a name no
+transient is registered under captures nothing and says so. How the menu
+is drawn, and what is remembered, is the implementation's, pinned by its
+own tests.
+
+## Where an addition goes
+
+| Addition | Where |
+|---|---|
+| A new kind of infix | A variant of `Infix.Kind`, its case in `Chosen` (what it hands as an argument) and in every implementation's rendering |
+| A field every transient declares | A field of `Transient` (or `Group`, `Infix`, `Suffix`) with a default, so no defining package changes |
+| A behaviour consumers rely on | A sentence of the contract (`TransientApiTest/Contract.lean`) and of "The contract" above |
+| A name another package reaches | A constant here, and in `names` |
+| Values kept across sessions | The implementation's store, with its codec; nothing here |
+
+Pinned by `TransientApiTest.transientApiChecks`.
+-/
+
+namespace TransientApi
+
+open Editor
+
+/-- What kind of infix an infix is. -/
+inductive Infix.Kind where
+  /-- On or off: handed as its argument when on. -/
+  | switch
+  /-- A value read through the prompt: handed as its argument followed by
+  the value when set. -/
+  | option
+  deriving DecidableEq, Repr
+
+/-- An argument a transient sets before a suffix runs. -/
+structure Infix where
+  /-- Its key string, within the transient. -/
+  key : String
+  /-- What the menu says it is. -/
+  description : String
+  /-- The argument: `--switch` for a switch, `--option=` for an option, its
+  value written after it. -/
+  argument : String
+  /-- A switch or an option. -/
+  kind : Infix.Kind
+  deriving DecidableEq, Repr
+
+/-- A command a transient runs with the arguments chosen. -/
+structure Suffix where
+  /-- Its key string, within the transient. -/
+  key : String
+  /-- What the menu says it does. -/
+  description : String
+  /-- The name of the command it runs. -/
+  command : String
+  deriving DecidableEq, Repr
+
+/-- A titled group of a transient's infixes and suffixes. -/
+structure Group where
+  /-- The group's title. -/
+  title : String
+  /-- Its infixes, in order. -/
+  infixes : Array Infix := #[]
+  /-- Its suffixes, in order. -/
+  suffixes : Array Suffix := #[]
+  deriving DecidableEq, Repr
+
+/-- A transient: its name, which its command is registered under, its title
+and its groups. The extension point, a choice by name. -/
+structure Transient where
+  /-- Its name, which its command is registered under. -/
+  name : String
+  /-- The menu's title. -/
+  title : String
+  /-- Its groups, in order. -/
+  groups : Array Group := #[]
+  deriving DecidableEq, Repr, TypeName
+
+/-- The transient's infixes, every group's in order. -/
+def Transient.infixes (t : Transient) : Array Infix :=
+  t.groups.flatMap (·.infixes)
+
+/-- The transient's suffixes, every group's in order. -/
+def Transient.suffixes (t : Transient) : Array Suffix :=
+  t.groups.flatMap (·.suffixes)
+
+/-- The arguments chosen in a transient: each a string, in the order its
+infixes are declared ("The arguments protocol", in the module docs). -/
+structure Chosen where
+  /-- The arguments, in declaration order. -/
+  arguments : Array String := #[]
+  deriving DecidableEq, Repr
+
+namespace Chosen
+
+/-- Whether `argument`, chosen, belongs to `infix`: is a switch's argument,
+or begins with an option's. -/
+def belongsTo (declared : Infix) (argument : String) : Bool :=
+  match declared.kind with
+  | .switch => argument == declared.argument
+  | .option => argument.startsWith declared.argument
+
+/-- What each infix of `t` is chosen with, in declaration order: its
+argument, written out, or none. -/
+def slots (chosen : Chosen) (t : Transient) : Array (Option String) :=
+  t.infixes.map fun declared => chosen.arguments.find? (belongsTo declared)
+
+/-- The arguments `slots` holds, in order. -/
+def ofSlots (slots : Array (Option String)) : Chosen :=
+  { arguments := slots.filterMap id }
+
+/-- `chosen` with the switch `i` of `t` turned on if it was off, and off if
+it was on; as it was for an index that is no switch's. -/
+def toggle (chosen : Chosen) (t : Transient) (i : Nat) : Chosen :=
+  match t.infixes[i]? with
+  | some declared =>
+    if declared.kind == .switch then
+      let slots := chosen.slots t
+      ofSlots (slots.set! i (if (slots[i]?).join.isSome then none else some declared.argument))
+    else chosen
+  | none => chosen
+
+/-- `chosen` with the option `i` of `t` set to `value`, or unset for the
+empty value; as it was for an index that is no option's. -/
+def set (chosen : Chosen) (t : Transient) (i : Nat) (value : String) : Chosen :=
+  match t.infixes[i]? with
+  | some declared =>
+    if declared.kind == .option then
+      ofSlots
+        ((chosen.slots t).set! i
+          (if value.isEmpty then none else some (declared.argument ++ value)))
+    else chosen
+  | none => chosen
+
+/-- What the infix `i` of `t` is chosen with: a switch's argument when it is
+on, an option's value when it is set; none when it is off or unset. -/
+def value? (chosen : Chosen) (t : Transient) (i : Nat) : Option String := do
+  let declared ← t.infixes[i]?
+  let argument ← (chosen.slots t)[i]?.join
+  match declared.kind with
+  | .switch =>
+    some argument
+  | .option =>
+    some (argument.drop declared.argument.length).toString
+
+/-- The arguments as a call's, each a string, in order. -/
+def callArguments (chosen : Chosen) : List Argument :=
+  chosen.arguments.toList.map .str
+
+/-- The arguments a suffix's call was handed: its string arguments, in
+order. -/
+def ofCall (call : Call) : Chosen :=
+  {
+    arguments :=
+      call.arguments.toArray.filterMap fun
+        | .str text => some text
+        | _ => none }
+
+/-- Whether the switch `argument` was handed on to `call`. -/
+def switchOn (call : Call) (argument : String) : Bool :=
+  (ofCall call).arguments.contains argument
+
+/-- The value the option `argument` (`--option=`) was handed to `call`
+with, if it was set. -/
+def optionValue? (call : Call) (argument : String) : Option String :=
+  ((ofCall call).arguments.find? (·.startsWith argument)).map fun given =>
+    (given.drop argument.length).toString
+
+end Chosen
+
+/-- The keys that close a transient without running anything: no infix or
+suffix may use one. -/
+def quitKeys : List String :=
+  ["<Escape>", "q"]
+
+/-- The keys `text` names, as chords; none when it is refused. -/
+def chordsOf (text : String) : List Key :=
+  match Key.parse text with
+  | .ok keys => keys.map Key.chord
+  | .error _ => []
+
+/-- The first key of `chords`, each a key string and its chords, whose
+chords a later one has too. -/
+def usedTwice? : List (String × List Key) → Option String
+  | [] => none
+  | (key, keyChords) :: rest => if rest.any (·.2 == keyChords) then some key else usedTwice? rest
+
+/-- What is wrong with `t`, if anything: the first of an empty name, a key
+that is not keys or names none, a key used twice, a key that is a strict
+prefix of another key, and a quit key used as an infix or suffix key. -/
+def Transient.problem? (t : Transient) : Option String :=
+  Id.run do
+    if t.name.isEmpty then
+      return some "a transient has no name"
+    let keys := (t.infixes.map (·.key) ++ t.suffixes.map (·.key)).toList
+    for key in keys do
+      match Key.parse key with
+      | .error reason =>
+        return some s!"{t.name}: the key `{key}` is not keys: {reason}"
+      | .ok [] =>
+        return some s!"{t.name}: a key string names no keys"
+      | .ok _ =>
+        pure ()
+    let chords := keys.map fun key => (key, chordsOf key)
+    if let some key := usedTwice? chords then
+      return some s!"{t.name}: the key `{key}` is used twice"
+    for (key, keyChords) in chords do
+      for (other, otherChords) in chords do
+        if keyChords.length < otherChords.length && keyChords.isPrefixOf otherChords then
+          return some s!"{t.name}: the key `{key}` is a prefix of the key `{other}`"
+    let quits := quitKeys.map chordsOf
+    for (key, keyChords) in chords do
+      if quits.contains keyChords then
+        return some s!"{t.name}: the key `{key}` closes a transient and cannot be bound in one"
+    return none
+
+/-- The transient of `name` among `values`, in registration order: the
+latest, the choice `Extension.named` makes. -/
+def Transient.choose (values : Array Transient) (name : String) : Option Transient :=
+  values.findRev? (·.name == name)
+
+/-- The name of the command that opens a transient: handed the transient's
+name as its one argument. The implementation registers it. -/
+def openName : String :=
+  "transient-open"
+
+/-- Every name this interface declares: the names an implementation must
+register, which the contract check holds it to. -/
+def names : Array String :=
+  #[openName]
+
+/-- Defines the transient `t` ("`define`", in the module docs): refuses the
+`setup` with what is wrong with `t`, if anything; otherwise registers `t` at
+the point and a command under `t.name` that runs `transient-open` with
+`t.name`, or says there is no implementation. -/
+def define (t : Transient) : SetupM Unit := do
+  if let some problem := t.problem? then
+    throw problem
+  Extension.add t
+  commandWith t.name fun call => do
+      unless ← runCommand openName { call with arguments := [.str t.name] } do
+        message s!"{t.name}: no transient implementation"
+
+end TransientApi

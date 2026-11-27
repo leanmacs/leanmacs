@@ -256,7 +256,13 @@ extension points is:
   `PermissionPolicy.choose`): what answers a permission request, chosen by
   the name `default`, whose type admits only one of the request's own
   options or "ask" ([agent-hosting.md](agent-hosting.md), "Permissions, as
-  built").
+  built"). `transient-api`'s `TransientApi.Transient` is a choice whose
+  values are plain data, no functions: a transient's name, title and groups
+  of infixes and suffixes, all strings (`TransientApi.Transient.choose`, the
+  pure choice). The implementation reads the transient of the name its
+  command is handed, so config's transient of a package's transient's name
+  replaces the package's ([keymaps-and-modes.md](keymaps-and-modes.md),
+  "Transients (built)").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")
@@ -618,7 +624,20 @@ and it is not routed through an extension point.**
   and `project-search-api` (`ProjectSearchApi.searchName`, `symbolName`:
   `SPC /`, `SPC s p`, `SPC *`), each with a fake and a contract check its
   implementation runs ([packages.md](packages.md), "The interface packages
-  `project-search-api` and `working-set-api`").
+  `project-search-api` and `working-set-api`"). The magit porcelain's phase 3 built `transient-api`
+  (`packages/transient-api/`): it declares the point
+  `TransientApi.Transient` and the name `transient-open`
+  (`TransientApi.openName`, in `TransientApi.names`), which the default
+  package `transient-menu` registers; its fake (`TransientApiTest.fake`)
+  opens a transient with no float, and its contract check
+  (`TransientApiTest.contractChecks`) holds an implementation to argument
+  delivery, closing and where a suffix runs. A transient is defined by a
+  setup operation of the interface, `TransientApi.define`, which the
+  defining package runs, as `compile-api`'s `compileContribution` is: it
+  registers the value at the point and a command of the transient's name
+  that runs `transient-open` by name ([packages.md](packages.md), "The
+  interface package `transient-api` and the default package
+  `transient-menu`").
 
 ## Open questions
 
