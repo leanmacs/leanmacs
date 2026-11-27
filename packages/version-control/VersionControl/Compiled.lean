@@ -2,6 +2,7 @@ import Editor.Extension
 import Editor.Package
 import TransientApi
 import VersionControl.Blame
+import VersionControl.Branch
 import VersionControl.Commit
 import VersionControl.CommitTransient
 import VersionControl.Dispatch
@@ -93,7 +94,9 @@ The `version-control` package:
   `HEAD`'s message for an amend or a reword
   (`VersionControl.commitMessageWork`); `vc-remote-run`, which fetches,
   pulls or pushes (`VersionControl.remoteWork`,
-  `VersionControl/Remote.lean`); `vc-worktrees-read`, which reads the
+  `VersionControl/Remote.lean`), and `vc-branch-run`, which checks out,
+  makes, renames or deletes a branch or sets its upstream
+  (`VersionControl.branchWork`, `VersionControl/Branch.lean`); `vc-worktrees-read`, which reads the
   worktree list and shows it (`VersionControl.listWork`), and
   `vc-worktree-find`, which finds a listed worktree's workspace and opens
   its status (`VersionControl.visitFindWork`); `vc-review-read` and
@@ -102,13 +105,13 @@ The `version-control` package:
   shows it (`VersionControl.logReadWork`), and `vc-blame-read`, which reads a
   blame and shows it (`VersionControl.blameReadWork`). A host that is not handed them shows no
   status, and says so when one is asked for. `vc-status-apply`,
-  `vc-hunk-apply`, `vc-commit-run` and `vc-remote-run` are reported: one
+  `vc-hunk-apply`, `vc-commit-run`, `vc-remote-run` and `vc-branch-run` are reported: one
   running when the process ends is said stopped by the next start's
   restore.
 - **Kept across a restart**: a workspace's reviews (`vc-review`), their
   rounds and decisions, the number of their review buffer dropped, which
   means nothing in the next process. Not the status, commit, remote,
-  worktree and log records, which hold buffer numbers.
+  branch, worktree and log records, which hold buffer numbers.
 - **The modes**: `vc-status`, the status buffer's major mode
   (`VersionControl.mode`), `vc-commit`, the message buffer's
   (`VersionControl.commitMode`), `vc-worktrees`, the worktree list's
@@ -236,6 +239,7 @@ def package : Package :=
       workJob commitJob commitWork (reported := true)
       workJob commitMessageJob commitMessageWork
       workJob remoteJob remoteWork (reported := true)
+      workJob branchJob branchWork (reported := true)
       workJob worktreesReadJob listWork
       Extension.workJob ProjectApi.Workspaces worktreeFindJob visitFindWork
       workJob reviewReadJob reviewReadWork

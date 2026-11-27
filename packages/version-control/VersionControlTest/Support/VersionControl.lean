@@ -340,21 +340,24 @@ def stagingWrites : Array VersionControl.Request :=
   let none := VersionControl.LineHunk.make 0 0 "" "" "" ""
   #[.stageHunk "" none, .unstageHunk "" none, .commit {}]
 
-/-- The bindings of the transient checks (the commit transient's and the
-remote transients'): the hunk and message buffer
-checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
-(`Minibuffer.acceptName`). -/
+/-- The bindings of the transient checks (the commit transient's, the
+remote transients' and the branch transient's): the hunk and message buffer
+checks' (`stagingBindings`), `C-p y`, which accepts the open prompt
+(`Minibuffer.acceptName`), and `C-p i`, which puts the prompt's selected
+candidate in its text (`Minibuffer.insertName`). -/
 def transientBindings : List (String × Invocation) :=
-  stagingBindings ++ [("C-p y", invoke Minibuffer.acceptName)]
+  stagingBindings ++
+    [("C-p y", invoke Minibuffer.acceptName), ("C-p i", invoke Minibuffer.insertName)]
 
-/-- The keys of the transient checks: `transientBindings` over the
-hunk and message buffer checks' commands and `transient-api`'s fake's, with
-the version-control modes registered as a host's registry holds them, so the
-status buffer's localleader is `C-c`. -/
-def transientKeys : Loop.Keys TestScheme.scheme :=
+/-- The keys of the transient checks with `bindings` and `commands` added:
+`transientBindings` over the hunk and message buffer checks' commands and
+`transient-api`'s fake's, with the version-control modes registered as a
+host's registry holds them, so the status buffer's localleader is `C-c`. -/
+def transientKeysWith (bindings : List (String × Invocation) := [])
+    (commands : List (String × Dispatched) := []) : Loop.Keys TestScheme.scheme :=
   let keys :=
-    dispatchKeys transientBindings
-      (stagingCommands ++ dispatchedOf TransientApiTest.fake.registered.commands)
+    dispatchKeys (transientBindings ++ bindings)
+      (stagingCommands ++ dispatchedOf TransientApiTest.fake.registered.commands ++ commands)
   let registry :=
     ({} : Config.Registry).replaceModes .compiled VersionControl.package.registered.modes
   { keys with
@@ -364,6 +367,10 @@ def transientKeys : Loop.Keys TestScheme.scheme :=
       { keys.registered with
         entering := fun name =>
           (VersionControl.package.registered.modes.find? (·.name == name)).map ([·]) } }
+
+/-- The keys of the transient checks (`transientKeysWith`, nothing added). -/
+def transientKeys : Loop.Keys TestScheme.scheme :=
+  transientKeysWith
 
 /-- A driver of the hunk and message buffer checks over `repository`
 (`statusDriverOf`), whose git says each revision and path of `missing` is
@@ -389,12 +396,14 @@ package registers them, so the fetch, pull and push transients are the
 transients of their names; `extra` scripts first, then, for `after`, a
 command and a repository, every script of the repository's job model
 answering once that command has started (`Repository.scriptsAfter`), the
-world after a push, ahead of `before`'s. -/
+world after a push, ahead of `before`'s; its keys `keys`, `transientKeys`
+by default. -/
 def remoteDriverOf (before : VersionControl.Model.Repository)
     (writes : Array VersionControl.Request := #[])
     (after : Option (Process.Command × VersionControl.Model.Repository) := none)
-    (extra : Array Process.Script := #[]) : Option TestDriver :=
-  (statusDriverOf before writes #[] stagingJobs transientKeys fun git root =>
+    (extra : Array Process.Script := #[]) (keys : Loop.Keys TestScheme.scheme := transientKeys) :
+    Option TestDriver :=
+  (statusDriverOf before writes #[] stagingJobs keys fun git root =>
         VersionControl.Git.handler git root).map
     fun driver =>
     let afterScripts :=
@@ -452,6 +461,47 @@ def remoteStart (repository : VersionControl.Model.Repository := remoteRepositor
     (extra : Array Process.Script := #[]) : Option TestDriver :=
   (remoteDriverOf repository remoteWrites (some (pushRun, pushedRepository)) extra).map
     fun driver => settledAfter (settledAfter driver "C-o a") "C-v s"
+
+/-- The repository of the branch job's and the branch transient's checks:
+`remoteRepository`, `main` at `l1` over `head`, with `topic` at `head`,
+merged, `side` at `s1`, a child of `head` adding `side.txt`, not merged, and
+`feature` at `f1`, a child of `head` adding `feature.txt`, served by
+`origin` and tracked as `origin/feature`, a branch only the remote has. -/
+def branchRepository : VersionControl.Model.Repository :=
+  { remoteRepository with
+    commits :=
+      remoteRepository.commits ++
+        #[("s1",
+            { parents := #["head"], files := #[("side.txt", "side\n"), ("src/a.lean", "zero\n")]
+              authored := { VersionControl.Model.fixedAuthored with subject := "s1" } }),
+          ("f1",
+            { parents := #["head"]
+              files := #[("feature.txt", "feature\n"), ("src/a.lean", "zero\n")]
+              authored := { VersionControl.Model.fixedAuthored with subject := "f1" } })]
+    branches := #[("topic", "head"), ("side", "s1")]
+    served := #[("r", #[("main", "head"), ("feature", "f1")])]
+    tracking := remoteRepository.tracking.push ("origin/feature", "f1") }
+
+/-- The writes the branch checks expect git to be asked for, each its own
+command line on the job model, exiting 0. -/
+def branchWrites : Array VersionControl.Request :=
+  #[.checkout (.branch "topic"), .checkout (.remote ⟨"origin", "feature"⟩),
+    .createBranch { name := "new", start := "head", checkout := true },
+    .createBranch { name := "new", start := "HEAD", checkout := true },
+    .createBranch { name := "new", start := "head" }, .createBranch { name := "new" },
+    .renameBranch "side" "side2", .deleteBranch { name := "topic" },
+    .deleteBranch { name := "side", force := true }, .setUpstream "main" ⟨"origin", "feature"⟩,
+    .setUpstream "main" ⟨".", "topic"⟩]
+
+/-- The branch checks' driver over `repository` (`remoteDriverOf`, with
+`branchWrites`, `after` and `extra`, and `keys`), `src/a.lean` opened and
+the status shown, settled. -/
+def branchStart (repository : VersionControl.Model.Repository := branchRepository)
+    (extra : Array Process.Script := #[])
+    (after : Option (Process.Command × VersionControl.Model.Repository) := none)
+    (keys : Loop.Keys TestScheme.scheme := transientKeys) : Option TestDriver :=
+  (remoteDriverOf repository branchWrites after extra keys).map fun driver =>
+    settledAfter (settledAfter driver "C-o a") "C-v s"
 
 /-- The bindings of the review buffer checks: the hunk checks', and, under
 `C-t`: `r`, `m`, `n` and `d`, `vc-review` against `base`, against `main`,
