@@ -1069,9 +1069,12 @@ def applied (order : ApplyOrder) (outcome : StatusAction.WriteOutcome) : EditorM
             generation := record.generation + 1 }
     startRead order.read
 
-/-- The write job: runs its order's request through git, and finishes with
-what it comes to (`applied`). It fails only for arguments that are not a
-write order. -/
+/-- The write job: runs its order's requests through git in order, stopping
+at the first refusal (`StatusAction.writeAll`), and finishes with what that
+comes to (`applied`): how many were done, and the refusal, if one stopped
+the run. A staged discard whose discard is refused after its unstage was
+done leaves the change unstaged, and nothing is lost. It fails only for
+arguments that are not a write order. -/
 def applyWork (arguments : List Argument) : Work := fun _ => do
   let some order :=
     ApplyOrder.ofArguments? arguments | throw s!"{applyJob}: its arguments are not a write order"
