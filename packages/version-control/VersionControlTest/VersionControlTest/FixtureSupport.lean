@@ -1,3 +1,4 @@
+import Editor.Gutter.Track
 import Editor.Job.Model
 import Editor.Process
 import Editor.Test.Fixture.Setup
@@ -51,6 +52,36 @@ def dispatchRuns : Job.Outcome (Option ByteArray × Bool × Bool × Option ByteA
         let atPoint ← staged "a.txt"
         return (first, other, atPoint, ← read))
       { processes := dispatchSetup.processes }).1
+
+/-- The setup of the fixture `vc-push`. -/
+def pushSetup : Setup :=
+  Setup.of FixtureSupport.pushScript FixtureSupport.support.setups
+
+/-- What the push fixture's process answers give a job that asks git's
+finder in the link, reads the status, pushes to the upstream and reads the
+status again: the finder's answer, the two statuses' upstreams, and the
+push's reply. -/
+def pushRuns :
+    Job.Outcome
+      (Option Workspace.Git.Answer ×
+        Except Error Status × Except Error Unit × Except Error Status) :=
+  (modelled
+      (do
+        let found ←
+          match
+            ←
+              Process.runWithin (Workspace.Git.revParseCommand "git" FixtureSupport.pushLink) 65536
+                  5000 with
+          | .ok ran =>
+            pure (Workspace.Git.parseRevParse FixtureSupport.pushLink ran.stdout)
+          | .error _ =>
+            pure none
+        let before ← Program.runM (Git.handler "git" FixtureSupport.pushRoot) VersionControl.status
+        let pushed ←
+          Program.runM (Git.handler "git" FixtureSupport.pushRoot) (VersionControl.push {})
+        let after ← Program.runM (Git.handler "git" FixtureSupport.pushRoot) VersionControl.status
+        return (found, before, pushed, after))
+      { processes := pushSetup.processes }).1
 
 /-- The checks of version control's fixture support, each pure. -/
 def fixtureSupportChecks : List Check :=
@@ -118,6 +149,33 @@ def fixtureSupportChecks : List Check :=
         pure <|
           let read : JobM (Except Error (Array Remote)) :=
             Git.handler "git" FixtureSupport.root .remotes
-          (modelled read { processes := dispatchSetup.processes }).1 == .finished (.ok #[]) }]
+          (modelled read { processes := dispatchSetup.processes }).1 == .finished (.ok #[]) },
+    { name :=
+        "the fixture vc-push has its setup from version control's support: its directory, of the byte length of the mktemp template its expected file was made in, the file opened through the link and a file under the repository's .git seeded"
+      run :=
+        pure <|
+          Setup.declared FixtureSupport.pushScript FixtureSupport.support.setups &&
+            pushSetup.directory == some "/private/tmp/vc-push.stepped0" &&
+            "/private/tmp/vc-push.stepped0".utf8ByteSize ==
+              "/private/tmp/vc-push.XXXXXXXX".utf8ByteSize &&
+            pushSetup.seeds.map
+                (fun
+                  | .file _ target => target
+                  | .tree _ target => target) ==
+              #[s!"{FixtureSupport.pushLink}/a.txt", s!"{FixtureSupport.pushRoot}/.git/HEAD"] },
+    { name :=
+        "its git's finder, asked in the link, names the repository's root and main, so the opened file is not under the root; the status before the push is one commit ahead of origin/main, the push to the upstream is taken, and the status after it is even"
+      run :=
+        pure <|
+          match pushRuns with
+          | .finished (found, .ok before, pushed, .ok after) =>
+            (found.map (·.toplevel)) == some (FixtureSupport.pushRoot : System.FilePath) &&
+              (found.map (·.branch)) == some (.named "main") &&
+              (Gutter.relativeTo FixtureSupport.pushRoot
+                  (FixtureSupport.pushLink ++ "/a.txt" : String)).isNone &&
+              before.upstream == some { name := "origin/main", divergence := some ⟨1, 0⟩ } &&
+              pushed == .ok () &&
+              after.upstream == some { name := "origin/main", divergence := some ⟨0, 0⟩ }
+          | _ => false }]
 
 end VersionControlTest

@@ -1054,7 +1054,10 @@ right after `vc-status-parent`, so its command follows that one in the
 `commands:` lines. The mode puts it on its localleader suffix `?`, `SPC m ?`
 under the Vim scheme (magit's `h` is a motion here). It adds no git
 operation: each suffix runs its command in the status buffer's window with
-no arguments, so it does what the command does run directly.
+no arguments, so it does what the command does run directly. The phase
+that added fetching, pulling and pushing gave it the group Remote, whose
+three suffixes open the fetch, pull and push transients, as the status
+buffer's `f`, `F` and `P` do.
 
 | Group | Key | Command |
 |---|---|---|
@@ -1065,13 +1068,17 @@ no arguments, so it does what the command does run directly.
 | Open | `c` | `vc-commit` |
 | Open | `l` | `vc-log` |
 | Open | `w` | `vc-worktrees` |
+| Remote | `f` | `vc-fetch-transient` |
+| Remote | `F` | `vc-pull-transient` |
+| Remote | `P` | `vc-push-transient` |
 
 Pinned by `VersionControlTest.dispatchChecks`: the transient at the point
 with exactly those suffixes, registered after `vc-status-parent` and on
 the mode's `?`, and, on the status buffer's driver with `transient-api`'s
 fake, each suffix pressed doing what its command does run directly (the
-same git commands, buffers, focus, prompt and echo), stage running `git
-add` of the file at point alone. The headless fixture
+same git commands, buffers, focus, prompt, echo and transient open: none
+for the seven commands, the fetch, pull or push transient for `f`, `F`
+and `P`), stage running `git add` of the file at point alone. The headless fixture
 `packages/version-control/tests/headless/vc-dispatch`, with the package's
 fixture support (`VersionControlTest.FixtureSupport`, pinned by
 `fixtureSupportChecks`), opens it from the status buffer of a repository
@@ -1079,8 +1086,9 @@ with no commit yet, with `SPC m ?` run from the binding search as its keys
 would run, and `s` stages `a.txt`, the file at point: the float closes, the
 status buffer is focused, and the status read after the stage shows
 `a.txt` staged alone. Each read is followed by the recent read, which finds
-`HEAD` unborn (the fixture support's git exits 1 on its resolve), so no
-Recent commits section is drawn. Its git is scripted from version control's own
+`HEAD` unborn (the fixture support's git exits 1 on its resolve) and no
+remote (its git prints none), so no Recent commits section is drawn and
+nothing is said. The float lists the ten commands, Remote's three last. Its git is scripted from version control's own
 command lines and the repository model, the status read after the stage
 answered only once `git add` of `a.txt` has run (`Process.Script.after`),
 so the scene shows that the write happened, as real git's did when the
@@ -1402,8 +1410,17 @@ output buffer and echo, a second refusal replacing its text, none for a
 success, a run that could not start said alone, and the order's
 arguments); and what git does of each request is the version-control
 contract's over real git, with bare repositories in temporary directories
-as the remotes. A headless fixture of the push could not be made: see
-`headless-fixture-born-repository`.
+as the remotes. The headless fixture
+`packages/version-control/tests/headless/vc-push`, with the package's
+fixture support (pinned by `fixtureSupportChecks`), shows the same from
+the status buffer of a branch one commit ahead of its upstream, its
+`expected` made by the CLI over real git with a bare repository beside it:
+`SPC m P`, run from the binding search, opens the push transient's float,
+and `u` pushes, said, after which the head line reads ahead 0 and the
+Unpushed section is gone. The repository has commits, so its file is
+opened through a link to it: git's finder names the root with links
+resolved, the file's path is not under it, and the gutter, whose watch a
+`join` would wait on for good, tracks nothing.
 
 ## The worktree list: `vc-worktrees`
 

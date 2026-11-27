@@ -1,0 +1,56 @@
+# A template of a script: the fixture harness runs it stepped
+# (`fixture-test`; docs/dev-practices/headless-mode.md, "How the gate runs a
+# fixture"), with the setup version control's fixture support declares
+# (`VersionControlTest.FixtureSupport`, "The fixture `vc-push`"): `link/a.txt`
+# and a file under `r/.git` are copied into the file fake's model under
+# `/private/tmp/vc-push.stepped0`, which `@DIR@` stands for, a path of the
+# byte length of the `mktemp` template its `expected` was made in, and git
+# answers as the fixture support scripts it. The run is against the config
+# in `config/`, of which it loads nothing. It must print exactly `expected`
+# once the directory is written `@DIR@`, as the CLI's run over real git
+# printed.
+#
+# The CLI's run was in `D=$(mktemp -d /private/tmp/vc-push.XXXXXXXX)`, with
+# `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null` and, while the
+# repositories were made, author and committer `a <a@example.com>` at
+# `2026-01-01T00:00:00Z`: `git -c init.defaultBranch=main init --bare
+# $D/remote.git`; `git -c init.defaultBranch=main init $D/r`; in `$D/r`,
+# `a.txt` written `one` and committed as `head`, `git remote add origin
+# ../remote.git`, `git push origin main`, `git branch
+# --set-upstream-to=origin/main`, then `b.txt` written `local` and committed
+# as `local`; and `ln -s r $D/link`. Then the editor ran this script with
+# `@DIR@` written `$D`, its output with `$D` written `@DIR@`.
+#
+# The repository has commits, so git's finder names its branch and the
+# gutter would track a file under its root, waiting on a watch for good,
+# which a `join` would fail on. The file is opened through `link`, so its
+# path is not under the workspace's root, which git names with links
+# resolved, and the gutter tracks nothing.
+
+# `:e` opens `a.txt` through the link; the load and the workspace's find are
+# waited for.
+key : Semicolon shift
+commit e @DIR@/link/a.txt
+key <Enter> Enter -
+join
+
+# `vc-status` shows the status: the upstream one commit behind, and that
+# commit, `local`, in the Unpushed section.
+run vc-status
+join
+scene
+
+# `SPC m P`, the status buffer's leader suffix `P`, run from the binding
+# search as its keys would run, opens the push transient's float.
+run search-bindings
+commit SPC m P  vc-push-transient
+key <Enter> Enter -
+join
+scene
+
+# `u` pushes to the upstream: the float is gone, the status buffer is
+# focused again, the push is said, and the status read after it shows the
+# branch even with its upstream and no Unpushed section.
+key u KeyU -
+join
+scene

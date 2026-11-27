@@ -73,21 +73,24 @@ def ranDirectly (driver : TestDriver) (name : String) : TestDriver :=
 
 /-- What the equivalence compares of `driver`: the git commands started in
 `/r`, each buffer's name and text, the focused window's buffer, the open
-prompt's label and the echo area. -/
+prompt's label, the echo area, and the transient `transient-api`'s fake
+holds open. -/
 def comparedOf (driver : TestDriver) :
     Array Process.Command ×
-      List (Option (String × Option String)) × Option BufferId × Option String × String :=
+      List (Option (String × Option String)) ×
+      Option BufferId × Option String × String × Option String :=
   let state := driver.loop.state
   (gitStarted driver,
     (List.range state.buffers.size).map
       (fun index =>
         (state.buffer? ⟨index⟩).map fun buffer => (buffer.name, bufferText driver ⟨index⟩)),
-    (showingFocused driver).map (·.id), state.prompt.map (·.label), state.echo)
+    (showingFocused driver).map (·.id), state.prompt.map (·.label), state.echo,
+    (state.workspaces.getUnscoped TransientApiTest.fakeStore).map (·.name))
 
 /-- The checks of `vc-dispatch` (`VersionControl/Dispatch.lean`). -/
 def dispatchChecks : List Check :=
   [{  name :=
-        "vc-dispatch is the transient of its name at the point once the package version-control is installed, its suffixes running exactly stage, unstage, discard, refresh, commit, log and worktrees, its keys distinct and nothing wrong with it"
+        "vc-dispatch is the transient of its name at the point once the package version-control is installed, its suffixes running exactly stage, unstage, discard, refresh, commit, log, worktrees and the fetch, pull and push transients, its keys distinct and nothing wrong with it"
       run :=
         pure <|
           let registry := hostedRegistry #[VersionControl.package]
@@ -96,8 +99,10 @@ def dispatchChecks : List Check :=
           chosen == some (some VersionControl.dispatch) &&
             VersionControl.dispatch.suffixes.map (·.command) ==
               #["vc-status-stage", "vc-status-unstage", "vc-status-discard", "vc-status-refresh",
-                "vc-commit", "vc-log", "vc-worktrees"] &&
-            VersionControl.dispatch.suffixes.map (·.key) == #["s", "u", "x", "g", "c", "l", "w"] &&
+                "vc-commit", "vc-log", "vc-worktrees", "vc-fetch-transient", "vc-pull-transient",
+                "vc-push-transient"] &&
+            VersionControl.dispatch.suffixes.map (·.key) ==
+              #["s", "u", "x", "g", "c", "l", "w", "f", "F", "P"] &&
             VersionControl.dispatch.infixes.isEmpty &&
             VersionControl.dispatch.problem? == none },
     { name :=
@@ -110,15 +115,21 @@ def dispatchChecks : List Check :=
           parent.map (· + 1) == dispatch && dispatch.isSome &&
             VersionControl.mode.locals.contains ("?", VersionControl.dispatchName) },
     { name :=
-        "each suffix of vc-dispatch, pressed in the status buffer, does what its command does run directly: the same git commands, the same buffers and texts, the same focused buffer, the same prompt and the same echo"
+        "each suffix of vc-dispatch, pressed in the status buffer, does what its command does run directly: the same git commands, the same buffers and texts, the same focused buffer, the same prompt, the same echo and the same transient open, none for the seven commands and the fetch, pull or push transient for f, F and P"
       run :=
         pure <|
           match dispatchStart with
           | some start =>
+            let opens :=
+              [("f", VersionControl.fetchTransientName), ("F", VersionControl.pullTransientName),
+                ("P", VersionControl.pushTransientName)]
             VersionControl.dispatch.suffixes.all fun suffix =>
               let pressed := settledAfter start s!"C-c ? {suffix.key}"
+              let opened := (opens.find? (·.1 == suffix.key)).map (·.2)
               comparedOf pressed == comparedOf (ranDirectly start suffix.command) &&
-                (pressed.loop.state.captureFor? pressed.loop.state.frame.focused).isNone
+                (comparedOf pressed).2.2.2.2.2 == opened &&
+                (pressed.loop.state.captureFor? pressed.loop.state.frame.focused).map (·.label) ==
+                  opened
           | none => false },
     { name :=
         "stage pressed through vc-dispatch on a.txt's row runs git add of a.txt alone, after the status read, and no write of b.txt"

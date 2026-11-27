@@ -194,7 +194,11 @@ the core's list).
   (`VersionControlTest/FixtureSupport.lean`), pure: the fixture
   `vc-dispatch`'s setup, its directory and seeds, and its git, which
   answers the status read before the stage, scripts the stage of the file
-  at point alone, and answers the read after it with that file staged;
+  at point alone, and answers the read after it with that file staged, and
+  the remotes' reads with none; and the fixture `vc-push`'s setup, its
+  directory and seeds, and its git, whose finder names the repository's
+  root from the link, and whose status is one commit ahead before the push
+  to the upstream and even after it;
 - `versionControlViewsChecks`: what the version-control buffers share
   (`VersionControl/Views.lean`), on values: a day as the log's and
   the blame's rows show it;

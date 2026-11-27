@@ -2357,16 +2357,34 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   gutter tracks nothing. `:e` opens `a.txt`, `vc-status` shows the status
   and the cursor goes to `a.txt`'s Unstaged row; `SPC m ?`, run from the
   binding search as its keys would run, opens the `vc-dispatch` float
-  listing its seven commands; and `s` stages `a.txt`, the float closes, and
+  listing its ten commands; and `s` stages `a.txt`, the float closes, and
   the status read after the stage shows `a.txt` staged alone. Each read is
-  followed by `vc-status-recent`, the read of `HEAD`'s recent commits, which
-  finds no commit, so the buffer draws no Recent commits section and says
-  nothing. Its git
+  followed by `vc-status-recent`, the read of `HEAD`'s recent commits and
+  the remotes, which finds no commit and no remote, so the buffer draws no
+  Recent commits section and says nothing. Its git
   answers are built from version control's command lines and the
   repository model, the read after the stage answered only once the stage
   has run (`Process.Script.after`), as real git's was when the CLI made its
   expected file, run in a repository made with `mktemp -d
   /private/tmp/vc-dispatch.XXXXXXXX`.
+- **`vc-push`'s fixture is `version-control`'s too**:
+  `packages/version-control/tests/headless/vc-push`, whose setup is the
+  same support's (`FixtureSupport.pushProcesses`): a repository with
+  commits, `main` one commit ahead of its upstream `main` of `origin`, a
+  bare repository beside it. A born repository's file would be tracked by
+  the gutter, whose watch a `join` would wait on for good, so `:e` opens
+  `a.txt` through `@DIR@/link`, a link to the repository in the CLI's run:
+  its path is not under the workspace's root, which git's finder names with
+  links resolved, and the gutter tracks nothing. `vc-status` shows the
+  upstream line, ahead 1, and the Unpushed section; `SPC m P`, run from the
+  binding search, opens the push transient's float; and `u` pushes to the
+  upstream: the push is said, and the status read after it shows the
+  branch even with its upstream and no Unpushed section. Its git answers
+  are the finder's in the link and the repository model's, every answer
+  after the push the model's own once the push has started
+  (`Process.Script.after`), the ids those real git gave the commits made
+  with a fixed author and time, as the script's comment says, in a
+  repository made with `mktemp -d /private/tmp/vc-push.XXXXXXXX`.
 - **An editor without the compile package**: a host of the core alone is
   handed no package, so it has nothing of the compile mode and `compile`
   as an ex name is not bound there (`ModelTest.packageChecks` and

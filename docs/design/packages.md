@@ -2061,7 +2061,7 @@ layers"):
   `vc-fetch-all`, `vc-fetch-pick`; `vc-pull-upstream`;
   `vc-push-upstream`, `vc-push-elsewhere`, `vc-push-pick`), which follow
   `vc-commit-transient`. Its
-  headless fixture `tests/headless/vc-dispatch` has a setup from its fixture
+  headless fixtures `tests/headless/vc-dispatch` and `tests/headless/vc-push` have setups from its fixture
   support, `VersionControlTest.FixtureSupport`, which the fixture harness's
   root imports beside `workspace`'s.
 

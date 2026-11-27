@@ -33,7 +33,8 @@ scene
 
 # `SPC m ?`, the status buffer's leader suffix `?`, run from the binding
 # search as its keys would run, opens `vc-dispatch`: a float listing the
-# seven commands, each with its key.
+# ten commands, each with its key, the fetch, pull and push transients'
+# under Remote.
 run search-bindings
 commit SPC m ?  vc-dispatch
 key <Enter> Enter -
