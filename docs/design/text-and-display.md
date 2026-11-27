@@ -1924,7 +1924,10 @@ list order, the third. An edge layout wraps any of them and gives the
 windows docked at one edge a strip, so a sidebar is an ordinary window
 that happens to be docked. Floating windows are kept apart from both, in
 a stacking order above the tiles, each placed against a position of a
-buffer, a window or the frame, transient or pinned. The window commands
+buffer, a window or the frame, transient or pinned. A transient's menu is
+a transient float anchored to the window it was opened from, its keys taken
+by a key capture ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"). The window commands
 split, close, focus, reorder, zoom and resize the windows as the layout
 defines, dock them at an edge and back, float them and back, and the Vim
 scheme binds them under `C-w`

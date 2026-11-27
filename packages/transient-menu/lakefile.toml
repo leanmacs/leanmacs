@@ -1,0 +1,67 @@
+# Transients, magit's menus of arguments and commands: the implementation of
+# the interface package `transient-api`, a default package, a Lake package
+# outside the core that the default package set requires (../lakefile.toml;
+# docs/design/packages.md, "The package set and its build";
+# docs/design/keymaps-and-modes.md, "Transients (built)"). It registers
+# `transient-open`, which draws a transient's menu in a float anchored to the
+# window it was opened from, takes the float's keys through the core's key
+# capture, keeps the values chosen for the session and runs the suffixes,
+# and the four commands the menu's keys run. The gate's package steps build,
+# test, lint, format-check and run it headless through the fixture set,
+# which requires the default set (tools/package-set.sh), and review holds
+# what it imports of the core to the rule in `.agents/rules/structure.md`.
+#
+# - `TransientMenu` is the package's library: `TransientMenu/Menu.lean`, the
+#   menu as text; `TransientMenu/Commands.lean`, the commands and their
+#   record; `TransientMenu/Compiled.lean`, the `Package` value; and its entry
+#   module `TransientMenu/EditorPackage.lean`, which the package-set build
+#   reads. The Lean namespace is `TransientMenu`, not `Transient`, so it does
+#   not clash with `TransientApi.Transient` under `open TransientApi`. Its
+#   `globs` hold every module under `TransientMenu`, and it has no root
+#   module.
+# - `transient-menu-test` is its test driver (`lake test`): the tests that
+#   need no Rust library, rooted at `TransientMenuTest/Model.lean`. It is no
+#   default target, as the core's `model-test` is not: `mise run lean` links
+#   with the system compiler, which this executable has no flags for.
+# - `TransientMenuTest` holds the test modules.
+# - `tests/headless/` holds its headless fixture.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/transient-menu update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "transient-menu"
+testDriver = "«transient-menu-test»"
+defaultTargets = ["TransientMenu", "TransientMenuTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one implements: the point a transient is
+# registered at, the arguments codec, the name `transient-open`, and the
+# fake, the probe and the contract check its tests run.
+[[require]]
+name = "transient-api"
+path = "../transient-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "TransientMenu"
+globs = ["TransientMenu.+"]
+
+[[lean_lib]]
+name = "TransientMenuTest"
+globs = ["TransientMenuTest.+"]
+
+[[lean_exe]]
+name = "transient-menu-test"
+root = "TransientMenuTest.Model"

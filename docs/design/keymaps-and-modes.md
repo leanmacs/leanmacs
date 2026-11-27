@@ -2946,9 +2946,10 @@ table `windowCommands`):
   `C-w o` from a tile closes every other window, the floats first, so a
   transient float that closes with the tile it is anchored to does not
   stop it. A transient float also closes when the focus moves from it, or
-  from the window it was opened from, to another window. No key closes a
-  transient float by itself yet (`<Escape>`, `q`), and none changes the
-  stacking order.
+  from the window it was opened from, to another window. A transient's
+  menu float closes on `<Escape>` and `q`, which its key capture binds
+  ("Transients (built)"); no key closes another transient float by
+  itself, and none changes the stacking order.
 
 The Vim 9.1 behaviours pinned (`:help windows`, with the defaults
 `nosplitbelow`, `nosplitright`, `equalalways`, `eadirection=both`), each by
@@ -5068,6 +5069,67 @@ host handed no package starts from a registry that holds nothing
 `core-ex-names`, which showed it on an editor built without the package,
 was retired when evil became a package and that editor lost its input
 scheme.
+
+## Transients (built)
+
+magit's operations are reached through transients: a prefix key opens a
+menu whose infixes, switches (`--amend`) and options (`--author=`), are set
+before a suffix runs a command with them. The editor has them as a generic
+facility any package can define, built in the magit porcelain's phase 3,
+with version control as its first user.
+
+- **Three layers** ([extension-points.md](extension-points.md), "Three
+  layers"). The interface package `transient-api` declares a transient as
+  plain data (`TransientApi.Transient`: a name, a title and groups of
+  infixes and suffixes, all strings) at a point that is a choice by name,
+  the arguments codec (`TransientApi.Chosen`), the name `transient-open`
+  and `TransientApi.define`, the setup operation a defining package runs.
+  The implementation package `transient-menu` registers `transient-open`,
+  draws the menu and keeps the values. The core adds the one mechanism no
+  package can build, the key capture ("A key capture (built)").
+- **Defining one.** `TransientApi.define t` refuses a malformed transient
+  (an empty name, a key that is not keys, a key used twice, a key that is
+  a prefix of another, a quit key), registers `t` at the point and a
+  command under `t.name` that runs `transient-open` with the name. The
+  prefix key is an ordinary binding, or a mode's suffix, to that command.
+- **The arguments travel on the suffix's call.** A suffix's command is
+  handed the values chosen as its call's arguments, strings in the order
+  the infixes are declared: `--switch` for a switch that is on,
+  `--option=<value>` for an option that is set. Nothing is global state.
+  A suffix decodes them with `Chosen.ofCall`, `switchOn` and
+  `optionValue?`.
+- **The menu is a transient float**, anchored to the window the prefix was
+  pressed in, focused, showing a read-only buffer the transient keeps for
+  the session (`*transient: <name>*`): the title, each group's title and
+  its rows, each infix's key, description and value, `--switch (on)` or
+  `(off)`, `--option=v` or `--option= (unset)`, then each suffix's key and
+  description (`TransientMenu.render`). The values are text: no face is
+  added to the core's vocabulary or to the themes for them.
+- **Its keys are a key capture of the float.** An infix's key changes the
+  values and redraws; an option's asks for its value through the prompt,
+  labelled with its description, the float kept and the focus back on it
+  once answered. A suffix's key remembers the values, closes the float,
+  focuses the window it was opened from and runs the command there with
+  the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
+  or suffix may use) close it and run nothing. Any other key is said as
+  `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
+  are key strings: magit's `-s` is the two strokes `- s`.
+- **Remembered for the session.** The values a suffix ran with are the
+  values the transient opens with next, in an unscoped store with no
+  codec. Closing with a quit key keeps the values from before the menu
+  opened. Values kept across a restart are left for later.
+- **Departures from magit.** Keys are written in key notation (`- s`, not
+  `-s`); the values are text, with no faces of their own.
+
+Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
+`define`, and the contract holding of the fake and failing where it must),
+`TransientMenuTest.menuChecks` (the menu's text), `commandChecks` (opening,
+toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
+and reopening, on the loop's driver), `compiledChecks` (the contract over
+the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
+and the headless fixture `packages/transient-menu/tests/headless/transient`,
+a transient config defines through the interface, driven by its keys on
+the default set's editor.
 
 ## The ex command line
 
