@@ -539,6 +539,55 @@ def statusBufferChecks : List Check :=
                 #[statusRead, gitRun #["checkout-index", "--force", "--", "b.txt", "src/a.lean"],
                   statusRead] }]
 
+/-- What the status buffer of `stagingRepository` shows once the first of
+`src/a.lean`'s two hunks is staged and the status read again, before the
+diff of the file's remaining hunk is read. -/
+def stagedFirstText : String :=
+  "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\nStaged changes (1)\n  modified: src/a.lean\n"
+
+/-- What the status buffer of `stagingRepository` shows once the first of
+`src/a.lean`'s two hunks is staged and the record is settled: the remaining
+hunk under the file. -/
+def stagedFirstSettledText : String :=
+  "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\n@@ -6,5 +6,5 @@\n 6\n 7\n 8\n-9\n+nine\n 10\nStaged changes (1)\n  modified: src/a.lean\n"
+
+/-- The status buffer of `stagingRepository` with `src/a.lean` open, once
+`C-v 3 C-v a` has staged the first of its two hunks and the write and the
+status read after it have finished, the record holding the follow and the
+fetch of the file's diff that read started still in flight: git's status
+read, the index's revision of the file and its blob answer as the index
+does with that hunk staged. -/
+def stagedFirstHunk : Option TestDriver := do
+  let driver ← statusDriverOf stagingRepository stagingWrites
+  let opened := settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 2 C-v t"
+  let after : VersionControl.Model.Repository :=
+    { stagingRepository with
+      index := #[("src/a.lean", .file VersionControlContract.secondChanged)] }
+  let id := VersionControl.Model.blobId VersionControlContract.secondChanged
+  let rescripted :=
+    withScript
+      (withScript
+        (withScript opened
+          { command := gitRun VersionControl.Git.statusArguments,
+            reply := VersionControl.Model.Repository.ran after.porcelain })
+        { command := gitRun (VersionControl.Git.revisionArguments "" "src/a.lean")
+          reply := VersionControl.Model.Repository.ran s!"{id}\n".toUTF8 })
+      { command := gitRun (VersionControl.Git.blobArguments id)
+        reply := VersionControl.Model.Repository.ran VersionControlContract.secondChanged.toUTF8 }
+  let (asked, _) := fedTo rescripted (presses "C-v 3 C-v a")
+  return finishNamed (finishNamed asked VersionControl.applyJob) VersionControl.readJob
+
+/-- The jobs of the status buffer checks (`statusJobs`), but a diff the
+diff service refuses: the diff job finishes with `statusDiffed` handed the
+refusal, its snapshots released by it. -/
+def refusingDiffJobs (name : String) : Option (List Argument → Work) :=
+  if name == VersionControl.statusDiffJob then
+    some fun arguments _ => do
+      let some order :=
+        VersionControl.SnapshotsOrder.ofArguments? arguments | throw "not a diff order"
+      return VersionControl.statusDiffed order (.error (.failed "refused"))
+  else statusJobs name
+
 /-- The checks of the status buffer's sections, folds, diffs and motions
 (`VersionControl/Status.lean`, over `VersionControl/StatusTree.lean`), on
 the loop's driver over the editor's models, the job model, the model of
@@ -814,41 +863,83 @@ def statusSectionChecks : List Check :=
     { name :=
         "criterion 13 on the driver: after staging the first of two open hunks, the cursor rests on the file while its diff is read again, and once that is settled on the remaining hunk's header, not the file's row and not row 0"
       run :=
-        match statusDriverOf stagingRepository stagingWrites with
+        match stagedFirstHunk with
         | none => pure false
-        | some driver =>
-          let opened :=
-            settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 2 C-v t"
-          let after : VersionControl.Model.Repository :=
-            { stagingRepository with
-              index := #[("src/a.lean", .file VersionControlContract.secondChanged)] }
-          let id := VersionControl.Model.blobId VersionControlContract.secondChanged
-          let rescripted :=
-            withScript
-              (withScript
-                (withScript opened
-                  { command := statusRead,
-                    reply := VersionControl.Model.Repository.ran after.porcelain })
-                { command := gitRun (VersionControl.Git.revisionArguments "" "src/a.lean")
-                  reply := VersionControl.Model.Repository.ran s!"{id}\n".toUTF8 })
-              { command := gitRun (VersionControl.Git.blobArguments id)
-                reply :=
-                  VersionControl.Model.Repository.ran VersionControlContract.secondChanged.toUTF8 }
-          let (asked, _) := fedTo rescripted (presses "C-v 3 C-v a")
-          let reread :=
-            finishNamed (finishNamed asked VersionControl.applyJob) VersionControl.readJob
+        | some reread =>
           let settled := settledOn reread []
-          let text :=
-            "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\n@@ -6,5 +6,5 @@\n 6\n 7\n 8\n-9\n+nine\n 10\nStaged changes (1)\n  modified: src/a.lean\n"
+          let text := stagedFirstSettledText
           saw
-            (namedText reread statusBufferName ==
-                some
-                  "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\nStaged changes (1)\n  modified: src/a.lean\n" &&
-              cursorHeads reread == some #[rowOffset stagingOpenText 2] &&
+            (namedText reread statusBufferName == some stagedFirstText &&
+              cursorHeads reread == some #[rowOffset stagedFirstText 2] &&
               (statusRecordOf reread).follow.isSome &&
               namedText settled statusBufferName == some text &&
               cursorHeads settled == some #[rowOffset text 3] &&
               (statusRecordOf settled).follow == none)
-            s!"{repr (namedText settled statusBufferName)} {repr (cursorHeads reread)} {repr (cursorHeads settled)} {echoOf settled}" }]
+            s!"{repr (namedText settled statusBufferName)} {repr (cursorHeads reread)} {repr (cursorHeads settled)} {echoOf settled}" },
+    { name :=
+        "a motion while the diff after a stage is still read clears the follow: parent from the file puts the cursor on its heading, and the late diff leaves it there, not on the remaining hunk"
+      run :=
+        match stagedFirstHunk with
+        | none => pure false
+        | some reread =>
+          let (moved, _) := fedTo reread (presses "C-v o")
+          let settled := settledOn moved []
+          saw
+            (cursorHeads moved == some #[rowOffset stagedFirstText 1] &&
+              (statusRecordOf moved).follow == none &&
+              namedText settled statusBufferName == some stagedFirstSettledText &&
+              cursorHeads settled == some #[rowOffset stagedFirstSettledText 1] &&
+              (statusRecordOf settled).follow == none)
+            s!"{repr (cursorHeads moved)} {repr (cursorHeads settled)} {repr (statusRecordOf moved).follow}" },
+    { name :=
+        "a toggle while the diff after a stage is still read clears the follow: opening the staged file keeps the cursor's row, and the late diffs do not pull it to the remaining hunk"
+      run :=
+        match stagedFirstHunk with
+        | none => pure false
+        | some reread =>
+          let (toggled, _) := fedTo reread (presses "C-v 4 C-v t")
+          let settled := settledOn toggled []
+          saw
+            ((statusRecordOf toggled).follow == none &&
+              (namedText settled statusBufferName).map (·.startsWith stagedFirstSettledText) ==
+                some true &&
+              cursorHeads settled == some #[rowOffset stagedFirstSettledText 4] &&
+              (statusRecordOf settled).follow == none)
+            s!"{repr (namedText settled statusBufferName)} {repr (cursorHeads settled)} {repr (statusRecordOf toggled).follow}" },
+    { name :=
+        "a diff the service refuses after a stage is said, clears the follow and holds no snapshot"
+      run :=
+        match stagedFirstHunk with
+        | none => pure false
+        | some reread =>
+          let settled := settledOn { reread with registered := refusingDiffJobs } []
+          saw
+            (echoOf settled ==
+                some s!"vc-status: src/a.lean: {(DiffError.failed "refused").describe}" &&
+              (statusRecordOf settled).follow == none &&
+              liveSnapshots settled == liveSnapshots reread)
+            s!"{echoOf settled} {repr (statusRecordOf settled).follow} {liveSnapshots settled} {liveSnapshots reread}" },
+    { name :=
+        "a status read git refuses after a stage is said, clears the follow, and leaves the buffer's text as it was"
+      run :=
+        match statusDriver with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let refusing :=
+            withScript shown
+              { command := statusRead
+                reply :=
+                  .ok {
+                      exit := .code 128, stdout := .empty
+                      stderr := "fatal: not a git repository\n".toUTF8 } }
+          let staged := settledAfter refusing "C-v 4 C-v a"
+          saw
+            (echoOf staged ==
+                some "vc-status: exited with status 128: fatal: not a git repository" &&
+              (gitStarted staged).contains (gitRun #["add", "--all", "--", "unstaged.txt"]) &&
+              (statusRecordOf staged).follow == none &&
+              namedText staged statusBufferName == some criterionText)
+            s!"{echoOf staged} {repr (statusRecordOf staged).follow} {repr (gitStarted staged)}" }]
 
 end VersionControlTest

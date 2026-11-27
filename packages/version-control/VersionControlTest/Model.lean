@@ -104,7 +104,8 @@ the core's list).
   to those `vc-stage-hunk` stages, the motions, a diff of an older read
   dropped, a file the file model refuses to load, and the cursor following
   the node a stage acted on, to its new row and, through the diff read
-  again, to the hunk that took its place;
+  again, to the hunk that took its place, and a toggle, a motion, a diff
+  the service refuses and a status read git refuses clearing that follow;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
