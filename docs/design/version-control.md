@@ -706,8 +706,9 @@ in the major mode `vc-status`.
   and its command locates each with its context (`LineHunk.locate`, as
   `vc-stage-hunk` does) and stores them. Each read of the status is a
   generation: it drops the hunks read before, which a stage would have
-  made stale, and reads again those of each open file; a fetch or a diff
-  of an older generation is dropped, its snapshots released. A side that
+  made stale, and reads again those of each open file; a write that did
+  something starts one too, before its read. A fetch or a diff of an older
+  generation is dropped, its snapshots released. A side that
   cannot be read or loaded (a binary file) is said, and the file closed.
 - **An unmerged file does not expand**: `toggle` on it leaves it closed
   and says `vc-status-toggle: <path> is unmerged; resolve its conflicts in
@@ -773,7 +774,10 @@ in the major mode `vc-status`.
   the same parent, else the sibling before it, else the parent; never on
   the head row while a section is left. The follow is cleared once every
   open file's hunks are read, and by a toggle, a motion, a failed read or a
-  refused diff, so a late diff never moves a cursor the user moved. So
+  refused diff, so a late diff never moves a cursor the user moved. A diff
+  of the read before the write, still in flight, is of an older
+  generation, so it cannot clear the follow before the read after the
+  write lands. So
   after a hunk is staged the cursor sits on its file while the diff is
   read again, then on the hunk that took its place.
 - **The workspace's store** keeps the buffer's number, found by it and

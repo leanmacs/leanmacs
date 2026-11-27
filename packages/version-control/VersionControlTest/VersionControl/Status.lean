@@ -861,6 +861,38 @@ def statusSectionChecks : List Check :=
               (statusRecordOf staged).follow == none)
             s!"{repr (namedText staged statusBufferName)} {repr (cursorHeads staged)} {echoOf staged}" },
     { name :=
+        "a diff of the read before a stage that finishes after the write and before the status read again is dropped: the follow waits for that read, and the cursor ends on the staged file's new row"
+      run :=
+        match statusDriverOf refreshRepository #[.stage #["src/a.lean"]] with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let grown := VersionControlContract.writing refreshRepository "a-new.txt" "n\n"
+          let rescripted :=
+            withScript shown
+              { command := statusRead,
+                reply := VersionControl.Model.Repository.ran grown.porcelain }
+          let (opening, _) := fedTo rescripted (presses "C-v 4 C-v t")
+          let fetched := finishNamed opening VersionControl.statusFetchJob
+          let (asked, _) := fedTo fetched (presses "C-v 5 C-v a")
+          let written := finishNamed asked VersionControl.applyJob
+          let stale := finishNamed written VersionControl.statusDiffJob
+          let reread := finishNamed stale VersionControl.readJob
+          let settled := settledOn reread []
+          let text :=
+            "r@main: on main\nUntracked files (2)\n  a-new.txt\n  u.txt\nUnstaged changes (2)\n  modified: b.txt\n@@ -1,1 +1,1 @@\n-b\n+b2\n  modified: src/a.lean\n"
+          saw
+            (fetched.pending.map (·.name) == #[VersionControl.statusDiffJob] &&
+              written.pending.map (·.name) ==
+                #[VersionControl.statusDiffJob, VersionControl.readJob] &&
+              (statusRecordOf stale).follow.isSome &&
+              (statusRecordOf stale).diffs.find? .unstaged "b.txt" == none &&
+              liveSnapshots stale == liveSnapshots shown &&
+              namedText settled statusBufferName == some text &&
+              cursorHeads settled == some #[rowOffset text 9] &&
+              (statusRecordOf settled).follow == none)
+            s!"{repr (namedText settled statusBufferName)} {repr (cursorHeads settled)} {repr (statusRecordOf stale).follow} {written.pending.map (·.name)}" },
+    { name :=
         "criterion 13 on the driver: after staging the first of two open hunks, the cursor rests on the file while its diff is read again, and once that is settled on the remaining hunk's header, not the file's row and not row 0"
       run :=
         match stagedFirstHunk with

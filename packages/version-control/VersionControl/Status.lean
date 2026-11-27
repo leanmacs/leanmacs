@@ -68,7 +68,8 @@ show and to discard (`StatusTree.ReadHunk`); the follow, the view whose
 cursor follows the node a write acted on and where that node was, until
 the record is settled (`StatusRecord.settled`: every open file of a
 section that expands has its hunks read); and the generation of the read
-they belong to, which a diff of an older read is dropped by. The buffer's
+they belong to, which each read and each write that did something moves
+on, and which a diff started before is dropped by. The buffer's
 text is always the tree's render of the record (`StatusRecord.input`,
 `redraw`): every write of the record redraws it, each view keeping its
 cursor's row, and sets its spans. The store's version is 3 since each hunk
@@ -134,8 +135,11 @@ across a restart.
 - **What a write comes to** (`applied`): the job runs the requests in
   order until one is refused (`StatusAction.writeAll`). A refusal says
   `vc-status: <Error.describe>`. When one request or more was done, the
-  record takes the follow, the asking view and the place, and the keyed
-  read starts without showing the buffer, so it shows the new state; a
+  record takes the follow, the asking view and the place, and a new
+  generation, so a diff of the read before the write, still in flight, is
+  dropped and cannot settle the follow before the read after it lands; and
+  the keyed read starts without showing the buffer, so it shows the new
+  state; a
   staged discard refused after its unstage succeeded is then shown
   unstaged, and nothing is lost.
 - **The follow**: each redraw after the read, by `shown` and by `keep` for
@@ -467,8 +471,8 @@ structure StatusRecord where
   /-- The node a view's cursor follows until the record is settled, after a
   write. -/
   follow : Option Follow := none
-  /-- The generation of the last read, which a diff started for an older one
-  is dropped by. -/
+  /-- The generation of the last read or write that did something, which a
+  diff started before it is dropped by. -/
   generation : Nat := 0
   deriving DecidableEq, Repr
 
@@ -1049,8 +1053,9 @@ def readWork (arguments : List Argument) : Work := fun _ => do
 
 /-- The command a finished write hands the loop ("The commands", in the module
 docs): a refusal is said, and when one request or more was done the record
-takes the follow of the order's view and place and the status is read again
-into the buffer, without showing it. -/
+takes the follow of the order's view and place and a new generation, so a
+diff of the read before the write is dropped and cannot settle the follow,
+and the status is read again into the buffer, without showing it. -/
 def applied (order : ApplyOrder) (outcome : StatusAction.WriteOutcome) : EditorM Unit := do
   if let some error := outcome.refusal then
     message (failed error)
@@ -1059,7 +1064,9 @@ def applied (order : ApplyOrder) (outcome : StatusAction.WriteOutcome) : EditorM
     let record := (← editorState).workspaces.get statusStore location
     discard <|
         Workspace.set statusStore location
-          { record with follow := some { view := order.read.view.index, place := order.place } }
+          { record with
+            follow := some { view := order.read.view.index, place := order.place }
+            generation := record.generation + 1 }
     startRead order.read
 
 /-- The write job: runs its order's request through git, and finishes with
