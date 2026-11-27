@@ -132,14 +132,6 @@ def unstageRepository : Model.Repository :=
     index := #[("a.txt", .file VersionControlContract.twoChanged), ("b.txt", .file "b2\n")]
     worktree := #[("a.txt", VersionControlContract.twoChanged), ("b.txt", "b2\n")] }
 
-/-- `src/a.lean` as `stagingRepository` holds it, its working file
-`VersionControlContract.twoByTwo`: one hunk of two removed and two added
-lines. -/
-def twoByTwoRepository : Model.Repository :=
-  VersionControlContract.writing
-    (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
-    VersionControlContract.twoByTwo
-
 /-- The repository of the staged heading's discard: a staged deletion gone
 from disk (`d.txt`) and one still on disk (`k.txt`), a staged modification
 (`m.txt`), a staged addition (`n.txt`) and a staged rename (`z.txt` from

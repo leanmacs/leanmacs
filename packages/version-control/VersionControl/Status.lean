@@ -14,7 +14,9 @@ import VersionControl.Views
 magit's status buffer, one per workspace: a read-only buffer of generated
 text, a head line and then a section for each kind of change, whose files
 expand to their hunks, with commands to expand and collapse the node on the
-cursor's row, move between nodes, and visit, stage and unstage its file.
+cursor's row, move between nodes, visit its file, and stage, unstage and
+discard at every level: a heading, a file, a hunk or a selection of a
+hunk's lines.
 Written over the editor API (`Editor/Api.lean`), the job port
 (`Editor/Job.lean`) and the version-control interface
 (`Editor/VersionControl.lean`), through its git implementation
@@ -41,15 +43,13 @@ The text, the node of each row, the folds, `toggle`, the motions and the
 faces are the tree's (`VersionControl/StatusTree.lean`), which this module
 forwards to: a head line, then the sections Untracked files, Unstaged
 changes, Staged changes and Unmerged, their files, an open file's hunks and
-an open hunk's lines. What else is decided of a file is pure, and tested on
-values the model gives (`StatusView`):
+an open hunk's lines. What a stage, an unstage or a discard asks of the
+cursor's node or the selection is `VersionControl/StatusAction.lean`'s,
+the explicit forms of a file's stage and unstage
+(`StatusView.stageRequest`, `StatusView.unstageRequest`) among it. What
+else is decided of a file is pure, and tested on values the model gives
+(`StatusView`):
 
-- **The explicit forms** (`StatusView.stageRequest`,
-  `StatusView.unstageRequest`) stage a file that is untracked, conflicted
-  or has an unstaged change, and unstage one with a staged change, a staged
-  rename by both its paths, so it goes back to an unstaged deletion and an
-  untracked file; each refuses, with a sentence, a file with nothing to
-  stage or nothing staged.
 - **A file is deleted** (`StatusView.deleted`) when it is gone from the
   working tree: its unstaged change is a deletion, a rename's included, or
   it is a staged deletion the status does not also list as untracked,
@@ -63,13 +63,17 @@ Each workspace keeps a `StatusRecord` in its store (`statusStore`): the
 number of its status buffer, found by it and never by its name; the head
 and the files last shown; the folds, overrides of the tree's defaults by
 node identity (`StatusTree.Folds`), so a refresh after a stage keeps what
-was open; the hunks read of each file shown (`StatusTree.Diffs`); and the
-generation of the read they belong to, which a diff of an older read is
-dropped by. The buffer's text is always the tree's render of the record
-(`StatusRecord.input`, `redraw`): every write of the record redraws it,
-each view keeping its cursor's row, and sets its spans. The store's version
-is 3 since each hunk is kept as read twice (`StatusTree.ReadHunk`); it is not kept across a
-restart.
+was open; the hunks read of each file shown (`StatusTree.Diffs`), each to
+show and to discard (`StatusTree.ReadHunk`); the follow, the view whose
+cursor follows the node a write acted on and where that node was, until
+the record is settled (`StatusRecord.settled`: every open file of a
+section that expands has its hunks read); and the generation of the read
+they belong to, which a diff of an older read is dropped by. The buffer's
+text is always the tree's render of the record (`StatusRecord.input`,
+`redraw`): every write of the record redraws it, each view keeping its
+cursor's row, and sets its spans. The store's version is 3 since each hunk
+is kept as read twice and the record took its follow; it is not kept
+across a restart.
 
 ## The commands
 
@@ -100,22 +104,48 @@ restart.
   buffer`, as each command below does.
 - **The cursor's node** (`cursorNode`) is the tree's node of the cursor's
   row; its file is a file's, a hunk's or a line's. On the head or a
-  heading, `vc-status-visit`, `vc-status-stage` and `vc-status-unstage`
-  say `vc-status: no file on this line`.
+  heading, `vc-status-visit` says `vc-status: no file on this line`.
 - **`vc-status-visit`** (`visitName`, the mode's `activate`): opens the
   cursor's node's file at `<root>/<path>` in the window, at its first row
   (the files implementation's `visit`, `FilesApi.files?`; with none it says
   `vc-status-visit: no files implementation`). A deleted file
   (`StatusView.deleted`) says `vc-status-visit: <path> is deleted` and
   opens nothing.
-- **`vc-status-stage`** and **`vc-status-unstage`** (`stageName`,
-  `unstageName`, the mode's leader suffixes `s` and `u`): start the
-  unkeyed job `vc-status-apply` with the root, the git program, the label,
-  the view and the request of the cursor's node's whole file, or say the
-  refusal sentence when there is nothing to do. The job runs it; what it
-  comes to (`applied`) says `vc-status: <Error.describe>` of a failure,
-  and otherwise starts the keyed read without showing it, so the buffer
-  shows the new state.
+- **`vc-status-stage`**, **`vc-status-unstage`** and
+  **`vc-status-discard`** (`stageName`, `unstageName`, `discardName`, the
+  mode's leader suffixes `s`, `u` and `x`; `onCursor`) act on the rows
+  they are asked on (`selectionRowsOf`): the primary range's anchor and
+  head rows, a selection while the input scheme reports it is selecting
+  or when the two rows differ, and otherwise the cursor's row. What that
+  comes to is `StatusAction.plan`'s: a heading's files, a file, a hunk, or
+  the selected lines of one hunk, or a refusal, which is said, and on the
+  head row `vc-status: no file on this line`. A stage or an unstage starts
+  the unkeyed job `vc-status-apply` with the root, the git program, the
+  label, the view, the place of the node acted on and the requests
+  (`ApplyOrder`).
+- **A discard asks first**: it opens the prompt (`prompt`, `Editor/Api.lean`)
+  with the plan's question, its continuation `vc-status-discard-confirm`
+  (`discardConfirmName`) carrying the write order, so the hunk is fixed
+  when the question is asked; a prompt that cannot open is said,
+  `vc-status-discard: <PromptRefusal.describe>`. The continuation takes
+  the answer first: a yes (`StatusAction.confirms`) starts the write, and
+  anything else runs nothing and says `vc-status-discard: nothing
+  discarded`.
+- **What a write comes to** (`applied`): the job runs the requests in
+  order until one is refused (`StatusAction.writeAll`). A refusal says
+  `vc-status: <Error.describe>`. When one request or more was done, the
+  record takes the follow, the asking view and the place, and the keyed
+  read starts without showing the buffer, so it shows the new state; a
+  staged discard refused after its unstage succeeded is then shown
+  unstaged, and nothing is lost.
+- **The follow**: each redraw after the read, by `shown` and by `keep` for
+  each file fetched or diffed, puts the follow's view's cursor at the row
+  `StatusTree.resolve` gives for the place, while that view shows the
+  buffer (`following`), and clears the follow once the record is settled.
+  So after a hunk is staged the cursor sits on its file while the diff is
+  read again, then on the hunk that took its place. A toggle, a motion, a
+  read that failed and a diff the service refused clear the follow, so a
+  late diff never moves a cursor the user moved.
 - **`vc-status-toggle`** (`toggleName`, the mode's `toggle`): expands or
   collapses the cursor's node (`StatusTree.toggle`). It says the tree's
   refusal on an unmerged file; otherwise it writes the folds, redraws,
@@ -166,7 +196,9 @@ stage applies:
 (`Editor/Command/Dispatch.lean`, "Read-only buffers"). It fills three
 roles, `refresh` with `vc-status-refresh`, `activate` with
 `vc-status-visit` and `toggle` with `vc-status-toggle`, and has the leader
-suffixes `s`, `u`, `c`, `w`, `n`, `p` and `^`: `c` is `vc-commit`, which
+suffixes `s`, `u`, `x`, `c`, `w`, `n`, `p` and `^`: `x` is
+`vc-status-discard` (magit's key is `k`, which is a motion here), `c` is
+`vc-commit`, which
 opens the message buffer (`VersionControl/Commit.lean`), `w` is
 `vc-worktrees`, which opens the worktree list
 (`VersionControl/Worktrees.lean`), and `n`, `p` and `^` are the motions. It
@@ -385,6 +417,40 @@ def StatusTree.ReadHunk.decode? : Value → Option StatusTree.ReadHunk
     return { hunk := ← LineHunk.decode? hunk, onWorktree := ← LineHunk.decode? onWorktree }
   | _ => none
 
+/-- A place as a tree: each of its keys with its index. -/
+def StatusTree.Place.encode (place : StatusTree.Place) : Value :=
+  .list (place.toList.map fun (key, index) => .list [key.encode, .nat index])
+
+/-- The place a tree is (`Place.encode`), if it is one. -/
+def StatusTree.Place.decode? : Value → Option StatusTree.Place
+  | .list entries =>
+    entries.toArray.mapM fun
+      | .list [key, .nat index] => (·, index) <$> StatusTree.NodeKey.decode? key
+      | _ => none
+  | _ => none
+
+/-- Whose cursor follows which node across the read after a write ("The
+commands", in the module docs). -/
+structure Follow where
+  /-- The number of the view that asked for the write. -/
+  view : Nat
+  /-- Where the node acted on was. -/
+  place : StatusTree.Place
+  deriving DecidableEq, Repr
+
+/-- A follow as a tree, or none. -/
+def Follow.encode : Option Follow → Value
+  | some follow => .record [("view", .nat follow.view), ("place", follow.place.encode)]
+  | none => .null
+
+/-- The follow a tree is (`Follow.encode`), if it is one: `some none` for
+none. -/
+def Follow.decode? : Value → Option (Option Follow)
+  | .null => some none
+  | .record [("view", .nat view), ("place", place)] =>
+    (fun place => some { view, place }) <$> StatusTree.Place.decode? place
+  | _ => none
+
 /-- What a workspace keeps of its status buffer ("The record", in the module
 docs). -/
 structure StatusRecord where
@@ -398,6 +464,9 @@ structure StatusRecord where
   folds : StatusTree.Folds := #[]
   /-- The hunks read of each file shown, since the last read. -/
   diffs : StatusTree.Diffs := #[]
+  /-- The node a view's cursor follows until the record is settled, after a
+  write. -/
+  follow : Option Follow := none
   /-- The generation of the last read, which a diff started for an older one
   is dropped by. -/
   generation : Nat := 0
@@ -417,14 +486,14 @@ def StatusRecord.encode (record : StatusRecord) : Value :=
         .list
           (record.diffs.toList.map fun ((kind, path), hunks) =>
             .list [kind.encode, .str path, .list (hunks.toList.map (·.encode))])),
-      ("generation", .nat record.generation)]
+      ("follow", Follow.encode record.follow), ("generation", .nat record.generation)]
 
 /-- The record a tree is (`StatusRecord.encode`), if it is one. -/
 def StatusRecord.decode? : Value → Option StatusRecord
   |
   .record
       [("buffer", buffer), ("head", head), ("files", .list files), ("folds", .list folds),
-        ("diffs", .list diffs), ("generation", .nat generation)] =>
+        ("diffs", .list diffs), ("follow", follow), ("generation", .nat generation)] =>
     do
     let buffer ←
       match buffer with
@@ -446,13 +515,22 @@ def StatusRecord.decode? : Value → Option StatusRecord
           | _ => none
     return {
         buffer, head := ← Head.decode? head, files := ← files.toArray.mapM FileStatus.decode?
-        folds, diffs, generation }
+        folds, diffs, follow := ← Follow.decode? follow, generation }
   | _ => none
 
 /-- What the tree draws of `record` for the workspace labelled `label`. -/
 def StatusRecord.input (record : StatusRecord) (label : String) : StatusTree.Input :=
   { label, head := record.head, files := record.files, diffs := record.diffs,
     folds := record.folds }
+
+/-- Whether every file of `record` that is open, in a section that expands,
+has its hunks read: then a follow has gone where it goes ("The commands", in
+the module docs). -/
+def StatusRecord.settled (record : StatusRecord) : Bool :=
+  (StatusTree.sectionsOf record.files).all fun (kind, files) =>
+    !kind.expandable ||
+      files.all fun file =>
+        !record.folds.isOpen (.file kind file.path) || (record.diffs.find? kind file.path).isSome
 
 /-- A workspace's record of its status buffer. -/
 def statusStore : Store StatusRecord :=
@@ -495,50 +573,139 @@ def ReadOrder.ofArguments? : List Argument → Option ReadOrder
     some { root, git, label, view := ⟨view⟩, shows }
   | _ => none
 
-/-- What a write is started with: the read it is followed by, and the
-request, a stage or an unstage. -/
+/-- A hunk as job arguments: its rows, then its four runs of lines, each
+joined, as `vc-stage-hunk`'s apply carries one. -/
+def hunkArguments (hunk : LineHunk) : List Argument :=
+  [.nat hunk.oldLine, .nat hunk.newLine, .str (String.join hunk.before.toList),
+    .str (String.join hunk.removed.toList), .str (String.join hunk.added.toList),
+    .str (String.join hunk.after.toList)]
+
+/-- The hunk at the start of `arguments` (`hunkArguments`), each run split at
+its line feeds again, and the arguments after it. -/
+def hunkSplit? : List Argument → Option (LineHunk × List Argument)
+  |
+  .nat oldLine :: .nat newLine :: .str before :: .str removed :: .str added :: .str after :: rest =>
+    some (LineHunk.make oldLine newLine before removed added after, rest)
+  | _ => none
+
+/-- Paths as job arguments: how many, then each. -/
+def pathArguments (paths : Array String) : List Argument :=
+  .nat paths.size :: paths.toList.map .str
+
+/-- The paths at the start of `arguments` (`pathArguments`), and the
+arguments after them. -/
+def pathsSplit? : List Argument → Option (Array String × List Argument)
+  | .nat count :: rest => do
+    let paths ←
+      (rest.take count).toArray.mapM fun
+          | .str path => some path
+          | _ => none
+    if paths.size == count then
+      some (paths, rest.drop count)
+    else
+      none
+  | _ => none
+
+/-- A write as job arguments: its kind, then its paths or its path and hunk;
+any request that is no write as a status read's, `status`. -/
+def Request.writeArguments : Request → List Argument
+  | .stage paths => .str "stage" :: pathArguments paths
+  | .unstage paths => .str "unstage" :: pathArguments paths
+  | .stageHunk path hunk => .str "stageHunk" :: .str path :: hunkArguments hunk
+  | .unstageHunk path hunk => .str "unstageHunk" :: .str path :: hunkArguments hunk
+  | .discard (.hunk path hunk) => .str "discardHunk" :: .str path :: hunkArguments hunk
+  | .discard (.files paths) => .str "discardFiles" :: pathArguments paths
+  | .discard (.untracked paths) => .str "discardUntracked" :: pathArguments paths
+  | _ => [.str "status"]
+
+/-- The write at the start of `arguments` (`Request.writeArguments`), and the
+arguments after it. -/
+def Request.writeSplit? : List Argument → Option (Request × List Argument)
+  | .str "stage" :: rest => (pathsSplit? rest).map fun (paths, rest) => (.stage paths, rest)
+  | .str "unstage" :: rest => (pathsSplit? rest).map fun (paths, rest) => (.unstage paths, rest)
+  | .str "stageHunk" :: .str path :: rest =>
+    (hunkSplit? rest).map fun (hunk, rest) => (.stageHunk path hunk, rest)
+  | .str "unstageHunk" :: .str path :: rest =>
+    (hunkSplit? rest).map fun (hunk, rest) => (.unstageHunk path hunk, rest)
+  | .str "discardHunk" :: .str path :: rest =>
+    (hunkSplit? rest).map fun (hunk, rest) => (.discard (.hunk path hunk), rest)
+  | .str "discardFiles" :: rest =>
+    (pathsSplit? rest).map fun (paths, rest) => (.discard (.files paths), rest)
+  | .str "discardUntracked" :: rest =>
+    (pathsSplit? rest).map fun (paths, rest) => (.discard (.untracked paths), rest)
+  | .str "status" :: rest => some (.status, rest)
+  | _ => none
+
+/-- A node's key as job arguments. -/
+def StatusTree.NodeKey.arguments : StatusTree.NodeKey → List Argument
+  | .section kind => [.str "section", .str kind.name]
+  | .file kind path => [.str "file", .str kind.name, .str path]
+  | .hunk kind path anchor => [.str "hunk", .str kind.name, .str path, .nat anchor]
+
+/-- The key at the start of `arguments` (`NodeKey.arguments`), and the
+arguments after it. -/
+def StatusTree.NodeKey.split? : List Argument → Option (StatusTree.NodeKey × List Argument)
+  | .str "section" :: .str kind :: rest =>
+    (StatusTree.SectionKind.ofName? kind).map fun kind => (.section kind, rest)
+  | .str "file" :: .str kind :: .str path :: rest =>
+    (StatusTree.SectionKind.ofName? kind).map fun kind => (.file kind path, rest)
+  | .str "hunk" :: .str kind :: .str path :: .nat anchor :: rest =>
+    (StatusTree.SectionKind.ofName? kind).map fun kind => (.hunk kind path anchor, rest)
+  | _ => none
+
+/-- A place as job arguments: how many keys, then each key and its
+index. -/
+def StatusTree.Place.arguments (place : StatusTree.Place) : List Argument :=
+  .nat place.size :: place.toList.flatMap fun (key, index) => key.arguments ++ [.nat index]
+
+/-- The place at the start of `arguments` (`Place.arguments`), and the
+arguments after it. -/
+def StatusTree.Place.split? : List Argument → Option (StatusTree.Place × List Argument)
+  | .nat count :: rest =>
+    (List.range count).foldlM
+      (fun ((place, rest) : StatusTree.Place × List Argument) _ => do
+        let (key, rest) ← StatusTree.NodeKey.split? rest
+        match rest with
+        | .nat index :: rest =>
+          some (place.push (key, index), rest)
+        | _ =>
+          none)
+      (#[], rest)
+  | _ => none
+
+/-- What a write is started with ("The commands", in the module docs): the
+read it is followed by, the requests, run in order, and where the node
+acted on was, for the cursor to follow. -/
 structure ApplyOrder where
   /-- The read that follows it, whose `shows` is off. -/
   read : ReadOrder
-  /-- The request. -/
-  request : Request
+  /-- The requests, run in order. -/
+  requests : Array Request
+  /-- Where the node acted on was. -/
+  place : StatusTree.Place := #[]
   deriving DecidableEq, Repr
 
 /-- The order as the arguments a job is started with: the read's, less its
-`shows`, then the request's kind and its paths. -/
+`shows`, then the place, then how many requests and each. -/
 def ApplyOrder.arguments (order : ApplyOrder) : List Argument :=
-  let (kind, paths) :=
-    match order.request with
-    | .stage paths => ("stage", paths)
-    | .unstage paths => ("unstage", paths)
-    | _ => ("status", #[])
-  (order.read.arguments.take 4) ++ .str kind :: paths.toList.map .str
+  order.read.arguments.take 4 ++ order.place.arguments ++
+    .nat order.requests.size :: order.requests.toList.flatMap Request.writeArguments
 
 /-- The order `arguments` are, if they are one (`ApplyOrder.arguments`). -/
 def ApplyOrder.ofArguments? : List Argument → Option ApplyOrder
-  | .str root :: .str git :: .str label :: .nat view :: .str kind :: rest => do
-    let paths ←
-      rest.toArray.mapM fun
-          | .str path => some path
-          | _ => none
-    let request ←
-      match kind with
-      | "stage" =>
-        some (Request.stage paths)
-      | "unstage" =>
-        some (.unstage paths)
-      | _ =>
-        none
-    return { read := { root, git, label, view := ⟨view⟩, shows := false }, request }
+  | .str root :: .str git :: .str label :: .nat view :: rest => do
+    let (place, rest) ← StatusTree.Place.split? rest
+    let .nat count :: rest := rest | none
+    let (requests, rest) ←
+      (List.range count).foldlM
+          (fun ((requests, rest) : Array Request × List Argument) _ => do
+            let (request, rest) ← Request.writeSplit? rest
+            return (requests.push request, rest))
+          (#[], rest)
+    if !rest.isEmpty then
+      none
+    return { read := { root, git, label, view := ⟨view⟩, shows := false }, requests, place }
   | _ => none
-
-/-- A write as a program over the port: a stage or an unstage, and for any
-other request a status read, whose status is dropped. -/
-def write : Request → VersionControlM (Except Error Unit)
-  | .stage paths => stage paths
-  | .unstage paths => unstage paths
-  | _ => do
-    return (← status).map fun _ => ()
 
 /-- What reading a file's diff is started with ("The diff pipeline", in the
 module docs): the read it is of, less its `shows`, the read's generation,
@@ -662,12 +829,29 @@ def redraw (id : BufferId) (label : String) (record : StatusRecord) : EditorM Un
   replace id rendered.text
   discard <| id.setSpans rendered.spans
 
+/-- `record` once its follow has moved its view's cursor ("The commands", in
+the module docs): to the row `StatusTree.resolve` gives among `nodes`, the
+tree of the status buffer `id` just drawn, while that view shows `id`; its
+follow cleared once the record is settled. -/
+def following (id : BufferId) (nodes : Array StatusTree.Node) (record : StatusRecord) :
+    EditorM StatusRecord := do
+  let some follow := record.follow | return record
+  let view : ViewId := ⟨follow.view⟩
+  if let some row := StatusTree.resolve nodes follow.place then
+    if ((← editorState).window? view).any (·.buffer == id) then
+      if let .ok text← id.text then
+        Jumps.placeCursor view (← text.offsetOf ⟨row, 0⟩)
+  return if record.settled then { record with follow := none } else record
+
 /-- Writes `record` as the record of the workspace at `location`, labelled
-`label`, and redraws its kept status buffer, if it has one. -/
+`label`, and redraws its kept status buffer, if it has one, moving its
+follow's cursor (`following`). -/
 def keep (label : String) (location : Location) (record : StatusRecord) : EditorM Unit := do
-  discard <| Workspace.set statusStore location record
+  let mut record := record
   if let some id := kept (← editorState) record then
     redraw id label record
+    record ← following id (StatusTree.render (record.input label)).nodes record
+  discard <| Workspace.set statusStore location record
 
 /-- One side of a file's diff, as its fetch read it: a text, or a load the
 job holds. -/
@@ -722,6 +906,8 @@ def statusDiffed (order : SnapshotsOrder) (hunks : Except DiffError Diff.Hunks) 
   match located with
   | .error error =>
     message s!"{statusName}: {diff.path}: {error.describe}"
+    if record.follow.isSome then
+      discard <| Workspace.set statusStore location { record with follow := none }
   | .ok hunks =>
     let key := (diff.kind, diff.path)
     keep diff.read.label location
@@ -818,6 +1004,10 @@ def shown (order : ReadOrder) (reply : Except Error Status) : EditorM Unit := do
   match reply with
   | .error error =>
     message (failed error)
+    let location := Location.local order.root
+    let record := (← editorState).workspaces.get statusStore location
+    if record.follow.isSome then
+      discard <| Workspace.set statusStore location { record with follow := none }
   | .ok status =>
     let location := Location.local order.root
     let state ← editorState
@@ -837,7 +1027,8 @@ def shown (order : ReadOrder) (reply : Except Error Status) : EditorM Unit := do
         discard <| id.setMajorMode modeName
         pure id
     discard <| id.setSpans rendered.spans
-    discard <| Workspace.set statusStore location { record with buffer := some id.index }
+    let record ← following id rendered.nodes { record with buffer := some id.index }
+    discard <| Workspace.set statusStore location record
     for (kind, files) in StatusTree.sectionsOf status.files do
       if kind.expandable then
         for file in files do
@@ -854,13 +1045,19 @@ def readWork (arguments : List Argument) : Work := fun _ => do
     ReadOrder.ofArguments? arguments | throw s!"{readJob}: its arguments are not a read order"
   return shown order (← Program.runM (Git.handler order.git order.root) status)
 
-/-- The command a finished write hands the loop: a failure is said, and
-otherwise the status is read again into the buffer, without showing it. -/
-def applied (order : ApplyOrder) (reply : Except Error Unit) : EditorM Unit := do
-  match reply with
-  | .error error =>
+/-- The command a finished write hands the loop ("The commands", in the module
+docs): a refusal is said, and when one request or more was done the record
+takes the follow of the order's view and place and the status is read again
+into the buffer, without showing it. -/
+def applied (order : ApplyOrder) (outcome : StatusAction.WriteOutcome) : EditorM Unit := do
+  if let some error := outcome.refusal then
     message (failed error)
-  | .ok () =>
+  if outcome.done > 0 then
+    let location := Location.local order.read.root
+    let record := (← editorState).workspaces.get statusStore location
+    discard <|
+        Workspace.set statusStore location
+          { record with follow := some { view := order.read.view.index, place := order.place } }
     startRead order.read
 
 /-- The write job: runs its order's request through git, and finishes with
@@ -870,7 +1067,9 @@ def applyWork (arguments : List Argument) : Work := fun _ => do
   let some order :=
     ApplyOrder.ofArguments? arguments | throw s!"{applyJob}: its arguments are not a write order"
   return applied order
-      (← Program.runM (Git.handler order.read.git order.read.root) (write order.request))
+      (←
+        Program.runM (Git.handler order.read.git order.read.root)
+            (StatusAction.writeAll order.requests))
 
 /-- The git program config's workspace settings name. -/
 def gitProgram : EditorM String := do
@@ -956,22 +1155,41 @@ def visitCommand (call : Call) : EditorM Unit := do
     | none =>
       message (FilesApi.noImplementation visitName)
 
-/-- Starts the write `request` for the status buffer of `order`. -/
-def startWrite (order : ReadOrder) (request : Request) : EditorM Unit := do
-  if let .error refusal← startJob applyJob (ApplyOrder.arguments { read := order, request }) then
+/-- Starts the write `order`; a start that is refused is said. -/
+def startWrite (order : ApplyOrder) : EditorM Unit := do
+  if let .error refusal← startJob applyJob order.arguments then
     message s!"{statusName}: {refusal.describe}"
 
-/-- The command `name` that applies `choose` to the cursor's file: its
-request is started, and a refusal said. -/
-def onCursorFile (name : String) (choose : FileStatus → Except String Request) (call : Call) :
-    EditorM Unit := do
-  let some (order, record) ← statusOf call name | return
-  let some file ← cursorFile call order record | message noFile
-  match choose file with
-  | .ok request =>
-    startWrite order request
+/-- The rows `call` asks on ("The commands", in the module docs): its primary
+range's anchor and head rows, a selection while the input scheme says it is
+selecting or when the two rows differ, and otherwise the cursor's row. -/
+def selectionRowsOf (call : Call) : EditorM StatusAction.Rows := do
+  let selection ← call.target.selection
+  let text := call.target.buffer.text
+  let range := selection.ranges[selection.primary]?
+  let anchor := (← text.pointOf ((range.map (·.anchor)).getD 0)).row
+  let head := (← text.pointOf ((range.map (·.head)).getD 0)).row
+  return if call.report.selecting || anchor != head then .selection anchor head else .cursor head
+
+/-- The command that asks `action` of the cursor's node or the selection
+("The commands", in the module docs): what it plans is started, or, for a
+discard, asked first through the prompt, whose continuation carries it; a
+refusal is said. -/
+def onCursor (action : StatusAction.Action) (call : Call) : EditorM Unit := do
+  let some (order, record) ← statusOf call action.name | return
+  match StatusAction.plan (record.input order.label) action (← selectionRowsOf call) with
   | .error sentence =>
     message sentence
+  | .ok planned =>
+    let write : ApplyOrder :=
+      { read := order, requests := planned.requests, place := planned.place }
+    match planned.confirm with
+    | none =>
+      startWrite write
+    | some question =>
+      if let .error refusal←
+          prompt question { command := discardConfirmName, arguments := write.arguments } then
+        message s!"{discardName}: {refusal.describe}"
 
 /-- `vc-status-toggle` ("The commands", in the module docs). -/
 def toggleCommand (call : Call) : EditorM Unit := do
@@ -980,7 +1198,9 @@ def toggleCommand (call : Call) : EditorM Unit := do
   if let some refusal := toggled.refusal then
     message refusal
     return
-  let record := { record with folds := toggled.folds }
+  let record :=
+    { record with
+      folds := toggled.folds, follow := none }
   discard <| Workspace.set statusStore (.local order.root) record
   redraw call.target.window.buffer order.label record
   if let some row := toggled.cursor then
@@ -994,6 +1214,8 @@ docs). -/
 def moveCommand (name : String) (target : Array StatusTree.Node → Nat → Option Nat) (call : Call) :
     EditorM Unit := do
   let some (order, record) ← statusOf call name | return
+  if record.follow.isSome then
+    discard <| Workspace.set statusStore (.local order.root) { record with follow := none }
   let nodes := (StatusTree.render (record.input order.label)).nodes
   if let some row := target nodes (← cursorRowOf call) then
     Jumps.placeCursor call.target.window.id (← call.target.buffer.text.offsetOf ⟨row, 0⟩)
@@ -1012,18 +1234,33 @@ def parentCommand (call : Call) : EditorM Unit :=
 
 /-- `vc-status-stage` ("The commands", in the module docs). -/
 def stageCommand (call : Call) : EditorM Unit :=
-  onCursorFile stageName StatusView.stageRequest call
+  onCursor .stage call
 
 /-- `vc-status-unstage` ("The commands", in the module docs). -/
 def unstageCommand (call : Call) : EditorM Unit :=
-  onCursorFile unstageName StatusView.unstageRequest call
+  onCursor .unstage call
+
+/-- `vc-status-discard` ("The commands", in the module docs). -/
+def discardCommand (call : Call) : EditorM Unit :=
+  onCursor .discard call
+
+/-- `vc-status-discard-confirm`, the discard question's continuation: its
+answer, then the write order the question was asked with. A yes starts the
+write; anything else discards nothing, and says so. -/
+def discardConfirmCommand (call : Call) : EditorM Unit := do
+  let .str answer :: rest := call.arguments | return
+  let some order := ApplyOrder.ofArguments? rest | return
+  if StatusAction.confirms answer then
+    startWrite order
+  else
+    message s!"{discardName}: nothing discarded"
 
 /-- The `vc-status` mode ("The mode", in the module docs). -/
 def mode : Mode :=
   { name := modeName
     roles := [(Role.refresh, refreshName), (Role.activate, visitName), (Role.toggle, toggleName)]
     locals :=
-      [("s", stageName), ("u", unstageName), ("c", commitName), ("w", worktreesName),
-        ("n", nextName), ("p", previousName), ("^", parentName)] }
+      [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitName),
+        ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName)] }
 
 end Editor.VersionControl

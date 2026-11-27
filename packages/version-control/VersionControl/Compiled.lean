@@ -28,8 +28,11 @@ The `version-control` package:
   of the focused buffer's workspace (`VersionControl.statusCommand`);
   `vc-status-refresh`, `vc-status-visit` and `vc-status-toggle`, the
   status buffer's mode's `refresh`, `activate` and `toggle`; and
-  `vc-status-stage` and `vc-status-unstage`, its leader suffixes `s` and
-  `u`, and `vc-status-next`, `vc-status-previous` and
+  `vc-status-stage`, `vc-status-unstage` and `vc-status-discard`, its
+  leader suffixes `s`, `u` and `x`, which act on the cursor's heading,
+  file, hunk or selected lines, with `vc-status-discard-confirm`, which no
+  key runs, the continuation of the question a discard asks; and
+  `vc-status-next`, `vc-status-previous` and
   `vc-status-parent`, its leader suffixes `n`, `p` and `^`; `vc-show`, which opens a file at a revision as a read-only buffer
   (`VersionControl.showCommand`, `VersionControl/Show.lean`);
   `vc-stage-hunk` and `vc-unstage-hunk`, which stage and unstage the hunk
@@ -52,7 +55,7 @@ The `version-control` package:
   `activate` (`VersionControl/Blame.lean`).
 - **The jobs**: `vc-status-read`, which reads a repository's
   status and shows it (`VersionControl.readWork`), and `vc-status-apply`,
-  which stages or unstages and then starts a read
+  which stages, unstages or discards and then starts a read
   (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
   which read the two sides of a file the status buffer expands and diff
   them (`VersionControl.statusFetchWork`, `VersionControl.statusDiffWork`); and `vc-show-read`, which reads a file at a
@@ -138,6 +141,8 @@ def package : Package :=
       commandWith toggleName toggleCommand
       commandWith stageName stageCommand
       commandWith unstageName unstageCommand
+      commandWith discardName discardCommand
+      commandWith discardConfirmName discardConfirmCommand
       commandWith nextName nextCommand
       commandWith previousName previousCommand
       commandWith parentName parentCommand

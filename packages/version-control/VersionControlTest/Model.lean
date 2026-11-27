@@ -93,18 +93,24 @@ the core's list).
   with the check of the explicit stage and unstage requests' refusals,
   which moved from `statusViewChecks` with them;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
-  buffer (`VersionControl/Status.lean`), its record's codec among them, and
+  buffer (`VersionControl/Status.lean`), its record's codec among them,
+  with hunks read twice and a follow, its write order's job arguments for
+  every kind of write and a place, and when its record is settled, and
   of the worktree list (`VersionControl/Worktrees.lean`), on values the
   model gives;
 - `statusSectionChecks`: the status buffer's sections on the driver below:
   expanding and collapsing files, an untracked file, an unmerged file and a
   section, the folds a refresh after a stage keeps, the hunks shown equal
   to those `vc-stage-hunk` stages, the motions, a diff of an older read
-  dropped and a file the file model refuses to load;
+  dropped, a file the file model refuses to load, and the cursor following
+  the node a stage acted on, to its new row and, through the diff read
+  again, to the hunk that took its place;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
-  message buffer, `VersionControl/Commit.lean`): the commands, on
+  message buffer, `VersionControl/Commit.lean`): the commands, the status
+  buffer's stage and discard on a heading, a hunk and a selection, and a
+  discard's question answered no and yes, among them, on
   the loop's driver over the editor's models, the job model, the model of
   files and the model of a repository in `/r`, whose git answers as the
   model does; and, with no implementation of an interface they reach

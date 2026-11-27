@@ -25,6 +25,7 @@ import Editor.Test.Files
 import Editor.Test.Hosted
 import Editor.Test.Keys
 import Editor.Test.Loop
+import Editor.Test.Minibuffer
 import Editor.Test.Shell
 import Editor.Test.Workspace
 import Editor.Text
@@ -81,8 +82,11 @@ and `C-v s` (`vc-status`), `C-v t` (`vc-status-toggle`), `C-v v`
 (`vc-status-stage`), `C-v u` (`vc-status-unstage`), `C-v j`, `C-v p` and
 `C-v o` (`vc-status-next`, `vc-status-previous` and `vc-status-parent`),
 `C-v k`, which gives the window's buffer a workspace registered as
-reachable through `kube`, and `C-v 0` to `C-v 9`, which put the window's
-cursor at the start of that row. -/
+reachable through `kube`, `C-v 0` to `C-v 9`, which put the window's
+cursor at the start of that row, `C-v d` (`vc-status-discard`), `C-v y`,
+which accepts the open prompt (`Minibuffer.acceptName`), and `C-w <a> <b>`
+for each two digits, which select from the start of row `a` to the start of
+row `b` (`select-rows`). -/
 def statusBindings : List (String × Invocation) :=
   openBindings ++
     [("C-v s", invoke VersionControl.statusName), ("C-v t", invoke VersionControl.toggleName),
@@ -95,16 +99,30 @@ def statusBindings : List (String × Invocation) :=
     [("C-v w", { command := VersionControl.showName, arguments := [.str "v1 src/a.lean"] }),
       ("C-v h", invoke VersionControl.showName),
       ("C-v n", { command := VersionControl.showName, arguments := [.str "HEAD nope.txt"] }),
-      ("C-v x", { command := VersionControl.showName, arguments := [.str "-x src/a.lean"] })]
+      ("C-v x", { command := VersionControl.showName, arguments := [.str "-x src/a.lean"] }),
+      ("C-v d", invoke VersionControl.discardName), ("C-v y", invoke Minibuffer.acceptName)] ++
+    (List.range 10).flatMap fun first =>
+      (List.range 10).map fun last =>
+        (s!"C-w {first} {last}", { command := "select-rows", arguments := [.nat first, .nat last] })
 
-/-- The commands of the status buffer checks (`statusBindings`). -/
+/-- The commands of the status buffer checks (`statusBindings`): the open
+driver's, version control's, the kit's prompt commands
+(`Editor.Test.Minibuffer`), and `to-row`, `select-rows` and `kube`. -/
 def statusCommands : List (String × Dispatched) :=
   openCommandsWith FilesApiTest.openSaveCommands ++
     dispatchedOf VersionControl.package.registered.commands ++
+    dispatchedOf Minibuffer.package.registered.commands ++
     [("to-row", fun call => do
         if let .nat row :: _ := call.arguments then
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           discard <| call.target.window.id.select { ranges := #[⟨offset, offset⟩] }
+        return none),
+      ("select-rows", fun call => do
+        if let [.nat first, .nat last] := call.arguments then
+          let text := call.target.buffer.text
+          let anchor ← text.offsetOf ⟨first, 0⟩
+          let head ← text.offsetOf ⟨last, 0⟩
+          discard <| call.target.window.id.select { ranges := #[⟨anchor, head⟩] }
         return none),
       ("kube", fun call => do
         let location := Location.reachable "kube" "pod" "/app"
@@ -192,6 +210,14 @@ def stagingRepository : VersionControl.Model.Repository :=
   VersionControlContract.writing
     (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
     VersionControlContract.twoChanged
+
+/-- `src/a.lean` as `stagingRepository` holds it, its working file
+`VersionControlContract.twoByTwo`: one hunk of two removed and two added
+lines. -/
+def twoByTwoRepository : VersionControl.Model.Repository :=
+  VersionControlContract.writing
+    (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
+    VersionControlContract.twoByTwo
 
 /-- `hunks` as the status buffer reads them, each its own hunk to discard
 too (`StatusTree.ReadHunk`): a Staged or an Untracked file's, or an Unstaged
