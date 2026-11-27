@@ -1276,6 +1276,10 @@ def streamProperties : List ProcessProperty :=
             linesOf rest .out == linesFrom ["two"] &&
             endOf rest == some (.exited (.code 0)) }]
 
+/-- A script that says whether the file `made` is in its directory. -/
+def madeScript : String :=
+  "test -e made && echo yes || echo no"
+
 /-- The properties every implementation of the job port's process requests
 has. -/
 def processProperties : List ProcessProperty :=
@@ -1435,7 +1439,23 @@ def processProperties : List ProcessProperty :=
           | .error (.outputTooLarge .out 4) =>
             return true
           | _ =>
-            return false }] ++
+            return false },
+      -- The world changes under a command: a real one sees the file the
+      -- other made, and the model answers by the script whose command has
+      -- started (`Process.Script.after`).
+      { name :=
+          "a command answers as the world is when it runs: before another command has made a file, and after it"
+        scripts := fun root =>
+          #[{ command := sh root madeScript, reply := wrote "yes\n",
+              after := some (sh root "touch made") },
+            { command := sh root madeScript, reply := wrote "no\n" },
+            { command := sh root "touch made"
+              reply := .ok { exit := .code 0, stdout := .empty, stderr := .empty } }]
+        holds := fun root => do
+          let before ← ranOk (sh root madeScript)
+          discard <| ranOk (sh root "touch made")
+          let after ← ranOk (sh root madeScript)
+          return before.stdout == "no\n".toUTF8 && after.stdout == "yes\n".toUTF8 }] ++
     streamProperties
 
 /-- Runs each of `properties` with `run`, which makes the property's files in a

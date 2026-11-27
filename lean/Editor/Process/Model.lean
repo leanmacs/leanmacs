@@ -19,6 +19,12 @@ runner's process service is this model behind a reference
   program that names a directory and is not absolute; a command with no
   script, as `notFound`, as a program that is not there would be. None of
   them starts anything.
+- **A run is answered by the first script of its command** that holds:
+  one with no `after`, or one whose `after` command was started before
+  (`Process.Script.after`). So a script with an `after`, put before the
+  plain one of its command, answers as the world is once that other
+  command has run, as git's status does once a file is staged; the model
+  keeps no other state of the world.
 - **A scripted run** is recorded as started, and moves the job clock on by
   the script's `takes`, in milliseconds: so a job model whose cancellation
   falls inside the run sees it there, as it sees one inside a wait. Then the
@@ -77,6 +83,10 @@ structure Process.Script where
   reply : Except ProcessError Process.Ran
   /-- How long a run of it takes, in milliseconds on the job clock. -/
   takes : Nat := 0
+  /-- A command that must have been started before this script answers: the
+  world as it is after that command ran, such as git's status once a file is
+  staged. None answers whatever ran before. -/
+  after : Option Process.Command := none
   deriving DecidableEq
 
 /-- One thing a scripted streaming child does. -/
@@ -372,7 +382,9 @@ def runFor {α : Type} (model : ProcessModel) (now : Nat) (cancelAt : Option Nat
   else
     if command.namesRelative then (.error .relativeProgram, model, now)
     else
-      match model.scripts.find? (·.command == command) with
+      match
+        model.scripts.find? fun script =>
+          script.command == command && script.after.all model.started.contains with
       | none =>
         (.error
             (.notFound
