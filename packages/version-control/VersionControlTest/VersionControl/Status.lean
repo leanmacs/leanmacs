@@ -537,7 +537,52 @@ def statusBufferChecks : List Check :=
               gitStarted asked == #[statusRead] &&
               gitStarted accepted ==
                 #[statusRead, gitRun #["checkout-index", "--force", "--", "b.txt", "src/a.lean"],
-                  statusRead] }]
+                  statusRead] },
+    { name :=
+        "a confirmed discard on a staged hunk whose unstage git does and whose discard git refuses says the refusal, takes the follow, reads the status again after both writes, and shows the change unstaged"
+      run :=
+        let staged : VersionControl.Model.Repository :=
+          { committed := #[("src/a.lean", VersionControlContract.tenLines)]
+            index := #[("src/a.lean", .file VersionControlContract.secondChanged)]
+            worktree := #[("src/a.lean", VersionControlContract.secondChanged)] }
+        let unstaged : VersionControl.Model.Repository :=
+          { staged with index := #[("src/a.lean", .file VersionControlContract.tenLines)] }
+        match statusDriverOf staged #[.unstageHunk "" (.make 0 0 "" "" "" "")] with
+        | none => pure false
+        | some driver =>
+          let opened :=
+            settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 2 C-v t"
+          let refusing :=
+            withScript
+              (withScript opened
+                { command := statusRead,
+                  reply := VersionControl.Model.Repository.ran unstaged.porcelain })
+              { command := gitDiscardRun
+                reply :=
+                  .ok {
+                      exit := .code 1, stdout := .empty
+                      stderr :=
+                        "error: patch failed: src/a.lean:1\nerror: src/a.lean: patch does not apply\n".toUTF8 } }
+          let asked := settledAfter refusing "C-v 3 C-v d"
+          let written :=
+            finishNamed (fedTo asked ([.commit "y"] ++ presses "C-v y")).1 VersionControl.applyJob
+          let accepted := settledOn written []
+          let started := gitStarted accepted
+          saw
+            (namedText opened statusBufferName ==
+                some
+                  "r@main: on main\nStaged changes (1)\n  modified: src/a.lean\n@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n" &&
+              asked.loop.state.prompt.map (·.label) ==
+                some "Discard the hunk of src/a.lean? (y or n) " &&
+              written.pending.map (·.name) == #[VersionControl.readJob] &&
+              (statusRecordOf written).follow.isSome &&
+              echoOf accepted ==
+                some "vc-status: exited with status 1: error: patch failed: src/a.lean:1" &&
+              started.extract (started.size - 3) started.size ==
+                #[gitApplyRun true, gitDiscardRun, statusRead] &&
+              namedText accepted statusBufferName ==
+                some "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\n")
+            s!"{repr (namedText accepted statusBufferName)} {echoOf accepted} {repr started}" }]
 
 /-- What the status buffer of `stagingRepository` shows once the first of
 `src/a.lean`'s two hunks is staged and the status read again, before the

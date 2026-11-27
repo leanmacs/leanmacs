@@ -110,8 +110,9 @@ the core's list).
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
   message buffer, `VersionControl/Commit.lean`): the commands, the status
-  buffer's stage and discard on a heading, a hunk and a selection, and a
-  discard's question answered no and yes, among them, on
+  buffer's stage and discard on a heading, a hunk and a selection, a
+  discard's question answered no and yes, and a staged discard git refuses
+  after its unstage succeeded, read again and shown unstaged, among them, on
   the loop's driver over the editor's models, the job model, the model of
   files and the model of a repository in `/r`, whose git answers as the
   model does; and, with no implementation of an interface they reach
