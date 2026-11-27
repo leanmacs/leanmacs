@@ -481,6 +481,23 @@ def statusSectionChecks : List Check :=
               liveSnapshots opened == liveSnapshots shown)
             s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
     { name :=
+        "toggle on a staged rename's row diffs the index against HEAD at the rename's origin: a file moved whole reads no hunks, and HEAD is read at the origin, not the new path"
+      run :=
+        match statusDriver with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 6 C-v t"
+          let revision (path : String) := gitRun (VersionControl.Git.revisionArguments "HEAD" path)
+          saw
+            ((statusRecordOf opened).diffs.find? .staged "new.txt" == some #[] &&
+              (statusRecordOf opened).folds == #[(.file .staged "new.txt", true)] &&
+              namedText opened statusBufferName == some criterionText &&
+              (gitStarted opened).contains (revision "old.txt") &&
+              !(gitStarted opened).contains (revision "new.txt") &&
+              liveSnapshots opened == liveSnapshots shown)
+            s!"{repr (statusRecordOf opened).diffs} {repr (namedText opened statusBufferName)} {echoOf opened}" },
+    { name :=
         "criterion 4 on the driver: toggle on an unmerged file's row leaves it closed, says it is unmerged, and reads nothing"
       run :=
         pure <|
