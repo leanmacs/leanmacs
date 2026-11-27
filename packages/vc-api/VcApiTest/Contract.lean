@@ -93,6 +93,19 @@ them pin the order git refuses in, which the model follows: a hook runs
 before a fixup's target is looked up, and a tree equal to its base is
 refused before a blank message is.
 
+The properties of the remotes (`remoteProperties`, magit-porcelain phase 5)
+never write an id either: ids come from `log`, and the remote's side is
+observed through the port alone, by a second remote, `mirror`, on the same
+served repository: after a push to `origin`, a fetch of `mirror` and its
+`mirror/<branch>` read what the bare repository holds (`mirrored`), which
+the push's own move of `origin/<branch>` cannot fake. Their repositories
+are one commit behind (`behindRepository`, whose served commit is a child
+of `HEAD`'s), one ahead (`aheadRepository`) and diverged
+(`divergedRepository`). Over real git each served repository is a bare
+repository in the property's own temporary directory, so nothing touches
+the network, and the config they run under asks for a pull that rebases
+and a push to `mirror`, which the explicit command lines pin away.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -1166,6 +1179,308 @@ def commitProperties : List Property :=
             saidEach "nothing to commit\n" refused &&
             !saidEach "Aborting commit due to empty commit message.\n" refused }]
 
+/-- `repository` with the remotes `origin` and `mirror`, both on the served
+repository `r`, whose branches are `served`, and the branch `main`'s
+upstream `main` of `origin`, its remote-tracking branch at `tracked` when
+given. -/
+def withRemotes (repository : Model.Repository) (served : Array (String × String))
+    (tracked : Option String) : Model.Repository :=
+  { repository with
+    remotes := #[("origin", "r"), ("mirror", "r")], served := #[("r", served)]
+    tracking := (tracked.map fun id => #[("origin/main", id)]).getD #[]
+    upstreams := #[("main", "origin", "main")] }
+
+/-- The repository whose `main` is one commit behind its upstream: `HEAD`
+is `head`, holding `a.txt`; `origin`'s `main` is `r1`, a child of `head`
+that adds `remote.txt`; `origin/main` is still `head`, not yet fetched. -/
+def behindRepository : Model.Repository :=
+  withRemotes
+    { clean #[("a.txt", "a\n")] with
+      commits :=
+        #[("r1",
+            { parents := #["head"], files := #[("a.txt", "a\n"), ("remote.txt", "remote\n")] })] }
+    #[("main", "r1")] (some "head")
+
+/-- A repository whose `HEAD` is `l1`, adding `files` to `head`, which
+holds `a.txt`. -/
+def overHead (files : Array (String × String)) : Model.Repository :=
+  { clean
+      (#[("a.txt", "a\n")] ++
+        files) with
+    commits := #[("head", { files := #[("a.txt", "a\n")] })], parents := #["head"], headId := "l1"
+    headAuthored := { Model.fixedAuthored with subject := "l1" } }
+
+/-- The repository whose `main` is one commit ahead of its upstream: `HEAD`
+is `l1`, a child of `head` adding `local.txt`; `origin`'s `main` and
+`origin/main` are `head`. -/
+def aheadRepository : Model.Repository :=
+  withRemotes (overHead #[("local.txt", "local\n")]) #[("main", "head")] (some "head")
+
+/-- The repository whose `main` has diverged from its upstream: `HEAD` is
+`l1`, adding `local.txt` to `head`; `origin`'s `main` is `r1`, adding
+`remote.txt` to `head`; `origin/main` is still `head`. -/
+def divergedRepository : Model.Repository :=
+  let ahead := overHead #[("local.txt", "local\n")]
+  withRemotes
+    { ahead with
+      commits :=
+        ahead.commits.push
+          ("r1",
+            { parents := #["head"], files := #[("a.txt", "a\n"), ("remote.txt", "remote\n")] }) }
+    #[("main", "r1")] (some "head")
+
+/-- The ids of the log of `revision`, at most `limit`, or none when it was
+refused. -/
+def idsOf (revision : String) (limit : Nat) : VersionControlM (Option (Array String)) := do
+  return (← logEntries revision limit).map (·.map (·.id))
+
+/-- The subjects of the log of `revision`, at most `limit`, or none when it
+was refused. -/
+def subjectsOf (revision : String) (limit : Nat) : VersionControlM (Option (Array String)) := do
+  return (← logEntries revision limit).map (·.map (·.authored.subject))
+
+/-- The status's upstream, or none when it has none or the read failed. -/
+def upstreamRead : VersionControlM (Option Upstream) := do
+  return (← statusOf).bind (·.upstream)
+
+/-- The subjects of the log range `base..tip`, or none when it was
+refused. -/
+def rangeSubjects (base tip : String) : VersionControlM (Option (Array String)) := do
+  return ((← logRange base tip 10).toOption).map (·.map (·.authored.subject))
+
+/-- The id the bare repository's `branch` holds, read the one way the port
+can: through the second remote, `mirror`, fetched first. -/
+def mirrored (branch : String) : VersionControlM (Option String) := do
+  let _ ← VersionControl.fetch { remote := some "mirror" }
+  return (← idsOf s!"mirror/{branch}" 1).bind (·[0]?)
+
+/-- Whether a write's reply is a refusal with status `status`. -/
+def refusedWith (status : Nat) : Except Error Unit → Bool
+  | .error (.failed (.code code) _) => code == status
+  | _ => false
+
+/-- The interface's properties of fetching, pulling and pushing, of the
+status's upstream, of the remotes and of a log range (magit-porcelain phase
+5). No id is written: ids come from replies (`log`), and what the remote's
+repository holds is read through a second remote on it, `mirror`. -/
+def remoteProperties : List Property :=
+  [{  name :=
+        "criterion 1: a fetch from the upstream's remote moves its remote-tracking branch from HEAD's commit to the remote's new commit, a child of HEAD's"
+      repository := behindRepository
+      holds := do
+        let some before ← idsOf "origin/main" 1 | return false
+        let some head ← idsOf "HEAD" 1 | return false
+        let fetched ← VersionControl.fetch { remote := some "origin" }
+        let some after ← logEntries "origin/main" 1 | return false
+        return before == head && succeeded fetched && after.map (·.authored.subject) == #["r1"] &&
+            after.map (·.id) != before &&
+            after.map (·.parents) == #[head] },
+    { name :=
+        "a fetch of every remote moves each remote's tracking branches; a remote that is not there is refused with status 128 and moves nothing; a dashed remote is refused before anything runs"
+      repository :=
+        { clean #[("a.txt",
+                "a\n")] with
+          remotes := #[("origin", "one"), ("other", "two")]
+          served := #[("one", #[("main", "head")]), ("two", #[("dev", "head")])] }
+      holds := do
+        let nope ← VersionControl.fetch { remote := some "nope" }
+        let unmoved ← idsOf "origin/main" 1
+        let dashed ← VersionControl.fetch { remote := some "-x" }
+        let fetched ← VersionControl.fetch {}
+        let some head ← idsOf "HEAD" 1 | return false
+        return refusedWith 128 nope && unmoved.isNone && invalidReply dashed && succeeded fetched &&
+            (← idsOf "origin/main" 1) == some head &&
+            (← idsOf "other/dev" 1) == some head },
+    { name :=
+        "the status names the upstream and how HEAD stands against it: even before the remote's new commit is fetched, behind by one after"
+      repository := behindRepository
+      holds := do
+        let unfetched ← upstreamRead
+        let _ ← VersionControl.fetch { remote := some "origin" }
+        return (← upstreamRead) == some { name := "origin/main", divergence := some ⟨0, 1⟩ } &&
+            unfetched == some { name := "origin/main", divergence := some ⟨0, 0⟩ } },
+    { name := "a diverged branch reads ahead 1 and behind 1 once its upstream is fetched"
+      repository := divergedRepository
+      holds := do
+        let _ ← VersionControl.fetch { remote := some "origin" }
+        return (← upstreamRead) == some { name := "origin/main", divergence := some ⟨1, 1⟩ } },
+    { name := "an upstream whose remote-tracking branch is not there reads with no divergence"
+      repository := { behindRepository with tracking := #[] }
+      holds := do
+        let unfound ← upstreamRead
+        return unfound == some { name := "origin/main" } &&
+            ((← statusOf).map (·.head)) == some (.branch "main") },
+    { name := "a branch with no upstream reads no upstream"
+      repository := clean #[("a.txt", "a\n")]
+      holds := return (← statusOf).isSome && (← upstreamRead).isNone },
+    { name :=
+        "a log range lists the upstream's commits HEAD lacks and HEAD's commits the upstream lacks; @{upstream} with no upstream is not a commit; a dashed name is refused before anything runs"
+      repository := divergedRepository
+      holds := do
+        let _ ← VersionControl.fetch { remote := some "origin" }
+        return (← rangeSubjects "HEAD" "@{upstream}") == some #["r1"] &&
+            (← rangeSubjects "@{upstream}" "HEAD") == some #["l1"] &&
+            invalidReply (← logRange "-x" "HEAD" 10) },
+    { name :=
+        "with no upstream, a log range to @{upstream} is refused with status 1 as not a commit"
+      repository := clean #[("a.txt", "a\n")]
+      holds :=
+        return (← logRange "HEAD" "@{upstream}" 10) == .error (Error.notACommit "@{upstream}") },
+    { name :=
+        "criterion 3: a pull fast-forwards a branch behind its upstream to the upstream's commit, its files checked out, and the branch then stands even with it"
+      repository := behindRepository
+      holds := do
+        let pulled ← VersionControl.pull {}
+        let some upstream ← idsOf "origin/main" 1 | return false
+        return succeeded pulled && (← subjectsOf "HEAD" 1) == some #["r1"] &&
+            (← idsOf "HEAD" 1) == some upstream &&
+            (← fileAt "HEAD" "remote.txt") == .ok (some "remote\n") &&
+            (← statusOf) ==
+              some
+                { head := .branch "main"
+                  upstream := some { name := "origin/main", divergence := some ⟨0, 0⟩ } } },
+    { name := "a pull with --rebase of a branch behind its upstream fast-forwards it the same"
+      repository := behindRepository
+      holds := do
+        let pulled ← VersionControl.pull { rebase := true }
+        let some upstream ← idsOf "origin/main" 1 | return false
+        return succeeded pulled && (← idsOf "HEAD" 1) == some upstream &&
+            (← fileAt "HEAD" "remote.txt") == .ok (some "remote\n") },
+    { name :=
+        "a pull of a diverged branch without --rebase is refused with status 128 and HEAD is as it was, while the upstream's branch was fetched"
+      repository := divergedRepository
+      holds := do
+        let before ← idsOf "HEAD" 1
+        let pulled ← VersionControl.pull {}
+        return refusedWith 128 pulled && before.isSome && (← idsOf "HEAD" 1) == before &&
+            (← subjectsOf "origin/main" 1) == some #["r1"] },
+    { name := "a pull of a branch with no upstream is refused with status 128, HEAD as it was"
+      repository := writing (clean #[("a.txt", "a\n")]) "a.txt" "dirty\n"
+      holds := do
+        let before ← idsOf "HEAD" 1
+        let pulled ← VersionControl.pull {}
+        return refusedWith 128 pulled && before.isSome && (← idsOf "HEAD" 1) == before },
+    { name :=
+        "a pull with --rebase over a changed tracked file is refused with status 128 before anything is fetched"
+      repository := writing behindRepository "a.txt" "dirty\n"
+      holds := do
+        let before ← idsOf "origin/main" 1
+        let pulled ← VersionControl.pull { rebase := true }
+        return refusedWith 128 pulled && before.isSome && (← idsOf "origin/main" 1) == before &&
+            (← subjectsOf "HEAD" 1) == some #["head"] },
+    { name :=
+        "a pull whose fast-forward would change a file changed in the working tree is refused with status 1, HEAD and the file as they were"
+      repository :=
+        writing
+          { behindRepository with
+            commits := #[("r1", { parents := #["head"], files := #[("a.txt", "theirs\n")] })] }
+          "a.txt" "dirty\n"
+      holds := do
+        let pulled ← VersionControl.pull {}
+        return refusedWith 1 pulled && (← subjectsOf "HEAD" 1) == some #["head"] &&
+            (← fileAt "HEAD" "a.txt") == .ok (some "a\n") &&
+            (← stateIs "a.txt" (.changed none (some .modified))) },
+    { name :=
+        "a pull with --rebase of a diverged branch replays HEAD's commit onto the upstream's, which becomes its parent, with both sides' files"
+      repository := divergedRepository
+      holds := do
+        let pulled ← VersionControl.pull { rebase := true }
+        let some upstream ← idsOf "origin/main" 1 | return false
+        let some ids ← idsOf "HEAD" 3 | return false
+        return succeeded pulled && (← subjectsOf "HEAD" 3) == some #["l1", "r1", "head"] &&
+            ids[1]? == upstream[0]? &&
+            (← fileAt "HEAD" "local.txt") == .ok (some "local\n") &&
+            (← fileAt "HEAD" "remote.txt") == .ok (some "remote\n") },
+    { name :=
+        "criterion 4: a push to the upstream advances the remote's branch to HEAD's commit, read through a second remote on the same repository, and the branch then stands even with its upstream, nothing unpushed"
+      repository := aheadRepository
+      holds := do
+        let before ← mirrored "main"
+        let some parents ← idsOf "HEAD" 2 | return false
+        let unpushed ← rangeSubjects "@{upstream}" "HEAD"
+        let pushed ← VersionControl.push {}
+        return before == parents[1]? && unpushed == some #["l1"] && succeeded pushed &&
+            (← mirrored "main") == parents[0]? &&
+            (← upstreamRead) == some { name := "origin/main", divergence := some ⟨0, 0⟩ } &&
+            (← rangeSubjects "@{upstream}" "HEAD") == some #[] },
+    { name :=
+        "criterion 6: a push with --set-upstream of a branch with no upstream makes the target its upstream"
+      repository :=
+        withRemotes { clean #[("a.txt", "a\n")] with head := .branch "feature" } #[] none
+      holds := do
+        let before ← upstreamRead
+        let pushed ←
+          VersionControl.push { target := some ⟨"origin", "feature"⟩, setUpstream := true }
+        return before.isNone && succeeded pushed &&
+            (← upstreamRead) == some { name := "origin/feature", divergence := some ⟨0, 0⟩ } },
+    { name :=
+        "a push elsewhere without --set-upstream moves the remote's branch and leaves the branch with no upstream"
+      repository :=
+        withRemotes { clean #[("a.txt", "a\n")] with head := .branch "feature" } #[] none
+      holds := do
+        let pushed ← VersionControl.push { target := some ⟨"origin", "feature"⟩ }
+        let head ← idsOf "HEAD" 1
+        return succeeded pushed && (← upstreamRead).isNone && head.isSome &&
+            (← mirrored "feature") == head.bind (·[0]?) },
+    { name :=
+        "criterion 7: a push with --force-with-lease is refused with status 1 while the remote's branch has moved since the last fetch, the remote unchanged; after a fetch the same push forces it"
+      repository := divergedRepository
+      holds := do
+        let stale ← VersionControl.push { forceWithLease := true }
+        let unmoved ← mirrored "main"
+        let _ ← VersionControl.fetch { remote := some "origin" }
+        let upstream ← idsOf "origin/main" 1
+        let forced ← VersionControl.push { forceWithLease := true }
+        let head ← idsOf "HEAD" 1
+        return refusedWith 1 stale && unmoved == upstream.bind (·[0]?) && succeeded forced &&
+            head.isSome &&
+            (← mirrored "main") == head.bind (·[0]?) },
+    { name :=
+        "a push of a diverged branch without --force-with-lease is refused with status 1 once its upstream is fetched"
+      repository := divergedRepository
+      holds := do
+        let _ ← VersionControl.fetch { remote := some "origin" }
+        let upstream ← idsOf "origin/main" 1
+        let pushed ← VersionControl.push {}
+        return refusedWith 1 pushed && upstream.isSome &&
+            (← mirrored "main") == upstream.bind (·[0]?) },
+    { name :=
+        "a push is refused detached with status 128, to the upstream of a branch with none with status 128, and to a remote that is not there with status 128, the remote's branch unmoved; a dashed target before anything runs"
+      repository :=
+        { withRemotes (clean #[("a.txt", "a\n")]) #[("main", "head")] none with upstreams := #[] }
+      holds := do
+        let before ← mirrored "main"
+        let noUpstream ← VersionControl.push {}
+        let unknown ← VersionControl.push { target := some ⟨"nope", "main"⟩ }
+        let dashed ← VersionControl.push { target := some ⟨"origin", "-x"⟩ }
+        return refusedWith 128 noUpstream && refusedWith 128 unknown && invalidReply dashed &&
+            before.isSome &&
+            (← mirrored "main") == before },
+    { name := "a push of a detached HEAD is refused with status 128, to the upstream and elsewhere"
+      repository := { withRemotes (clean #[("a.txt", "a\n")]) #[] none with head := .detached }
+      holds := do
+        let upstream ← VersionControl.push {}
+        let elsewhere ← VersionControl.push { target := some ⟨"origin", "main"⟩ }
+        return refusedWith 128 upstream && refusedWith 128 elsewhere &&
+            (← mirrored "main").isNone },
+    { name :=
+        "a push of an unborn branch is refused with status 128 to its upstream, and with status 1 elsewhere"
+      repository :=
+        withRemotes { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] } #[] none
+      holds := do
+        let upstream ← VersionControl.push {}
+        let elsewhere ← VersionControl.push { target := some ⟨"origin", "main"⟩ }
+        return refusedWith 128 upstream && refusedWith 1 elsewhere && (← mirrored "main").isNone },
+    { name :=
+        "the remotes are each remote in byte order with its remote-tracking branches, HEAD never among them"
+      repository := behindRepository
+      holds := do
+        let _ ← VersionControl.fetch {}
+        return (← remotes) ==
+            .ok
+              #[{ name := "mirror", branches := #["main"] },
+                { name := "origin", branches := #["main"] }] }]
+
 /-- The interface's properties. -/
 def properties : List Property :=
   [{  name :=
@@ -1328,7 +1643,8 @@ def properties : List Property :=
     worktreeProperties ++
     historyProperties ++
     discardProperties ++
-    commitProperties
+    commitProperties ++
+    remoteProperties
 
 end Editor.VersionControlContract
 

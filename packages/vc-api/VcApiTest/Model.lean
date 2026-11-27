@@ -21,9 +21,13 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   them: where a discarded hunk is found, nearest its row in git's order,
   and what discarding files and untracked files does; and each kind of
   commit with its switches and author, a message cleaned as git cleans it,
-  the refusals in git's order, and a commit's full message;
+  the refusals in git's order, and a commit's full message; and the
+  remotes: the status's upstream and divergence, a remote-tracking name
+  and `@{upstream}` resolved, the remotes, a log range, and what a fetch, a
+  pull and a push do in each case of their order;
 - `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): a commit's
-  dashed target and malformed author refused before anything runs; its hunk
+  dashed target and malformed author, and a fetch's, a push's and a log
+  range's dashed names, refused before anything runs; its hunk
   helpers, a hunk located to discard with its context from the working
   file and partial hunks that change only the selected lines when staged,
   unstaged or discarded on the model, or are none; the backend

@@ -11,8 +11,11 @@ repository (`VcApiTest/Fake.lean`, the interface library `vc-api`'s fake)
 would make git print it: `Repository.porcelain` prints the status as git
 prints it with the git implementation's flags, so the real parser reads the
 model's status (`VersionControl/Porcelain.lean`),
-`Repository.worktreePorcelain` the worktree list, and `Repository.logPrinted`
-`HEAD`'s log as the log's format prints it; `blobId` names a blob as
+`Repository.worktreePorcelain` the worktree list, `Repository.logPrinted`
+`HEAD`'s log as the log's format prints it, `Repository.logRangePrinted` a
+log range, and `remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted` and
+`upstreamPrinted` what the remotes' and the upstream's reads print;
+`blobId` names a blob as
 the job model does; and `Repository.jobModel` is the job model (`JobModel`,
 `Editor/Job/Model.lean`) whose process scripts answer the git
 implementation's command lines in a repository, so the git implementation
@@ -74,8 +77,9 @@ def listing : FileState → Nat
   | .untracked => 2
 
 /-- What the git implementation's status read (`Git.statusArguments`)
-prints of `repository`: the `branch.oid` and `branch.head` headers, then a
-record for each file in git's order. -/
+prints of `repository`: the `branch.oid` and `branch.head` headers, the
+`branch.upstream` header and, when the divergence is there, `branch.ab`,
+then a record for each file in git's order. -/
 def porcelain (repository : Repository) : ByteArray :=
   let status := repository.status
   let oid := if repository.committed.isEmpty then "(initial)" else zeros
@@ -85,7 +89,15 @@ def porcelain (repository : Repository) : ByteArray :=
     | .detached => "(detached)"
   let listed :=
     (List.range 3).toArray.flatMap fun place => status.files.filter (listing ·.state == place)
-  (s!"# branch.oid {oid}\x00# branch.head {head}\x00" ++
+  let upstream :=
+    match status.upstream with
+    | some upstream =>
+      s!"# branch.upstream {upstream.name}\x00" ++
+        match upstream.divergence with
+        | some counts => s!"# branch.ab +{counts.ahead} -{counts.behind}\x00"
+        | none => ""
+    | none => ""
+  (s!"# branch.oid {oid}\x00# branch.head {head}\x00" ++ upstream ++
       String.join (listed.map record).toList).toUTF8
 
 /-- A run of `git` that exits 0 having written `stdout`. -/
@@ -105,17 +117,57 @@ def worktreePorcelain (repository : Repository) : ByteArray :=
           | .detached => "detached"
         s!"worktree {worktree.path}\x00HEAD {zeros}\x00{head}\x00\x00") |>.toUTF8
 
+/-- What git prints of `entries` with `Git.logFormat`: a record a line, its
+id, its parents separated by spaces, its author, its author time and its
+subject, separated by NULs. -/
+def printedLog (entries : Array LogEntry) : ByteArray :=
+  String.join
+      (entries.toList.map fun entry =>
+        s!"{entry.id}\x00{" ".intercalate entry.parents.toList}\x00{entry.authored.author}\x00" ++
+          s!"{entry.authored.time}\x00{entry.authored.subject}\n") |>.toUTF8
+
 /-- What the git implementation's log read (`Git.logArguments`) prints of
 `HEAD`'s log in `repository`, at most `limit` commits, as git prints it with
 `Git.logFormat`: a record a line, its id, its parents separated by spaces,
 its author, its author time and its subject, separated by NULs; nothing for
 an unborn `HEAD`. -/
 def logPrinted (repository : Repository) (limit : Nat) : ByteArray :=
-  let entries := (repository.logOf "HEAD" limit).toOption.getD #[]
+  printedLog ((repository.logOf "HEAD" limit).toOption.getD #[])
+
+/-- What the git implementation's log range read (`Git.logRangeArguments`)
+prints of `base..tip` in `repository`, at most `limit` commits, as
+`logPrinted` prints a log; nothing when a name is not a commit. -/
+def logRangePrinted (repository : Repository) (base tip : String) (limit : Nat) : ByteArray :=
+  printedLog ((repository.logRangeOf base tip limit).toOption.getD #[])
+
+/-- What `git remote` prints of `repository`: each remote's name a line, in
+byte order. -/
+def remotesPrinted (repository : Repository) : ByteArray :=
+  String.join (repository.remotesOf.toList.map (·.name ++ "\n")) |>.toUTF8
+
+/-- What `git for-each-ref --format=%(refname) refs/remotes/`
+(`Git.remoteRefsArguments`) prints of `repository`: each remote-tracking
+branch's full ref a line, in byte order. -/
+def remoteRefsPrinted (repository : Repository) : ByteArray :=
   String.join
-      (entries.toList.map fun entry =>
-        s!"{entry.id}\x00{" ".intercalate entry.parents.toList}\x00{entry.authored.author}\x00" ++
-          s!"{entry.authored.time}\x00{entry.authored.subject}\n") |>.toUTF8
+      (((repository.tracking.map (·.1)).qsort fun a b => decide (a < b)).toList.map
+        (s!"refs/remotes/{·}\n")) |>.toUTF8
+
+/-- What `git symbolic-ref --quiet HEAD` (`Git.headRefArguments`) prints of
+`repository`: the checked-out branch's full ref, born or not; none when
+detached, where it exits 1. -/
+def headRefPrinted (repository : Repository) : Option ByteArray :=
+  repository.checkedOut.map (s!"refs/heads/{·}\n".toUTF8)
+
+/-- What the upstream's read of `branch` (`Git.upstreamArguments`) prints of
+`repository`: nothing for a branch with no commit, a NUL for one with no
+upstream, else the remote, a NUL and the merged ref. -/
+def upstreamPrinted (repository : Repository) (branch : String) : ByteArray :=
+  if (repository.branchTip branch).isNone then .empty
+  else
+    match repository.upstreams.find? (·.1 == branch) with
+    | some (_, remote, merge) => s!"{remote}\x00refs/heads/{merge}\n".toUTF8
+    | none => "\x00\n".toUTF8
 
 end Repository
 

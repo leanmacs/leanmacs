@@ -133,6 +133,23 @@ def versionControlParserChecks : List Check :=
                     { path := "c.txt", state := .changed (some .added) none }] } },
     { name := "a copy record is refused, since the command line pins copies off"
       run := pure (refusedQuoting porcelainCopied "c.txt") },
+    { name := "a branch with an upstream reads its name and the ahead and behind counts git printed"
+      run :=
+        pure <|
+          parse porcelainTracking ==
+            some
+              { head := .branch "main"
+                upstream := some { name := "origin/main", divergence := some ⟨1, 2⟩ } } },
+    { name := "an upstream git prints no counts for, its branch not fetched, reads with none"
+      run :=
+        pure <|
+          parse porcelainUpstreamGone ==
+            some { head := .branch "main", upstream := some { name := "origin/main" } } },
+    { name := "a branch.ab header that is not two counts is refused, quoting the record"
+      run :=
+        pure <|
+          refusedQuoting (porcelainUpstreamGone ++ "# branch.ab +? -?\x00") "branch.ab +? -?" &&
+            parse (porcelainUpstreamGone ++ "# branch.ab +1\x00") == none },
     { name := "output with no branch.head header is refused"
       run := pure (parse "? a.txt\x00" == none) },
     { name := "output that is not UTF-8 is refused"

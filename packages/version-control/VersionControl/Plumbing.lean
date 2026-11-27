@@ -4,8 +4,8 @@ import VersionControl.Porcelain
 /-!
 # Reading git's plumbing
 
-The pure readers of what the git implementation's worktree, branch and
-change runs print (`VersionControl/Git.lean`), beside the reader of
+The pure readers of what the git implementation's worktree, branch,
+change, remote and upstream runs print (`VersionControl/Git.lean`), beside the reader of
 its status (`VersionControl/Porcelain.lean`). Each is tested on
 output git printed, checked in as fixtures with the commands that made it
 (`VersionControlTest.versionControlParserChecks`).
@@ -47,6 +47,27 @@ is `A`, `M`, `D` or `T` (a type change) with one path. A change whose two
 ids are equal changed its mode alone, kept its content, and is dropped.
 A record with too few fields, a status that names two paths, a missing
 path and output that is not UTF-8 are refused.
+
+## The remotes
+
+`parseRemotes` reads two runs: `git remote`, a remote's name a line, and
+`git for-each-ref --format=%(refname) refs/remotes/`, a remote-tracking
+ref's full name a line. Each ref is given to the longest remote name it
+starts with, then `/`, so a remote whose name holds a `/` takes its own;
+the rest is the branch's name, which may hold a `/` too. `refs/remotes/<r>/HEAD`,
+which git makes on a fetch, is left out, and a ref of no remote is passed
+over. The remotes are sorted in byte order, as git prints them, and each
+one's branches too. A line outside `refs/remotes/` and output that is not
+UTF-8 are refused.
+
+## The upstream
+
+`parseUpstream` reads `git for-each-ref
+--format=%(upstream:remotename)%00%(upstream:remoteref) refs/heads/<b>`:
+nothing for a branch with no ref, which is an unborn one (`unborn`); a NUL
+alone for a branch with no upstream (`none`); otherwise the remote, `.` for
+a local branch, a NUL and the merged ref (`at`). Two lines, a line with one
+half or with no NUL, and output that is not UTF-8 are refused.
 
 ## The batch
 
@@ -221,5 +242,73 @@ def readObjects :
 bytes ("The batch", in the module docs), or why it cannot be read. -/
 def parseBatch (bytes : ByteArray) : Except String (Array (String × ByteArray)) :=
   readObjects (bytes.size + 1) bytes 0 #[]
+
+/-- The ref name every remote-tracking branch's full name starts with. -/
+def remotesPrefix : String :=
+  "refs/remotes/"
+
+/-- What `git remote` and `git for-each-ref --format=%(refname)
+refs/remotes/` printed, read ("The remotes", in the module docs), or why it
+cannot be read. -/
+def parseRemotes (names refs : ByteArray) : Except String (Array Remote) := do
+  let some names := String.fromUTF8? names | throw "a remote's name is not UTF-8"
+  let some refs := String.fromUTF8? refs | throw "a ref name is not UTF-8"
+  let names := ((names.splitOn "\n").filter (!·.isEmpty)).toArray.qsort fun a b => decide (a < b)
+  let tracked ←
+    ((refs.splitOn "\n").filter (!·.isEmpty)).toArray.mapM fun line =>
+        if line.startsWith remotesPrefix then pure (line.drop remotesPrefix.length).toString
+        else throw s!"a ref outside {remotesPrefix}: {line.quote}"
+  let ownerOf (ref : String) : Option String :=
+    (names.filter fun name => ref.startsWith (name ++ "/")).foldl
+      (fun (best : Option String) name =>
+        match best with
+        | some kept => if name.length > kept.length then some name else some kept
+        | none => some name)
+      none
+  return names.map fun name =>
+      { name
+        branches :=
+          (tracked.filterMap fun ref =>
+                if ownerOf ref == some name then
+                  let branch := (ref.drop (name.length + 1)).toString
+                  if branch == "HEAD" then none else some branch
+                else none).qsort
+            fun a b => decide (a < b) }
+
+/-- A branch's upstream, as `git for-each-ref
+--format=%(upstream:remotename)%00%(upstream:remoteref) refs/heads/<b>`
+prints it. -/
+inductive BranchUpstream where
+  /-- The branch has no commit: git printed nothing, for it has no ref. -/
+  | unborn
+  /-- The branch has no upstream. -/
+  | none
+  /-- The upstream is the ref `ref` of the remote `remote`, `.` for a local
+  branch. -/
+  | at (remote ref : String)
+  deriving DecidableEq, Repr
+
+/-- What `git for-each-ref
+--format=%(upstream:remotename)%00%(upstream:remoteref) refs/heads/<b>`
+printed, read ("The upstream", in the module docs), or why it cannot be
+read. -/
+def parseUpstream (bytes : ByteArray) : Except String BranchUpstream := do
+  let some text := String.fromUTF8? bytes | throw "an upstream is not UTF-8"
+  match (text.splitOn "\n").filter (!·.isEmpty) with
+  | [] =>
+    return .unborn
+  | [line] =>
+    match line.splitOn "\x00" with
+    | ["", ""] =>
+      return .none
+    | [remote, ref] =>
+      if remote.isEmpty || ref.isEmpty then
+        throw s!"an upstream with one half: {line.quote}"
+      else
+        return .at remote ref
+    | _ =>
+      throw s!"an upstream that is not two NUL-separated fields: {line.quote}"
+  | _ =>
+    throw s!"an upstream of more than one line: {text.quote}"
 
 end Editor.VersionControl.Plumbing

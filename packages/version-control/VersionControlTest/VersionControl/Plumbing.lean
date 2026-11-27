@@ -64,6 +64,20 @@ def batchTwo : ByteArray :=
   "b15bec5cc12be2d6c08c29b7fb19d58f8af19499 blob 14\nline\nwith".toUTF8 ++ ByteArray.mk #[0] ++
     "nul\n\ne69de29bb2d1d6434b8b29ae775ad8c2e48c5391 blob 0\n\n".toUTF8
 
+/-- What `git remote` printed in `porcelainTracking`'s repository once `git
+remote add empty ../nowhere.git` and `git remote add team/one
+../remote.git` were run, a branch `feature/x` pushed to `remote.git` from
+its clone, and `git fetch team/one` run. -/
+def remoteNames : String :=
+  "empty\norigin\nteam/one\n"
+
+/-- What `git for-each-ref --format=%(refname) refs/remotes/` printed in
+the same repository: each remote's `HEAD`, which a fetch makes, among the
+branches. -/
+def remoteRefs : String :=
+  "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/remotes/team/one/HEAD\n" ++
+    "refs/remotes/team/one/feature/x\nrefs/remotes/team/one/main\n"
+
 /-- The checks of the readers of git's plumbing
 (`VersionControl/Plumbing.lean`), on the fixtures. -/
 def versionControlPlumbingChecks : List Check :=
@@ -141,6 +155,32 @@ def versionControlPlumbingChecks : List Check :=
               #[("b15bec5cc12be2d6c08c29b7fb19d58f8af19499",
                   "line\nwith".toUTF8 ++ ByteArray.mk #[0] ++ "nul\n".toUTF8),
                 ("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", ByteArray.empty)] },
+    { name :=
+        "the remotes read in byte order, each with its branches: a remote whose name holds a / takes its own refs, a branch with a / is whole, HEAD is left out, and a remote with no branch has none"
+      run :=
+        pure <|
+          (VersionControl.Plumbing.parseRemotes remoteNames.toUTF8 remoteRefs.toUTF8).toOption ==
+            some
+              #[{ name := "empty" }, { name := "origin", branches := #["main"] },
+                { name := "team/one", branches := #["feature/x", "main"] }] },
+    { name := "a remote-tracking ref outside refs/remotes/ is refused"
+      run :=
+        pure <|
+          VersionControl.Plumbing.parseRemotes "origin\n".toUTF8 "refs/heads/main\n".toUTF8 matches
+            .error _ },
+    { name :=
+        "an upstream reads as git printed it: a remote and its merged ref, a local branch's under ., none as a NUL alone, and an unborn branch as nothing; a line with one half or no NUL, and two lines, are refused"
+      run :=
+        pure <|
+          let read (printed : String) :=
+            (VersionControl.Plumbing.parseUpstream printed.toUTF8).toOption
+          read "origin\x00refs/heads/main\n" == some (.at "origin" "refs/heads/main") &&
+            read ".\x00refs/heads/loc\n" == some (.at "." "refs/heads/loc") &&
+            read "\x00\n" == some .none &&
+            read "" == some .unborn &&
+            read "origin\x00\n" == none &&
+            read "origin\n" == none &&
+            read "a\x00b\nc\x00d\n" == none },
     { name :=
         "a batch naming an id missing, an object that is not a blob, or content cut short is refused"
       run :=

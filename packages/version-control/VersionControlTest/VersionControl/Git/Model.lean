@@ -1,6 +1,7 @@
 import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.HistoryRead
+import VersionControl.Plumbing
 import VersionControl.Porcelain
 import VersionControl.StatusTree
 import VersionControlTest.Check
@@ -80,6 +81,45 @@ def gitModelChecks : List Check :=
             ((VersionControl.Git.handler "git" "/r" (.log "HEAD" limit) :
                     JobM (Except VersionControl.Error (Array VersionControl.LogEntry))).runModel
                 (repository.jobModel "git" "/r")).1
-          logged == .finished (repository.logOf "HEAD" limit) }]
+          logged == .finished (repository.logOf "HEAD" limit) },
+    { name :=
+        "the real parser reads what the model prints of a branch with an upstream as the model's status: behind, diverged, not fetched, and none"
+      run :=
+        pure <|
+          let fetched (repository : VersionControl.Model.Repository) :=
+            (VersionControl.Model.handle (.fetch { remote := some "origin" }) repository).2
+          [fetched VersionControlContract.behindRepository,
+                fetched VersionControlContract.divergedRepository,
+                { VersionControlContract.behindRepository with tracking := #[] },
+                VersionControlContract.aheadRepository,
+                VersionControlContract.clean #[("a.txt", "a\n")]].all
+            fun repository =>
+            (VersionControl.Porcelain.parseStatus repository.porcelain).toOption ==
+              some repository.status },
+    { name :=
+        "the real readers read what the model prints of a log range, of the remotes and of a branch's upstream as the model's own"
+      run :=
+        pure <|
+          let repository :=
+            (VersionControl.Model.handle (.fetch {}) VersionControlContract.divergedRepository).2
+          let local_ :=
+            { repository with
+              branches := #[("loc", "head")]
+              upstreams := repository.upstreams.push ("loc", ".", "main") }
+          let upstreamOf (repository : VersionControl.Model.Repository) (branch : String) :=
+            (VersionControl.Plumbing.parseUpstream (repository.upstreamPrinted branch)).toOption
+          (VersionControl.HistoryRead.parseLog
+                  (repository.logRangePrinted "HEAD" "@{upstream}" 10)).toOption ==
+              (repository.logRangeOf "HEAD" "@{upstream}" 10).toOption &&
+            (VersionControl.HistoryRead.parseLog
+                  (repository.logRangePrinted "@{upstream}" "HEAD" 10)).toOption ==
+              (repository.logRangeOf "@{upstream}" "HEAD" 10).toOption &&
+            (VersionControl.Plumbing.parseRemotes repository.remotesPrinted
+                  repository.remoteRefsPrinted).toOption ==
+              some repository.remotesOf &&
+            upstreamOf local_ "main" == some (.at "origin" "refs/heads/main") &&
+            upstreamOf local_ "loc" == some (.at "." "refs/heads/main") &&
+            upstreamOf { local_ with upstreams := #[] } "main" == some .none &&
+            upstreamOf local_ "gone" == some .unborn }]
 
 end VersionControlTest

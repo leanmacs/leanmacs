@@ -53,11 +53,12 @@ the core's list).
   it bites, the twelve `vc-` ex names, the gutter's three jobs restarted by
   their owner, the three jobs reported, and the one codec, `vc-review`;
 - `versionControlParserChecks`: the reader of git's porcelain status
-  (`VersionControl/Porcelain.lean`), on the fixtures, and the
-  records it refuses;
+  (`VersionControl/Porcelain.lean`), on the fixtures, an upstream with
+  its counts and one not fetched among them, and the records it refuses;
 - `versionControlPlumbingChecks`: the readers of git's plumbing
   (`VersionControl/Plumbing.lean`): the worktree list, the branches,
-  a raw diff and a batch of blobs, and what each refuses;
+  a raw diff, a batch of blobs, the remotes and a branch's upstream, and
+  what each refuses;
 - `versionControlHistoryParserChecks`: the readers of git's history
   (`VersionControl/HistoryRead.lean`): a log, a blame with two
   authors and a commit named twice, and a range-diff of each relation, on
@@ -65,7 +66,8 @@ the core's list).
 - `gitModelChecks`: git's half of that model
   (`VersionControl/Git/Model.lean`): the real parser reads what its
   printer prints as the model's status, in every state and for every
-  repository of the contract;
+  repository of the contract, an upstream's among them, and the real
+  readers its log range, remotes and upstream;
 - `versionControlGitChecks`, `versionControlWorktreeGitChecks`,
   `versionControlHistoryGitChecks` and `versionControlShowChecks`: the git
   implementation (`VersionControl/Git.lean`) on the job model: its
@@ -73,7 +75,9 @@ the core's list).
   prints it (`Repository.jobModel`), the
   command lines it runs for the status and its writes, for worktrees,
   branches and changes, for a log, a blame, a range-diff and a change
-  against no base, and for `show` and `watched`, their environments and limits, and how it
+  against no base, for `show` and `watched`, and for a fetch, a pull, a
+  push (each one plain run under the network environment, terminal prompts
+  off and nothing fed), the remotes and a log range, their environments and limits, and how it
   reads what they answer;
 - `hunkChecks`: the pure core of staging a hunk
   (`VersionControl/Hunk.lean`) and the patch the git implementation

@@ -211,6 +211,25 @@ def vcApiChecks : List Check :=
               invalid { author := some "b <b@example.com>", kind := .fixup "abc123" } == none &&
               invalid { message := "-m\n", kind := .amend } == none &&
               (VersionControl.Request.fullMessage "-x").invalid? == some "-x starts with -" &&
-              (VersionControl.Request.fullMessage "HEAD").invalid? == none }]
+              (VersionControl.Request.fullMessage "HEAD").invalid? == none },
+      { name :=
+          "a fetch of a dashed remote, a push to a dashed remote or branch and a log range of a dashed name are refused before anything runs; a well-formed fetch, push and range, a fetch of every remote, a push to the upstream and a pull are not"
+        run :=
+          pure <|
+            let invalid (request : VersionControl.Request) := request.invalid?
+            invalid (.fetch { remote := some "-o" }) == some "-o starts with -" &&
+              invalid (.push { target := some ⟨"-o", "main"⟩ }) == some "-o starts with -" &&
+              invalid (.push { target := some ⟨"origin", "--all"⟩ }) ==
+                some "--all starts with -" &&
+              invalid (.logRange "-x" "HEAD" 10) == some "-x starts with -" &&
+              invalid (.logRange "HEAD" "-y" 10) == some "-y starts with -" &&
+              invalid (.fetch { remote := some "origin" }) == none &&
+              invalid (.fetch {}) == none &&
+              invalid (.push { target := some ⟨"origin", "feature"⟩, forceWithLease := true }) ==
+                none &&
+              invalid (.push {}) == none &&
+              invalid (.pull { rebase := true }) == none &&
+              invalid (.logRange "HEAD" "@{upstream}" 10) == none &&
+              invalid .remotes == none }]
 
 end VcApiTest

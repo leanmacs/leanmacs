@@ -14,7 +14,9 @@ a job: each run is one `Process.runWithin` (`Editor/Job.lean`), or a fed
 blobs and the empty tree, one for each request but `fileAt`, which is two, `changes`, which is
 five, or four against no base, `addWorktree`, which is up to three, `log`,
 which is two, `blame`, which is up to three, `rangeDiff`, which is
-four, and `fullMessage`, which is two, so the child gets its directory's environment, and
+four, `fullMessage`, which is two, `pull` and `push` to the upstream,
+which are three, `push` elsewhere and `remotes`, which are two, and
+`logRange`, which is three, so the child gets its directory's environment, and
 is killed with its process group when the job is cancelled. No new binding is needed. Its model is
 `VersionControl/Model.lean`, and both are held to the contract
 (`VersionControl/Contract.lean`).
@@ -187,6 +189,44 @@ change:
 - **removeWorktree**: `git -c status.showUntrackedFiles=normal worktree
   remove <path>`. Under a user's `status.showUntrackedFiles=no`, git would
   not see an untracked file, and would delete it with the worktree.
+- **fetch**: `git fetch <remote>`, or `git fetch --all` for every remote,
+  one network run (below).
+- **The upstream's reads** (`upstreamIn`): `git symbolic-ref --quiet
+  HEAD`, which prints the checked-out branch's full ref, an unborn one's
+  too, and exits 1 when `HEAD` is detached (`fatal: You are not currently
+  on a branch.`, 128); then `git for-each-ref
+  --format=%(upstream:remotename)%00%(upstream:remoteref)
+  refs/heads/<b>`, read by `parseUpstream` (`VersionControl/Plumbing.lean`):
+  nothing for an unborn branch (`fatal: <b> has no commit yet`, 128), a NUL
+  alone for no upstream (`fatal: The current branch <b> has no upstream
+  branch.`, 128), else its remote and merged ref. A branch's name holds no
+  glob character, so the pattern matches it alone. The implementation
+  reads them itself, so git's own no-upstream pull, which fetches `origin`
+  and then fails, never runs, and the refusals are the model's exactly.
+- **pull**: the upstream's reads, then `git pull --no-rebase --ff-only
+  <remote> <ref>`, or `git pull --rebase <remote> <ref>`. `--no-rebase`
+  pins a user's `pull.rebase`, and `--ff-only` refuses a merge, which this
+  interface never makes: a diverged branch is refused (128, `fatal: Not
+  possible to fast-forward, aborting.`). The explicit remote and ref fetch
+  that one branch and move its remote-tracking branch alone. `--rebase`
+  passes straight to git, which refuses it with a changed tracked file
+  before anything is fetched.
+- **push**: to the upstream, the upstream's reads; elsewhere, the head
+  ref's read alone. Then `git push`, `--force-with-lease` and
+  `--set-upstream` when asked, in that order, then the remote and an
+  explicit refspec, `refs/heads/<b>:<ref>`, the upstream's merged ref or
+  `refs/heads/<branch>` of the target, so `push.default`,
+  `remote.pushDefault` and `branch.<b>.pushRemote` change nothing. An
+  unborn branch's push elsewhere is git's own refusal (1, `error: src
+  refspec refs/heads/<b> does not match any`).
+- **remotes**: `git remote`, the names sorted, then `git for-each-ref
+  --format=%(refname) refs/remotes/`, read together by `parseRemotes`;
+  `refs/remotes/<r>/HEAD`, which a fetch makes, is left out.
+- **logRange**: each of its names resolved as `changes` resolves a name,
+  then `git rev-list --first-parent --max-count=<limit>
+  --no-commit-header --encoding=UTF-8 --format=… <tip> ^<base> --`, read by
+  `parseLog` as a log is. git walks the tip's first parents and leaves out
+  every ancestor of the base; once one is met, all below it are too.
 - **Before any run**, `Request.invalid?` refuses a name that starts with
   `-` and a relative worktree path, so no name is read as an option.
 - **The patch** (`patch path hunk reverse`) is pure: a `diff --git` header
@@ -210,6 +250,17 @@ change:
   `GIT_LITERAL_PATHSPECS`: git hands its environment to hooks, and a hook
   running `git diff -- '*.rs'` must see a pattern. A commit passes no
   pathspec, so nothing is lost.
+- **A network run** (`runNetwork`, a fetch's, a pull's or a push's) is one
+  plain `Process.runWithin` of `networkCommand`, fed nothing, so its
+  standard input is closed (the process rules: only a fed run has a pipe),
+  under `networkEnvironment`: `commitEnvironment`, since git hands it to a
+  `pre-push` hook or a rebase's, which must see pathspecs as patterns, with
+  `GIT_TERMINAL_PROMPT=0`, so git never prompts on a terminal. Credential
+  helpers, `GIT_ASKPASS` and agents in the editor's environment still work:
+  nothing else is removed. A named gap: ssh reads a passphrase or a host
+  key's question from the terminal device, not from git; the child runs in
+  its own process group with no input, so such a prompt is stopped or
+  refused, and the run ends at `networkTime` at the latest.
 - **The limits**: `statusOutput` (16 MiB) of each stream and `gitTime`
   (30 s), named constants of policy. A run past either is `couldNotRun`
   with `outputTooLarge` or `timedOut`, never a parse of output cut short.
@@ -218,7 +269,9 @@ change:
   hook runs could leave `index.lock` behind. Making and removing a
   worktree run under `commitEnvironment` and `worktreeTime` (10 minutes):
   checking out a large tree takes time, and git runs the `post-checkout`
-  hook, which must see pathspecs as patterns. A change's streams are held
+  hook, which must see pathspecs as patterns. A fetch, a pull and a push
+  have `networkTime` (10 minutes): a large repository's fetch, a `pre-push`
+  hook. A change's streams are held
   to `statusOutput` too, so its contents together are; past it the change
   could not run, never a partial one.
 
@@ -233,7 +286,9 @@ change:
   decoded by the store's escape rule (`File.decodeBytes`). A refused commit
   is `failed` with its standard error and then its standard output: git
   says `nothing to commit` on its standard output, and sends a hook's
-  standard output to its standard error.
+  standard output to its standard error. A refused fetch, pull or push is
+  read the same: git's progress and errors are on its standard error, a
+  pull's `Updating` on its standard output.
 -/
 
 namespace Editor.VersionControl.Git
@@ -256,6 +311,11 @@ minutes, for checking out a large tree and its `post-checkout` hook. -/
 def worktreeTime : Nat :=
   600000
 
+/-- How long a fetch, a pull or a push may take, in milliseconds: 10 minutes,
+for a large repository's fetch and a `pre-push` hook. -/
+def networkTime : Nat :=
+  600000
+
 /-- The environment of every git run: the editor's, with `GIT_DIR`,
 `GIT_WORK_TREE` and `GIT_INDEX_FILE` removed, so git answers for the
 directory it runs in and its own index, with `GIT_OPTIONAL_LOCKS=0`, so a
@@ -275,6 +335,54 @@ def statusArguments : Array String :=
 which git would hand its hooks ("The command lines", in the module docs). -/
 def commitEnvironment : Process.Environment :=
   { environment with set := environment.set.filter (·.1 != "GIT_LITERAL_PATHSPECS") }
+
+/-- The environment of a fetch, a pull or a push: `commitEnvironment`, since
+git hands it to hooks (`pre-push`, a rebase's), with `GIT_TERMINAL_PROMPT=0`,
+so git never prompts on a terminal. Credential helpers, `GIT_ASKPASS` and
+agents in the editor's environment still work: nothing else is removed
+("The command lines", in the module docs). -/
+def networkEnvironment : Process.Environment :=
+  { commitEnvironment with set := commitEnvironment.set.push ("GIT_TERMINAL_PROMPT", "0") }
+
+/-- The arguments of a fetch of `spec`'s remote, or of every remote. -/
+def fetchArguments (spec : FetchSpec) : Array String :=
+  match spec.remote with
+  | some remote => #["fetch", remote]
+  | none => #["fetch", "--all"]
+
+/-- The arguments of a pull of `ref` from `remote`: with `--rebase`, or
+`--no-rebase --ff-only`, which pins a user's `pull.rebase` and refuses a
+merge. -/
+def pullArguments (spec : PullSpec) (remote ref : String) : Array String :=
+  if spec.rebase then #["pull", "--rebase", remote, ref]
+  else #["pull", "--no-rebase", "--ff-only", remote, ref]
+
+/-- The arguments of a push of the branch `branch` to `destination` of
+`remote`, an explicit refspec, after `spec`'s switches. -/
+def pushArguments (spec : PushSpec) (branch remote destination : String) : Array String :=
+  #["push"] ++ (if spec.forceWithLease then #["--force-with-lease"] else #[]) ++
+    (if spec.setUpstream then #["--set-upstream"] else #[]) ++
+    #[remote, s!"refs/heads/{branch}:{destination}"]
+
+/-- The arguments of the remotes' names read. -/
+def remoteListArguments : Array String :=
+  #["remote"]
+
+/-- The arguments of the remote-tracking refs' read. -/
+def remoteRefsArguments : Array String :=
+  #["for-each-ref", "--format=%(refname)", "refs/remotes/"]
+
+/-- The arguments of the checked-out branch's read: its full ref, or an exit
+of 1 when `HEAD` is detached. -/
+def headRefArguments : Array String :=
+  #["symbolic-ref", "--quiet", "HEAD"]
+
+/-- The arguments of the upstream's read of the local branch `branch`: its
+remote and merged ref, separated by a NUL. A branch's name holds no glob
+character, so the pattern matches it alone. -/
+def upstreamArguments (branch : String) : Array String :=
+  #["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+    s!"refs/heads/{branch}"]
 
 /-- The arguments of a hunk's apply to the index, fed its patch: reversed for
 an unstage. -/
@@ -431,6 +539,12 @@ def logArguments (id : String) (limit : Nat) : Array String :=
   #["rev-list", "--first-parent", s!"--max-count={limit}", "--no-commit-header", "--encoding=UTF-8",
     logFormat, id, "--"]
 
+/-- The arguments of a log range of the commit `tip` less the ancestors of
+the commit `base`, along first parents, at most `limit` commits. -/
+def logRangeArguments (tip base : String) (limit : Nat) : Array String :=
+  #["rev-list", "--first-parent", s!"--max-count={limit}", "--no-commit-header", "--encoding=UTF-8",
+    logFormat, tip, s!"^{base}", "--"]
+
 /-- The arguments of a blame of `path` at the commit `id`, a user's
 `blame.ignoreRevsFile` cleared. -/
 def blameArguments (id path : String) : Array String :=
@@ -486,6 +600,12 @@ def worktreeCommand (git : String) (root : System.FilePath) (arguments : Array S
 def commitCommand (git : String) (root : System.FilePath) (spec : CommitSpec) : Process.Command :=
   { program := git, arguments := commitArguments spec, environment := commitEnvironment
     directory := root }
+
+/-- The command that runs a fetch, a pull or a push with `arguments` in
+`root`, under `networkEnvironment`. -/
+def networkCommand (git : String) (root : System.FilePath) (arguments : Array String) :
+    Process.Command :=
+  { program := git, arguments, environment := networkEnvironment, directory := root }
 
 /-- `bytes` decoded by the store's escape rule, with trailing white space
 dropped. -/
@@ -717,6 +837,99 @@ def rangeDiffIn (git : String) (root : System.FilePath) (base old new : String) 
   let (base, old, new) := (ids[0]!, ids[1]!, ids[2]!)
   return parsed HistoryRead.parseRangeDiff (← run git root (rangeDiffArguments base old new))
 
+/-- Runs a fetch, a pull or a push with `arguments` in `root`: one plain run,
+fed nothing, so its standard input is closed, under `networkTime`; a
+refusal says git's standard error, then its standard output. -/
+def runNetwork (git : String) (root : System.FilePath) (arguments : Array String) :
+    JobM (Except Error Unit) := do
+  return written
+      (outcome (← Process.runWithin (networkCommand git root arguments) statusOutput networkTime)
+        bothSaid)
+
+/-- The checked-out branch's name, or the refusal of a detached `HEAD`:
+status 128, as git refuses a pull or a push of one. -/
+def headBranchIn (git : String) (root : System.FilePath) : JobM (Except Error String) := do
+  match ← run git root headRefArguments with
+  | .error (.failed (.code 1) _) =>
+    return .error (.failed (.code 128) "fatal: You are not currently on a branch.")
+  | .error error =>
+    return .error error
+  | .ok ran =>
+    let ref := (File.decodeBytes ran.stdout).trimAscii.toString
+    if ref.startsWith Plumbing.headsPrefix then
+      return .ok (ref.drop Plumbing.headsPrefix.length).toString
+    else
+      return .error (.unparsable s!"symbolic-ref printed {ref.quote}")
+
+/-- The checked-out branch, its upstream's remote and merged ref, or the
+refusal of a detached `HEAD`, an unborn branch or one with no upstream, each
+status 128 ("`pull`", in the module docs). -/
+def upstreamIn (git : String) (root : System.FilePath) :
+    JobM (Except Error (String × String × String)) := do
+  let branch ←
+    match ← headBranchIn git root with
+    | .ok branch =>
+      pure branch
+    | .error error =>
+      return .error error
+  match parsed Plumbing.parseUpstream (← run git root (upstreamArguments branch)) with
+  | .error error =>
+    return .error error
+  | .ok .unborn =>
+    return .error (.failed (.code 128) s!"fatal: {branch} has no commit yet")
+  | .ok .none =>
+    return .error
+        (.failed (.code 128) s!"fatal: The current branch {branch} has no upstream branch.")
+  | .ok (.at remote ref) =>
+    return .ok (branch, remote, ref)
+
+/-- A push as `spec` asks ("`push`", in the module docs): the checked-out
+branch to its upstream, or to `spec`'s target. -/
+def pushIn (git : String) (root : System.FilePath) (spec : PushSpec) : JobM (Except Error Unit) :=
+  do
+  let found ←
+    match spec.target with
+    | none =>
+      pure (← upstreamIn git root)
+    | some target =>
+      pure
+          ((← headBranchIn git root).map fun branch =>
+            (branch, target.remote, s!"refs/heads/{target.branch}"))
+  match found with
+  | .error error =>
+    return .error error
+  | .ok (branch, remote, destination) =>
+    runNetwork git root (pushArguments spec branch remote destination)
+
+/-- The log range `base..tip` ("`logRange`", in the module docs): each name
+resolved, then the range read. -/
+def logRangeIn (git : String) (root : System.FilePath) (base tip : String) (limit : Nat) :
+    JobM (Except Error (Array LogEntry)) := do
+  let base ←
+    match ← resolveIn git root base with
+    | .ok id =>
+      pure id
+    | .error error =>
+      return .error error
+  match ← resolveIn git root tip with
+  | .error error =>
+    return .error error
+  | .ok tip =>
+    return parsed HistoryRead.parseLog (← run git root (logRangeArguments tip base limit))
+
+/-- The remotes ("`remotes`", in the module docs): their names, then their
+remote-tracking refs. -/
+def remotesIn (git : String) (root : System.FilePath) : JobM (Except Error (Array Remote)) := do
+  match ← run git root remoteListArguments with
+  | .error error =>
+    return .error error
+  | .ok names =>
+    match ← run git root remoteRefsArguments with
+    | .error error =>
+      return .error error
+    | .ok refs =>
+      return (Plumbing.parseRemotes names.stdout refs.stdout).mapError .unparsable
+
 /-- Makes a worktree ("`addWorktree`", in the module docs): first checks
 whether `branch` is a local branch, refusing a new branch that is one, or
 an existing branch that is not, before `git worktree add` runs; and when
@@ -882,5 +1095,34 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error (.invalid detail)
     | none =>
       fullMessageIn git root revision
+  | request@(.fetch spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      runNetwork git root (fetchArguments spec)
+  | request@(.pull spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      match ← upstreamIn git root with
+      | .error error =>
+        return .error error
+      | .ok (_, remote, ref) =>
+        runNetwork git root (pullArguments spec remote ref)
+  | request@(.push spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      pushIn git root spec
+  | .remotes => remotesIn git root
+  | request@(.logRange base tip limit) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      logRangeIn git root base tip limit
 
 end Editor.VersionControl.Git

@@ -32,7 +32,9 @@ stripped of lines that start with `#`; and a patch's whitespace fixed and
 its context matched loosely; and remote branches guessed for a new worktree
 and every new branch tracking its start, neither of which may change what
 is made; and every commit but `HEAD`'s ignored by blame, through
-`blame.ignoreRevsFile` naming the writer's `<home>/ignore-revs`. It names a user, since no commit runs without
+`blame.ignoreRevsFile` naming the writer's `<home>/ignore-revs`; and a pull
+that rebases unless told not to, and a push to the remote `mirror` unless
+told where, neither of which may change what a pull or a push does. It names a user, since no commit runs without
 one and the writer's own does not reach the editor's runs, and turns
 signing off. The editor runs git under the user's config, so the contract
 runs it under this one. -/
@@ -42,7 +44,9 @@ def pinnedAwayConfig : String :=
     "[user]\n\tname = a\n\temail = a@example.com\n" ++
     "[commit]\n\tgpgSign = false\n\tcleanup = strip\n" ++
     "[apply]\n\twhitespace = fix\n\tignoreWhitespace = change\n" ++
-    "[blame]\n\tignoreRevsFile = ~/ignore-revs\n"
+    "[blame]\n\tignoreRevsFile = ~/ignore-revs\n" ++
+    "[pull]\n\trebase = true\n" ++
+    "[remote]\n\tpushDefault = mirror\n"
 
 /-- `check` handed a home holding `pinnedAwayConfig` as the file `gitconfig`,
 whose path it is also handed, and a repository directory, both its own

@@ -121,6 +121,65 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   and `HEAD` becomes a new commit whose parent it is, its subject
   `subject` and no message of its own, so a branch made from `HEAD` before
   a commit stays where it was.
+- **The status's upstream**: the checked-out branch's entry of `upstreams`
+  named `<remote>/<branch>`, or the branch's own name for a local one
+  (`.`), with its divergence (`divergenceOf`): of `HEAD`'s `ancestors`,
+  how many the upstream's commit (`upstreamTip`: its remote-tracking
+  branch's, or a local upstream's own) lacks, and the reverse, so of all
+  commits, as git counts them; none when `HEAD` is unborn or the tip is not
+  there. None when detached.
+- **`remotes`** (`remotesOf`): each of `remotes` in byte order, its
+  branches the `tracking` entries under `<name>/` that no longer remote
+  name takes, `HEAD` never among them, sorted.
+- **`logRange base tip limit`** (`logRangeOf`): `Request.invalid?` first;
+  both names resolved, or refused as `log` refuses them; then `tip`'s
+  first parents while they are not `ancestors` of `base`, at most `limit`,
+  each with its parents and `authoredOf`.
+- **`fetch spec`** (`fetching`): `Request.invalid?` first; a remote that is
+  not in `remotes` is refused (128, `fatal: '<r>' does not appear to be a
+  git repository`); otherwise each branch of its served repository becomes
+  `tracking`'s `<r>/<b>`. No remote fetches each of `remotes`
+  (`fetchingAll`).
+- **`pull spec`** (`pulling`): refused detached, unborn and with no
+  upstream (`upstreamFor`, each 128), then with `rebase` and a changed
+  tracked file (128), each before anything is fetched; then the upstream's
+  branch alone is fetched (for a remote; its missing branch 1, `fatal:
+  couldn't find remote ref refs/heads/<m>`), and by ancestry: nothing when
+  `HEAD` holds the upstream's commit; a fast-forward when `HEAD` is behind
+  it (`fastForwarded`: `HEAD` frozen as `frozen` freezes it, the target
+  taken out of `commits` and made `HEAD` with its files, parents, author
+  and message, each path whose content differs taking the new content in
+  the index and working tree, or removed, `movedTo`), refused with status 1
+  when such a path is changed in the index or working tree or is untracked
+  on disk (`touched`); diverged without `rebase`, 128; diverged with it
+  (`rebased`), the commits of `logRangeOf target HEAD`, oldest first,
+  merges dropped, each one's change against its first parent applied to
+  the files so far under a fresh id `<id>-rebased`, its author and message
+  kept, the upstream's commit its first new parent. The refusals after the
+  fetch keep the fetched repository, as `restoring` keeps its restored
+  files.
+- **`push spec`** (`pushing`): refused detached (128); unborn, to the
+  upstream 128 and elsewhere 1 (`error: src refspec refs/heads/<b> does
+  not match any`); to the upstream with none 128; a remote that is not
+  there 128. Then, with old the served branch and new `headId`: equal,
+  nothing more; with `forceWithLease` and old not the tracking value (or
+  absent where the tracking value is there, or the reverse), 1 (`!
+  [rejected] … (stale info)`); without it, old there and not an ancestor
+  of new, 1 (`(non-fast-forward)`). Otherwise the served branch and
+  `tracking`'s `<r>/<branch>` become new, and `setUpstream` sets the
+  branch's entry of `upstreams`. A push or a pull to a local upstream (`.`)
+  moves or reads the local branch.
+- **Named gaps of the remotes**: one object store, so a commit only a
+  served repository has is in `commits` and could be resolved by its id
+  before a fetch, where git would not resolve it (no property names an id
+  it did not read from a reply); a fetch never prunes and carries no tags,
+  where git follows the user's `fetch.prune` and tags; git makes
+  `refs/remotes/<r>/HEAD` on a fetch, which the model does not, so a bare
+  remote name resolves in git and not in the model, and `remotes` leaves
+  `HEAD` out of both; the default fetch refspec is assumed; a rebase that
+  conflicts (refused here with status 1, where git stops in the middle of
+  a rebase) or meets a merge (dropped, as git drops it); `rebase.autoStash`;
+  and a lease to a local upstream. No property meets them.
 - **Named gaps of a commit**: signing off always adds a blank line first,
   where git joins a message's last trailer block and does not repeat its
   last trailer; a merge in progress is not modelled; and a commit whose
@@ -131,7 +190,8 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
 
 - **Commits**: `HEAD`'s, whose files are `committed`, its id `headId`, its
   parents `parents` and who wrote it `headAuthored`; the others in
-  `commits`, by id, parents before children, none naming `HEAD`'s, each
+  `commits`, by id, parents before children, none naming `HEAD`'s but a
+  served repository's commit over it, each
   with who wrote it (`Commit.authored`); and each tag of `revisions`, a
   parentless commit of its files whose id is its name.
 - **Who wrote a commit** (`authoredOf`): unless it says otherwise, `a` at
@@ -143,8 +203,17 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
 - **Who commits** (`committer`): `a <a@example.com>`, the contract
   config's user, who signs off and is a new commit's author.
 - **A name resolves** (`resolve`) to `HEAD`'s commit for `HEAD` and the
-  checked-out branch while it is born, to a branch's commit, to a tag, or
-  to a commit's id, `HEAD`'s among them; `fileAt` reads through it.
+  checked-out branch while it is born, to a branch's commit, to a tag, to
+  a remote-tracking branch's commit (after the local branches and tags, as
+  git's order has it), `@{upstream}` to the upstream's commit
+  (`upstreamTip`), or to a commit's id, `HEAD`'s among them; `fileAt` reads
+  through it.
+- **Remotes**: each of `remotes` names a served repository by its key,
+  two remotes may name one, and each served repository's branches name
+  commits of the one graph, a commit of a served repository alone among
+  `commits`, which may be a child of `HEAD`'s; `tracking` holds the
+  remote-tracking branches and `upstreams` each branch's upstream, as
+  git's config holds them.
 - **The merge base** (`mergeBase`) is the first of one commit's ancestors,
   breadth-first, that is also the other's. That is git's answer wherever
   the merge base is unique, as in every property's graph; a criss-cross
@@ -269,7 +338,8 @@ structure Repository where
   /-- The main worktree's directory. -/
   root : System.FilePath := "/r"
   /-- Commits besides `HEAD`'s, by id, parents before children. None names
-  `HEAD`'s commit as a parent. -/
+  `HEAD`'s commit as a parent but a commit a served repository alone has, a
+  child of `HEAD` on a remote. -/
   commits : Array (String × Commit) := #[]
   /-- Branches besides the checked-out one, each a name and a commit's id. -/
   branches : Array (String × String) := #[]
@@ -291,6 +361,20 @@ structure Repository where
   /-- Directories beside the root that hold a file and are no worktree,
   each `/<name>` for the root `/r`: git makes no worktree in one. -/
   occupied : Array System.FilePath := #[]
+  /-- Each remote: its name and the key of the served repository it fetches
+  from and pushes to. Two remotes may name one key. -/
+  remotes : Array (String × String) := #[]
+  /-- Each served repository, by key: its branches, each a name and the id
+  of a commit of the graph (`commits`, or `headId`). A commit only a served
+  repository has is in `commits` too ("The graph", in the module docs). -/
+  served : Array (String × Array (String × String)) := #[]
+  /-- Each remote-tracking branch, `<remote>/<branch>`, and its commit's
+  id. -/
+  tracking : Array (String × String) := #[]
+  /-- Each local branch's upstream: the branch, the remote (`.` for a local
+  branch) and the branch there, as `branch.<b>.remote` and
+  `branch.<b>.merge` less `refs/heads/` say it. -/
+  upstreams : Array (String × String × String) := #[]
   deriving DecidableEq, Repr
 
 /-- `path` with its spelling made one: no empty or `.` component, and each
@@ -423,11 +507,6 @@ def paired (repository : Repository) (files : Array FileStatus) : Array FileStat
         some { file with state := .renamed origin unstaged }
       | _, _ => some file
 
-/-- The status of `repository` ("How it answers", in the module docs). -/
-def status (repository : Repository) : Status :=
-  { head := repository.head
-    files := sorted (repository.paired (repository.paths.flatMap repository.statesOf)) }
-
 /-- `repository` with `path` staged: the working tree's content in the
 index, or the path removed from it when the working tree lacks it. -/
 def stageOne (repository : Repository) (path : String) : Repository :=
@@ -448,21 +527,60 @@ def checkedOut (repository : Repository) : Option String :=
   | .branch name => some name
   | .detached => none
 
+/-- The commit of the local branch `branch`: `HEAD`'s for the checked-out one
+while it is born, another's its own. -/
+def branchTip (repository : Repository) (branch : String) : Option String :=
+  if repository.checkedOut == some branch then
+    if repository.committed.isEmpty then none else some repository.headId
+  else lookup repository.branches branch
+
+/-- The checked-out branch's upstream, the remote (`.` for a local branch)
+and the branch there; none when detached or it has none. -/
+def upstreamOf (repository : Repository) : Option (String × String) := do
+  let branch ← repository.checkedOut
+  let (_, remote, merge) ← repository.upstreams.find? (·.1 == branch)
+  return (remote, merge)
+
+/-- The name of the upstream `merge` of `remote`, as git names it:
+`<remote>/<merge>`, or the branch's own name for a local upstream. -/
+def upstreamNameOf (remote merge : String) : String :=
+  if remote == "." then merge else s!"{remote}/{merge}"
+
+/-- The name of the checked-out branch's upstream, if it has one. -/
+def upstreamName (repository : Repository) : Option String :=
+  repository.upstreamOf.map fun (remote, merge) => upstreamNameOf remote merge
+
+/-- The commit of the checked-out branch's upstream: its remote-tracking
+branch's, or a local upstream's own; none when it is not there. -/
+def upstreamTip (repository : Repository) : Option String := do
+  let (remote, merge) ← repository.upstreamOf
+  if remote == "." then
+    repository.branchTip merge
+  else
+    lookup repository.tracking s!"{remote}/{merge}"
+
 /-- The commit id `name` names ("The graph", in the module docs): `HEAD` and
 the checked-out branch name `HEAD`'s commit while the branch is born, a
-branch its commit, a tag itself, and a commit's id itself, `HEAD`'s among
-them; `none` for a name that is none of these. -/
+branch its commit, a tag itself, a remote-tracking branch its commit,
+`@{upstream}` the upstream's commit (`upstreamTip`), and a commit's id
+itself, `HEAD`'s among them; `none` for a name that is none of these. -/
 def resolve (repository : Repository) (name : String) : Option String :=
   if name == "HEAD" || repository.checkedOut == some name then
     if repository.committed.isEmpty then none else some repository.headId
   else
-    match lookup repository.branches name with
-    | some id => some id
-    | none =>
-      if (lookup repository.revisions name).isSome then some name
-      else
-        if (lookup repository.commits name).isSome then some name
-        else if name == repository.headId && !repository.committed.isEmpty then some name else none
+    if name == "@{upstream}" then repository.upstreamTip
+    else
+      match lookup repository.branches name with
+      | some id => some id
+      | none =>
+        if (lookup repository.revisions name).isSome then some name
+        else
+          match lookup repository.tracking name with
+          | some id => some id
+          | none =>
+            if (lookup repository.commits name).isSome then some name
+            else
+              if name == repository.headId && !repository.committed.isEmpty then some name else none
 
 /-- The files of the commit `id`: `HEAD`'s, a commit's, or a tag's. -/
 def filesAt (repository : Repository) (id : String) : Option (Array (String × String)) :=
@@ -493,6 +611,29 @@ def ancestors (repository : Repository) (id : String) : Array String :=
             #[]
         (seen ++ next, next))
       (#[id], #[id]) |>.1
+
+/-- How `HEAD` stands against its upstream's commit: of `HEAD`'s ancestors,
+how many the upstream's lack, and the reverse, so of all commits, as git
+counts them; none when `HEAD` is unborn or the upstream's commit is not
+there. -/
+def divergenceOf (repository : Repository) : Option Divergence := do
+  if repository.committed.isEmpty then
+    none
+  let tip ← repository.upstreamTip
+  let ours := repository.ancestors repository.headId
+  let theirs := repository.ancestors tip
+  return {
+      ahead := (ours.filter (!theirs.contains ·)).size
+      behind := (theirs.filter (!ours.contains ·)).size }
+
+/-- The status of `repository` ("How it answers", in the module docs): its
+files, and its upstream with how `HEAD` stands against it, none when
+detached. -/
+def status (repository : Repository) : Status :=
+  { head := repository.head
+    files := sorted (repository.paired (repository.paths.flatMap repository.statesOf))
+    upstream :=
+      repository.upstreamName.map fun name => { name, divergence := repository.divergenceOf } }
 
 /-- The merge base of the commits `a` and `b`: the first of `a`'s ancestors,
 breadth-first, that is also `b`'s. Where the merge base is unique, as in
@@ -1057,6 +1198,270 @@ def cleaning (repository : Repository) (paths : Array String) : Repository :=
       repository.worktree.filter fun (path, _) =>
         !(paths.contains path && (lookup repository.index path).isNone) }
 
+/-- The remotes of `repository` (`remotes`): each in byte order, its branches
+the remote-tracking branches under `<name>/` that no longer remote name
+takes, `HEAD` left out, sorted. -/
+def remotesOf (repository : Repository) : Array Remote :=
+  let names := (repository.remotes.map (·.1)).qsort fun a b => decide (a < b)
+  let ownerOf (tracked : String) : Option String :=
+    (names.filter fun name => tracked.startsWith (name ++ "/")).foldl
+      (fun (best : Option String) name =>
+        match best with
+        | some kept => if name.length > kept.length then some name else some kept
+        | none => some name)
+      none
+  names.map fun name =>
+    { name
+      branches :=
+        ((repository.tracking.filterMap fun (tracked, _) =>
+              if ownerOf tracked == some name then
+                  let branch := (tracked.drop (name.length + 1)).toString
+                  if branch == "HEAD" then none else some branch
+              else none).qsort
+          fun a b => decide (a < b)) }
+
+/-- The log range `base..tip` ("`logRange`", in the module docs): `tip` and
+its first parents while they are not ancestors of `base`, newest first, at
+most `limit`, or why it is refused. -/
+def logRangeOf (repository : Repository) (base tip : String) (limit : Nat) :
+    Except Error (Array LogEntry) := do
+  let base ← repository.resolved base
+  let entries ← repository.logOf tip limit
+  let excluded := repository.ancestors base
+  return entries.toList.takeWhile (fun entry => !excluded.contains entry.id) |>.toArray
+
+/-- The served repository the remote `remote` names: its branches; none for
+a remote that is not there. -/
+def servedOf (repository : Repository) (remote : String) : Option (Array (String × String)) := do
+  let key ← lookup repository.remotes remote
+  return (lookup repository.served key).getD #[]
+
+/-- The refusal of a remote that is not there, as git refuses a fetch or a
+push of one: status 128. -/
+def unknownRemote (remote : String) : Error :=
+  .failed (.code 128) s!"fatal: '{remote}' does not appear to be a git repository"
+
+/-- `repository` with the remote `remote` fetched ("`fetch`", in the module
+docs): each of its served repository's branches made its remote-tracking
+branch `<remote>/<branch>`; or the refusal of a remote that is not there. -/
+def fetching (repository : Repository) (remote : String) : Except Error Repository := do
+  let some branches := repository.servedOf remote | throw (unknownRemote remote)
+  return { repository with
+      tracking :=
+        branches.foldl (fun tracking (branch, id) => setting tracking s!"{remote}/{branch}" id)
+          repository.tracking }
+
+/-- `repository` with every remote fetched, in turn. -/
+def fetchingAll (repository : Repository) : Repository :=
+  repository.remotes.foldl
+    (fun (after : Repository) (remote, _) => (after.fetching remote).toOption.getD after) repository
+
+/-- The refusal of a pull or a push to the upstream of the checked-out
+branch, in the order git meets them, or the branch, its upstream's remote
+and branch: detached (128), unborn (128) and with no upstream (128). -/
+def upstreamFor (repository : Repository) : Except Error (String × String × String) := do
+  let some branch :=
+    repository.checkedOut | throw (.failed (.code 128) "fatal: You are not currently on a branch.")
+  if repository.committed.isEmpty then
+    throw (.failed (.code 128) s!"fatal: {branch} has no commit yet")
+  let some (remote, merge) :=
+    repository.upstreamOf | throw (.failed (.code 128) s!"fatal: The current branch {branch} has no upstream branch.")
+  return (branch, remote, merge)
+
+/-- Whether a path git's merge would change to a new content is changed in
+the index or the working tree, or is untracked on disk where it would
+write. -/
+def touched (repository : Repository) (path : String) : Bool :=
+  let committed := lookup repository.committed path
+  match lookup repository.index path with
+  | some (.file content) =>
+    committed != some content || lookup repository.worktree path != some content
+  | some (.conflict ..) => true
+  | none => committed.isSome || (lookup repository.worktree path).isSome
+
+/-- Every path whose content differs between `old` and `new`, in byte
+order. -/
+def changedPaths (old new : Array (String × String)) : Array String :=
+  ((old.map (·.1) ++ new.map (·.1)).qsort fun a b => decide (a < b)).foldl
+      (fun (kept : Array String) path => if kept.back? == some path then kept else kept.push path)
+      #[] |>.filter
+    fun path => lookup old path != lookup new path
+
+/-- `entries` with `path` holding what `make` makes of its content in `files`,
+or without it when `files` lacks it. -/
+def placing {α : Type} (files : Array (String × String)) (entries : Array (String × α))
+    (path : String) (make : String → α) : Array (String × α) :=
+  match lookup files path with
+  | some content => setting entries path (make content)
+  | none => without entries path
+
+/-- `repository` with `HEAD` made the commit whose parents, files, author
+and message are given under `id`, the commit `HEAD` was frozen into the
+graph first, and each path whose content differs between the old `HEAD` and
+the new taking the new content, or removed, in the index and the working
+tree. -/
+def movedTo (repository : Repository) (id : String) (commit : Commit) : Repository :=
+  let after := repository.frozen
+  let paths := changedPaths repository.committed commit.files
+  { after with
+    headId := id
+    parents := commit.parents
+    committed := commit.files
+    headAuthored := commit.authored
+    headMessage := commit.message
+    commits := without after.commits id
+    index := paths.foldl (fun index path => placing commit.files index path Entry.file) after.index
+    worktree :=
+      paths.foldl (fun worktree path => placing commit.files worktree path fun content => content)
+        after.worktree }
+
+/-- `repository` fast-forwarded to the commit `target` ("`pull`", in the
+module docs), or the refusal git gives when a path the merge changes is
+changed in the index or the working tree: status 1. -/
+def fastForwarded (repository : Repository) (target : String) : Except Error Repository := do
+  let some commit := lookup repository.commits target | return repository
+  let blocked := (changedPaths repository.committed commit.files).filter repository.touched
+  unless blocked.isEmpty do
+    throw <|
+        .failed (.code 1) <|
+        "error: Your local changes to the following files would be overwritten by merge:\n" ++
+          String.join (blocked.toList.map (s!"\t{·}\n"))
+  return repository.movedTo target commit
+
+/-- `repository` with `HEAD`'s first-parent commits since its merge base with
+`target` replayed onto `target` ("`pull`", in the module docs): each
+commit's change against its first parent applied to the files so far, under
+a fresh id, `<id>-rebased`, its author and message kept, the last made
+`HEAD`; or a refusal with status 1 when a path it changes is not as its
+first parent had it, a conflict, which is a named gap. -/
+def rebased (repository : Repository) (target : String) : Except Error Repository := do
+  let some targetFiles := repository.filesAt target | return repository
+  let entries ← repository.logRangeOf target repository.headId repository.fuel
+  let replayed := entries.reverse.filter (·.parents.size ≤ 1)
+  let mut files := targetFiles
+  let mut parent := target
+  let mut made : Array (String × Commit) := #[]
+  for entry in replayed do
+    let own := (repository.filesAt entry.id).getD #[]
+    let before := ((entry.parents[0]?).bind repository.filesAt).getD #[]
+    for path in changedPaths before own do
+      if lookup files path != lookup before path then
+        throw (.failed (.code 1) s!"error: could not apply {entry.id}... {path}")
+      files :=
+        match lookup own path with
+        | some content => setting files path content
+        | none => without files path
+    let id := s!"{entry.id}-rebased"
+    let message :=
+      if entry.id == repository.headId then repository.headMessage
+      else ((lookup repository.commits entry.id).map (·.message)).getD ""
+    made :=
+      made.push
+        (id,
+          { parents := #[parent], files := sortedFiles files
+            authored := repository.authoredOf entry.id, message })
+    parent := id
+  let some (last, head) := made.back? | return repository
+  let after := { repository with commits := repository.commits ++ made.pop }
+  return after.movedTo last head
+
+/-- What the pull `spec` asks for comes to in `repository` ("`pull`", in the
+module docs): the reply and the repository after it, the fetched one on the
+refusals after the fetch. -/
+def pulling (repository : Repository) (spec : PullSpec) : Except Error Unit × Repository :=
+  match repository.upstreamFor with
+  | .error error => (.error error, repository)
+  | .ok (_, remote, merge) =>
+    let dirty := repository.status.files.filter (·.state != .untracked)
+    if spec.rebase && !dirty.isEmpty then
+      let unstaged :=
+        dirty.any fun file => file.state matches .changed _ (some _) | .renamed _ (some _)
+      let message :=
+        if unstaged then "error: cannot pull with rebase: You have unstaged changes."
+        else "error: cannot pull with rebase: Your index contains uncommitted changes."
+      (.error (.failed (.code 128) message), repository)
+    else
+      let fetched : Except Error (Repository × String) :=
+        if remote == "." then
+          match repository.branchTip merge with
+          | some id => .ok (repository, id)
+          | none =>
+            .error (.failed (.code 1) s!"fatal: couldn't find remote ref refs/heads/{merge}")
+        else
+          match repository.servedOf remote with
+          | none => .error (unknownRemote remote)
+          | some branches =>
+            match lookup branches merge with
+            | none =>
+              .error (.failed (.code 1) s!"fatal: couldn't find remote ref refs/heads/{merge}")
+            | some id =>
+              .ok
+                ({ repository with
+                    tracking := setting repository.tracking s!"{remote}/{merge}" id },
+                  id)
+      match fetched with
+      | .error error => (.error error, repository)
+      | .ok (fetched, target) =>
+        let head := repository.headId
+        if (fetched.ancestors head).contains target then (.ok (), fetched)
+        else
+          let result :=
+            if (fetched.ancestors target).contains head then fetched.fastForwarded target
+            else
+              if spec.rebase then fetched.rebased target
+              else .error (.failed (.code 128) "fatal: Not possible to fast-forward, aborting.")
+          match result with
+          | .ok after => (.ok (), after)
+          | .error error => (.error error, fetched)
+
+/-- What the push `spec` asks for comes to in `repository` ("`push`", in the
+module docs): the repository after it, or why it is refused, in git's
+order. -/
+def pushing (repository : Repository) (spec : PushSpec) : Except Error Repository := do
+  let (branch, remote, merge) ←
+    match spec.target with
+    | none =>
+      repository.upstreamFor
+    | some target =>
+      do
+        let some branch :=
+          repository.checkedOut | throw (.failed (.code 128) "fatal: You are not currently on a branch.")
+        if target.remote != "." && (repository.servedOf target.remote).isNone then
+          throw (unknownRemote target.remote)
+        if repository.committed.isEmpty then
+          throw (.failed (.code 1) s!"error: src refspec refs/heads/{branch} does not match any")
+        pure (branch, target.remote, target.branch)
+  let new := repository.headId
+  let upstreamSet (after : Repository) : Repository :=
+    if spec.setUpstream then
+      { after with
+        upstreams := (after.upstreams.filter (·.1 != branch)).push (branch, remote, merge) }
+    else after
+  let rejected (why : String) : Error :=
+    .failed (.code 1) s!" ! [rejected]        {branch} -> {merge} ({why})"
+  if remote == "." then
+    let old := repository.branchTip merge
+    if let some old := old then
+      unless (repository.ancestors new).contains old || spec.forceWithLease do
+        throw (rejected "non-fast-forward")
+    return upstreamSet { repository with branches := setting repository.branches merge new }
+  let some branches := repository.servedOf remote | throw (unknownRemote remote)
+  let key := (lookup repository.remotes remote).getD remote
+  let tracked := s!"{remote}/{merge}"
+  let old := lookup branches merge
+  if old != some new then
+    if spec.forceWithLease then
+      if old != lookup repository.tracking tracked then
+        throw (rejected "stale info")
+    else
+      if let some old := old then
+        unless (repository.ancestors new).contains old do
+          throw (rejected "non-fast-forward")
+  return upstreamSet
+      { repository with
+        served := setting repository.served key (setting branches merge new)
+        tracking := setting repository.tracking tracked new }
+
 end Repository
 
 /-- The model's answer to `request` in `repository`, and the repository
@@ -1135,6 +1540,30 @@ def handle : (request : Request) → Repository → request.Reply × Repository
     match request.invalid? with
     | some detail => (.error (.invalid detail), repository)
     | none => ((repository.resolved revision).map repository.messageOf, repository)
+  | request@(.fetch spec), repository =>
+    match request.invalid?, spec.remote with
+    | some detail, _ => (.error (.invalid detail), repository)
+    | none, some remote =>
+      match repository.fetching remote with
+      | .ok after => (.ok (), after)
+      | .error error => (.error error, repository)
+    | none, none => (.ok (), repository.fetchingAll)
+  | request@(.pull spec), repository =>
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none => repository.pulling spec
+  | request@(.push spec), repository =>
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none =>
+      match repository.pushing spec with
+      | .ok after => (.ok (), after)
+      | .error error => (.error error, repository)
+  | .remotes, repository => (.ok repository.remotesOf, repository)
+  | request@(.logRange base tip limit), repository =>
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none => (repository.logRangeOf base tip limit, repository)
 
 /-- The model as an implementation of the port inside a job: each request
 answered as `handle` answers it in `repository`, the repository it gives

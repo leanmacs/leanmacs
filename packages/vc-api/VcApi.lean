@@ -17,9 +17,10 @@ files of a repository have changed and how, to stage or unstage files or
 one hunk of a file, to discard a change from the working tree, to commit
 what is staged (a new commit, `HEAD` amended, extended or reworded, a fixup
 or a squash) and read a commit's message, its worktrees and branches, a
-branch's change against its base, to make and remove a worktree, and a
-branch's history: its log, a file's blame, and two ranges of commits
-compared.
+branch's change against its base, to make and remove a worktree, a
+branch's history: its log, a range of it, a file's blame, and two ranges
+of commits compared, and to fetch, pull and push, with the remotes and how
+the checked-out branch stands against its upstream.
 It is a port like the others (`Editor/Program.lean`): requests, a reply
 type for each, a pure model of a repository (`VcApiTest/Fake.lean`, the
 interface's fake) and a contract every implementation is held to
@@ -39,7 +40,8 @@ against it.
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings. A path the system prints that is not UTF-8 makes a status
   `unparsable`.
-- **A status** (`Status`) is what is checked out (`Head`) and every file
+- **A status** (`Status`) is what is checked out (`Head`), the
+  checked-out branch's upstream (below), and every file
   that differs from it, sorted by path, then by state in the order of
   `FileState.rank`. A path appears once, with one exception: a path
   removed from the index and still on disk is a staged deletion and also
@@ -111,6 +113,51 @@ against it.
   replace `HEAD`, its first parent's (1, nothing to commit, or the commit
   would be made empty); a message blank once cleaned (1). Each is `failed`,
   with everything the system printed.
+- **The status's upstream** (`Upstream`) is the checked-out branch's
+  upstream, named as the system names it (`<remote>/<branch>`, or a local
+  branch's name), and how `HEAD` stands against it (`Divergence`): of
+  `HEAD`'s commits, how many the upstream lacks, and the reverse, counts of
+  all commits, not first parents. The divergence is none when the
+  upstream's commit is not there (its branch not fetched) or `HEAD` is
+  unborn; the upstream is none when the branch has none or `HEAD` is
+  detached.
+- **A revision may be `@{upstream}`**: the checked-out branch's upstream's
+  commit, wherever a revision is asked for.
+- **`fetch spec`** (`FetchSpec`) makes each branch of the remote's
+  repository its remote-tracking branch `<remote>/<branch>`; with no remote
+  it fetches every remote. A remote that is not there is refused with
+  status 128.
+- **`pull spec`** (`PullSpec`) pulls the checked-out branch's upstream. It
+  is refused, in this order: detached (128, `fatal: You are not currently
+  on a branch.`), unborn (128, `fatal: <b> has no commit yet`), with no
+  upstream (128, `fatal: The current branch <b> has no upstream branch.`),
+  and with `rebase` and a changed tracked file (128), before anything is
+  fetched. Then the upstream's branch alone is fetched, and: nothing when
+  `HEAD` holds the upstream's commit; a fast-forward when `HEAD` is behind
+  it, refused with status 1, the fetch kept, when a path it changes is
+  changed in the index or the working tree; and when they have diverged,
+  without `rebase` a refusal with status 128 and nothing merged (merging is
+  out of this interface), with it `HEAD`'s first-parent commits since the
+  merge base replayed onto the upstream's, each keeping its author and
+  message.
+- **`push spec`** (`PushSpec`) pushes the checked-out branch's commit to
+  the target, or to the upstream's remote and branch. It is refused
+  detached (128); unborn, to the upstream as a pull is (128) and elsewhere
+  with status 1 (`error: src refspec refs/heads/<b> does not match any`,
+  git's own); to the upstream with none (128); to a remote that is not
+  there (128). A remote branch that is not an ancestor of the commit is
+  refused with status 1, unless `forceWithLease`, which forces it only
+  when the remote branch is what its remote-tracking branch holds, and is
+  refused with status 1 otherwise. The remote-tracking branch moves with
+  the push, and `setUpstream` makes the target the branch's upstream.
+- **Network requests never wait for input**: a fetch, a pull or a push
+  never prompts; an implementation turns off its own prompts, so a request
+  that would need a password is refused, never left waiting.
+- **`remotes`** is every remote (`Remote`), in byte order, each with its
+  remote-tracking branches, sorted, `HEAD` left out.
+- **`logRange base tip limit`** is `tip` and its first parents that are not
+  ancestors of `base`, newest first, at most `limit`, each a `LogEntry`; a
+  name that is not a commit is refused as `log` refuses it.
 - **`fullMessage revision`** is the message of the commit `revision` names,
   as stored: its subject and body, every line feed kept, decoded by the
   store's escape rule. A name that is not a commit, an unborn `HEAD` among
@@ -180,7 +227,9 @@ against it.
   worktree and one holding a modified or untracked file refuse it, and
   nothing changes.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
-  start, a range's base and tips, a fixup's or a squash's target), which a
+  start, a range's base and tips, a fixup's or a squash's target, a
+  fetch's remote, a push's target remote and branch, a log range's base
+  and tip), which a
   system could read as an option, a worktree path that is not absolute,
   and a commit's author that is not `Name <email>` (a name that is not
   blank, ` <`, and an end of `>`), said `<author> is not Name <email>`,
@@ -196,9 +245,10 @@ both implementations behind it; none goes in ahead of them.
 
 | Addition | Where |
 |---|---|
-| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); and a commit's full message (`fullMessage`) (magit-porcelain phase 4) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
+| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); a commit's full message (`fullMessage`) (magit-porcelain phase 4); and fetching, pulling and pushing (`fetch`, `pull`, `push`), the remotes (`remotes`) and a log range (`logRange`), with the status's upstream (magit-porcelain phase 5) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
 | Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
 | Another kind of commit, or another switch | A constructor of `CommitKind`, or a field of `CommitFlags` (magit-porcelain phase 4's kinds and switches are there), its clause in the model's `committing` and in git's `commitArguments`, and a property of the contract; no new request |
+| Another switch of a fetch, a pull or a push | A field of `FetchSpec`, `PullSpec` or `PushSpec`, its clause in the model and in git's arguments, and a property of the contract; no new request |
 | Another way a request fails | A constructor of `Error`, with its sentence in `Error.describe`; one refused before anything runs is a case of `Request.invalid?` |
 | Another system (jj) | A handler of these requests, held to the contract; nothing here |
 
@@ -347,6 +397,25 @@ inductive Head where
   | detached
   deriving DecidableEq, Repr
 
+/-- How the checked-out branch stands against its upstream: counts of all
+commits, not first parents. -/
+structure Divergence where
+  /-- How many commits of `HEAD` the upstream lacks. -/
+  ahead : Nat
+  /-- How many commits of the upstream `HEAD` lacks. -/
+  behind : Nat
+  deriving DecidableEq, Repr
+
+/-- The checked-out branch's upstream ("The rules", in the module docs). -/
+structure Upstream where
+  /-- Its name as the system names it: `<remote>/<branch>`, or a local
+  branch's name. -/
+  name : String
+  /-- How `HEAD` stands against it; none when its commit is not there or
+  `HEAD` is unborn. -/
+  divergence : Option Divergence := none
+  deriving DecidableEq, Repr
+
 /-- What is checked out and every file that differs from it, sorted
 (`sorted`). -/
 structure Status where
@@ -354,6 +423,9 @@ structure Status where
   head : Head
   /-- The files that differ. -/
   files : Array FileStatus := #[]
+  /-- The checked-out branch's upstream; none when it has none or `HEAD` is
+  detached. -/
+  upstream : Option Upstream := none
   deriving DecidableEq, Repr
 
 /-- Why a request failed. -/
@@ -646,6 +718,49 @@ inductive Discard where
   | untracked (paths : Array String)
   deriving DecidableEq, Repr
 
+/-- A remote: its name and its remote-tracking branches. -/
+structure Remote where
+  /-- Its name. -/
+  name : String
+  /-- Its remote-tracking branches' names, without `<name>/`, sorted, `HEAD`
+  left out. -/
+  branches : Array String := #[]
+  deriving DecidableEq, Repr
+
+/-- A branch of a remote's repository. -/
+structure RemoteBranch where
+  /-- The remote's name. -/
+  remote : String
+  /-- The branch's name there. -/
+  branch : String
+  deriving DecidableEq, Repr
+
+/-- What a fetch asks for ("The rules", in the module docs). -/
+structure FetchSpec where
+  /-- The remote to fetch from; none fetches every remote. -/
+  remote : Option String := none
+  deriving DecidableEq, Repr
+
+/-- What a pull from the checked-out branch's upstream asks for ("The
+rules", in the module docs). -/
+structure PullSpec where
+  /-- Replay `HEAD`'s commits onto the upstream when they have diverged
+  (`--rebase`), passed straight to the system. -/
+  rebase : Bool := false
+  deriving DecidableEq, Repr
+
+/-- What a push of the checked-out branch asks for ("The rules", in the
+module docs). -/
+structure PushSpec where
+  /-- The remote and branch to push to; none pushes to the upstream. -/
+  target : Option RemoteBranch := none
+  /-- Force it, but only when the remote branch is what its remote-tracking
+  branch holds (`--force-with-lease`). -/
+  forceWithLease : Bool := false
+  /-- Make the target the branch's upstream (`--set-upstream`). -/
+  setUpstream : Bool := false
+  deriving DecidableEq, Repr
+
 /-- What may be asked of a repository. -/
 inductive Request where
   /-- What is checked out, and every file that differs from it. -/
@@ -688,6 +803,17 @@ inductive Request where
   /-- The message of the commit `revision` names, as stored: its subject and
   body. -/
   | fullMessage (revision : String)
+  /-- Fetch what `spec` asks for. -/
+  | fetch (spec : FetchSpec)
+  /-- Pull from the checked-out branch's upstream as `spec` asks. -/
+  | pull (spec : PullSpec)
+  /-- Push the checked-out branch as `spec` asks. -/
+  | push (spec : PushSpec)
+  /-- Every remote, with its remote-tracking branches. -/
+  | remotes
+  /-- `tip` and its first parents that are not ancestors of `base`, newest
+  first, at most `limit`. -/
+  | logRange (base tip : String) (limit : Nat)
   deriving DecidableEq, Repr
 
 /-- Why `request` is refused before anything runs, if it is ("The rules", in
@@ -708,6 +834,9 @@ def Request.invalid? : Request → Option String
   | .rangeDiff base old new => dashed #[base, old, new]
   | .addWorktree path branch start => relative path <|> dashed (#[branch] ++ start.toArray)
   | .removeWorktree path => relative path
+  | .fetch spec => dashed spec.remote.toArray
+  | .push spec => dashed ((spec.target.map fun target => #[target.remote, target.branch]).getD #[])
+  | .logRange base tip _ => dashed #[base, tip]
   | _ => none
 where
   /-- The first of `names` that starts with `-`, said. -/
@@ -795,11 +924,22 @@ instance : DecidableEq (Except Error RangeDiff)
   | .ok _, .error _ => isFalse fun e => by cases e
   | .error _, .ok _ => isFalse fun e => by cases e
 
+/-- Two replies of `remotes` are equal when they are the same case with equal
+contents. -/
+instance : DecidableEq (Except Error (Array Remote))
+  | .ok a, .ok b =>
+    if h : a = b then isTrue (congrArg Except.ok h) else isFalse fun e => h (Except.ok.inj e)
+  | .error a, .error b =>
+    if h : a = b then isTrue (congrArg Except.error h) else isFalse fun e => h (Except.error.inj e)
+  | .ok _, .error _ => isFalse fun e => by cases e
+  | .error _, .ok _ => isFalse fun e => by cases e
+
 /-- The type of the reply to each request: the status, nothing for a write
-(a discard among them), a file's content or none, what to watch, the
-worktree list, the branch names, a branch's change against its base
-(`Changes`), a log, a blame or none, a range-diff, or a commit's message;
-each refused with an `Error`. -/
+(a discard, a fetch, a pull and a push among them), a file's content or
+none, what to watch, the worktree list, the branch names, a branch's change
+against its base (`Changes`), a log or a log range, a blame or none, a
+range-diff, a commit's message, or the remotes; each refused with an
+`Error`. -/
 def Request.Reply : Request → Type
   | .status => Except Error Status
   | .stage _ => Except Error Unit
@@ -819,6 +959,11 @@ def Request.Reply : Request → Type
   | .rangeDiff .. => Except Error RangeDiff
   | .discard _ => Except Error Unit
   | .fullMessage _ => Except Error String
+  | .fetch _ => Except Error Unit
+  | .pull _ => Except Error Unit
+  | .push _ => Except Error Unit
+  | .remotes => Except Error (Array Remote)
+  | .logRange .. => Except Error (Array LogEntry)
 
 /-- The version-control port: `Request` and the reply to each request. -/
 abbrev port : Port :=
@@ -915,6 +1060,31 @@ def rangeDiff (base old new : String) : VersionControlM (Except Error RangeDiff)
 open. -/
 protected def discard (what : Discard) : VersionControlM (Except Error Unit) :=
   Program.request (port := port) (.discard what)
+
+/-- Fetches what `spec` asks for: one remote, or every remote. Protected, as
+`discard` is, so the three network writes never capture a name where this
+namespace is open. -/
+protected def fetch (spec : FetchSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.fetch spec)
+
+/-- Pulls from the checked-out branch's upstream as `spec` asks. Protected,
+as `fetch` is. -/
+protected def pull (spec : PullSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.pull spec)
+
+/-- Pushes the checked-out branch as `spec` asks. Protected, so a bare `push`
+is still `Array.push` wherever this namespace is open. -/
+protected def push (spec : PushSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.push spec)
+
+/-- Every remote, in byte order, each with its remote-tracking branches. -/
+def remotes : VersionControlM (Except Error (Array Remote)) :=
+  Program.request (port := port) .remotes
+
+/-- `tip` and its first parents that are not ancestors of `base`, newest
+first, at most `limit`. -/
+def logRange (base tip : String) (limit : Nat) : VersionControlM (Except Error (Array LogEntry)) :=
+  Program.request (port := port) (.logRange base tip limit)
 
 /-! ## Hunks -/
 

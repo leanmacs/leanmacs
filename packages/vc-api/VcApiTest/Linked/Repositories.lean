@@ -179,14 +179,62 @@ def writeHook (directory : System.FilePath) (printed : String) : IO Unit := do
   writeMaking hook script
   IO.setAccessRights hook { user := { read := true, write := true, execution := true } }
 
+/-- The ids of the commits of `repository` that descend from `HEAD`'s, a
+served repository's commit over it, in their order: the writer writes them
+after `HEAD`, since a commit's parents are written before it. -/
+def descendantsOfHead (repository : VersionControl.Model.Repository) : Array String :=
+  repository.commits.foldl
+    (fun (after : Array String) (id, commit) =>
+      if commit.parents.any fun parent => parent == repository.headId || after.contains parent then
+        after.push id
+      else after)
+    #[]
+
+/-- The directory of the served repository `key`, a bare repository beside
+`directory`: `<key>.git` in the directory that holds it. -/
+def servedPath (directory : System.FilePath) (key : String) : System.FilePath :=
+  (directory.parent.getD directory) / s!"{key}.git"
+
+/-- Writes the remotes of `repository` for the repository at `directory`,
+whose commits' real ids are `written` (`writeGitRepository`): each served
+repository, and each one a remote names, made a bare repository beside
+`directory` (`servedPath`) and each of its branches pushed into it from
+`directory`; each remote added on its path; each remote-tracking branch
+written with `update-ref`; and each upstream written as
+`branch.<b>.remote` and `branch.<b>.merge`. Only local paths: nothing
+touches the network. -/
+def writeRemotes (home directory : System.FilePath) (repository : VersionControl.Model.Repository)
+    (written : Array (String × String)) : IO Unit := do
+  let keys := (repository.served.map (·.1) ++ repository.remotes.map (·.2)).toList.eraseDups
+  for key in keys do
+    let path := servedPath directory key
+    discard <|
+        gitIn home directory
+          #["-c", "init.defaultBranch=main", "init", "-q", "--bare", path.toString]
+    for (branch, id) in (VersionControl.Model.lookup repository.served key).getD #[] do
+      if let some real := realId written id then
+        discard <|
+            gitIn home directory #["push", "-q", path.toString, s!"{real}:refs/heads/{branch}"]
+  for (name, key) in repository.remotes do
+    discard <| gitIn home directory #["remote", "add", name, (servedPath directory key).toString]
+  for (tracked, id) in repository.tracking do
+    if let some real := realId written id then
+      discard <| gitIn home directory #["update-ref", s!"refs/remotes/{tracked}", real]
+  for (branch, remote, merge) in repository.upstreams do
+    discard <| gitIn home directory #["config", s!"branch.{branch}.remote", remote]
+    discard <| gitIn home directory #["config", s!"branch.{branch}.merge", s!"refs/heads/{merge}"]
+
 /-- Writes `repository` out as a git repository in `directory`, with git's
-own commands: initialised on its branch; each of its `commits` written in
-order (`writeCommit`), its parents mapped to the real ids, by its author at
-its time (`authoredEnvironment`), with its message when it has one; `HEAD`'s files
-committed, by `headAuthored`, with `headMessage` when it is not empty (kept
-verbatim), over its `parents` with `commit-tree` and its branch pointed at
-it when it has some, then the index read from it, and checked out detached
-if it is; each of its other `branches` pointed at its commit with
+own commands: initialised on its branch; each of its `commits` that does
+not descend from `HEAD`'s written in order (`writeCommit`), its parents
+mapped to the real ids, by its author at its time (`authoredEnvironment`),
+with its message when it has one; `HEAD`'s files committed, by
+`headAuthored`, with `headMessage` when it is not empty (kept verbatim),
+over its `parents` with `commit-tree` and its branch pointed at it when it
+has some, then the index read from it, and checked out detached if it is;
+then each commit that descends from `HEAD`'s (`descendantsOfHead`, a
+served repository's commit over `HEAD`) written the same way, so its
+parent `HEAD` is there; each of its other `branches` pointed at its commit with
 `update-ref`; `<home>/ignore-revs` written, naming every commit but
 `HEAD`'s, for `pinnedAwayConfig`'s `blame.ignoreRevsFile`; each index entry that differs from `HEAD` written
 with `update-index` (a conflict as its stages, through `--index-info`), each
@@ -194,8 +242,10 @@ named revision committed and tagged (`writeRevisions`), the working tree
 made exactly `repository.worktree`, each `linked` worktree made with `git
 worktree add` beside `directory` under its path's last component, on its
 branch or detached at `HEAD`, a `dirty` one given an untracked file, each
-`occupied` directory made beside `directory` the same way with a file in it, and a
-`hook` written as an executable `.git/hooks/pre-commit` (`writeHook`). A file is written with the store's
+`occupied` directory made beside `directory` the same way with a file in it, a
+`hook` written as an executable `.git/hooks/pre-commit` (`writeHook`), and
+its remotes, served repositories, remote-tracking branches and upstreams
+written (`writeRemotes`). A file is written with the store's
 escapes turned back into their bytes (`File.encodeText`), so a content may
 hold a byte that is not UTF-8. -/
 def writeGitRepository (home directory : System.FilePath)
@@ -205,8 +255,9 @@ def writeGitRepository (home directory : System.FilePath)
     | .branch name => name
     | .detached => "main"
   discard <| gitIn home directory #["-c", s!"init.defaultBranch={branch}", "init", "-q"]
+  let afterHead := descendantsOfHead repository
   let mut written : Array (String × String) := #[]
-  for (id, commit) in repository.commits do
+  for (id, commit) in repository.commits.filter (!afterHead.contains ·.1) do
     let parents := commit.parents.filterMap (realId written)
     written :=
       written.push
@@ -233,6 +284,11 @@ def writeGitRepository (home directory : System.FilePath)
     written :=
       written.push
         (repository.headId, (← gitIn home directory #["rev-parse", "HEAD"]).trimAscii.toString)
+  for (id, commit) in repository.commits.filter (afterHead.contains ·.1) do
+    let parents := commit.parents.filterMap (realId written)
+    written :=
+      written.push
+        (id, ← writeCommit home directory id commit.files parents commit.authored commit.message)
   for (name, id) in repository.branches do
     if let some real := realId written id then
       discard <| gitIn home directory #["update-ref", s!"refs/heads/{name}", real]
@@ -284,6 +340,7 @@ def writeGitRepository (home directory : System.FilePath)
     writeMaking (target / "kept.txt") "kept\n"
   if let some printed := repository.hook then
     writeHook directory printed
+  writeRemotes home directory repository written
 
 /-- `check` handed a home and a repository directory of its own, under a
 temporary directory removed only once the process and file services

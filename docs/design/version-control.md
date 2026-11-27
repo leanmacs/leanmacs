@@ -78,7 +78,7 @@ request in `JobM`, run with `Program.runM` inside a job.
 
 | Request | Reply |
 |---|---|
-| `status` | What is checked out (a branch, born or not, or detached) and every file that differs from it |
+| `status` | What is checked out (a branch, born or not, or detached), the checked-out branch's upstream with how `HEAD` stands against it (ahead and behind), and every file that differs from it |
 | `stage paths` | Nothing; the index holds each path as the working tree has it |
 | `unstage paths` | Nothing; the index holds each path as `HEAD` has it |
 | `fileAt revision path` | The path's content at the revision, or none when the revision does not have it or is not there; the empty revision is the index |
@@ -96,6 +96,11 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `blame revision path` | Each line of `path` at `revision` with the commit that last changed it, and each such commit once with who wrote it; none when the revision lacks the path |
 | `rangeDiff base old new` | The commits of `base..old` against those of `base..new`, paired as `git range-diff` pairs them (each side's index, and `=`, `!`, `<` or `>`), and the text it printed |
 | `discard what` | Nothing; the change `what` names is dropped from the working tree: the reverse of a hunk applied to a working file, working files restored from the index, or untracked files deleted. The index is never touched |
+| `fetch spec` | Nothing; each branch of one remote's repository, or of every remote's, is its remote-tracking branch `<remote>/<branch>` |
+| `pull spec` | Nothing; the checked-out branch's upstream is fetched, and `HEAD` fast-forwarded to it, or with `--rebase` its commits replayed onto it. A detached, unborn or upstream-less branch, and a diverged one without `--rebase`, refuse it |
+| `push spec` | Nothing; the checked-out branch's commit is the upstream's branch, or a picked remote's branch, its remote-tracking branch with it, `--force-with-lease` and `--set-upstream` as asked |
+| `remotes` | Every remote, in byte order, each with its remote-tracking branches, `HEAD` left out |
+| `logRange base tip limit` | `tip` and its first parents that are not ancestors of `base`, newest first, at most `limit`, each as `log` gives it |
 
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings.
@@ -220,8 +225,36 @@ request in `JobM`, run with `Program.runM` inside a job.
   worktree, for a path that is no worktree, and for one holding a modified
   or untracked file. Neither has a command yet: agent dispatch calls them
   ([agent-hosting.md](agent-hosting.md)).
+- **The status's upstream** is named as git names it (`<remote>/<branch>`,
+  or a local branch's name), with how `HEAD` stands against it: ahead and
+  behind, counts of all commits, as git's `branch.ab` counts them. The
+  counts are none when the upstream's commit is not there (its branch not
+  fetched) or `HEAD` is unborn; the upstream is none with none configured
+  or a detached `HEAD`. A separate push remote, magit's push target, is
+  not part of this interface.
+- **`@{upstream}`** is a revision wherever one is asked for, the
+  checked-out branch's upstream's commit, so a branch named like a
+  remote-tracking one cannot shadow it.
+- **Fetch, pull and push grow by data**: another switch is a field of
+  `FetchSpec`, `PullSpec` or `PushSpec`, a clause of the model and of git's
+  arguments, and a property. A pull never merges: merging and conflict
+  resolution are not this interface's, so a diverged branch is refused
+  without `--rebase`, which is passed straight to the system, with no
+  rebase interface. Each refusal comes in the order git meets it:
+  detached, unborn, no upstream, a changed tracked file under `--rebase`,
+  then, after the upstream's branch is fetched, a path the fast-forward
+  would overwrite. A push to a remote branch that is not an ancestor of
+  the commit is refused unless `--force-with-lease`, which forces it only
+  when the remote branch is what its remote-tracking branch holds.
+- **Network requests never wait for input**: an implementation turns its
+  own prompts off, so a request that needs a password is refused, its
+  output kept, never left waiting at a prompt the editor cannot show.
+- **A log range** is first-parent, as a log is: the tip's first parents
+  until an ancestor of the base, which is what the status buffer lists as
+  unpulled and unpushed.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
-  start, a range's base and tips), which a system could read as an option, and a worktree path that
+  start, a range's base and tips, a fetch's remote, a push's target, a log
+  range's names), which a system could read as an option, and a worktree path that
   is not absolute are refused before anything runs, as `invalid`. One pure
   function, `Request.invalid?`, says so, and the model and git both call it
   first, so they cannot disagree.
@@ -235,8 +268,10 @@ first uses it: a file at a revision and what to watch came with the gutter
 marks, a hunk staged and unstaged and a commit with staging hunks, and the
 worktrees, the branches, a branch's change and making and removing a
 worktree with worktree lifecycle, a log, a blame and a range-diff with
-the history views, and discarding with the magit-porcelain roadmap's
-stage and discard at every level. Each comes with its reply type, a clause
+the history views, discarding with the magit-porcelain roadmap's
+stage and discard at every level, a commit's kinds and full message with
+its commit transient, and fetching, pulling, pushing, the remotes, a log
+range and the status's upstream with its remotes phase. Each comes with its reply type, a clause
 of the model, a clause of the git implementation and a property of the
 contract.
 
@@ -310,6 +345,27 @@ worktree refuse with status 128 and git's message. git itself exits 255
 when a new branch's name is taken, so the properties compare the exit only
 where git's is 128.
 
+It also has remotes (magit-porcelain phase 5): each remote's name and the
+key of the served repository it fetches from and pushes to, two remotes
+able to name one; each served repository's branches, each naming a commit
+of the one graph (a commit only a served repository has is among the
+commits, and may be a child of `HEAD`'s); the remote-tracking branches;
+and each branch's upstream, as `branch.<b>.remote` and `branch.<b>.merge`
+hold it. A remote-tracking name resolves to its commit and `@{upstream}`
+to the upstream's. Its status names the upstream and counts ahead and
+behind over all commits. A fetch makes each served branch its
+remote-tracking branch; a pull refuses in git's order, fetches the
+upstream's branch alone and then does nothing, fast-forwards (refused
+when a path it changes is changed or untracked on disk), refuses a
+diverged branch, or with `--rebase` replays `HEAD`'s first-parent commits
+onto the upstream's under fresh ids, their authors and messages kept; a
+push refuses in git's order, then rejects a non-fast-forward unless with
+a lease that holds, moves the served branch and the remote-tracking one,
+and with `--set-upstream` sets the upstream. Its gaps are named in its
+module doc: one object store; a fetch never prunes or carries tags, and
+makes no `refs/remotes/<r>/HEAD`; a rebase that conflicts or meets a
+merge; `rebase.autoStash`; a lease to a local upstream.
+
 The model also prints its status as git prints it with the git
 implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
@@ -351,8 +407,10 @@ the repository it starts from, run three ways:
   (`commit.cleanup=strip`), remote branches guessed for a new worktree
   (`worktree.guessRemote`) and every new branch tracking its start
   (`branch.autoSetupMerge=always`), neither of which may change what is
-  made, and every commit but `HEAD`'s ignored by blame
-  (`blame.ignoreRevsFile`); with a user, which no commit runs without, and
+  made, every commit but `HEAD`'s ignored by blame
+  (`blame.ignoreRevsFile`), and a pull that rebases (`pull.rebase=true`)
+  and a push to `mirror` (`remote.pushDefault=mirror`), neither of which
+  may change what a pull or a push does; with a user, which no commit runs without, and
   signing off. Every child's git also gets `GIT_EDITOR=false`, so a git
   that would launch an editor fails, and a developer's own `GIT_EDITOR`,
   `VISUAL` or `EDITOR` never reaches a test; and the editor's runs have
@@ -360,7 +418,9 @@ the repository it starts from, run three ways:
   config's user is the committer who signs off.
   The writer also writes the model's graph, each commit with
   `commit-tree` over its parents' real ids, `HEAD`'s over its parents
-  with its branch pointed at it and the index read from it, each other
+  with its branch pointed at it and the index read from it, then each
+  commit that descends from `HEAD`'s (a served repository's commit over
+  it), so its parent is written first, each other
   branch with `update-ref`, and each linked worktree with `git worktree
   add` beside the repository, a dirty one given an untracked file, and
   each directory that holds a file beside it with one file. Each commit
@@ -371,7 +431,12 @@ the repository it starts from, run three ways:
   -m`; `HEAD`'s first commit with `--cleanup=verbatim`), and otherwise its
   subject. The writer also writes `~/ignore-revs` naming every
   commit but `HEAD`'s, which the hostile config's `blame.ignoreRevsFile`
-  names. The
+  names. Each served repository is a bare repository beside the written
+  one, in the property's own temporary directory, each of its branches
+  pushed into it from the written repository by id; each remote is added
+  on its path, each remote-tracking branch written with `update-ref` and
+  each upstream with `git config`. Only local paths: no test touches the
+  network. The
   temporary directory is spelled with links resolved, as git spells a
   worktree's path. A repository's hook is written as an executable
   `.git/hooks/pre-commit` run by `/bin/sh`, its first line printed on its
@@ -449,6 +514,23 @@ and a copy under a config asking for copies, a byte that is not UTF-8,
 and the two refusals with their exit and message, so a drift between
 model and git is caught.
 
+The properties of the remotes (magit-porcelain phase 5) never write an
+id either, and observe the remote's side through the port alone: a second
+remote, `mirror`, on the same served repository, fetched after a push to
+`origin`, reads what the bare repository holds, which the push's own move
+of `origin/<branch>` cannot fake. They fetch one remote (its
+remote-tracking branch moving to a child of `HEAD`'s) and every remote,
+refusing an unknown one; read the upstream behind, diverged, not fetched
+and absent; read log ranges both ways and refuse `@{upstream}` with no
+upstream; pull a branch behind its upstream (with and without
+`--rebase`), refuse a diverged one without `--rebase`, a branch with no
+upstream, a dirty tree under `--rebase` and a fast-forward over a changed
+file, and rebase a diverged one; push to the upstream, with and without
+`--set-upstream` elsewhere, with `--force-with-lease` refused while the
+remote has moved and forcing after a fetch, refuse a plain push of a
+diverged branch and each push refusal in git's order; and list the
+remotes, `HEAD` left out.
+
 The properties of a branch's history never compare an id with a written
 one: ids come from replies, and authors, times and subjects are compared.
 A log lists a branch's commits through a merge, each with its parents and
@@ -470,7 +552,7 @@ and message.
 Each run is one `Process.runWithin` in the repository's root, or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
 blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`,
-`rangeDiff` and `fullMessage`, which run several, so the child gets its directory's
+`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes` and `logRange`, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
 
@@ -501,6 +583,11 @@ cancelled. No binding is added.
 | discard a hunk | `git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse -`, fed the hunk's discard patch |
 | discard files | `git checkout-index --force -- <paths>` |
 | discard untracked files | `git clean --force --quiet -- <paths>` |
+| fetch | `git fetch <remote>`, or `git fetch --all` |
+| pull | `git symbolic-ref --quiet HEAD`, `git for-each-ref --format=%(upstream:remotename)%00%(upstream:remoteref) refs/heads/<b>`, then `git pull --no-rebase --ff-only <remote> <ref>` or `git pull --rebase <remote> <ref>` |
+| push | To the upstream, the same two reads; elsewhere the first alone; then `git push [--force-with-lease] [--set-upstream] <remote> refs/heads/<b>:<ref>` |
+| remotes | `git remote`, then `git for-each-ref --format=%(refname) refs/remotes/` |
+| logRange | Each name resolved, then `git rev-list --first-parent --max-count=<limit> --no-commit-header --encoding=UTF-8 --format=… <tip> ^<base> --` |
 
 - git runs under the user's config, so each flag pins what that config
   could change: `-z` ends each record with a NUL and never quotes a path;
@@ -666,6 +753,36 @@ cancelled. No binding is added.
   when git prints it relative, so both are spelled as the root is and a
   watch's changes, spelled under its target, compare with them. Output
   that is not two lines is unreadable.
+- **A fetch, a pull and a push never prompt.** Each is one plain run, fed
+  nothing, so its standard input is closed, under the commit's environment
+  (git hands it to a `pre-push` hook or a rebase's) with
+  `GIT_TERMINAL_PROMPT=0`, so git never asks on a terminal; credential
+  helpers, `GIT_ASKPASS` and agents still work, since nothing else is
+  removed. Their limit is 10 minutes, for a large fetch or a `pre-push`
+  hook. A named gap: ssh reads a passphrase or a host key's question from
+  the terminal device, not from git; the child has its own process group
+  and no input, so such a prompt is stopped or refused, and the run ends
+  at the limit at the latest. A refusal carries git's standard error, then
+  its standard output.
+- **Pull and push name the remote and ref explicitly**, read first from
+  `symbolic-ref` and `for-each-ref`'s `%(upstream:remotename)` and
+  `%(upstream:remoteref)`, so `push.default`, `remote.pushDefault`,
+  `branch.<b>.pushRemote` and git's own no-upstream pull (which fetches
+  `origin` and then fails) cannot change what runs, and the refusals
+  (detached, unborn, no upstream) are the model's exactly, for two cheap
+  local reads. A pull is `--no-rebase --ff-only` without the switch:
+  `--no-rebase` pins a user's `pull.rebase` and `--ff-only` refuses a
+  merge, which this interface never makes; `--rebase` is passed straight
+  to git. A push's refspec is `refs/heads/<b>:<ref>`, so the branch pushed
+  is the checked-out one whatever the config says.
+- **The remotes** are `git remote`'s names and `for-each-ref`'s
+  remote-tracking refs, each ref given to the longest remote name it
+  starts with; `refs/remotes/<r>/HEAD`, which a fetch makes (git 2.48 and
+  later), is left out.
+- **A log range** resolves both names, then walks the tip's first parents
+  with the base's ancestors left out (`<tip> ^<base>`); git orders a
+  merge's other parents by date or topology, which the model cannot
+  mirror, so the range is first-parent, as a log is.
 
 ### Reading the status
 
@@ -675,15 +792,18 @@ records ended by NUL; each must be UTF-8.
 
 | Record | Read as |
 |---|---|
-| `# branch.head <name>`, `# branch.head (detached)` | The head; other headers are ignored |
+| `# branch.head <name>`, `# branch.head (detached)` | The head |
+| `# branch.upstream <name>` | The upstream, by the name git gives it: `origin/main`, or a local branch's name |
+| `# branch.ab +<ahead> -<behind>` | How `HEAD` stands against the upstream; git prints it only when the upstream's commit is there and `HEAD` is born, so an upstream not fetched has no counts. `status.aheadBehind=false` does not change porcelain v2, so no flag pins it. Other headers are ignored |
 | `1 XY sub mH mI mW hH hI path` | A change: `X` staged, `Y` unstaged; `.` none, `M` and `T` modified, `A` added, `D` deleted |
 | `2 XY … Xscore path`, then the origin as the next record | A staged rename (`R` staged); or, as `.R`, a rename in the working tree, read as the origin's unstaged deletion, joined with its own record's staged change, and the path's unstaged addition. A copy (`C`) is refused: the command line pins copies off |
 | `u XY … path` | A conflict: `UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD` |
 | `? path` | Untracked |
 
 The path is the rest of the record after its fields, so spaces survive.
-An unknown kind or `XY`, a short record, a rename with no origin and output
-with no `branch.head` are refused, with the record quoted. Git lists
+An unknown kind or `XY`, a short record, a rename with no origin, a
+`branch.ab` that is not two counts and output with no `branch.head` are
+refused, with the record quoted. Git lists
 conflicts and untracked files after the other changes; the reader sorts
 the files as a status holds them.
 
