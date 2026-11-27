@@ -226,8 +226,9 @@ roles, `refresh` with `vc-status-refresh`, `activate` with
 `vc-status-visit` and `toggle` with `vc-status-toggle`, and has the leader
 suffixes `s`, `u`, `x`, `c`, `w`, `n`, `p`, `^` and `?`: `x` is
 `vc-status-discard` (magit's key is `k`, which is a motion here), `c` is
-`vc-commit`, which
-opens the message buffer (`VersionControl/Commit.lean`), `w` is
+`vc-commit-transient`, the commit transient, whose `c` opens the message
+buffer (`VersionControl/CommitTransient.lean`,
+`VersionControl/Commit.lean`), `w` is
 `vc-worktrees`, which opens the worktree list
 (`VersionControl/Worktrees.lean`), `n`, `p` and `^` are the motions, and
 `?` is `vc-dispatch`, the transient that lists the status buffer's commands
@@ -273,9 +274,15 @@ def parentName : String :=
 
 /-- The name the command that opens the message buffer
 (`VersionControl/Commit.lean`) is registered under, and the opener its
-buffers are shown for: the status buffer's leader suffix `c`. -/
+buffers are shown for: the commit transient's `c` and `vc-dispatch`'s. -/
 def commitName : String :=
   "vc-commit"
+
+/-- The name of the commit transient (`VersionControl/CommitTransient.lean`),
+the command `TransientApi.define` registers for it: the status buffer's
+leader suffix `c`. -/
+def commitTransientName : String :=
+  "vc-commit-transient"
 
 /-- The name the command that opens the worktree list
 (`VersionControl/Worktrees.lean`) is registered under, and the opener
@@ -1421,7 +1428,7 @@ def mode : Mode :=
   { name := modeName
     roles := [(Role.refresh, refreshName), (Role.activate, visitName), (Role.toggle, toggleName)]
     locals :=
-      [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitName),
+      [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitTransientName),
         ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName),
         ("?", dispatchName)] }
 

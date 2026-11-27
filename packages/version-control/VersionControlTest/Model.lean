@@ -1,6 +1,7 @@
 import VersionControlTest.Check
 import VersionControlTest.VersionControl.Blame
 import VersionControlTest.VersionControl.Commit
+import VersionControlTest.VersionControl.CommitTransient
 import VersionControlTest.VersionControl.Compiled
 import VersionControlTest.VersionControl.Dispatch
 import VersionControlTest.VersionControl.Git
@@ -129,6 +130,14 @@ the core's list).
   driver with `transient-api`'s fake, each suffix pressed doing what its
   command does run directly, stage running `git add` of the file at point
   alone;
+- `commitTransientChecks`: the commit transient
+  (`VersionControl/CommitTransient.lean`), on the status buffer's driver
+  with `transient-api`'s fake: the localleader `c` opening it, commit with
+  `--signoff` and with no switch, amend filling the message buffer with
+  `HEAD`'s full message and sending an amend once accepted, reword, extend
+  starting the commit at once, the amending kinds refused on an unborn
+  branch with no job, a fixup of the commit row under the cursor and one
+  picked through the prompt, and an author given and one refused;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -186,6 +195,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.gutterChecks ++
     VersionControlTest.stageHunkChecks ++
     VersionControlTest.commitBufferChecks ++
+    VersionControlTest.commitTransientChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++

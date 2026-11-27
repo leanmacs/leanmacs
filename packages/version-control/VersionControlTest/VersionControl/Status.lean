@@ -437,7 +437,7 @@ def statusBufferChecks : List Check :=
                 (Role.toggle, VersionControl.toggleName)] &&
             VersionControl.mode.locals ==
               [("s", VersionControl.stageName), ("u", VersionControl.unstageName),
-                ("x", VersionControl.discardName), ("c", VersionControl.commitName),
+                ("x", VersionControl.discardName), ("c", VersionControl.commitTransientName),
                 ("w", VersionControl.worktreesName), ("n", VersionControl.nextName),
                 ("p", VersionControl.previousName), ("^", VersionControl.parentName),
                 ("?", VersionControl.dispatchName)] &&

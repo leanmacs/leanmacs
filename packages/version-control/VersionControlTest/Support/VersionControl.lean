@@ -37,6 +37,7 @@ import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.Blame
 import VersionControl.Commit
+import VersionControl.CommitTransient
 import VersionControl.Compiled
 import VersionControl.Log
 import VersionControl.Review
@@ -152,7 +153,8 @@ the status buffer's keys and jobs (or `keys` and `registered`), whose git in `/r
 (`Repository.jobModel`) and answers `writes`, and with each file of
 `repository`'s working tree on disk under `/r`; `none` if making the state
 was refused. The status buffer's read of its recent commits
-(`vc-status-recent`) runs over `reads`, the version-control model of
+(`vc-status-recent`) and the commit transient's read of `HEAD`'s message
+(`vc-commit-message-read`) run over `reads`, the version-control model of
 `repository` by default (`Model.readHandler`), ahead of `registered`, as
 `reviewJobs` runs the review's, the log's and the blame's reads, so no
 driver's list of git commands changes. -/
@@ -165,7 +167,9 @@ def statusDriverOf (repository : VersionControl.Model.Repository)
     Option TestDriver :=
   let registered (name : String) : Option (List Argument → Work) :=
     if name == VersionControl.recentJob then some (VersionControl.recentReadWork reads)
-    else registered name
+    else
+      if name == VersionControl.commitMessageJob then some (VersionControl.commitMessageWork reads)
+      else registered name
   (openDriver registered keys).map fun driver =>
     let scripts := (repository.jobModel "git" "/r" writes missing).processes.scripts
     { driver with
@@ -246,6 +250,14 @@ def readOf (hunks : Array VersionControl.LineHunk) : Array VersionControl.Status
 def liveSnapshots (driver : TestDriver) : Nat :=
   (driver.model.texts.snapshots.filter (·.isSome)).size
 
+/-- The message `C-v m` types in the hunk and message buffer checks. -/
+def stagingMessage : String :=
+  "Subject line\n\n# kept, as git's own cleanup keeps it\n"
+
+/-- The name of the message buffer of `/r`. -/
+def messageBufferName : String :=
+  "*vc-commit: r@main*"
+
 /-- The jobs of the hunk and message buffer checks: every job of the
 version-control registrations (`VersionControl.package.registered.jobs`),
 each made as a host makes it with `project-api`'s fake over the core kit's
@@ -274,9 +286,7 @@ def stagingBindings : List (String × Invocation) :=
       ("C-v G", invoke VersionControl.unstageHunkName), ("C-v c", invoke VersionControl.commitName),
       ("C-v y", invoke VersionControl.acceptName), ("C-v q", invoke VersionControl.abortName),
       ("C-v z", invoke "top-line"),
-      ("C-v m",
-        { command := "set-text",
-          arguments := [.str "Subject line\n\n# kept, as git's own cleanup keeps it\n"] }),
+      ("C-v m", { command := "set-text", arguments := [.str stagingMessage] }),
       ("C-v n", { command := "set-text", arguments := [.str "edited\n"] }),
       ("C-v d", invoke "disk-changed"),
       ("C-v D", { command := "disk-changed", arguments := [.bool true] })] ++

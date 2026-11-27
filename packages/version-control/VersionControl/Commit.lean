@@ -2,6 +2,7 @@ import BuffersApi
 import Editor.Api
 import Editor.Command.Call
 import Editor.Mode
+import TransientApi
 import VersionControl.Git
 import VersionControl.Status
 import VersionControl.Views
@@ -12,35 +13,51 @@ import VersionControl.Views
 magit's commit message buffer: a buffer to write a commit's message in, and
 the commands that commit with it or give it up. Written over the editor API
 (`Editor/Api.lean`), the job port and the version-control interface's
-`commit` (`Editor/VersionControl.lean`), through its git implementation.
-Message conventions (a template, a summary line's length, trailers) are
-config's business: the buffer starts empty, and what it holds is the
-message, as it is.
+`commit` (`VcApi.lean`), through its git implementation. The commit
+transient (`VersionControl/CommitTransient.lean`) opens it for a new commit,
+an amend and a reword, and runs the kinds that need no message through the
+same commit job. Message conventions (a template, a summary line's length,
+trailers) are config's business: the buffer starts empty, or with `HEAD`'s
+message for an amend or a reword, and what it holds is the message, as it
+is.
 
 ## The commands
 
-- **`vc-commit`** (`commitName`; the status buffer's leader suffix `c`),
-  under `vc-status`'s gate: a buffer with no workspace, or a workspace that
-  cannot run commands, says so and makes nothing. When the workspace's
-  record names a live message buffer it is shown and focused. Otherwise it
-  makes `*vc-commit: <label>*` (`EditorState.freeName`): empty, editable,
-  with no file, given the workspace, in the mode `vc-commit`, shown where
-  the display rules say for the opener `vc-commit`, and focused.
+- **`vc-commit`** (`commitName`; the commit transient's `c` and
+  `vc-dispatch`'s), under `vc-status`'s gate: a buffer with no workspace,
+  or a workspace that cannot run commands, says so and makes nothing. Its
+  arguments are a transient's (`commitSpecOf`): the switches `--all`,
+  `--allow-empty`, `--no-verify` and `--signoff` and the option
+  `--author=`, kept as the record's pending spec, which the next accept
+  sends; with none, a plain commit. An author that is not `Name <email>` is
+  said (`vc-commit: <author> is not Name <email>`) and nothing opens. When
+  the workspace's record names a live message buffer it is shown and
+  focused (`openMessageBuffer`). Otherwise it makes `*vc-commit: <label>*`
+  (`EditorState.freeName`): empty, editable, with no file, given the
+  workspace, in the mode `vc-commit`, shown where the display rules say for
+  the opener `vc-commit`, and focused. An amend or a reword opens it the
+  same way with `HEAD`'s message as its text, in one edit undo takes back.
 - **`vc-commit-accept`** (`acceptName`; the mode's leader suffix `c`, as
   magit's `C-c C-c`): only in its workspace's kept message buffer, else
   `vc-commit-accept: <buffer> is not a commit message buffer`. With a
   commit in flight it says `a commit is running`. Otherwise it reads the
-  buffer's text and its revision, records the commit as in flight, and
-  starts the unkeyed job `vc-commit-run` with the root, the git program,
-  the label, the view, the buffer, the revision and the text.
+  buffer's text and its revision, makes the pending spec with that text its
+  message (an invalid one is said before any job), records the commit as in
+  flight, and starts the unkeyed job `vc-commit-run` with the root, the git
+  program, the label, the view, the buffer, the revision and the spec
+  (`CommitOrder`). A commit no buffer asked for (an extend, a fixup, a
+  squash) is started the same way with no buffer.
 - **`vc-commit-run`** asks for the commit (`commit`). What it comes to
   (`committed`) ends the commit in flight:
   - **A commit made** removes the message buffer if its text is still at
-    the revision accepted, and otherwise keeps it and says so. It says
-    `vc-commit: committed <first line>`, and starts the read of the
-    workspace's kept status buffer, if it has one, without showing it.
-    The gutter's watch sees `HEAD` move and refreshes every tracked
-    buffer.
+    the revision accepted, and otherwise keeps it and says so; a commit
+    with no buffer closes none. It says, by its kind (`CommitSpec.made`),
+    `vc-commit: committed <first line>`, `amended HEAD: <first line>`,
+    `reworded HEAD: <first line>`, `extended HEAD`, or `committed a fixup
+    of <id8>` (`a squash of`), and starts the read of the workspace's kept
+    status buffer, if it has one, without showing it, so its Recent
+    commits show the commit at once. The gutter's watch sees `HEAD` move
+    and refreshes every tracked buffer.
   - **A refusal of git's** (`failed`: nothing staged, a conflict, a hook)
     writes everything git printed into the read-only
     `*vc-commit-output: <label>*`, in place of its text, shown for the
@@ -64,7 +81,10 @@ message, as it is.
 Each workspace keeps a `CommitRecord` in its store (`commitStore`), as the
 shell keeps what it runs (`Shell.runningStore`): the numbers of its message
 buffer and its output buffer, each found by its number and never by its
-name, and whether a commit is in flight.
+name, whether a commit is in flight, and the pending spec (`CommitSpec`:
+the kind, switches and author the next accept sends), reset when the buffer
+is closed by a commit or an abort. Its version is 2 since it took the
+pending spec.
 
 ## The mode
 
@@ -118,6 +138,9 @@ structure CommitRecord where
   output : Option Nat := none
   /-- Whether a commit is in flight. -/
   committing : Bool := false
+  /-- The kind, switches and author the message buffer's next accept sends;
+  its message is unused, the buffer's text taking its place. -/
+  pending : CommitSpec := {}
   deriving DecidableEq, Repr
 
 /-- A buffer's number that may be none, as a tree. -/
@@ -132,31 +155,8 @@ def decodeNumber? : Value → Option (Option Nat)
   | .null => some none
   | _ => none
 
-/-- A record as a tree. -/
-def CommitRecord.encode (record : CommitRecord) : Value :=
-  .record
-    [("buffer", encodeNumber record.buffer), ("output", encodeNumber record.output),
-      ("committing", .bool record.committing)]
-
-/-- The record a tree is (`CommitRecord.encode`), if it is one. -/
-def CommitRecord.decode? : Value → Option CommitRecord
-  | .record [("buffer", buffer), ("output", output), ("committing", .bool committing)] => do
-    return { buffer := ← decodeNumber? buffer, output := ← decodeNumber? output, committing }
-  | _ => none
-
-/-- A workspace's record of its message buffer. -/
-def commitStore : Store CommitRecord :=
-  { name := "vc-commit", version := 1, initial := {}, encode := CommitRecord.encode
-    decode := CommitRecord.decode? }
-
-/-- The buffer `index` names, while it names one. -/
-def live (state : EditorState) (index : Option Nat) : Option BufferId :=
-  (index.filter fun index => (state.buffer? ⟨index⟩).isSome).map (⟨·⟩)
-
-/-! ## The order -/
-
-/-- The name a commit kind is given among a job's arguments, and its target,
-empty for a kind with none. -/
+/-- The name a commit kind is given among a job's arguments and in a tree,
+and its target, empty for a kind with none. -/
 def CommitKind.encode : CommitKind → String × String
   | .new => ("new", "")
   | .amend => ("amend", "")
@@ -175,6 +175,67 @@ def CommitKind.decode? : String → String → Option CommitKind
   | "fixup", target => some (.fixup target)
   | "squash", target => some (.squash target)
   | _, _ => none
+
+/-- A commit spec as a tree: its kind and target, its message, its four
+switches and its author, or none. -/
+def CommitSpec.encode (spec : CommitSpec) : Value :=
+  let (kind, target) := spec.kind.encode
+  .list
+    [.str kind, .str target, .str spec.message, .bool spec.flags.all, .bool spec.flags.allowEmpty,
+      .bool spec.flags.noVerify, .bool spec.flags.signoff,
+      match spec.author with
+      | some author => .str author
+      | none => .null]
+
+/-- The spec a tree is (`CommitSpec.encode`), if it is one. -/
+def CommitSpec.decode? : Value → Option CommitSpec
+  |
+  .list
+      [.str kind, .str target, .str message, .bool all, .bool allowEmpty, .bool noVerify,
+        .bool signoff, author] =>
+    do
+    let author ←
+      match author with
+      | .str author =>
+        some (some author)
+      | .null =>
+        some none
+      | _ =>
+        none
+    return {
+        kind := ← CommitKind.decode? kind target, message
+        flags := { all, allowEmpty, noVerify, signoff }, author }
+  | _ => none
+
+/-- A record as a tree. -/
+def CommitRecord.encode (record : CommitRecord) : Value :=
+  .record
+    [("buffer", encodeNumber record.buffer), ("output", encodeNumber record.output),
+      ("committing", .bool record.committing), ("pending", record.pending.encode)]
+
+/-- The record a tree is (`CommitRecord.encode`), if it is one. -/
+def CommitRecord.decode? : Value → Option CommitRecord
+  |
+  .record
+      [("buffer", buffer), ("output", output), ("committing", .bool committing),
+        ("pending", pending)] =>
+    do
+    return {
+        buffer := ← decodeNumber? buffer, output := ← decodeNumber? output, committing
+        pending := ← CommitSpec.decode? pending }
+  | _ => none
+
+/-- A workspace's record of its message buffer. Its version is 2 since it
+took the pending spec. -/
+def commitStore : Store CommitRecord :=
+  { name := "vc-commit", version := 2, initial := {}, encode := CommitRecord.encode
+    decode := CommitRecord.decode? }
+
+/-- The buffer `index` names, while it names one. -/
+def live (state : EditorState) (index : Option Nat) : Option BufferId :=
+  (index.filter fun index => (state.buffer? ⟨index⟩).isSome).map (⟨·⟩)
+
+/-! ## The order -/
 
 /-- A commit spec as the arguments a job is started with: its kind and
 target, its message, its four switches, and whether it names an author and
@@ -212,27 +273,41 @@ structure CommitOrder where
   label : String
   /-- The view that asked. -/
   view : ViewId
-  /-- The message buffer. -/
-  buffer : BufferId
+  /-- The message buffer, or none for a commit no buffer asked for: an
+  extend, a fixup or a squash. -/
+  buffer : Option BufferId := none
   /-- The revision of its text that was accepted. -/
-  revision : Nat
+  revision : Nat := 0
   /-- The commit asked for, its message the buffer's text. -/
   spec : CommitSpec
   deriving DecidableEq, Repr
 
-/-- The order as the arguments a job is started with. -/
+/-- The order as the arguments a job is started with: the message buffer's
+number, or `false` for none. -/
 def CommitOrder.arguments (order : CommitOrder) : List Argument :=
   [.str order.root.toString, .str order.git, .str order.label, .nat order.view.index,
-      .nat order.buffer.index, .nat order.revision] ++
+      match order.buffer with
+      | some buffer => .nat buffer.index
+      | none => .bool false,
+      .nat order.revision] ++
     order.spec.arguments
 
 /-- The order `arguments` are, if they are one (`CommitOrder.arguments`). -/
 def CommitOrder.ofArguments? : List Argument → Option CommitOrder
-  | .str root :: .str git :: .str label :: .nat view :: .nat buffer :: .nat revision :: rest =>
+  | .str root :: .str git :: .str label :: .nat view :: buffer :: .nat revision :: rest => do
+    let buffer : Option BufferId ←
+      match buffer with
+      | .nat index =>
+        some (some ⟨index⟩)
+      | .bool false =>
+        some none
+      | _ =>
+        none
     match CommitSpec.split? rest with
     | some (spec, []) =>
-      some { root, git, label, view := ⟨view⟩, buffer := ⟨buffer⟩, revision, spec }
-    | _ => none
+      some { root, git, label, view := ⟨view⟩, buffer, revision, spec }
+    | _ =>
+      none
   | _ => none
 
 /-- The read of the status buffer of `order`'s workspace, which does not show
@@ -262,6 +337,17 @@ def showOutput (order : CommitOrder) (output : String) : EditorM Unit := do
   discard <| Workspace.set commitStore location { record with output := some id.index }
   displayFor id order.view commitName (focus := false)
 
+/-- What a commit made of `spec` says ("The commands", in the module docs):
+by its kind, with its message's first line where it has one. -/
+def CommitSpec.made (spec : CommitSpec) : String :=
+  match spec.kind with
+  | .new => s!"committed {firstLine spec.message}"
+  | .amend => s!"amended HEAD: {firstLine spec.message}"
+  | .reword => s!"reworded HEAD: {firstLine spec.message}"
+  | .extend => "extended HEAD"
+  | .fixup target => s!"committed a fixup of {shortId target}"
+  | .squash target => s!"committed a squash of {shortId target}"
+
 /-- The command a finished commit hands the loop ("The commands", in the
 module docs). -/
 def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit := do
@@ -270,20 +356,23 @@ def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit :
   discard <| Workspace.set commitStore location { record with committing := false }
   match reply with
   | .ok () =>
-    let said := s!"{commitName}: committed {firstLine order.spec.message}"
+    let said := s!"{commitName}: {order.spec.made}"
     let state ← editorState
-    match live state record.buffer with
-    | some id =>
+    match order.buffer, live state record.buffer with
+    | some asked, some id =>
       let some buffer := state.buffer? id | return
-      if id == order.buffer && (← buffer.text.revision) == order.revision then
+      if id == asked && (← buffer.text.revision) == order.revision then
         if let some buffers← BuffersApi.buffers? then
           buffers.close id
         let record := (← editorState).workspaces.get commitStore location
-        discard <| Workspace.set commitStore location { record with buffer := none }
+        discard <|
+            Workspace.set commitStore location
+              { record with
+                buffer := none, pending := {} }
         message said
       else
         message s!"{said}; the message buffer was edited since, and is kept"
-    | none =>
+    | _, _ =>
       message said
     let state ← editorState
     if (kept state (state.workspaces.get statusStore location)).isSome then
@@ -303,31 +392,75 @@ def commitWork (arguments : List Argument) : Work := fun _ => do
     CommitOrder.ofArguments? arguments | throw s!"{commitJob}: its arguments are not a commit order"
   return committed order (← Program.runM (Git.handler order.git order.root) (commit order.spec))
 
-/-- `vc-commit` ("The commands", in the module docs). Its arguments are
-ignored. -/
-def commitCommand (call : Call) : EditorM Unit := do
+/-- The spec a commit of `kind` asked through a transient's suffix `call` is
+sent with: the switches `--all`, `--allow-empty`, `--no-verify` and
+`--signoff` and the option `--author=` its arguments hand on
+(`Chosen.switchOn`, `Chosen.optionValue?`); a call with no arguments asks a
+commit of `kind` alone. -/
+def commitSpecOf (kind : CommitKind) (call : Call) : CommitSpec :=
+  let on := TransientApi.Chosen.switchOn call
+  { kind
+    flags :=
+      { all := on "--all", allowEmpty := on "--allow-empty", noVerify := on "--no-verify"
+        signoff := on "--signoff" }
+    author := TransientApi.Chosen.optionValue? call "--author=" }
+
+/-- Shows and focuses the message buffer of the workspace at `root`, labelled
+`label`, in `view`, made if it has none (`*vc-commit: <label>*`: editable,
+with no file, in the mode `vc-commit`), with `pending` the spec its next
+accept sends; with `text`, the buffer's text is replaced by it in one edit,
+which undo takes back. -/
+def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
+    (pending : CommitSpec) (text : Option String := none) : EditorM Unit := do
+  let location := Location.local root
   let state ← editorState
-  let some (workspace, _) :=
-    state.workspaceOf?
-      call.target.window.buffer | message s!"{commitName}: {call.target.buffer.name} has no workspace"
-  let location := workspace.location
-  let cannot := s!"{commitName}: {workspace.label} cannot run commands"
-  let .local _ := location | message cannot
-  unless location.can.runCommands do
-    message cannot
-    return
   let record := state.workspaces.get commitStore location
   let id ←
     match live state record.buffer with
     | some id =>
       pure id
     | none =>
-      let .ok id ← createBuffer (state.freeName (messageBufferName workspace.label)) | return
+      let .ok id ← createBuffer (state.freeName (messageBufferName label)) | return
       Workspace.setBufferWorkspace id location
       discard <| id.setMajorMode commitModeName
-      discard <| Workspace.set commitStore location { record with buffer := some id.index }
       pure id
-  discard <| id.display call.target.window.id commitName
+  if let some content := text then
+    if let .ok target← id.text then
+      target.replaceRange 0 (← target.byteLength) content
+  discard <|
+      Workspace.set commitStore location
+        { record with
+          buffer := some id.index, pending }
+  discard <| id.display view commitName
+
+/-- The workspace of the buffer `call` was made in, its root and label, as
+the command `name` asks it: said and `none` when the buffer has no workspace
+or its location cannot run commands. -/
+def commitWorkspaceOf (call : Call) (name : String) : EditorM (Option (System.FilePath × String)) :=
+  do
+  let state ← editorState
+  let some (workspace, _) := state.workspaceOf? call.target.window.buffer |
+    message s!"{name}: {call.target.buffer.name} has no workspace";
+    return none
+  let cannot := s!"{name}: {workspace.label} cannot run commands"
+  let .local root := workspace.location |
+    message cannot;
+    return none
+  unless workspace.location.can.runCommands do
+    message cannot
+    return none
+  return some (root, workspace.label)
+
+/-- `vc-commit` ("The commands", in the module docs): with a transient's
+arguments, the switches and author of the commit the message buffer will
+send; an author that is not `Name <email>` is said before anything opens. -/
+def commitCommand (call : Call) : EditorM Unit := do
+  let some (root, label) ← commitWorkspaceOf call commitName | return
+  let pending := commitSpecOf .new call
+  if let some why := (Request.commit pending).invalid? then
+    message s!"{commitName}: {why}"
+    return
+  openMessageBuffer root label call.target.window.id pending
 
 /-- The message buffer `call` was made in, its workspace's root, label and
 record, as the command `name` asks it; said and `none` when the buffer is
@@ -356,10 +489,13 @@ def acceptCommand (call : Call) : EditorM Unit := do
     message s!"{acceptName}: a commit is running"
     return
   let text := call.target.buffer.text
+  let spec := { record.pending with message := ← text.read }
+  if let some why := (Request.commit spec).invalid? then
+    message s!"{acceptName}: {why}"
+    return
   let order : CommitOrder :=
     { root, git := ← gitProgram, label, view := call.target.window.id
-      buffer := call.target.window.buffer, revision := ← text.revision
-      spec := { message := ← text.read } }
+      buffer := some call.target.window.buffer, revision := ← text.revision, spec }
   match ← startJob commitJob order.arguments with
   | .error refusal =>
     message s!"{acceptName}: {refusal.describe}"
@@ -374,7 +510,10 @@ def abortCommand (call : Call) : EditorM Unit := do
     return
   let some buffers ← BuffersApi.buffers? | message (BuffersApi.noImplementation abortName)
   buffers.close call.target.window.buffer
-  discard <| Workspace.set commitStore (.local root) { record with buffer := none }
+  discard <|
+      Workspace.set commitStore (.local root)
+        { record with
+          buffer := none, pending := {} }
 
 /-- The `vc-commit` mode ("The mode", in the module docs). -/
 def commitMode : Mode :=

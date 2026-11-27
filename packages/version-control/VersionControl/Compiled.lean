@@ -3,6 +3,7 @@ import Editor.Package
 import TransientApi
 import VersionControl.Blame
 import VersionControl.Commit
+import VersionControl.CommitTransient
 import VersionControl.Dispatch
 import VersionControl.Gutter
 import VersionControl.Log
@@ -43,10 +44,16 @@ The `version-control` package:
   (`VersionControl.showCommand`, `VersionControl/Show.lean`);
   `vc-stage-hunk` and `vc-unstage-hunk`, which stage and unstage the hunk
   on the cursor's line of a file buffer
-  (`VersionControl/Stage.lean`); and `vc-commit`, the status
-  buffer's leader suffix `c`, which opens the message buffer, with
-  `vc-commit-accept` and `vc-commit-abort`, its mode's suffixes `c` and `k`
-  (`VersionControl/Commit.lean`); and `vc-worktrees`, the status
+  (`VersionControl/Stage.lean`); and `vc-commit`, which opens the message
+  buffer, with `vc-commit-accept` and `vc-commit-abort`, its mode's
+  suffixes `c` and `k` (`VersionControl/Commit.lean`); `vc-commit-amend`,
+  `vc-commit-reword`, `vc-commit-extend`, `vc-commit-fixup` and
+  `vc-commit-squash`, the commit transient's suffixes, with
+  `vc-commit-fixup-pick`, which no key runs, the continuation of the
+  fixup's and the squash's prompt, and `vc-commit-transient`, the status
+  buffer's leader suffix `c`, the command `TransientApi.define` registers
+  for the transient `VersionControl.commitTransient`
+  (`VersionControl/CommitTransient.lean`); and `vc-worktrees`, the status
   buffer's leader suffix `w`, which opens the worktree list, with
   `vc-worktrees-refresh` and `vc-worktrees-visit`, its mode's `refresh`
   and `activate` (`VersionControl/Worktrees.lean`); and
@@ -69,7 +76,9 @@ The `version-control` package:
   them (`VersionControl.statusFetchWork`, `VersionControl.statusDiffWork`); and `vc-show-read`, which reads a file at a
   revision and shows it (`VersionControl.showWork`); `vc-hunk-fetch`,
   `vc-hunk-diff` and `vc-hunk-apply`, the steps of staging a hunk; and
-  `vc-commit-run`, which commits; `vc-worktrees-read`, which reads the
+  `vc-commit-run`, which commits, and `vc-commit-message-read`, which reads
+  `HEAD`'s message for an amend or a reword
+  (`VersionControl.commitMessageWork`); `vc-worktrees-read`, which reads the
   worktree list and shows it (`VersionControl.listWork`), and
   `vc-worktree-find`, which finds a listed worktree's workspace and opens
   its status (`VersionControl.visitFindWork`); `vc-review-read` and
@@ -115,10 +124,10 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
-It registers the transient `vc-dispatch` at `transient-api`'s point
-`TransientApi.Transient`, through `TransientApi.define`, which needs an
-implementation of `transient-open` (the default package `transient-menu`)
-to open it.
+It registers two transients at `transient-api`'s point
+`TransientApi.Transient`, `vc-dispatch` and `vc-commit-transient`, through
+`TransientApi.define`, which needs an implementation of `transient-open`
+(the default package `transient-menu`) to open them.
 
 It registers the git implementation as the version-control backend of the
 interface library `vc-api` (`VcApi.Backend`, named `git`, connecting with
@@ -167,6 +176,13 @@ def package : Package :=
       commandWith commitName commitCommand
       commandWith acceptName acceptCommand
       commandWith abortName abortCommand
+      commandWith amendName amendCommand
+      commandWith rewordName rewordCommand
+      commandWith extendName extendCommand
+      commandWith fixupName fixupCommand
+      commandWith squashName squashCommand
+      commandWith fixupPickName fixupPickCommand
+      TransientApi.define commitTransient
       commandWith worktreesName worktreesCommand
       commandWith worktreesRefreshName worktreesRefreshCommand
       commandWith worktreesVisitName worktreesVisitCommand
@@ -190,6 +206,7 @@ def package : Package :=
       workJob hunkDiffJob hunkDiffWork
       workJob hunkApplyJob hunkApplyWork (reported := true)
       workJob commitJob commitWork (reported := true)
+      workJob commitMessageJob commitMessageWork
       workJob worktreesReadJob listWork
       Extension.workJob ProjectApi.Workspaces worktreeFindJob visitFindWork
       workJob reviewReadJob reviewReadWork

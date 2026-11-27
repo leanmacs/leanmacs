@@ -5122,6 +5122,13 @@ with version control as its first user.
   commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
   scheme ([version-control.md](version-control.md), "The dispatch
   transient").
+- **The second user**, `vc-commit-transient`, is magit's commit transient
+  on the status buffer's localleader suffix `c`, `SPC m c` under the Vim
+  scheme: the first with infixes, four switches (`- a` `--all`, `- e`
+  `--allow-empty`, `- n` `--no-verify`, `- s` `--signoff`) and an option
+  (`- A` `--author=`), which its suffixes read from their call's arguments
+  and send as the commit request's data ([version-control.md](version-control.md),
+  "The commit transient and the message buffer").
 - **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
   which is a motion under the Vim scheme; keys are written in key notation
   (`- s`, not `-s`); the values are text, with no faces of their own.
@@ -5135,7 +5142,8 @@ the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
 and the headless fixture `packages/transient-menu/tests/headless/transient`,
 a transient config defines through the interface, driven by its keys on
 the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
-and the fixture `packages/version-control/tests/headless/vc-dispatch`.
+and the fixture `packages/version-control/tests/headless/vc-dispatch`;
+`vc-commit-transient` by `VersionControlTest.commitTransientChecks`.
 
 ## The ex command line
 

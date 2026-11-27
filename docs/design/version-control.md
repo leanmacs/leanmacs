@@ -3,7 +3,8 @@
 What the editor asks of a version-control system, the status buffer that
 shows it, a file at a revision, the gutter that marks a tracked file's
 lines against `HEAD`, staging a hunk, staging, unstaging and discarding
-from the status buffer at every level, the message buffer that commits, and
+from the status buffer at every level, the commit transient and the message
+buffer that commit, amend, extend, reword, fix up and squash, and
 the worktrees, the branches and a branch's change against its base, with
 the worktree list, the review buffer of a branch's change, and a branch's
 history: its log, a file's blame, a commit's change, and the change since
@@ -880,6 +881,7 @@ in the major mode `vc-status`.
 | `vc-status-next` | localleader `n` | Moves to the next visible heading, file or hunk row |
 | `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
 | `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
+| `vc-commit-transient` | localleader `c` | Opens the commit transient ("The commit transient and the message buffer", below) |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
 | `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
@@ -1090,47 +1092,97 @@ Pinned by `VersionControlTest.hunkChecks` (the pure core and the exact patch tex
 and `VersionControlTest.stageHunkChecks` on the models; what git does of each request is the version-control contract's over real git (`VersionControlTest.Linked.versionControlContractChecks`), its
 refusal of a hunk whose lines are not in the index among it.
 
-## The message buffer: `vc-commit`
+## The commit transient and the message buffer: `vc-commit-transient`, `vc-commit`
 
-magit's commit message buffer. `vc-commit` (the ex name, and the status
-buffer's localleader `c`), under `vc-status`'s gate, shows the workspace's
-message buffer if it has one, and otherwise makes `*vc-commit: <label>*`:
-empty, editable, with no file, given the workspace, in the major mode
-`vc-commit`, shown where the display rules say for the opener `vc-commit`,
-and focused. Message conventions (a template, a summary's length,
-trailers) are config's business: the buffer's text is the message, as it
-is.
+magit's commit transient. The status buffer's localleader `c` opens
+`vc-commit-transient` (`VersionControl/CommitTransient.lean`), a transient
+of `transient-api`, the second after `vc-dispatch`: its switches and its
+option are the commit request's data, which every suffix reads from its
+call's arguments, and its suffixes make each kind of commit.
+
+| Group | Key | Infix or command | What it does |
+|---|---|---|---|
+| Arguments | `- a` | `--all` | Stages every tracked path as the working tree has it first (a reword ignores it) |
+| Arguments | `- e` | `--allow-empty` | Lifts the refusal of a tree equal to its base's |
+| Arguments | `- n` | `--no-verify` | Skips the pre-commit hook |
+| Arguments | `- s` | `--signoff` | Appends `Signed-off-by:` with the committer |
+| Arguments | `- A` | `--author=` | The author, `Name <email>`, asked for in the prompt |
+| Create | `c` | `vc-commit` | Opens the message buffer; its accept makes a new commit of the index |
+| Edit HEAD | `e` | `vc-commit-extend` | Amends `HEAD` with the index at once, its message kept, no buffer |
+| Edit HEAD | `w` | `vc-commit-reword` | Opens the message buffer filled with `HEAD`'s message; its accept rewords `HEAD`, its tree kept and the index left |
+| Edit HEAD | `a` | `vc-commit-amend` | Opens the message buffer filled with `HEAD`'s message; its accept amends `HEAD` with the index |
+| Edit | `f` | `vc-commit-fixup` | Commits the index at once as `fixup! ` and the target's subject |
+| Edit | `s` | `vc-commit-squash` | Commits the index at once as `squash! ` and the target's subject |
+
+- **An amend and a reword start from `HEAD`'s whole message**: the job
+  `vc-commit-message-read` asks for `fullMessage "HEAD"`, and the message
+  buffer opens with it as its text, subject and body, in one edit undo
+  takes back. On a workspace whose status record says `HEAD` is unborn
+  (the Recent commits read found no commit) an amend, an extend and a
+  reword are refused with `<command>: <label> has no commit yet`, and no
+  job starts.
+- **A fixup's or a squash's target** is the commit of the cursor's row,
+  when it is asked in the status buffer on a row of Recent commits;
+  otherwise the prompt `Fixup: ` or `Squash: ` offers the recent commits'
+  rows, and the answer's first word is the full id of the recent commit it
+  begins, or a revision as typed. Squashing them into place is a rebase,
+  which this roadmap leaves out.
+- **An author that is not `Name <email>`** is said before anything opens
+  or starts, as the interface refuses it.
+
+`vc-commit` (the ex name, the transient's `c` and `vc-dispatch`'s), under
+`vc-status`'s gate, shows the workspace's message buffer if it has one, and
+otherwise makes `*vc-commit: <label>*`: empty, editable, with no file,
+given the workspace, in the major mode `vc-commit`, shown where the display
+rules say for the opener `vc-commit`, and focused. The switches and author
+it was handed are kept as the pending spec its next accept sends; with none
+it asks a plain commit, as it always did. Message conventions (a template,
+a summary's length, trailers) are config's business: the buffer's text is
+the message, as it is.
 
 | Command | Suffix | What it does |
 |---|---|---|
-| `vc-commit-accept` | localleader `c` | Commits with the buffer's text, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
+| `vc-commit-accept` | localleader `c` | Commits with the buffer's text and the pending kind, switches and author, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
 | `vc-commit-abort` | localleader `k` | Closes the message buffer, as magit's `C-c C-k`; refused while a commit runs |
 
 - **Accepting** reads the text and its revision, records the commit as in
   flight in the workspace's store, and starts the unkeyed job
-  `vc-commit-run`, which asks for the commit.
+  `vc-commit-run`, which asks for the commit. An extend, a fixup and a
+  squash start the same job with no buffer.
 - **A commit made** closes the message buffer if its text is still at the
-  revision accepted, and otherwise keeps it and says so; it says
-  `vc-commit: committed <first line>`, and reads the kept status buffer
-  again. The gutter's watch sees `HEAD` move.
-- **A refusal of git's** (nothing staged, a conflict, a hook) writes
-  everything git printed into the read-only `*vc-commit-output: <label>*`,
-  in place of its text, shown for the opener `vc-commit` without the
-  focus, and keeps the message buffer with its text, to be fixed and
-  accepted again. The echo area names the output buffer. A run that could
-  not happen is said in the echo area only.
+  revision accepted, and otherwise keeps it and says so; it says, by its
+  kind, `vc-commit: committed <first line>`, `amended HEAD: <first line>`,
+  `reworded HEAD: <first line>`, `extended HEAD` or `committed a fixup of
+  <id8>` (`a squash of`), and reads the kept status buffer again, whose
+  Recent commits then show it. The gutter's watch sees `HEAD` move.
+- **A refusal of git's** (nothing staged, a conflict, a hook, an amend of
+  nothing) writes everything git printed into the read-only
+  `*vc-commit-output: <label>*`, in place of its text, shown for the opener
+  `vc-commit` without the focus, and keeps the message buffer with its
+  text, to be fixed and accepted again. The echo area names the output
+  buffer. A run that could not happen is said in the echo area only.
 - **Accept and abort are the mode's locals**, not roles: they are actions
   of one mode family (`lean/Editor/Role.lean`, "The rule for adding a
   role").
 - **The workspace's store** keeps the message buffer's number, the output
-  buffer's, and whether a commit is in flight, as the shell keeps what it
-  runs.
+  buffer's, whether a commit is in flight, and the pending spec, as the
+  shell keeps what it runs; its version is 2.
 
-Pinned by `VersionControlTest.commitBufferChecks` on the models (the bytes
-`git commit --file=-` is fed are the buffer's text, and a refused commit's
-output shown); what git does of each request is the version-control contract's over real git (`VersionControlTest.Linked.versionControlContractChecks`), a hook's lines on both streams with `HEAD` as it
-was among it. A commit run by the checks has git's user from the hostile
-config, never guessed from the host's name.
+Pinned by `VersionControlTest.commitTransientChecks` on the models, the
+status buffer's driver with `transient-api`'s fake (the localleader `c`
+opening the transient, commit with `--signoff` sending it, amend filling
+the buffer with `HEAD`'s whole message and sending an amend once accepted,
+reword, extend starting the commit at once, the amending kinds refused on
+an unborn branch with no job, a fixup of the commit row under the cursor
+and one picked in the prompt, an author given and one refused, each as the
+literal command line git is run with); by
+`VersionControlTest.commitBufferChecks` (the bytes `git commit --file=-` is
+fed are the buffer's text, and a refused commit's output shown); and what
+git does of each kind and switch is the version-control contract's over
+real git (`VersionControlTest.Linked.versionControlContractChecks`), a
+hook's lines on both streams with `HEAD` as it was among it. A commit run
+by the checks has git's user from the hostile config, never guessed from
+the host's name.
 
 ## The worktree list: `vc-worktrees`
 

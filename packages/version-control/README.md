@@ -58,8 +58,12 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    [`Blame.lean`](VersionControl/Blame.lean), and what they share,
    [`Views.lean`](VersionControl/Views.lean).
    [`Dispatch.lean`](VersionControl/Dispatch.lean) is `vc-dispatch`, the
-   status buffer's commands in a transient, on its localleader `?`,
-   defined through the interface package `transient-api`.
+   status buffer's commands in a transient, on its localleader `?`, and
+   [`CommitTransient.lean`](VersionControl/CommitTransient.lean) is
+   `vc-commit-transient`, magit's commit transient, on its localleader `c`:
+   its switches, its author and each kind of commit (a new one, an amend,
+   an extend, a reword, a fixup, a squash). Both are defined through the
+   interface package `transient-api`.
 6. [`VersionControl/Gutter.lean`](VersionControl/Gutter.lean): the gutter's
    jobs, over the core's reconciler (`Editor/Gutter/Track.lean`).
 
