@@ -193,6 +193,12 @@ def stagingRepository : VersionControl.Model.Repository :=
     (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
     VersionControlContract.twoChanged
 
+/-- `hunks` as the status buffer reads them, each its own hunk to discard
+too (`StatusTree.ReadHunk`): a Staged or an Untracked file's, or an Unstaged
+file's whose context is the same on both sides. -/
+def readOf (hunks : Array VersionControl.LineHunk) : Array VersionControl.StatusTree.ReadHunk :=
+  hunks.map fun hunk => { hunk, onWorktree := hunk }
+
 /-- How many snapshots `driver`'s text model holds that are not released. -/
 def liveSnapshots (driver : TestDriver) : Nat :=
   (driver.model.texts.snapshots.filter (·.isSome)).size

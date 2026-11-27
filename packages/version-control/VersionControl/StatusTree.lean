@@ -49,13 +49,32 @@ Each row ends with a line feed, and the row `r`'s node is `nodes[r]`
   Staged. A file's hunks are apart by at least one common line, so their
   anchors differ, even for hunks near the top of the file whose context
   is cut short; and a refresh after a neighbour is staged keeps a hunk's
-  identity. The head and line rows have no key.
+  identity. The head and line rows have no key. Each hunk is read as a
+  `ReadHunk`: the hunk shown, and the same change located to discard
+  (`onWorktree`), whose context, in Unstaged, is the working file's; its
+  key is the shown hunk's.
 - **The folds** (`Folds`) are overrides of the defaults: a section is
   open, a file closed and a hunk open. An override equal to the default
   is not kept. `Folds.prune` keeps the keys of the sections and files
   still in a new status and the hunks of files still there;
   `Folds.pruneHunks` drops a file's hunk keys whose anchor is not among
   the hunks just read.
+
+## Where the cursor goes after an action
+
+A stage, unstage or discard reads the status again, and the cursor follows
+the node it acted on (`Place`, `placeOf`, `resolve`). A node's place is its
+key and its ancestors', from its section down, each with its index among
+its parent's drawn children; a line stands for its hunk, since lines have no
+identity, and the head has no place. In the tree drawn after, the cursor
+goes to the node's row while it is drawn; otherwise, working up from the
+node, to the first level whose parent is drawn (the head for a section):
+the parent's drawn child at the node's index, the sibling that took its
+place, else its last drawn child, the sibling before it, else the parent
+itself. So a gone hunk goes to the hunk now at its index, a gone only hunk
+to its file, also while the file's diff is not read yet, and a gone section
+to the section now at its index; the head row only when no section is
+left.
 
 ## Toggle
 
@@ -289,13 +308,26 @@ def Folds.pruneHunks (folds : Folds) (kind : SectionKind) (path : String) (ancho
     | .hunk shown held anchor => !(shown == kind && held == path) || anchors.contains anchor
     | _ => true
 
+/-- A hunk as read for the status buffer ("Identity and folds", in the module
+docs): the hunk shown, staged and unstaged, and the same change located to
+discard, whose context is the working file's. -/
+structure ReadHunk where
+  /-- The hunk shown: of the file against the index, its context the
+  index's, in Unstaged and Untracked; of the index against `HEAD` in
+  Staged. -/
+  hunk : LineHunk
+  /-- The same change located to discard (`HunkSide.discard`): in Unstaged,
+  its context the working file's; elsewhere the hunk shown. -/
+  onWorktree : LineHunk
+  deriving DecidableEq, Repr
+
 /-- The hunks read so far of each file shown, by its section and path. -/
 abbrev Diffs :=
-  Array ((SectionKind × String) × Array LineHunk)
+  Array ((SectionKind × String) × Array ReadHunk)
 
 /-- The hunks read of the file `path` of the section `kind`, if they have
 been. -/
-def Diffs.find? (diffs : Diffs) (kind : SectionKind) (path : String) : Option (Array LineHunk) :=
+def Diffs.find? (diffs : Diffs) (kind : SectionKind) (path : String) : Option (Array ReadHunk) :=
   (diffs.toList.find? (·.1 == (kind, path))).map (·.2)
 
 /-- What the status buffer is drawn from. -/
@@ -377,7 +409,7 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
         for file in files do
           rows := rows.push (fileRow kind file, .file kind file, none)
           if input.folds.isOpen (.file kind file.path) then
-            let hunks := (input.diffs.find? kind file.path).getD #[]
+            let hunks := ((input.diffs.find? kind file.path).getD #[]).map (·.hunk)
             for ((hunk, anchor), index) in (hunks.zip (hunkAnchors kind hunks)).zipIdx do
               rows :=
                 rows.push (hunkHeader hunk, .hunk kind file index anchor hunk, some hunkHeaderFace)
@@ -462,6 +494,76 @@ def toggle (input : Input) (row : Nat) : Toggled :=
       | _ => { folds }
     | none => { folds }
   | _ => { folds }
+
+/-- Where a node is in the tree ("Where the cursor goes after an action", in
+the module docs): its key and those of its ancestors, from its section down,
+each with its index among its parent's drawn children. A line stands for its
+hunk; the head has no place. -/
+abbrev Place :=
+  Array (NodeKey × Nat)
+
+/-- The rows of the drawn children of the row `parent` of `nodes`, or of the
+sections when `parent` is none, the head's: the rows below it, before the
+next as shallow as it, one deeper than it. -/
+def childRows (nodes : Array Node) (parent : Option Nat) : Array Nat :=
+  match parent with
+  | none => (Array.range nodes.size).filter fun row => nodes[row]?.any (·.depth == 1)
+  | some at_ =>
+    let depth := (nodes[at_]?.map (·.depth)).getD 0
+    let stop :=
+      ((List.range nodes.size).find? fun row => at_ < row && nodes[row]?.any (·.depth ≤ depth)).getD
+        nodes.size
+    (Array.range nodes.size).filter fun row =>
+      at_ < row && row < stop && nodes[row]?.any (·.depth == depth + 1)
+
+/-- The row of the node keyed `key` among `nodes`, if it is drawn. -/
+def rowOfKey (nodes : Array Node) (key : NodeKey) : Option Nat :=
+  (List.range nodes.size).find? fun row => nodes[row]?.any (·.key? == some key)
+
+/-- The place of the row `row` of `nodes` ("Where the cursor goes after an
+action", in the module docs): empty for the head. -/
+def placeOf (nodes : Array Node) (row : Nat) : Place :=
+  let start :=
+    match nodes[row]? with
+    | some (.line ..) => parentRow nodes row
+    | some .head | none => none
+    | some _ => some row
+  let rec up : Nat → Option Nat → Place → Place
+    | 0, _, place => place
+    | _, none, place => place
+    | fuel + 1, some at_, place =>
+      match nodes[at_]?.bind (·.key?) with
+      | none => place
+      | some key =>
+        let parent := parentRow nodes at_
+        let index := ((childRows nodes parent).idxOf? at_).getD 0
+        up fuel parent (#[(key, index)] ++ place)
+  up 4 start #[]
+
+/-- The row the cursor goes to among `nodes`, a tree drawn after an action,
+for a node at `place` before it ("Where the cursor goes after an action", in
+the module docs); none for no place. -/
+def resolve (nodes : Array Node) (place : Place) : Option Nat :=
+  let rec deepest : List Nat → Option Nat
+    | [] => none
+    | level :: rest =>
+      match place[level]? with
+      | none => deepest rest
+      | some (key, index) =>
+        match rowOfKey nodes key with
+        | some row => some row
+        | none =>
+          let parent : Option (Option Nat) :=
+            if level == 0 then some none
+            else ((place[level - 1]?).bind fun (key, _) => rowOfKey nodes key).map some
+          match parent with
+          | none => deepest rest
+          | some parent =>
+            let children := childRows nodes parent
+            match children[index]? <|> children.back? with
+            | some row => some row
+            | none => some (parent.getD 0)
+  deepest (List.range place.size).reverse
 
 end StatusTree
 

@@ -59,8 +59,11 @@ def statusViewChecks : List Check :=
                 (.hunk .staged "staged.txt" 4, false)]
             diffs :=
               #[((.unstaged, "src/a.lean"),
-                  #[VersionControl.LineHunk.make 0 0 "1\n" "2\n" "two\n" "3\n"]),
-                ((.staged, "new.txt"), #[VersionControl.LineHunk.make 2 2 "a\n" "b\n" "c" ""])]
+                  #[{ hunk := VersionControl.LineHunk.make 0 0 "1\n" "2\n" "two\n" "3\n"
+                      onWorktree :=
+                        VersionControl.LineHunk.make 0 0 "1\n" "2\n" "two\n" "3\n4\n" }]),
+                ((.staged, "new.txt"),
+                  readOf #[VersionControl.LineHunk.make 2 2 "a\n" "b\n" "c" ""])]
             generation := 7 }
         pure <|
           VersionControl.StatusRecord.decode? record.encode == some record &&
@@ -477,7 +480,7 @@ def statusSectionChecks : List Check :=
                 some
                   "r@main: on main\nUntracked files (1)\n  notes.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n" &&
               (statusRecordOf opened).diffs.find? .untracked "notes.txt" ==
-                some #[VersionControl.LineHunk.make 0 0 "" "" "a\nb\n" ""] &&
+                some (readOf #[VersionControl.LineHunk.make 0 0 "" "" "a\nb\n" ""]) &&
               liveSnapshots opened == liveSnapshots shown)
             s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
     { name :=
@@ -515,7 +518,7 @@ def statusSectionChecks : List Check :=
                 some
                   "r@main: on main\nUnstaged changes (1)\n  deleted: gone.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n" &&
               (statusRecordOf opened).diffs.find? .unstaged "gone.txt" ==
-                some #[VersionControl.LineHunk.make 0 0 "" "a\nb\n" "" ""] &&
+                some (readOf #[VersionControl.LineHunk.make 0 0 "" "a\nb\n" "" ""]) &&
               echoOf opened == echoOf shown &&
               liveSnapshots opened == liveSnapshots shown)
             s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
@@ -597,7 +600,13 @@ def statusSectionChecks : List Check :=
             (hunks[index]?).map fun hunk =>
               #[(gitApplyRun false, (VersionControl.Git.patch "src/a.lean" hunk false).toUTF8)]
           saw
-            ((statusRecordOf opened).diffs.find? .unstaged "src/a.lean" == some hunks &&
+            (((statusRecordOf opened).diffs.find? .unstaged "src/a.lean").map (·.map (·.hunk)) ==
+                some hunks &&
+              ((statusRecordOf opened).diffs.find? .unstaged "src/a.lean").map
+                  (·.map (·.onWorktree)) ==
+                some
+                  (VersionControlContract.lineHunks .discard VersionControlContract.tenLines
+                    VersionControlContract.twoChanged) &&
               hunks.size == 2 &&
               fed 0 == some first.jobs.processes.fed &&
               fed 1 == some second.jobs.processes.fed)

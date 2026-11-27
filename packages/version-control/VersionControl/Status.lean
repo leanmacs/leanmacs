@@ -67,7 +67,7 @@ generation of the read they belong to, which a diff of an older read is
 dropped by. The buffer's text is always the tree's render of the record
 (`StatusRecord.input`, `redraw`): every write of the record redraws it,
 each view keeping its cursor's row, and sets its spans. The store's version
-is 2 since the record took its folds and hunks; it is not kept across a
+is 3 since each hunk is kept as read twice (`StatusTree.ReadHunk`); it is not kept across a
 restart.
 
 ## The commands
@@ -151,7 +151,9 @@ stage applies:
    restart would cancel a job whose command releases snapshots.
 4. **`statusDiffed`** locates each hunk with its context
    (`LineHunk.locate`, `.stage` for Unstaged and Untracked and `.unstage`
-   for Staged, over `snapshotLines`), as `vc-stage-hunk` does, and
+   for Staged, over `snapshotLines`), as `vc-stage-hunk` does, and an
+   Unstaged hunk a second time, `.discard`, its context the working
+   file's, the hunk a discard reverses (`StatusTree.ReadHunk`); and
    releases both snapshots on every path. A record of another generation
    drops it, and a refusal of the diff service is said. Otherwise the
    hunks are stored, the file's hunk folds pruned to them
@@ -412,6 +414,16 @@ def LineHunk.decode? : Value → Option LineHunk
         added := ← decodeLines? added, after := ← decodeLines? after }
   | _ => none
 
+/-- A read hunk as a tree: the hunk shown and the hunk to discard. -/
+def StatusTree.ReadHunk.encode (read : StatusTree.ReadHunk) : Value :=
+  .list [read.hunk.encode, read.onWorktree.encode]
+
+/-- The read hunk a tree is (`ReadHunk.encode`), if it is one. -/
+def StatusTree.ReadHunk.decode? : Value → Option StatusTree.ReadHunk
+  | .list [hunk, onWorktree] =>
+    return { hunk := ← LineHunk.decode? hunk, onWorktree := ← LineHunk.decode? onWorktree }
+  | _ => none
+
 /-- What a workspace keeps of its status buffer ("The record", in the module
 docs). -/
 structure StatusRecord where
@@ -469,7 +481,7 @@ def StatusRecord.decode? : Value → Option StatusRecord
       diffs.toArray.mapM fun
           | .list [kind, .str path, .list hunks] => do
             return ((← StatusTree.SectionKind.decode? kind, path),
-                ← hunks.toArray.mapM LineHunk.decode?)
+                ← hunks.toArray.mapM StatusTree.ReadHunk.decode?)
           | _ => none
     return {
         buffer, head := ← Head.decode? head, files := ← files.toArray.mapM FileStatus.decode?
@@ -483,7 +495,7 @@ def StatusRecord.input (record : StatusRecord) (label : String) : StatusTree.Inp
 
 /-- A workspace's record of its status buffer. -/
 def statusStore : Store StatusRecord :=
-  { name := "vc-status", version := 2, initial := {}, encode := StatusRecord.encode
+  { name := "vc-status", version := 3, initial := {}, encode := StatusRecord.encode
     decode := StatusRecord.decode? }
 
 /-- The kept status buffer of `record`, while its number still names a
@@ -711,9 +723,10 @@ def Side.snapshot : Side → EditorM SnapshotId
     return ← held.adopt
 
 /-- The hunks of `hunks`, each located with its context over the snapshots
-of `order` ("The diff pipeline", in the module docs). -/
+of `order` ("The diff pipeline", in the module docs): an Unstaged hunk twice,
+to stage and to discard. -/
 def locateHunks (order : SnapshotsOrder) (hunks : Except DiffError Diff.Hunks) :
-    TextM (Except DiffError (Array LineHunk)) := do
+    TextM (Except DiffError (Array StatusTree.ReadHunk)) := do
   match hunks with
   | .error error =>
     return .error error
@@ -721,7 +734,16 @@ def locateHunks (order : SnapshotsOrder) (hunks : Except DiffError Diff.Hunks) :
     let old ← snapshotLines order.old
     let new ← snapshotLines order.new
     let side : HunkSide := if order.order.kind == .staged then .unstage else .stage
-    return .ok (← hunks.mapM (LineHunk.locate side old new))
+    let located ←
+      hunks.mapM fun hunk => do
+          let shown ← LineHunk.locate side old new hunk
+          let onWorktree ←
+            if order.order.kind == .unstaged then
+              LineHunk.locate .discard old new hunk
+            else
+              pure shown
+          return ({ hunk := shown, onWorktree } : StatusTree.ReadHunk)
+    return .ok located
 
 /-- The command a finished diff hands the loop ("The diff pipeline", in the
 module docs): both snapshots are released, whatever came of it. -/
@@ -745,7 +767,8 @@ def statusDiffed (order : SnapshotsOrder) (hunks : Except DiffError Diff.Hunks) 
         { record with
           diffs := (record.diffs.filter (·.1 != key)).push (key, hunks)
           folds :=
-            record.folds.pruneHunks diff.kind diff.path (StatusTree.hunkAnchors diff.kind hunks) }
+            record.folds.pruneHunks diff.kind diff.path
+              (StatusTree.hunkAnchors diff.kind (hunks.map (·.hunk))) }
 
 /-- The diff job: the hunks of the old side against the new, and finishes with
 what they come to (`statusDiffed`). It fails only for arguments that are not
