@@ -88,6 +88,7 @@ import ModelTest.Editor.JumpList
 import ModelTest.Editor.Jumps
 import ModelTest.Editor.Jumps.Go
 import ModelTest.Editor.Key.Notation
+import ModelTest.Editor.KeyCapture
 import ModelTest.Editor.Keymap
 import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
@@ -495,7 +496,14 @@ registered command:
   fake display chosen for `key` drawing them, the pending keys drawn
   in the selected window's status line, and the publish with no step
   (`Loop.publishHinted`) closing the hints and withdrawing their delay
-  under `.never`, and opening them and arming it under a delay.
+  under `.never`, and opening them and arming it under a delay;
+- `keyCaptureLoopChecks`: a key capture in the loop (`Loop.captured`): a
+  sequence the global keymap binds runs nothing while the focused view is
+  captured and the echo area says it is not bound in the capture, a
+  captured binding runs with the capture's keys and the scheme stays at
+  rest, the capture's pending keys are the scene's, a capture of an
+  unfocused view does not apply, a capture a failing command set is rolled
+  back, and once the captured view is closed the keys reach the scheme.
 
 What the loop does with a scheme's report of a view is checked with a
 scheme written here, `switching`: the test scheme, with a report of each
@@ -1146,6 +1154,11 @@ need no model and no fake of a collaborator:
   refused, and that the notation of a chord names it back;
 - `invocationChecks`: an invocation (`Editor/Invocation.lean`): two are
   compared by their command names and their arguments;
+- `keyCaptureChecks`: a key capture's walk (`Editor/KeyCapture.lean`): a
+  key it binds runs its invocation with its keys, the first key of a longer
+  binding is pending, a key it does not bind resets what was pending and is
+  named with the keys it ends, a shifted letter is matched as its chord, and
+  the reset is the proved one (`KeyCapture.walk_unbound`);
 - `exLineChecks`: an ex line (`Editor/Ex/Line.lean`): the name and the
   argument a typed line parses to, and the invocation an ex binding makes
   of an argument, by what the binding takes;
@@ -1626,6 +1639,7 @@ def checks : List Check :=
     keymapChecks ++
     keyNotationChecks ++
     invocationChecks ++
+    keyCaptureChecks ++
     exLineChecks ++
     schemeChecks ++
     schemePackageChecks ++

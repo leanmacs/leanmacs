@@ -8,6 +8,7 @@ import Editor.Floating
 import Editor.GeneratedView
 import Editor.Invocation
 import Editor.JumpList
+import Editor.KeyCapture
 import Editor.Language.Grammar.Answer
 import Editor.Layout
 import Editor.Marks
@@ -765,6 +766,29 @@ candidate list with no typed text (`EditorState.keyHints`, a
   the category `key` (`KeyHintList.category`), handed their listing with
   nothing chosen.
 
+
+## A key capture
+
+At most one key capture (`EditorState.capture`, a `KeyCapture`,
+`Editor/KeyCapture.lean`): a keymap that takes every key of one view while
+that view is focused, which the loop walks ahead of the input scheme
+(`Editor/Loop.lean`, "Key captures"). A package's menu sets one on its own
+float (`ViewId.capture`, `Editor/Api.lean`).
+
+- **Set on a view of the frame.** `setCapture` puts it in place of the one
+  there was, and is refused `noSuchWindow`, the state as it was, for a view
+  that is no window of the tab in view. `releaseCapture` drops it, and is
+  never refused.
+- **Read lazily** (`captureFor? view`): it holds for `view` only while it is
+  that view's and the view is still a window of the frame. So a capture
+  whose view was closed, by `closeFloats`, `removeWindow` or any other
+  path, counts as none, and no close path needs to drop it; a view's id is
+  never used again, so no later window picks it up. The minibuffer's view
+  is in no tab, so while a prompt asked from the captured view is focused,
+  the capture does not hold, and it holds again once the focus is back.
+- **Rolled back with the rest.** It is a field of the state, so a command
+  that sets one and then fails leaves the capture as it was.
+
 ## Buffers
 
 - `addBuffer` gives a new buffer the next slot. It refuses `nameTaken` for
@@ -1153,7 +1177,7 @@ and moving are `Editor/JumpList.lean`'s and `Editor/Jumps.lean`'s.
 | Something a command asks the loop to hand its host once it has run to its end (a job to start or cancel, an invocation to run next, a reload, a theme) | A field of `EditorState.Outbox` (`Editor/State/Outbox.lean`, "Where a new entry goes"), which the loop empties whole after each command |
 | What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
 | What the host knew at start (the working directory, the home, the state directory, how the run was launched, its package set) | A field of `EditorState` beside `workingDirectory`, `home`, `stateDirectory`, `launch` and `packageSet`, set once by `hostedBy` |
-| The whole editor, set and read on its own (the scroll margin, the pending key prefix, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
+| The whole editor, set and read on its own (the scroll margin, the pending key prefix, the key capture, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
 | What the last publish was handed or measured, or drew itself (the row heights, the padding, when the tab bar shows, the tab bar's and the candidate list's views) | A field of `EditorState`, set by a publish (`Loop.publish`, `Editor/Loop.lean`) |
 | What a reconciler of the loop keeps in step after each publish (the files followed for auto-reload, the gutter's tracked files and watched repositories, the open prompt's job keys, the session's journals) | A field of `EditorState` beside `following`, `tracked`, `refWatches`, `completionKeys` and `restore`, written by that reconciler; its type plain data here, or in a leaf module this one imports (`Editor/Restore/Kept.lean`) |
 | One checkout or one codebase (compilation state, command history) | A value in a workspace's or a project's store (`Workspace.Table`) |
@@ -2174,6 +2198,10 @@ structure EditorState where
   each and never used again, so a delay armed for hints since closed
   fires for nothing. -/
   keyHintGeneration : Nat := 0
+  /-- The key capture, if one is set ("A key capture", in the module docs):
+  it holds only while its view is focused and still a window of the frame
+  (`captureFor?`). -/
+  capture : Option KeyCapture := none
   /-- What commands typed in place of typed text, each with its view, in
   order, which the loop has not yet told the input scheme: backspace
   characters for the cells a command removed, then what it inserted, as the
@@ -2640,6 +2668,24 @@ def candidateSheet? (state : EditorState) : Option (Completion.Sheet × Nat) :=
   | some asked, _ => some (asked.sheet, asked.tallest)
   | none, some session => some (session.sheet, session.tallest)
   | none, none => state.hinting?.map fun hints => (hints.sheet, hints.tallest)
+
+/-- The key capture that holds for `view` ("A key capture", in the module
+docs): the state's, when it is `view`'s and `view` is a window of the frame;
+none otherwise. -/
+def captureFor? (view : ViewId) (state : EditorState) : Option KeyCapture :=
+  state.capture.filter fun capture => capture.view == view && state.frame.contains view
+
+/-- `state` with `capture` as its key capture, in place of the one it had.
+Refused, with the state unchanged, with `noSuchWindow` for a view that is
+no window of the frame. -/
+def setCapture (capture : KeyCapture) (state : EditorState) :
+    Except LayoutRefusal Unit × EditorState :=
+  if state.frame.contains capture.view then (.ok (), { state with capture := some capture })
+  else (.error (.noSuchWindow capture.view), state)
+
+/-- `state` with no key capture. Never refused. -/
+def releaseCapture (state : EditorState) : EditorState :=
+  { state with capture := none }
 
 /-- `state` with its key hints due, when they are of `generation`: a delay
 that fires for hints since closed, or for others, changes nothing. -/

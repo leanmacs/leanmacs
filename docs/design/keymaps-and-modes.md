@@ -683,6 +683,56 @@ Pinned by `ModelTest.keyHintSourceChecks`, `keyHintStateChecks`,
 checks, and by `config-test`'s `keyHintChecks`, on the headless host with
 the fake clock and the recorder.
 
+#### A key capture (built)
+
+A key capture takes every key of one view, ahead of the input scheme,
+while that view is focused (`lean/Editor/KeyCapture.lean`). It is the one
+mechanism the core adds for transients ("Transients (built)", below), and
+it names no feature: the menu itself is a package pair.
+
+- **Why the core.** Under the Vim scheme a key the active tier does not bind
+  falls through to the Vim state's own tables (`Keymap.walkOver`, "Which
+  keymaps a key is looked up in"), so a mode's keymap cannot refuse `j`: it
+  would move the cursor in the menu. A mode binds roles, localleader
+  suffixes and scheme-tuned keys, never plain letters for every scheme, and
+  a prompt category's keymap holds only in the minibuffer. Emacs's transient
+  does this with `overriding-terminal-local-map` and a catch-all that warns;
+  here the catch-all is the core's echo message.
+- **It holds invocations, not a scheme's binding**, so it names no scheme:
+  each binding is a key sequence, as chords, and the invocation it runs.
+  A package sets one on a view of its own (`ViewId.capture view label
+  bindings`, refused as a value for a key string that is not keys, one that
+  names none, and a view that is no window), and drops it with
+  `releaseCapture`. The state holds at most one (`EditorState.capture`).
+- **Walked by the loop before the scheme** (`Loop.key`, `Loop.captured`).
+  While a capture holds for the focused view, the scheme is not stepped, so
+  its state stays at rest: no Vim state changes and no key hints show. A
+  bound sequence runs its invocation with the capture's keys; a prefix of
+  one is pending, and the scene's pending keys are the capture's
+  (`Loop.pending`); any other key is said as `<keys>: not bound in
+  <label>` (`KeyCapture.notBound`), and the capture stays. An unbound key
+  resets what was pending, `Keymap.walk_unbound`'s reset, proved of the
+  capture too (`KeyCapture.walk_unbound`).
+- **Read lazily.** A capture holds only while it is the focused view's and
+  that view is still a window of the frame (`EditorState.captureFor?`). So
+  no close path needs a hook to drop it, and since a view's id is never
+  used again, no later window inherits it. While a prompt asked from the
+  captured view is focused, the capture does not hold, the minibuffer's
+  view being no window of a tab; the focus comes back to the view when the
+  prompt closes, and the capture holds again ("Opening and closing a prompt
+  is no move", `lean/Editor/State.lean`).
+- **Rolled back with the rest**: a command that sets one and then fails
+  leaves the capture as it was.
+
+Pinned by `ModelTest.keyCaptureChecks` (the walk), `stateChecks` and
+`stateRequestChecks` (set, refused, released, and none once the view is
+closed), `apiStateChecks` (`ViewId.capture`'s refusals) and
+`keyCaptureLoopChecks` (in the loop: a global binding runs nothing and the
+echo says so, a captured binding runs with its keys and the scheme stays at
+rest, the pending keys shown, an unfocused view's capture not applying, a
+failed command's capture rolled back, and the keys reaching the scheme once
+the captured view is closed).
+
 ### Vocabulary
 
 Status: motions, operators and text objects are built
@@ -3823,6 +3873,10 @@ As built. The global keymap is every owner's key bindings
 one sequence the later wins. Under the Vim scheme the state's keymaps are
 walked after the active ones ("Which keymaps a key is looked up in").
 
+- **A key capture is above every tier**: while one holds for the focused
+  view, its keys are walked in the capture alone, and none of the active
+  keymaps nor the Vim state's tables is consulted ("A key capture
+  (built)").
 - **A mode's lineage** is the mode, then its parent, and so on, stopping at
   a name with no registered mode or one already in the lineage (so a cycle
   ends), bounded by the registry's size.

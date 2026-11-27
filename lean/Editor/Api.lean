@@ -297,6 +297,20 @@ a value, with their `LayoutRefusal`.
 
 A view's id is never used again (`Editor/State.lean`).
 
+## A key capture
+
+- `ViewId.capture view label bindings` has every key of a view taken by
+  `bindings`, each a key string and the invocation it runs, while the view
+  is focused, ahead of the input scheme (`Editor/KeyCapture.lean`;
+  `Editor/State.lean`, "A key capture"): a key it binds runs its
+  invocation, and any other is said in the echo area as not bound in
+  `label`. It replaces the capture there was. It is refused, as a value
+  (`CaptureRefusal`), with `unreadable` for a key string that is not keys,
+  naming it and the parser's reason, with `noKeys` for one that names none,
+  and with `noSuchWindow` for a view that is no window of the frame.
+- `releaseCapture` drops the capture. Closing the captured view drops it
+  too, with no call: a capture whose view is gone holds for nothing.
+
 ## Scrolling
 
 A window's scroll position is an anchor marker of its buffer's text
@@ -2066,7 +2080,53 @@ def insertCandidate : EditorM (Except PromptRefusal Unit) := do
     replaceMinibuffer minibuffer text candidate.text
   return .ok ()
 
+/-- Why a key capture was refused (`ViewId.capture`). -/
+inductive CaptureRefusal where
+  /-- The view is no window of the frame. -/
+  | noSuchWindow (view : ViewId)
+  /-- The key string `keys` is not keys, for `reason`. -/
+  | unreadable (keys reason : String)
+  /-- A key string names no keys. -/
+  | noKeys
+  deriving DecidableEq, Repr
+
+/-- The refusal as a sentence, for the echo area. -/
+def CaptureRefusal.describe : CaptureRefusal → String
+  | .noSuchWindow view => s!"there is no window {view.index}"
+  | .unreadable keys reason => s!"`{keys}` is not keys: {reason}"
+  | .noKeys => "a key string names no keys"
+
+/-- Drops the key capture, if there is one ("A key capture", in the module
+docs). -/
+def releaseCapture : EditorM Unit :=
+  EditorState.ask .releaseCapture
+
 namespace ViewId
+
+/-- Has every key of `view` taken by `bindings` while `view` is focused,
+ahead of the input scheme, in place of the capture there was ("A key
+capture", in the module docs): each binding a key string, read with no
+leaders (`Key.parse`), and the invocation its keys run. A key the capture
+does not bind is said in the echo area as not bound in `label`. Refused,
+with nothing set, with `unreadable` for a key string that is not keys,
+with `noKeys` for one that names none, and with `noSuchWindow` for a view
+that is no window of the frame. -/
+def capture (view : ViewId) (label : String) (bindings : List (String × Invocation)) :
+    EditorM (Except CaptureRefusal Unit) := do
+  let mut chords := []
+  for (text, invocation) in bindings do
+    match Key.parse text with
+    | .error reason =>
+      return .error (.unreadable text reason)
+    | .ok [] =>
+      return .error .noKeys
+    | .ok keys =>
+      chords := chords ++ [(keys.map Key.chord, invocation)]
+  match ← EditorState.ask (.capture { view, label, bindings := chords }) with
+  | .ok () =>
+    return .ok ()
+  | .error _ =>
+    return .error (.noSuchWindow view)
 
 /-- The window of `view` and its buffer. Refused with `noSuchWindow` for a
 view with no window. -/
