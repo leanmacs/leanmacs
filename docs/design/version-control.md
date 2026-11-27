@@ -2,7 +2,8 @@
 
 What the editor asks of a version-control system, the status buffer that
 shows it, a file at a revision, the gutter that marks a tracked file's
-lines against `HEAD`, staging a hunk, the message buffer that commits, and
+lines against `HEAD`, staging a hunk, staging, unstaging and discarding
+from the status buffer at every level, the message buffer that commits, and
 the worktrees, the branches and a branch's change against its base, with
 the worktree list, the review buffer of a branch's change, and a branch's
 history: its log, a file's blame, a commit's change, and the change since
@@ -32,7 +33,10 @@ interface's model, its fake, and its contract, with
 `packages/version-control/VersionControlTest/Git/Model.lean` (git's half of the model: what
 git prints of it, and the job model that answers git's command lines),
 `packages/version-control/VersionControl/StatusTree.lean` (the status
-buffer's tree: its sections, rows, folds and motions),
+buffer's tree: its sections, rows, folds, motions and where the cursor
+goes after an action),
+`packages/version-control/VersionControl/StatusAction.lean` (what a stage,
+an unstage or a discard in the status buffer asks),
 `packages/version-control/VersionControl/Status.lean` (the status buffer),
 `packages/version-control/VersionControl/Show.lean` (`vc-show`),
 `packages/version-control/VersionControl/Gutter.lean` (the gutter),
@@ -89,6 +93,7 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `log revision limit` | `revision` and its first parents, newest first, at most `limit`: each its id, its parents and who wrote it (author, author time, subject). A name that is not a commit, an unborn `HEAD` among them, refuses it |
 | `blame revision path` | Each line of `path` at `revision` with the commit that last changed it, and each such commit once with who wrote it; none when the revision lacks the path |
 | `rangeDiff base old new` | The commits of `base..old` against those of `base..new`, paired as `git range-diff` pairs them (each side's index, and `=`, `!`, `<` or `>`), and the text it printed |
+| `discard what` | Nothing; the change `what` names is dropped from the working tree: the reverse of a hunk applied to a working file, working files restored from the index, or untracked files deleted. The index is never touched |
 
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings.
@@ -122,14 +127,39 @@ request in `JobM`, run with `Program.runM` inside a job.
   or under one of the trees, never at a lock file (`*.lock`), which a
   system writes and renames away while it moves `HEAD` or the index; a
   delivery that missed changes matters too. Objects and logs never do.
-- **A hunk** (`LineHunk`) is a run of changed lines with the index's lines
-  around it: the row in each text of its first context line, the context
-  before, the lines removed, the lines added and the context after. Each
-  line keeps its line feed, and only a text's last line may lack one,
-  which is how "no newline at end of file" is carried. Its context always
-  comes from the index, the text it is applied to: the old side when
-  staging, the new side when unstaging. Lines that are not where the hunk
-  says refuse it, and the index is as it was.
+- **A hunk** (`LineHunk`) is a run of changed lines with the lines around
+  it of the text it is applied to: the row in each text of its first
+  context line, the context before, the lines removed, the lines added and
+  the context after. Each line keeps its line feed, and only a text's last
+  line may lack one, which is how "no newline at end of file" is carried.
+  Its context comes from the index when it is applied to the index, the
+  old side when staging and the new side when unstaging, and from the
+  working file when it is discarded, the new side (`HunkSide.discard`).
+  Lines that are not where a staged or unstaged hunk says refuse it, and
+  the index is as it was.
+- **A partial hunk** (`LineHunk.partial`) changes only the selected
+  removed and added lines of the text it is applied to. Staging, applied to
+  the index, the old side, keeps every removed line, and its added lines
+  are the unselected removed ones, now context, then the selected added
+  ones. Unstaging and discarding, applied to the new side, keep every
+  added line, and their removed lines are the selected removed ones, then
+  the unselected added ones. It goes through `stageHunk`, `unstageHunk`
+  and `discard`, so a selection needs no request of its own. A selection
+  of no line, or one that would put a line without a line feed before
+  another, is none.
+- **Discarding** drops a change from the working tree, three ways. A hunk
+  (of the file against the index, or of the index against `HEAD` once
+  unstaged) has its reverse applied to the working file, its lines found
+  as `git apply` finds them: at its row in that file, `newLine`, then one
+  row below, one above, two below, and on; a hunk whose context starts at
+  row 0 only at the file's start, one with no context after only at its
+  end. A hunk discarded after its unstage meets a working file whose rows
+  moved with any unstaged change above it, which is why it may apply at
+  an offset where staging is exact. Files are restored from the index's
+  merged entry; a path the index lacks or holds in conflict refuses the
+  request, each other path restored all the same, as `checkout-index`
+  does. Untracked files are deleted, a path the index holds left alone and
+  one not on disk passed over; no paths deletes nothing.
 - **A commit** refused (nothing staged, a conflict, a hook that says no)
   is a refusal with everything the system printed, so a hook's output can
   be shown, not swallowed.
@@ -189,8 +219,9 @@ The interface grows by data, one request at a time, with the phase that
 first uses it: a file at a revision and what to watch came with the gutter
 marks, a hunk staged and unstaged and a commit with staging hunks, and the
 worktrees, the branches, a branch's change and making and removing a
-worktree with worktree lifecycle, and a log, a blame and a range-diff with
-the history views. Each comes with its reply type, a clause
+worktree with worktree lifecycle, a log, a blame and a range-diff with
+the history views, and discarding with the magit-porcelain roadmap's
+stage and discard at every level. Each comes with its reply type, a clause
 of the model, a clause of the git implementation and a property of the
 contract.
 
@@ -205,7 +236,13 @@ outside the editor does, and a pre-commit hook that refuses every commit,
 printing what it is given. It applies a hunk where its rows say, exactly,
 and refuses one whose lines are not there; git may apply a hunk at an
 offset when its lines are found elsewhere, but the editor's hunks are made
-from the index just read, so their rows are exact. It refuses a commit on
+from the index just read, so their rows are exact. A discarded hunk is not
+exact: the model looks for its lines as `git apply` does (apply.c's
+`find_pos`), from its row in the working file, one below, one above, and
+on, held to the file's start or end where git holds it. It restores files
+from the index as `checkout-index` does, restoring the paths it holds even
+when it refuses another, and deletes untracked files as `git clean` does
+with a path given. It refuses a commit on
 a conflict, then on its hook, then on an index equal to `HEAD`, as git
 checks them, and keeps the message's subject alone, as git's `%s` gives
 it. Its status compares `HEAD` with the index and the
@@ -255,8 +292,9 @@ The model also prints its status as git prints it with the git
 implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
 implementation's command lines in a repository: the status read, the
-writes a test names (a hunk's apply exits 0 whatever it is fed, and a
-commit too, unless the repository has a hook), both runs of `fileAt` for
+writes a test names (a hunk's apply or discard exits 0 whatever it is fed,
+a discard of files or untracked files for its paths, and a commit too,
+unless the repository has a hook), both runs of `fileAt` for
 each file of `HEAD`, of the index and of each named revision (an id made of the content alone, then its bytes), the
 first run exiting 1 for each revision and path a test names missing, and
 `watched`, and the worktree list read, printed as git prints it with `-z`.
@@ -329,6 +367,21 @@ one of two staged hunks; and commit, on an unborn branch, with nothing
 staged, with a conflicted file (refused with status 128 before the hook
 runs, as the model refuses it) and under a hook that refuses.
 
+The properties of discarding read a working file the one way the
+interface can, staging it and reading the index back, so that read comes
+last. They discard an unstaged hunk, and one of two changes three lines
+apart whose context is the working file's; a staged hunk, unstaged and then
+discarded from a working file with an unstaged line above it, where it
+applies at an offset; a hunk whose lines are in the working file twice,
+once nearer its row in the index than its own row is, which fails if git
+looks for it from the index's row; a hunk whose lines are nowhere,
+refused; files, a modified and a deleted one, the index as it was, and
+with a path the index lacks, refused and the other restored; and untracked
+files, one in an untracked directory, which are gone from disk and from the
+status, with a tracked path passed with them left alone and a discard of
+no paths deleting nothing. Partial hunks stage, unstage and discard
+exactly the selected lines of a hunk of two removed and two added lines.
+
 The properties of worktrees never write a path: each takes the main
 worktree's path from the `worktrees` reply and names the others beside it,
 so one program holds of the model's `/r` and of a temporary directory. One
@@ -366,8 +419,8 @@ and message.
 ## The git implementation
 
 Each run is one `Process.runWithin` in the repository's root, or a fed
-`Process.runWithInput` for a hunk, a commit, a change's blobs and the empty
-tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`
+`Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
+blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`
 and `rangeDiff`, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
@@ -390,6 +443,9 @@ cancelled. No binding is added.
 | rangeDiff | Each name resolved, then `git range-diff --no-color --no-notes --creation-factor=60 <B> <O> <N>` |
 | addWorktree | `git rev-parse --verify --quiet refs/heads/<branch>`; then `git worktree add --quiet -b <branch> <path> <start>`, and `git branch -D <branch>` when that exits non-zero, or `git worktree add --quiet <path> <branch>` |
 | removeWorktree | `git -c status.showUntrackedFiles=normal worktree remove <path>` |
+| discard a hunk | `git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse -`, fed the hunk's discard patch |
+| discard files | `git checkout-index --force -- <paths>` |
+| discard untracked files | `git clean --force --quiet -- <paths>` |
 
 - git runs under the user's config, so each flag pins what that config
   could change: `-z` ends each record with a NUL and never quotes a path;
@@ -438,6 +494,30 @@ cancelled. No binding is added.
   wrong patch. `--cached` never touches the working tree, so a wrong
   patch is undone by unstaging the whole file, and the file is never at
   risk.
+- **A discarded hunk** is applied with `--reverse` and without
+  `--cached`, so only the working tree changes and git matches the patch's
+  `+` side, the context and the added lines, against the working file. git
+  is let find it at an offset, as it does by default, since a hunk
+  discarded after its unstage meets a working file whose rows have moved
+  with any unstaged change above it. git looks for a reversed patch from
+  the start of its `-` side, the fragment's new position once reversed, so
+  the discard patch starts both its sides at the hunk's row in the working
+  file, `newLine`, where a hunk's patch starts its `-` side at the index's
+  or `HEAD`'s row: a contract property with the hunk's lines in the working
+  file twice holds only so. `core.autocrlf=false` stops a user's config
+  from rewriting the working file's line ends on the way in. No contract
+  property can show that pin under today's hostile config, a named gap.
+  The whitespace pins are staging's.
+- **Discarding files is `checkout-index --force`**, plumbing: it writes
+  each path's index entry to the working tree and runs no `post-checkout`
+  hook, which `git checkout -- <path>` and `git restore` both run
+  (checkout.c's `checkout_paths`).
+- **Discarding untracked files is `git clean --force --quiet`** with the
+  paths. `--force` pins `clean.requireForce`; without `-x` an ignored file
+  is never deleted, and a tracked path never is. With a path given, git
+  deletes a file in an untracked directory without `-d` and leaves the
+  directory, which the contract shows. A discard of no paths runs nothing:
+  `git clean` with none would delete every untracked file.
 - **The message reaches git on its standard input**, as git's message
   file: never an argument, so no length limit and no leading `-` read as
   an option, and no temporary file to write, clean up or race another
@@ -613,7 +693,12 @@ in the major mode `vc-status`.
   keeping its cursor's row.
 - **Diffs are read lazily**, as two jobs, from the inputs staging a hunk
   uses ("Staging a hunk"), so the hunks shown are the hunks a stage
-  applies. `vc-status-fetch`, keyed by the file, reads the two sides:
+  applies. An Unstaged hunk is located twice over the same snapshots: to
+  stage, its context the index's, which is shown and staged, and to
+  discard, its context the working file's (`StatusTree.ReadHunk`), which a
+  discard reverses; their removed and added lines are the same. Two
+  changes one to three lines apart have context that overlaps the other
+  change in the other text, so one hunk could not serve both. `vc-status-fetch`, keyed by the file, reads the two sides:
   nothing and the working file for Untracked (one hunk adding it all), the
   index (`fileAt ""`) and the working file for Unstaged, `HEAD` (of a
   rename's origin) and the index for Staged. `vc-status-diff`, unkeyed
@@ -640,17 +725,71 @@ in the major mode `vc-status`.
   and shows it where the display rules say for the opener `vc-status`. A
   failure is said in the echo area, and a buffer already shown keeps its
   text.
+- **Stage, unstage and discard act at every level**, as a pure module says
+  (`VersionControl/StatusAction.lean`). A heading acts on every file of its
+  section: stage on Untracked, Unstaged or Unmerged stages them, unstage on
+  Staged unstages them, and each refuses the headings it has nothing for.
+  A file stages and unstages as a whole. A hunk stages or unstages through
+  the hunk requests, and a line with nothing selected acts on its hunk. A
+  hunk of an untracked file, or of a file whose change in that section is
+  an addition or a deletion, is the whole file, and acts so, so staging a
+  hunk never leaves an empty file where an addition or a deletion was
+  meant; staging a staged hunk, or unstaging one that is not staged, is
+  refused first. A selection inside one hunk, the header or its lines with
+  one line at least, is a partial hunk; a selection of one row that is no
+  line is the cursor on it, and any other is refused with a sentence (not
+  inside one hunk, no change, splitting the end of the file, or a file
+  that is untracked, added or deleted whole). A selection is the primary
+  range's anchor and head rows, while the input scheme says it is
+  selecting or when they differ.
+- **Discard always asks first.** It cannot be undone, so it opens the
+  prompt with a question (`Discard the hunk of <path>? (y or n) `, `Discard
+  the selected lines of <path>? …`, `Discard the changes to <path>? …`,
+  `Delete untracked <path>? …`, and on a heading of more files `Discard the
+  <n> files of <heading>? …` or `Delete the <n> untracked files? …`), whose
+  continuation `vc-status-discard-confirm` carries the write, so what is
+  discarded is fixed when the question is asked. `y` or `yes` starts it;
+  anything else says `vc-status-discard: nothing discarded`. An Unstaged
+  hunk is discarded by its discard hunk, a selection of it by the partial
+  hunk of that; Unstaged files are restored from the index, a file only
+  intended to be added refused; untracked files are deleted. Discarding
+  Staged work unstages it and then discards it: a staged hunk or
+  selection is unstaged and its reverse applied to the working file; the
+  Staged heading or file is unstaged, then each modification, deletion
+  gone from disk and rename's origin restored, and each addition and
+  rename's new path deleted, a deletion still on disk left unstaged alone;
+  a file that also has an unstaged change refuses it, since discard never
+  touches a change it was not asked to. An Unmerged heading or file is
+  refused.
+- **A write runs every request in order** in one job and stops at the
+  first refusal, which is said. When one or more was done, the status is
+  read again: a staged discard refused after its unstage succeeded shows
+  the change unstaged, and nothing is lost.
+- **The cursor follows the node.** The write records the asking view and
+  the node's place, its key and its ancestors' with their indices among
+  their parents' drawn children (a line stands for its hunk). Each redraw
+  after the read, and after each diff read again, puts that view's cursor
+  on the node while it is drawn; else on the sibling now at its index in
+  the same parent, else the sibling before it, else the parent; never on
+  the head row while a section is left. The follow is cleared once every
+  open file's hunks are read, and by a toggle, a motion, a failed read or a
+  refused diff, so a late diff never moves a cursor the user moved. So
+  after a hunk is staged the cursor sits on its file while the diff is
+  read again, then on the hunk that took its place.
 - **The workspace's store** keeps the buffer's number, found by it and
   never by its name, the head and files last shown, the folds, the hunks
-  read and the generation.
+  read, each to show and to discard, the follow and the generation; its
+  version is 3.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
 | `vc-status-visit` | `activate` | Opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
 | `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
-| `vc-status-stage` | localleader `s` | Stages the cursor's node's whole file, or says there is nothing to stage |
-| `vc-status-unstage` | localleader `u` | Unstages the cursor's node's whole file, a staged rename by both its paths, or says nothing is staged |
+| `vc-status-stage` | localleader `s` | Stages the cursor's heading's files, its file, its hunk or the selected lines of one hunk, or says why it stages nothing |
+| `vc-status-unstage` | localleader `u` | Unstages the Staged heading's files, the cursor's file (a staged rename by both its paths), its staged hunk or the selected lines of one, or says why it unstages nothing |
+| `vc-status-discard` | localleader `x` | Asks, then discards the cursor's heading's files, its file, its hunk or the selected lines of one hunk, from the working tree and, when staged, the index; or says why it discards nothing. magit's key is `k`, a motion under the Vim scheme |
+| `vc-status-discard-confirm` | none | The discard question's continuation: a yes runs the discard, anything else discards nothing |
 | `vc-status-next` | localleader `n` | Moves to the next visible heading, file or hunk row |
 | `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
 | `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
@@ -660,9 +799,8 @@ The suffixes are under the localleader, `SPC m` under the Vim scheme while
 config sets no leader ([keymaps-and-modes.md](keymaps-and-modes.md),
 "Roles"), so `SPC m s` stages.
 
-A stage or an unstage is a job of its own, unkeyed, which then starts the
-keyed read, so the buffer shows the new state. Hunk-level stage from the
-status buffer is phase 2 of the magit-porcelain roadmap. The ex name
+A stage, an unstage or a discard is a job of its own, unkeyed, which then
+starts the keyed read, so the buffer shows the new state. The ex name
 `vc-status` runs the command, and each scheme's role table puts the mode's
 keys on its roles: the Vim scheme's `RET`, `TAB` and `g r`.
 
@@ -810,8 +948,9 @@ names run them, and no key binds them: binding one is config's.
 - **The status buffer shows a file's hunks from the same inputs**: the
   saved file against the index, and the index against `HEAD`, each
   located by the same `LineHunk.locate`, so the hunks it shows are the
-  hunks a stage here applies ("The status buffer"). Staging them from the
-  status buffer is the magit-porcelain roadmap's phase 2.
+  hunks a stage here applies ("The status buffer"). The status buffer
+  stages, unstages and discards them, and selections of their lines,
+  through the same requests.
 - **Untracked, conflicted and deleted files** have no hunk to stage: each
   is said, and the whole-file commands stage them.
 
