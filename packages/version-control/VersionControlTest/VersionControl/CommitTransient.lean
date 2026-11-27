@@ -68,7 +68,8 @@ def transientWrites : Array VersionControl.Request :=
     .commit { kind := .fixup baseCommitId }, .commit { kind := .squash baseCommitId },
     .commit { author := some "b <b@example.com>" }, .commit { flags.all := true },
     .commit { flags.allowEmpty := true }, .commit { flags.noVerify := true },
-    .commit { flags := { all := true, allowEmpty := true, noVerify := true, signoff := true } }]
+    .commit { flags := { all := true, allowEmpty := true, noVerify := true, signoff := true } },
+    .commit { kind := .fixup "HEAD~1" }]
 
 /-- The bindings of the commit transient checks: the hunk and message buffer
 checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
@@ -99,10 +100,14 @@ buffer's driver (`statusDriverOf`), its git answering `transientWrites`,
 with every job of the version-control registrations, `transientKeys`, and
 the extension points answered as version control's package registers them,
 so `vc-commit-transient` is the transient of its name; `src/a.lean` opened
-and the status shown, settled. -/
-def transientStart (repository : VersionControl.Model.Repository := transientRepository) :
+and the status shown, settled. Its recent read and its read of `HEAD`'s
+message run over `reads`, the version-control model of `repository` by
+default. -/
+def transientStart (repository : VersionControl.Model.Repository := transientRepository)
+    (reads : String → System.FilePath → VersionControl.Handler := fun _ _ =>
+      VersionControl.Model.readHandler repository) :
     Option TestDriver :=
-  (statusDriverOf repository transientWrites #[] stagingJobs transientKeys).map fun driver =>
+  (statusDriverOf repository transientWrites #[] stagingJobs transientKeys reads).map fun driver =>
     let driver :=
       { driver with
         keys :=
@@ -312,6 +317,90 @@ def commitTransientChecks : List Check :=
                     stagingMessage.toUTF8)] &&
               echoOf malformed == some "vc-commit: b is not Name <email>" &&
               (malformed.loop.state.findBuffer messageBufferName).isNone &&
-              malformed.pending.isEmpty }]
+              malformed.pending.isEmpty },
+    { name :=
+        "fixup and squash on an unborn branch are refused with a message, start no job and ask nothing"
+      run :=
+        pure <|
+          match transientStart unbornTransientRepository with
+          | none => false
+          | some start =>
+            [("f", VersionControl.fixupName), ("s", VersionControl.squashName)].all
+              fun (key, name) =>
+                let refused := settledAfter start s!"C-c c {key}"
+                echoOf refused == some s!"{name}: r@main has no commit yet" &&
+                refused.next == start.next &&
+                refused.pending.isEmpty &&
+                refused.loop.state.prompt.isNone },
+    { name :=
+        "fixup with no recent commits read says no recent commit to pick, asks nothing and starts no job"
+      run :=
+        let reads : String → System.FilePath → VersionControl.Handler := fun _ _ => fun
+          | .log .. => pure (.error (.couldNotRun (.notFound "git")))
+          | request => VersionControl.Model.readHandler transientRepository request
+        pure <|
+          match transientStart (reads := reads) with
+          | none => false
+          | some start =>
+            let refused := settledAfter start "C-c c f"
+            echoOf refused == some "vc-commit-fixup: no recent commit to pick" &&
+              refused.loop.state.prompt.isNone &&
+              refused.pending.isEmpty &&
+              fedOf refused == #[] },
+    { name := "an empty answer to Fixup: says nothing picked and starts no commit"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let asked := settledAfter start "C-r 2 C-c c f"
+            let answered := settledAfter asked "C-p y"
+            asked.loop.state.prompt.map (·.label) == some "Fixup: " &&
+              echoOf answered == some "vc-commit-fixup: nothing picked" &&
+              answered.pending.isEmpty &&
+              fedOf answered == #[] },
+    { name :=
+        "an answer to Fixup: that begins no recent commit's id is its first word, a revision as typed, and commits a fixup of it; a dashed one is said and starts no commit"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let asked := settledAfter start "C-r 2 C-c c f"
+            let typed := settledOn asked ([.commit "HEAD~1 and more"] ++ presses "C-p y")
+            let dashed := settledOn asked ([.commit "-x"] ++ presses "C-p y")
+            fedOf typed == #[(gitCommitWith #["--fixup=HEAD~1", "--no-edit"], .empty)] &&
+              echoOf typed == some "vc-commit: committed a fixup of HEAD~1" &&
+              echoOf dashed == some "vc-commit-fixup: -x starts with -" &&
+              dashed.pending.isEmpty &&
+              fedOf dashed == #[] },
+    { name :=
+        "extend pressed while a commit is in flight says a commit is running and starts no second commit"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let (pressed, _) := fedTo start (presses "C-c c e")
+            let (again, _) := fedTo pressed (presses "C-c c e")
+            echoOf again == some "vc-commit-extend: a commit is running" &&
+              fedOf (settledOn again []) ==
+                #[(gitCommitWith #["--amend", "--no-edit", "--cleanup=verbatim"], .empty)] },
+    { name :=
+        "amend whose read of HEAD's message is refused says the refusal and opens no message buffer"
+      run :=
+        let reads : String → System.FilePath → VersionControl.Handler := fun _ _ => fun
+          | .fullMessage .. => pure (.error (.couldNotRun (.notFound "git")))
+          | request => VersionControl.Model.readHandler transientRepository request
+        pure <|
+          match transientStart (reads := reads) with
+          | none => false
+          | some start =>
+            let refused := settledAfter start "C-c c a"
+            echoOf refused ==
+                some
+                  s!"vc-commit-amend: {(VersionControl.Error.couldNotRun (.notFound "git")).describe}" &&
+              (refused.loop.state.findBuffer messageBufferName).isNone &&
+              fedOf refused == #[] }]
 
 end VersionControlTest

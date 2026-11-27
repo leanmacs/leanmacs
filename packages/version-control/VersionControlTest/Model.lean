@@ -136,10 +136,13 @@ the core's list).
   `--signoff` and with no switch, each other switch sending its own
   argument and the four together, amend filling the message buffer with
   `HEAD`'s full message and sending an amend once accepted, reword, extend
-  starting the commit at once, the amending kinds refused on an unborn
-  branch with no job, a fixup and a squash of the commit row under the
-  cursor and one of each picked through the prompt, and an author given
-  and one refused;
+  starting the commit at once, the amending kinds, fixup and squash
+  refused on an unborn branch with no job, a fixup and a squash of the
+  commit row under the cursor and one of each picked through the prompt,
+  an author given and one refused, and the other refusals: no recent
+  commit to pick, an empty answer, a dashed revision (one that begins no
+  recent id committing as typed), a commit in flight, and a read of
+  `HEAD`'s message refused;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
