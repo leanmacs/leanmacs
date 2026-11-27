@@ -1173,9 +1173,9 @@ status buffer's driver with `transient-api`'s fake (the localleader `c`
 opening the transient, commit with `--signoff` sending it, amend filling
 the buffer with `HEAD`'s whole message and sending an amend once accepted,
 reword, extend starting the commit at once, the amending kinds refused on
-an unborn branch with no job, a fixup of the commit row under the cursor
-and one picked in the prompt, an author given and one refused, each as the
-literal command line git is run with); by
+an unborn branch with no job, a fixup and a squash of the commit row under
+the cursor and one of each picked in the prompt, an author given and one
+refused, each as the literal command line git is run with); by
 `VersionControlTest.commitBufferChecks` (the bytes `git commit --file=-` is
 fed are the buffer's text, and a refused commit's output shown); and what
 git does of each kind and switch is the version-control contract's over

@@ -65,7 +65,8 @@ line on the job model. -/
 def transientWrites : Array VersionControl.Request :=
   #[.commit {}, .commit { flags.signoff := true }, .commit { kind := .amend },
     .commit { kind := .reword }, .commit { kind := .extend },
-    .commit { kind := .fixup baseCommitId }, .commit { author := some "b <b@example.com>" }]
+    .commit { kind := .fixup baseCommitId }, .commit { kind := .squash baseCommitId },
+    .commit { author := some "b <b@example.com>" }]
 
 /-- The bindings of the commit transient checks: the hunk and message buffer
 checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
@@ -244,6 +245,34 @@ def commitTransientChecks : List Check :=
               fedOf asked == #[] &&
               fedOf fixed ==
                 #[(gitCommitWith #[s!"--fixup={baseCommitId}", "--no-edit"], .empty)] },
+    { name :=
+        "squash with the cursor on a commit row of Recent commits commits a squash of that commit at once: git commit --squash=<its id> --no-edit, fed nothing, said as committed a squash of <id8>"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let squashed := settledAfter start "C-r 5 C-c c s"
+            fedOf squashed ==
+                #[(gitCommitWith #[s!"--squash={baseCommitId}", "--no-edit"], .empty)] &&
+              echoOf squashed == some "vc-commit: committed a squash of b0b1b2b3" },
+    { name :=
+        "squash elsewhere asks Squash: with the recent commits' rows as candidates, and an accepted short id commits a squash of that commit's full id"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let asked := settledAfter start "C-r 2 C-c c s"
+            let candidates :=
+              (asked.loop.state.prompt.map fun shown => shown.candidates.all.map (·.text)).getD #[]
+            let squashed := settledOn asked ([.commit "b0b1b2b3"] ++ presses "C-p y")
+            asked.loop.state.prompt.map (·.label) == some "Squash: " &&
+              candidates == #["head Amended subject", "b0b1b2b3 Base commit"] &&
+              fedOf asked == #[] &&
+              fedOf squashed ==
+                #[(gitCommitWith #[s!"--squash={baseCommitId}", "--no-edit"], .empty)] &&
+              echoOf squashed == some "vc-commit: committed a squash of b0b1b2b3" },
     { name :=
         "an author answered for --author= through the prompt reaches the commit as --author=b <b@example.com>; a malformed author is said, and nothing opens or starts"
       run :=
