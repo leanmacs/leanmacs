@@ -19,8 +19,11 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   interface library `vc-api` (`VcApiTest/Fake.lean`): its status of each
   state, how it pairs renames, and what its writes do, a discard's among
   them: where a discarded hunk is found, nearest its row in git's order,
-  and what discarding files and untracked files does;
-- `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): its hunk
+  and what discarding files and untracked files does; and each kind of
+  commit with its switches and author, a message cleaned as git cleans it,
+  the refusals in git's order, and a commit's full message;
+- `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): a commit's
+  dashed target and malformed author refused before anything runs; its hunk
   helpers, a hunk located to discard with its context from the working
   file and partial hunks that change only the selected lines when staged,
   unstaged or discarded on the model, or are none; the backend
