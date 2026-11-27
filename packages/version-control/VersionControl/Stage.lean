@@ -211,21 +211,18 @@ def HunkDiffOrder.release (order : HunkDiffOrder) : EditorM Unit := do
   if let some head := order.head then
     head.release
 
-/-- The arguments of an apply: the hunk order's, then the hunk's rows and its
-four runs of lines, each joined. -/
+/-- The arguments of an apply: the hunk order's, then the hunk as the status
+buffer's writes carry one (`hunkArguments`, `VersionControl/Status.lean`). -/
 def applyArguments (order : HunkOrder) (hunk : LineHunk) : List Argument :=
-  order.arguments ++
-    [.nat hunk.oldLine, .nat hunk.newLine, .str (String.join hunk.before.toList),
-      .str (String.join hunk.removed.toList), .str (String.join hunk.added.toList),
-      .str (String.join hunk.after.toList)]
+  order.arguments ++ hunkArguments hunk
 
 /-- The hunk order and the hunk `arguments` are, if they are an apply's
 (`applyArguments`). -/
 def applyOfArguments? (arguments : List Argument) : Option (HunkOrder × LineHunk) := do
   let (order, rest) ← HunkOrder.split? arguments
-  match rest with
-  | [.nat oldLine, .nat newLine, .str before, .str removed, .str added, .str after] =>
-    some (order, LineHunk.make oldLine newLine before removed added after)
+  match hunkSplit? rest with
+  | some (hunk, []) =>
+    some (order, hunk)
   | _ =>
     none
 

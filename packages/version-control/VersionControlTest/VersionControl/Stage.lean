@@ -44,6 +44,21 @@ def stageHunkChecks : List Check :=
   let second := make 5 5 "6\n7\n8\n" "9\n" "nine\n" "10\n"
   let fetchRun := gitRun #["rev-parse", "--verify", "--quiet", ":src/a.lean"]
   [{  name :=
+        "an apply round-trips through its job arguments, a hunk whose last line has no line feed among them, and arguments with more after the hunk are none"
+      run :=
+        let order : VersionControl.HunkOrder :=
+          { unstage := true, root := "/r", git := "git", label := "r@main", view := ⟨1⟩
+            buffer := ⟨2⟩, path := "src/a.lean", row := 8 }
+        let ending := make 2 2 "b\n" "c" "C" ""
+        pure <|
+          VersionControl.applyOfArguments? (VersionControl.applyArguments order second) ==
+              some (order, second) &&
+            VersionControl.applyOfArguments? (VersionControl.applyArguments order ending) ==
+              some (order, ending) &&
+            VersionControl.applyOfArguments?
+                (VersionControl.applyArguments order second ++ [.str "x"]) ==
+              none },
+    { name :=
         "criterion 1 on the models: vc-stage-hunk on a line of the second of two changed hunks feeds git apply --cached exactly that hunk's patch, says it staged a hunk, and leaves no snapshot held"
       run :=
         pure <|

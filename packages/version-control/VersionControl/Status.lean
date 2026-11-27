@@ -574,7 +574,9 @@ def ReadOrder.ofArguments? : List Argument → Option ReadOrder
   | _ => none
 
 /-- A hunk as job arguments: its rows, then its four runs of lines, each
-joined, as `vc-stage-hunk`'s apply carries one. -/
+joined. The one encoding of a hunk a job is started with: the status
+buffer's writes carry it, and so does `vc-stage-hunk`'s apply
+(`applyArguments`, `VersionControl/Stage.lean`). -/
 def hunkArguments (hunk : LineHunk) : List Argument :=
   [.nat hunk.oldLine, .nat hunk.newLine, .str (String.join hunk.before.toList),
     .str (String.join hunk.removed.toList), .str (String.join hunk.added.toList),
