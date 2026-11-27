@@ -2,6 +2,7 @@ import VersionControlTest.Check
 import VersionControlTest.VersionControl.Blame
 import VersionControlTest.VersionControl.Commit
 import VersionControlTest.VersionControl.Compiled
+import VersionControlTest.VersionControl.Dispatch
 import VersionControlTest.VersionControl.Git
 import VersionControlTest.VersionControl.Git.Model
 import VersionControlTest.VersionControl.Gutter
@@ -19,6 +20,7 @@ import VersionControlTest.VersionControl.StatusAction
 import VersionControlTest.VersionControl.StatusTree
 import VersionControlTest.VersionControl.Views
 import VersionControlTest.VersionControl.Worktrees
+import VersionControlTest.VersionControlTest.FixtureSupport
 
 /-!
 # The test driver of the package `version-control`
@@ -121,6 +123,12 @@ the core's list).
   `vc-worktrees-visit` with no workspace implementation, each saying so and
   starting no job, and a commit made and `vc-commit-abort` with no buffers
   implementation, which keep the message buffer;
+- `dispatchChecks`: `vc-dispatch` (`VersionControl/Dispatch.lean`): the
+  transient at the point with its seven suffixes, registered right after
+  `vc-status-parent` and on the mode's `?`, and, on the status buffer's
+  driver with `transient-api`'s fake, each suffix pressed doing what its
+  command does run directly, stage running `git add` of the file at point
+  alone;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -142,6 +150,11 @@ the core's list).
   on values and their commands on that driver, their reads over the
   interface's model: what each lists, with each commit's author, and the
   review a row's visit opens;
+- `fixtureSupportChecks`: the package's fixture support
+  (`VersionControlTest/FixtureSupport.lean`), pure: the fixture
+  `vc-dispatch`'s setup, its directory and seeds, and its git, which
+  answers the status read before the stage, scripts the stage of the file
+  at point alone, and answers the read after it with that file staged;
 - `versionControlViewsChecks`: what the version-control buffers share
   (`VersionControl/Views.lean`), on values: a day as the log's and
   the blame's rows show it;
@@ -166,6 +179,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
     VersionControlTest.statusSectionChecks ++
+    VersionControlTest.dispatchChecks ++
     VersionControlTest.worktreeViewChecks ++
     VersionControlTest.worktreeBufferChecks ++
     VersionControlTest.revisionBufferChecks ++
@@ -177,7 +191,8 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.logBufferChecks ++
     VersionControlTest.blameViewChecks ++
     VersionControlTest.blameBufferChecks ++
-    VersionControlTest.versionControlViewsChecks
+    VersionControlTest.versionControlViewsChecks ++
+    VersionControlTest.fixtureSupportChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

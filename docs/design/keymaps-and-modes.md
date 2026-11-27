@@ -5118,8 +5118,13 @@ with version control as its first user.
   values the transient opens with next, in an unscoped store with no
   codec. Closing with a quit key keeps the values from before the menu
   opened. Values kept across a restart are left for later.
-- **Departures from magit.** Keys are written in key notation (`- s`, not
-  `-s`); the values are text, with no faces of their own.
+- **The first user**, `vc-dispatch`, lists the status buffer's existing
+  commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
+  scheme ([version-control.md](version-control.md), "The dispatch
+  transient").
+- **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
+  which is a motion under the Vim scheme; keys are written in key notation
+  (`- s`, not `-s`); the values are text, with no faces of their own.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
 `define`, and the contract holding of the fake and failing where it must),
@@ -5129,7 +5134,8 @@ and reopening, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
 and the headless fixture `packages/transient-menu/tests/headless/transient`,
 a transient config defines through the interface, driven by its keys on
-the default set's editor.
+the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
+and the fixture `packages/version-control/tests/headless/vc-dispatch`.
 
 ## The ex command line
 

@@ -1,7 +1,9 @@
 import Editor.Extension
 import Editor.Package
+import TransientApi
 import VersionControl.Blame
 import VersionControl.Commit
+import VersionControl.Dispatch
 import VersionControl.Gutter
 import VersionControl.Log
 import VersionControl.Review
@@ -33,7 +35,10 @@ The `version-control` package:
   file, hunk or selected lines, with `vc-status-discard-confirm`, which no
   key runs, the continuation of the question a discard asks; and
   `vc-status-next`, `vc-status-previous` and
-  `vc-status-parent`, its leader suffixes `n`, `p` and `^`; `vc-show`, which opens a file at a revision as a read-only buffer
+  `vc-status-parent`, its leader suffixes `n`, `p` and `^`; `vc-dispatch`,
+  its leader suffix `?`, the command `TransientApi.define` registers for the
+  transient `VersionControl.dispatch` (`VersionControl/Dispatch.lean`),
+  which lists the status buffer's commands; `vc-show`, which opens a file at a revision as a read-only buffer
   (`VersionControl.showCommand`, `VersionControl/Show.lean`);
   `vc-stage-hunk` and `vc-unstage-hunk`, which stage and unstage the hunk
   on the cursor's line of a file buffer
@@ -107,6 +112,11 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
+It registers the transient `vc-dispatch` at `transient-api`'s point
+`TransientApi.Transient`, through `TransientApi.define`, which needs an
+implementation of `transient-open` (the default package `transient-menu`)
+to open it.
+
 It registers the git implementation as the version-control backend of the
 interface library `vc-api` (`VcApi.Backend`, named `git`, connecting with
 `Git.handler`), which working-set's write and find-in-project's jobs
@@ -146,6 +156,7 @@ def package : Package :=
       commandWith nextName nextCommand
       commandWith previousName previousCommand
       commandWith parentName parentCommand
+      TransientApi.define dispatch
       commandWith showName showCommand
       commandWith stageHunkName stageHunkCommand
       commandWith unstageHunkName unstageHunkCommand

@@ -798,6 +798,7 @@ in the major mode `vc-status`.
 | `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
 | `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
+| `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
 The suffixes are under the localleader, `SPC m` under the Vim scheme while
 config sets no leader ([keymaps-and-modes.md](keymaps-and-modes.md),
@@ -807,6 +808,48 @@ A stage, an unstage or a discard is a job of its own, unkeyed, which then
 starts the keyed read, so the buffer shows the new state. The ex name
 `vc-status` runs the command, and each scheme's role table puts the mode's
 keys on its roles: the Vim scheme's `RET`, `TAB` and `g r`.
+
+### The dispatch transient: `vc-dispatch`
+
+magit's `magit-dispatch`, built in the magit porcelain's phase 3 as the
+first user of transients ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"): `VersionControl.dispatch`
+(`packages/version-control/VersionControl/Dispatch.lean`), a transient
+named `vc-dispatch` with no infixes that lists the commands the status
+buffer already has, defined by the package with `TransientApi.define`
+right after `vc-status-parent`, so its command follows that one in the
+`commands:` lines. The mode puts it on its localleader suffix `?`, `SPC m ?`
+under the Vim scheme (magit's `h` is a motion here). It adds no git
+operation: each suffix runs its command in the status buffer's window with
+no arguments, so it does what the command does run directly.
+
+| Group | Key | Command |
+|---|---|---|
+| Status | `s` | `vc-status-stage` |
+| Status | `u` | `vc-status-unstage` |
+| Status | `x` | `vc-status-discard` |
+| Status | `g` | `vc-status-refresh` |
+| Open | `c` | `vc-commit` |
+| Open | `l` | `vc-log` |
+| Open | `w` | `vc-worktrees` |
+
+Pinned by `VersionControlTest.dispatchChecks`: the transient at the point
+with exactly those suffixes, registered after `vc-status-parent` and on
+the mode's `?`, and, on the status buffer's driver with `transient-api`'s
+fake, each suffix pressed doing what its command does run directly (the
+same git commands, buffers, focus, prompt and echo), stage running `git
+add` of the file at point alone. The headless fixture
+`packages/version-control/tests/headless/vc-dispatch`, with the package's
+fixture support (`VersionControlTest.FixtureSupport`, pinned by
+`fixtureSupportChecks`), opens it from the status buffer of a repository
+with no commit yet, with `SPC m ?` run from the binding search as its keys
+would run, and `s` stages `a.txt`, the file at point: the float closes, the
+status buffer is focused, and the status read after the stage shows
+`a.txt` staged alone. Its git is scripted from version control's own
+command lines and the repository model, the status read after the stage
+answered only once `git add` of `a.txt` has run (`Process.Script.after`),
+so the scene shows that the write happened, as real git's did when the
+CLI made its expected file.
 
 ## A file at a revision: `vc-show`
 

@@ -1,0 +1,47 @@
+# A template of a script: the fixture harness runs it stepped
+# (`fixture-test`; docs/dev-practices/headless-mode.md, "How the gate runs a
+# fixture"), with the setup version control's fixture support declares
+# (`VersionControlTest.FixtureSupport`): `r/a.txt`, `r/b.txt` and a file
+# under `r/.git` are copied into the file fake's model under
+# `/private/tmp/vc-dispatch.stepped0`, which `@DIR@` stands for, a path of
+# the byte length of the `mktemp` template its `expected` was made in, and
+# git in `@DIR@/r` answers as the fixture support scripts it. The run is
+# against the config in `config/`, of which it loads nothing: there is no
+# `reload`, so every command it runs is one the editor ships. It must print
+# exactly `expected` once the directory is written `@DIR@`, as the CLI's
+# run over real git in a repository of the same files printed.
+#
+# The repository has no commit yet: `a.txt` was added to the index and
+# changed since, and `b.txt` is untracked. So the `.git` marker finds the
+# workspace, which has no branch, and the gutter tracks nothing.
+
+# `:e` opens `a.txt`; the load and the workspace's find are waited for.
+key : Semicolon shift
+commit e @DIR@/r/a.txt
+key <Enter> Enter -
+join
+
+# `vc-status` shows the status: `a.txt` both unstaged and staged, `b.txt`
+# untracked. The cursor goes down to `a.txt`'s row under Unstaged changes.
+run vc-status
+join
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+scene
+
+# `SPC m ?`, the status buffer's leader suffix `?`, run from the binding
+# search as its keys would run, opens `vc-dispatch`: a float listing the
+# seven commands, each with its key.
+run search-bindings
+commit SPC m ?  vc-dispatch
+key <Enter> Enter -
+scene
+
+# `s` stages the file at point: the float is gone, the status buffer is
+# focused again, and the status read after git's add shows `a.txt` staged
+# alone.
+key s KeyS -
+join
+scene

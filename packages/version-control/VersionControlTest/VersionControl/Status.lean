@@ -412,7 +412,7 @@ def statusBufferChecks : List Check :=
               refreshed.loop.state.findBuffer statusBufferName ==
                 shown.loop.state.findBuffer statusBufferName },
     { name :=
-        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, and has s, u, x, c, w, n, p and ^ as its leader suffixes, with nothing wrong"
+        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, and has s, u, x, c, w, n, p, ^ and ? as its leader suffixes, with nothing wrong"
       run :=
         pure <|
           VersionControl.mode.name == "vc-status" &&
@@ -424,7 +424,8 @@ def statusBufferChecks : List Check :=
               [("s", VersionControl.stageName), ("u", VersionControl.unstageName),
                 ("x", VersionControl.discardName), ("c", VersionControl.commitName),
                 ("w", VersionControl.worktreesName), ("n", VersionControl.nextName),
-                ("p", VersionControl.previousName), ("^", VersionControl.parentName)] &&
+                ("p", VersionControl.previousName), ("^", VersionControl.parentName),
+                ("?", VersionControl.dispatchName)] &&
             VersionControl.mode.problems == [] },
     { name :=
         "the status buffer's spans, once a staged file is expanded, are the tree's spans of the record it shows"

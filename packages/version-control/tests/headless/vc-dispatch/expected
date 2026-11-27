@@ -1,0 +1,42 @@
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 1 load-file: started
+job 1 load-file: ok
+job 2 find-workspace: started
+job 2 find-workspace: ok
+job 3 find-mode-markers: started
+job 3 find-mode-markers: ok
+run vc-status: ok
+job 4 vc-status-read: started
+job 4 vc-status-read: ok
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+scene 0x0, focused 3, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
+view 3 0,0 0x0: "r@r: on main\nUntracked files (1)\n  b.txt\nUnstaged changes (1)\n  modified: a.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 62..62, padding 8 8
+decorations 3: vc-status.section 13..32
+status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "5:1" +4, mode-line.secondary "71%" +4
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 0x0, focused 5, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
+view 3 0,0 0x0: "r@r: on main\nUntracked files (1)\n  b.txt\nUnstaged changes (1)\n  modified: a.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 62..62, padding 8 8
+decorations 3: vc-status.section 13..32
+status 3 in mode-line.inactive: mode-line.inactive "*vc-status: r@r*" +4 | mode-line.inactive "vc-status" +4, mode-line.inactive "5:1" +4, mode-line.inactive "71%" +4
+view 5 0,0 0x0: "Version control\nStatus\n  s  Stage\n  u  Unstage\n  x  Discard\n  g  Refresh\nOpen\n  c  Commit\n  l  Log\n  w  Worktrees\n", scroll 0, selections 0..0, padding 8 8
+status 5 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: vc-dispatch*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+key arrived: s KeyS -
+job 5 vc-status-apply: started
+job 5 vc-status-apply: ok
+job 6 vc-status-read: started
+job 6 vc-status-read: ok
+scene 0x0, focused 3, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
+view 3 0,0 0x0: "r@r: on main\nUntracked files (1)\n  b.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 41..41, padding 8 8
+decorations 3: vc-status.section 13..32
+status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4, mode-line.modified "●" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "4:1" +4, mode-line.secondary "80%" +4

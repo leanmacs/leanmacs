@@ -23,7 +23,9 @@ what it does in [version-control.md](../../docs/design/version-control.md).
 ## Its source, in reading order
 
 1. [`lakefile.toml`](lakefile.toml): the Lake package `version-control`.
-   It requires the core, `editor-core`, by path (`../../lean`), declares
+   It requires the core, `editor-core`, by path (`../../lean`), and the
+   interface packages `project-api`, `vc-api`, `buffers-api` and
+   `transient-api`, declares
    the library `VersionControl`, the test library `VersionControlTest` and
    the test driver `version-control-test`, and turns every Lean linter on
    with warnings as errors.
@@ -55,6 +57,9 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    [`Log.lean`](VersionControl/Log.lean),
    [`Blame.lean`](VersionControl/Blame.lean), and what they share,
    [`Views.lean`](VersionControl/Views.lean).
+   [`Dispatch.lean`](VersionControl/Dispatch.lean) is `vc-dispatch`, the
+   status buffer's commands in a transient, on its localleader `?`,
+   defined through the interface package `transient-api`.
 6. [`VersionControl/Gutter.lean`](VersionControl/Gutter.lean): the gutter's
    jobs, over the core's reconciler (`Editor/Gutter/Track.lean`).
 
@@ -75,8 +80,13 @@ they were modules of the core.
   version-control interface and the buffers over real git, and the gutter
   through the headless host, in
   [`VersionControlTest/Linked/VersionControl/`](VersionControlTest/Linked/VersionControl).
-- It has no headless fixture of its own. The core's `tests/headless/ex`,
-  run on the default set's editor, lists its ex names.
+- **The headless fixture**, [`tests/headless/vc-dispatch`](tests/headless/vc-dispatch),
+  run stepped by the package steps: `vc-dispatch` opened from the status
+  buffer and its stage run on the file at point, with the setup of the
+  fixture support,
+  [`VersionControlTest/FixtureSupport.lean`](VersionControlTest/FixtureSupport.lean).
+  The core's `tests/headless/ex`, run on the default set's editor, lists
+  its ex names.
 
 ## Dropping it
 

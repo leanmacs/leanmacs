@@ -200,12 +200,15 @@ stage applies:
 (`Editor/Command/Dispatch.lean`, "Read-only buffers"). It fills three
 roles, `refresh` with `vc-status-refresh`, `activate` with
 `vc-status-visit` and `toggle` with `vc-status-toggle`, and has the leader
-suffixes `s`, `u`, `x`, `c`, `w`, `n`, `p` and `^`: `x` is
+suffixes `s`, `u`, `x`, `c`, `w`, `n`, `p`, `^` and `?`: `x` is
 `vc-status-discard` (magit's key is `k`, which is a motion here), `c` is
 `vc-commit`, which
 opens the message buffer (`VersionControl/Commit.lean`), `w` is
 `vc-worktrees`, which opens the worktree list
-(`VersionControl/Worktrees.lean`), and `n`, `p` and `^` are the motions. It
+(`VersionControl/Worktrees.lean`), `n`, `p` and `^` are the motions, and
+`?` is `vc-dispatch`, the transient that lists the status buffer's commands
+(`VersionControl/Dispatch.lean`; magit's `h` and `?`, `h` being a motion
+here). It
 needs no key of its own: each scheme's role table puts its keys on the
 roles.
 
@@ -255,6 +258,12 @@ def commitName : String :=
 its buffer is shown for: the status buffer's leader suffix `w`. -/
 def worktreesName : String :=
   "vc-worktrees"
+
+/-- The name of the `vc-dispatch` transient (`VersionControl/Dispatch.lean`),
+the command `TransientApi.define` registers for it: the status buffer's
+leader suffix `?`. -/
+def dispatchName : String :=
+  "vc-dispatch"
 
 /-- The name the job that reads a status is registered under. -/
 def readJob : String :=
@@ -1273,6 +1282,7 @@ def mode : Mode :=
     roles := [(Role.refresh, refreshName), (Role.activate, visitName), (Role.toggle, toggleName)]
     locals :=
       [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitName),
-        ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName)] }
+        ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName),
+        ("?", dispatchName)] }
 
 end Editor.VersionControl
