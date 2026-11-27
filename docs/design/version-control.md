@@ -378,7 +378,15 @@ first run exiting 1 for each revision and path a test names missing, and
 `watched`, the worktree list read, printed as git prints it with `-z`,
 and the resolve of `HEAD`, which prints `HEAD`'s id or exits 1 on an
 unborn branch. It prints `HEAD`'s log as git prints it with the log's
-format too, which the real log parser reads as the model's log.
+format too, which the real log parser reads as the model's log, and
+answers the reads of the remotes phase: the remotes' two reads, the head
+ref's and the upstream's reads, the resolve of `@{upstream}` and the two
+ranges the status buffer's recent read asks, each printed as git prints
+it, and a fetch, a pull or a push a test names, run as the network command
+with the arguments the repository's upstream gives, exiting 0. Its scripts
+can be tagged to answer only once a write has started
+(`Repository.scriptsAfter`), so a driver's git answers as the repository
+is after a push.
 A command no script names is refused as "not found", so a test that asks
 for a missing path names it.
 
@@ -849,13 +857,29 @@ in the major mode `vc-status`.
   commands is refused.
 - **Its text is a tree**, drawn by a pure model
   (`VersionControl/StatusTree.lean`) that the commands forward to: the head
-  line, `<label>: on <branch>` or `<label>: detached` (or that and `no
-  changes`), then the sections `Untracked files`, `Unstaged changes`,
+  line, `<label>: on <branch>` or `<label>: detached`, with an upstream a
+  second head line, `Upstream: <name>, ahead <a>, behind <b>` (or `not
+  found` when its branch is not fetched), and `no changes` when nothing
+  differs, then the sections `Untracked files`, `Unstaged changes`,
   `Staged changes` and `Unmerged`, each a heading `<heading> (<count>)`,
   an empty one not drawn. A section's children are files, an open file's
   are its hunks, and an open hunk's are its lines. The model also says
   which node each row is, which is how every command finds the node under
   the cursor.
+- **Unpulled and Unpushed** follow the file sections when the branch has
+  an upstream: `Unpulled from <name> (<n>)`, the upstream's commits `HEAD`
+  lacks, and `Unpushed to <name> (<n>)`, `HEAD`'s commits the upstream
+  lacks, each a row `  <id8> <subject>` a commit, newest first, at most
+  100, first parents, as `logRange` gives them, and an empty one not
+  drawn. The head line's counts are git's, of all commits, so after a
+  merge of a side branch the rows can be fewer than the count. The recent
+  read below asks for both ranges with the log, and the remotes, which the
+  fetch and push transients' prompts offer; the status read itself asks
+  for the upstream (`# branch.upstream`, `# branch.ab`). A separate push
+  remote, magit's push target, is left out of this roadmap. Like Recent
+  commits, their headings and rows are stops, a commit's parent is its
+  heading, nothing there folds or has a place, and a commit row opens that
+  commit's review.
 - **Recent commits** comes last: a heading `Recent commits` and a row
   `  <id8> <subject>` for each of the last 10 commits of `HEAD`, newest
   first, as magit's. They are read by a job of their own,
@@ -987,11 +1011,12 @@ in the major mode `vc-status`.
 - **The workspace's store** keeps the buffer's number, found by it and
   never by its name, the head and files last shown, the folds, the hunks
   read, each to show and to discard, the follow, the generation, the recent
-  commits and whether `HEAD` was found unborn; its version is 4.
+  commits and whether `HEAD` was found unborn, the upstream, the unpulled
+  and unpushed commits and the remotes; its version is 5.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
-| `vc-status-visit` | `activate` | On a commit row of Recent commits, opens that commit's change in a review buffer, as the log's visit does; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
+| `vc-status-visit` | `activate` | On a commit row of Unpulled, Unpushed or Recent commits, opens that commit's change in a review buffer, as the log's visit does; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
 | `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
 | `vc-status-stage` | localleader `s` | Stages the cursor's heading's files, its file, its hunk or the selected lines of one hunk, or says why it stages nothing |

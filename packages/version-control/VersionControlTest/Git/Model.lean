@@ -188,7 +188,14 @@ resolve of `HEAD` (`Git.resolveArguments`) prints `headId`, or exits 1 on
 an unborn branch, as `git rev-parse --verify --quiet` does, and the log of
 `headId` the status buffer's recent read asks for (`StatusTree.recentLimit`
 commits) prints `logPrinted`, so the job model answers every read the status
-buffer's git runs. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+buffer's git runs; the remotes' two reads print `remotesPrinted` and
+`remoteRefsPrinted`; the head ref's read prints the checked-out branch's ref,
+or exits 1 detached, and the upstream's read of that branch prints
+`upstreamPrinted`; the resolve of `@{upstream}` prints the upstream's
+commit, or exits 1, and the two ranges the status buffer's recent read asks
+(`StatusTree.upstreamLimit` commits each way) print `logRangePrinted`; and
+a fetch, a pull or a push of `writes` runs as `Git.networkCommand` with the
+arguments the repository's upstream and branch give, exiting 0. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
 discard of files or of untracked files for exactly its paths, and so does
 its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
@@ -197,6 +204,27 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
     (writes : Array Request := #[]) (missing : Array (String × String) := #[]) : JobModel :=
   let script (arguments : Array String) (stdout : ByteArray) : Process.Script :=
     { command := Git.command git root arguments, reply := ran stdout }
+  let network (arguments : Array String) : Process.Script :=
+    { command := Git.networkCommand git root arguments, reply := ran .empty }
+  let exits (arguments : Array String) : Process.Script :=
+    { command := Git.command git root arguments
+      reply := .ok { exit := .code 1, stdout := .empty, stderr := .empty } }
+  let upstreamReads : Array Process.Script :=
+    #[match repository.headRefPrinted with
+        | some printed => script Git.headRefArguments printed
+        | none => exits Git.headRefArguments] ++
+      (repository.checkedOut.toArray.map fun branch =>
+        script (Git.upstreamArguments branch) (repository.upstreamPrinted branch))
+  let ranges : Array Process.Script :=
+    match repository.upstreamTip, repository.committed.isEmpty with
+    | some tip, false =>
+      #[script (Git.resolveArguments "@{upstream}") s!"{tip}\n".toUTF8,
+        script (Git.logRangeArguments tip repository.headId StatusTree.upstreamLimit)
+          (repository.logRangePrinted "HEAD" "@{upstream}" StatusTree.upstreamLimit),
+        script (Git.logRangeArguments repository.headId tip StatusTree.upstreamLimit)
+          (repository.logRangePrinted "@{upstream}" "HEAD" StatusTree.upstreamLimit)]
+    | some tip, true => #[script (Git.resolveArguments "@{upstream}") s!"{tip}\n".toUTF8]
+    | none, _ => #[exits (Git.resolveArguments "@{upstream}")]
   let files :=
     (("HEAD", repository.committed) ::
           ("", repository.indexFiles) :: repository.revisions.toList).toArray.flatMap
@@ -227,6 +255,19 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                               exit := .code 1, stdout := .empty
                               stderr := File.encodeText printed }
                         | none => ran .empty }
+                | .fetch spec => some (network (Git.fetchArguments spec))
+                | .pull spec =>
+                  (repository.upstreamOf).map fun (remote, merge) =>
+                    network (Git.pullArguments spec remote s!"refs/heads/{merge}")
+                | .push spec => do
+                  let branch ← repository.checkedOut
+                  let (remote, merge) ←
+                    match spec.target with
+                    | some target =>
+                      some (target.remote, target.branch)
+                    | none =>
+                      repository.upstreamOf
+                  return network (Git.pushArguments spec branch remote s!"refs/heads/{merge}")
                 | _ => none) ++
             files.flatMap
               (fun (revision, path, content) =>
@@ -243,7 +284,20 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                     .ok { exit := .code 1, stdout := .empty, stderr := .empty }
                   else ran s!"{repository.headId}\n".toUTF8 },
               script (Git.logArguments repository.headId StatusTree.recentLimit)
-                (repository.logPrinted StatusTree.recentLimit)] } }
+                (repository.logPrinted StatusTree.recentLimit),
+              script Git.remoteListArguments repository.remotesPrinted,
+              script Git.remoteRefsArguments repository.remoteRefsPrinted] ++
+            upstreamReads ++
+            ranges } }
+
+/-- Every script of `repository`'s job model (`jobModel`, with `writes`)
+answering only once `command` has been started (`Process.Script.after`): git
+as it answers once that write has run, which a driver puts ahead of the
+scripts of the repository before it. -/
+def scriptsAfter (repository : Repository) (command : Process.Command) (git : String)
+    (root : System.FilePath) (writes : Array Request := #[]) : Array Process.Script :=
+  (repository.jobModel git root writes).processes.scripts.map fun script =>
+    { script with after := some command }
 
 end Repository
 

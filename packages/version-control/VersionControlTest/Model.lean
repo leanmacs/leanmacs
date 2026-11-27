@@ -91,7 +91,8 @@ the core's list).
   (`VersionControl/StatusTree.lean`), on values: the sections and their
   rows, the node of every row, the hunk headers and anchors, the spans,
   the folds and their pruning, `toggle`, and the next, previous and parent
-  rows from every row;
+  rows from every row; the Recent commits section, and the upstream's head
+  row and the Unpulled and Unpushed sections;
 - `statusActionChecks`: what a stage, an unstage or a discard in the status
   buffer asks (`VersionControl/StatusAction.lean`), planned on rows of the
   tree a model repository draws and run over the model: a heading, a file,
@@ -101,7 +102,8 @@ the core's list).
   which moved from `statusViewChecks` with them;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
   buffer (`VersionControl/Status.lean`), its record's codec among them,
-  with hunks read twice and a follow, its write order's job arguments for
+  with hunks read twice, a follow, an upstream, its ranges and the
+  remotes, its write order's job arguments for
   every kind of write and a place, and when its record is settled, and
   of the worktree list (`VersionControl/Worktrees.lean`), on values the
   model gives;
@@ -113,6 +115,9 @@ the core's list).
   the node a stage acted on, to its new row and, through the diff read
   again, to the hunk that took its place, and a toggle, a motion, a diff
   the service refuses and a status read git refuses clearing that follow;
+  the Recent commits section; and the upstream's head lines and the
+  Unpulled and Unpushed sections a branch behind, diverged from, not
+  fetched against or without an upstream draws, a refused range said;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the

@@ -120,6 +120,33 @@ def gitModelChecks : List Check :=
             upstreamOf local_ "main" == some (.at "origin" "refs/heads/main") &&
             upstreamOf local_ "loc" == some (.at "." "refs/heads/main") &&
             upstreamOf { local_ with upstreams := #[] } "main" == some .none &&
-            upstreamOf local_ "gone" == some .unborn }]
+            upstreamOf local_ "gone" == some .unborn },
+    { name :=
+        "the git implementation's remotes, both log ranges the recent read asks, and a pull and a push to the upstream, on the job model, are the model's"
+      run :=
+        pure <|
+          let repository :=
+            (VersionControl.Model.handle (.fetch {}) VersionControlContract.divergedRepository).2
+          let limit := VersionControl.StatusTree.upstreamLimit
+          let model :=
+            repository.jobModel "git" "/r"
+              #[.pull { rebase := true }, .push { forceWithLease := true }]
+          let on {α : Type} (job : JobM α) := (job.runModel model).1
+          let git := VersionControl.Git.handler "git" "/r"
+          let range (base tip : String) :
+            Job.Outcome (Except VersionControl.Error (Array VersionControl.LogEntry)) :=
+            on (git (.logRange base tip limit))
+          let write (request : VersionControl.Request)
+            (unit : request.Reply = Except VersionControl.Error Unit := by rfl) :=
+            on (unit ▸ git request : JobM (Except VersionControl.Error Unit))
+          let remotes : Job.Outcome (Except VersionControl.Error (Array VersionControl.Remote)) :=
+            on (git .remotes)
+          remotes == .finished (.ok repository.remotesOf) &&
+            range "HEAD" "@{upstream}" ==
+              .finished (repository.logRangeOf "HEAD" "@{upstream}" limit) &&
+            range "@{upstream}" "HEAD" ==
+              .finished (repository.logRangeOf "@{upstream}" "HEAD" limit) &&
+            write (.pull { rebase := true }) == .finished (.ok ()) &&
+            write (.push { forceWithLease := true }) == .finished (.ok ()) }]
 
 end VersionControlTest

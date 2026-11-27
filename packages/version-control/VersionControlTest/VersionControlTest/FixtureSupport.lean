@@ -111,6 +111,13 @@ def fixtureSupportChecks : List Check :=
                 pure false
             return (first, staged, ← Git.resolveIn "git" FixtureSupport.root "HEAD")
           (modelled resolve { processes := dispatchSetup.processes }).1 ==
-            .finished (.error (Error.notACommit "HEAD"), true, .error (Error.notACommit "HEAD")) }]
+            .finished (.error (Error.notACommit "HEAD"), true, .error (Error.notACommit "HEAD")) },
+    { name :=
+        "its git answers the remotes' reads with none, as a fresh repository's, so the status buffer's recent read finds no remote and says nothing"
+      run :=
+        pure <|
+          let read : JobM (Except Error (Array Remote)) :=
+            Git.handler "git" FixtureSupport.root .remotes
+          (modelled read { processes := dispatchSetup.processes }).1 == .finished (.ok #[]) }]
 
 end VersionControlTest

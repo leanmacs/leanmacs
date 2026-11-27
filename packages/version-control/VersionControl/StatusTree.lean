@@ -13,8 +13,11 @@ does no I/O; the commands forward to it.
 ## The tree
 
 - **The head** is row 0, `<label>: on <branch>` or `<label>: detached`
-  (`headText`). A status with no files has one more row, `no changes`,
-  whose node is the head too.
+  (`headText`). With an upstream (`Input.upstream`) a second head row
+  follows (`upstreamText`): `Upstream: <name>, ahead <a>, behind <b>`, or
+  `Upstream: <name>, not found` when its commit is not there. A status with
+  no files has one more row, `no changes`, whose node is the head too. A
+  separate push remote, magit's push target, has no row.
 - **The sections** follow, in this order (`SectionKind.all`): `Untracked
   files`, `Unstaged changes`, `Staged changes` and `Unmerged`, each a
   heading row `<heading> (<count>)`. An empty section is not drawn.
@@ -36,12 +39,19 @@ does no I/O; the commands forward to it.
 - **A line** of an open hunk is a row: ` `, `-`, `+` or ` ` then the
   context before, a removed line, an added line or the context after,
   without its line feed.
-- **Recent commits** follows the file sections when the input holds recent
-  commits (`Input.recent`): a heading row `Recent commits`, then a row
-  `  <id8> <subject>` for each commit (`shortId`), newest first. The tree
-  draws what it is given; the read asks for `recentLimit`, 10. Neither
-  row has a key, so neither folds nor has a place, and an unborn branch's
-  input, which holds none, draws no heading.
+- **The commit sections** (`CommitSection`) follow the file sections, in
+  this order: with an upstream, **Unpulled** (`Input.unpulled`, the
+  upstream's commits `HEAD` lacks), a heading row `Unpulled from <name>
+  (<n>)`, and **Unpushed** (`Input.unpushed`, `HEAD`'s commits the
+  upstream lacks), `Unpushed to <name> (<n>)`, `n` the rows drawn; then
+  **Recent commits** (`Input.recent`), a heading row `Recent commits`. Each
+  heading is followed by a row `  <id8> <subject>` for each commit
+  (`shortId`), newest first, and a section with no commit is not drawn, so
+  without an upstream neither Unpulled nor Unpushed is. The tree draws
+  what it is given; the read asks for `upstreamLimit`, 100, of each range
+  and `recentLimit`, 10, of the log. No commit section's row has a key, so
+  none folds or has a place, and an unborn branch's input, which holds no
+  recent commit, draws no Recent heading.
 
 Each row ends with a line feed, and the row `r`'s node is `nodes[r]`
 (`render`).
@@ -80,7 +90,7 @@ place, else its last drawn child, the sibling before it, else the parent
 itself. So a gone hunk goes to the hunk now at its index, a gone only hunk
 to its file, also while the file's diff is not read yet, and a gone section
 to the section now at its index; the head row only when no file section is
-left: the head's children are the file sections, never the Recent commits
+left: the head's children are the file sections, never a commit section's
 heading.
 
 ## Toggle
@@ -91,23 +101,23 @@ not read (`Toggled.fetch`); on a hunk's header it flips the hunk; on a
 line it closes the line's hunk and puts the cursor on its header. An
 unmerged file does not open: the folds stay as they were and it says
 `vc-status-toggle: <path> is unmerged; resolve its conflicts in the
-file`. On the head row, the Recent commits heading and a commit row nothing
+file`. On a head row, a commit section's heading and a commit row nothing
 changes.
 
 ## Motions
 
-The stops are the section, file and hunk rows, the Recent commits heading
-and its commit rows (`Node.isStop`). Next goes to the first stop below
+The stops are the section, file and hunk rows, the commit sections'
+headings and their commit rows (`Node.isStop`). Next goes to the first stop below
 (`nextStop`), previous to the nearest above (`previousStop`), and parent
 from a line to its hunk, from a hunk to its file, from a file to its
-section's heading and from a commit to the Recent commits heading
-(`parentRow`); a section, the Recent commits heading and the head have none.
+section's heading and from a commit to its section's heading
+(`parentRow`); a section, a commit section's heading and the head have none.
 `none` is to stay put.
 
 ## Faces
 
-Each span covers its row's bytes, not its line feed: a heading, the Recent
-commits heading among them, takes `vc-status.section` (`sectionFace`), a hunk header `diff.hunk-header`
+Each span covers its row's bytes, not its line feed: a heading, the commit
+sections' among them, takes `vc-status.section` (`sectionFace`), a hunk header `diff.hunk-header`
 (`hunkHeaderFace`), a removed line `diff.removed` and an added line
 `diff.added` (`removedFace`, `addedFace`, `VersionControl/Hunk.lean`).
 
@@ -117,7 +127,7 @@ Pinned by `VersionControlTest.statusTreeChecks`.
 namespace Editor.VersionControl
 
 /-- The first 8 characters of the commit id `id`, as the status buffer's
-Recent commits section and a review name it. -/
+commit sections and a review name it. -/
 def shortId (id : String) : String :=
   (id.take 8).toString
 
@@ -149,6 +159,29 @@ namespace StatusTree
 magit's. The tree draws what it is given; the read asks for this many. -/
 def recentLimit : Nat :=
   10
+
+/-- How many commits each of the Unpulled and Unpushed sections lists:
+100. The tree draws what it is given; the read asks for this many. -/
+def upstreamLimit : Nat :=
+  100
+
+/-- A section of commits of the status buffer ("The tree", in the module
+docs). -/
+inductive CommitSection where
+  /-- The upstream's commits `HEAD` lacks. -/
+  | unpulled
+  /-- `HEAD`'s commits the upstream lacks. -/
+  | unpushed
+  /-- `HEAD`'s recent commits. -/
+  | recent
+  deriving DecidableEq, Repr
+
+/-- A commit section's heading, the upstream's name `upstream` in it, before
+any count. -/
+def CommitSection.heading (upstream : String) : CommitSection → String
+  | .unpulled => s!"Unpulled from {upstream}"
+  | .unpushed => s!"Unpushed to {upstream}"
+  | .recent => "Recent commits"
 
 /-- A section of the status buffer ("The tree", in the module docs). -/
 inductive SectionKind where
@@ -258,32 +291,32 @@ inductive Node where
   /-- The line `row` of the hunk `index` of a file's diff, counted from its
   first context line. -/
   | line (kind : SectionKind) (file : FileStatus) (index : Nat) (row : Nat)
-  /-- The Recent commits section's heading. -/
-  | recent
-  /-- The commit `index` of the Recent commits section, newest first. -/
-  | commit (index : Nat) (entry : LogEntry)
+  /-- A commit section's heading, with the count of its rows. -/
+  | commits (part : CommitSection) (count : Nat)
+  /-- The commit `index` of a commit section, newest first. -/
+  | commit (part : CommitSection) (index : Nat) (entry : LogEntry)
   deriving DecidableEq, Repr
 
 /-- The key of a node that opens and closes; none for the head and a
 line. -/
 def Node.key? : Node → Option NodeKey
-  | .head | .recent | .commit .. => none
+  | .head | .commits .. | .commit .. => none
   | .section kind _ => some (.section kind)
   | .file kind shown => some (.file kind shown.path)
   | .hunk kind shown _ anchor _ => some (.hunk kind shown.path anchor)
   | .line .. => none
 
-/-- Whether the motions stop on a node: a section, a file, a hunk, the
-Recent commits heading or a commit. -/
+/-- Whether the motions stop on a node: a section, a file, a hunk, a commit
+section's heading or a commit. -/
 def Node.isStop : Node → Bool
-  | .section .. | .file .. | .hunk .. | .recent | .commit .. => true
+  | .section .. | .file .. | .hunk .. | .commits .. | .commit .. => true
   | _ => false
 
-/-- How deep a node is in the tree: the head 0, a section and the Recent
-commits heading 1, a file and a commit 2, a hunk 3 and a line 4. -/
+/-- How deep a node is in the tree: the head 0, a section and a commit
+section's heading 1, a file and a commit 2, a hunk 3 and a line 4. -/
 def Node.depth : Node → Nat
   | .head => 0
-  | .section .. | .recent => 1
+  | .section .. | .commits .. => 1
   | .file .. | .commit .. => 2
   | .hunk .. => 3
   | .line .. => 4
@@ -370,6 +403,13 @@ structure Input where
   /-- `HEAD`'s recent commits, newest first, as read; none on an unborn
   branch or before the read. -/
   recent : Array LogEntry := #[]
+  /-- The checked-out branch's upstream, with how `HEAD` stands against
+  it; none when it has none. -/
+  upstream : Option Upstream := none
+  /-- The upstream's commits `HEAD` lacks, newest first, as read. -/
+  unpulled : Array LogEntry := #[]
+  /-- `HEAD`'s commits the upstream lacks, newest first, as read. -/
+  unpushed : Array LogEntry := #[]
   deriving DecidableEq, Repr
 
 /-- The status buffer drawn: its text, the node of each row, and the spans
@@ -395,6 +435,28 @@ def hunkHeaderFace : FaceName :=
 def headText : Head → String
   | .branch name => s!"on {name}"
   | .detached => "detached"
+
+/-- The upstream's head row ("The tree", in the module docs): its name and
+the ahead and behind counts, or that its commit is not found. -/
+def upstreamText (upstream : Upstream) : String :=
+  match upstream.divergence with
+  | some counts => s!"Upstream: {upstream.name}, ahead {counts.ahead}, behind {counts.behind}"
+  | none => s!"Upstream: {upstream.name}, not found"
+
+/-- The rows of the commit section `part` of `entries`, the upstream's
+name `upstream` in its heading: none when `entries` is empty, else its
+heading, with its count but for Recent commits, and a row of each
+commit. -/
+def commitRows (upstream : String) (part : CommitSection) (entries : Array LogEntry) :
+    Array (String × Node × Option FaceName) :=
+  if entries.isEmpty then #[]
+  else
+    let heading :=
+      if part == .recent then part.heading upstream
+      else s!"{part.heading upstream} ({entries.size})"
+    #[(heading, .commits part entries.size, some sectionFace)] ++
+      entries.zipIdx.map fun (entry, index) =>
+        (s!"  {shortId entry.id} {entry.authored.subject}", .commit part index entry, none)
 
 /-- The row of `file` in the section `kind` ("The tree", in the module
 docs). -/
@@ -428,6 +490,8 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
   Id.run do
     let mut rows :=
       #[(s!"{input.label}: {headText input.head}", Node.head, (none : Option FaceName))]
+    if let some upstream := input.upstream then
+      rows := rows.push (upstreamText upstream, .head, none)
     if input.files.isEmpty then
       rows := rows.push ("no changes", .head, none)
     for (kind, files) in sectionsOf input.files do
@@ -444,11 +508,10 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
               if input.folds.isOpen (.hunk kind file.path anchor) then
                 for ((text, face), row) in (lineRows hunk).zipIdx do
                   rows := rows.push (text, .line kind file index row, face)
-    if !input.recent.isEmpty then
-      rows := rows.push ("Recent commits", .recent, some sectionFace)
-      for (entry, index) in input.recent.zipIdx do
-        rows :=
-          rows.push (s!"  {shortId entry.id} {entry.authored.subject}", .commit index entry, none)
+    if let some upstream := input.upstream then
+      rows := rows ++ commitRows upstream.name .unpulled input.unpulled
+      rows := rows ++ commitRows upstream.name .unpushed input.unpushed
+    rows := rows ++ commitRows "" .recent input.recent
     return rows
 
 /-- The status buffer `input` draws ("The tree" and "Faces", in the module

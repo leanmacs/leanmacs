@@ -274,7 +274,7 @@ def targetedCommand (squash : Bool) (call : Call) : EditorM Unit := do
   let onRow ←
     if kept (← editorState) status == some call.target.window.buffer then
       match ← cursorNode call order status with
-      | some (.commit _ entry) =>
+      | some (.commit _ _ entry) =>
         pure (some entry.id)
       | _ =>
         pure none

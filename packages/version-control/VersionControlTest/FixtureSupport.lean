@@ -37,7 +37,11 @@ stay defined once:
   says so in the echo area;
 - the resolve of `HEAD`, which exits 1 before and after the stage, as git
   does on a branch with no commit, so the status buffer's recent read finds
-  `HEAD` unborn and draws no Recent commits section.
+  `HEAD` unborn and draws no Recent commits section;
+- the remotes' two reads, `git remote` and `git for-each-ref
+  --format=%(refname) refs/remotes/`, which print nothing, as in a fresh
+  repository, so the recent read finds no remote and says nothing. The
+  status has no upstream, so no range is read.
 
 Pinned by `VersionControlTest.fixtureSupportChecks`
 (`VersionControlTest/VersionControlTest/FixtureSupport.lean`).
