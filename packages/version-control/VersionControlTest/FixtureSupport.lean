@@ -39,10 +39,12 @@ stay defined once:
 - the resolve of `HEAD`, which exits 1 before and after the stage, as git
   does on a branch with no commit, so the status buffer's recent read finds
   `HEAD` unborn and draws no Recent commits section;
-- the remotes' two reads, `git remote` and `git for-each-ref
-  --format=%(refname) refs/remotes/`, which print nothing, as in a fresh
-  repository, so the recent read finds no remote and says nothing. The
-  status has no upstream, so no range is read.
+- the branches' reads (`Git.branchArguments` and the configured upstreams',
+  which exits 1, none set) beside the remotes' two reads, `git remote` and
+  `git for-each-ref --format=%(refname) refs/remotes/`, which all print
+  nothing, as in a fresh repository with no commit, so the recent read
+  finds no branch and no remote and says nothing. The status has no
+  upstream, so no range is read.
 
 ## The fixture `vc-push`
 
@@ -63,7 +65,9 @@ Its process answers (`pushProcesses`):
   and `origin`'s URL, `../remote.git`, from which the workspace is
   labelled `remote@main`;
 - `pushBefore`'s job model (`Repository.jobModel`), its one write the push
-  of `main` to `main` of `origin` (`pushMain`);
+  of `main` to `main` of `origin` (`pushMain`), whose branch read, with
+  the configured upstreams' and the remotes' two reads, is the recent
+  read's;
 - and, once that push has started, every answer of `pushAfter`, the model
   after the push (`Repository.scriptsAfter`), so the status read after it
   shows the branch even with its upstream.

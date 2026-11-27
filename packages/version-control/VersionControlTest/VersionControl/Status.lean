@@ -44,7 +44,7 @@ def statusViewChecks : List Check :=
   let file (path : String) (state : VersionControl.FileState) : VersionControl.FileStatus :=
     { path, state }
   [{  name :=
-        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits and the remotes is the record its tree decodes to; a local upstream not found too"
+        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits, the remotes and the local branches with their upstreams is the record its tree decodes to, at version 6; a local upstream not found too"
       run :=
         let record : VersionControl.StatusRecord :=
           { buffer := some 3, head := .branch "main", files
@@ -81,13 +81,16 @@ def statusViewChecks : List Check :=
             unpushed :=
               #[{ id := "c2", authored := { author := "a", time := 0, subject := "two" } }]
             remotes :=
-              #[{ name := "origin", branches := #["feature/x", "main"] }, { name := "empty" }] }
+              #[{ name := "origin", branches := #["feature/x", "main"] }, { name := "empty" }]
+            branches :=
+              #[{ name := "main", upstream := some ⟨"origin", "team/main"⟩ }, { name := "side" },
+                { name := "topic", upstream := some ⟨".", "main"⟩ }] }
         let local_ : VersionControl.Upstream := { name := "base", remote := none, branch := "base" }
         pure <|
           VersionControl.StatusRecord.decode? record.encode == some record &&
             VersionControl.StatusRecord.decode? { record with upstream := some local_ }.encode ==
               some { record with upstream := some local_ } &&
-            VersionControl.statusStore.version == 5 &&
+            VersionControl.statusStore.version == 6 &&
             VersionControl.StatusRecord.decode? ({} : VersionControl.StatusRecord).encode ==
               some {} },
     { name :=
@@ -696,6 +699,28 @@ def recentRepository : VersionControl.Model.Repository :=
 def unbornRepository : VersionControl.Model.Repository :=
   { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] }
 
+/-- A commit of the upstream checks' repositories over `parent`, holding
+`files`, its subject `subject`. -/
+def upstreamCommit (parent subject : String) (files : Array (String × String)) :
+    VersionControl.Model.Commit :=
+  { parents := #[parent], files, authored := { VersionControl.Model.fixedAuthored with subject } }
+
+/-- A repository whose `main` has the upstream `main` of `origin`, fetched,
+two commits behind it: `HEAD` is `head`, holding `a.txt`, changed in the
+working tree; `origin`'s `main` is `two0000000` (`two`) over `one0000000`
+(`one`) over `head`. -/
+def behindTwoRepository : VersionControl.Model.Repository :=
+  {
+    VersionControlContract.writing (VersionControlContract.clean #[("a.txt", "a\n")]) "a.txt"
+      "changed\n" with
+    commits :=
+      #[("one0000000", upstreamCommit "head" "one" #[("a.txt", "a\n"), ("one.txt", "1\n")]),
+        ("two0000000",
+          upstreamCommit "one0000000" "two"
+            #[("a.txt", "a\n"), ("one.txt", "1\n"), ("two.txt", "2\n")])]
+    remotes := #[("origin", "r")], served := #[("r", #[("main", "two0000000")])]
+    tracking := #[("origin/main", "two0000000")], upstreams := #[("main", "origin", "main")] }
+
 /-- The checks of the Recent commits section (`VersionControl/Status.lean`,
 "The recent read"), on the loop's driver over the editor's models, the job
 model and the model of a repository in `/r`. -/
@@ -765,29 +790,46 @@ def recentSectionChecks : List Check :=
                   s!"vc-status: {(VersionControl.Error.couldNotRun (.notFound "git")).describe}" &&
               namedText shown statusBufferName == some "r@main: on main\nno changes\n" &&
               !(statusRecordOf shown).unborn)
-            s!"{repr (namedText shown statusBufferName)} {echoOf shown}" }]
-
-/-- A commit of the upstream checks' repositories over `parent`, holding
-`files`, its subject `subject`. -/
-def upstreamCommit (parent subject : String) (files : Array (String × String)) :
-    VersionControl.Model.Commit :=
-  { parents := #[parent], files, authored := { VersionControl.Model.fixedAuthored with subject } }
-
-/-- A repository whose `main` has the upstream `main` of `origin`, fetched,
-two commits behind it: `HEAD` is `head`, holding `a.txt`, changed in the
-working tree; `origin`'s `main` is `two0000000` (`two`) over `one0000000`
-(`one`) over `head`. -/
-def behindTwoRepository : VersionControl.Model.Repository :=
-  {
-    VersionControlContract.writing (VersionControlContract.clean #[("a.txt", "a\n")]) "a.txt"
-      "changed\n" with
-    commits :=
-      #[("one0000000", upstreamCommit "head" "one" #[("a.txt", "a\n"), ("one.txt", "1\n")]),
-        ("two0000000",
-          upstreamCommit "one0000000" "two"
-            #[("a.txt", "a\n"), ("one.txt", "1\n"), ("two.txt", "2\n")])]
-    remotes := #[("origin", "r")], served := #[("r", #[("main", "two0000000")])]
-    tracking := #[("origin/main", "two0000000")], upstreams := #[("main", "origin", "main")] }
+            s!"{repr (namedText shown statusBufferName)} {echoOf shown}" },
+    { name :=
+        "the recent read keeps the local branches and the remotes from one branches read: a remotes read that would be refused is never asked"
+      run :=
+        let repository :=
+          { behindTwoRepository with
+            branches := #[("topic", "head")],
+            upstreams := behindTwoRepository.upstreams.push ("topic", ".", "main") }
+        let reads : String → System.FilePath → VersionControl.Handler := fun _ _ => fun
+          | .remotes => pure (.error (.couldNotRun (.notFound "git")))
+          | request => VersionControl.Model.readHandler repository request
+        match statusDriverOf repository (reads := reads) with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let record := statusRecordOf shown
+          saw
+            (record.branches ==
+                #[{ name := "main", upstream := some ⟨"origin", "main"⟩ },
+                  { name := "topic", upstream := some ⟨".", "main"⟩ }] &&
+              record.remotes == #[{ name := "origin", branches := #["main"] }] &&
+              (echoOf shown).all (·.isEmpty))
+            s!"{repr record.branches} {repr record.remotes} {echoOf shown}" },
+    { name := "a branches read refused is said, and keeps no branches and no remotes"
+      run :=
+        let reads : String → System.FilePath → VersionControl.Handler := fun _ _ => fun
+          | .branches => pure (.error (.couldNotRun (.notFound "git")))
+          | request => VersionControl.Model.readHandler behindTwoRepository request
+        match statusDriverOf behindTwoRepository (reads := reads) with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let record := statusRecordOf shown
+          saw
+            (echoOf shown ==
+                some
+                  s!"vc-status: {(VersionControl.Error.couldNotRun (.notFound "git")).describe}" &&
+              record.branches.isEmpty &&
+              record.remotes.isEmpty)
+            s!"{repr record.branches} {echoOf shown}" }]
 
 /-- `behindTwoRepository` with a commit of its own, so one ahead of its
 upstream and two behind: `HEAD` is `local0000` (`local`) over `head`. -/

@@ -975,8 +975,9 @@ in the major mode `vc-status`.
   100, first parents, as `logRange` gives them, and an empty one not
   drawn. The head line's counts are git's, of all commits, so after a
   merge of a side branch the rows can be fewer than the count. The recent
-  read below asks for both ranges with the log, and the remotes, which the
-  fetch and push transients' prompts offer; the status read itself asks
+  read below asks for both ranges with the log, and the branches, which
+  hold the local branches with their upstreams and the remotes, which the
+  fetch, push and branch transients' prompts offer; the status read itself asks
   for the upstream (`# branch.upstream`, `# branch.ab`). A separate push
   remote, magit's push target, is left out of this roadmap. Like Recent
   commits, their headings and rows are stops, a commit's parent is its
@@ -1114,7 +1115,8 @@ in the major mode `vc-status`.
   never by its name, the head and files last shown, the folds, the hunks
   read, each to show and to discard, the follow, the generation, the recent
   commits and whether `HEAD` was found unborn, the upstream, the unpulled
-  and unpushed commits and the remotes; its version is 5.
+  and unpushed commits, the remotes and the local branches with their
+  upstreams, both from the recent read's one `branches`; its version is 6.
 
 | Command | Role or suffix | What it does |
 |---|---|---|

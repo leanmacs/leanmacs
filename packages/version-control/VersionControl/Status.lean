@@ -74,14 +74,15 @@ they belong to, which each read and each write that did something moves
 on, and which a diff started before is dropped by; and `HEAD`'s recent
 commits and whether `HEAD` was found unborn, as the recent read last read
 them (`LogEntry.encode`, `Authored.encode`); the upstream the last read
-read (`Upstream.encode`); and the unpulled and unpushed commits and the
-remotes (`Remote.encode`), as the recent read last read them, the remotes
-for the fetch and push transients' prompts. The buffer's
+read (`Upstream.encode`); and the unpulled and unpushed commits, the
+remotes (`Remote.encode`) and the local branches with their upstreams
+(`LocalBranch.encode`), as the recent read last read them, the remotes for
+the fetch and push transients' prompts and the branches and remotes for
+the branch transient's. The buffer's
 text is always the tree's render of the record (`StatusRecord.input`,
 `redraw`): every write of the record redraws it, each view keeping its
-cursor's row, and sets its spans. The store's version is 5 since the record
-took its upstream, its ranges and the remotes; it is not kept across a
-restart.
+cursor's row, and sets its spans. The store's version is 6 since the record
+took the local branches; it is not kept across a restart.
 
 ## The recent read
 
@@ -91,7 +92,8 @@ After each read is written (`shown`), the job `vc-status-recent`
 its generation and whether the status it read has an upstream whose
 commit is there (`RecentOrder`). It runs one program (`recentProgram`,
 read as a `RecentRead`): `log "HEAD"` of `StatusTree.recentLimit` (10)
-commits, `remotes`, and with an upstream the two ranges, `logRange "HEAD"
+commits, `branches`, which holds the remotes too, and with an upstream the
+two ranges, `logRange "HEAD"
 "@{upstream}"`, the unpulled, and `logRange "@{upstream}" "HEAD"`, the
 unpushed, each of `StatusTree.upstreamLimit` (100) commits, through an
 implementation that is a parameter, git's by default, as the log's is
@@ -100,9 +102,10 @@ implementation that is a parameter, git's by default, as the log's is
 and drawn, the record not unborn; `HEAD` refused as not a commit
 (`Error.notACommit "HEAD"`) keeps none, says nothing and marks the record
 `unborn`, which the commit transient's amending commands read; any other
-refusal keeps none and is said, `vc-status: <describe>`. The remotes and
-the ranges are kept, the ranges none when not asked; a refusal of the
-remotes or of a range is said the same and leaves that part empty. The record is
+refusal keeps none and is said, `vc-status: <describe>`. The branches'
+local branches and remotes and the ranges are kept, the ranges none when
+not asked; a refusal of the branches or of a range is said the same and
+leaves that part empty, the branches' both. The record is
 written with `keep`, so the buffer is redrawn and a follow moved, but only
 when what is drawn changes. Until it lands, the rows the last read drew
 stay drawn: a read keeps them, and writes only the upstream the status
@@ -583,6 +586,22 @@ def Remote.decode? : Value → Option Remote
     return { name, branches }
   | _ => none
 
+/-- A local branch as a tree: its name, and its upstream's remote and branch
+or null. -/
+def LocalBranch.encode (branch : LocalBranch) : Value :=
+  .list
+    [.str branch.name,
+      match branch.upstream with
+      | some upstream => .list [.str upstream.remote, .str upstream.branch]
+      | none => .null]
+
+/-- The local branch a tree is (`LocalBranch.encode`), if it is one. -/
+def LocalBranch.decode? : Value → Option LocalBranch
+  | .list [.str name, .list [.str remote, .str branch]] =>
+    some { name, upstream := some { remote, branch } }
+  | .list [.str name, .null] => some { name }
+  | _ => none
+
 /-- Whose cursor follows which node across the read after a write ("The
 commands", in the module docs). -/
 structure Follow where
@@ -640,6 +659,9 @@ structure StatusRecord where
   /-- The remotes, as the recent read last read them, which the fetch and
   push transients' prompts offer. -/
   remotes : Array Remote := #[]
+  /-- The local branches with their upstreams, as the recent read last read
+  them, which the branch transient's prompts offer. -/
+  branches : Array LocalBranch := #[]
   deriving DecidableEq, Repr
 
 /-- A record as a tree. -/
@@ -661,7 +683,8 @@ def StatusRecord.encode (record : StatusRecord) : Value :=
       ("upstream", (record.upstream.map (·.encode)).getD .null),
       ("unpulled", .list (record.unpulled.toList.map (·.encode))),
       ("unpushed", .list (record.unpushed.toList.map (·.encode))),
-      ("remotes", .list (record.remotes.toList.map (·.encode)))]
+      ("remotes", .list (record.remotes.toList.map (·.encode))),
+      ("branches", .list (record.branches.toList.map (·.encode)))]
 
 /-- The record a tree is (`StatusRecord.encode`), if it is one. -/
 def StatusRecord.decode? : Value → Option StatusRecord
@@ -670,7 +693,8 @@ def StatusRecord.decode? : Value → Option StatusRecord
       [("buffer", buffer), ("head", head), ("files", .list files), ("folds", .list folds),
         ("diffs", .list diffs), ("follow", follow), ("generation", .nat generation),
         ("recent", .list recent), ("unborn", .bool unborn), ("upstream", upstream),
-        ("unpulled", .list unpulled), ("unpushed", .list unpushed), ("remotes", .list remotes)] =>
+        ("unpulled", .list unpulled), ("unpushed", .list unpushed), ("remotes", .list remotes),
+        ("branches", .list branches)] =>
     do
     let buffer ←
       match buffer with
@@ -702,7 +726,8 @@ def StatusRecord.decode? : Value → Option StatusRecord
         recent := ← recent.toArray.mapM LogEntry.decode?, unborn, upstream
         unpulled := ← unpulled.toArray.mapM LogEntry.decode?
         unpushed := ← unpushed.toArray.mapM LogEntry.decode?
-        remotes := ← remotes.toArray.mapM Remote.decode? }
+        remotes := ← remotes.toArray.mapM Remote.decode?
+        branches := ← branches.toArray.mapM LocalBranch.decode? }
   | _ => none
 
 /-- What the tree draws of `record` for the workspace labelled `label`. -/
@@ -722,7 +747,7 @@ def StatusRecord.settled (record : StatusRecord) : Bool :=
 
 /-- A workspace's record of its status buffer. -/
 def statusStore : Store StatusRecord :=
-  { name := "vc-status", version := 5, initial := {}, encode := StatusRecord.encode
+  { name := "vc-status", version := 6, initial := {}, encode := StatusRecord.encode
     decode := StatusRecord.decode? }
 
 /-- The kept status buffer of `record`, while its number still names a
@@ -1218,36 +1243,38 @@ def startFetch (read : ReadOrder) (generation : Nat) (kind : StatusTree.SectionK
     message s!"{statusName}: {refusal.describe}"
 
 /-- What the recent read read ("The recent read", in the module docs):
-`HEAD`'s log, the remotes, and, when asked, the unpulled and the unpushed
-ranges. -/
+`HEAD`'s log, the branches with the remotes, and, when asked, the unpulled
+and the unpushed ranges. -/
 structure RecentRead where
   /-- `HEAD`'s last commits. -/
   log : Except Error (Array LogEntry)
-  /-- The remotes. -/
-  remotes : Except Error (Array Remote)
+  /-- The local branches and the remotes. -/
+  branches : Except Error Branches
   /-- The upstream's commits `HEAD` lacks and `HEAD`'s the upstream lacks;
   none when not asked. -/
   ranges : Option (Except Error (Array LogEntry) × Except Error (Array LogEntry)) := none
 
 /-- The program of the recent read: `HEAD`'s log of `StatusTree.recentLimit`
-commits, the remotes, and when `upstream` the ranges `HEAD..@{upstream}`
-and `@{upstream}..HEAD`, each of `StatusTree.upstreamLimit` commits. -/
+commits, the branches with the remotes, and when `upstream` the ranges
+`HEAD..@{upstream}` and `@{upstream}..HEAD`, each of
+`StatusTree.upstreamLimit` commits. -/
 def recentProgram (upstream : Bool) : VersionControlM RecentRead := do
   let recent ← log "HEAD" StatusTree.recentLimit
-  let remotes ← remotes
+  let branches ← branches
   if upstream then
     let unpulled ← logRange "HEAD" "@{upstream}" StatusTree.upstreamLimit
     let unpushed ← logRange "@{upstream}" "HEAD" StatusTree.upstreamLimit
-    return { log := recent, remotes, ranges := some (unpulled, unpushed) }
+    return { log := recent, branches, ranges := some (unpulled, unpushed) }
   else
-    return { log := recent, remotes }
+    return { log := recent, branches }
 
 /-- The command a finished recent read hands the loop ("The recent read", in
 the module docs): a record of another generation drops it; commits are kept
 and drawn; an unborn `HEAD` keeps none, says nothing and marks the record
-unborn; any other refusal keeps none and is said. The remotes and the ranges
-are kept, none when not asked; a refusal of either is said and leaves it
-empty. The buffer is redrawn only when what it draws changes. -/
+unborn; any other refusal keeps none and is said. The branches and the
+remotes, from one read, and the ranges are kept, the ranges none when not
+asked; a refusal of either is said and leaves it empty. The buffer is
+redrawn only when what it draws changes. -/
 def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
   let location := Location.local order.read.root
   let old := (← editorState).workspaces.get statusStore location
@@ -1271,7 +1298,13 @@ def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
   if let .error error := read.log then
     unless record.unborn do
       message (failed error)
-  let remotes ← said read.remotes
+  let (branches, remotes) ←
+    match read.branches with
+    | .ok read =>
+      pure (read.locals, read.remotes)
+    | .error error =>
+      message (failed error)
+      pure (#[], #[])
   let (unpulled, unpushed) ←
     match read.ranges with
     | some (unpulled, unpushed) =>
@@ -1280,7 +1313,7 @@ def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
       pure (#[], #[])
   let record :=
     { record with
-      remotes, unpulled, unpushed }
+      remotes, branches, unpulled, unpushed }
   if record.input order.read.label == old.input order.read.label then
     discard <| Workspace.set statusStore location record
   else
