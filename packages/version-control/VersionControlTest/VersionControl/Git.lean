@@ -211,7 +211,7 @@ def networkRuns (request : VersionControl.Request) (started : Array Process.Comm
 /-- The checks of the git implementation's fetch, pull, push, remotes and
 log range (`VersionControl/Git.lean`) on the job model: the literal command
 lines, each network run plain, under the network environment, with terminal
-prompts off, fed nothing; the refusals that start no network run; and how a
+prompts off, fed nothing, within the network time limit; the refusals that start no network run; and how a
 refused network run reads. -/
 def versionControlRemoteGitChecks : List Check :=
   let headRef := gitRun #["symbolic-ref", "--quiet", "HEAD"]
@@ -300,6 +300,38 @@ def versionControlRemoteGitChecks : List Check :=
             after.processes.started == #[gitNetworkRun #["fetch", "origin"]] &&
             dashed matches .finished (.error (.invalid _)) &&
             untouched.processes.started.isEmpty },
+    { name :=
+        "a fetch, a pull and a push run within the network time limit and not the read's, and the reads before a pull keep the read's"
+      run :=
+        pure <|
+          let reads := (onMain #[]).processes.scripts
+          let slowing (scripts : Array Process.Script) (slow : Process.Command) (takes : Nat) :
+            JobModel :=
+            {
+              processes :=
+                {
+                  scripts :=
+                    scripts.map fun script =>
+                      if script.command == slow then { script with takes } else script } }
+          let within (request : VersionControl.Request) (arguments : Array String)
+            (unit : request.Reply = Except VersionControl.Error Unit := by rfl) : Bool :=
+            let run := gitNetworkRun arguments
+            let scripts := reads.push (scriptOf run "")
+            (gitWrite request (slowing scripts run (VersionControl.Git.gitTime + 1)) unit).1 ==
+                .finished (.ok ()) &&
+              (gitWrite request (slowing scripts run (VersionControl.Git.networkTime + 1))
+                    unit).1 ==
+                .finished (.error (.couldNotRun (.timedOut VersionControl.Git.networkTime)))
+          let pull := #["pull", "--no-rebase", "--ff-only", "origin", "refs/heads/main"]
+          let slowRead :=
+            slowing (reads.push (scriptOf (gitNetworkRun pull) "")) (upstreamReads.getD 1 headRef)
+              (VersionControl.Git.gitTime + 1)
+          decide (VersionControl.Git.gitTime < VersionControl.Git.networkTime) &&
+            within (.fetch { remote := some "origin" }) #["fetch", "origin"] &&
+            within (.pull {}) pull &&
+            within (.push {}) #["push", "origin", "refs/heads/main:refs/heads/main"] &&
+            (gitWrite (.pull {}) slowRead).1 ==
+              .finished (.error (.couldNotRun (.timedOut VersionControl.Git.gitTime))) },
     { name :=
         "the remotes run git remote, then git for-each-ref --format=%(refname) refs/remotes/, and read both"
       run :=

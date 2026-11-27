@@ -79,8 +79,9 @@ the core's list).
   branches and changes, for a log, a blame, a range-diff and a change
   against no base, for `show` and `watched`, and for a fetch, a pull, a
   push (each one plain run under the network environment, terminal prompts
-  off and nothing fed), the remotes and a log range, their environments and limits, and how it
-  reads what they answer;
+  off and nothing fed, within the network time limit and past the read's,
+  the reads before it keeping the read's), the remotes and a log range,
+  their environments and limits, and how it reads what they answer;
 - `hunkChecks`: the pure core of staging a hunk
   (`VersionControl/Hunk.lean`) and the patch the git implementation
   feeds `git apply` (`Git.patch`);
