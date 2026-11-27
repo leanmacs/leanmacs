@@ -528,7 +528,7 @@ def statusSectionChecks : List Check :=
                 reply := VersionControl.Model.Repository.ran staged.porcelain }
           let after := settledAfter restaged "C-v 3 C-v a"
           let folds : VersionControl.StatusTree.Folds :=
-            #[(.file .unstaged "src/a.lean", true), (.hunk .unstaged "src/a.lean" 5, false),
+            #[(.file .unstaged "src/a.lean", true), (.hunk .unstaged "src/a.lean" 8, false),
               (.section .untracked, false)]
           saw
             (namedText after statusBufferName ==

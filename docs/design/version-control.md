@@ -597,11 +597,15 @@ in the major mode `vc-status`.
   `-` or `+` and its text.
 - **The folds**: a section is open, a file closed and a hunk open unless
   the workspace's store says otherwise. The store keeps only the overrides,
-  by node identity: the section, the path, and for a hunk its anchor, its
-  first row on the side staging another hunk does not move (the working
-  file's for Unstaged and Untracked, `HEAD`'s for Staged). A refresh prunes
-  them to the nodes still present, so a refresh after a stage keeps what
-  was open and closed.
+  by node identity: the section, the path, and for a hunk its anchor, the
+  row of its change (not of its first context line) on the side staging
+  another hunk does not move (the working file's for Unstaged and
+  Untracked, `HEAD`'s for Staged). Hunks are apart by at least one common
+  line, so a file's anchors differ even near its top, where the context is
+  cut short. A hunk's context comes from the index, so its row on the
+  other side is worked out from the index's and the hunks before it
+  (`hunkAnchors`). A refresh prunes them to the nodes still present, so a
+  refresh after a stage keeps what was open and closed.
 - **Collapsing re-renders.** There is no fold layer in the display
   pipeline ([text-and-display.md](text-and-display.md), "Display
   layers"), and the buffer is generated, so expanding or collapsing a node

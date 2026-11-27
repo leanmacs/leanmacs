@@ -43,11 +43,13 @@ Each row ends with a line feed, and the row `r`'s node is `nodes[r]`
 ## Identity and folds
 
 - **A node's key** (`NodeKey`) is its section kind, its path and, for a
-  hunk, its anchor (`hunkAnchor`): the hunk's first row on the side that
-  staging another hunk does not move, the working file's (`newLine`) for
-  Unstaged and Untracked and `HEAD`'s (`oldLine`) for Staged. So a
-  refresh after a neighbour is staged keeps a hunk's identity. The head
-  and line rows have no key.
+  hunk, its anchor (`hunkAnchors`): the row of the hunk's change, not of
+  its first context line, on the side that staging another hunk does not
+  move, the working file's for Unstaged and Untracked and `HEAD`'s for
+  Staged. A file's hunks are apart by at least one common line, so their
+  anchors differ, even for hunks near the top of the file whose context
+  is cut short; and a refresh after a neighbour is staged keeps a hunk's
+  identity. The head and line rows have no key.
 - **The folds** (`Folds`) are overrides of the defaults: a section is
   open, a file closed and a hunk open. An override equal to the default
   is not kept. `Folds.prune` keeps the keys of the sections and files
@@ -164,12 +166,26 @@ def sectionsOf (files : Array FileStatus) : Array (SectionKind × Array FileStat
   (SectionKind.all.toArray.map fun kind => (kind, files.filter (kind.holds ·.state))).filter
     (!·.2.isEmpty)
 
-/-- The row of a hunk's anchor ("Identity and folds", in the module docs):
-`HEAD`'s for a staged hunk, the working file's otherwise. -/
-def hunkAnchor (kind : SectionKind) (hunk : LineHunk) : Nat :=
-  match kind with
-  | .staged => hunk.oldLine
-  | _ => hunk.newLine
+/-- The anchors of `hunks`, the hunks of one file's diff in the section
+`kind`, in order ("Identity and folds", in the module docs): each hunk's
+change's row in `HEAD` for Staged and in the working file otherwise.
+
+A hunk's context comes from the index, so its change's row in the index
+is exact (`before`'s size past the index side's line), while its row on
+the other side is not when its context reaches back over an earlier
+hunk's lines: `LineHunk.locate` floors that row at 0. So the row on the
+side staging does not move is the index's, moved by the lines each
+earlier hunk has on that side less those it has in the index. -/
+def hunkAnchors (kind : SectionKind) (hunks : Array LineHunk) : Array Nat :=
+  let indexRow (hunk : LineHunk) : Nat :=
+    hunk.before.size + if kind == .staged then hunk.newLine else hunk.oldLine
+  let shiftBy (hunk : LineHunk) : Int :=
+    if kind == .staged then (hunk.removed.size : Int) - hunk.added.size
+    else (hunk.added.size : Int) - hunk.removed.size
+  (hunks.foldl
+      (fun (anchors, shift) hunk =>
+        (anchors.push ((indexRow hunk : Int) + shift).toNat, shift + shiftBy hunk))
+      ((#[] : Array Nat), (0 : Int))).1
 
 /-- The identity of a node that opens and closes ("Identity and folds", in
 the module docs). -/
@@ -178,7 +194,7 @@ inductive NodeKey where
   | section (kind : SectionKind)
   /-- A file of a section, by its path. -/
   | file (kind : SectionKind) (path : String)
-  /-- A hunk of a file of a section, by its anchor (`hunkAnchor`). -/
+  /-- A hunk of a file of a section, by its anchor (`hunkAnchors`). -/
   | hunk (kind : SectionKind) (path : String) (anchor : Nat)
   deriving DecidableEq, Repr
 
@@ -197,8 +213,9 @@ inductive Node where
   | section (kind : SectionKind) (count : Nat)
   /-- A file of a section. -/
   | file (kind : SectionKind) (file : FileStatus)
-  /-- The header of the hunk `index` of a file's diff. -/
-  | hunk (kind : SectionKind) (file : FileStatus) (index : Nat) (hunk : LineHunk)
+  /-- The header of the hunk `index` of a file's diff, with its anchor
+  (`hunkAnchors`). -/
+  | hunk (kind : SectionKind) (file : FileStatus) (index : Nat) (anchor : Nat) (hunk : LineHunk)
   /-- The line `row` of the hunk `index` of a file's diff, counted from its
   first context line. -/
   | line (kind : SectionKind) (file : FileStatus) (index : Nat) (row : Nat)
@@ -210,7 +227,7 @@ def Node.key? : Node → Option NodeKey
   | .head => none
   | .section kind _ => some (.section kind)
   | .file kind shown => some (.file kind shown.path)
-  | .hunk kind shown _ held => some (.hunk kind shown.path (hunkAnchor kind held))
+  | .hunk kind shown _ anchor _ => some (.hunk kind shown.path anchor)
   | .line .. => none
 
 /-- Whether the motions stop on a node: a section, a file or a hunk. -/
@@ -361,9 +378,10 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
           rows := rows.push (fileRow kind file, .file kind file, none)
           if input.folds.isOpen (.file kind file.path) then
             let hunks := (input.diffs.find? kind file.path).getD #[]
-            for (hunk, index) in hunks.zipIdx do
-              rows := rows.push (hunkHeader hunk, .hunk kind file index hunk, some hunkHeaderFace)
-              if input.folds.isOpen (.hunk kind file.path (hunkAnchor kind hunk)) then
+            for ((hunk, anchor), index) in (hunks.zip (hunkAnchors kind hunks)).zipIdx do
+              rows :=
+                rows.push (hunkHeader hunk, .hunk kind file index anchor hunk, some hunkHeaderFace)
+              if input.folds.isOpen (.hunk kind file.path anchor) then
                 for ((text, face), row) in (lineRows hunk).zipIdx do
                   rows := rows.push (text, .line kind file index row, face)
     return rows
@@ -433,14 +451,13 @@ def toggle (input : Input) (row : Nat) : Toggled :=
     { folds := folds.flip key
       fetch :=
         if opening && (input.diffs.find? kind file.path).isNone then some (kind, file) else none }
-  | some (.hunk kind file _ hunk) =>
-    { folds := folds.flip (.hunk kind file.path (hunkAnchor kind hunk)) }
+  | some (.hunk kind file _ anchor _) => { folds := folds.flip (.hunk kind file.path anchor) }
   | some (.line ..) =>
     match parentRow nodes row with
     | some parent =>
       match nodes[parent]? with
-      | some (.hunk kind file _ hunk) =>
-        { folds := folds.set (.hunk kind file.path (hunkAnchor kind hunk)) false
+      | some (.hunk kind file _ anchor _) =>
+        { folds := folds.set (.hunk kind file.path anchor) false
           cursor := some parent }
       | _ => { folds }
     | none => { folds }

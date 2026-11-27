@@ -745,8 +745,7 @@ def statusDiffed (order : SnapshotsOrder) (hunks : Except DiffError Diff.Hunks) 
         { record with
           diffs := (record.diffs.filter (·.1 != key)).push (key, hunks)
           folds :=
-            record.folds.pruneHunks diff.kind diff.path
-              (hunks.map (StatusTree.hunkAnchor diff.kind)) }
+            record.folds.pruneHunks diff.kind diff.path (StatusTree.hunkAnchors diff.kind hunks) }
 
 /-- The diff job: the hunks of the old side against the new, and finishes with
 what they come to (`statusDiffed`). It fails only for arguments that are not

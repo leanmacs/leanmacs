@@ -145,12 +145,22 @@ def statusTreeChecks : List Check :=
             hunkHeader (make 0 0 "" "x\n" "" "") == "@@ -1,1 +0,0 @@" &&
             hunkHeader (make 4 2 "" "x\n" "y\n" "") == "@@ -5,1 +3,1 @@" },
     { name :=
-        "a hunk's anchor is its row in HEAD in Staged, and its row in the working file in Unstaged and Untracked"
+        "a hunk's anchor is its change's row in HEAD in Staged, and in the working file in Unstaged and Untracked, not its first context line's; hunks near the top, or whose context reaches back over an earlier hunk, each keep a row of their own"
       run :=
-        let hunk := make 3 7 "" "x\n" "y\n" ""
+        let lineHunks := VersionControlContract.lineHunks
+        let lettered := "a\nb\nc\nd\ne\nf\ng\nh\n"
+        let grown := "X\nY\na\nb\nc\nd\ne\nf\ng\nH\n"
+        let index := "x\ny\nz\na\nb\nc\nd\ne\n"
+        let other := "a\nB\nc\nD\ne\n"
         pure <|
-          hunkAnchor .staged hunk == 3 && hunkAnchor .unstaged hunk == 7 &&
-            hunkAnchor .untracked hunk == 7 },
+          hunkAnchors .unstaged treeHunks == #[1, 8] &&
+            hunkAnchors .unstaged (lineHunks .stage lettered grown) == #[0, 9] &&
+            hunkAnchors .staged (lineHunks .unstage lettered grown) == #[0, 7] &&
+            hunkAnchors .untracked (lineHunks .stage "" "a\nb\n") == #[0] &&
+            hunkAnchors .unstaged (lineHunks .stage "a\nb\nc\nd\ne\nf\n" "A\nb\nC\nd\ne\nf\n") ==
+              #[0, 2] &&
+            hunkAnchors .unstaged (lineHunks .stage index other) == #[0, 1, 3] &&
+            hunkAnchors .staged (lineHunks .unstage other index) == #[0, 1, 3] },
     { name :=
         "criterion 8: every row of a status with an open file and its two hunks maps to the head, section, file, hunk or line node it renders"
       run :=
@@ -160,9 +170,9 @@ def statusTreeChecks : List Check :=
             rendered.nodes.size == (rendered.text.splitOn "\n").length - 1 &&
             rendered.nodes ==
               #[.head, .section .untracked 1, .file .untracked treeUntracked, .section .unstaged 1,
-                .file .unstaged treeFile, .hunk .unstaged treeFile 0 firstTreeHunk, line 0 0,
+                .file .unstaged treeFile, .hunk .unstaged treeFile 0 1 firstTreeHunk, line 0 0,
                 line 0 1, line 0 2, line 0 3, line 0 4, line 0 5,
-                .hunk .unstaged treeFile 1 secondTreeHunk, line 1 0, line 1 1, line 1 2, line 1 3,
+                .hunk .unstaged treeFile 1 8 secondTreeHunk, line 1 0, line 1 1, line 1 2, line 1 3,
                 line 1 4, line 1 5, .section .staged 1, .file .staged treeStaged] },
     { name :=
         "the spans are the headings in vc-status.section, the hunk headers in diff.hunk-header, and the removed and added lines in diff.removed and diff.added, each over its row's bytes"
@@ -222,19 +232,55 @@ def statusTreeChecks : List Check :=
         let header := toggle (treeInput) 12
         let onLine := toggle (treeInput) 8
         let head := toggle (treeInput) 0
-        let closedFirst := (treeInput).folds.push (.hunk .unstaged "src/a.lean" 0, false)
+        let closedFirst := (treeInput).folds.push (.hunk .unstaged "src/a.lean" 1, false)
         pure <|
-          header.folds == (treeInput).folds.push (.hunk .unstaged "src/a.lean" 5, false) &&
+          header.folds == (treeInput).folds.push (.hunk .unstaged "src/a.lean" 8, false) &&
             onLine.folds == closedFirst &&
             onLine.cursor == some 5 &&
             (render { (treeInput) with folds := closedFirst }).text ==
               "r@main: on main\nUntracked files (1)\n  notes.txt\nUnstaged changes (1)\n  modified: src/a.lean\n@@ -1,5 +1,5 @@\n@@ -6,5 +6,5 @@\n 6\n 7\n 8\n-9\n+nine\n 10\nStaged changes (1)\n  modified: s.txt\n" &&
             head == { folds := (treeInput).folds } },
     { name :=
+        "two hunks whose changes start within the first three rows are two nodes: toggle on the second's header closes it and leaves the first open"
+      run :=
+        let shown : FileStatus := { path := "x", state := .changed none (some .modified) }
+        let hunks :=
+          VersionControlContract.lineHunks .stage "a\nb\nc\nd\ne\nf\n" "A\nb\nC\nd\ne\nf\n"
+        let input :=
+          treeInputOf "r" { head := .branch "main", files := #[shown] }
+            #[(.file .unstaged "x", true)] #[((.unstaged, "x"), hunks)]
+        let toggled := toggle input 9
+        let text := (render { input with folds := toggled.folds }).text
+        saw
+          ((render input).text ==
+              "r: on main\nUnstaged changes (1)\n  modified: x\n@@ -1,4 +1,4 @@\n-a\n+A\n b\n c\n d\n@@ -1,6 +1,6 @@\n a\n b\n-c\n+C\n d\n e\n f\n" &&
+            toggled.folds == #[(.file .unstaged "x", true), (.hunk .unstaged "x" 2, false)] &&
+            text ==
+              "r: on main\nUnstaged changes (1)\n  modified: x\n@@ -1,4 +1,4 @@\n-a\n+A\n b\n c\n d\n@@ -1,6 +1,6 @@\n")
+          s!"{repr toggled.folds} {repr text}" },
+    { name :=
+        "a hunk is keyed by its change's row on the side staging does not move, even where its context reaches back over an earlier hunk's lines: toggle on the third of three hunks leaves the second open, in Unstaged and in Staged"
+      run :=
+        let index := "x\ny\nz\na\nb\nc\nd\ne\n"
+        let other := "a\nB\nc\nD\ne\n"
+        let closesOnlyThird (kind : SectionKind) (state : FileState) (hunks : Array LineHunk) :=
+          let input :=
+            treeInputOf "r" { head := .branch "main", files := #[{ path := "x", state }] }
+              #[(.file kind "x", true)] #[((kind, "x"), hunks)]
+          let toggled := toggle input 19
+          let nodes := (render { input with folds := toggled.folds }).nodes
+          (render input).nodes.size == 26 && nodes.size == 20 &&
+            toggled.folds == #[(.file kind "x", true), (.hunk kind "x" 3, false)]
+        pure <|
+          closesOnlyThird .unstaged (.changed none (some .modified))
+              (VersionControlContract.lineHunks .stage index other) &&
+            closesOnlyThird .staged (.changed (some .modified) none)
+              (VersionControlContract.lineHunks .unstage other index) },
+    { name :=
         "criterion 9: next from each row is the next heading, file or hunk row below, line rows skipping to the next hunk or section; none from the last; a closed hunk's header is a stop"
       run :=
         let nodes := (render (treeInput)).nodes
-        let closed := (render (treeInput #[(.hunk .unstaged "src/a.lean" 0, false)])).nodes
+        let closed := (render (treeInput #[(.hunk .unstaged "src/a.lean" 1, false)])).nodes
         pure <|
           (List.range nodes.size).map (nextStop nodes) ==
               [some 1, some 2, some 3, some 4, some 5, some 12, some 12, some 12, some 12, some 12,
