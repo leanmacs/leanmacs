@@ -4,6 +4,7 @@ import Editor.Jumps
 import Editor.Mode
 import FilesApi
 import VersionControl.Git
+import VersionControl.StatusAction
 import VersionControl.StatusTree
 import VersionControl.Views
 
@@ -182,11 +183,6 @@ contract's over real git
 
 namespace Editor.VersionControl
 
-/-- The name the command that opens the status buffer is registered under,
-and the opener it is shown for. -/
-def statusName : String :=
-  "vc-status"
-
 /-- The name the command that reads the status again is registered
 under. -/
 def refreshName : String :=
@@ -196,16 +192,6 @@ def refreshName : String :=
 under. -/
 def visitName : String :=
   "vc-status-visit"
-
-/-- The name the command that stages the cursor's file is registered
-under. -/
-def stageName : String :=
-  "vc-status-stage"
-
-/-- The name the command that unstages the cursor's file is registered
-under. -/
-def unstageName : String :=
-  "vc-status-unstage"
 
 /-- The name the command that moves the cursor to the next node is
 registered under. -/
@@ -259,31 +245,6 @@ def modeName : String :=
 /-! ## The view -/
 
 namespace StatusView
-
-/-- Whether `state` has something to stage: it is untracked, conflicted, or
-changed in the working tree. -/
-def stageable : FileState → Bool
-  | .changed _ (some _) | .renamed _ (some _) | .untracked | .conflicted _ => true
-  | _ => false
-
-/-- The paths that unstage `file`, when it has something staged: a rename's
-both. -/
-def staged? (file : FileStatus) : Option (Array String) :=
-  match file.state with
-  | .changed (some _) _ => some #[file.path]
-  | .renamed origin _ => some #[file.path, origin]
-  | _ => none
-
-/-- What staging `file` asks, or why it asks nothing. -/
-def stageRequest (file : FileStatus) : Except String Request :=
-  if stageable file.state then .ok (.stage #[file.path])
-  else .error s!"{stageName}: {file.path} has nothing to stage"
-
-/-- What unstaging `file` asks, or why it asks nothing. -/
-def unstageRequest (file : FileStatus) : Except String Request :=
-  match staged? file with
-  | some paths => .ok (.unstage paths)
-  | none => .error s!"{unstageName}: {file.path} has nothing staged"
 
 /-- Whether `file`'s file is gone from the working tree, among the status's
 `files` ("The view", in the module docs). -/
@@ -976,10 +937,6 @@ def cursorNode (call : Call) (order : ReadOrder) (record : StatusRecord) :
 def cursorFile (call : Call) (order : ReadOrder) (record : StatusRecord) :
     EditorM (Option FileStatus) := do
   return ((← cursorNode call order record).bind (·.file?)).map (·.2)
-
-/-- What a command says on a row with no file. -/
-def noFile : String :=
-  s!"{statusName}: no file on this line"
 
 /-- `vc-status-refresh` ("The commands", in the module docs). -/
 def refreshCommand (call : Call) : EditorM Unit := do

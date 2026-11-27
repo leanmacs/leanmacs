@@ -1535,7 +1535,7 @@ the modules drop `Editor.` from their names.
 | `working-set-api` (`packages/working-set-api/`) | `WorkingSetApi` (new) | none (interface) | `working-set-api-test` | the core |
 | `working-set` (`packages/working-set/`) | `WorkingSet`, `.Disk`, `.Places`, `.Refind`, `.Run`, `.Compiled` | `#[Editor.WorkingSet.package]` | `working-set-test` / `WorkingSetTest.Linked` | `working-set-api`, `vc-api` |
 | `shell` (`packages/shell/`) | `Shell`, `Shell.Compiled` | `#[Editor.Shell.package]` | `shell-test` / `ShellTest.Linked` | the core (`shell-api` is staged in the core) |
-| `version-control` (`packages/version-control/`) | the 17 under `VersionControl.` (globs `VersionControl.+`); git's half of the repository model is the test double `VersionControlTest.Git.Model` | `#[Editor.VersionControl.package, Editor.VersionControl.gutterPackage]` | `version-control-test` / `VersionControlTest.Linked` | `project-api`, `vc-api` |
+| `version-control` (`packages/version-control/`) | the 20 under `VersionControl.` (globs `VersionControl.+`); git's half of the repository model is the test double `VersionControlTest.Git.Model` | `#[Editor.VersionControl.package, Editor.VersionControl.gutterPackage]` | `version-control-test` / `VersionControlTest.Linked` | `project-api`, `vc-api` |
 | `project-api` (`packages/project-api/`) | `ProjectApi` (`lean/ProjectApi.lean`) | none (interface) | `project-api-test` | the core |
 | `vc-api` (`packages/vc-api/`) | `VcApi` (`lean/VcApi.lean`) | none (interface) | `vc-api-test` | the core |
 

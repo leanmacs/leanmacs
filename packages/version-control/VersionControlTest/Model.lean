@@ -15,6 +15,7 @@ import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
 import VersionControlTest.VersionControl.Stage
 import VersionControlTest.VersionControl.Status
+import VersionControlTest.VersionControl.StatusAction
 import VersionControlTest.VersionControl.StatusTree
 import VersionControlTest.VersionControl.Views
 import VersionControlTest.VersionControl.Worktrees
@@ -84,6 +85,13 @@ the core's list).
   rows, the node of every row, the hunk headers and anchors, the spans,
   the folds and their pruning, `toggle`, and the next, previous and parent
   rows from every row;
+- `statusActionChecks`: what a stage, an unstage or a discard in the status
+  buffer asks (`VersionControl/StatusAction.lean`), planned on rows of the
+  tree a model repository draws and run over the model: a heading, a file,
+  a hunk and a selection of each action, the whole-file rule, every
+  refusal and question, and running the requests until one is refused;
+  with the check of the explicit stage and unstage requests' refusals,
+  which moved from `statusViewChecks` with them;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
   buffer (`VersionControl/Status.lean`), its record's codec among them, and
   of the worktree list (`VersionControl/Worktrees.lean`), on values the
@@ -146,6 +154,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.reviewRecordChecks ++
     VersionControlTest.versionControlShowChecks ++
     VersionControlTest.statusTreeChecks ++
+    VersionControlTest.statusActionChecks ++
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
     VersionControlTest.statusSectionChecks ++

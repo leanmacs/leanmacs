@@ -3,7 +3,9 @@
 A default package: version control, as two packages. `version-control`
 registers git's implementation of the core's version-control interface
 (`vc-api`'s backend `git`) and the buffers over it: `vc-status`, a
-workspace's changed files, staged and unstaged from the list; the worktree
+workspace's changed files, staged, unstaged and discarded from the list,
+a heading's files, a file, a hunk or a selection of its lines at a time,
+a discard asked first; the worktree
 list (`vc-worktrees`); `vc-show`, a file at a revision; staging and
 unstaging the hunk on the cursor's line; the message buffer, `vc-commit`;
 the review buffer, `vc-review` and `vc-review-since`; the log, `vc-log`;
@@ -40,7 +42,8 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    [`Plumbing.lean`](VersionControl/Plumbing.lean),
    [`HistoryRead.lean`](VersionControl/HistoryRead.lean)): git's
    implementation, run as jobs over the core's process port.
-5. The buffers: [`StatusTree.lean`](VersionControl/StatusTree.lean) and
+5. The buffers: [`StatusTree.lean`](VersionControl/StatusTree.lean),
+   [`StatusAction.lean`](VersionControl/StatusAction.lean) and
    [`Status.lean`](VersionControl/Status.lean),
    [`Worktrees.lean`](VersionControl/Worktrees.lean),
    [`Show.lean`](VersionControl/Show.lean),

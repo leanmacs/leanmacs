@@ -36,12 +36,6 @@ namespace VersionControlTest
 open Editor
 open Editor.Test
 
-/-- The sentence `reply` refuses with; empty for a request. -/
-def requestRefusal (reply : Except String VersionControl.Request) : String :=
-  match reply with
-  | .error sentence => sentence
-  | .ok _ => ""
-
 /-- The checks of the status buffer's pure view
 (`VersionControl/Status.lean`, `StatusView`), on values the model
 gives. -/
@@ -86,29 +80,7 @@ def statusViewChecks : List Check :=
             !deleted #[] (file "u" (.changed none (some .modified))) &&
             !deleted #[] (file "t" .untracked) &&
             !deleted #[] (file "c" (.conflicted .bothDeleted)) &&
-            !deleted #[] (file "d" (.conflicted .deletedByUs)) },
-    { name :=
-        "staging explicitly refuses a file with nothing to stage, and unstaging one with nothing staged, each with a sentence"
-      run :=
-        pure <|
-          requestRefusal
-                (VersionControl.StatusView.stageRequest
-                  (file "s" (.changed (some .modified) none))) ==
-              "vc-status-stage: s has nothing to stage" &&
-            requestRefusal (VersionControl.StatusView.unstageRequest (file "u" .untracked)) ==
-              "vc-status-unstage: u has nothing staged" &&
-            requestRefusal
-                (VersionControl.StatusView.unstageRequest (file "c" (.conflicted .bothModified))) ==
-              "vc-status-unstage: c has nothing staged" &&
-            (VersionControl.StatusView.stageRequest
-                  (file "m" (.changed (some .modified) (some .modified)))).toOption ==
-              some (.stage #["m"]) &&
-            (VersionControl.StatusView.unstageRequest
-                  (file "m" (.changed (some .modified) (some .modified)))).toOption ==
-              some (.unstage #["m"]) &&
-            (VersionControl.StatusView.unstageRequest
-                  (file "n" (.renamed "o" (some .modified)))).toOption ==
-              some (.unstage #["n", "o"]) }]
+            !deleted #[] (file "d" (.conflicted .deletedByUs)) }]
 
 /-- The writes the status buffer checks expect git to be asked for in `/r`. -/
 def statusWrites : Array VersionControl.Request :=
