@@ -2,7 +2,6 @@ import Editor.Api
 import VersionControl.Commit
 import VersionControl.Git
 import VersionControl.Status
-import VersionControl.Views
 
 /-!
 # The remote job: `vc-remote-run`
@@ -31,12 +30,13 @@ lines").
   git's process group), and a push does not cancel a fetch.
 - **What it comes to** (`remoteDone`): success says `<name>: <done>`. A
   refusal of git's (`failed`: credentials refused, a rejected push, a pull
-  that cannot fast-forward) writes
-  everything git printed, its standard error then its standard output,
-  into the read-only `*vc-remote-output: <label>*` (`showRemoteOutput`),
-  made once and its text replaced after, shown for the opener `vc-remote`
-  without taking the focus; the echo area says `<name>: <Error.describe>
-  (output in *vc-remote-output: <label>*)`. Any other refusal (git could not
+  that cannot fast-forward) writes everything git printed, its standard
+  error then its standard output, into the read-only `*vc-remote-output:
+  <label>*`, made once and its text replaced after, shown for the opener
+  `vc-remote` without taking the focus, as a refused commit's output is
+  (`showJobOutput`, `VersionControl/Commit.lean`); the echo area says
+  `<name>: <Error.describe> (output in *vc-remote-output: <label>*)`
+  (`outputSaid`). Any other refusal (git could not
   run, ran past its limit, or a request refused before anything ran) is said
   in the echo area only.
 - **The read after it**: whenever git ran (`ranGit`: a success, a refusal
@@ -160,24 +160,6 @@ def RemoteOrder.key (order : RemoteOrder) : String :=
 
 /-! ## The job -/
 
-/-- Writes `output` into the output buffer of `order`'s workspace, made if it
-has none, and shows it without taking the focus ("The job", in the module
-docs). -/
-def showRemoteOutput (order : RemoteOrder) (output : String) : EditorM Unit := do
-  let location := Location.local order.read.root
-  let state ← editorState
-  let record := state.workspaces.get remoteStore location
-  let id ←
-    match live state record.output with
-    | some id =>
-      replace id output
-      pure id
-    | none =>
-      let some id ← readOnlyBufferOf (remoteOutputName order.read.label) output location | return
-      pure id
-  discard <| Workspace.set remoteStore location { output := some id.index }
-  displayFor id order.read.view remoteOpener (focus := false)
-
 /-- Whether a fetch's, a pull's or a push's `reply` comes from git having
 run, so the repository may have changed: a success, a refusal of git's, or a
 run killed at its time or output limit ("The job", in the module docs). -/
@@ -193,9 +175,10 @@ def remoteDone (order : RemoteOrder) (reply : Except Error Unit) : EditorM Unit 
   | .ok () =>
     message s!"{order.name}: {order.done}"
   | .error (.failed exit output) =>
-    showRemoteOutput order output
-    message
-        s!"{order.name}: {(Error.failed exit output).describe} (output in {remoteOutputName order.read.label})"
+    showJobOutput remoteStore (·.output) (fun record index => { record with output := some index })
+        (.local order.read.root) (remoteOutputName order.read.label) remoteOpener order.read.view
+        output
+    message (outputSaid order.name exit output (remoteOutputName order.read.label))
   | .error error =>
     message s!"{order.name}: {error.describe}"
   if ranGit reply then

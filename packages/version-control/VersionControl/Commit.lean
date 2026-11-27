@@ -61,10 +61,12 @@ is.
   - **A refusal of git's** (`failed`: nothing staged, a conflict, a hook)
     writes everything git printed into the read-only
     `*vc-commit-output: <label>*`, in place of its text, shown for the
-    opener `vc-commit` without taking the focus, so a hook's output is
-    seen and not swallowed. The message buffer is kept with its text, to
+    opener `vc-commit` without taking the focus (`showJobOutput`, which the
+    remote job shows its refusals with too), so a hook's output is seen
+    and not swallowed. The message buffer is kept with its text, to
     be fixed and accepted again. The echo area says `vc-commit:
-    <Error.describe> (output in *vc-commit-output: <label>*)`.
+    <Error.describe> (output in *vc-commit-output: <label>*)`
+    (`outputSaid`).
   - **Any other refusal** (git could not run, or printed what cannot be
     read) is said in the echo area only.
 - **`vc-commit-abort`** (`abortName`; the mode's leader suffix `k`, as
@@ -318,24 +320,34 @@ def CommitOrder.read (order : CommitOrder) : ReadOrder :=
 
 /-! ## The buffers and the commands -/
 
-/-- Writes `output` into the output buffer of `order`'s workspace, made if it
-has none, and shows it without taking the focus ("The commands", in the
-module docs). -/
-def showOutput (order : CommitOrder) (output : String) : EditorM Unit := do
-  let location := Location.local order.root
+/-- Writes a refused job's `output` into the read-only buffer `name` of the
+workspace at `location`: the one whose number `store`'s record holds
+(`number`), in place of its text, while it is still there, otherwise one
+made and its number written back to the record (`withNumber`); and shows
+it for `opener` without taking the focus, asked from `view`. The commit job
+and the remote job (`VersionControl/Remote.lean`) show git's output of a
+refusal so ("The commands", in the module docs). -/
+def showJobOutput {α : Type} (store : Store α) (number : α → Option Nat) (withNumber : α → Nat → α)
+    (location : Location) (name opener : String) (view : ViewId) (output : String) : EditorM Unit :=
+  do
   let state ← editorState
-  let record := state.workspaces.get commitStore location
   let id ←
-    match live state record.output with
+    match live state (number (state.workspaces.get store location)) with
     | some id =>
       replace id output
       pure id
     | none =>
-      let some id ← readOnlyBufferOf (outputBufferName order.label) output location | return
+      let some id ← readOnlyBufferOf name output location | return
       pure id
-  let record := (← editorState).workspaces.get commitStore location
-  discard <| Workspace.set commitStore location { record with output := some id.index }
-  displayFor id order.view commitName (focus := false)
+  let record := (← editorState).workspaces.get store location
+  discard <| Workspace.set store location (withNumber record id.index)
+  displayFor id view opener (focus := false)
+
+/-- What the echo area says, as `name`'s, of a refusal of git's that ended as
+`exit` having printed `output`, shown in the buffer `buffer`
+(`showJobOutput`). -/
+def outputSaid (name : String) (exit : Process.Exit) (output buffer : String) : String :=
+  s!"{name}: {(Error.failed exit output).describe} (output in {buffer})"
 
 /-- What a commit made of `spec` says ("The commands", in the module docs):
 by its kind, with its message's first line where it has one. -/
@@ -378,9 +390,9 @@ def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit :
     if (kept state (state.workspaces.get statusStore location)).isSome then
       startRead order.read
   | .error (.failed exit output) =>
-    showOutput order output
-    message
-        s!"{commitName}: {(Error.failed exit output).describe} (output in {outputBufferName order.label})"
+    showJobOutput commitStore (·.output) (fun record index => { record with output := some index })
+        (.local order.root) (outputBufferName order.label) commitName order.view output
+    message (outputSaid commitName exit output (outputBufferName order.label))
   | .error error =>
     message s!"{commitName}: {error.describe}"
 
