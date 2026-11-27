@@ -69,6 +69,19 @@ jobs and the segment `review`. It is a list of sentences, each with whether
 it holds, as the fixture interface package `greeting-api`'s
 (`tests/packages/greeting-api`).
 
+The properties of discarding (`discardProperties`, magit-porcelain phase
+2) read a working file the one way the interface can, by staging it and
+reading the index back (`worktreeOf`), so that read comes last, after the
+status. Their hunks are the editor's: located to discard
+(`HunkSide.discard`), their context the working file's, or a selection of a
+hunk's lines (`LineHunk.partial`) staged, unstaged or discarded. One of
+them has the hunk's lines in the working file twice, the copy nearer its
+row in the index than its own row is, so a discard that git looked for from
+the index's row, as it does for a patch's `-` side, fails it. The one of an
+untracked file and of a file in an untracked directory is the adapter test
+of phase 2's criterion 10, and it discards no path first, which deletes
+nothing.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -794,6 +807,159 @@ def historyProperties : List Property :=
             added.base == "" &&
             added.files == #[{ path := "a.txt", old := none, new := some historyBase }] }]
 
+/-- The working tree's content of `path`, read the one way the interface can
+read it: staged, then the index read back. So it moves the index, and a
+property reads it last; none when the path is gone from the working tree. -/
+def worktreeOf (path : String) : VersionControlM (Option String) := do
+  match ← stage #[path] with
+  | .ok () =>
+    indexOf path
+  | .error _ =>
+    return none
+
+/-- `tenLines` with rows 1 (`2`) and 2 (`3`) changed to `two` and `three`:
+one hunk of two removed and two added lines. -/
+def twoByTwo : String :=
+  lineSet (lineSet tenLines 1 "two\n") 2 "three\n"
+
+/-- The partial hunk of the selected `removed` and `added` lines of the first
+hunk of `old` against `new`, going `side` (`LineHunk.partial`). -/
+def partialOf (side : HunkSide) (old new : String) (removed added : Array Nat) : Option LineHunk :=
+  ((lineHunks side old new)[0]?).bind (·.partial side removed added)
+
+/-- The working file of the property that discards the copy at its own row:
+four new lines, then the index's `twiceIndex` with its row 13 changed, so
+the second hunk's lines are in it twice: at its own row, 14, and at row 7,
+nearer its row in the index, 10, than its own is. -/
+def twiceWorktree : String :=
+  "n1\nn2\nn3\nn4\n0\n1\n2\np\nq\nr\nX\ns\nt\nu\np\nq\nr\nX\ns\nt\nu\nv\n"
+
+/-- The index of that property: the block `p q r X s t u` at row 3, and `p q
+r x s t u` at row 10. -/
+def twiceIndex : String :=
+  "0\n1\n2\np\nq\nr\nX\ns\nt\nu\np\nq\nr\nx\ns\nt\nu\nv\n"
+
+/-- The interface's properties of discarding, and of staging, unstaging and
+discarding a selection of a hunk's lines (magit-porcelain phase 2). A working
+file is read only through `worktreeOf`, which stages it, so last; the status,
+which reads it unchanged, comes first. -/
+def discardProperties : List Property :=
+  [{  name :=
+        "discarding an unstaged hunk reverts it in the working file alone, and the index is as it was"
+      repository := writing (clean #[("a.txt", tenLines)]) "a.txt" twoChanged
+      holds := do
+        let some first := (lineHunks .discard tenLines twoChanged)[0]? | return false
+        let discarded ← VersionControl.discard (.hunk "a.txt" first)
+        return succeeded discarded && (← indexOf "a.txt") == some tenLines &&
+            (← worktreeOf "a.txt") == some (lineSet tenLines 8 "nine\n") },
+    { name :=
+        "discarding one of two unstaged changes three lines apart reverts it alone: its context overlaps the other change and is the working file's"
+      repository :=
+        writing (clean #[("a.txt", tenLines)]) "a.txt" (lineSet secondChanged 4 "five\n")
+      holds := do
+        let some first :=
+          (lineHunks .discard tenLines (lineSet secondChanged 4 "five\n"))[0]? | return false
+        let discarded ← VersionControl.discard (.hunk "a.txt" first)
+        return succeeded discarded &&
+            (← worktreeOf "a.txt") == some (lineSet tenLines 4 "five\n") },
+    { name :=
+        "discarding a staged hunk, unstaged and then discarded, removes the change from the index and from a working file with an unstaged line above it, where it applies at an offset"
+      repository :=
+        { committed := #[("a.txt", tenLines)],
+          index := #[("a.txt", .file (lineSet tenLines 8 "nine\n"))]
+          worktree := #[("a.txt", "0\n" ++ lineSet tenLines 8 "nine\n")] }
+      holds := do
+        let some hunk :=
+          (lineHunks .unstage tenLines (lineSet tenLines 8 "nine\n"))[0]? | return false
+        let unstaged ← unstageHunk "a.txt" hunk
+        let discarded ← VersionControl.discard (.hunk "a.txt" hunk)
+        return succeeded unstaged && succeeded discarded && (← indexOf "a.txt") == some tenLines &&
+            (← worktreeOf "a.txt") == some ("0\n" ++ tenLines) },
+    { name :=
+        "a discarded hunk whose lines are in the working file both at its own row and at its row in the index reverts the copy at its own row"
+      repository := writing (clean #[("a.txt", twiceIndex)]) "a.txt" twiceWorktree
+      holds := do
+        let hunks := lineHunks .discard twiceIndex twiceWorktree
+        let some second := hunks[1]? | return false
+        let discarded ← VersionControl.discard (.hunk "a.txt" second)
+        return hunks.size == 2 && second.newLine == 14 && second.oldLine == 10 &&
+            succeeded discarded &&
+            (← worktreeOf "a.txt") == some ("n1\nn2\nn3\nn4\n" ++ twiceIndex) },
+    { name :=
+        "criterion 3: staging a selection of some of a hunk's removed and added lines leaves the index changed by those lines only"
+      repository := writing (clean #[("a.txt", tenLines)]) "a.txt" twoByTwo
+      holds := do
+        let some hunk := partialOf .stage tenLines twoByTwo #[1] #[0] | return false
+        let staged ← stageHunk "a.txt" hunk
+        return succeeded staged && (← indexOf "a.txt") == some (lineSet tenLines 2 "two\n") },
+    { name :=
+        "unstaging a selection within a staged hunk removes exactly those lines from the index"
+      repository :=
+        { committed := #[("a.txt", tenLines)], index := #[("a.txt", .file twoByTwo)]
+          worktree := #[("a.txt", twoByTwo)] }
+      holds := do
+        let some hunk := partialOf .unstage tenLines twoByTwo #[1] #[0] | return false
+        let unstaged ← unstageHunk "a.txt" hunk
+        return succeeded unstaged &&
+            (← indexOf "a.txt") == some (lineSet (lineSet tenLines 1 "3\n") 2 "three\n") },
+    { name :=
+        "discarding a selection within an unstaged hunk reverts exactly those lines in the working file"
+      repository := writing (clean #[("a.txt", tenLines)]) "a.txt" twoByTwo
+      holds := do
+        let some hunk := partialOf .discard tenLines twoByTwo #[1] #[0] | return false
+        let discarded ← VersionControl.discard (.hunk "a.txt" hunk)
+        return succeeded discarded && (← indexOf "a.txt") == some tenLines &&
+            (← worktreeOf "a.txt") == some (lineSet (lineSet tenLines 1 "3\n") 2 "three\n") },
+    { name :=
+        "discarding files restores a modified and a deleted working file from the index, and the index is as it was"
+      repository :=
+        { committed := #[("a.txt", "one\n"), ("b.txt", "b\n")]
+          index := #[("a.txt", .file "two\n"), ("b.txt", .file "b\n")]
+          worktree := #[("a.txt", "three\n")] }
+      holds := do
+        let discarded ← VersionControl.discard (.files #["a.txt", "b.txt"])
+        return succeeded discarded &&
+            (← statusOf) ==
+              some
+                { head := .branch "main"
+                  files := #[{ path := "a.txt", state := .changed (some .modified) none }] } &&
+            (← indexOf "a.txt") == some "two\n" &&
+            (← worktreeOf "b.txt") == some "b\n" },
+    { name :=
+        "discarding files with a path the index lacks is refused with status 1, and the path it holds is restored all the same"
+      repository := writing (clean #[("a.txt", "a\n")]) "a.txt" "x\n"
+      holds := do
+        let discarded ← VersionControl.discard (.files #["nope.txt", "a.txt"])
+        return discarded matches .error (.failed (.code 1) _) &&
+            (← statusOf) == some { head := .branch "main" } },
+    { name :=
+        "criterion 10: discarding an untracked file and one in an untracked directory deletes them from disk, and a tracked path passed with them is left as it was; discarding no untracked paths deletes nothing"
+      repository :=
+        writing (writing (writing (clean #[("a.txt", "a\n")]) "a.txt" "changed\n") "u.txt" "u\n")
+          "d/u.txt" "d\n"
+      holds := do
+        let nothing ← VersionControl.discard (.untracked #[])
+        let before ← statusOf
+        let discarded ← VersionControl.discard (.untracked #["u.txt", "d/u.txt", "a.txt"])
+        let after ← statusOf
+        let stagedU ← stage #["u.txt"]
+        let stagedD ← stage #["d/u.txt"]
+        return succeeded nothing && before.map (·.files.size) == some 3 && succeeded discarded &&
+            after ==
+              some
+                { head := .branch "main"
+                  files := #[{ path := "a.txt", state := .changed none (some .modified) }] } &&
+            !succeeded stagedU &&
+            !succeeded stagedD &&
+            (← worktreeOf "a.txt") == some "changed\n" },
+    { name :=
+        "a discarded hunk whose lines are not in the working file is refused, and the working file is as it was"
+      repository := writing (clean #[("a.txt", tenLines)]) "a.txt" twoChanged
+      holds := do
+        let discarded ←
+          VersionControl.discard (.hunk "a.txt" (LineHunk.make 0 0 "" "nowhere\n" "else\n" ""))
+        return !succeeded discarded && (← worktreeOf "a.txt") == some twoChanged }]
+
 /-- The interface's properties. -/
 def properties : List Property :=
   [{  name :=
@@ -954,7 +1120,8 @@ def properties : List Property :=
               answer.trees == #[answer.directory / "refs"] }] ++
     hunkProperties ++
     worktreeProperties ++
-    historyProperties
+    historyProperties ++
+    discardProperties
 
 end Editor.VersionControlContract
 

@@ -117,8 +117,9 @@ meets `repository`: its status read prints `porcelain`; each of `writes`
 exits 0; `fileAt`'s two runs answer each file of `HEAD`, of the index (the
 empty revision) and of each named revision, its id and then its bytes; its first run exits 1 for each
 revision and path of `missing`; and `watched` prints the git and the common
-directories; and its worktree list read prints `worktreePorcelain`. A hunk's apply of `writes` exits 0 whatever it is fed, and so
-does its commit, but in a repository with a `hook`, where it exits 1 with
+directories; and its worktree list read prints `worktreePorcelain`. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+discard of files or of untracked files for exactly its paths, and so does
+its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
 program that is not there is. -/
 def jobModel (repository : Repository) (git : String) (root : System.FilePath)
@@ -142,6 +143,9 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                 | .unstage paths => some (script (Git.unstageArguments paths) .empty)
                 | .stageHunk .. => some (script (Git.applyArguments false) .empty)
                 | .unstageHunk .. => some (script (Git.applyArguments true) .empty)
+                | .discard (.hunk ..) => some (script Git.discardApplyArguments .empty)
+                | .discard (.files paths) => some (script (Git.restoreArguments paths) .empty)
+                | .discard (.untracked paths) => some (script (Git.cleanArguments paths) .empty)
                 | .commit _ =>
                   some
                     { command := Git.commitCommand git root

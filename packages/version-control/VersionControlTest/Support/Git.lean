@@ -96,4 +96,11 @@ def gitApplyRun (reverse : Bool) : Process.Command :=
       (if reverse then #["--reverse"] else #[]) ++
       #["-"])
 
+/-- The command a hunk's discard runs in `/r`: git's apply, reversed, on the
+working tree, with line ends and whitespace pinned. -/
+def gitDiscardRun : Process.Command :=
+  gitRun
+    #["-c", "core.autocrlf=false", "-c", "apply.whitespace=nowarn", "-c",
+      "apply.ignoreWhitespace=false", "apply", "--reverse", "-"]
+
 end VersionControlTest

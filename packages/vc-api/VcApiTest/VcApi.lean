@@ -59,54 +59,141 @@ def vcRegistering (name : String) (backends : List VcApi.Backend) (jobs : Bool :
 def vcKeeps (packages : Array Package) : Bool :=
   (VcApiTest.registrationChecks packages).all (·.2)
 
+/-- `tenLines` with rows 1 (`2`) and 2 (`3`) changed to `two` and `three`:
+one hunk of two removed and two added lines. -/
+def twoByTwo : String :=
+  VersionControlContract.lineSet
+    (VersionControlContract.lineSet VersionControlContract.tenLines 1 "two\n") 2 "three\n"
+
+/-- The one hunk of `twoByTwo` against `tenLines`, going `side`. -/
+def twoByTwoHunk (side : VersionControl.HunkSide) : Option VersionControl.LineHunk :=
+  (VersionControlContract.lineHunks side VersionControlContract.tenLines twoByTwo)[0]?
+
+/-- The checks of `vc-api`'s hunk helpers (`VcApi.lean`, "Hunks"): a hunk
+located to discard, and partial hunks staged, unstaged and discarded through
+the model. -/
+def hunkHelperChecks : List Check :=
+  let lineSet := VersionControlContract.lineSet
+  let tenLines := VersionControlContract.tenLines
+  let modified :=
+    VersionControlContract.writing (VersionControlContract.clean #[("a.txt", tenLines)]) "a.txt"
+      twoByTwo
+  [{  name :=
+        "a partial hunk to stage, of removed[0] and added[1] of a hunk of two and two, staged on the model, leaves the index with removed[0] gone, removed[1] kept, added[1] present and added[0] absent"
+      run :=
+        pure <|
+          match (twoByTwoHunk .stage).bind (·.partial .stage #[0] #[1]) with
+          | none => false
+          | some hunk =>
+            let (reply, after) := VersionControl.Model.handle (.stageHunk "a.txt" hunk) modified
+            let reply : Except VersionControl.Error Unit := reply
+            reply == .ok () &&
+              after.indexed? "a.txt" == some (lineSet (lineSet tenLines 1 "3\n") 2 "three\n") },
+    { name :=
+        "a partial hunk to unstage, unstaged on the model's index, and one to discard, discarded from its working file, each change exactly the selected lines: removed[0] back, added[1] gone, added[0] kept"
+      run :=
+        pure <|
+          let expected := lineSet tenLines 2 "two\n"
+          let unstaged :=
+            match (twoByTwoHunk .unstage).bind (·.partial .unstage #[0] #[1]) with
+            | none => false
+            | some hunk =>
+              let repository : VersionControl.Model.Repository :=
+                { committed := #[("a.txt", tenLines)], index := #[("a.txt", .file twoByTwo)]
+                  worktree := #[("a.txt", twoByTwo)] }
+              let (reply, after) :=
+                VersionControl.Model.handle (.unstageHunk "a.txt" hunk) repository
+              let reply : Except VersionControl.Error Unit := reply
+              reply == .ok () && after.indexed? "a.txt" == some expected
+          let discarded :=
+            match (twoByTwoHunk .discard).bind (·.partial .discard #[0] #[1]) with
+            | none => false
+            | some hunk =>
+              let (reply, after) :=
+                VersionControl.Model.handle (.discard (.hunk "a.txt" hunk)) modified
+              let reply : Except VersionControl.Error Unit := reply
+              reply == .ok () &&
+                VersionControl.Model.lookup after.worktree "a.txt" == some expected &&
+                after.indexed? "a.txt" == some tenLines
+          unstaged && discarded },
+    { name :=
+        "a partial hunk is none when no removed or added line is selected, indices out of range ignored, and when a line without a line feed would come before another; selecting every changed line gives the hunk itself"
+      run :=
+        pure <|
+          let hunk := (twoByTwoHunk .stage).getD (VersionControl.LineHunk.make 0 0 "" "" "" "")
+          let ending := VersionControl.LineHunk.make 2 2 "b\n" "c" "C" ""
+          hunk.removed.size == 2 && hunk.added.size == 2 && hunk.partial .stage #[] #[] == none &&
+            hunk.partial .stage #[5] #[7] == none &&
+            hunk.partial .discard #[] #[] == none &&
+            ending.partial .stage #[] #[0] == none &&
+            ending.partial .unstage #[0] #[] == none &&
+            ending.partial .discard #[0] #[] == none &&
+            ending.partial .stage #[0] #[0] == some ending &&
+            hunk.partial .stage #[0, 1] #[0, 1] == some hunk &&
+            hunk.partial .unstage #[0, 1] #[0, 1] == some hunk },
+    { name :=
+        "of two changes three lines apart, a hunk located to discard takes its context from the new text, the working file, and one located to stage from the old, the index"
+      run :=
+        pure <|
+          let new := lineSet (lineSet tenLines 1 "two\n") 4 "five\n"
+          let discarding := VersionControlContract.lineHunks .discard tenLines new
+          let staging := VersionControlContract.lineHunks .stage tenLines new
+          discarding.map (·.after) == #[#["3\n", "4\n", "five\n"], #["6\n", "7\n", "8\n"]] &&
+            discarding.map (·.before) == #[#["1\n"], #["two\n", "3\n", "4\n"]] &&
+            staging.map (·.after) == #[#["3\n", "4\n", "5\n"], #["6\n", "7\n", "8\n"]] &&
+            staging.map (·.before) == #[#["1\n"], #["2\n", "3\n", "4\n"]] &&
+            discarding.map (·.removed) == staging.map (·.removed) &&
+            discarding.map (·.added) == staging.map (·.added) }]
+
 /-- The checks of `vc-api` (`VcApi.lean`). -/
 def vcApiChecks : List Check :=
-  [{  name :=
-        "the backend point is a choice by the name git: a consumer connects through the latest backend named git, so config's git, registered after a package's, is the one used; a backend of another name, registered after it, is not; with no git backend, one of another name alone or none at all, it has no connection"
-      run :=
-        pure <|
-          branchThrough
-                (VcApi.connect? #[namedBackend "git" "package", namedBackend "git" "config"]) ==
-              some "config" &&
+  hunkHelperChecks ++
+    [{  name :=
+          "the backend point is a choice by the name git: a consumer connects through the latest backend named git, so config's git, registered after a package's, is the one used; a backend of another name, registered after it, is not; with no git backend, one of another name alone or none at all, it has no connection"
+        run :=
+          pure <|
             branchThrough
-                (VcApi.connect? #[namedBackend "git" "package", namedBackend "jj" "config"]) ==
-              some "package" &&
-            branchThrough (VcApi.connect? #[namedBackend "git" "package"]) == some "package" &&
-            (VcApi.connect? #[namedBackend "jj" "config"]).isNone &&
-            (VcApi.connect? #[]).isNone },
-    { name :=
-        "the gutter's job names are the core's (`Gutter.headJob`, `.diffJob`, `.refsJob`), the review segment's name is the one the mode line's default order names, and the backend the implementation registers is called git"
-      run :=
-        pure <|
-          VcApi.gutterJobs == #[Gutter.headJob, Gutter.diffJob, Gutter.refsJob] &&
-            VcApi.reviewSegmentName == "review" &&
-            ModeLine.Order.standard.left.contains VcApi.reviewSegmentName &&
-            VcApi.gitBackendName == "git" },
-    { name :=
-        "the fake's backend answers every request from the model of its repository: its status is the model's"
-      run :=
-        pure <|
-          let repository := VersionControlContract.clean #[("a.txt", "a\n")]
-          match
-            (((VcApiTest.backend repository).connect "git" "/r" .status : JobM _).runModel
-                {}).1 with
-          | .finished (.ok status) => status == repository.status
-          | _ => false },
-    { name :=
-        "the registration contract holds of a package that registers the backend git, the three gutter jobs and the review segment, split over two packages too"
-      run :=
-        pure <|
-          vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"]] &&
-            vcKeeps
-              #[vcRegistering "vc" [namedBackend "git" "main"] (jobs := false),
-                vcRegistering "vc-gutter" [] (segment := false)] },
-    { name :=
-        "the registration contract fails a package that registers no backend, one whose backend is not called git, one with no gutter jobs, and one with no review segment"
-      run :=
-        pure <|
-          !vcKeeps #[vcRegistering "vc" []] &&
-            !vcKeeps #[vcRegistering "vc" [namedBackend "jj" "main"]] &&
-            !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (jobs := false)] &&
-            !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (segment := false)] }]
+                  (VcApi.connect? #[namedBackend "git" "package", namedBackend "git" "config"]) ==
+                some "config" &&
+              branchThrough
+                  (VcApi.connect? #[namedBackend "git" "package", namedBackend "jj" "config"]) ==
+                some "package" &&
+              branchThrough (VcApi.connect? #[namedBackend "git" "package"]) == some "package" &&
+              (VcApi.connect? #[namedBackend "jj" "config"]).isNone &&
+              (VcApi.connect? #[]).isNone },
+      { name :=
+          "the gutter's job names are the core's (`Gutter.headJob`, `.diffJob`, `.refsJob`), the review segment's name is the one the mode line's default order names, and the backend the implementation registers is called git"
+        run :=
+          pure <|
+            VcApi.gutterJobs == #[Gutter.headJob, Gutter.diffJob, Gutter.refsJob] &&
+              VcApi.reviewSegmentName == "review" &&
+              ModeLine.Order.standard.left.contains VcApi.reviewSegmentName &&
+              VcApi.gitBackendName == "git" },
+      { name :=
+          "the fake's backend answers every request from the model of its repository: its status is the model's"
+        run :=
+          pure <|
+            let repository := VersionControlContract.clean #[("a.txt", "a\n")]
+            match
+              (((VcApiTest.backend repository).connect "git" "/r" .status : JobM _).runModel
+                  {}).1 with
+            | .finished (.ok status) => status == repository.status
+            | _ => false },
+      { name :=
+          "the registration contract holds of a package that registers the backend git, the three gutter jobs and the review segment, split over two packages too"
+        run :=
+          pure <|
+            vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"]] &&
+              vcKeeps
+                #[vcRegistering "vc" [namedBackend "git" "main"] (jobs := false),
+                  vcRegistering "vc-gutter" [] (segment := false)] },
+      { name :=
+          "the registration contract fails a package that registers no backend, one whose backend is not called git, one with no gutter jobs, and one with no review segment"
+        run :=
+          pure <|
+            !vcKeeps #[vcRegistering "vc" []] &&
+              !vcKeeps #[vcRegistering "vc" [namedBackend "jj" "main"]] &&
+              !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (jobs := false)] &&
+              !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (segment := false)] }]
 
 end VcApiTest

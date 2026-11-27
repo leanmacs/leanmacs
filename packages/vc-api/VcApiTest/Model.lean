@@ -17,8 +17,13 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
 
 - `versionControlModelChecks`: the model of a repository, the fake of the
   interface library `vc-api` (`VcApiTest/Fake.lean`): its status of each
-  state, how it pairs renames, and what its writes do;
-- `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): the backend
+  state, how it pairs renames, and what its writes do, a discard's among
+  them: where a discarded hunk is found, nearest its row in git's order,
+  and what discarding files and untracked files does;
+- `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): its hunk
+  helpers, a hunk located to discard with its context from the working
+  file and partial hunks that change only the selected lines when staged,
+  unstaged or discarded on the model, or are none; the backend
   point is a choice by the name `git`, so a consumer connects through the
   latest backend of that name, config's after a package's, never through
   one of another name, and with no `git` backend has no connection; its names are the core's

@@ -10,8 +10,8 @@ import VersionControl.Porcelain
 `Git.handler git root` answers each request of the version-control port
 (`Editor/VersionControl.lean`) by running `git` in the repository's root as
 a job: each run is one `Process.runWithin` (`Editor/Job.lean`), or a fed
-`Process.runWithInput` for a hunk, a commit, a change's blobs and the empty
-tree, one for each request but `fileAt`, which is two, `changes`, which is
+`Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
+blobs and the empty tree, one for each request but `fileAt`, which is two, `changes`, which is
 five, or four against no base, `addWorktree`, which is up to three, `log`,
 which is two, `blame`, which is up to three, and `rangeDiff`, which is
 four, so the child gets its directory's environment, and
@@ -69,6 +69,36 @@ change:
 - **unstageHunk**: the same with `--reverse`, fed the patch of the hunk of
   the index against `HEAD`, so git matches its `+` side, the context and
   the index's lines, against the index.
+- **discard a hunk**: `git -c core.autocrlf=false -c apply.whitespace=nowarn
+  -c apply.ignoreWhitespace=false apply --reverse -`, fed the hunk's
+  discard patch (`discardPatch`). There is no `--cached`, so only the
+  working tree changes and the index is never read. `--reverse` matches
+  the patch's `+` side, the context and the added lines, against the
+  working file. A hunk discarded after its unstage meets a working file
+  whose rows have moved with any unstaged change above it, so git is let
+  find it at an offset, as it does by default: it looks from the start of
+  the reversed patch's `-` side (apply.c's `find_pos`, from the fragment's
+  new position once reversed), then one row below, one above, and on. So
+  the discard patch starts both its sides at `newLine`, the hunk's row in
+  the text it is applied to, where `patch` starts the `-` side at
+  `oldLine`, the index's or `HEAD`'s row. The `+` side starting at row 0 or
+  1 makes git match it only at the file's start, and a hunk with no
+  context after only at its end, as the model does. `core.autocrlf=false`
+  stops a user's config from rewriting the working file's line ends on the
+  way in; no contract property shows that pin under today's hostile
+  config, a named gap. The other two `-c` pin whitespace as for staging.
+- **discard files**: `git checkout-index --force -- <paths>`, plumbing: it
+  writes each path's index entry to the working tree and runs no
+  `post-checkout` hook, which `git checkout -- <path>` and `git restore`
+  both run (checkout.c's `checkout_paths`). A path the index lacks or holds
+  in conflict makes it exit 1, each other path restored all the same.
+- **discard untracked files**: `git clean --force --quiet -- <paths>`.
+  `--force` pins `clean.requireForce`; without `-x` an ignored file is never
+  deleted, and a tracked path is never deleted. With a path given, git
+  deletes a file in an untracked directory without `-d`, and leaves the
+  directory. No paths runs nothing: a `git clean` of no path would delete
+  every untracked file, and a `checkout-index` of none does nothing, so
+  discarding no files runs nothing either.
 - **commit**: `git commit --file=- --cleanup=whitespace`, fed the message:
   never an argument, so no length limit and no leading `-` read as an
   option, and no temporary file. `--cleanup=whitespace` is git's own
@@ -148,7 +178,8 @@ change:
   the context before, the removed lines, the added lines and the context
   after, each line that lacks a line feed followed by `\ No newline at end
   of file`. For staging `n` is `o`, since nothing before the hunk changes;
-  for unstaging `n` is the index's row. Its text is turned back into bytes
+  for unstaging `n` is the index's row; a discard's patch (`discardPatch`)
+  starts both at `newLine`. Its text is turned back into bytes
   by the store's rule (`File.encodeText`), so an escape is its byte again.
 - **The environment** (`environment`): the editor's, less `GIT_DIR`,
   `GIT_WORK_TREE` and `GIT_INDEX_FILE`, so git answers for the root and its
@@ -233,6 +264,22 @@ def applyArguments (reverse : Bool) : Array String :=
     (if reverse then #["--reverse"] else #[]) ++
     #["-"]
 
+/-- The arguments of a hunk's discard, fed its patch (`discardPatch`): git's
+apply, reversed, on the working tree, with line ends and whitespace pinned
+("The command lines", in the module docs). -/
+def discardApplyArguments : Array String :=
+  #["-c", "core.autocrlf=false", "-c", "apply.whitespace=nowarn", "-c",
+    "apply.ignoreWhitespace=false", "apply", "--reverse", "-"]
+
+/-- The arguments that restore `paths`' working files from the index. -/
+def restoreArguments (paths : Array String) : Array String :=
+  #["checkout-index", "--force", "--"] ++ paths
+
+/-- The arguments that delete `paths`, those the index does not hold, from the
+working tree. -/
+def cleanArguments (paths : Array String) : Array String :=
+  #["clean", "--force", "--quiet", "--"] ++ paths
+
 /-- The arguments of a commit, fed its message. -/
 def commitArguments : Array String :=
   #["commit", "--file=-", "--cleanup=whitespace"]
@@ -274,6 +321,13 @@ def patch (path : String) (hunk : LineHunk) (reverse : Bool) : String :=
     String.join (hunk.removed.map (line "-")).toList ++
     String.join (hunk.added.map (line "+")).toList ++
     String.join (hunk.after.map (line " ")).toList
+
+/-- The patch that discards `hunk` of `path`, fed to `git apply --reverse`
+("The patch", in the module docs): reversed, with its `-` side starting at
+the hunk's row in the working file too, `newLine`, since a reversed patch's
+`-` side is where git looks for it from. -/
+def discardPatch (path : String) (hunk : LineHunk) : String :=
+  patch path { hunk with oldLine := hunk.newLine } true
 
 /-- The arguments that stage `paths`. -/
 def stageArguments (paths : Array String) : Array String :=
@@ -747,5 +801,19 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error (.invalid detail)
     | none =>
       rangeDiffIn git root base old new
+  | .discard (.hunk path hunk) => do
+    let fed := File.encodeText (discardPatch path hunk)
+    return written
+        (outcome
+          (←
+            Process.runWithInput (command git root discardApplyArguments) fed statusOutput gitTime))
+  | .discard (.files paths) => do
+    if paths.isEmpty then
+      return .ok ()
+    return written (← run git root (restoreArguments paths))
+  | .discard (.untracked paths) => do
+    if paths.isEmpty then
+      return .ok ()
+    return written (← run git root (cleanArguments paths))
 
 end Editor.VersionControl.Git

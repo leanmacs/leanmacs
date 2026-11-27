@@ -44,6 +44,23 @@ def gitUnstage (paths : Array String) (model : JobModel) :
         JobM (Except VersionControl.Error Unit)).runModel
     model
 
+/-- The git implementation's discard of `what` in `/r` on `model`. -/
+def gitDiscard (what : VersionControl.Discard) (model : JobModel) :
+    Job.Outcome (Except VersionControl.Error Unit) × JobModel :=
+  (VersionControl.Git.handler "git" "/r" (.discard what) :
+        JobM (Except VersionControl.Error Unit)).runModel
+    model
+
+/-- The job model in which `command` answers a refusal with status 1 and
+`stderr` on its standard error. -/
+def refusing (command : Process.Command) (stderr : String) : JobModel :=
+  {
+    processes :=
+      {
+        scripts :=
+          #[{ command,
+              reply := .ok { exit := .code 1, stdout := .empty, stderr := stderr.toUTF8 } }] } }
+
 /-- The job model in which `git status` in `/r` answers `reply`, taking
 `takes` milliseconds. -/
 def statusAnswering (reply : Except ProcessError Process.Ran) (takes : Nat := 0) : JobModel :=
@@ -94,6 +111,64 @@ def versionControlGitChecks : List Check :=
                 (mixedRepository.jobModel "git" "/r" #[.unstage #["new.txt", "old.txt"]])
             reply == .finished (.ok ()) &&
               after.processes.started == #[gitRun #["reset", "-q", "--", "new.txt", "old.txt"]] },
+      { name :=
+          "discarding a hunk runs git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse - in the root, under the read environment, fed the hunk's discard patch, whose two starts are the hunk's row in the working file"
+        run :=
+          pure <|
+            let hunk := VersionControl.LineHunk.make 2 5 "a\n" "b\n" "B\n" "c\n"
+            let (reply, after) :=
+              gitDiscard (.hunk "with space.txt" hunk)
+                (mixedRepository.jobModel "git" "/r" #[.discard (.hunk "" hunk)])
+            reply == .finished (.ok ()) && after.processes.started == #[gitDiscardRun] &&
+              after.processes.fed ==
+                #[(gitDiscardRun,
+                    ("diff --git \"a/with space.txt\" \"b/with space.txt\"\n--- \"a/with space.txt\"\n+++ \"b/with space.txt\"\n" ++
+                        "@@ -6,3 +6,3 @@\n a\n-b\n+B\n c\n").toUTF8)] &&
+              VersionControl.Git.discardPatch "with space.txt" hunk ==
+                VersionControl.Git.patch "with space.txt" { hunk with oldLine := 5 } true },
+      { name :=
+          "discarding files runs git checkout-index --force -- and the paths in the root, and discarding untracked files git clean --force --quiet -- and the paths"
+        run :=
+          pure <|
+            let (restored, restoredAfter) :=
+              gitDiscard (.files #["a.txt", "with space.txt"])
+                (mixedRepository.jobModel "git" "/r"
+                  #[.discard (.files #["a.txt", "with space.txt"])])
+            let (cleaned, cleanedAfter) :=
+              gitDiscard (.untracked #["u.txt", "d/u.txt"])
+                (mixedRepository.jobModel "git" "/r" #[.discard (.untracked #["u.txt", "d/u.txt"])])
+            restored == .finished (.ok ()) &&
+              restoredAfter.processes.started ==
+                #[gitRun #["checkout-index", "--force", "--", "a.txt", "with space.txt"]] &&
+              cleaned == .finished (.ok ()) &&
+              cleanedAfter.processes.started ==
+                #[gitRun #["clean", "--force", "--quiet", "--", "u.txt", "d/u.txt"]] },
+      { name :=
+          "discarding no files or no untracked paths runs nothing, so a git clean of no path never deletes every untracked file"
+        run :=
+          pure <|
+            let (restored, restoredAfter) := gitDiscard (.files #[]) {}
+            let (cleaned, cleanedAfter) := gitDiscard (.untracked #[]) {}
+            restored == .finished (.ok ()) && restoredAfter.processes.started == #[] &&
+              cleaned == .finished (.ok ()) &&
+              cleanedAfter.processes.started == #[] },
+      { name :=
+          "a discard git refuses, of a hunk, of files or of untracked files, failed, with what git said"
+        run :=
+          pure <|
+            let hunk := VersionControl.LineHunk.make 0 0 "" "x\n" "y\n" ""
+            (gitDiscard (.hunk "a.txt" hunk)
+                    (refusing gitDiscardRun "error: patch failed: a.txt:1\n")).1 ==
+                .finished (.error (.failed (.code 1) "error: patch failed: a.txt:1")) &&
+              (gitDiscard (.files #["nope.txt"])
+                    (refusing (gitRun #["checkout-index", "--force", "--", "nope.txt"])
+                      "git checkout-index: nope.txt is not in the cache\n")).1 ==
+                .finished
+                  (.error (.failed (.code 1) "git checkout-index: nope.txt is not in the cache")) &&
+              (gitDiscard (.untracked #["u.txt"])
+                    (refusing (gitRun #["clean", "--force", "--quiet", "--", "u.txt"])
+                      "fatal: no\n")).1 ==
+                .finished (.error (.failed (.code 1) "fatal: no")) },
       { name := "with no git to run, a status read could not run, as notFound"
         run := pure (status {} matches (.finished (.error (.couldNotRun (.notFound _))), _)) },
       { name :=

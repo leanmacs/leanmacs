@@ -14,7 +14,8 @@ line in it changed. It imports only the core's API, and its test library
 
 What the editor asks of a version-control system, in its own terms: which
 files of a repository have changed and how, to stage or unstage files or
-one hunk of a file, to commit what is staged, its worktrees and branches, a
+one hunk of a file, to discard a change from the working tree, to commit
+what is staged, its worktrees and branches, a
 branch's change against its base, to make and remove a worktree, and a
 branch's history: its log, a file's blame, and two ranges of commits
 compared.
@@ -53,12 +54,13 @@ against it.
 - **`unstage paths`** makes the index hold each path as `HEAD` has it, or
   removes it from the index when `HEAD` lacks it, an unborn branch's
   included.
-- **A hunk** (`LineHunk`) is one run of changed lines with the lines of
-  the index around it: the change a hunk makes, with the context that
-  locates it in the index. Each line keeps its line feed; only the last
+- **A hunk** (`LineHunk`) is one run of changed lines with the lines
+  around it: the change a hunk makes, with the context that locates it in
+  the text it is applied to. Each line keeps its line feed; only the last
   line of a text may lack one, which is how "no newline at end of file"
-  is carried. Its context always comes from the index, the text the change
-  is applied to: the old side when staging, the new side when unstaging.
+  is carried. Its context comes from that text: the index, the old side,
+  when staging; the index, the new side, when unstaging; the working file,
+  the new side, when discarding.
 - **`stageHunk path hunk`**: `hunk` is of the file against the index, and
   the index's lines `before ++ removed ++ after` at row `oldLine` become
   `before ++ added ++ after`. Lines that are not there refuse it, and the
@@ -67,6 +69,24 @@ against it.
   its reverse is applied to the index: the index's lines `before ++ added
   ++ after` at row `newLine` become `before ++ removed ++ after`. Lines
   that are not there refuse it.
+- **`discard what`** drops a change from the working tree, and never
+  touches the index (`Discard`):
+  - `hunk path hunk`: `hunk` is of the file against the index, or of the
+    index against `HEAD`, and its reverse is applied to the working file:
+    its lines `before ++ added ++ after` become `before ++ removed ++
+    after`. They are looked for as `git apply` looks: at row `newLine`, then
+    the row below, the row above, two below, two above, and so on; a hunk
+    whose context starts at row 0 must match at the file's start, and one
+    with no context after at its end. Lines found nowhere refuse it, and
+    the working file is as it was.
+  - `files paths`: each path's working file is restored from the index's
+    merged entry. A path the index lacks, or holds in conflict, refuses the
+    request, and each other path is restored all the same, as git restores
+    it.
+  - `untracked paths`: each path the index does not hold is deleted from
+    the working tree; a path the index holds is left as it is, as `git
+    clean` leaves it, and a path not on disk is passed over. No paths
+    deletes nothing.
 - **`commit message`** makes `HEAD` a new commit of the index whose message
   is `message`. A refusal (nothing staged, a conflict, a hook that says no)
   is `failed`, with everything the system printed.
@@ -147,7 +167,7 @@ both implementations behind it; none goes in ahead of them.
 
 | Addition | Where |
 |---|---|
-| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
+| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; and discarding a change from the working tree (`discard`) (magit-porcelain phase 2) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
 | Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
 | Another way a request fails | A constructor of `Error`, with its sentence in `Error.describe`; one refused before anything runs is a case of `Request.invalid?` |
 | Another system (jj) | A handler of these requests, held to the contract; nothing here |
@@ -159,11 +179,25 @@ service (`Diff.Hunk`, byte ranges of whole lines), so a consumer and the
 model build one the same way:
 
 - **The context** (`Hunk.context`) is 3 lines on each side, git's default,
-  taken from the index, the text the change is applied to: the old side of
-  a hunk of the file against the index (`HunkSide.stage`), the new side of a
-  hunk of the index against `HEAD` (`HunkSide.unstage`). It is clamped at the
-  index's start and end, so short context is only ever at an end, where
-  git then holds the hunk.
+  taken from the text the change is applied to: the old side of a hunk of
+  the file against the index, to stage (`HunkSide.stage`), the new side of
+  a hunk of the index against `HEAD`, to unstage (`HunkSide.unstage`), and
+  the new side of a hunk of the file against the index, to discard
+  (`HunkSide.discard`). It is clamped at that text's start and end, so
+  short context is only ever at an end, where git then holds the hunk. Two
+  changes one to three lines apart each have context that, in the other
+  text, overlaps the other change, so a hunk located for one side would be
+  refused on the other; the status buffer locates an unstaged hunk twice,
+  to stage and to discard, whose removed and added lines are the same.
+- **Partial hunks** (`LineHunk.partial`) change only the selected removed
+  and added lines of the text they are applied to and leave the rest of it
+  as it is. Staging, applied to the index, the old side, drops the
+  unselected added lines and keeps the unselected removed ones, as
+  context, before the selected added ones; unstaging and discarding,
+  applied to the new side, drop the unselected removed lines and keep the
+  unselected added ones, after the selected removed ones. The context and
+  the rows are the hunk's. A selection of no line, or one that would put a
+  line without a line feed before another line, is none.
 - **A hunk is located** (`LineHunk.locate`) through a `Lines` of each
   text: the row of an offset, the offset of a row and a slice. The texts
   as strings (`Lines.ofText`, used by `LineHunk.ofTexts`) and as snapshots
@@ -519,6 +553,17 @@ structure RangeDiff where
   text : String := ""
   deriving DecidableEq, Repr
 
+/-- What a discard drops from the working tree ("The rules", in the module
+docs). -/
+inductive Discard where
+  /-- The reverse of `hunk`, applied to `path`'s working file. -/
+  | hunk (path : String) (hunk : LineHunk)
+  /-- Each path's working file, restored from the index. -/
+  | files (paths : Array String)
+  /-- Each path the index does not hold, deleted from the working tree. -/
+  | untracked (paths : Array String)
+  deriving DecidableEq, Repr
+
 /-- What may be asked of a repository. -/
 inductive Request where
   /-- What is checked out, and every file that differs from it. -/
@@ -556,6 +601,8 @@ inductive Request where
   | blame (revision path : String)
   /-- The commits of `base..old` against those of `base..new`. -/
   | rangeDiff (base old new : String)
+  /-- Drop the change `what` names from the working tree. -/
+  | discard (what : Discard)
   deriving DecidableEq, Repr
 
 /-- Why `request` is refused before anything runs, if it is ("The rules", in
@@ -638,10 +685,11 @@ instance : DecidableEq (Except Error RangeDiff)
   | .ok _, .error _ => isFalse fun e => by cases e
   | .error _, .ok _ => isFalse fun e => by cases e
 
-/-- The type of the reply to each request: the status, nothing for a write,
-a file's content or none, what to watch, the worktree list, the branch
-names, a branch's change against its base (`Changes`), a log, a blame or
-none, or a range-diff; each refused with an `Error`. -/
+/-- The type of the reply to each request: the status, nothing for a write
+(a discard among them), a file's content or none, what to watch, the
+worktree list, the branch names, a branch's change against its base
+(`Changes`), a log, a blame or none, or a range-diff; each refused with an
+`Error`. -/
 def Request.Reply : Request → Type
   | .status => Except Error Status
   | .stage _ => Except Error Unit
@@ -659,6 +707,7 @@ def Request.Reply : Request → Type
   | .log .. => Except Error (Array LogEntry)
   | .blame .. => Except Error (Option Blame)
   | .rangeDiff .. => Except Error RangeDiff
+  | .discard _ => Except Error Unit
 
 /-- The version-control port: `Request` and the reply to each request. -/
 abbrev port : Port :=
@@ -744,6 +793,12 @@ def blame (revision path : String) : VersionControlM (Except Error (Option Blame
 def rangeDiff (base old new : String) : VersionControlM (Except Error RangeDiff) :=
   Program.request (port := port) (.rangeDiff base old new)
 
+/-- Drops the change `what` names from the working tree. Protected, so that
+`discard` alone is still `Functor.discard` wherever this namespace is
+open. -/
+protected def discard (what : Discard) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.discard what)
+
 /-! ## Hunks -/
 
 /-- How many lines of context a hunk carries on each side: 3, git's
@@ -751,14 +806,19 @@ default. -/
 def Hunk.context : Nat :=
   3
 
-/-- Which way a hunk goes, which says which of its texts is the index: the
-old one of a hunk of the file against the index, the new one of a hunk of
-the index against `HEAD`. -/
+/-- Which way a hunk goes, which says which of its texts it is applied to,
+the one its context comes from: the old one of a hunk of the file against
+the index, to stage, the new one of a hunk of the index against `HEAD`, to
+unstage, and the new one of a hunk of the file against the index, to
+discard, the working file. -/
 inductive HunkSide where
   /-- A hunk of the file against the index, to stage. -/
   | stage
   /-- A hunk of the index against `HEAD`, to unstage. -/
   | unstage
+  /-- A hunk of the file against the index, to discard: its context is the
+  working file's. -/
+  | discard
   deriving DecidableEq, Repr
 
 /-- What locating a hunk asks of a text, in a monad `m`. -/
@@ -798,13 +858,14 @@ def LineHunk.make (oldLine newLine : Nat) (before removed added after : String) 
     added := linesOf added, after := linesOf after }
 
 /-- The `LineHunk` of `hunk`, a hunk of `old` against `new` going `side`, its
-context taken from the index's text ("The context", in the module docs). -/
+context taken from the text it is applied to ("The context", in the module
+docs). -/
 def LineHunk.locate {m : Type → Type} [Monad m] (side : HunkSide) (old new : Lines m)
     (hunk : Diff.Hunk) : m LineHunk := do
   let (index, start, stop) :=
     match side with
     | .stage => (old, hunk.oldStart, hunk.oldStop)
-    | .unstage => (new, hunk.newStart, hunk.newStop)
+    | .unstage | .discard => (new, hunk.newStart, hunk.newStop)
   let startRow ← index.rowOf start
   let stopRow ← index.rowOf stop
   let first := startRow - min Hunk.context startRow
@@ -826,6 +887,36 @@ def LineHunk.locate {m : Type → Type} [Monad m] (side : HunkSide) (old new : L
 `side` (`LineHunk.locate`). -/
 def LineHunk.ofTexts (side : HunkSide) (old new : String) (hunk : Diff.Hunk) : LineHunk :=
   LineHunk.locate side (Lines.ofText old) (Lines.ofText new) hunk
+
+/-- Whether a run of lines keeps every line feed it must ("The rules", in the
+module docs): only its last line may lack one, and only when no context
+comes after it. -/
+def wellEnded (run after : Array String) : Bool :=
+  run.zipIdx.all fun (line, index) => line.endsWith "\n" || (index + 1 == run.size && after.isEmpty)
+
+/-- The part of `hunk`, going `side`, that changes only the selected lines of
+the text it is applied to: `removed` and `added` index `hunk.removed` and
+`hunk.added` ("Partial hunks", in the module docs). Staging, applied to the
+old side, keeps every removed line, and its added lines are the unselected
+removed ones, then the selected added ones; unstaging and discarding,
+applied to the new side, keep every added line, and their removed lines are
+the selected removed ones, then the unselected added ones. `none` when no
+line is selected, indices out of range ignored, or when a line without a
+line feed would come before another or before context. -/
+def LineHunk.partial (side : HunkSide) (hunk : LineHunk) (removed added : Array Nat) :
+    Option LineHunk :=
+  let pick (lines : Array String) (selected : Array Nat) (chosen : Bool) : Array String :=
+    (lines.zipIdx.filter fun (_, index) => selected.contains index == chosen).map (·.1)
+  let selectedRemoved := pick hunk.removed removed true
+  let selectedAdded := pick hunk.added added true
+  if selectedRemoved.isEmpty && selectedAdded.isEmpty then none
+  else
+    let part :=
+      match side with
+      | .stage => { hunk with added := pick hunk.removed removed false ++ selectedAdded }
+      | .unstage | .discard =>
+        { hunk with removed := selectedRemoved ++ pick hunk.added added false }
+    if wellEnded part.removed part.after && wellEnded part.added part.after then some part else none
 
 end Editor.VersionControl
 

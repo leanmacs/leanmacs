@@ -62,6 +62,25 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   its lines are found elsewhere: the editor's hunks are made from the index
   just read, so their position is exact, and the contract's refused hunk
   holds lines that are nowhere in the file.
+- **`discard (.hunk path hunk)`**: the working file's lines `before ++
+  added ++ after` become `before ++ removed ++ after`, found as `git apply`
+  finds them, at an offset too (`discardLines`): first at row `newLine`,
+  then the row below, the row above, two below, two above and on
+  (`nearest`); a hunk whose context starts at row 0 matches only at the
+  file's start, and one with no context after only at its end (git's
+  `match_beginning` and `match_end`). A hunk discarded after its unstage
+  meets a working file whose rows have moved with any unstaged change above
+  it, which is why it is not exact. Lines found nowhere are refused with
+  status 1, `error: patch failed: <path>`, a file not there with status 1,
+  and nothing changes.
+- **`discard (.files paths)`**: each path's working file becomes the index's
+  merged content (`restoring`). As `git checkout-index` does, a path the
+  index lacks is refused with status 1, `git checkout-index: <path> is not
+  in the cache`, and one it holds in conflict with `… is unmerged`, the
+  first of them said, and every other path is restored all the same.
+- **`discard (.untracked paths)`**: each path the index does not hold is
+  dropped from the working tree (`cleaning`); a path the index holds, and
+  one not on disk, are passed over.
 - **`commit message`**: a conflict entry refuses it (128); then a `hook`
   that refuses (1, what it printed); then an index equal to `HEAD` (1,
   `nothing to commit`). Otherwise `HEAD`'s files become the index's
@@ -822,6 +841,76 @@ def removingWorktree (repository : Repository) (path : System.FilePath) : Except
           s!"fatal: '{path}' contains modified or untracked files, use --force to delete it")
   return { repository with linked := repository.linked.filter (·.path != path) }
 
+/-- The rows a discarded hunk is looked for at in a text of `size` lines,
+nearest first, as `git apply` looks (apply.c's `find_pos`): `row`, clamped
+to `size`, then the row below, the row above, two below, two above, and on
+over the rows on one side once the other's are spent. -/
+def nearest (row size : Nat) : Array Nat :=
+  let start := min row size
+  let rank (at_ : Nat) : Nat :=
+    if at_ ≥ start then 2 * (at_ - start) - (if at_ == start then 0 else 1) else 2 * (start - at_)
+  (Array.range (size + 1)).qsort fun a b => rank a < rank b
+
+/-- `repository` with the reverse of `hunk` applied to the working file of
+`path` ("How it answers", in the module docs): its lines `before ++ added ++
+after` become `before ++ removed ++ after` where they are found first among
+the rows `nearest` its row `newLine`, those of a hunk whose context starts at
+row 0 only at the start and those of one with no context after only at the
+end; or the refusal git gives a patch that does not apply. -/
+def discardLines (repository : Repository) (path : String) (hunk : LineHunk) :
+    Except Error Repository :=
+  match lookup repository.worktree path with
+  | none => .error (.failed (.code 1) s!"error: {path}: No such file or directory")
+  | some content =>
+    let lines := linesOf content
+    let preimage := hunk.before ++ hunk.added ++ hunk.after
+    -- git's `match_beginning`: the patch's `+` start, which reversing makes
+    -- the side it looks for, is 0 or 1.
+    let start := if preimage.isEmpty then hunk.newLine else hunk.newLine + 1
+    let fits (at_ : Nat) : Bool :=
+      at_ + preimage.size ≤ lines.size && lines.extract at_ (at_ + preimage.size) == preimage &&
+        (start > 1 || at_ == 0) &&
+        (!hunk.after.isEmpty || at_ + preimage.size == lines.size)
+    match (nearest hunk.newLine lines.size).find? fits with
+    | some at_ =>
+      let restored :=
+        lines.extract 0 at_ ++ hunk.before ++ hunk.removed ++ hunk.after ++
+          lines.extract (at_ + preimage.size)
+      .ok
+        { repository with
+          worktree := setting repository.worktree path (String.join restored.toList) }
+    | none => .error (.failed (.code 1) s!"error: patch failed: {path}")
+
+/-- `repository` with the working file of each of `paths` restored from the
+index's merged entry ("How it answers", in the module docs), and, as git
+answers, the refusal of the first path the index lacks or holds in conflict,
+the others restored all the same. -/
+def restoring (repository : Repository) (paths : Array String) : Except Error Unit × Repository :=
+  let after :=
+    paths.foldl
+      (fun (after : Repository) path =>
+        match after.indexed? path with
+        | some content => { after with worktree := setting after.worktree path content }
+        | none => after)
+      repository
+  let refusal :=
+    paths.findSome? fun path =>
+      match lookup repository.index path with
+      | some (.file _) => none
+      | some (.conflict ..) => some s!"git checkout-index: {path} is unmerged"
+      | none => some s!"git checkout-index: {path} is not in the cache"
+  match refusal with
+  | some message => (.error (.failed (.code 1) message), after)
+  | none => (.ok (), after)
+
+/-- `repository` with each of `paths` that the index does not hold deleted
+from the working tree ("How it answers", in the module docs). -/
+def cleaning (repository : Repository) (paths : Array String) : Repository :=
+  { repository with
+    worktree :=
+      repository.worktree.filter fun (path, _) =>
+        !(paths.contains path && (lookup repository.index path).isNone) }
+
 end Repository
 
 /-- The model's answer to `request` in `repository`, and the repository
@@ -887,6 +976,12 @@ def handle : (request : Request) → Repository → request.Reply × Repository
     match request.invalid? with
     | some detail => (.error (.invalid detail), repository)
     | none => (repository.rangeDiffOf base old new, repository)
+  | .discard (.hunk path hunk), repository =>
+    match repository.discardLines path hunk with
+    | .ok after => (.ok (), after)
+    | .error error => (.error error, repository)
+  | .discard (.files paths), repository => repository.restoring paths
+  | .discard (.untracked paths), repository => (.ok (), repository.cleaning paths)
 
 /-- The model as an implementation of the port inside a job: each request
 answered as `handle` answers it in `repository`, the repository it gives
