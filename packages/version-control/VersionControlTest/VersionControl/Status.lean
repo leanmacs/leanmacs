@@ -498,6 +498,28 @@ def statusSectionChecks : List Check :=
               liveSnapshots opened == liveSnapshots shown)
             s!"{repr (statusRecordOf opened).diffs} {repr (namedText opened statusBufferName)} {echoOf opened}" },
     { name :=
+        "toggle on an unstaged deletion's row reads its missing working file as empty: one hunk removing every line, holding no snapshot"
+      run :=
+        match
+          statusDriverOf
+            { committed := #[("gone.txt", "a\nb\n")], index := #[("gone.txt", .file "a\nb\n")]
+              worktree := #[] } with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 2 C-v t"
+          saw
+            (namedText shown statusBufferName ==
+                some "r@main: on main\nUnstaged changes (1)\n  deleted: gone.txt\n" &&
+              namedText opened statusBufferName ==
+                some
+                  "r@main: on main\nUnstaged changes (1)\n  deleted: gone.txt\n@@ -1,2 +0,0 @@\n-a\n-b\n" &&
+              (statusRecordOf opened).diffs.find? .unstaged "gone.txt" ==
+                some #[VersionControl.LineHunk.make 0 0 "" "a\nb\n" "" ""] &&
+              echoOf opened == echoOf shown &&
+              liveSnapshots opened == liveSnapshots shown)
+            s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
+    { name :=
         "criterion 4 on the driver: toggle on an unmerged file's row leaves it closed, says it is unmerged, and reads nothing"
       run :=
         pure <|
