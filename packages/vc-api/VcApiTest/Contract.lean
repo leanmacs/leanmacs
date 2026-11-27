@@ -82,6 +82,17 @@ untracked file and of a file in an untracked directory is the adapter test
 of phase 2's criterion 10, and it discards no path first, which deletes
 nothing.
 
+The properties of committing (`commitProperties`, magit-porcelain phase
+4) never write an id either: a fixup's target and a parent are taken from
+`log`, and a message is read back whole with `fullMessage`, so a commit's
+body, its cleanup and a sign-off are compared exactly. The config they run
+under over real git asks for `commit.cleanup=strip`, so a message that
+keeps a line starting with `#` shows the command line pinning cleanup away,
+for an extend, which keeps `HEAD`'s message, as for a message given. Two of
+them pin the order git refuses in, which the model follows: a hook runs
+before a fixup's target is looked up, and a tree equal to its base is
+refused before a blank message is.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -301,20 +312,20 @@ def hunkProperties : List Property :=
         { committed := #[("a.txt", "one\n")], index := #[("a.txt", .file "two\n")]
           worktree := #[("a.txt", "three\n")] }
       holds := do
-        let committed ← commit "a message\n"
+        let committed ← commit { message := "a message\n" }
         return succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "two\n") &&
             (← stateIs "a.txt" (.changed none (some .modified))) },
     { name := "committing on an unborn branch makes its first commit"
       repository := { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] }
       holds := do
-        let committed ← commit "first\n"
+        let committed ← commit { message := "first\n" }
         return succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "a\n") &&
             (← statusOf) == some { head := .branch "main" } },
     { name := "committing with nothing staged is refused, and HEAD is as it was"
       repository := writing (clean #[("a.txt", "one\n")]) "a.txt" "two\n"
       holds := do
         let before ← statusOf
-        let committed ← commit "nothing\n"
+        let committed ← commit { message := "nothing\n" }
         return !succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "one\n") &&
             before.isSome &&
             (← statusOf) == before },
@@ -329,7 +340,7 @@ def hunkProperties : List Property :=
           hook := some "the hook ran\n" }
       holds := do
         let before ← statusOf
-        let committed ← commit "conflicted\n"
+        let committed ← commit { message := "conflicted\n" }
         return committed matches .error (.failed (.code 128) _) &&
             saidEach "error: Committing is not possible because you have unmerged files."
               committed &&
@@ -345,7 +356,7 @@ def hunkProperties : List Property :=
           worktree := #[("a.txt", "two\n")]
           hook := some "the hook says no on its output\nthe hook says no on its error\n" }
       holds := do
-        let committed ← commit "refused\n"
+        let committed ← commit { message := "refused\n" }
         return saidEach "the hook says no on its output\nthe hook says no on its error\n"
               committed &&
             (← fileAt "HEAD" "a.txt") == .ok (some "one\n") &&
@@ -569,7 +580,7 @@ def worktreeProperties : List Property :=
         let some (_, main) ← listed | return false
         let added ← addWorktree (beside main.path "f") "f" (some "HEAD")
         let staged ← stage #["a.txt"]
-        let committed ← commit "two\n"
+        let committed ← commit { message := "two\n" }
         return succeeded added && succeeded staged && succeeded committed &&
             (← changedFiles "f" "main") == some #[] &&
             (← changedFiles "main" "f") ==
@@ -960,6 +971,201 @@ def discardProperties : List Property :=
           VersionControl.discard (.hunk "a.txt" (LineHunk.make 0 0 "" "nowhere\n" "else\n" ""))
         return !succeeded discarded && (← worktreeOf "a.txt") == some twoChanged }]
 
+/-- The entries of the log of `revision`, at most `limit`, or none when it was
+refused. -/
+def logEntries (revision : String) (limit : Nat) : VersionControlM (Option (Array LogEntry)) := do
+  return (← log revision limit).toOption
+
+/-- A repository on `main` whose `HEAD`, holding `a.txt` as `one`, is over
+the commit `B`, which holds it as `zero`, with `a.txt` staged as `two`. -/
+def overB : Model.Repository :=
+  { committed := #[("a.txt", "one\n")], index := #[("a.txt", .file "two\n")]
+    worktree := #[("a.txt", "two\n")], commits := #[("B", { files := #[("a.txt", "zero\n")] })]
+    parents := #["B"] }
+
+/-- The interface's properties of the commit kinds, switches and author, and
+of a commit's full message (magit-porcelain phase 4). No id is written: ids
+come from replies (`log`). -/
+def commitProperties : List Property :=
+  [{  name :=
+        "a commit signed off ends its message with a blank line and Signed-off-by: with the committer"
+      repository := overB
+      holds := do
+        let committed ← commit { message := "signed\n", flags.signoff := true }
+        return succeeded committed &&
+            (← fullMessage "HEAD") == .ok "signed\n\nSigned-off-by: a <a@example.com>\n" },
+    { name := "a commit with --no-verify is made past a pre-commit hook that refuses every commit"
+      repository := { overB with hook := some "the hook says no\n" }
+      holds := do
+        let committed ← commit { message := "unverified\n", flags.noVerify := true }
+        return succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "two\n") },
+    { name :=
+        "the full message of HEAD and of another commit is each one's subject and body exactly, and the log's subject is its first paragraph; a name that is not a commit is refused with status 1, a dashed one before anything runs"
+      repository :=
+        { overB with
+          commits :=
+            #[("B", { files := #[("a.txt", "zero\n")], message := "B subject\n\nB body.\n" })]
+          headMessage := "Head subject\nwrapped\n\nIts body,\n\nin two paragraphs.  \n" }
+      holds := do
+        let some entries ← logEntries "HEAD" 2 | return false
+        let some parent := entries[1]? | return false
+        return (← fullMessage "HEAD") ==
+              .ok "Head subject\nwrapped\n\nIts body,\n\nin two paragraphs.  \n" &&
+            (← fullMessage parent.id) == .ok "B subject\n\nB body.\n" &&
+            entries.map (·.authored.subject) == #["Head subject wrapped", "B subject"] &&
+            (← fullMessage "nope") == .error (Error.notACommit "nope") &&
+            invalidReply (← fullMessage "-x") },
+    { name := "the full message of an unborn HEAD is refused with status 1 as not a commit"
+      repository := { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] }
+      holds := return (← fullMessage "HEAD") == .error (Error.notACommit "HEAD") },
+    { name :=
+        "a commit's message is cleaned of white space alone: leading and trailing empty lines and trailing spaces dropped, runs of empty lines made one, a line that starts with # kept"
+      repository := overB
+      holds := do
+        let committed ← commit { message := "\nsubject   \n\n\n# kept\nbody\n\n" }
+        return succeeded committed && (← fullMessage "HEAD") == .ok "subject\n\n# kept\nbody\n" },
+    { name :=
+        "an amend replaces HEAD with a commit of the index over the same parent, with the new message, HEAD's author and author time"
+      repository :=
+        { overB with headAuthored := { authoredBy "b" 1767312000 with subject := "head" } }
+      holds := do
+        let some before ← logEntries "HEAD" 2 | return false
+        let committed ← commit { kind := .amend, message := "amended\n\nnew body\n" }
+        let some after ← logEntries "HEAD" 2 | return false
+        return succeeded committed && after[1]? == before[1]? &&
+            (after[0]?.map (·.parents)) == (before[0]?.map (·.parents)) &&
+            (after[0]?.map (·.id)) != (before[0]?.map (·.id)) &&
+            (after[0]?.map (·.authored.author)) == some "b" &&
+            (after[0]?.map (·.authored.time)) == some 1767312000 &&
+            (← fullMessage "HEAD") == .ok "amended\n\nnew body\n" &&
+            (← fileAt "HEAD" "a.txt") == .ok (some "two\n") },
+    { name :=
+        "an extend makes HEAD the index's tree with HEAD's message exactly, a line that starts with # and trailing spaces kept, over the same parent"
+      repository := { overB with headMessage := "Extended\n\n# kept\nbody  \n" }
+      holds := do
+        let some before ← logEntries "HEAD" 10 | return false
+        let committed ← commit { kind := .extend }
+        let some after ← logEntries "HEAD" 10 | return false
+        return succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "two\n") &&
+            (← fullMessage "HEAD") == .ok "Extended\n\n# kept\nbody  \n" &&
+            after.size == before.size &&
+            after[1]? == before[1]? &&
+            (after[0]?.map (·.id)) != (before[0]?.map (·.id)) },
+    { name :=
+        "a reword with a change staged replaces HEAD's message and keeps its tree, and the change is still staged"
+      repository := overB
+      holds := do
+        let committed ← commit { kind := .reword, message := "reworded\n" }
+        return succeeded committed && (← fullMessage "HEAD") == .ok "reworded\n" &&
+            (← fileAt "HEAD" "a.txt") == .ok (some "one\n") &&
+            (← indexOf "a.txt") == some "two\n" &&
+            (← stateIs "a.txt" (.changed (some .modified) none)) },
+    { name :=
+        "a fixup of a commit chosen from the log commits the index over HEAD with fixup! and that commit's subject"
+      repository := overB
+      holds := do
+        let some before ← logEntries "HEAD" 2 | return false
+        let some target := before[1]? | return false
+        let committed ← commit { kind := .fixup target.id }
+        let some after ← logEntries "HEAD" 2 | return false
+        return succeeded committed &&
+            (after[0]?.map (·.authored.subject)) == some s!"fixup! {target.authored.subject}" &&
+            target.authored.subject != ((before[0]?.map (·.authored.subject)).getD "") &&
+            (after[1]?.map (·.id)) == (before[0]?.map (·.id)) &&
+            (← fileAt "HEAD" "a.txt") == .ok (some "two\n") },
+    { name :=
+        "a squash of a commit chosen from the log commits the index over HEAD with squash! and that commit's subject"
+      repository := overB
+      holds := do
+        let some before ← logEntries "HEAD" 2 | return false
+        let some target := before[1]? | return false
+        let committed ← commit { kind := .squash target.id }
+        let some after ← logEntries "HEAD" 2 | return false
+        return succeeded committed &&
+            (after[0]?.map (·.authored.subject)) == some s!"squash! {target.authored.subject}" &&
+            (after[1]?.map (·.id)) == (before[0]?.map (·.id)) },
+    { name :=
+        "a commit with --allow-empty and nothing staged is made, and HEAD's files are as they were"
+      repository := clean #[("a.txt", "a\n")]
+      holds := do
+        let some before ← logEntries "HEAD" 10 | return false
+        let committed ← commit { message := "empty\n", flags.allowEmpty := true }
+        let some after ← logEntries "HEAD" 10 | return false
+        return succeeded committed && after.size == before.size + 1 &&
+            (← fileAt "HEAD" "a.txt") == .ok (some "a\n") },
+    { name :=
+        "a commit with --all and nothing staged commits a tracked file as the working tree has it, and leaves an untracked file out and untracked"
+      repository :=
+        writing (writing (clean #[("a.txt", "one\n")]) "a.txt" "changed\n") "u.txt" "u\n"
+      holds := do
+        let committed ← commit { message := "all\n", flags.all := true }
+        return succeeded committed && (← fileAt "HEAD" "a.txt") == .ok (some "changed\n") &&
+            (← fileAt "HEAD" "u.txt") == .ok none &&
+            (← stateIs "u.txt" .untracked) },
+    { name :=
+        "a commit's author given as Name <email> is the new commit's author; one that is not, and a dashed fixup target, are refused before anything runs"
+      repository := overB
+      holds := do
+        let some before ← logEntries "HEAD" 1 | return false
+        let unnamed ← commit { message := "m\n", author := some "b" }
+        let dashed ← commit { kind := .fixup "-x" }
+        let some unchanged ← logEntries "HEAD" 1 | return false
+        let committed ← commit { message := "authored\n", author := some "b <b@example.com>" }
+        let some after ← logEntries "HEAD" 1 | return false
+        return invalidReply unnamed && invalidReply dashed && unchanged == before &&
+            succeeded committed &&
+            (after[0]?.map (·.authored.author)) == some "b" },
+    { name :=
+        "amend, extend and reword on an unborn branch, and a fixup of a name that is not a commit, are refused with status 128, and the index is as it was"
+      repository := { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] }
+      holds := do
+        let amended ← commit { kind := .amend, message := "m\n" }
+        let extended ← commit { kind := .extend }
+        let reworded ← commit { kind := .reword, message := "m\n" }
+        let fixed ← commit { kind := .fixup "nope" }
+        return [amended, extended, reworded, fixed].all
+              (· matches .error (.failed (.code 128) _)) &&
+            (← indexOf "a.txt") == some "a\n" &&
+            (← fullMessage "HEAD") == .error (Error.notACommit "HEAD") },
+    { name :=
+        "a fixup of a name that is not a commit, with a pre-commit hook that refuses, is refused by the hook, which runs first"
+      repository := { overB with hook := some "the hook ran\n" }
+      holds := do
+        let fixed ← commit { kind := .fixup "nope" }
+        return fixed matches .error (.failed (.code 1) _) && saidEach "the hook ran\n" fixed },
+    { name :=
+        "an extend of a HEAD whose tree is its parent's, nothing staged, is refused with status 1 as making the commit empty, and HEAD is as it was; with --allow-empty it is made"
+      repository :=
+        { clean #[("a.txt", "zero\n")] with
+          commits := #[("B", { files := #[("a.txt", "zero\n")] })], parents := #["B"] }
+      holds := do
+        let some before ← logEntries "HEAD" 1 | return false
+        let refused ← commit { kind := .extend }
+        let some kept ← logEntries "HEAD" 1 | return false
+        let allowed ← commit { kind := .extend, flags.allowEmpty := true }
+        return refused matches .error (.failed (.code 1) _) &&
+            saidEach "You asked to amend the most recent commit, but doing so would make\n"
+              refused &&
+            kept == before &&
+            succeeded allowed },
+    { name :=
+        "a message blank after cleanup is refused with status 1 as empty, with a change staged, and HEAD is as it was"
+      repository := overB
+      holds := do
+        let some before ← logEntries "HEAD" 1 | return false
+        let refused ← commit { message := "\n   \n\n" }
+        return refused matches .error (.failed (.code 1) _) &&
+            saidEach "Aborting commit due to empty commit message.\n" refused &&
+            (← logEntries "HEAD" 1) == some before },
+    { name :=
+        "with nothing staged and a message blank after cleanup, a commit is refused with status 1 as nothing to commit, not as an empty message: the tree is checked first"
+      repository := clean #[("a.txt", "a\n")]
+      holds := do
+        let refused ← commit { message := "\n   \n" }
+        return refused matches .error (.failed (.code 1) _) &&
+            saidEach "nothing to commit\n" refused &&
+            !saidEach "Aborting commit due to empty commit message.\n" refused }]
+
 /-- The interface's properties. -/
 def properties : List Property :=
   [{  name :=
@@ -1121,7 +1327,8 @@ def properties : List Property :=
     hunkProperties ++
     worktreeProperties ++
     historyProperties ++
-    discardProperties
+    discardProperties ++
+    commitProperties
 
 end Editor.VersionControlContract
 

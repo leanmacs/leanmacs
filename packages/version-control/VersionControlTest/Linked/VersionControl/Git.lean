@@ -131,7 +131,7 @@ def versionControlChecks (services : Job.Services) : List Check :=
           let committed : JobM Bool := do
             return (←
                   Program.runM (VersionControl.Git.handler "git" directory)
-                      (VersionControl.commit message)) matches
+                      (VersionControl.commit { message })) matches
                 .ok ()
           let ran ← runOnTimers (onIsolatedGit services home config) committed
           let object ← gitIn home directory #["cat-file", "commit", "HEAD"]

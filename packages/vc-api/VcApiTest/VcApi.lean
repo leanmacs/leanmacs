@@ -194,6 +194,23 @@ def vcApiChecks : List Check :=
             !vcKeeps #[vcRegistering "vc" []] &&
               !vcKeeps #[vcRegistering "vc" [namedBackend "jj" "main"]] &&
               !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (jobs := false)] &&
-              !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (segment := false)] }]
+              !vcKeeps #[vcRegistering "vc" [namedBackend "git" "main"] (segment := false)] },
+      { name :=
+          "a commit is refused before anything runs for a fixup or squash target that starts with -, and for an author that is not Name <email>; a well-formed author and target pass; a full-message read of a dashed revision is refused"
+        run :=
+          pure <|
+            let invalid (spec : VersionControl.CommitSpec) :=
+              (VersionControl.Request.commit spec).invalid?
+            invalid { kind := .fixup "-x" } == some "-x starts with -" &&
+              invalid { kind := .squash "--all" } == some "--all starts with -" &&
+              invalid { author := some "b" } == some "b is not Name <email>" &&
+              invalid { author := some " <b@example.com>" } ==
+                some " <b@example.com> is not Name <email>" &&
+              invalid { author := some "b <b@example.com" } ==
+                some "b <b@example.com is not Name <email>" &&
+              invalid { author := some "b <b@example.com>", kind := .fixup "abc123" } == none &&
+              invalid { message := "-m\n", kind := .amend } == none &&
+              (VersionControl.Request.fullMessage "-x").invalid? == some "-x starts with -" &&
+              (VersionControl.Request.fullMessage "HEAD").invalid? == none }]
 
 end VcApiTest

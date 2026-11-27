@@ -15,7 +15,8 @@ line in it changed. It imports only the core's API, and its test library
 What the editor asks of a version-control system, in its own terms: which
 files of a repository have changed and how, to stage or unstage files or
 one hunk of a file, to discard a change from the working tree, to commit
-what is staged, its worktrees and branches, a
+what is staged (a new commit, `HEAD` amended, extended or reworded, a fixup
+or a squash) and read a commit's message, its worktrees and branches, a
 branch's change against its base, to make and remove a worktree, and a
 branch's history: its log, a file's blame, and two ranges of commits
 compared.
@@ -87,9 +88,34 @@ against it.
     the working tree; a path the index holds is left as it is, as `git
     clean` leaves it, and a path not on disk is passed over. No paths
     deletes nothing.
-- **`commit message`** makes `HEAD` a new commit of the index whose message
-  is `message`. A refusal (nothing staged, a conflict, a hook that says no)
-  is `failed`, with everything the system printed.
+- **`commit spec`** makes the commit `spec` (`CommitSpec`) asks for, which
+  grows by data, not by requests: a kind, a message, switches and an
+  author. By kind (`CommitKind`): `new` makes `HEAD` a new commit of the
+  index whose message is `message`; `amend` replaces `HEAD` with a commit
+  of the index, with `HEAD`'s parents and author and the message; `extend`
+  the same with `HEAD`'s message; `reword` the same with `HEAD`'s tree, the
+  index untouched; `fixup target` and `squash target` make a new commit of
+  the index whose message is `fixup! ` or `squash! ` and `target`'s
+  subject. A message given is cleaned of white space alone (trailing white
+  space, leading, trailing and doubled empty lines; a line that starts with
+  `#` is kept), and the kinds that make their own ignore it. The switches
+  (`CommitFlags`): `all` first stages every tracked path as the working
+  tree has it (`reword` ignores it); `allowEmpty` lifts the refusals of a
+  tree equal to its base's; `noVerify` skips the pre-commit hook; `signoff`
+  appends a `Signed-off-by:` trailer naming the committer. `author`,
+  `Name <email>`, is a new commit's author, or replaces an amended one's
+  name, its time kept. The refusals, in the order a system meets them:
+  `amend`, `extend` and `reword` on an unborn branch (status 128); a
+  conflict (128); a hook that says no (1); a target that is not a commit
+  (128); a tree equal to its base's, `HEAD`'s or, for the kinds that
+  replace `HEAD`, its first parent's (1, nothing to commit, or the commit
+  would be made empty); a message blank once cleaned (1). Each is `failed`,
+  with everything the system printed.
+- **`fullMessage revision`** is the message of the commit `revision` names,
+  as stored: its subject and body, every line feed kept, decoded by the
+  store's escape rule. A name that is not a commit, an unborn `HEAD` among
+  them, is refused with status 1, `<name> is not a commit`
+  (`Error.notACommit`), as `log` refuses it.
 - **`fileAt revision path`** is the content of `path` at `revision`, decoded
   by the store's escape rule (`File.decodeBytes`), so a byte that is not
   UTF-8 is kept as its escape: `none` when the revision does not have the
@@ -154,8 +180,11 @@ against it.
   worktree and one holding a modified or untracked file refuse it, and
   nothing changes.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
-  start, a range's base and tips), which a system could read as an option, and a worktree path that
-  is not absolute refuse the request before anything runs, as `invalid`
+  start, a range's base and tips, a fixup's or a squash's target), which a
+  system could read as an option, a worktree path that is not absolute,
+  and a commit's author that is not `Name <email>` (a name that is not
+  blank, ` <`, and an end of `>`), said `<author> is not Name <email>`,
+  refuse the request before anything runs, as `invalid`
   (`Request.invalid?`). Every implementation calls it first.
 - **Errors are values** (`Error`): a reply is an `Except`, and nothing is
   thrown. A command says `Error.describe` of a refusal.
@@ -167,8 +196,9 @@ both implementations behind it; none goes in ahead of them.
 
 | Addition | Where |
 |---|---|
-| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; and discarding a change from the working tree (`discard`) (magit-porcelain phase 2) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
+| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); and a commit's full message (`fullMessage`) (magit-porcelain phase 4) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
 | Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
+| Another kind of commit, or another switch | A constructor of `CommitKind`, or a field of `CommitFlags` (magit-porcelain phase 4's kinds and switches are there), its clause in the model's `committing` and in git's `commitArguments`, and a property of the contract; no new request |
 | Another way a request fails | A constructor of `Error`, with its sentence in `Error.describe`; one refused before anything runs is a case of `Request.invalid?` |
 | Another system (jj) | A handler of these requests, held to the contract; nothing here |
 
@@ -345,6 +375,12 @@ inductive Error where
 none. -/
 def firstLine (text : String) : String :=
   (((text.splitOn "\n").map (·.trimAscii.toString)).find? (!·.isEmpty)).getD ""
+
+/-- The refusal of a name that names no commit: status 1, `<name> is not a
+commit`, written once for the model, git and the status buffer's read of its
+recent commits. -/
+def Error.notACommit (name : String) : Error :=
+  .failed (.code 1) s!"{name} is not a commit"
 
 /-- Why a request failed, as a clause for a person. -/
 def Error.describe : Error → String
@@ -553,6 +589,52 @@ structure RangeDiff where
   text : String := ""
   deriving DecidableEq, Repr
 
+/-- Which commit a commit request makes ("The rules", in the module docs). -/
+inductive CommitKind where
+  /-- A new commit of the index, over `HEAD`. -/
+  | new
+  /-- `HEAD` replaced by a commit of the index, with the message given. -/
+  | amend
+  /-- `HEAD` replaced by a commit of the index, with `HEAD`'s message. -/
+  | extend
+  /-- `HEAD` replaced by a commit of `HEAD`'s tree, with the message given; the
+  index is left as it is. -/
+  | reword
+  /-- A new commit of the index whose message is `fixup! ` and `target`'s
+  subject. -/
+  | fixup (target : String)
+  /-- A new commit of the index whose message is `squash! ` and `target`'s
+  subject. -/
+  | squash (target : String)
+  deriving DecidableEq, Repr
+
+/-- The switches of a commit ("The rules", in the module docs). -/
+structure CommitFlags where
+  /-- Stage every tracked path as the working tree has it first (`--all`). -/
+  all : Bool := false
+  /-- Commit even when the tree would be its base's (`--allow-empty`). -/
+  allowEmpty : Bool := false
+  /-- Skip the pre-commit hook (`--no-verify`). -/
+  noVerify : Bool := false
+  /-- Append a `Signed-off-by:` trailer naming the committer (`--signoff`). -/
+  signoff : Bool := false
+  deriving DecidableEq, Repr
+
+/-- What a commit request asks for: its kind, its message, its switches and
+its author. -/
+structure CommitSpec where
+  /-- Which commit it makes. -/
+  kind : CommitKind := .new
+  /-- The message, for `new`, `amend` and `reword`; the other kinds make
+  their own. -/
+  message : String := ""
+  /-- Its switches. -/
+  flags : CommitFlags := {}
+  /-- The author, `Name <email>`, in place of the committer for a new commit
+  or of `HEAD`'s author for an amended one. -/
+  author : Option String := none
+  deriving DecidableEq, Repr
+
 /-- What a discard drops from the working tree ("The rules", in the module
 docs). -/
 inductive Discard where
@@ -581,8 +663,8 @@ inductive Request where
   /-- Apply the reverse of `hunk`, a hunk of `path`'s index against `HEAD`,
   to the index. -/
   | unstageHunk (path : String) (hunk : LineHunk)
-  /-- Make `HEAD` a new commit of the index, with `message`. -/
-  | commit (message : String)
+  /-- Make the commit `spec` asks for. -/
+  | commit (spec : CommitSpec)
   /-- Every worktree of the repository. -/
   | worktrees
   /-- Every local branch's name. -/
@@ -603,13 +685,23 @@ inductive Request where
   | rangeDiff (base old new : String)
   /-- Drop the change `what` names from the working tree. -/
   | discard (what : Discard)
+  /-- The message of the commit `revision` names, as stored: its subject and
+  body. -/
+  | fullMessage (revision : String)
   deriving DecidableEq, Repr
 
 /-- Why `request` is refused before anything runs, if it is ("The rules", in
 the module docs): a name that starts with `-`, which a system could read as
-an option, or a worktree path that is not absolute. Every implementation
-calls it first, so none can disagree. -/
+an option, a worktree path that is not absolute, or a commit's author that is
+not `Name <email>`. Every implementation calls it first, so none can
+disagree. -/
 def Request.invalid? : Request → Option String
+  | .commit spec =>
+    (match spec.kind with
+      | .fixup target | .squash target => dashed #[target]
+      | _ => none) <|>
+      spec.author.bind malformed
+  | .fullMessage revision => dashed #[revision]
   | .changes revision against => dashed #[revision, against]
   | .log revision _ => dashed #[revision]
   | .blame revision _ => dashed #[revision]
@@ -624,6 +716,24 @@ where
   /-- `path`, said, when it is not absolute. -/
   relative (path : System.FilePath) : Option String :=
     if path.isAbsolute then none else some s!"{path} is not absolute"
+  /-- `author`, said, when it is not `Name <email>`: a name that is not
+  blank, then ` <`, and an end of `>`. -/
+  malformed (author : String) : Option String :=
+    match author.splitOn " <" with
+    | name :: _ :: _ =>
+      if name.trimAscii.isEmpty || !author.endsWith ">" then some s!"{author} is not Name <email>"
+      else none
+    | _ => some s!"{author} is not Name <email>"
+
+/-- Two replies of `fullMessage` are equal when they are the same case with
+equal contents. -/
+instance : DecidableEq (Except Error String)
+  | .ok a, .ok b =>
+    if h : a = b then isTrue (congrArg Except.ok h) else isFalse fun e => h (Except.ok.inj e)
+  | .error a, .error b =>
+    if h : a = b then isTrue (congrArg Except.error h) else isFalse fun e => h (Except.error.inj e)
+  | .ok _, .error _ => isFalse fun e => by cases e
+  | .error _, .ok _ => isFalse fun e => by cases e
 
 /-- Two replies of `worktrees` are equal when they are the same case with
 equal contents. -/
@@ -688,8 +798,8 @@ instance : DecidableEq (Except Error RangeDiff)
 /-- The type of the reply to each request: the status, nothing for a write
 (a discard among them), a file's content or none, what to watch, the
 worktree list, the branch names, a branch's change against its base
-(`Changes`), a log, a blame or none, or a range-diff; each refused with an
-`Error`. -/
+(`Changes`), a log, a blame or none, a range-diff, or a commit's message;
+each refused with an `Error`. -/
 def Request.Reply : Request → Type
   | .status => Except Error Status
   | .stage _ => Except Error Unit
@@ -708,6 +818,7 @@ def Request.Reply : Request → Type
   | .blame .. => Except Error (Option Blame)
   | .rangeDiff .. => Except Error RangeDiff
   | .discard _ => Except Error Unit
+  | .fullMessage _ => Except Error String
 
 /-- The version-control port: `Request` and the reply to each request. -/
 abbrev port : Port :=
@@ -752,9 +863,15 @@ the index. -/
 def unstageHunk (path : String) (hunk : LineHunk) : VersionControlM (Except Error Unit) :=
   Program.request (port := port) (.unstageHunk path hunk)
 
-/-- Makes `HEAD` a new commit of the index, with `message`. -/
-def commit (message : String) : VersionControlM (Except Error Unit) :=
-  Program.request (port := port) (.commit message)
+/-- Makes the commit `spec` asks for: a new commit of the index by default,
+written `commit { message := … }`. -/
+def commit (spec : CommitSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.commit spec)
+
+/-- The message of the commit `revision` names, as stored: its subject and
+body, every line feed kept. -/
+def fullMessage (revision : String) : VersionControlM (Except Error String) :=
+  Program.request (port := port) (.fullMessage revision)
 
 /-- Every worktree of the repository: the main one first, then the linked
 ones in path order. -/

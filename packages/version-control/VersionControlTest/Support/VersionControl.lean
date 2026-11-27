@@ -306,7 +306,7 @@ def stagingKeys : Loop.Keys TestScheme.scheme :=
 in `/r`: an apply, its reverse and a commit. -/
 def stagingWrites : Array VersionControl.Request :=
   let none := VersionControl.LineHunk.make 0 0 "" "" "" ""
-  #[.stageHunk "" none, .unstageHunk "" none, .commit ""]
+  #[.stageHunk "" none, .unstageHunk "" none, .commit {}]
 
 /-- A driver of the hunk and message buffer checks over `repository`
 (`statusDriverOf`), whose git says each revision and path of `missing` is

@@ -155,6 +155,53 @@ def live (state : EditorState) (index : Option Nat) : Option BufferId :=
 
 /-! ## The order -/
 
+/-- The name a commit kind is given among a job's arguments, and its target,
+empty for a kind with none. -/
+def CommitKind.encode : CommitKind → String × String
+  | .new => ("new", "")
+  | .amend => ("amend", "")
+  | .extend => ("extend", "")
+  | .reword => ("reword", "")
+  | .fixup target => ("fixup", target)
+  | .squash target => ("squash", target)
+
+/-- The kind a name and a target are (`CommitKind.encode`), if they are
+one. -/
+def CommitKind.decode? : String → String → Option CommitKind
+  | "new", "" => some .new
+  | "amend", "" => some .amend
+  | "extend", "" => some .extend
+  | "reword", "" => some .reword
+  | "fixup", target => some (.fixup target)
+  | "squash", target => some (.squash target)
+  | _, _ => none
+
+/-- A commit spec as the arguments a job is started with: its kind and
+target, its message, its four switches, and whether it names an author and
+which. -/
+def CommitSpec.arguments (spec : CommitSpec) : List Argument :=
+  let (kind, target) := spec.kind.encode
+  [.str kind, .str target, .str spec.message, .bool spec.flags.all, .bool spec.flags.allowEmpty,
+    .bool spec.flags.noVerify, .bool spec.flags.signoff, .bool spec.author.isSome,
+    .str (spec.author.getD "")]
+
+/-- The spec `arguments` start with (`CommitSpec.arguments`), and the
+arguments after it, if they start with one. -/
+def CommitSpec.split? : List Argument → Option (CommitSpec × List Argument)
+  |
+  .str kind ::
+      .str target ::
+      .str message ::
+      .bool all ::
+      .bool allowEmpty :: .bool noVerify :: .bool signoff :: .bool named :: .str author :: rest =>
+    do
+    let kind ← CommitKind.decode? kind target
+    return ({
+          kind, message, flags := { all, allowEmpty, noVerify, signoff }
+          author := if named then some author else none },
+        rest)
+  | _ => none
+
 /-- What a commit is started with. -/
 structure CommitOrder where
   /-- The repository's root, the workspace's. -/
@@ -169,19 +216,23 @@ structure CommitOrder where
   buffer : BufferId
   /-- The revision of its text that was accepted. -/
   revision : Nat
-  /-- The message: the buffer's text. -/
-  message : String
+  /-- The commit asked for, its message the buffer's text. -/
+  spec : CommitSpec
   deriving DecidableEq, Repr
 
 /-- The order as the arguments a job is started with. -/
 def CommitOrder.arguments (order : CommitOrder) : List Argument :=
   [.str order.root.toString, .str order.git, .str order.label, .nat order.view.index,
-    .nat order.buffer.index, .nat order.revision, .str order.message]
+      .nat order.buffer.index, .nat order.revision] ++
+    order.spec.arguments
 
 /-- The order `arguments` are, if they are one (`CommitOrder.arguments`). -/
 def CommitOrder.ofArguments? : List Argument → Option CommitOrder
-  | [.str root, .str git, .str label, .nat view, .nat buffer, .nat revision, .str message] =>
-    some { root, git, label, view := ⟨view⟩, buffer := ⟨buffer⟩, revision, message }
+  | .str root :: .str git :: .str label :: .nat view :: .nat buffer :: .nat revision :: rest =>
+    match CommitSpec.split? rest with
+    | some (spec, []) =>
+      some { root, git, label, view := ⟨view⟩, buffer := ⟨buffer⟩, revision, spec }
+    | _ => none
   | _ => none
 
 /-- The read of the status buffer of `order`'s workspace, which does not show
@@ -219,7 +270,7 @@ def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit :
   discard <| Workspace.set commitStore location { record with committing := false }
   match reply with
   | .ok () =>
-    let said := s!"{commitName}: committed {firstLine order.message}"
+    let said := s!"{commitName}: committed {firstLine order.spec.message}"
     let state ← editorState
     match live state record.buffer with
     | some id =>
@@ -250,7 +301,7 @@ commit order. -/
 def commitWork (arguments : List Argument) : Work := fun _ => do
   let some order :=
     CommitOrder.ofArguments? arguments | throw s!"{commitJob}: its arguments are not a commit order"
-  return committed order (← Program.runM (Git.handler order.git order.root) (commit order.message))
+  return committed order (← Program.runM (Git.handler order.git order.root) (commit order.spec))
 
 /-- `vc-commit` ("The commands", in the module docs). Its arguments are
 ignored. -/
@@ -307,7 +358,8 @@ def acceptCommand (call : Call) : EditorM Unit := do
   let text := call.target.buffer.text
   let order : CommitOrder :=
     { root, git := ← gitProgram, label, view := call.target.window.id
-      buffer := call.target.window.buffer, revision := ← text.revision, message := ← text.read }
+      buffer := call.target.window.buffer, revision := ← text.revision
+      spec := { message := ← text.read } }
   match ← startJob commitJob order.arguments with
   | .error refusal =>
     message s!"{acceptName}: {refusal.describe}"

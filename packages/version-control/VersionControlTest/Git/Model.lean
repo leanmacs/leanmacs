@@ -103,6 +103,18 @@ def worktreePorcelain (repository : Repository) : ByteArray :=
           | .detached => "detached"
         s!"worktree {worktree.path}\x00HEAD {zeros}\x00{head}\x00\x00") |>.toUTF8
 
+/-- What the git implementation's log read (`Git.logArguments`) prints of
+`HEAD`'s log in `repository`, at most `limit` commits, as git prints it with
+`Git.logFormat`: a record a line, its id, its parents separated by spaces,
+its author, its author time and its subject, separated by NULs; nothing for
+an unborn `HEAD`. -/
+def logPrinted (repository : Repository) (limit : Nat) : ByteArray :=
+  let entries := (repository.logOf "HEAD" limit).toOption.getD #[]
+  String.join
+      (entries.toList.map fun entry =>
+        s!"{entry.id}\x00{" ".intercalate entry.parents.toList}\x00{entry.authored.author}\x00" ++
+          s!"{entry.authored.time}\x00{entry.authored.subject}\n") |>.toUTF8
+
 end Repository
 
 /-- The id the job model gives the blob of `content`: made of its content
@@ -117,7 +129,9 @@ meets `repository`: its status read prints `porcelain`; each of `writes`
 exits 0; `fileAt`'s two runs answer each file of `HEAD`, of the index (the
 empty revision) and of each named revision, its id and then its bytes; its first run exits 1 for each
 revision and path of `missing`; and `watched` prints the git and the common
-directories; and its worktree list read prints `worktreePorcelain`. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+directories; its worktree list read prints `worktreePorcelain`; and the
+resolve of `HEAD` (`Git.resolveArguments`) prints `headId`, or exits 1 on
+an unborn branch, as `git rev-parse --verify --quiet` does. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
 discard of files or of untracked files for exactly its paths, and so does
 its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
@@ -146,9 +160,9 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                 | .discard (.hunk ..) => some (script Git.discardApplyArguments .empty)
                 | .discard (.files paths) => some (script (Git.restoreArguments paths) .empty)
                 | .discard (.untracked paths) => some (script (Git.cleanArguments paths) .empty)
-                | .commit _ =>
+                | .commit spec =>
                   some
-                    { command := Git.commitCommand git root
+                    { command := Git.commitCommand git root spec
                       reply :=
                         match repository.hook with
                         | some printed =>
@@ -165,8 +179,12 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
               (fun (revision, path) =>
                 { command := Git.command git root (Git.revisionArguments revision path)
                   reply := .ok { exit := .code 1, stdout := .empty, stderr := .empty } }) ++
-            #[script Git.watchedArguments
-                s!"{repository.gitDir}\n{repository.commonDir}\n".toUTF8] } }
+            #[script Git.watchedArguments s!"{repository.gitDir}\n{repository.commonDir}\n".toUTF8,
+              { command := Git.command git root (Git.resolveArguments "HEAD")
+                reply :=
+                  if repository.committed.isEmpty then
+                    .ok { exit := .code 1, stdout := .empty, stderr := .empty }
+                  else ran s!"{repository.headId}\n".toUTF8 }] } }
 
 end Repository
 

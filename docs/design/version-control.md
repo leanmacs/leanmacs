@@ -84,7 +84,8 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `watched` | What to watch so as to see `HEAD` or the index move: a directory, the files in it whose change matters, and the trees in it under which any change matters |
 | `stageHunk path hunk` | Nothing; `hunk`, of the file against the index, is applied to the index |
 | `unstageHunk path hunk` | Nothing; the reverse of `hunk`, of the index against `HEAD`, is applied to the index |
-| `commit message` | Nothing; `HEAD` is a new commit of the index with `message` |
+| `commit spec` | Nothing; the commit `spec` asks for is made: by its kind, `HEAD` a new commit of the index with its message, or `HEAD` replaced (amended with the index and its message, extended with the index and `HEAD`'s message, reworded with `HEAD`'s tree and its message, the index left), or a fixup or squash of a target, `fixup! ` or `squash! ` and the target's subject; with its switches (`--all`, `--allow-empty`, `--no-verify`, `--signoff`) and an author, `Name <email>` |
+| `fullMessage revision` | The message of the commit `revision` names, as stored, subject and body. A name that is not a commit, an unborn `HEAD` among them, refuses it |
 | `worktrees` | Every worktree of the repository, each its path and what is checked out there: the main one first, then the linked ones in path order. A bare main repository is no worktree; a worktree whose directory is gone is still listed |
 | `branches` | Every local branch's name, in byte order; an unborn branch has no commit and is not one |
 | `changes revision against` | The merge base's id of `revision` and `against`, the id `revision` resolved to (its tip), and every path whose content differs between that base and `revision`, with both contents; against `""`, no base, every file of `revision` added. A name that is not a commit, or two with no merge base, refuse it |
@@ -160,9 +161,22 @@ request in `JobM`, run with `Program.runM` inside a job.
   request, each other path restored all the same, as `checkout-index`
   does. Untracked files are deleted, a path the index holds left alone and
   one not on disk passed over; no paths deletes nothing.
-- **A commit** refused (nothing staged, a conflict, a hook that says no)
-  is a refusal with everything the system printed, so a hook's output can
-  be shown, not swallowed.
+- **A commit grows by data, not by requests.** Its kinds, switches and
+  author are fields of the one request's spec, so another kind or switch is
+  a constructor or a field, a clause of the model and of git, and a
+  property, never a new request. A message given is cleaned of white space
+  alone, so a line that starts with `#` is kept; a sign-off appends a
+  blank line and `Signed-off-by:` naming the committer. An author is a new
+  commit's, or replaces an amended one's name, its time kept. The refusals
+  come in the order git meets them: an amend of an unborn branch, a
+  conflict, a hook that says no (unless `--no-verify`), a fixup's target
+  that is not a commit, a tree equal to its base (`HEAD`'s, or its first
+  parent's for the kinds that replace it; unless `--allow-empty`), a
+  message blank once cleaned. A refusal carries everything the system
+  printed, so a hook's output can be shown, not swallowed.
+- **A commit's full message** is read whole, since `log` gives only
+  subjects: the stored message, every line feed kept, which amending and
+  rewording start from.
 - **A branch's change is committed content only.** It is of `revision`
   against the merge base of `revision` and a branch the caller names, so
   `main`'s commits after the fork are not in it. An agent's uncommitted
@@ -242,10 +256,17 @@ exact: the model looks for its lines as `git apply` does (apply.c's
 on, held to the file's start or end where git holds it. It restores files
 from the index as `checkout-index` does, restoring the paths it holds even
 when it refuses another, and deletes untracked files as `git clean` does
-with a path given. It refuses a commit on
-a conflict, then on its hook, then on an index equal to `HEAD`, as git
-checks them, and keeps the message's subject alone, as git's `%s` gives
-it. Its status compares `HEAD` with the index and the
+with a path given. It makes each kind of commit, with its switches and
+author, and refuses one in git's order: an amend of an unborn branch, a
+conflict, its hook, a target that is not a commit (looked up after the
+hook, as git does), a tree equal to its base, then a message blank once
+cleaned as `--cleanup=whitespace` cleans it. Each commit and `HEAD` keep a
+message (none for one that is its subject and a line feed, the writer's),
+which gives the commit its subject as git's `%s` gives it, and a
+committer, the hostile config's user, signs off. Its gaps are named in
+its module doc: a sign-off always adds a blank line, where git joins an
+existing trailer block; a merge in progress is not modelled; and a commit
+of an empty tree reads as an unborn branch. Its status compares `HEAD` with the index and the
 index with the working tree, path by path, and pairs renames as git's exact rename detection
 does: each path added in the index, in path order, takes the first path
 deleted in the index whose `HEAD` content is its content. An empty file is
@@ -293,11 +314,14 @@ implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
 implementation's command lines in a repository: the status read, the
 writes a test names (a hunk's apply or discard exits 0 whatever it is fed,
-a discard of files or untracked files for its paths, and a commit too,
-unless the repository has a hook), both runs of `fileAt` for
+a discard of files or untracked files for its paths, and a commit of the
+spec named too, unless the repository has a hook), both runs of `fileAt` for
 each file of `HEAD`, of the index and of each named revision (an id made of the content alone, then its bytes), the
 first run exiting 1 for each revision and path a test names missing, and
-`watched`, and the worktree list read, printed as git prints it with `-z`.
+`watched`, the worktree list read, printed as git prints it with `-z`,
+and the resolve of `HEAD`, which prints `HEAD`'s id or exits 1 on an
+unborn branch. It prints `HEAD`'s log as git prints it with the log's
+format too, which the real log parser reads as the model's log.
 A command no script names is refused as "not found", so a test that asks
 for a missing path names it.
 
@@ -328,7 +352,11 @@ the repository it starts from, run three ways:
   (`branch.autoSetupMerge=always`), neither of which may change what is
   made, and every commit but `HEAD`'s ignored by blame
   (`blame.ignoreRevsFile`); with a user, which no commit runs without, and
-  signing off.
+  signing off. Every child's git also gets `GIT_EDITOR=false`, so a git
+  that would launch an editor fails, and a developer's own `GIT_EDITOR`,
+  `VISUAL` or `EDITOR` never reaches a test; and the editor's runs have
+  the variables that name an author or a committer removed, so the
+  config's user is the committer who signs off.
   The writer also writes the model's graph, each commit with
   `commit-tree` over its parents' real ids, `HEAD`'s over its parents
   with its branch pointed at it and the index read from it, each other
@@ -338,7 +366,9 @@ the repository it starts from, run three ways:
   is written by its author at its time (`GIT_AUTHOR_NAME`,
   `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`), the committer always `a`, so
   a commit by `b` has an author who is not its committer, and its message
-  is its subject. The writer also writes `~/ignore-revs` naming every
+  is the model's message when it has one, stored as given (`commit-tree
+  -m`; `HEAD`'s first commit with `--cleanup=verbatim`), and otherwise its
+  subject. The writer also writes `~/ignore-revs` naming every
   commit but `HEAD`'s, which the hostile config's `blame.ignoreRevsFile`
   names. The
   temporary directory is spelled with links resolved, as git spells a
@@ -366,6 +396,24 @@ added line ending in spaces, quoted paths and an empty index file; unstage
 one of two staged hunks; and commit, on an unborn branch, with nothing
 staged, with a conflicted file (refused with status 128 before the hook
 runs, as the model refuses it) and under a hook that refuses.
+
+The properties of committing (magit-porcelain phase 4) never write an id:
+a fixup's target and a parent come from `log`, and a message is read back
+whole with `fullMessage`. They sign off, commit past a refusing hook with
+`--no-verify`, read the full message of `HEAD` and of another commit (and
+refuse a name that is not one, a dashed one and an unborn `HEAD`), clean a
+message of white space alone with a `#` line kept under the hostile
+`commit.cleanup=strip`, amend over the same parent keeping `HEAD`'s author
+and author time, extend with `HEAD`'s message kept byte for byte (a `#`
+line and trailing spaces among it), reword with a change staged, which
+stays staged, make a fixup and a squash of a commit taken from the log,
+commit with `--allow-empty` and with `--all` (an untracked file left out),
+set an author and refuse a malformed one and a dashed target before
+anything runs, refuse the amending kinds on an unborn branch and a fixup
+of a name that is not a commit with status 128, an extend that would make
+the commit empty and a blank message with status 1, and pin git's order:
+a hook runs before a fixup's target is looked up, and with nothing staged
+a blank message is refused as nothing to commit.
 
 The properties of discarding read a working file the one way the
 interface can, staging it and reading the index back, so that read comes
@@ -420,8 +468,8 @@ and message.
 
 Each run is one `Process.runWithin` in the repository's root, or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
-blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`
-and `rangeDiff`, which run several, so the child gets its directory's
+blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`,
+`rangeDiff` and `fullMessage`, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
 
@@ -434,7 +482,13 @@ cancelled. No binding is added.
 | watched | `git rev-parse --git-dir --git-common-dir` |
 | stageHunk | `git -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --cached -`, fed the hunk's patch |
 | unstageHunk | The same with `--reverse`, fed the patch of the hunk of the index against `HEAD` |
-| commit | `git commit --file=- --cleanup=whitespace`, fed the message |
+| commit, new | `git commit --file=- --cleanup=whitespace`, fed the message |
+| commit, amend | `git commit --amend --file=- --cleanup=whitespace`, fed the message |
+| commit, reword | `git commit --amend --only --file=- --cleanup=whitespace`, fed the message |
+| commit, extend | `git commit --amend --no-edit --cleanup=verbatim`, fed nothing |
+| commit, fixup or squash | `git commit --fixup=<target> --no-edit` or `--squash=<target> --no-edit`, fed nothing |
+| commit's switches | After the kind's: `--all` (never for a reword), `--allow-empty`, `--no-verify`, `--signoff`, in that order, then `--author=<author>` |
+| fullMessage | The name resolved, then `git cat-file commit <id>`, the message read after the headers' empty line |
 | worktrees | `git worktree list --porcelain -z` |
 | branches | `git for-each-ref --format=%(refname) refs/heads/` |
 | changes | `git rev-parse --verify --quiet <name>^{commit}` for each name, `git merge-base <R> <A>`, `git diff-tree -r -z --no-renames <M> <R>`, then `git cat-file --batch` fed each distinct blob id, one a line; against `""`, `git hash-object -t tree --stdin` fed nothing in place of the merge base |
@@ -525,6 +579,19 @@ cancelled. No binding is added.
   from a file; pinning it stops a user's `commit.cleanup=strip` from
   dropping a line that starts with `#`, since the buffer has no comment
   template to strip.
+- **No commit launches an editor.** A message given is fed; an extend,
+  a fixup and a squash pass `--no-edit` (a squash opens an editor without
+  it). An extend also pins `--cleanup=verbatim`: `--no-edit` reuses
+  `HEAD`'s message, and a user's `commit.cleanup=strip` would still strip
+  it, which the contract's extend shows. A reword is `--amend --only` with
+  no path: git commits `HEAD`'s tree with the new message and leaves the
+  index staged, which is what rewording is. An author passed with
+  `--author=` is `Name <email>`, held so before anything runs, so git
+  never reads it as a pattern to look an existing author up by.
+- **A commit's full message** is `git cat-file commit`, plumbing, read
+  after the headers' empty line: no `log.*` config or
+  `i18n.logOutputEncoding` applies, so the message is byte-exact, where
+  `log`'s `%B` would pass through the output encoding.
 - **A commit's environment** is the others' less `GIT_LITERAL_PATHSPECS`:
   git hands its environment to hooks, and a hook running `git diff --
   '*.rs'` must see a pattern. A commit passes no pathspec, so nothing is
@@ -621,7 +688,7 @@ the files as a status holds them.
 
 ### Reading the history
 
-The readers of a log, a blame and a range-diff are pure too, and tested on
+The readers of a log, a blame, a range-diff and a commit object are pure too, and tested on
 fixtures git printed (`VersionControlTest.versionControlHistoryParserChecks`), text
 decoded by the store's escape rule.
 
@@ -643,6 +710,10 @@ decoded by the store's escape rule.
   padded to the widest; a line with four leading spaces or more, and an
   empty line, are the diff of a pair's diffs. Any other line is refused. The
   reply's text is the whole output.
+- **A commit object** (`cat-file commit`): its headers, an empty line, and
+  the message, which is everything after that line, every line feed kept;
+  an object with no empty line is refused. The fixture is a merge, two
+  `parent` lines among its headers, whose message has a body.
 
 ## The status buffer
 

@@ -1,5 +1,6 @@
 import VcApiTest.Contract
 import VcApiTest.Fake
+import VersionControl.HistoryRead
 import VersionControl.Porcelain
 import VersionControlTest.Check
 import VersionControlTest.Git.Model
@@ -10,7 +11,8 @@ import VersionControlTest.Support.Git
 
 The model tests of git's half of the repository model
 (`VersionControlTest/Git/Model.lean`): `gitModelChecks`, that the real
-parser reads what its printer prints as the model's status. The test
+parsers read what its printers print as the model's status and log, and
+that its job model resolves `HEAD` as git does. The test
 driver's root, `VersionControlTest/Model.lean`, runs them; its module doc
 says what each shows.
 -/
@@ -39,6 +41,33 @@ def gitModelChecks : List Check :=
     { name :=
         "the real parser reads what the model prints as the model's status, for every repository of the contract"
       run :=
-        pure (VersionControlContract.properties.all fun property => printed property.repository) }]
+        pure (VersionControlContract.properties.all fun property => printed property.repository) },
+    { name :=
+        "the real log parser reads what the model prints of HEAD's log as the model's log, for every repository of the contract with a commit, at most the limit given"
+      run :=
+        pure <|
+          let logged (repository : VersionControl.Model.Repository) (limit : Nat) : Bool :=
+            (VersionControl.HistoryRead.parseLog (repository.logPrinted limit)).toOption ==
+              (repository.logOf "HEAD" limit).toOption
+          VersionControlContract.properties.all
+              (fun property =>
+                property.repository.committed.isEmpty || logged property.repository 10) &&
+            logged VersionControlContract.historyRepository 2 &&
+            (VersionControl.HistoryRead.parseLog
+                    (VersionControlContract.historyRepository.logPrinted 2)).toOption.map
+                (·.size) ==
+              some 2 },
+    { name :=
+        "the job model resolves HEAD as git's rev-parse does: it prints HEAD's id on a born branch, and exits 1 on an unborn one, which the git implementation reads as not a commit"
+      run :=
+        pure <|
+          let resolved (repository : VersionControl.Model.Repository) :=
+            ((VersionControl.Git.resolveIn "git" "/r" "HEAD" :
+                    JobM (Except VersionControl.Error String)).runModel
+                (repository.jobModel "git" "/r")).1
+          let born := VersionControlContract.clean #[("a.txt", "a\n")]
+          resolved born == .finished (.ok born.headId) &&
+            resolved { index := #[("a.txt", .file "a\n")] } ==
+              .finished (.error (VersionControl.Error.notACommit "HEAD")) }]
 
 end VersionControlTest

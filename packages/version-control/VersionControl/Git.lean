@@ -13,8 +13,8 @@ a job: each run is one `Process.runWithin` (`Editor/Job.lean`), or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
 blobs and the empty tree, one for each request but `fileAt`, which is two, `changes`, which is
 five, or four against no base, `addWorktree`, which is up to three, `log`,
-which is two, `blame`, which is up to three, and `rangeDiff`, which is
-four, so the child gets its directory's environment, and
+which is two, `blame`, which is up to three, `rangeDiff`, which is
+four, and `fullMessage`, which is two, so the child gets its directory's environment, and
 is killed with its process group when the job is cancelled. No new binding is needed. Its model is
 `VersionControl/Model.lean`, and both are held to the contract
 (`VersionControl/Contract.lean`).
@@ -99,11 +99,30 @@ change:
   directory. No paths runs nothing: a `git clean` of no path would delete
   every untracked file, and a `checkout-index` of none does nothing, so
   discarding no files runs nothing either.
-- **commit**: `git commit --file=- --cleanup=whitespace`, fed the message:
-  never an argument, so no length limit and no leading `-` read as an
-  option, and no temporary file. `--cleanup=whitespace` is git's own
-  default for a message from a file; pinning it stops a user's
-  `commit.cleanup=strip` from dropping a line that starts with `#`.
+- **commit** (`commitArguments`), by kind: a new commit `git commit
+  --file=- --cleanup=whitespace`, fed the message: never an argument, so
+  no length limit and no leading `-` read as an option, and no temporary
+  file. `--cleanup=whitespace` is git's own default for a message from a
+  file; pinning it stops a user's `commit.cleanup=strip` from dropping a
+  line that starts with `#`. An amend adds `--amend` first; a reword
+  `--amend --only`, which with no path commits `HEAD`'s tree with the new
+  message and leaves the index staged. An extend is `--amend --no-edit
+  --cleanup=verbatim`: `--no-edit` reuses `HEAD`'s message with no editor,
+  and `--cleanup=verbatim` keeps it byte for byte, where a user's
+  `commit.cleanup=strip` would apply to it. A fixup and a squash are
+  `--fixup=<target>` or `--squash=<target>` with `--no-edit`, which make
+  `fixup! <subject>` or `squash! <subject>` with no editor (a squash opens
+  one without it). Those three are fed nothing. Then the switches, in this
+  order: `--all` (never for a reword, which `--only` excludes),
+  `--allow-empty`, `--no-verify`, `--signoff`; then `--author=<author>`,
+  one argument, which `Request.invalid?` has held to `Name <email>`, so
+  git never reads it as a pattern to search authors with. No kind ever
+  launches an editor.
+- **fullMessage**: the revision resolved as `changes` resolves a name, so a
+  refusal reads the same, then `git cat-file commit <id>`, read by
+  `parseCommitMessage` (`VersionControl/HistoryRead.lean`): everything
+  after the headers' empty line. It is plumbing, so no `log.*` config or
+  `i18n.logOutputEncoding` applies, and the message is byte-exact.
 - **worktrees**: `git worktree list --porcelain -z` (git 2.36 and later),
   which never quotes a path, read by `parseWorktrees`
   (`VersionControl/Plumbing.lean`): a bare main repository is
@@ -280,9 +299,36 @@ working tree. -/
 def cleanArguments (paths : Array String) : Array String :=
   #["clean", "--force", "--quiet", "--"] ++ paths
 
-/-- The arguments of a commit, fed its message. -/
-def commitArguments : Array String :=
-  #["commit", "--file=-", "--cleanup=whitespace"]
+/-- The arguments of the commit `spec` asks for ("The command lines", in the
+module docs): its kind's, then its switches in a fixed order, then its
+author. A new commit, an amend and a reword are fed their message. -/
+def commitArguments (spec : CommitSpec) : Array String :=
+  let kind :=
+    match spec.kind with
+    | .new => #["--file=-", "--cleanup=whitespace"]
+    | .amend => #["--amend", "--file=-", "--cleanup=whitespace"]
+    | .reword => #["--amend", "--only", "--file=-", "--cleanup=whitespace"]
+    | .extend => #["--amend", "--no-edit", "--cleanup=verbatim"]
+    | .fixup target => #[s!"--fixup={target}", "--no-edit"]
+    | .squash target => #[s!"--squash={target}", "--no-edit"]
+  let switch (on : Bool) (argument : String) : Array String := if on then #[argument] else #[]
+  #["commit"] ++ kind ++ switch (spec.flags.all && !(spec.kind matches .reword)) "--all" ++
+    switch spec.flags.allowEmpty "--allow-empty" ++
+    switch spec.flags.noVerify "--no-verify" ++
+    switch spec.flags.signoff "--signoff" ++
+    (spec.author.map (#[s!"--author={·}"])).getD #[]
+
+/-- What the commit `spec` asks for is fed: its message for a new commit, an
+amend and a reword, and nothing for the kinds that make their own. -/
+def commitInput (spec : CommitSpec) : ByteArray :=
+  match spec.kind with
+  | .new | .amend | .reword => File.encodeText spec.message
+  | .extend | .fixup _ | .squash _ => .empty
+
+/-- The arguments that print the commit object `id`: its headers, an empty
+line and its message. -/
+def commitObjectArguments (id : String) : Array String :=
+  #["cat-file", "commit", id]
 
 /-- The three octal digits of `byte`. -/
 def octal (byte : UInt8) : String :=
@@ -435,9 +481,10 @@ def worktreeCommand (git : String) (root : System.FilePath) (arguments : Array S
     Process.Command :=
   { program := git, arguments, environment := commitEnvironment, directory := root }
 
-/-- The command that commits in `root`, under `commitEnvironment`. -/
-def commitCommand (git : String) (root : System.FilePath) : Process.Command :=
-  { program := git, arguments := commitArguments, environment := commitEnvironment
+/-- The command that makes the commit `spec` asks for in `root`, under
+`commitEnvironment`. -/
+def commitCommand (git : String) (root : System.FilePath) (spec : CommitSpec) : Process.Command :=
+  { program := git, arguments := commitArguments spec, environment := commitEnvironment
     directory := root }
 
 /-- `bytes` decoded by the store's escape rule, with trailing white space
@@ -493,7 +540,7 @@ def resolveIn (git : String) (root : System.FilePath) (name : String) :
     JobM (Except Error String) := do
   match ← run git root (resolveArguments name) with
   | .error (.failed (.code 1) _) =>
-    return .error (.failed (.code 1) s!"{name} is not a commit")
+    return .error (Error.notACommit name)
   | .error error =>
     return .error error
   | .ok ran =>
@@ -629,6 +676,16 @@ def logIn (git : String) (root : System.FilePath) (revision : String) (limit : N
   | .ok id =>
     return parsed HistoryRead.parseLog (← run git root (logArguments id limit))
 
+/-- The message of the commit `revision` names ("`fullMessage`", in the module
+docs). -/
+def fullMessageIn (git : String) (root : System.FilePath) (revision : String) :
+    JobM (Except Error String) := do
+  match ← resolveIn git root revision with
+  | .error error =>
+    return .error error
+  | .ok id =>
+    return parsed HistoryRead.parseCommitMessage (← run git root (commitObjectArguments id))
+
 /-- The blame of `path` at `revision` ("`blame`", in the module docs). -/
 def blameIn (git : String) (root : System.FilePath) (revision path : String) :
     JobM (Except Error (Option Blame)) := do
@@ -742,13 +799,17 @@ def handler (git : String) (root : System.FilePath) : Handler
         (outcome
           (←
             Process.runWithInput (command git root (applyArguments true)) fed statusOutput gitTime))
-  | .commit message => do
-    return written
-        (outcome
-          (←
-            Process.runWithInput (commitCommand git root) (File.encodeText message) statusOutput
-                commitTime)
-          bothSaid)
+  | request@(.commit spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      return written
+          (outcome
+            (←
+              Process.runWithInput (commitCommand git root spec) (commitInput spec) statusOutput
+                  commitTime)
+            bothSaid)
   | .worktrees => do
     match ← run git root worktreeListArguments with
     | .error error =>
@@ -815,5 +876,11 @@ def handler (git : String) (root : System.FilePath) : Handler
     if paths.isEmpty then
       return .ok ()
     return written (← run git root (cleanArguments paths))
+  | request@(.fullMessage revision) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      fullMessageIn git root revision
 
 end Editor.VersionControl.Git

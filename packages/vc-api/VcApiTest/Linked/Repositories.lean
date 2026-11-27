@@ -27,15 +27,25 @@ open Editor.Test.Linked
 
 /-- The variables that keep a git run from reading the user's or the
 system's config: no system config, `global` as the global one, `/dev/null`
-unless it is given, and `home` as its home. -/
+unless it is given, and `home` as its home; and `GIT_EDITOR=false`, so a git
+that would launch an editor fails instead, and a developer's own
+`GIT_EDITOR`, `VISUAL` or `EDITOR` never reaches a test. -/
 def isolatedGit (home : System.FilePath) (global : System.FilePath := "/dev/null") :
     Array (String × String) :=
   #[("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", global.toString), ("HOME", home.toString),
-    ("XDG_CONFIG_HOME", home.toString)]
+    ("XDG_CONFIG_HOME", home.toString), ("GIT_EDITOR", "false")]
+
+/-- The variables that would name a commit's author or committer, or their
+times, over the config's user: a git run of the editor's under
+`onIsolatedGit` has them removed, so a developer's own never reaches a
+test. -/
+def identityVariables : Array String :=
+  #["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE"]
 
 /-- `services` whose process service starts every child with the variables
 of `isolatedGit home global` set, over any of theirs its command sets
-(`onChanged`). -/
+(`onChanged`), and `identityVariables` removed. -/
 def onIsolatedGit (services : Job.Services) (home : System.FilePath)
     (global : System.FilePath := "/dev/null") : Job.Services :=
   onChanged services fun command =>
@@ -43,8 +53,13 @@ def onIsolatedGit (services : Job.Services) (home : System.FilePath)
     { command with
       environment :=
         { command.environment with
+          unset :=
+            command.environment.unset ++
+              identityVariables.filter (!command.environment.unset.contains ·)
           set :=
-            (command.environment.set.filter (!names.contains ·.1)) ++ isolatedGit home global } }
+            (command.environment.set.filter fun (name, _) =>
+                !names.contains name && !identityVariables.contains name) ++
+              isolatedGit home global } }
 
 /-- The environment of the git runs that write a repository out: the
 variables of `isolatedGit home`, a fixed author and committer, and
@@ -77,9 +92,11 @@ def authoredEnvironment (authored : VersionControl.Authored) : Array (String × 
     ("GIT_COMMITTER_DATE", some date)]
 
 /-- The message of a commit of the model whose id is `id`, written by
-`authored`: its subject, or its id when that is empty. -/
-def messageOf (id : String) (authored : VersionControl.Authored) : String :=
-  if authored.subject.isEmpty then id else authored.subject
+`authored`: `message` when it is not empty, else its subject, or its id when
+that is empty. -/
+def messageOf (id : String) (authored : VersionControl.Authored) (message : String := "") :
+    String :=
+  if !message.isEmpty then message else if authored.subject.isEmpty then id else authored.subject
 
 /-- `gitIn`, with the index git reads and writes the file `index` in place of
 the repository's own. -/
@@ -120,9 +137,12 @@ def hashBlob (home directory : System.FilePath) (content : String) : IO String :
 /-- Writes a commit of `files` with the parents `parents`, real ids, into the
 repository at `directory`, made with an index file of its own named after
 `name` under `home`, `write-tree` and `commit-tree`, written by `authored`
-(`authoredEnvironment`), its message `messageOf name authored`: its id. -/
+(`authoredEnvironment`), its message `messageOf name authored message`,
+which `commit-tree -m` stores as given once it ends in a line feed: its
+id. -/
 def writeCommit (home directory : System.FilePath) (name : String) (files : Array (String × String))
-    (parents : Array String) (authored : VersionControl.Authored) : IO String := do
+    (parents : Array String) (authored : VersionControl.Authored) (message : String := "") :
+    IO String := do
   let index := home / s!"index-commit-{name}"
   for (path, content) in files do
     discard <|
@@ -131,7 +151,7 @@ def writeCommit (home directory : System.FilePath) (name : String) (files : Arra
             s!"100644,{← hashBlob home directory content},{path}"]
   let tree := (← gitInIndex home directory index #["write-tree"]).trimAscii.toString
   let arguments :=
-    #["commit-tree", tree, "-m", messageOf name authored] ++ parents.flatMap (#["-p", ·])
+    #["commit-tree", tree, "-m", messageOf name authored message] ++ parents.flatMap (#["-p", ·])
   return (←
         gitIn home directory arguments (extra := authoredEnvironment authored)).trimAscii.toString
 
@@ -162,8 +182,9 @@ def writeHook (directory : System.FilePath) (printed : String) : IO Unit := do
 /-- Writes `repository` out as a git repository in `directory`, with git's
 own commands: initialised on its branch; each of its `commits` written in
 order (`writeCommit`), its parents mapped to the real ids, by its author at
-its time (`authoredEnvironment`); `HEAD`'s files
-committed, by `headAuthored`, over its `parents` with `commit-tree` and its branch pointed at
+its time (`authoredEnvironment`), with its message when it has one; `HEAD`'s files
+committed, by `headAuthored`, with `headMessage` when it is not empty (kept
+verbatim), over its `parents` with `commit-tree` and its branch pointed at
 it when it has some, then the index read from it, and checked out detached
 if it is; each of its other `branches` pointed at its commit with
 `update-ref`; `<home>/ignore-revs` written, naming every commit but
@@ -188,7 +209,8 @@ def writeGitRepository (home directory : System.FilePath)
   for (id, commit) in repository.commits do
     let parents := commit.parents.filterMap (realId written)
     written :=
-      written.push (id, ← writeCommit home directory id commit.files parents commit.authored)
+      written.push
+        (id, ← writeCommit home directory id commit.files parents commit.authored commit.message)
   unless repository.committed.isEmpty do
     for (path, content) in repository.committed do
       writeMaking (directory / path) content
@@ -196,13 +218,14 @@ def writeGitRepository (home directory : System.FilePath)
       discard <| gitIn home directory #["add", "-A"]
       discard <|
           gitIn home directory
-            #["-c", "commit.gpgsign=false", "commit", "-q", "-m",
-              messageOf repository.headId repository.headAuthored]
+            #["-c", "commit.gpgsign=false", "commit", "-q", "--cleanup=verbatim", "-m",
+              messageOf repository.headId repository.headAuthored repository.headMessage]
             (extra := authoredEnvironment repository.headAuthored)
     else
       let head ←
         writeCommit home directory repository.headId repository.committed
             (repository.parents.filterMap (realId written)) repository.headAuthored
+            repository.headMessage
       discard <| gitIn home directory #["update-ref", s!"refs/heads/{branch}", head]
       discard <| gitIn home directory #["read-tree", "HEAD"]
     if repository.head == .detached then

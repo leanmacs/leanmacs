@@ -81,19 +81,51 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
 - **`discard (.untracked paths)`**: each path the index does not hold is
   dropped from the working tree (`cleaning`); a path the index holds, and
   one not on disk, are passed over.
-- **`commit message`**: a conflict entry refuses it (128); then a `hook`
-  that refuses (1, what it printed); then an index equal to `HEAD` (1,
-  `nothing to commit`). Otherwise `HEAD`'s files become the index's
-  (`Repository.commit`). The model keeps the message's subject alone, as
-  git's `%s` gives it (`subjectOf`): the first paragraph after any blank
-  lines, each line's trailing white space dropped, its lines joined by a
-  space.
+- **`commit spec`** (`committing`): `Request.invalid?` first; then, in
+  git's order: `amend`, `extend` and `reword` on an unborn branch (128,
+  `fatal: You have nothing to amend.`); `all` applied to the index
+  (`allStaged`: each path the index holds, merged or in conflict, takes its
+  working file, or is removed when the working tree lacks it; `reword`
+  ignores it); a conflict entry (128); a `hook` that refuses, unless
+  `noVerify` (1, what it printed); a fixup's or a squash's target that
+  resolves to nothing (128, `fatal: could not lookup commit '<target>'`),
+  which git looks up only after the hook ran; the tree equal to its base,
+  `HEAD`'s for a new commit, a fixup and a squash, `HEAD`'s first parent's
+  (or none) for the kinds that replace `HEAD`, unless `allowEmpty` (1,
+  `nothing to commit`, or git's sentence that the amend would make the
+  commit empty), checked before the message as git checks it; a message
+  blank once cleaned (`cleanedOf`, git's `--cleanup=whitespace`) for
+  `new`, `amend` and `reword` (1, `Aborting commit due to empty commit
+  message.`). Otherwise the message is the cleaned one, `HEAD`'s
+  (`extend`), or `fixup! `/`squash! ` and the target's subject and a line
+  feed, with a blank line and `Signed-off-by: <committer>` appended when
+  signing off; the author is `author`'s name, else the committer's for a
+  new commit (at the fixed time) and `HEAD`'s author and time for the
+  kinds that replace it, `author`'s name over it. `HEAD` is frozen into
+  the graph under its id (`frozen`), and the new `HEAD` gets a fresh id
+  whose parents are the old `HEAD` (a new commit, a fixup, a squash) or
+  its parents (the others); its files are the staged index's, `HEAD`'s for
+  `reword`, and the index is the staged one but for `reword`, which leaves
+  it. A message gives the commit its subject (`subjectOf`, as git's `%s`
+  gives it: the first paragraph after any blank lines, each line's
+  trailing white space dropped, its lines joined by a space).
+- **`fullMessage revision`**: `Request.invalid?` first; the revision
+  resolved, or refused as `log` refuses it; then its message
+  (`messageOf`): `HEAD`'s `headMessage` or a commit's `message` when it
+  has one, else its subject and a line feed, which is what the writer's
+  messages are; a tag's is its name and a line feed.
 - **`Repository.commit subject`** (also for tests, `commit` by default)
   makes `HEAD`'s files the index's, as a commit made outside the editor
-  does. It first freezes `HEAD`'s commit into the graph, with its parents
-  and who wrote it (`headAuthored`), when the branch is born, and `HEAD`
-  becomes a new commit whose parent it is, its subject `subject`, so a
-  branch made from `HEAD` before a commit stays where it was.
+  does. It first freezes `HEAD`'s commit into the graph, with its parents,
+  who wrote it (`headAuthored`) and its message, when the branch is born,
+  and `HEAD` becomes a new commit whose parent it is, its subject
+  `subject` and no message of its own, so a branch made from `HEAD` before
+  a commit stays where it was.
+- **Named gaps of a commit**: signing off always adds a blank line first,
+  where git joins a message's last trailer block and does not repeat its
+  last trailer; a merge in progress is not modelled; and a commit whose
+  tree is empty reads as an unborn branch, since the model tells one by
+  `HEAD` having no files. No property meets them.
 
 ## The graph
 
@@ -104,10 +136,12 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   parentless commit of its files whose id is its name.
 - **Who wrote a commit** (`authoredOf`): unless it says otherwise, `a` at
   2026-01-01T00:00:00Z (`fixedAuthored`), the writer's fixed author and
-  time; an empty subject is the commit's id, and a tag's is its name, which
-  is what the writer's messages are (`VcApiTest.Linked.writeGitRepository`).
-  `HEAD`'s subject is `head`, the writer's message, until a commit makes
-  another.
+  time; a commit's message, when it has one, gives its subject; an empty
+  subject is the commit's id, and a tag's is its name, which is what the
+  writer's messages are (`VcApiTest.Linked.writeGitRepository`). `HEAD`'s
+  subject is `head`, the writer's message, until a commit makes another.
+- **Who commits** (`committer`): `a <a@example.com>`, the contract
+  config's user, who signs off and is a new commit's author.
 - **A name resolves** (`resolve`) to `HEAD`'s commit for `HEAD` and the
   checked-out branch while it is born, to a branch's commit, to a tag, or
   to a commit's id, `HEAD`'s among them; `fileAt` reads through it.
@@ -195,6 +229,10 @@ structure Commit where
   files : Array (String × String)
   /-- Who wrote it, when, and its subject; an empty subject is its id. -/
   authored : Authored := fixedAuthored
+  /-- Its message, as stored; empty for one that is its subject and a line
+  feed, which is what the writer's messages are. A message gives the commit
+  its subject. -/
+  message : String := ""
   deriving DecidableEq, Repr
 
 /-- A linked worktree. -/
@@ -242,6 +280,12 @@ structure Repository where
   /-- Who wrote `HEAD`'s commit, when, and its subject: `head`, the
   writer's message, unless a commit made another. -/
   headAuthored : Authored := { fixedAuthored with subject := "head" }
+  /-- `HEAD`'s message, as stored; empty for its subject and a line feed. A
+  message gives `HEAD` its subject. -/
+  headMessage : String := ""
+  /-- Who commits, `Name <email>`: the contract config's user, who signs
+  off and is a new commit's author. -/
+  committer : String := "a <a@example.com>"
   /-- The linked worktrees. -/
   linked : Array Linked := #[]
   /-- Directories beside the root that hold a file and are no worktree,
@@ -296,6 +340,24 @@ def changeOf (old new : Option String) : Option Change :=
   | none, some _ => some .added
   | some _, none => some .deleted
   | some old, some new => if old == new then none else some .modified
+
+/-- `message` as git's `--cleanup=whitespace` leaves it: each line's
+trailing white space dropped, runs of empty lines made one, leading and
+trailing empty lines dropped, and a final line feed; empty when it is
+blank. -/
+def cleanedOf (message : String) : String :=
+  let lines := (message.splitOn "\n").map (·.trimAsciiEnd.toString)
+  let kept :=
+    lines.foldl
+      (fun (kept : List String) line =>
+        if line.isEmpty && (kept.head?.all (·.isEmpty)) then kept else line :: kept)
+      []
+  let kept := (kept.dropWhile (·.isEmpty)).reverse
+  String.join (kept.map (· ++ "\n"))
+
+/-- The name of `who`, `Name <email>`: what comes before ` <`. -/
+def nameOf (who : String) : String :=
+  (who.splitOn " <").headD who
 
 namespace Repository
 
@@ -460,24 +522,32 @@ def watchedOf (repository : Repository) : Watched :=
         repository.commonDir / "packed-refs"]
     trees := #[repository.commonDir / "refs"] }
 
+/-- `repository` with the commit `HEAD` is frozen into the graph under its
+id, with its parents, who wrote it and its message, and `HEAD` given a fresh
+id; nothing is frozen on an unborn branch. -/
+def frozen (repository : Repository) : Repository :=
+  if repository.committed.isEmpty then repository
+  else
+    let headId := s!"{repository.headId}-{repository.commits.size}"
+    { repository with
+      commits :=
+        repository.commits.push
+          (repository.headId,
+            { parents := repository.parents, files := repository.committed
+              authored := repository.headAuthored, message := repository.headMessage })
+      headId }
+
 /-- `repository` with its index committed as a commit whose subject is
 `subject`: `HEAD`'s files are the index's merged files, as `git commit`
 without `-a` makes them, and the commit `HEAD` was is frozen into the graph
-with who wrote it. -/
+with who wrote it and its message. -/
 def commit (repository : Repository) (subject : String := "commit") : Repository :=
   let frozen :=
     if repository.committed.isEmpty then repository
-    else
-      let headId := s!"{repository.headId}-{repository.commits.size}"
-      { repository with
-        commits :=
-          repository.commits.push
-            (repository.headId,
-              { parents := repository.parents, files := repository.committed
-                authored := repository.headAuthored })
-        parents := #[repository.headId], headId }
+    else { repository.frozen with parents := #[repository.headId] }
   { frozen with
     headAuthored := { repository.headAuthored with subject }
+    headMessage := ""
     committed :=
       repository.index.filterMap fun (path, entry) =>
         match entry with
@@ -515,21 +585,6 @@ def subjectOf (message : String) : String :=
   let lines := ((message.splitOn "\n").map (·.trimAsciiEnd.toString)).dropWhile (·.isEmpty)
   " ".intercalate (lines.takeWhile (!·.isEmpty))
 
-/-- What a commit of `repository` with `message` comes to ("How it answers",
-in the module docs): the repository after it, its new commit's subject
-`message`'s (`subjectOf`), or why it is refused. -/
-def committing (repository : Repository) (message : String) : Except Error Repository :=
-  if repository.index.any (·.2 matches .conflict ..) then
-    .error
-      (.failed (.code 128) "error: Committing is not possible because you have unmerged files.")
-  else
-    match repository.hook with
-    | some printed => .error (.failed (.code 1) printed.trimAsciiEnd.toString)
-    | none =>
-      if repository.indexFiles == repository.committed.qsort (fun a b => decide (a.1 < b.1)) then
-        .error (.failed (.code 1) "nothing to commit")
-      else .ok (repository.commit (subjectOf message))
-
 /-- The worktrees of `repository` (`worktrees`): the main one, then each
 linked one in path order. -/
 def worktreesOf (repository : Repository) : Array Worktree :=
@@ -562,19 +617,32 @@ status 1, `<name> is not a commit`. -/
 def resolved (repository : Repository) (name : String) : Except Error String :=
   match repository.resolve name with
   | some id => .ok id
-  | none => .error (.failed (.code 1) s!"{name} is not a commit")
+  | none => .error (Error.notACommit name)
 
 /-- Who wrote the commit `id` ("The graph", in the module docs): `HEAD`'s
 `headAuthored`, a commit's `authored`, and for a tag the fixed author with
-its name as its subject; an empty subject is the commit's id. -/
+its name as its subject; a message's subject (`subjectOf`) is taken over
+the one written, and an empty subject is the commit's id. -/
 def authoredOf (repository : Repository) (id : String) : Authored :=
-  let named (authored : Authored) : Authored :=
+  let named (authored : Authored) (message : String) : Authored :=
+    let authored :=
+      if message.isEmpty then authored else { authored with subject := subjectOf message }
     if authored.subject.isEmpty then { authored with subject := id } else authored
-  if id == repository.headId && !repository.committed.isEmpty then named repository.headAuthored
+  if id == repository.headId && !repository.committed.isEmpty then
+    named repository.headAuthored repository.headMessage
   else
     match lookup repository.commits id with
-    | some commit => named commit.authored
+    | some commit => named commit.authored commit.message
     | none => { fixedAuthored with subject := id }
+
+/-- The message of the commit `id` ("`fullMessage`", in the module docs):
+`HEAD`'s or a commit's own when it has one, else its subject and a line
+feed; a tag's is its name and a line feed. -/
+def messageOf (repository : Repository) (id : String) : String :=
+  let stored :=
+    if id == repository.headId && !repository.committed.isEmpty then repository.headMessage
+    else ((lookup repository.commits id).map (·.message)).getD ""
+  if stored.isEmpty then (repository.authoredOf id).subject ++ "\n" else stored
 
 /-- How many commits a walk of the graph may take: each commit and tag
 once, and `HEAD`'s. -/
@@ -596,6 +664,84 @@ def logOf (repository : Repository) (revision : String) (limit : Nat) :
           (entries.push { id, parents, authored := repository.authoredOf id }, parents[0]?))
       (#[], some id)
   return entries
+
+/-- `repository` with every tracked path staged as the working tree has it,
+as `git commit --all` stages it: each path the index holds, merged or in
+conflict, takes its working file, or is removed when the working tree lacks
+it; a path the index does not hold is left out. -/
+def allStaged (repository : Repository) : Repository :=
+  { repository with
+    index :=
+      repository.index.filterMap fun (path, _) =>
+        (lookup repository.worktree path).map fun content => (path, .file content) }
+
+/-- `files` sorted by path. -/
+def sortedFiles (files : Array (String × String)) : Array (String × String) :=
+  files.qsort fun a b => decide (a.1 < b.1)
+
+/-- What the commit `spec` asks for comes to in `repository` ("`commit`", in
+the module docs): the repository after it, or why it is refused, in git's
+order. -/
+def committing (repository : Repository) (spec : CommitSpec) : Except Error Repository := do
+  let amending := spec.kind matches .amend | .extend | .reword
+  let born := !repository.committed.isEmpty
+  if amending && !born then
+    throw (.failed (.code 128) "fatal: You have nothing to amend.")
+  let staged :=
+    if spec.flags.all && !(spec.kind matches .reword) then repository.allStaged else repository
+  if staged.index.any (·.2 matches .conflict ..) then
+    throw (.failed (.code 128) "error: Committing is not possible because you have unmerged files.")
+  if let some printed := repository.hook then
+    unless spec.flags.noVerify do
+      throw (.failed (.code 1) printed.trimAsciiEnd.toString)
+  let targetSubject (target : String) : Except Error String :=
+    match repository.resolve target with
+    | some id => .ok (repository.authoredOf id).subject
+    | none => .error (.failed (.code 128) s!"fatal: could not lookup commit '{target}'")
+  let made ←
+    match spec.kind with
+    | .fixup target =>
+      pure (some s!"fixup! {← targetSubject target}\n")
+    | .squash target =>
+      pure (some s!"squash! {← targetSubject target}\n")
+    | _ =>
+      pure none
+  let tree := if spec.kind matches .reword then repository.committed else staged.indexFiles
+  let base :=
+    if amending then ((repository.parents[0]?).bind repository.filesAt).getD #[]
+    else repository.committed
+  if !spec.flags.allowEmpty && sortedFiles tree == sortedFiles base then
+    throw <|
+        .failed (.code 1) <|
+        if amending then
+          "You asked to amend the most recent commit, but doing so would make\nit empty. You can repeat your command with --allow-empty, or you can\nremove the commit entirely with \"git reset HEAD^\"."
+        else "nothing to commit"
+  let message ←
+    match spec.kind, made with
+    | _, some made =>
+      pure made
+    | .extend, _ =>
+      pure (repository.messageOf repository.headId)
+    | _, _ =>
+      let cleaned := cleanedOf spec.message
+      if cleaned.isEmpty then
+        throw (.failed (.code 1) "Aborting commit due to empty commit message.")
+      pure cleaned
+  let message :=
+    if spec.flags.signoff then message ++ s!"\nSigned-off-by: {repository.committer}\n" else message
+  let authored : Authored :=
+    if amending then
+      let head := repository.authoredOf repository.headId
+      { head with author := (spec.author.map nameOf).getD head.author }
+    else { fixedAuthored with author := nameOf (spec.author.getD repository.committer) }
+  let after := repository.frozen
+  return {
+      after with
+      parents := if amending then repository.parents else if born then #[repository.headId] else #[]
+      committed := tree
+      index := if spec.kind matches .reword then repository.index else staged.index
+      headAuthored := { authored with subject := subjectOf message }
+      headMessage := message }
 
 /-- The content of `path` in the commit `id`, if it has the path. -/
 def contentAt (repository : Repository) (id path : String) : Option String :=
@@ -940,10 +1086,13 @@ def handle : (request : Request) → Repository → request.Reply × Repository
         (hunk.before ++ hunk.removed ++ hunk.after) with
     | .ok after => (.ok (), after)
     | .error error => (.error error, repository)
-  | .commit message, repository =>
-    match repository.committing message with
-    | .ok after => (.ok (), after)
-    | .error error => (.error error, repository)
+  | request@(.commit spec), repository =>
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none =>
+      match repository.committing spec with
+      | .ok after => (.ok (), after)
+      | .error error => (.error error, repository)
   | .worktrees, repository => (.ok repository.worktreesOf, repository)
   | .branches, repository => (.ok repository.branchNames, repository)
   | request@(.changes revision against), repository =>
@@ -982,6 +1131,10 @@ def handle : (request : Request) → Repository → request.Reply × Repository
     | .error error => (.error error, repository)
   | .discard (.files paths), repository => repository.restoring paths
   | .discard (.untracked paths), repository => (.ok (), repository.cleaning paths)
+  | request@(.fullMessage revision), repository =>
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none => ((repository.resolved revision).map repository.messageOf, repository)
 
 /-- The model as an implementation of the port inside a job: each request
 answered as `handle` answers it in `repository`, the repository it gives

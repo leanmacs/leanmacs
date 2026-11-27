@@ -88,6 +88,12 @@ def gitCommitRun : Process.Command :=
       { unset := #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
         set := #[("GIT_OPTIONAL_LOCKS", "0")] } }
 
+/-- The command a commit runs in `/r` with `arguments` after `commit`, under
+the commit's environment: `gitCommitRun` is `gitCommitWith #["--file=-",
+"--cleanup=whitespace"]`. -/
+def gitCommitWith (arguments : Array String) : Process.Command :=
+  { gitCommitRun with arguments := #["commit"] ++ arguments }
+
 /-- The command a hunk's apply runs in `/r`, reversed for an unstage. -/
 def gitApplyRun (reverse : Bool) : Process.Command :=
   gitRun
