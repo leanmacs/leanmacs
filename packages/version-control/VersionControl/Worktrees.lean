@@ -151,17 +151,6 @@ end WorktreeView
 
 /-! ## The record -/
 
-/-- What is checked out as a tree. -/
-def Head.encode : Head → Value
-  | .branch name => .record [("branch", .str name)]
-  | .detached => .str "detached"
-
-/-- What is checked out a tree is (`Head.encode`), if it is. -/
-def Head.decode? : Value → Option Head
-  | .record [("branch", .str name)] => some (.branch name)
-  | .str "detached" => some .detached
-  | _ => none
-
 /-- A worktree as a tree. -/
 def Worktree.encode (worktree : Worktree) : Value :=
   .list [.str worktree.path.toString, worktree.head.encode]

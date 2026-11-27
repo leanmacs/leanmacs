@@ -148,7 +148,7 @@ both implementations behind it; none goes in ahead of them.
 | Addition | Where |
 |---|---|
 | Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
-| Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's view (`packages/version-control/VersionControl/Status.lean`) |
+| Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
 | Another way a request fails | A constructor of `Error`, with its sentence in `Error.describe`; one refused before anything runs is a case of `Request.invalid?` |
 | Another system (jj) | A handler of these requests, held to the contract; nothing here |
 

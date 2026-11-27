@@ -31,6 +31,8 @@ interface's model, its fake, and its contract, with
 `VcApiTest.registrationChecks`),
 `packages/version-control/VersionControlTest/Git/Model.lean` (git's half of the model: what
 git prints of it, and the job model that answers git's command lines),
+`packages/version-control/VersionControl/StatusTree.lean` (the status
+buffer's tree: its sections, rows, folds and motions),
 `packages/version-control/VersionControl/Status.lean` (the status buffer),
 `packages/version-control/VersionControl/Show.lean` (`vc-show`),
 `packages/version-control/VersionControl/Gutter.lean` (the gutter),
@@ -573,27 +575,81 @@ in the major mode `vc-status`.
   never sniffed again. It defines no finder. A buffer with no workspace
   opens no status buffer and says so; a workspace whose location cannot run
   commands is refused.
-- **Its text** is a head line, `<label>: on <branch>` or `<label>:
-  detached`, then one line per file, `<state>: <path> (<detail>)`, for
-  example `staged: src/a.rs (modified)`, `renamed: new.rs (from old.rs)`,
-  `conflicted: lib.rs (both modified)` or `untracked: notes.txt`; or `no
-  changes`.
+- **Its text is a tree**, drawn by a pure model
+  (`VersionControl/StatusTree.lean`) that the commands forward to: the head
+  line, `<label>: on <branch>` or `<label>: detached` (or that and `no
+  changes`), then the sections `Untracked files`, `Unstaged changes`,
+  `Staged changes` and `Unmerged`, each a heading `<heading> (<count>)`,
+  an empty one not drawn. A section's children are files, an open file's
+  are its hunks, and an open hunk's are its lines. The model also says
+  which node each row is, which is how every command finds the node under
+  the cursor.
+- **Membership** keeps the status's order in each section. An untracked
+  file is in Untracked and a conflict in Unmerged. A change is in Staged
+  when it has a staged change and in Unstaged when it has an unstaged one,
+  so a file can be in both, as in magit; a rename is in Staged, and in
+  Unstaged too when it has changed since.
+- **The rows**: a file is `  <path>` untracked, `  <change>: <path>`
+  unstaged and staged (`modified`, `added`, `deleted`), `  renamed: <path>
+  (from <origin>)` for a staged rename, and `  <conflict>: <path>`
+  unmerged (`both modified`, …). A hunk is its header, `@@ -<os>,<oc>
+  +<ns>,<nc> @@`, numbered as `Git.patch` numbers a patch; a line is ` `,
+  `-` or `+` and its text.
+- **The folds**: a section is open, a file closed and a hunk open unless
+  the workspace's store says otherwise. The store keeps only the overrides,
+  by node identity: the section, the path, and for a hunk its anchor, its
+  first row on the side staging another hunk does not move (the working
+  file's for Unstaged and Untracked, `HEAD`'s for Staged). A refresh prunes
+  them to the nodes still present, so a refresh after a stage keeps what
+  was open and closed.
+- **Collapsing re-renders.** There is no fold layer in the display
+  pipeline ([text-and-display.md](text-and-display.md), "Display
+  layers"), and the buffer is generated, so expanding or collapsing a node
+  writes the folds and draws the text again from the model, each view
+  keeping its cursor's row.
+- **Diffs are read lazily**, as two jobs, from the inputs staging a hunk
+  uses ("Staging a hunk"), so the hunks shown are the hunks a stage
+  applies. `vc-status-fetch`, keyed by the file, reads the two sides:
+  nothing and the working file for Untracked (one hunk adding it all), the
+  index (`fileAt ""`) and the working file for Unstaged, `HEAD` (of a
+  rename's origin) and the index for Staged. `vc-status-diff`, unkeyed
+  since its command releases snapshots, asks the library for the hunks,
+  and its command locates each with its context (`LineHunk.locate`, as
+  `vc-stage-hunk` does) and stores them. Each read of the status is a
+  generation: it drops the hunks read before, which a stage would have
+  made stale, and reads again those of each open file; a fetch or a diff
+  of an older generation is dropped, its snapshots released. A side that
+  cannot be read or loaded (a binary file) is said, and the file closed.
+- **An unmerged file does not expand**: `toggle` on it leaves it closed
+  and says `vc-status-toggle: <path> is unmerged; resolve its conflicts in
+  the file`. A conflict UI is not this buffer's.
+- **The faces** are spans of the buffer: `vc-status.section` on headings,
+  `diff.hunk-header` on hunk headers, and `diff.removed` and `diff.added`
+  on removed and added lines, each through the face vocabulary
+  ([text-and-display.md](text-and-display.md)).
+- **The motions** stop at every visible heading, file and hunk row: next
+  goes to the first below, previous to the nearest above, and parent from
+  a line to its hunk, from a hunk to its file and from a file to its
+  section's heading.
 - **A read** is a job keyed by the workspace, so a second replaces the
-  first. What it comes to replaces the buffer's text, each view keeping its
-  cursor's row, or makes the buffer and shows it where the display rules
-  say for the opener `vc-status`. A failure is said in the echo area, and a
-  buffer already shown keeps its text.
+  first. What it comes to replaces the buffer's text, or makes the buffer
+  and shows it where the display rules say for the opener `vc-status`. A
+  failure is said in the echo area, and a buffer already shown keeps its
+  text.
 - **The workspace's store** keeps the buffer's number, found by it and
-  never by its name, and the files last shown, which the commands read the
-  cursor's file from.
+  never by its name, the head and files last shown, the folds, the hunks
+  read and the generation.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
-| `vc-status-visit` | `activate` | Opens the cursor's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
-| `vc-status-toggle` | `toggle` | Stages an untracked, a conflicted or an unstaged file; unstages a staged one, a staged rename by both its paths |
+| `vc-status-visit` | `activate` | Opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
+| `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
-| `vc-status-stage` | localleader `s` | Stages the cursor's file, or says there is nothing to stage |
-| `vc-status-unstage` | localleader `u` | Unstages the cursor's file, or says nothing is staged |
+| `vc-status-stage` | localleader `s` | Stages the cursor's node's whole file, or says there is nothing to stage |
+| `vc-status-unstage` | localleader `u` | Unstages the cursor's node's whole file, a staged rename by both its paths, or says nothing is staged |
+| `vc-status-next` | localleader `n` | Moves to the next visible heading, file or hunk row |
+| `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
+| `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
 
 The suffixes are under the localleader, `SPC m` under the Vim scheme while
@@ -601,9 +657,10 @@ config sets no leader ([keymaps-and-modes.md](keymaps-and-modes.md),
 "Roles"), so `SPC m s` stages.
 
 A stage or an unstage is a job of its own, unkeyed, which then starts the
-keyed read, so the buffer shows the new state. The ex name `vc-status` runs
-the command, and each scheme's role table puts the mode's keys on its
-roles: the Vim scheme's `RET`, `TAB` and `g r`.
+keyed read, so the buffer shows the new state. Hunk-level stage from the
+status buffer is phase 2 of the magit-porcelain roadmap. The ex name
+`vc-status` runs the command, and each scheme's role table puts the mode's
+keys on its roles: the Vim scheme's `RET`, `TAB` and `g r`.
 
 ## A file at a revision: `vc-show`
 
@@ -746,10 +803,11 @@ names run them, and no key binds them: binding one is config's.
   command releases snapshots, and cancelling an apply could kill git
   holding the index's lock. A second press while the first runs is safe:
   its patch's context no longer matches, git refuses it, and that is said.
-- **Hunks are picked in file buffers only.** The status buffer's rows are
-  files, and gives whole-file stage and unstage; hunk sections in it,
-  magit's expandable hunks, need a view model of rows to hunks and a diff
-  per file shown, which belong with the change view of worktree lifecycle.
+- **The status buffer shows a file's hunks from the same inputs**: the
+  saved file against the index, and the index against `HEAD`, each
+  located by the same `LineHunk.locate`, so the hunks it shows are the
+  hunks a stage here applies ("The status buffer"). Staging them from the
+  status buffer is the magit-porcelain roadmap's phase 2.
 - **Untracked, conflicted and deleted files** have no hunk to stage: each
   is said, and the whole-file commands stage them.
 
@@ -1031,8 +1089,6 @@ stops clearing the hostile config's `blame.ignoreRevsFile`.
   or a clean filter (LFS), every line may differ, and a staged hunk
   carries unconverted bytes into the index. Not guarded yet; one more run
   (`git ls-files --eol`, `check-attr`) could refuse such a file.
-- **Hunks in the status buffer**, magit's expandable sections, wait for
-  the change view's row model.
 - **The message from a file on disk.** It is git's message file on
   standard input. A file under the git directory, written by the job file
   service, would do the same with more to clean up.

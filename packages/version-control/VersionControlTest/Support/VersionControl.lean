@@ -32,6 +32,7 @@ import Editor.Workspace
 import FilesApiTest.Fake
 import ProjectApiTest.Fake
 import VcApi
+import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.Blame
 import VersionControl.Commit
@@ -49,7 +50,8 @@ import VersionControlTest.Git.Model
 The loop's driver of the version-control checks: the jobs, bindings,
 commands and keys of the status buffer checks and of the hunk and message
 buffer checks, the drivers over a model repository in `/r` they are built
-with, and the git commands a driver has started there. Shared by several
+with, the repository of the hunk checks, the git commands a driver has
+started there and how many snapshots it holds. Shared by several
 test modules under `VersionControlTest/VersionControl/`; it holds no checks of its own.
 -/
 
@@ -59,30 +61,36 @@ open Editor
 open Editor.Test
 
 /-- The jobs of the status buffer checks: `files-api`'s fake's, and the
-status buffer's read and apply jobs. -/
+status buffer's read, apply, fetch and diff jobs. -/
 def statusJobs (name : String) : Option (List Argument → Work) :=
   if name == VersionControl.readJob then some VersionControl.readWork
   else
     if name == VersionControl.applyJob then some VersionControl.applyWork
     else
-      if name == VersionControl.showJob then some VersionControl.showWork
-      else FilesApiTest.jobs name
+      if name == VersionControl.statusFetchJob then some VersionControl.statusFetchWork
+      else
+        if name == VersionControl.statusDiffJob then some VersionControl.statusDiffWork
+        else
+          if name == VersionControl.showJob then some VersionControl.showWork
+          else FilesApiTest.jobs name
 
 /-- The bindings of the status buffer checks: the open driver checks'
 (`openBindings`),
 and `C-v s` (`vc-status`), `C-v t` (`vc-status-toggle`), `C-v v`
 (`vc-status-visit`), `C-v r` (`vc-status-refresh`), `C-v a`
-(`vc-status-stage`), `C-v u` (`vc-status-unstage`), `C-v k`, which gives
-the window's buffer a workspace registered as reachable through `kube`,
-and `C-v 0` to `C-v 5`, which put the window's cursor at the start of that
-row. -/
+(`vc-status-stage`), `C-v u` (`vc-status-unstage`), `C-v j`, `C-v p` and
+`C-v o` (`vc-status-next`, `vc-status-previous` and `vc-status-parent`),
+`C-v k`, which gives the window's buffer a workspace registered as
+reachable through `kube`, and `C-v 0` to `C-v 9`, which put the window's
+cursor at the start of that row. -/
 def statusBindings : List (String × Invocation) :=
   openBindings ++
     [("C-v s", invoke VersionControl.statusName), ("C-v t", invoke VersionControl.toggleName),
       ("C-v v", invoke VersionControl.visitName), ("C-v r", invoke VersionControl.refreshName),
       ("C-v a", invoke VersionControl.stageName), ("C-v u", invoke VersionControl.unstageName),
-      ("C-v k", invoke "kube")] ++
-    (List.range 6).map
+      ("C-v j", invoke VersionControl.nextName), ("C-v p", invoke VersionControl.previousName),
+      ("C-v o", invoke VersionControl.parentName), ("C-v k", invoke "kube")] ++
+    (List.range 10).map
       (fun row => (s!"C-v {row}", { command := "to-row", arguments := [.nat row] })) ++
     [("C-v w", { command := VersionControl.showName, arguments := [.str "v1 src/a.lean"] }),
       ("C-v h", invoke VersionControl.showName),
@@ -163,6 +171,32 @@ def gitStarted (driver : TestDriver) : Array Process.Command :=
   driver.jobs.processes.started.filter fun command =>
     command.program == "git" && command.directory == ("/r" : System.FilePath)
 
+/-- What the status buffer of `r@main` shows of the contract's first
+repository (`VersionControlContract.criterionStatus`), every section open
+and every file closed: the head line, then a heading with its count for
+each section, then its files. -/
+def criterionText : String :=
+  "r@main: on main\n" ++ "Untracked files (1)\n" ++ "  untracked.txt\n" ++
+    "Unstaged changes (1)\n" ++
+    "  modified: unstaged.txt\n" ++
+    "Staged changes (2)\n" ++
+    "  renamed: new.txt (from old.txt)\n" ++
+    "  modified: staged.txt\n" ++
+    "Unmerged (1)\n" ++
+    "  both modified: conflict.txt\n"
+
+/-- The repository of the hunk checks: `src/a.lean` is
+`VersionControlContract.tenLines` in `HEAD` and the index, and
+`VersionControlContract.twoChanged`, two hunks, in the working tree. -/
+def stagingRepository : VersionControl.Model.Repository :=
+  VersionControlContract.writing
+    (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
+    VersionControlContract.twoChanged
+
+/-- How many snapshots `driver`'s text model holds that are not released. -/
+def liveSnapshots (driver : TestDriver) : Nat :=
+  (driver.model.texts.snapshots.filter (·.isSome)).size
+
 /-- The jobs of the hunk and message buffer checks: every job of the
 version-control registrations (`VersionControl.package.registered.jobs`),
 each made as a host makes it with `project-api`'s fake over the core kit's
@@ -175,7 +209,7 @@ def stagingJobs (name : String) : Option (List Argument → Work) :=
     FilesApiTest.jobs name
 
 /-- The bindings of the hunk and message buffer checks: the open driver
-checks', and `C-v s` (`vc-status`), `C-v g` (`vc-stage-hunk`), `C-v G`
+checks', and `C-v s` (`vc-status`), `C-v t` (`vc-status-toggle`), `C-v g` (`vc-stage-hunk`), `C-v G`
 (`vc-unstage-hunk`), `C-v c` (`vc-commit`), `C-v y` (`vc-commit-accept`),
 `C-v q` (`vc-commit-abort`), `C-v z`, which puts `0\n` at the start of the
 window's text, `C-v m` and `C-v n`, which make the window's text the
@@ -186,7 +220,8 @@ feature's check records it), and `C-r 0` to `C-r 9`, which
 put the window's cursor at the start of that row, and `C-r t` of row 10. -/
 def stagingBindings : List (String × Invocation) :=
   openBindings ++
-    [("C-v s", invoke VersionControl.statusName), ("C-v g", invoke VersionControl.stageHunkName),
+    [("C-v s", invoke VersionControl.statusName), ("C-v t", invoke VersionControl.toggleName),
+      ("C-v g", invoke VersionControl.stageHunkName),
       ("C-v G", invoke VersionControl.unstageHunkName), ("C-v c", invoke VersionControl.commitName),
       ("C-v y", invoke VersionControl.acceptName), ("C-v q", invoke VersionControl.abortName),
       ("C-v z", invoke "top-line"),

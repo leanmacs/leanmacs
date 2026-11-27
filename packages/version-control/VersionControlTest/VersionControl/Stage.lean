@@ -1,4 +1,3 @@
-import Editor.Command.Model
 import Editor.Event
 import Editor.File
 import Editor.InputScheme.Test
@@ -13,7 +12,6 @@ import Editor.Test.Keys
 import Editor.Test.Opener
 import Editor.Test.Shell
 import Editor.Test.Workspace
-import Editor.Text.Model
 import VcApi
 import VcApiTest.Contract
 import VcApiTest.Fake
@@ -35,18 +33,6 @@ namespace VersionControlTest
 
 open Editor
 open Editor.Test
-
-/-- The repository of the hunk checks: `src/a.lean` is
-`VersionControlContract.tenLines` in `HEAD` and the index, and
-`VersionControlContract.twoChanged`, two hunks, in the working tree. -/
-def stagingRepository : VersionControl.Model.Repository :=
-  VersionControlContract.writing
-    (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
-    VersionControlContract.twoChanged
-
-/-- How many snapshots `driver`'s text model holds that are not released. -/
-def liveSnapshots (driver : TestDriver) : Nat :=
-  (driver.model.texts.snapshots.filter (·.isSome)).size
 
 /-- The checks of staging and unstaging a hunk
 (`VersionControl/Stage.lean`), on the loop's driver over the editor's

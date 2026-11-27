@@ -16,15 +16,17 @@ import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.Git
 import VersionControl.Status
+import VersionControl.StatusTree
 import VersionControlTest.Check
+import VersionControlTest.Git.Model
 import VersionControlTest.Support.Git
 import VersionControlTest.Support.VersionControl
 
 /-!
 # Model tests: `VersionControl/Status.lean`
 
-The model tests of `VersionControl/Status.lean`: `statusViewChecks` and
-`statusBufferChecks`. The test driver's root,
+The model tests of `VersionControl/Status.lean`: `statusViewChecks`,
+`statusBufferChecks` and `statusSectionChecks`. The test driver's root,
 `VersionControlTest/Model.lean`, runs them; its module doc says what each
 shows.
 -/
@@ -33,16 +35,6 @@ namespace VersionControlTest
 
 open Editor
 open Editor.Test
-
-/-- What the status buffer of `r@main` shows of the contract's first
-repository (`VersionControlContract.criterionStatus`): the head line, then
-one line per file naming its state. -/
-def criterionText : String :=
-  "r@main: on main\n" ++ "conflicted: conflict.txt (both modified)\n" ++
-    "renamed: new.txt (from old.txt)\n" ++
-    "staged: staged.txt (modified)\n" ++
-    "unstaged: unstaged.txt (modified)\n" ++
-    "untracked: untracked.txt\n"
 
 /-- The sentence `reply` refuses with; empty for a request. -/
 def requestRefusal (reply : Except String VersionControl.Request) : String :=
@@ -58,41 +50,22 @@ def statusViewChecks : List Check :=
   let file (path : String) (state : VersionControl.FileState) : VersionControl.FileStatus :=
     { path, state }
   [{  name :=
-        "criterion 2: the status of the contract's first repository renders as its head, then one line per changed file naming its state: conflicted, renamed, staged, unstaged and untracked"
+        "a record with a head, folds, the hunks of two files, one of them a line with no line feed at its end, and a generation is the record its tree decodes to"
       run :=
-        pure
-          (VersionControl.StatusView.render "r@main" VersionControlContract.criterionStatus ==
-            criterionText) },
-    { name := "a status with no files renders as its head and a line saying there are no changes"
-      run :=
+        let record : VersionControl.StatusRecord :=
+          { buffer := some 3, head := .branch "main", files
+            folds :=
+              #[(.section .untracked, false), (.file .unstaged "src/a.lean", true),
+                (.hunk .staged "staged.txt" 4, false)]
+            diffs :=
+              #[((.unstaged, "src/a.lean"),
+                  #[VersionControl.LineHunk.make 0 0 "1\n" "2\n" "two\n" "3\n"]),
+                ((.staged, "new.txt"), #[VersionControl.LineHunk.make 2 2 "a\n" "b\n" "c" ""])]
+            generation := 7 }
         pure <|
-          VersionControl.StatusView.render "r@x" { head := .detached } ==
-            "r@x: detached\nno changes\n" },
-    { name :=
-        "a file staged and unstaged, a rename changed since, a staged addition, an unstaged deletion and each kind of conflict each say so on their line"
-      run :=
-        pure <|
-          (#[file "m.txt" (.changed (some .modified) (some .modified)),
-                  file "n.txt" (.renamed "o.txt" (some .modified)),
-                  file "a.txt" (.changed (some .added) none),
-                  file "g.txt" (.changed none (some .deleted)), file "c1" (.conflicted .bothAdded),
-                  file "c2" (.conflicted .bothDeleted), file "c3" (.conflicted .addedByUs),
-                  file "c4" (.conflicted .addedByThem), file "c5" (.conflicted .deletedByUs),
-                  file "c6" (.conflicted .deletedByThem)].map
-              VersionControl.StatusView.line) ==
-            #["staged, unstaged: m.txt (modified, modified)",
-              "renamed, unstaged: n.txt (from o.txt, modified)", "staged: a.txt (added)",
-              "unstaged: g.txt (deleted)", "conflicted: c1 (both added)",
-              "conflicted: c2 (both deleted)", "conflicted: c3 (added by us)",
-              "conflicted: c4 (added by them)", "conflicted: c5 (deleted by us)",
-              "conflicted: c6 (deleted by them)"] },
-    { name := "the file on a row is the row's line's: none on the head line or past the last"
-      run :=
-        pure <|
-          VersionControl.StatusView.fileAt files 0 == none &&
-            VersionControl.StatusView.fileAt files 1 == files[0]? &&
-            VersionControl.StatusView.fileAt files 5 == files[4]? &&
-            VersionControl.StatusView.fileAt files 6 == none },
+          VersionControl.StatusRecord.decode? record.encode == some record &&
+            VersionControl.StatusRecord.decode? ({} : VersionControl.StatusRecord).encode ==
+              some {} },
     { name :=
         "a file is deleted when it is gone from the working tree: an unstaged deletion, a change deleted since, a rename deleted since and a staged deletion its status does not also list untracked; not a staged deletion still on disk, a modification, an untracked file or a conflict, whose file the status cannot say is gone"
       run :=
@@ -111,18 +84,6 @@ def statusViewChecks : List Check :=
             !deleted #[] (file "t" .untracked) &&
             !deleted #[] (file "c" (.conflicted .bothDeleted)) &&
             !deleted #[] (file "d" (.conflicted .deletedByUs)) },
-    { name :=
-        "toggling stages an untracked, a conflicted or an unstaged file, and unstages a staged one, a staged rename by both its paths"
-      run :=
-        pure <|
-          let toggle := VersionControl.StatusView.toggleRequest
-          toggle (file "u" .untracked) == .stage #["u"] &&
-            toggle (file "c" (.conflicted .bothModified)) == .stage #["c"] &&
-            toggle (file "m" (.changed (some .modified) (some .modified))) == .stage #["m"] &&
-            toggle (file "w" (.changed none (some .deleted))) == .stage #["w"] &&
-            toggle (file "n" (.renamed "o" (some .modified))) == .stage #["n"] &&
-            toggle (file "s" (.changed (some .modified) none)) == .unstage #["s"] &&
-            toggle (file "n" (.renamed "o" none)) == .unstage #["n", "o"] },
     { name :=
         "staging explicitly refuses a file with nothing to stage, and unstaging one with nothing staged, each with a sentence"
       run :=
@@ -159,6 +120,56 @@ def statusDriver : Option TestDriver :=
 def rowOffset (text : String) (row : Nat) : Nat :=
   ((text.splitOn "\n").take row).foldl (fun offset line => offset + line.utf8ByteSize + 1) 0
 
+/-- The record of the workspace `/r` in `driver`. -/
+def statusRecordOf (driver : TestDriver) : VersionControl.StatusRecord :=
+  driver.loop.state.workspaces.get VersionControl.statusStore (.local "/r")
+
+/-- The spans of the buffer called `name` in `driver`. -/
+def spansOf (driver : TestDriver) (name : String) : Option (Array Decoration) := do
+  let id ← driver.loop.state.findBuffer name
+  return (← driver.loop.state.buffer? id).spans
+
+/-- Where the cursors of the focused view of `driver` are. -/
+def cursorHeads (driver : TestDriver) : Option (Array Nat) :=
+  ((showingFocused driver).bind (·.cursors)).map (·.map (·.head))
+
+/-- What the status buffer of `stagingRepository` shows with `src/a.lean`
+closed. -/
+def stagingClosedText : String :=
+  "r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\n"
+
+/-- The rows of `src/a.lean`'s two hunks in `stagingRepository`. -/
+def stagingHunkRows : String :=
+  "@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -6,5 +6,5 @@\n 6\n 7\n 8\n-9\n+nine\n 10\n"
+
+/-- What the status buffer of `stagingRepository` shows with `src/a.lean`
+open. -/
+def stagingOpenText : String :=
+  stagingClosedText ++ stagingHunkRows
+
+/-- What the status buffer of the contract's first repository shows with
+`staged.txt` open: its one hunk of `HEAD` against the index. -/
+def criterionStagedText : String :=
+  "r@main: on main\n" ++ "Untracked files (1)\n" ++ "  untracked.txt\n" ++
+    "Unstaged changes (1)\n" ++
+    "  modified: unstaged.txt\n" ++
+    "Staged changes (2)\n" ++
+    "  renamed: new.txt (from old.txt)\n" ++
+    "  modified: staged.txt\n" ++
+    "@@ -1,1 +1,1 @@\n" ++
+    "-one\n" ++
+    "+two\n" ++
+    "Unmerged (1)\n" ++
+    "  both modified: conflict.txt\n"
+
+/-- The repository of criterion 6: `src/a.lean` with two unstaged hunks,
+`b.txt` changed and `u.txt` untracked. -/
+def refreshRepository : VersionControl.Model.Repository :=
+  { committed := #[("b.txt", "b\n"), ("src/a.lean", VersionControlContract.tenLines)]
+    index := #[("b.txt", .file "b\n"), ("src/a.lean", .file VersionControlContract.tenLines)]
+    worktree :=
+      #[("b.txt", "b2\n"), ("src/a.lean", VersionControlContract.twoChanged), ("u.txt", "u\n")] }
+
 /-- The checks of the status buffer (`VersionControl/Status.lean`), on
 the loop's driver over the editor's models, the job model and the model of a
 repository in `/r`. -/
@@ -187,7 +198,7 @@ def statusBufferChecks : List Check :=
                 some true &&
               (gitStarted asked).all (· != statusRead) },
     { name :=
-        "criterion 2: vc-status starts vc-status-read under its workspace's key; once it is settled the buffer *vc-status: r@main* is read-only, in the mode vc-status, of the workspace /r, focused, and shows one line per changed file naming its state"
+        "criterion 1 on the driver: vc-status starts vc-status-read under its workspace's key; once it is settled the buffer *vc-status: r@main* is read-only, in the mode vc-status, of the workspace /r, focused, and shows a heading with a count for each section, then its files"
       run :=
         pure <|
           match statusDriver with
@@ -209,14 +220,14 @@ def statusBufferChecks : List Check :=
                   namedText shown statusBufferName == some criterionText &&
                   gitStarted shown == #[statusRead] },
     { name :=
-        "criterion 3: toggling on an unstaged file's line runs git add --all -- and that path in the root, then reads the status again into the same buffer, the cursor kept on its row"
+        "staging on an unstaged file's row runs git add --all -- and that path in the root, then reads the status again into the same buffer, the cursor kept on its row"
       run :=
         pure <|
           match statusDriver with
           | none => false
           | some driver =>
             let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
-            let toggled := settledAfter shown "C-v 4 C-v t"
+            let toggled := settledAfter shown "C-v 4 C-v a"
             gitStarted toggled ==
                 #[statusRead, gitRun #["add", "--all", "--", "unstaged.txt"], statusRead] &&
               namedText toggled statusBufferName == some criterionText &&
@@ -226,41 +237,38 @@ def statusBufferChecks : List Check :=
                     (·.name.startsWith "*vc-status")).size ==
                 1 },
     { name :=
-        "criterion 4: toggling on a staged file's line runs git reset -q -- and that path in the root, and on a staged rename's line both its paths"
+        "unstaging on a staged file's row runs git reset -q -- and that path in the root, and on a staged rename's row both its paths"
       run :=
         pure <|
           match statusDriver with
           | none => false
           | some driver =>
             let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
-            let staged := settledAfter shown "C-v 3 C-v t"
-            let renamed := settledAfter shown "C-v 2 C-v t"
+            let staged := settledAfter shown "C-v 7 C-v u"
+            let renamed := settledAfter shown "C-v 6 C-v u"
             gitStarted staged ==
                 #[statusRead, gitRun #["reset", "-q", "--", "staged.txt"], statusRead] &&
               gitStarted renamed ==
                 #[statusRead, gitRun #["reset", "-q", "--", "new.txt", "old.txt"], statusRead] },
     { name :=
-        "the explicit stage and unstage run the same writes, and say so when the line's file has nothing to stage or nothing staged"
+        "stage and unstage say so when the row's file has nothing to stage or nothing staged, and on a heading that there is no file there"
       run :=
         pure <|
           match statusDriver with
           | none => false
           | some driver =>
             let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
-            let staged := settledAfter shown "C-v 4 C-v a"
-            let unstaged := settledAfter shown "C-v 3 C-v u"
-            let nothingStaged := settledAfter shown "C-v 5 C-v u"
-            let nothingToStage := settledAfter shown "C-v 3 C-v a"
-            gitStarted staged ==
-                #[statusRead, gitRun #["add", "--all", "--", "unstaged.txt"], statusRead] &&
-              gitStarted unstaged ==
-                #[statusRead, gitRun #["reset", "-q", "--", "staged.txt"], statusRead] &&
+            let heading := settledAfter shown "C-v 3 C-v a"
+            let nothingStaged := settledAfter shown "C-v 2 C-v u"
+            let nothingToStage := settledAfter shown "C-v 7 C-v a"
+            echoOf heading == some "vc-status: no file on this line" &&
+              gitStarted heading == #[statusRead] &&
               echoOf nothingStaged == some "vc-status-unstage: untracked.txt has nothing staged" &&
               gitStarted nothingStaged == #[statusRead] &&
               echoOf nothingToStage == some "vc-status-stage: staged.txt has nothing to stage" &&
               gitStarted nothingToStage == #[statusRead] },
     { name :=
-        "visiting on a file's line opens the file under the root; on the head line it says there is no file there"
+        "visiting on a file's row opens the file under the root; on the head row it says there is no file there"
       run :=
         pure <|
           match statusDriver with
@@ -273,7 +281,7 @@ def statusBufferChecks : List Check :=
                 some ("/r/unstaged.txt" : System.FilePath) &&
               echoOf head == some "vc-status: no file on this line" },
     { name :=
-        "visiting on a line whose file is gone from the working tree says it is deleted and opens no buffer; on a staged deletion still on disk it opens the file"
+        "visiting on a row whose file is gone from the working tree says it is deleted and opens no buffer; on a staged deletion still on disk it opens the file"
       run :=
         pure <|
           match
@@ -284,19 +292,19 @@ def statusBufferChecks : List Check :=
           | none => false
           | some driver =>
             let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
-            let gone := settledAfter shown "C-v 1 C-v v"
-            let kept := settledAfter shown "C-v 2 C-v v"
+            let gone := settledAfter shown "C-v 4 C-v v"
+            let kept := settledAfter shown "C-v 6 C-v v"
             let buffers (driver : TestDriver) := (driver.loop.state.buffers.filterMap id).size
             namedText shown statusBufferName ==
                 some
-                  "r@main: on main\nunstaged: gone.txt (deleted)\nstaged: kept.txt (deleted)\nuntracked: kept.txt\n" &&
+                  "r@main: on main\nUntracked files (1)\n  kept.txt\nUnstaged changes (1)\n  deleted: gone.txt\nStaged changes (1)\n  deleted: kept.txt\n" &&
               echoOf gone == some "vc-status-visit: gone.txt is deleted" &&
               buffers gone == buffers shown &&
               (showingFocused gone).map (·.buffer.name) == some statusBufferName &&
               ((showingFocused kept).bind (·.buffer.file)).map (·.path) ==
                 some ("/r/kept.txt" : System.FilePath) },
     { name :=
-        "with no files implementation registered, visiting on a file's line says vc-status-visit: no files implementation, starts no job and opens nothing, the status buffer still shown"
+        "with no files implementation registered, visiting on a file's row says vc-status-visit: no files implementation, starts no job and opens nothing, the status buffer still shown"
       run :=
         pure <|
           match statusDriver with
@@ -358,7 +366,7 @@ def statusBufferChecks : List Check :=
                         exit := .code 128, stdout := .empty
                         stderr :=
                           "fatal: Unable to create '/r/.git/index.lock': File exists.\n".toUTF8 } }
-            let toggled := settledAfter refusing "C-v 4 C-v t"
+            let toggled := settledAfter refusing "C-v 4 C-v a"
             echoOf toggled ==
                 some
                   "vc-status: exited with status 128: fatal: Unable to create '/r/.git/index.lock': File exists." &&
@@ -388,7 +396,7 @@ def statusBufferChecks : List Check :=
               refreshed.loop.state.findBuffer statusBufferName ==
                 shown.loop.state.findBuffer statusBufferName },
     { name :=
-        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, and has s, u, c and w as its leader suffixes, with nothing wrong"
+        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, and has s, u, c, w, n, p and ^ as its leader suffixes, with nothing wrong"
       run :=
         pure <|
           VersionControl.mode.name == "vc-status" &&
@@ -398,7 +406,230 @@ def statusBufferChecks : List Check :=
                 (Role.toggle, VersionControl.toggleName)] &&
             VersionControl.mode.locals ==
               [("s", VersionControl.stageName), ("u", VersionControl.unstageName),
-                ("c", VersionControl.commitName), ("w", VersionControl.worktreesName)] &&
-            VersionControl.mode.problems == [] }]
+                ("c", VersionControl.commitName), ("w", VersionControl.worktreesName),
+                ("n", VersionControl.nextName), ("p", VersionControl.previousName),
+                ("^", VersionControl.parentName)] &&
+            VersionControl.mode.problems == [] },
+    { name :=
+        "the status buffer's spans, once a staged file is expanded, are the tree's spans of the record it shows"
+      run :=
+        pure <|
+          match statusDriver with
+          | none => false
+          | some driver =>
+            let opened :=
+              settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 7 C-v t"
+            let record := statusRecordOf opened
+            let spans := (VersionControl.StatusTree.render (record.input "r@main")).spans
+            namedText opened statusBufferName == some criterionStagedText &&
+              spansOf opened statusBufferName == some spans &&
+              spans.size == 7 }]
+
+/-- The checks of the status buffer's sections, folds, diffs and motions
+(`VersionControl/Status.lean`, over `VersionControl/StatusTree.lean`), on
+the loop's driver over the editor's models, the job model, the model of
+files and the model of a repository in `/r`, whose diffs are the
+model's. -/
+def statusSectionChecks : List Check :=
+  let statusRead := gitRun VersionControl.Git.statusArguments
+  [{  name :=
+        "criterion 2 on the driver: toggle on a closed unstaged file's row shows its two hunks under it, and toggle on it again hides them, holding no snapshot"
+      run :=
+        match statusDriverOf stagingRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 2 C-v t"
+          let closed := settledAfter opened "C-v t"
+          saw
+            (namedText shown statusBufferName == some stagingClosedText &&
+              namedText opened statusBufferName == some stagingOpenText &&
+              namedText closed statusBufferName == some stagingClosedText &&
+              liveSnapshots opened == liveSnapshots shown &&
+              liveSnapshots closed == liveSnapshots shown)
+            s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
+    { name :=
+        "criterion 2 on the driver: toggle on a closed staged file's row shows its hunk of HEAD against the index, and toggle on it again hides it, holding no snapshot"
+      run :=
+        match statusDriver with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 7 C-v t"
+          let closed := settledAfter opened "C-v t"
+          saw
+            (namedText opened statusBufferName == some criterionStagedText &&
+              namedText closed statusBufferName == some criterionText &&
+              liveSnapshots opened == liveSnapshots shown)
+            s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
+    { name :=
+        "criterion 3: toggle on an untracked file's row shows one hunk adding the whole working file"
+      run :=
+        match
+          statusDriverOf
+            { committed := #[], index := #[], worktree := #[("notes.txt", "a\nb\n")] } with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 2 C-v t"
+          saw
+            (namedText opened statusBufferName ==
+                some
+                  "r@main: on main\nUntracked files (1)\n  notes.txt\n@@ -0,0 +1,2 @@\n+a\n+b\n" &&
+              (statusRecordOf opened).diffs.find? .untracked "notes.txt" ==
+                some #[VersionControl.LineHunk.make 0 0 "" "" "a\nb\n" ""] &&
+              liveSnapshots opened == liveSnapshots shown)
+            s!"{repr (namedText opened statusBufferName)} {echoOf opened}" },
+    { name :=
+        "criterion 4 on the driver: toggle on an unmerged file's row leaves it closed, says it is unmerged, and reads nothing"
+      run :=
+        pure <|
+          match statusDriver with
+          | none => false
+          | some driver =>
+            let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+            let (toggled, _) := fedTo shown (presses "C-v 9 C-v t")
+            namedText toggled statusBufferName == some criterionText &&
+              echoOf toggled ==
+                some
+                  "vc-status-toggle: conflict.txt is unmerged; resolve its conflicts in the file" &&
+              gitStarted toggled == #[statusRead] &&
+              toggled.pending.isEmpty },
+    { name :=
+        "criterion 5 on the driver: toggle on the Staged changes heading hides its files, and toggle on it again shows them"
+      run :=
+        pure <|
+          match statusDriver with
+          | none => false
+          | some driver =>
+            let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+            let hidden := settledAfter shown "C-v 5 C-v t"
+            let again := settledAfter hidden "C-v t"
+            namedText hidden statusBufferName ==
+                some
+                  "r@main: on main\nUntracked files (1)\n  untracked.txt\nUnstaged changes (1)\n  modified: unstaged.txt\nStaged changes (2)\nUnmerged (1)\n  both modified: conflict.txt\n" &&
+              namedText again statusBufferName == some criterionText },
+    { name :=
+        "criterion 6: a refresh after a stage keeps an open file, its closed hunk and a closed section as they were, and shows the staged file closed under Staged changes"
+      run :=
+        match statusDriverOf refreshRepository #[.stage #["b.txt"]] with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 5 C-v t"
+          let folded := settledAfter (settledAfter opened "C-v 6 C-v j C-v t") "C-v 1 C-v t"
+          let staged : VersionControl.Model.Repository :=
+            { refreshRepository with
+              index :=
+                #[("b.txt", .file "b2\n"), ("src/a.lean", .file VersionControlContract.tenLines)] }
+          let restaged :=
+            withScript folded
+              { command := statusRead,
+                reply := VersionControl.Model.Repository.ran staged.porcelain }
+          let after := settledAfter restaged "C-v 3 C-v a"
+          let folds : VersionControl.StatusTree.Folds :=
+            #[(.file .unstaged "src/a.lean", true), (.hunk .unstaged "src/a.lean" 5, false),
+              (.section .untracked, false)]
+          saw
+            (namedText after statusBufferName ==
+                some
+                  ("r@main: on main\nUntracked files (1)\nUnstaged changes (1)\n  modified: src/a.lean\n" ++
+                    "@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -6,5 +6,5 @@\n" ++
+                    "Staged changes (1)\n  modified: b.txt\n") &&
+              (statusRecordOf folded).folds == folds &&
+              (statusRecordOf after).folds == folds &&
+              (gitStarted after).contains (gitRun #["add", "--all", "--", "b.txt"]))
+            s!"{repr (namedText after statusBufferName)} {repr (statusRecordOf after).folds} {echoOf after}" },
+    { name :=
+        "criterion 7: the hunks the status buffer shows for an unstaged file are the hunks vc-stage-hunk computes, and stages, for the same file and index"
+      run :=
+        match stagingDriverOf stagingRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-r 2 C-v t"
+          let hunks :=
+            VersionControlContract.lineHunks .stage VersionControlContract.tenLines
+              VersionControlContract.twoChanged
+          let visited := settledAfter opened "C-o a"
+          let first := settledAfter visited "C-r 1 C-v g"
+          let second := settledAfter visited "C-r 8 C-v g"
+          let fed (index : Nat) :=
+            (hunks[index]?).map fun hunk =>
+              #[(gitApplyRun false, (VersionControl.Git.patch "src/a.lean" hunk false).toUTF8)]
+          saw
+            ((statusRecordOf opened).diffs.find? .unstaged "src/a.lean" == some hunks &&
+              hunks.size == 2 &&
+              fed 0 == some first.jobs.processes.fed &&
+              fed 1 == some second.jobs.processes.fed)
+            s!"{repr ((statusRecordOf opened).diffs)} {echoOf first}" },
+    { name :=
+        "criteria 9, 10 and 11 on the driver: next from the head row goes to the first heading; previous from a line goes to its hunk's header; parent from a hunk goes to its file, and from a file to its heading"
+      run :=
+        pure <|
+          match statusDriver with
+          | none => false
+          | some driver =>
+            let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+            let opened := settledAfter shown "C-v 7 C-v t"
+            let row := rowOffset criterionStagedText
+            cursorHeads (settledAfter shown "C-v 0 C-v j") == some #[row 1] &&
+              cursorHeads (settledAfter opened "C-v 9 C-v p") == some #[row 8] &&
+              cursorHeads (settledAfter opened "C-v 8 C-v o") == some #[row 7] &&
+              cursorHeads (settledAfter opened "C-v 7 C-v o") == some #[row 5] &&
+              cursorHeads (settledAfter opened "C-v 5 C-v o") == some #[row 5] },
+    { name := "toggle on a hunk's line closes its hunk and puts the cursor on its header"
+      run :=
+        pure <|
+          match statusDriver with
+          | none => false
+          | some driver =>
+            let opened :=
+              settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 7 C-v t"
+            let closed := settledAfter opened "C-v 9 C-v t"
+            namedText closed statusBufferName ==
+                some
+                  ("r@main: on main\nUntracked files (1)\n  untracked.txt\nUnstaged changes (1)\n  modified: unstaged.txt\n" ++
+                    "Staged changes (2)\n  renamed: new.txt (from old.txt)\n  modified: staged.txt\n@@ -1,1 +1,1 @@\n" ++
+                    "Unmerged (1)\n  both modified: conflict.txt\n") &&
+              cursorHeads closed == some #[rowOffset criterionStagedText 8] },
+    { name :=
+        "a diff that finishes after a newer read is dropped and holds no snapshot, and the newer read's diff is shown"
+      run :=
+        match statusDriverOf stagingRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let (asked, _) := fedTo shown (presses "C-v 2 C-v t")
+          let fetched := finishNamed asked VersionControl.statusFetchJob
+          let reread := finishNamed (fedTo fetched (presses "C-v r")).1 VersionControl.readJob
+          let stale := finishNamed reread VersionControl.statusDiffJob
+          let settled := settledOn stale []
+          saw
+            (fetched.pending.map (·.name) == #[VersionControl.statusDiffJob] &&
+              (statusRecordOf stale).diffs.find? .unstaged "src/a.lean" == none &&
+              namedText stale statusBufferName == some stagingClosedText &&
+              liveSnapshots stale == liveSnapshots shown &&
+              namedText settled statusBufferName == some stagingOpenText &&
+              liveSnapshots settled == liveSnapshots shown)
+            s!"{fetched.pending.map (·.name)} {stale.pending.map (·.name)} {repr (namedText stale statusBufferName)} {liveSnapshots stale} {liveSnapshots shown}" },
+    { name :=
+        "a working file the file model refuses to load, a binary one, is said in the echo area and its row stays closed"
+      run :=
+        match
+          statusDriverOf
+            { committed := #[("bin.txt", "a\n")], index := #[("bin.txt", .file "a\n")]
+              worktree := #[("bin.txt", "a\u0000b\n")] } with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let toggled := settledAfter shown "C-v 2 C-v t"
+          saw
+            (echoOf toggled == some s!"vc-status: bin.txt: {(FileError.binary 1).describe}" &&
+              namedText toggled statusBufferName ==
+                some "r@main: on main\nUnstaged changes (1)\n  modified: bin.txt\n" &&
+              (statusRecordOf toggled).folds == #[] &&
+              liveSnapshots toggled == liveSnapshots shown)
+            s!"{echoOf toggled} {repr (namedText toggled statusBufferName)}" }]
 
 end VersionControlTest

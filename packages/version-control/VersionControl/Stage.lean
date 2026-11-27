@@ -69,16 +69,17 @@ diff service is a job, and each job's command does the next step:
    `<path> changed while staging; nothing staged`, and a file found changed
    on disk since the command ran is refused as the gate refuses it.
    Otherwise each content
-   fetched is made a text, snapshotted, and the text released, as the
-   gutter's head fetch does; the buffer is snapshotted, and `vc-hunk-diff`
-   started with the snapshots. A refused start releases every one.
+   fetched is made a text, snapshotted, and the text released
+   (`snapshotOf`, `VersionControl/Views.lean`), as the gutter's head fetch
+   does; the buffer is snapshotted, and `vc-hunk-diff` started with the
+   snapshots. A refused start releases every one.
 4. **`vc-hunk-diff`** asks for the hunks of the index against the buffer,
    and, to unstage, of `HEAD` against the index (`Diff.hunks`, under
    `FilesApi.diffLineLimit`).
 5. **`hunksDiffed`** picks the hunk ("Which hunk"), and reads only its lines
    and their context from the snapshots (`LineHunk.locate`, over
-   `snapshotLines`), releasing every snapshot on every path, a refusal of
-   the text port's included. No hunk on the line says `no change on this
+   `snapshotLines`, `VersionControl/Views.lean`), releasing every snapshot
+   on every path, a refusal of the text port's included. No hunk on the line says `no change on this
    line` (`nothing staged on this line` to unstage). Otherwise it starts
    `vc-hunk-apply` with the hunk.
 6. **`vc-hunk-apply`** runs `stageHunk` or `unstageHunk`.
@@ -230,14 +231,6 @@ def applyOfArguments? (arguments : List Argument) : Option (HunkOrder × LineHun
 
 /-! ## The steps -/
 
-/-- The text of `snapshot` as `LineHunk.locate` reads it. -/
-def snapshotLines (snapshot : SnapshotId) : TextM (Lines TextM) := do
-  return {
-      size := ← snapshot.byteLength, rows := ← snapshot.rowCount
-      rowOf := fun offset => do
-        return (← snapshot.pointOf offset).row
-      rowStart := fun row => snapshot.offsetOf ⟨row, 0⟩, slice := snapshot.slice }
-
 /-- The hunk on the order's row ("Which hunk", in the module docs), read from
 the snapshots, or the sentence that says why there is none. -/
 def pickHunk (order : HunkDiffOrder) (buffer : Except DiffError Diff.Hunks)
@@ -343,13 +336,6 @@ def staleOnDisk? (name path : String) (buffer : Buffer) : Option String :=
     some s!"{name}: {path} changed on disk; reload it (:e) and try again"
   | some { found := none, .. } => some s!"{name}: {path} is gone from disk; nothing staged"
   | none => none
-
-/-- A snapshot of a new text holding `content`, the text released. -/
-def snapshotOf (content : String) : EditorM SnapshotId := do
-  let text ← createText content
-  let snapshot ← text.snapshot
-  text.release
-  return snapshot
 
 /-- The command a finished fetch hands the loop ("The pipeline", in the module
 docs). -/

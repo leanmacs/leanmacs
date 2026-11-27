@@ -15,6 +15,7 @@ import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
 import VersionControlTest.VersionControl.Stage
 import VersionControlTest.VersionControl.Status
+import VersionControlTest.VersionControl.StatusTree
 import VersionControlTest.VersionControl.Views
 import VersionControlTest.VersionControl.Worktrees
 
@@ -78,9 +79,20 @@ the core's list).
   a change's hunks with their context and git's numbers, on strings; the
   order of a change's files, over the change the version-control model
   gives; and the record, its counts and the hunk at an offset;
+- `statusTreeChecks`: the status buffer's tree
+  (`VersionControl/StatusTree.lean`), on values: the sections and their
+  rows, the node of every row, the hunk headers and anchors, the spans,
+  the folds and their pruning, `toggle`, and the next, previous and parent
+  rows from every row;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
-  buffer (`VersionControl/Status.lean`) and of the worktree list
-  (`VersionControl/Worktrees.lean`), on values the model gives;
+  buffer (`VersionControl/Status.lean`), its record's codec among them, and
+  of the worktree list (`VersionControl/Worktrees.lean`), on values the
+  model gives;
+- `statusSectionChecks`: the status buffer's sections on the driver below:
+  expanding and collapsing files, an untracked file, an unmerged file and a
+  section, the folds a refresh after a stage keeps, the hunks shown equal
+  to those `vc-stage-hunk` stages, the motions, a diff of an older read
+  dropped and a file the file model refuses to load;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
@@ -133,8 +145,10 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.reviewOrderChecks ++
     VersionControlTest.reviewRecordChecks ++
     VersionControlTest.versionControlShowChecks ++
+    VersionControlTest.statusTreeChecks ++
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
+    VersionControlTest.statusSectionChecks ++
     VersionControlTest.worktreeViewChecks ++
     VersionControlTest.worktreeBufferChecks ++
     VersionControlTest.revisionBufferChecks ++

@@ -40,7 +40,8 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    [`Plumbing.lean`](VersionControl/Plumbing.lean),
    [`HistoryRead.lean`](VersionControl/HistoryRead.lean)): git's
    implementation, run as jobs over the core's process port.
-5. The buffers: [`Status.lean`](VersionControl/Status.lean),
+5. The buffers: [`StatusTree.lean`](VersionControl/StatusTree.lean) and
+   [`Status.lean`](VersionControl/Status.lean),
    [`Worktrees.lean`](VersionControl/Worktrees.lean),
    [`Show.lean`](VersionControl/Show.lean),
    [`Hunk.lean`](VersionControl/Hunk.lean) and

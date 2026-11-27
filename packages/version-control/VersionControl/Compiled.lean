@@ -29,7 +29,8 @@ The `version-control` package:
   `vc-status-refresh`, `vc-status-visit` and `vc-status-toggle`, the
   status buffer's mode's `refresh`, `activate` and `toggle`; and
   `vc-status-stage` and `vc-status-unstage`, its leader suffixes `s` and
-  `u`; `vc-show`, which opens a file at a revision as a read-only buffer
+  `u`, and `vc-status-next`, `vc-status-previous` and
+  `vc-status-parent`, its leader suffixes `n`, `p` and `^`; `vc-show`, which opens a file at a revision as a read-only buffer
   (`VersionControl.showCommand`, `VersionControl/Show.lean`);
   `vc-stage-hunk` and `vc-unstage-hunk`, which stage and unstage the hunk
   on the cursor's line of a file buffer
@@ -52,7 +53,9 @@ The `version-control` package:
 - **The jobs**: `vc-status-read`, which reads a repository's
   status and shows it (`VersionControl.readWork`), and `vc-status-apply`,
   which stages or unstages and then starts a read
-  (`VersionControl.applyWork`); and `vc-show-read`, which reads a file at a
+  (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
+  which read the two sides of a file the status buffer expands and diff
+  them (`VersionControl.statusFetchWork`, `VersionControl.statusDiffWork`); and `vc-show-read`, which reads a file at a
   revision and shows it (`VersionControl.showWork`); `vc-hunk-fetch`,
   `vc-hunk-diff` and `vc-hunk-apply`, the steps of staging a hunk; and
   `vc-commit-run`, which commits; `vc-worktrees-read`, which reads the
@@ -135,6 +138,9 @@ def package : Package :=
       commandWith toggleName toggleCommand
       commandWith stageName stageCommand
       commandWith unstageName unstageCommand
+      commandWith nextName nextCommand
+      commandWith previousName previousCommand
+      commandWith parentName parentCommand
       commandWith showName showCommand
       commandWith stageHunkName stageHunkCommand
       commandWith unstageHunkName unstageHunkCommand
@@ -156,6 +162,8 @@ def package : Package :=
       commandWith blameVisitName blameVisitCommand
       workJob readJob readWork
       workJob applyJob applyWork (reported := true)
+      workJob statusFetchJob statusFetchWork
+      workJob statusDiffJob statusDiffWork
       workJob showJob showWork
       workJob hunkFetchJob hunkFetchWork
       workJob hunkDiffJob hunkDiffWork

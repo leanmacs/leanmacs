@@ -5,7 +5,6 @@ import Editor.ModeLine
 import Editor.Store
 import FilesApi
 import VersionControl.Git
-import VersionControl.Gutter
 import VersionControl.ReviewHunks
 import VersionControl.Stage
 import VersionControl.Status

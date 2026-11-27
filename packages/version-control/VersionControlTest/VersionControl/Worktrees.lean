@@ -186,7 +186,7 @@ def worktreeBufferChecks : List Check :=
                   (· == Workspace.Git.revParseCommand "git" "/w")).size
             finds visited == 0 && finds again == 0 &&
               namedText visited name ==
-                some "r@feature: on feature\nunstaged: a.txt (modified)\n" &&
+                some "r@feature: on feature\nUnstaged changes (1)\n  modified: a.txt\n" &&
               (showingFocused visited).map (·.buffer.name) == some name &&
               (visited.loop.state.findBuffer name).bind
                   (fun id => (visited.loop.state.workspaceOf? id).map (·.1.location)) ==
