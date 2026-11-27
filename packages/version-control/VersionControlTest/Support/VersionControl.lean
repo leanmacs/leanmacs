@@ -277,8 +277,10 @@ window's text, `C-v m` and `C-v n`, which make the window's text the
 messages `stagingMessage` and `edited\n`, `C-v d` and `C-v D`, which hand
 the loop what a check of the window's file finds when another program has
 changed it or removed it (`BufferId.markChanged`, as the files
-feature's check records it), and `C-r 0` to `C-r 9`, which
-put the window's cursor at the start of that row, and `C-r t` of row 10. -/
+feature's check records it), `C-v k`, which gives the window's buffer a
+workspace registered as reachable through `kube` (`statusBindings`'), and
+`C-r 0` to `C-r 9`, which put the window's cursor at the start of that
+row, and `C-r t` of row 10. -/
 def stagingBindings : List (String × Invocation) :=
   openBindings ++
     [("C-v s", invoke VersionControl.statusName), ("C-v t", invoke VersionControl.toggleName),
@@ -289,7 +291,8 @@ def stagingBindings : List (String × Invocation) :=
       ("C-v m", { command := "set-text", arguments := [.str stagingMessage] }),
       ("C-v n", { command := "set-text", arguments := [.str "edited\n"] }),
       ("C-v d", invoke "disk-changed"),
-      ("C-v D", { command := "disk-changed", arguments := [.bool true] })] ++
+      ("C-v D", { command := "disk-changed", arguments := [.bool true] }),
+      ("C-v k", invoke "kube")] ++
     (List.range 10).map
       (fun row => (s!"C-r {row}", { command := "to-row", arguments := [.nat row] })) ++
     [("C-r t", { command := "to-row", arguments := [.nat 10] })]

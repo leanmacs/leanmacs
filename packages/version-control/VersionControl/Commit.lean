@@ -433,34 +433,17 @@ def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
           buffer := some id.index, pending }
   discard <| id.display view commitName
 
-/-- The workspace of the buffer `call` was made in, its root and label, as
-the command `name` asks it: said and `none` when the buffer has no workspace
-or its location cannot run commands. -/
-def commitWorkspaceOf (call : Call) (name : String) : EditorM (Option (System.FilePath × String)) :=
-  do
-  let state ← editorState
-  let some (workspace, _) := state.workspaceOf? call.target.window.buffer |
-    message s!"{name}: {call.target.buffer.name} has no workspace";
-    return none
-  let cannot := s!"{name}: {workspace.label} cannot run commands"
-  let .local root := workspace.location |
-    message cannot;
-    return none
-  unless workspace.location.can.runCommands do
-    message cannot
-    return none
-  return some (root, workspace.label)
-
-/-- `vc-commit` ("The commands", in the module docs): with a transient's
-arguments, the switches and author of the commit the message buffer will
-send; an author that is not `Name <email>` is said before anything opens. -/
+/-- `vc-commit` ("The commands", in the module docs), under `vc-status`'s
+gate (`readOrder`): with a transient's arguments, the switches and author of
+the commit the message buffer will send; an author that is not `Name
+<email>` is said before anything opens. -/
 def commitCommand (call : Call) : EditorM Unit := do
-  let some (root, label) ← commitWorkspaceOf call commitName | return
+  let some order ← readOrder commitName call | return
   let pending := commitSpecOf .new call
   if let some why := (Request.commit pending).invalid? then
     message s!"{commitName}: {why}"
     return
-  openMessageBuffer root label call.target.window.id pending
+  openMessageBuffer order.root order.label call.target.window.id pending
 
 /-- The message buffer `call` was made in, its workspace's root, label and
 record, as the command `name` asks it; said and `none` when the buffer is

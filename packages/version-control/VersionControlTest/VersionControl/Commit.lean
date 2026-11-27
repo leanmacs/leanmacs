@@ -217,6 +217,18 @@ def commitBufferChecks : List Check :=
                 some "vc-commit-abort: a.lean is not a commit message buffer" &&
               echoOf bare == some s!"vc-commit: {EditorState.scratchName} has no workspace" },
     { name :=
+        "vc-commit in a workspace that cannot run commands says so, and opens no message buffer"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let asked := settledAfter (settledAfter (settledAfter driver "C-o a") "C-v k") "C-v c"
+            ((echoOf asked).map fun echo =>
+                  echo.startsWith "vc-commit: " && echo.endsWith " cannot run commands") ==
+                some true &&
+              (asked.loop.state.findBuffer messageBufferName).isNone },
+    { name :=
         "the vc-commit mode has no role and the leader suffixes c, accept, and k, abort, and is registered with the status buffer's mode, the worktree list's, the review buffer's, the log buffer's and the blame buffer's"
       run :=
         pure <|
