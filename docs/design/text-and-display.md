@@ -1653,8 +1653,12 @@ top-level name of tree-sitter's common highlight captures
 (`syntax.keyword`, `syntax.comment`, …; a dotted capture with no mapping
 of its own is drawn in its first component's face by `Highlight.faceOf`,
 `lean/Editor/Highlight.lean`, whose shipped default is computed from the
-vocabulary's syntax captures); `diff.added`, `diff.removed`,
-`diff.changed`, `gutter`, `review-unexamined` and `block-header`. A feature
+vocabulary's syntax captures); `diff.changed`, `gutter`,
+`review-unexamined` and `block-header`. `diff.added` and `diff.removed`,
+declared ahead too, are drawn now by the version-control gutter's marks and
+the status buffer's hunk lines, beside the status buffer's own
+`vc-status.section` and `diff.hunk-header`
+([version-control.md](version-control.md), "The status buffer"). A feature
 that draws a face not listed adds it to the vocabulary and to the palette
 mapping, and so to every shipped theme.
 

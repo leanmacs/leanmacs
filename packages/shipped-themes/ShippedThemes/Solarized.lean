@@ -96,6 +96,8 @@ dark names, and `+` marks a definition appended after the shared ones
 | `syntax.type` | yellow | yellow | Vim `Type`; Emacs `font-lock-type-face` |
 | `syntax.variable` | base0 | + blue | Vim `Identifier`; Emacs `font-lock-variable-name-face` |
 | `diff.added/removed/changed` | fg green/red/yellow | + green/red/yellow on base02 | Vim `DiffAdd`/`DiffDelete`/`DiffChange`, the default diffmode "normal" (non-GUI branch) |
+| `diff.hunk-header` | cyan on base02 | cyan on base02 | Not covered: shared mapping kept |
+| `vc-status.section` | base1, bold | base1, bold | Not covered: shared mapping kept |
 | `gutter` | base01 on base02 | base01 on base02 | Vim `LineNr`; Emacs `fringe` |
 | `search-match` | base03 on yellow | base03 on yellow | Vim `Search` and Emacs `isearch`: yellow reversed |
 | `review-unexamined` | orange single underline | orange single underline | Neither theme has one. The shared mapping is kept |
