@@ -5129,6 +5129,15 @@ with version control as its first user.
   (`- A` `--author=`), which its suffixes read from their call's arguments
   and send as the commit request's data ([version-control.md](version-control.md),
   "The commit transient and the message buffer").
+- **The third to fifth users**, `vc-fetch-transient`, `vc-pull-transient`
+  and `vc-push-transient`, are magit's fetch, pull and push transients on
+  the status buffer's localleader `f`, `F` and `P` and on `vc-dispatch`'s
+  group Remote: the pull's switch `--rebase` and the push's
+  `--force-with-lease` and `--set-upstream` are fields of the interface's
+  specs, handed to the suffixes as arguments, and the suffixes that pick a
+  remote or a branch ask through the prompt with the remotes the status
+  buffer last read as candidates ([version-control.md](version-control.md),
+  "Fetch, pull and push").
 - **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
   which is a motion under the Vim scheme; keys are written in key notation
   (`- s`, not `-s`); the values are text, with no faces of their own.
@@ -5143,7 +5152,8 @@ and the headless fixture `packages/transient-menu/tests/headless/transient`,
 a transient config defines through the interface, driven by its keys on
 the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
 and the fixture `packages/version-control/tests/headless/vc-dispatch`;
-`vc-commit-transient` by `VersionControlTest.commitTransientChecks`.
+`vc-commit-transient` by `VersionControlTest.commitTransientChecks`; the
+fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`.
 
 ## The ex command line
 

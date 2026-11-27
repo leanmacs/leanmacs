@@ -62,8 +62,9 @@ running`).
   spec, the record's commit in flight set.
 - **`vc-commit-fixup`** and **`vc-commit-squash`**: the unborn refusal; the
   target is the commit of the cursor's row when the command is asked in the
-  workspace's kept status buffer and that row is a commit of Recent
-  commits; then the commit job at once. Otherwise the prompt `Fixup: ` or
+  workspace's kept status buffer and that row is a commit of any commit
+  section (Unpulled, Unpushed or Recent commits); then the commit job at
+  once. Otherwise the prompt `Fixup: ` or
   `Squash: `, its candidates the record's recent commits as their rows
   (`<id8> <subject>`), its continuation `vc-commit-fixup-pick` carrying the
   kind and the transient's arguments; with no recent commits it says so and

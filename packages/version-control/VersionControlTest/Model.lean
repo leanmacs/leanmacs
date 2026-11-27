@@ -12,6 +12,8 @@ import VersionControlTest.VersionControl.Hunk
 import VersionControlTest.VersionControl.Log
 import VersionControlTest.VersionControl.Plumbing
 import VersionControlTest.VersionControl.Porcelain
+import VersionControlTest.VersionControl.Remote
+import VersionControlTest.VersionControl.RemoteTransient
 import VersionControlTest.VersionControl.Review
 import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
@@ -152,6 +154,21 @@ the core's list).
   commit to pick, an empty answer, a dashed revision (one that begins no
   recent id committing as typed), a commit in flight, and a read of
   `HEAD`'s message refused;
+- `remoteJobChecks`: the remote job (`VersionControl/Remote.lean`), on
+  the status buffer's driver with `transient-api`'s fake: a push git
+  refuses writing its output into the output buffer, shown without the
+  focus and said, a second refusal replacing its text, a success making
+  none, a run that could not start said alone, and its order's arguments;
+- `remoteTransientChecks`: the fetch, pull and push transients
+  (`VersionControl/RemoteTransient.lean`), on that driver, its git the
+  job model's and the world after a push the model's: the localleader `P`,
+  `f` and `F` opening them with no git run, push to upstream sending the
+  push and the Unpushed section gone after it, `--force-with-lease` and
+  `--set-upstream` sent when toggled, fetch from upstream fetching its
+  remote alone, pull with and without `--rebase`, fetch all and elsewhere,
+  push elsewhere's candidates and an answer naming no remote, the
+  refusals with no upstream, a second fetch replacing the first, and the
+  pure helpers;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -210,6 +227,8 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.stageHunkChecks ++
     VersionControlTest.commitBufferChecks ++
     VersionControlTest.commitTransientChecks ++
+    VersionControlTest.remoteJobChecks ++
+    VersionControlTest.remoteTransientChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++

@@ -21,9 +21,10 @@
 #   interface package `vc-api` (its backend `git`, the gutter's jobs and the
 #   segment) and reaches a path's workspace through the interface package
 #   `project-api`, both of which it requires, beside the core; it closes
-#   buffers through `buffers-api`, and defines its two transients,
-#   `vc-dispatch` and the commit transient `vc-commit-transient`, through
-#   `transient-api`, which it requires too.
+#   buffers through `buffers-api`, and defines its five transients,
+#   `vc-dispatch`, the commit transient `vc-commit-transient` and the fetch,
+#   pull and push transients `vc-fetch-transient`, `vc-pull-transient` and
+#   `vc-push-transient`, through `transient-api`, which it requires too.
 # - `version-control-test` is its test driver (`lake test`): the tests that
 #   need no Rust library, rooted at `VersionControlTest/Model.lean`. It is no
 #   default target, as the core's `model-test` is not: `mise run lean` links
@@ -81,8 +82,9 @@ name = "buffers-api"
 path = "../buffers-api"
 
 # The interface package of transients: the point a transient is registered
-# at and `define`, through which `vc-dispatch` and `vc-commit-transient` are
-# defined, and the fake its tests open them with.
+# at and `define`, through which `vc-dispatch`, `vc-commit-transient` and the
+# fetch, pull and push transients are defined, and the fake its tests open
+# them with.
 [[require]]
 name = "transient-api"
 path = "../transient-api"

@@ -238,11 +238,13 @@ stage applies:
 (`Editor/Command/Dispatch.lean`, "Read-only buffers"). It fills three
 roles, `refresh` with `vc-status-refresh`, `activate` with
 `vc-status-visit` and `toggle` with `vc-status-toggle`, and has the leader
-suffixes `s`, `u`, `x`, `c`, `w`, `n`, `p`, `^` and `?`: `x` is
+suffixes `s`, `u`, `x`, `c`, `f`, `F`, `P`, `w`, `n`, `p`, `^` and `?`: `x` is
 `vc-status-discard` (magit's key is `k`, which is a motion here), `c` is
 `vc-commit-transient`, the commit transient, whose `c` opens the message
 buffer (`VersionControl/CommitTransient.lean`,
-`VersionControl/Commit.lean`), `w` is
+`VersionControl/Commit.lean`), `f`, `F` and `P` are `vc-fetch-transient`,
+`vc-pull-transient` and `vc-push-transient`, the fetch, pull and push
+transients (`VersionControl/RemoteTransient.lean`), `w` is
 `vc-worktrees`, which opens the worktree list
 (`VersionControl/Worktrees.lean`), `n`, `p` and `^` are the motions, and
 `?` is `vc-dispatch`, the transient that lists the status buffer's commands
@@ -297,6 +299,22 @@ the command `TransientApi.define` registers for it: the status buffer's
 leader suffix `c`. -/
 def commitTransientName : String :=
   "vc-commit-transient"
+
+/-- The name of the fetch transient (`VersionControl/RemoteTransient.lean`),
+the command `TransientApi.define` registers for it: the status buffer's
+leader suffix `f`. -/
+def fetchTransientName : String :=
+  "vc-fetch-transient"
+
+/-- The name of the pull transient, the status buffer's leader suffix
+`F`. -/
+def pullTransientName : String :=
+  "vc-pull-transient"
+
+/-- The name of the push transient, the status buffer's leader suffix
+`P`. -/
+def pushTransientName : String :=
+  "vc-push-transient"
 
 /-- The name the command that opens the worktree list
 (`VersionControl/Worktrees.lean`) is registered under, and the opener
@@ -1547,6 +1565,7 @@ def mode : Mode :=
     roles := [(Role.refresh, refreshName), (Role.activate, visitName), (Role.toggle, toggleName)]
     locals :=
       [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitTransientName),
+        ("f", fetchTransientName), ("F", pullTransientName), ("P", pushTransientName),
         ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName),
         ("?", dispatchName)] }
 

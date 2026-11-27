@@ -32,6 +32,7 @@ import Editor.Text
 import Editor.Workspace
 import FilesApiTest.Fake
 import ProjectApiTest.Fake
+import TransientApiTest.Fake
 import VcApi
 import VcApiTest.Contract
 import VcApiTest.Fake
@@ -45,6 +46,7 @@ import VersionControl.Show
 import VersionControl.Stage
 import VersionControl.Status
 import VersionControlTest.Git.Model
+import VersionControlTest.Support.Git
 
 /-!
 # Model tests: support: VersionControl
@@ -338,6 +340,31 @@ def stagingWrites : Array VersionControl.Request :=
   let none := VersionControl.LineHunk.make 0 0 "" "" "" ""
   #[.stageHunk "" none, .unstageHunk "" none, .commit {}]
 
+/-- The bindings of the transient checks (the commit transient's and the
+remote transients'): the hunk and message buffer
+checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
+(`Minibuffer.acceptName`). -/
+def transientBindings : List (String × Invocation) :=
+  stagingBindings ++ [("C-p y", invoke Minibuffer.acceptName)]
+
+/-- The keys of the transient checks: `transientBindings` over the
+hunk and message buffer checks' commands and `transient-api`'s fake's, with
+the version-control modes registered as a host's registry holds them, so the
+status buffer's localleader is `C-c`. -/
+def transientKeys : Loop.Keys TestScheme.scheme :=
+  let keys :=
+    dispatchKeys transientBindings
+      (stagingCommands ++ dispatchedOf TransientApiTest.fake.registered.commands)
+  let registry :=
+    ({} : Config.Registry).replaceModes .compiled VersionControl.package.registered.modes
+  { keys with
+    maps := fun state view =>
+      registry.activeMaps TestScheme.scheme state view ++ keys.maps state view
+    registered :=
+      { keys.registered with
+        entering := fun name =>
+          (VersionControl.package.registered.modes.find? (·.name == name)).map ([·]) } }
+
 /-- A driver of the hunk and message buffer checks over `repository`
 (`statusDriverOf`), whose git says each revision and path of `missing` is
 not there, by default that the index has no `src/b.lean`, and whose files
@@ -351,6 +378,80 @@ def stagingDriverOf (repository : VersionControl.Model.Repository)
           files :=
             { driver.jobs.files with
               directories := driver.jobs.files.directories.push "/r/src" } } }
+
+/-- The driver of the remote job and remote transient checks over `before`:
+the status buffer's driver (`statusDriverOf`), its git answering `writes`
+and its reads git's over the job model (`VersionControl.Git.handler`), so
+the recent read's ranges and remotes are what git prints of `before`, with
+every job of the version-control registrations (the remote job among
+them), `transientKeys` and the extension points as version control's
+package registers them, so the fetch, pull and push transients are the
+transients of their names; `extra` scripts first, then, for `after`, a
+command and a repository, every script of the repository's job model
+answering once that command has started (`Repository.scriptsAfter`), the
+world after a push, ahead of `before`'s. -/
+def remoteDriverOf (before : VersionControl.Model.Repository)
+    (writes : Array VersionControl.Request := #[])
+    (after : Option (Process.Command × VersionControl.Model.Repository) := none)
+    (extra : Array Process.Script := #[]) : Option TestDriver :=
+  (statusDriverOf before writes #[] stagingJobs transientKeys fun git root =>
+        VersionControl.Git.handler git root).map
+    fun driver =>
+    let afterScripts :=
+      match after with
+      | some (command, repository) => repository.scriptsAfter command "git" "/r" writes
+      | none => #[]
+    { driver with
+      keys :=
+        withExtensionsOf driver.keys
+          #[openAttachPackage, FilesApiTest.fake, BuffersApiTest.fake,
+            ProjectApiTest.fakeWith openFound, VersionControl.package]
+      jobs :=
+        { driver.jobs with
+          processes :=
+            { driver.jobs.processes with
+              scripts := extra ++ afterScripts ++ driver.jobs.processes.scripts } } }
+
+/-- The repository of the remote job's and the remote transients' checks: `main`, holding `src/a.lean`, is
+`l1`, one commit ahead of its upstream `main` of `origin`, whose
+remote-tracking branch is `head`; the remotes `mirror` and `origin` are on
+one served repository, whose `main` is `head`, and both are fetched. -/
+def remoteRepository : VersionControl.Model.Repository :=
+  { VersionControlContract.clean
+      #[("src/a.lean",
+          "one\n")] with
+    commits := #[("head", { files := #[("src/a.lean", "zero\n")] })],
+    parents := #["head"]
+    headId := "l1", headAuthored := { VersionControl.Model.fixedAuthored with subject := "l1" }
+    remotes := #[("mirror", "r"), ("origin", "r")], served := #[("r", #[("main", "head")])]
+    tracking := #[("mirror/main", "head"), ("origin/main", "head")]
+    upstreams := #[("main", "origin", "main")] }
+
+/-- The command a push of `main` to `main` of `origin` runs in `/r`, with
+`switches` before the remote. -/
+def pushRun (switches : Array String := #[]) (destination : String := "main") : Process.Command :=
+  gitNetworkRun (#["push"] ++ switches ++ #["origin", s!"refs/heads/main:refs/heads/{destination}"])
+
+/-- The writes the remote checks expect git to be asked for, each its own
+command line on the job model, exiting 0. -/
+def remoteWrites : Array VersionControl.Request :=
+  #[.push {}, .push { forceWithLease := true },
+    .push { target := some ⟨"origin", "feature"⟩, setUpstream := true },
+    .push { target := some ⟨"origin", "feature"⟩ }, .fetch { remote := some "origin" },
+    .fetch { remote := some "mirror" }, .fetch {}, .pull {}, .pull { rebase := true }]
+
+/-- `remoteRepository` once its push to the upstream has run, as the model
+makes it. -/
+def pushedRepository : VersionControl.Model.Repository :=
+  (VersionControl.Model.handle (.push {}) remoteRepository).2
+
+/-- The remote checks' driver over `repository`, `src/a.lean` opened and the
+status shown, settled; git's answers after a push to the upstream are
+`pushedRepository`'s. -/
+def remoteStart (repository : VersionControl.Model.Repository := remoteRepository)
+    (extra : Array Process.Script := #[]) : Option TestDriver :=
+  (remoteDriverOf repository remoteWrites (some (pushRun, pushedRepository)) extra).map
+    fun driver => settledAfter (settledAfter driver "C-o a") "C-v s"
 
 /-- The bindings of the review buffer checks: the hunk checks', and, under
 `C-t`: `r`, `m`, `n` and `d`, `vc-review` against `base`, against `main`,

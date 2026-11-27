@@ -1027,6 +1027,9 @@ in the major mode `vc-status`.
 | `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
 | `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
 | `vc-commit-transient` | localleader `c` | Opens the commit transient ("The commit transient and the message buffer", below) |
+| `vc-fetch-transient` | localleader `f` | Opens the fetch transient ("Fetch, pull and push", below) |
+| `vc-pull-transient` | localleader `F` | Opens the pull transient ("Fetch, pull and push") |
+| `vc-push-transient` | localleader `P` | Opens the push transient ("Fetch, pull and push") |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
 | `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
@@ -1332,6 +1335,75 @@ real git (`VersionControlTest.Linked.versionControlContractChecks`), a
 hook's lines on both streams with `HEAD` as it was among it. A commit run
 by the checks has git's user from the hostile config, never guessed from
 the host's name.
+
+## Fetch, pull and push: `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`
+
+magit's fetch, pull and push transients
+(`VersionControl/RemoteTransient.lean`), on the status buffer's localleader
+`f`, `F` and `P` and on `vc-dispatch`'s group Remote, defined through the
+interface package `transient-api`. Their keys are magit's, each inside its
+transient:
+
+| Transient | Group | Key | Infix or command | What it does |
+|---|---|---|---|---|
+| `vc-fetch-transient` (Fetch) | Fetch from | `u` | `vc-fetch-upstream` | Fetches the upstream's remote |
+| | | `e` | `vc-fetch-elsewhere` | Asks `Fetch from: `, the remotes as candidates, and fetches the remote picked |
+| | | `a` | `vc-fetch-all` | Fetches every remote |
+| `vc-pull-transient` (Pull) | Arguments | `- r` | `--rebase` | Replays the branch's commits onto the upstream, passed straight to git, with no rebase interface |
+| | Pull from | `u` | `vc-pull-upstream` | Pulls from the upstream: a fast-forward, or with `--rebase` a rebase |
+| `vc-push-transient` (Push) | Arguments | `- f` | `--force-with-lease` | Forces the push only while the remote branch is what its remote-tracking branch holds |
+| | | `- u` | `--set-upstream` | Makes the target the branch's upstream |
+| | Push to | `u` | `vc-push-upstream` | Pushes the branch to its upstream |
+| | | `e` | `vc-push-elsewhere` | Asks `Push to: `, each remote-tracking branch and the branch on each remote lacking it as candidates, and pushes to the remote and branch picked |
+
+- **Each command is gated** as `vc-status` is, and reads the workspace's
+  status record: the upstream the last status read read, the head, and the
+  remotes the last recent read read. With no upstream, the upstream
+  suffixes say so (`vc-push-upstream` points at push elsewhere with
+  `--set-upstream`), with a local upstream `vc-fetch-upstream` says it is
+  not on a remote, and with no remote the elsewhere suffixes say so; none
+  starts a job. The upstream's remote is the longest remote name its name
+  starts with, then `/`, and so is a picked target's split into a remote
+  and a branch; an answer that names no remote is said.
+- **The remote job**, `vc-remote-run` (`VersionControl/Remote.lean`), runs
+  the request through git: one plain run, fed nothing, so its standard
+  input is closed, with git's terminal prompts off ("The git
+  implementation"), so it never waits at a prompt the editor cannot show.
+  It is keyed by the workspace and its operation, `vc-remote-run <fetch |
+  pull | push> <location>`: a second fetch replaces the first in flight,
+  and a push does not cancel a fetch. It is registered reported, so a push
+  or a pull running when the process ends is said stopped by the next
+  start's restore, as a commit is.
+- **What it comes to**: success says `vc-fetch: fetched origin`,
+  `fetched every remote`, `vc-pull: pulled origin/main` or `vc-push:
+  pushed main to origin/main`, and reads the kept status buffer again
+  without showing it, so its head lines and its Unpulled and Unpushed
+  sections show the new state. A refusal of git's writes everything git
+  printed, its standard error then its standard output, into the
+  read-only `*vc-remote-output: <label>*`, made once and its text replaced
+  after, shown for the opener `vc-remote` without the focus, and the echo
+  area says `<name>: <refusal> (output in *vc-remote-output: <label>*)`, as
+  a refused commit does; a run that could not start is said alone. Its
+  store, `vc-remote`, holds the output buffer's number and is not kept
+  across a restart.
+
+Pinned by `VersionControlTest.remoteTransientChecks` on the status
+buffer's driver with `transient-api`'s fake, its git the job model's and
+the world after a push the model's own (`Process.Script.after`): the
+localleader `P` opening the push transient with no git run, push to
+upstream reading the branch and its upstream and pushing `main` to `main`
+of `origin`, said, after which the Unpushed section is gone and the head
+line reads ahead 0; `--force-with-lease` and `--set-upstream` sent when
+toggled; `f`'s fetch from upstream fetching `origin` alone among two
+remotes; `F`'s pull with and without `--rebase`; the prompts and their
+candidates, the refusals with no upstream, and a second fetch replacing
+the first; by `VersionControlTest.remoteJobChecks` (a refused push's
+output buffer and echo, a second refusal replacing its text, none for a
+success, a run that could not start said alone, and the order's
+arguments); and what git does of each request is the version-control
+contract's over real git, with bare repositories in temporary directories
+as the remotes. A headless fixture of the push could not be made: see
+`headless-fixture-born-repository`.
 
 ## The worktree list: `vc-worktrees`
 

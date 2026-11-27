@@ -8,6 +8,8 @@ a heading's files, a file, a hunk or a selection of its lines at a time,
 a discard asked first; the worktree
 list (`vc-worktrees`); `vc-show`, a file at a revision; staging and
 unstaging the hunk on the cursor's line; the message buffer, `vc-commit`;
+fetching, pulling and pushing through the fetch, pull and push transients,
+with the upstream and the commits on each side in `vc-status`;
 the review buffer, `vc-review` and `vc-review-since`; the log, `vc-log`;
 and the blame, `vc-blame`; with their twelve ex names, and the mode
 line's `review` segment. Its reviews are kept across a restart.
@@ -62,8 +64,13 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    [`CommitTransient.lean`](VersionControl/CommitTransient.lean) is
    `vc-commit-transient`, magit's commit transient, on its localleader `c`:
    its switches, its author and each kind of commit (a new one, an amend,
-   an extend, a reword, a fixup, a squash). Both are defined through the
-   interface package `transient-api`.
+   an extend, a reword, a fixup, a squash).
+   [`RemoteTransient.lean`](VersionControl/RemoteTransient.lean) is the
+   fetch, pull and push transients, `vc-fetch-transient`,
+   `vc-pull-transient` and `vc-push-transient`, on its localleader `f`, `F`
+   and `P`, which start the remote job of
+   [`Remote.lean`](VersionControl/Remote.lean). All five are defined
+   through the interface package `transient-api`.
 6. [`VersionControl/Gutter.lean`](VersionControl/Gutter.lean): the gutter's
    jobs, over the core's reconciler (`Editor/Gutter/Track.lean`).
 

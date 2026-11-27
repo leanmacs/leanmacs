@@ -1,18 +1,14 @@
 import BuffersApiTest.Fake
-import Editor.Config.Packages
 import Editor.Extension
 import Editor.InputScheme.Test
 import Editor.Test.Driver
 import Editor.Test.Hosted
 import Editor.Test.Keys
-import Editor.Test.Loop
-import Editor.Test.Minibuffer
 import Editor.Test.Shell
 import Editor.Test.Workspace
 import FilesApiTest.Fake
 import ProjectApiTest.Fake
 import TransientApi
-import TransientApiTest.Fake
 import VcApi
 import VcApiTest.Fake
 import VersionControl.Commit
@@ -30,7 +26,9 @@ driver's root, `VersionControlTest/Model.lean`, runs them; its module doc
 says what each shows. The transient is opened from the status buffer with
 `transient-api`'s fake (`TransientApiTest.fake`), which captures the status
 buffer's window's keys and runs a suffix there, so no implementation package
-is imported. Its driver and keys are this module's, its one user.
+is imported. Its driver is this module's, its one user; its keys
+(`transientKeys`) are the support's, shared with the remote transients'
+checks.
 -/
 
 namespace VersionControlTest
@@ -70,30 +68,6 @@ def transientWrites : Array VersionControl.Request :=
     .commit { flags.allowEmpty := true }, .commit { flags.noVerify := true },
     .commit { flags := { all := true, allowEmpty := true, noVerify := true, signoff := true } },
     .commit { kind := .fixup "HEAD~1" }]
-
-/-- The bindings of the commit transient checks: the hunk and message buffer
-checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
-(`Minibuffer.acceptName`). -/
-def transientBindings : List (String × Invocation) :=
-  stagingBindings ++ [("C-p y", invoke Minibuffer.acceptName)]
-
-/-- The keys of the commit transient checks: `transientBindings` over the
-hunk and message buffer checks' commands and `transient-api`'s fake's, with
-the version-control modes registered as a host's registry holds them, so the
-status buffer's localleader is `C-c`. -/
-def transientKeys : Loop.Keys TestScheme.scheme :=
-  let keys :=
-    dispatchKeys transientBindings
-      (stagingCommands ++ dispatchedOf TransientApiTest.fake.registered.commands)
-  let registry :=
-    ({} : Config.Registry).replaceModes .compiled VersionControl.package.registered.modes
-  { keys with
-    maps := fun state view =>
-      registry.activeMaps TestScheme.scheme state view ++ keys.maps state view
-    registered :=
-      { keys.registered with
-        entering := fun name =>
-          (VersionControl.package.registered.modes.find? (·.name == name)).map ([·]) } }
 
 /-- The driver of the commit transient checks over `repository`: the status
 buffer's driver (`statusDriverOf`), its git answering `transientWrites`,

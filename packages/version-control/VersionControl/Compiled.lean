@@ -7,6 +7,8 @@ import VersionControl.CommitTransient
 import VersionControl.Dispatch
 import VersionControl.Gutter
 import VersionControl.Log
+import VersionControl.Remote
+import VersionControl.RemoteTransient
 import VersionControl.Review
 import VersionControl.Show
 import VersionControl.Stage
@@ -53,7 +55,17 @@ The `version-control` package:
   fixup's and the squash's prompt, and `vc-commit-transient`, the status
   buffer's leader suffix `c`, the command `TransientApi.define` registers
   for the transient `VersionControl.commitTransient`
-  (`VersionControl/CommitTransient.lean`); and `vc-worktrees`, the status
+  (`VersionControl/CommitTransient.lean`); `vc-fetch-upstream`,
+  `vc-fetch-elsewhere` and `vc-fetch-all`, the fetch transient's
+  suffixes, with `vc-fetch-pick`, which no key runs, the continuation of
+  the fetch's prompt, and `vc-fetch-transient`, the status buffer's leader
+  suffix `f`; `vc-pull-upstream`, the pull transient's suffix, and
+  `vc-pull-transient`, its leader suffix `F`; `vc-push-upstream` and
+  `vc-push-elsewhere`, the push transient's suffixes, with `vc-push-pick`,
+  the continuation of the push's prompt, and `vc-push-transient`, its
+  leader suffix `P`, each transient's command the one `TransientApi.define`
+  registers for `VersionControl.fetchTransient`, `pullTransient` and
+  `pushTransient` (`VersionControl/RemoteTransient.lean`); and `vc-worktrees`, the status
   buffer's leader suffix `w`, which opens the worktree list, with
   `vc-worktrees-refresh` and `vc-worktrees-visit`, its mode's `refresh`
   and `activate` (`VersionControl/Worktrees.lean`); and
@@ -68,8 +80,9 @@ The `version-control` package:
   `activate` (`VersionControl/Blame.lean`).
 - **The jobs**: `vc-status-read`, which reads a repository's
   status and shows it (`VersionControl.readWork`), and `vc-status-recent`,
-  which reads `HEAD`'s recent commits for the status buffer's Recent commits
-  section (`VersionControl.recentReadWork`); `vc-status-apply`,
+  which reads `HEAD`'s recent commits, the remotes and, with an upstream,
+  the unpulled and unpushed commits for the status buffer's commit
+  sections (`VersionControl.recentReadWork`); `vc-status-apply`,
   which stages, unstages or discards and then starts a read
   (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
   which read the two sides of a file the status buffer expands and diff
@@ -78,7 +91,9 @@ The `version-control` package:
   `vc-hunk-diff` and `vc-hunk-apply`, the steps of staging a hunk; and
   `vc-commit-run`, which commits, and `vc-commit-message-read`, which reads
   `HEAD`'s message for an amend or a reword
-  (`VersionControl.commitMessageWork`); `vc-worktrees-read`, which reads the
+  (`VersionControl.commitMessageWork`); `vc-remote-run`, which fetches,
+  pulls or pushes (`VersionControl.remoteWork`,
+  `VersionControl/Remote.lean`); `vc-worktrees-read`, which reads the
   worktree list and shows it (`VersionControl.listWork`), and
   `vc-worktree-find`, which finds a listed worktree's workspace and opens
   its status (`VersionControl.visitFindWork`); `vc-review-read` and
@@ -87,12 +102,13 @@ The `version-control` package:
   shows it (`VersionControl.logReadWork`), and `vc-blame-read`, which reads a
   blame and shows it (`VersionControl.blameReadWork`). A host that is not handed them shows no
   status, and says so when one is asked for. `vc-status-apply`,
-  `vc-hunk-apply` and `vc-commit-run` are reported: one running when the
-  process ends is said stopped by the next start's restore.
+  `vc-hunk-apply`, `vc-commit-run` and `vc-remote-run` are reported: one
+  running when the process ends is said stopped by the next start's
+  restore.
 - **Kept across a restart**: a workspace's reviews (`vc-review`), their
   rounds and decisions, the number of their review buffer dropped, which
-  means nothing in the next process. Not the status, commit, worktree and
-  log records, which hold buffer numbers.
+  means nothing in the next process. Not the status, commit, remote,
+  worktree and log records, which hold buffer numbers.
 - **The modes**: `vc-status`, the status buffer's major mode
   (`VersionControl.mode`), `vc-commit`, the message buffer's
   (`VersionControl.commitMode`), `vc-worktrees`, the worktree list's
@@ -124,8 +140,9 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
-It registers two transients at `transient-api`'s point
-`TransientApi.Transient`, `vc-dispatch` and `vc-commit-transient`, through
+It registers five transients at `transient-api`'s point
+`TransientApi.Transient`, `vc-dispatch`, `vc-commit-transient`,
+`vc-fetch-transient`, `vc-pull-transient` and `vc-push-transient`, through
 `TransientApi.define`, which needs an implementation of `transient-open`
 (the default package `transient-menu`) to open them.
 
@@ -151,7 +168,7 @@ Pinned by `VersionControlTest.versionControlPackageChecks` and
 namespace Editor.VersionControl
 
 /-- The package `version-control`: the status buffer's commands and those
-of the buffers it opens, their jobs, their modes, the mode line's segment
+of the buffers it opens and the transients it defines, their jobs, their modes, the mode line's segment
 `review`, the `vc-…` ex names, and the backend `git` at `VcApi.Backend`. -/
 def package : Package :=
   { name := "version-control"
@@ -183,6 +200,17 @@ def package : Package :=
       commandWith squashName squashCommand
       commandWith fixupPickName fixupPickCommand
       TransientApi.define commitTransient
+      commandWith fetchUpstreamName fetchUpstreamCommand
+      commandWith fetchElsewhereName fetchElsewhereCommand
+      commandWith fetchAllName fetchAllCommand
+      commandWith fetchPickName fetchPickCommand
+      TransientApi.define fetchTransient
+      commandWith pullUpstreamName pullUpstreamCommand
+      TransientApi.define pullTransient
+      commandWith pushUpstreamName pushUpstreamCommand
+      commandWith pushElsewhereName pushElsewhereCommand
+      commandWith pushPickName pushPickCommand
+      TransientApi.define pushTransient
       commandWith worktreesName worktreesCommand
       commandWith worktreesRefreshName worktreesRefreshCommand
       commandWith worktreesVisitName worktreesVisitCommand
@@ -207,6 +235,7 @@ def package : Package :=
       workJob hunkApplyJob hunkApplyWork (reported := true)
       workJob commitJob commitWork (reported := true)
       workJob commitMessageJob commitMessageWork
+      workJob remoteJob remoteWork (reported := true)
       workJob worktreesReadJob listWork
       Extension.workJob ProjectApi.Workspaces worktreeFindJob visitFindWork
       workJob reviewReadJob reviewReadWork
