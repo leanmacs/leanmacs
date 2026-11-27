@@ -133,7 +133,8 @@ the core's list).
 - `commitTransientChecks`: the commit transient
   (`VersionControl/CommitTransient.lean`), on the status buffer's driver
   with `transient-api`'s fake: the localleader `c` opening it, commit with
-  `--signoff` and with no switch, amend filling the message buffer with
+  `--signoff` and with no switch, each other switch sending its own
+  argument and the four together, amend filling the message buffer with
   `HEAD`'s full message and sending an amend once accepted, reword, extend
   starting the commit at once, the amending kinds refused on an unborn
   branch with no job, a fixup and a squash of the commit row under the

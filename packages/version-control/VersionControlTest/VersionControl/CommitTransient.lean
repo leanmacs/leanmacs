@@ -66,7 +66,9 @@ def transientWrites : Array VersionControl.Request :=
   #[.commit {}, .commit { flags.signoff := true }, .commit { kind := .amend },
     .commit { kind := .reword }, .commit { kind := .extend },
     .commit { kind := .fixup baseCommitId }, .commit { kind := .squash baseCommitId },
-    .commit { author := some "b <b@example.com>" }]
+    .commit { author := some "b <b@example.com>" }, .commit { flags.all := true },
+    .commit { flags.allowEmpty := true }, .commit { flags.noVerify := true },
+    .commit { flags := { all := true, allowEmpty := true, noVerify := true, signoff := true } }]
 
 /-- The bindings of the commit transient checks: the hunk and message buffer
 checks' (`stagingBindings`), and `C-p y`, which accepts the open prompt
@@ -152,6 +154,21 @@ def commitTransientChecks : List Check :=
                     stagingMessage.toUTF8)] &&
               echoOf accepted == some "vc-commit: committed Subject line" &&
               fedOf plain == #[(gitCommitRun, stagingMessage.toUTF8)] },
+    { name :=
+        "each of the switches - a, - e and - n toggled alone before commit sends its own argument, --all, --allow-empty or --no-verify, and the four together send all four, in the order git is run with"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let fedWith (switches : String) :=
+              fedOf (settledAfter (settledAfter start s!"C-c c {switches} c") "C-v m C-v y")
+            let commitWith (arguments : Array String) :=
+              #[(gitCommitWith (#["--file=-", "--cleanup=whitespace"] ++ arguments),
+                  stagingMessage.toUTF8)]
+            [("- a", #["--all"]), ("- e", #["--allow-empty"]), ("- n", #["--no-verify"]),
+                  ("- a - e - n - s", #["--all", "--allow-empty", "--no-verify", "--signoff"])].all
+              fun (switches, arguments) => fedWith switches == commitWith arguments },
     { name :=
         "criterion: amend opens the message buffer filled with HEAD's full message, subject and body, and starts no commit until its accept, which feeds git commit --amend --file=- --cleanup=whitespace the buffer's text"
       run :=

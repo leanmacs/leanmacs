@@ -1170,7 +1170,8 @@ the message, as it is.
 
 Pinned by `VersionControlTest.commitTransientChecks` on the models, the
 status buffer's driver with `transient-api`'s fake (the localleader `c`
-opening the transient, commit with `--signoff` sending it, amend filling
+opening the transient, commit with `--signoff` sending it and each other
+switch sending its own argument, amend filling
 the buffer with `HEAD`'s whole message and sending an amend once accepted,
 reword, extend starting the commit at once, the amending kinds refused on
 an unborn branch with no job, a fixup and a squash of the commit row under
