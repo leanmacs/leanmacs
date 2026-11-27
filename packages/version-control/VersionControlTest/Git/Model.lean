@@ -13,7 +13,8 @@ prints it with the git implementation's flags, so the real parser reads the
 model's status (`VersionControl/Porcelain.lean`),
 `Repository.worktreePorcelain` the worktree list, `Repository.logPrinted`
 `HEAD`'s log as the log's format prints it, `Repository.logRangePrinted` a
-log range, and `remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted`,
+log range, `branchesPrinted` the local branches' refs, and
+`remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted`,
 `upstreamPrinted` and `upstreamConfigPrinted` what the remotes', the
 upstream's and the configured upstreams' reads print;
 `blobId` names a blob as
@@ -141,6 +142,12 @@ prints of `base..tip` in `repository`, at most `limit` commits, as
 def logRangePrinted (repository : Repository) (base tip : String) (limit : Nat) : ByteArray :=
   printedLog ((repository.logRangeOf base tip limit).toOption.getD #[])
 
+/-- What the branch list read (`Git.branchArguments`) prints of
+`repository`: each local branch's full ref a line, in byte order; none for
+an unborn checked-out branch. -/
+def branchesPrinted (repository : Repository) : ByteArray :=
+  String.join (repository.branchNames.toList.map (s!"refs/heads/{·}\n")) |>.toUTF8
+
 /-- What `git remote` prints of `repository`: each remote's name a line, in
 byte order. -/
 def remotesPrinted (repository : Repository) : ByteArray :=
@@ -208,9 +215,13 @@ or exits 1 detached, and the upstream's read of that branch prints
 `upstreamPrinted`; the read of the configured upstreams prints
 `upstreamConfigPrinted`, or exits 1 with none; the resolve of `@{upstream}` prints the upstream's
 commit, or exits 1, and the two ranges the status buffer's recent read asks
-(`StatusTree.upstreamLimit` commits each way) print `logRangePrinted`; and
+(`StatusTree.upstreamLimit` commits each way) print `logRangePrinted`; the
+branch list read prints `branchesPrinted`, and the existence read of each
+local branch (`Git.branchExistsArguments`) its commit; and
 a fetch, a pull or a push of `writes` runs as `Git.networkCommand` with the
-arguments the repository's upstream and branch give, exiting 0. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+arguments the repository's upstream and branch give, exiting 0; a branch
+write of `writes` exits 0 on its command line: a checkout and a create that
+checks out as `Git.worktreeCommand`, the others as `Git.command`. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
 discard of files or of untracked files for exactly its paths, and so does
 its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
@@ -221,6 +232,8 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
     { command := Git.command git root arguments, reply := ran stdout }
   let network (arguments : Array String) : Process.Script :=
     { command := Git.networkCommand git root arguments, reply := ran .empty }
+  let switch (arguments : Array String) : Process.Script :=
+    { command := Git.worktreeCommand git root arguments, reply := ran .empty }
   let exits (arguments : Array String) : Process.Script :=
     { command := Git.command git root arguments
       reply := .ok { exit := .code 1, stdout := .empty, stderr := .empty } }
@@ -283,6 +296,16 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                     | none =>
                       repository.upstreamOf
                   return network (Git.pushArguments spec branch remote s!"refs/heads/{merge}")
+                | .checkout target => some (switch (Git.checkoutArguments target))
+                | .createBranch spec =>
+                  some
+                    (if spec.checkout then switch (Git.createArguments spec)
+                    else script (Git.createArguments spec) .empty)
+                | .renameBranch old new => some (script (Git.renameArguments old new) .empty)
+                | .deleteBranch spec =>
+                  some (script (Git.deleteBranchArguments spec.name spec.force) .empty)
+                | .setUpstream branch upstream =>
+                  some (script (Git.setUpstreamArguments branch upstream) .empty)
                 | _ => none) ++
             files.flatMap
               (fun (revision, path, content) =>
@@ -301,7 +324,11 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
               script (Git.logArguments repository.headId StatusTree.recentLimit)
                 (repository.logPrinted StatusTree.recentLimit),
               script Git.remoteListArguments repository.remotesPrinted,
-              script Git.remoteRefsArguments repository.remoteRefsPrinted] ++
+              script Git.remoteRefsArguments repository.remoteRefsPrinted,
+              script Git.branchArguments repository.branchesPrinted] ++
+            (repository.branchNames.filterMap fun branch =>
+              (repository.branchTip branch).map fun id =>
+                script (Git.branchExistsArguments branch) s!"{id}\n".toUTF8) ++
             upstreamReads ++
             #[match repository.upstreamConfigPrinted with
               | some printed => script Git.upstreamConfigArguments printed

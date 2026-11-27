@@ -202,6 +202,25 @@ def versionControlPlumbingChecks : List Check :=
             (VersionControl.Plumbing.parseBranchConfig "main" (ByteArray.mk #[0xff, 0])).toOption ==
               none },
     { name :=
+        "the branches take each local branch's upstream from the configuration, refs/heads/ dropped, a branch whose name holds / among them, a configured branch with no ref passed over, a branch with none having none; a configuration that is not UTF-8 is refused"
+      run :=
+        pure <|
+          let config :=
+            "branch.main.remote\norigin\x00branch.main.merge\nrefs/heads/main\x00" ++
+              "branch.team/x.remote\n.\x00branch.team/x.merge\nrefs/heads/main\x00" ++
+              "branch.gone.remote\norigin\x00branch.gone.merge\nrefs/heads/gone\x00"
+          let remotes : Array VersionControl.Remote :=
+            #[{ name := "origin", branches := #["main"] }]
+          (VersionControl.Plumbing.branchesOf #["main", "side", "team/x"] config.toUTF8
+                  remotes).toOption ==
+              some
+                { locals :=
+                    #[{ name := "main", upstream := some ⟨"origin", "main"⟩ }, { name := "side" },
+                      { name := "team/x", upstream := some ⟨".", "main"⟩ }]
+                  remotes } &&
+            (VersionControl.Plumbing.branchesOf #["main"] (ByteArray.mk #[0xff, 0]) #[]).toOption ==
+              none },
+    { name :=
         "a batch naming an id missing, an object that is not a blob, or content cut short is refused"
       run :=
         pure <|

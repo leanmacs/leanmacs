@@ -88,7 +88,7 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `commit spec` | Nothing; the commit `spec` asks for is made: by its kind, `HEAD` a new commit of the index with its message, or `HEAD` replaced (amended with the index and its message, extended with the index and `HEAD`'s message, reworded with `HEAD`'s tree and its message, the index left), or a fixup or squash of a target, `fixup! ` or `squash! ` and the target's subject; with its switches (`--all`, `--allow-empty`, `--no-verify`, `--signoff`) and an author, `Name <email>` |
 | `fullMessage revision` | The message of the commit `revision` names, as stored, subject and body. A name that is not a commit, an unborn `HEAD` among them, refuses it |
 | `worktrees` | Every worktree of the repository, each its path and what is checked out there: the main one first, then the linked ones in path order. A bare main repository is no worktree; a worktree whose directory is gone is still listed |
-| `branches` | Every local branch's name, in byte order; an unborn branch has no commit and is not one |
+| `branches` | Every local branch, in byte order, each with its upstream as its configuration holds it (`.` for a local branch), and the remotes as `remotes` gives them; an unborn branch has no commit and is not one |
 | `changes revision against` | The merge base's id of `revision` and `against`, the id `revision` resolved to (its tip), and every path whose content differs between that base and `revision`, with both contents; against `""`, no base, every file of `revision` added. A name that is not a commit, or two with no merge base, refuse it |
 | `addWorktree path branch start` | Nothing; a worktree at `path`, on a new branch `branch` made at `start`, or on the existing branch `branch` without a start |
 | `removeWorktree path` | Nothing; the linked worktree at `path` and its directory are gone, its branch kept |
@@ -101,6 +101,11 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `push spec` | Nothing; the checked-out branch's commit is the upstream's branch, or a picked remote's branch, its remote-tracking branch with it, `--force-with-lease` and `--set-upstream` as asked |
 | `remotes` | Every remote, in byte order, each with its remote-tracking branches, `HEAD` left out |
 | `logRange base tip limit` | `tip` and its first parents that are not ancestors of `base`, newest first, at most `limit`, each as `log` gives it |
+| `checkout target` | Nothing; a local branch is checked out, or a remote-tracking branch made a local branch of its name, tracking it, and checked out. A name no local branch has, a branch another worktree has, and a change the checkout would overwrite refuse it |
+| `createBranch spec` | Nothing; a branch `name` made at `start`, with no upstream, and checked out when `checkout` |
+| `renameBranch old new` | Nothing; the local branch `old` is `new`, its upstream carried, the checked-out one too |
+| `deleteBranch spec` | Nothing; the local branch and its upstream are gone. A branch checked out in any worktree refuses it, and one not fully merged without `force` (`notMerged`) |
+| `setUpstream branch upstream` | Nothing; `upstream`, a remote-tracking branch or a local one (`.`), is the branch's upstream |
 
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings.
@@ -251,6 +256,23 @@ request in `JobM`, run with `Program.runM` inside a job.
   would overwrite. A push to a remote branch that is not an ancestor of
   the commit is refused unless `--force-with-lease`, which forces it only
   when the remote branch is what its remote-tracking branch holds.
+- **Branches grow by data**: a checkout's target, a new branch's start and
+  whether it is checked out, and a delete's force are data of the five
+  requests. Each refusal comes in the order git meets it. A checkout of a
+  name no local branch has is refused, a name only a remote has among
+  them, so a checkout never guesses a remote branch; a remote branch is
+  checked out by naming it, and makes a local branch tracking it, refused
+  when a local branch has its name. A checkout over a change in the index
+  or the working tree, or an untracked file, that it would overwrite is
+  refused with what the system said, and nothing moves; a change to a path
+  equal in both commits is carried. A new branch never takes an upstream:
+  without checking out, a taken name is refused before a start that is not
+  there, and checked out, the start first, a refused checkout leaving no
+  branch. A rename carries the upstream. A delete is refused for a branch
+  checked out in any worktree, then for one that is not there, then,
+  without force, for one not fully merged: its commit not an ancestor of
+  its upstream's, when it has one that is there, else of `HEAD`'s. Setting
+  an upstream that is not there is refused.
 - **Network requests never wait for input**: an implementation turns its
   own prompts off, so a request that needs a password is refused, its
   output kept, never left waiting at a prompt the editor cannot show.
@@ -259,14 +281,19 @@ request in `JobM`, run with `Program.runM` inside a job.
   unpulled and unpushed.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
   start, a range's base and tips, a fetch's remote, a push's target, a log
-  range's names), which a system could read as an option, and a worktree path that
+  range's names, and every name of a checkout, a new branch, a rename, a
+  delete and a set upstream), which a system could read as an option, and a worktree path that
   is not absolute are refused before anything runs, as `invalid`. One pure
   function, `Request.invalid?`, says so, and the model and git both call it
   first, so they cannot disagree.
 - **Errors are values**: the system could not be run (missing, denied,
   past its time or output limit), it ran and refused (its exit and its
-  standard error), what it printed cannot be read, or the request was
-  refused before anything ran.
+  standard error), what it printed cannot be read, the request was
+  refused before anything ran, or a delete without force was refused
+  because the branch is not fully merged (`notMerged`, with what the system
+  said), a refusal of its own because the status buffer offers to force
+  it, and the system's wording is localized and has changed between
+  versions.
 
 The interface grows by data, one request at a time, with the phase that
 first uses it: a file at a revision and what to watch came with the gutter
@@ -276,7 +303,10 @@ worktree with worktree lifecycle, a log, a blame and a range-diff with
 the history views, discarding with the magit-porcelain roadmap's
 stage and discard at every level, a commit's kinds and full message with
 its commit transient, and fetching, pulling, pushing, the remotes, a log
-range and the status's upstream with its remotes phase. Each comes with its reply type, a clause
+range and the status's upstream with its remotes phase, and checking out,
+making, renaming and deleting a branch and setting its upstream, with the
+branches' upstreams and the remote branches, with its branch transient.
+Each comes with its reply type, a clause
 of the model, a clause of the git implementation and a property of the
 contract.
 
@@ -371,6 +401,27 @@ module doc: one object store; a fetch never prunes or carries tags, and
 makes no `refs/remotes/<r>/HEAD`; a rebase that conflicts or meets a
 merge; `rebase.autoStash`; a lease to a local upstream.
 
+Its branches (magit-porcelain phase 6) are its local branches, each with
+its upstream, and its remotes. A checkout and a create that checks out
+share one switch: refused with status 1, git's message, when a path whose
+content differs between the two commits is changed in the index or the
+working tree, or untracked on disk; otherwise the branch left keeps its
+commit, `HEAD` moves to the target's, and a path equal in both commits
+keeps its changes. A checkout of a local branch refuses a name that is no
+local branch and a branch a linked worktree has; one of a remote-tracking
+branch refuses one not tracked or whose name a local branch has, and makes
+the branch tracking it. A create refuses in the order of git's two
+commands: `git branch` a taken name before an unknown start, `git switch
+-c` the start first. A rename carries the upstream and renames the
+checked-out branch, an unborn one too. A delete refuses a branch checked
+out anywhere, then a missing one, then, without force, one not merged as
+git's `branch_merged` decides: its commit among the ancestors of its
+upstream's commit, when that is there, else of `HEAD`'s. A set upstream
+refuses a branch that is not born and an upstream that is not there. Its
+gaps are named in its module doc: git carries a local change whose
+content equals the target's, which the model refuses; a branch name's
+format is left to git; an upstream whose remote is gone.
+
 The model also prints its status as git prints it with the git
 implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
@@ -388,7 +439,11 @@ answers the reads of the remotes phase: the remotes' two reads, the head
 ref's and the upstream's reads, the resolve of `@{upstream}` and the two
 ranges the status buffer's recent read asks, each printed as git prints
 it, and a fetch, a pull or a push a test names, run as the network command
-with the arguments the repository's upstream gives, exiting 0. Its scripts
+with the arguments the repository's upstream gives, exiting 0; and of the
+branches phase: the branch list read, the existence read of each local
+branch, printing its commit, and each branch write a test names, exiting
+0 on its command line, a checkout's and a checked-out create's under the
+worktree command. Its scripts
 can be tagged to answer only once a write has started
 (`Repository.scriptsAfter`), so a driver's git answers as the repository
 is after a push.
@@ -418,9 +473,10 @@ the repository it starts from, run three ways:
   (`apply.whitespace=fix`) and its context matched loosely
   (`apply.ignoreWhitespace=change`), and a message's `#` lines stripped
   (`commit.cleanup=strip`), remote branches guessed for a new worktree
-  (`worktree.guessRemote`) and every new branch tracking its start
-  (`branch.autoSetupMerge=always`), neither of which may change what is
-  made, every commit but `HEAD`'s ignored by blame
+  (`worktree.guessRemote`) and for a checkout of a name only a remote has
+  (`checkout.defaultRemote=origin`), which `--no-guess` pins away, and
+  every new branch tracking its start (`branch.autoSetupMerge=always`),
+  which `--no-track` pins away, none of which may change what is made, every commit but `HEAD`'s ignored by blame
   (`blame.ignoreRevsFile`), and a pull that rebases (`pull.rebase=true`)
   and a push to `mirror` (`remote.pushDefault=mirror`), neither of which
   may change what a pull or a push does; with a user, which no commit runs without, and
@@ -545,6 +601,27 @@ remote has moved and forcing after a fetch, refuse a plain push of a
 diverged branch and each push refusal in git's order; and list the
 remotes, `HEAD` left out.
 
+The properties of the branches (magit-porcelain phase 6) never write an
+id either: ids come from `log`, and a branch's upstream from the
+`branches` reply. Their repository has a merged branch `topic`, an
+unmerged one `side` and a branch only `origin` has, `feature`. They list
+the branches with their upstreams, a local one `.`, and the remotes, one
+with no branch among them; check out a local branch, `HEAD` moving to its
+commit and its files with it; refuse a name only a remote has, which
+fails if the command line stops pinning `checkout.defaultRemote` away;
+check out the remote-only branch as a local branch tracking it, and refuse
+it a second time; refuse a checkout over a changed file, nothing moving,
+and carry a change staged to a path equal in both commits; create a branch
+and check it out at a parent taken from the log, and one not checked out,
+each with no upstream under the hostile `branch.autoSetupMerge=always`,
+each refusal in its command's order; rename a branch, its upstream
+carried, and the checked-out one; refuse an unmerged branch's delete
+without force as not fully merged, then force it; delete a branch merged
+into `HEAD` and one merged to its upstream alone without force, and refuse
+the checked-out branch's and a missing one's; set a remote and a local
+upstream, refusing one that is not there and a missing branch; and refuse
+a dashed name in each before anything runs.
+
 The properties of a branch's history never compare an id with a written
 one: ids come from replies, and authors, times and subjects are compared.
 A log lists a branch's commits through a merge, each with its parents and
@@ -566,7 +643,7 @@ and message.
 Each run is one `Process.runWithin` in the repository's root, or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
 blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`,
-`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes` and `logRange`, which run several, so the child gets its directory's
+`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes`, `logRange`, `branches` and a refused `deleteBranch`, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
 
@@ -587,7 +664,7 @@ cancelled. No binding is added.
 | commit's switches | After the kind's: `--all` (never for a reword), `--allow-empty`, `--no-verify`, `--signoff`, in that order, then `--author=<author>` |
 | fullMessage | The name resolved, then `git cat-file commit <id>`, the message read after the headers' empty line |
 | worktrees | `git worktree list --porcelain -z` |
-| branches | `git for-each-ref --format=%(refname) refs/heads/` |
+| branches | `git for-each-ref --format=%(refname) refs/heads/`, `git config -z --get-regexp ^branch\..*\.(remote|merge)$` (exit 1 is none set), then the remotes' two reads |
 | changes | `git rev-parse --verify --quiet <name>^{commit}` for each name, `git merge-base <R> <A>`, `git diff-tree -r -z --no-renames <M> <R>`, then `git cat-file --batch` fed each distinct blob id, one a line; against `""`, `git hash-object -t tree --stdin` fed nothing in place of the merge base |
 | log | The name resolved, then `git rev-list --first-parent --max-count=<limit> --no-commit-header --encoding=UTF-8 --format=%H%x00%P%x00%an%x00%at%x00%s <id> --` |
 | blame | The name resolved, `git rev-parse --verify --quiet <id>:<path>` (exit 1 is none), then `git blame --porcelain --ignore-revs-file= <id> -- <path>` |
@@ -602,6 +679,11 @@ cancelled. No binding is added.
 | push | To the upstream, the same two reads; elsewhere the first alone; then `git push [--force-with-lease] [--set-upstream] <remote> refs/heads/<b>:<ref>` |
 | remotes | `git remote`, then `git for-each-ref --format=%(refname) refs/remotes/` |
 | logRange | Each name resolved, then `git rev-list --first-parent --max-count=<limit> --no-commit-header --encoding=UTF-8 --format=… <tip> ^<base> --` |
+| checkout | `git switch --no-guess <b>`, or of a remote-tracking branch `git switch --track -c <b> refs/remotes/<r>/<b>`, as making a worktree runs |
+| createBranch | `git branch --no-track <name> <start>`, or checked out `git switch --no-track -c <name> <start>`, as a checkout runs |
+| renameBranch | `git branch -m <old> <new>` |
+| deleteBranch | `git branch -d <b>`, or forced `git branch -D <b>`; refused with status 1 without force, `git rev-parse --verify --quiet refs/heads/<b>` and the worktree list |
+| setUpstream | `git branch --set-upstream-to=<ref> <b>`, `<ref>` `refs/heads/<x>` for `.`, else `refs/remotes/<r>/<x>` |
 
 - git runs under the user's config, so each flag pins what that config
   could change: `-z` ends each record with a NUL and never quotes a path;
@@ -713,7 +795,21 @@ cancelled. No binding is added.
   `prunable` and attributes a later git may add are ignored.
 - **The branches** are read as full ref names with `refs/heads/` stripped,
   never `%(refname:short)`, which git shortens differently when a tag
-  shares a branch's name.
+  shares a branch's name; each takes its upstream from the configuration
+  as the status's upstream does, so the two never disagree.
+- **A branch write** pins what the user's config could change:
+  `--no-guess` pins `checkout.guess`, so a checkout of a name only a remote
+  has is refused, never made from it, and `--no-track` pins
+  `branch.autoSetupMerge`, so a new branch never takes an upstream; a
+  remote-tracking branch and an upstream are named by their full refs, so
+  a local branch named like a remote-tracking one is never read in its
+  place. A checkout, and a create that checks out, run as making a
+  worktree runs, under the commit's environment and the worktree time
+  limit: git runs the `post-checkout` hook, and a large tree takes time.
+  A delete without force that git refuses with status 1 is `notMerged`
+  when the branch exists and no worktree has it checked out, the only
+  refusal of that status git's branch.c has left once those two hold; its
+  wording, localized and changed between versions, is never read.
 - **A change** resolves each name first, so the merge base and the diff are
   of one pair of commits even if a branch moves meanwhile. `diff-tree` is
   plumbing: no textconv, external diff or colour, and `--no-renames` also

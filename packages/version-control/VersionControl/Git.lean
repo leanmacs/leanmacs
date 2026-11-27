@@ -16,8 +16,10 @@ when git names an upstream, `fileAt`, which is two, `changes`, which is
 five, or four against no base, `addWorktree`, which is up to three, `log`,
 which is two, `blame`, which is up to three, `rangeDiff`, which is
 four, `fullMessage`, which is two, `pull` and `push` to the upstream,
-which are three, `push` elsewhere and `remotes`, which are two, and
-`logRange`, which is three, so the child gets its directory's environment, and
+which are three, `push` elsewhere and `remotes`, which are two,
+`logRange`, which is three, `branches`, which is four, and `deleteBranch`
+refused without force, which is three, so the child gets its directory's
+environment, and
 is killed with its process group when the job is cancelled. No new binding is needed. Its model is
 `VersionControl/Model.lean`, and both are held to the contract
 (`VersionControl/Contract.lean`).
@@ -139,10 +141,39 @@ change:
   which never quotes a path, read by `parseWorktrees`
   (`VersionControl/Plumbing.lean`): a bare main repository is
   dropped, the linked worktrees sorted by path after the first.
-- **branches**: `git for-each-ref --format=%(refname) refs/heads/`, each
-  full name with `refs/heads/` stripped (`parseBranches`), never
-  `%(refname:short)`, which git shortens differently when a tag shares a
-  branch's name.
+- **branches**: four runs. `git for-each-ref --format=%(refname)
+  refs/heads/`, each full name with `refs/heads/` stripped
+  (`parseBranches`), never `%(refname:short)`, which git shortens
+  differently when a tag shares a branch's name; the configured upstreams
+  (`upstreamConfigArguments`, an exit of 1 none set); and the remotes' two
+  reads (below). Each branch takes its upstream from the configuration
+  through `parseBranchConfig`, as the status's does, so the two never
+  disagree (`Plumbing.branchesOf`).
+- **checkout**: a local branch `git switch --no-guess <b>`, where
+  `--no-guess` pins `checkout.guess`, so a name only a remote has is
+  refused (128), never made from it; a remote-tracking branch `git switch
+  --track -c <b> refs/remotes/<r>/<b>`, its full ref, so a local branch
+  named like it is never read in its place. Each runs as making a worktree
+  does (`worktreeCommand`, `worktreeTime`): git runs the `post-checkout`
+  hook, and a large tree takes time. A checkout over a local change is
+  git's refusal (1), with what it said.
+- **createBranch**: `git branch --no-track <name> <start>`, plain, or
+  checked out `git switch --no-track -c <name> <start>` as a checkout
+  runs. `--no-track` pins `branch.autoSetupMerge`, so a new branch never
+  takes an upstream.
+- **renameBranch**: `git branch -m <old> <new>`, which carries the
+  branch's configuration.
+- **deleteBranch**: `git branch -d <b>`, or forced `git branch -D <b>`. A
+  delete without force git refuses with status 1 is read by two plumbing
+  runs: when `git rev-parse --verify --quiet refs/heads/<b>`
+  (`branchExistsArguments`) exits 0 and the worktree list shows no
+  worktree on the branch, the reply is `notMerged b` with git's standard
+  error, since once the branch exists and is checked out nowhere git's
+  branch.c has no other refusal of that status left; otherwise it is git's
+  refusal. git's wording is never read: it is localized and has changed.
+- **setUpstream**: `git branch --set-upstream-to=<ref> <b>`, `<ref>` the
+  full `refs/heads/<x>` for a local upstream (`.`) and
+  `refs/remotes/<r>/<x>` otherwise.
 - **changes**: `git rev-parse --verify --quiet <name>^{commit}` for each
   name, so the merge base and the diff are of one pair of commits even if
   a branch moves meanwhile; an exit of 1 is `<name> is not a commit`, with
@@ -579,10 +610,41 @@ def emptyTreeArguments : Array String :=
 def branchExistsArguments (branch : String) : Array String :=
   #["rev-parse", "--verify", "--quiet", s!"refs/heads/{branch}"]
 
-/-- The arguments that delete the local branch `branch`, which git refuses
-while a worktree has it checked out. -/
-def deleteBranchArguments (branch : String) : Array String :=
-  #["branch", "-D", branch]
+/-- The arguments that delete the local branch `branch`, forced (`-D`) or
+not (`-d`, refused for a branch not fully merged); git refuses either while
+a worktree has it checked out. -/
+def deleteBranchArguments (branch : String) (force : Bool) : Array String :=
+  #["branch", if force then "-D" else "-d", branch]
+
+/-- The arguments of a checkout of `target`: a local branch with
+`--no-guess`, which pins `checkout.guess`, so a name only a remote has is
+refused, never made from it; a remote-tracking branch as a new local branch
+of its name tracking it, named by its full ref, so a local branch named like
+it is never read in its place. -/
+def checkoutArguments : CheckoutTarget → Array String
+  | .branch name => #["switch", "--no-guess", name]
+  | .remote target =>
+    #["switch", "--track", "-c", target.branch, s!"refs/remotes/{target.remote}/{target.branch}"]
+
+/-- The arguments that make the branch `spec` asks for: `git switch -c` when
+it is checked out, `git branch` otherwise, each with `--no-track`, which
+pins `branch.autoSetupMerge`. -/
+def createArguments (spec : BranchSpec) : Array String :=
+  if spec.checkout then #["switch", "--no-track", "-c", spec.name, spec.start]
+  else #["branch", "--no-track", spec.name, spec.start]
+
+/-- The arguments that rename the local branch `old` to `new`. -/
+def renameArguments (old new : String) : Array String :=
+  #["branch", "-m", old, new]
+
+/-- The arguments that make `upstream` the local branch `branch`'s upstream,
+named by its full ref: `refs/heads/<b>` for a local one (`.`), else
+`refs/remotes/<r>/<b>`. -/
+def setUpstreamArguments (branch : String) (upstream : RemoteBranch) : Array String :=
+  let ref :=
+    if upstream.remote == "." then s!"refs/heads/{upstream.branch}"
+    else s!"refs/remotes/{upstream.remote}/{upstream.branch}"
+  #["branch", s!"--set-upstream-to={ref}", branch]
 
 /-- The arguments that make a worktree at `path` on `branch`: a new branch
 at `start`, or the existing branch. -/
@@ -974,8 +1036,64 @@ def addWorktreeIn (git : String) (root : System.FilePath) (path : System.FilePat
         Process.runWithin (worktreeCommand git root (addWorktreeArguments path branch start))
             statusOutput worktreeTime)
   if start.isSome && made matches .error (.failed ..) then
-    discard <| run git root (deleteBranchArguments branch)
+    discard <| run git root (deleteBranchArguments branch true)
   return written made
+
+/-- The branches ("`branches`", in the module docs): the local branches'
+names, the configured upstreams (an exit of 1 is none), then the remotes'
+two reads, put together by `Plumbing.branchesOf`. -/
+def branchesIn (git : String) (root : System.FilePath) : JobM (Except Error Branches) := do
+  let names ←
+    match parsed Plumbing.parseBranches (← run git root branchArguments) with
+    | .ok names =>
+      pure names
+    | .error error =>
+      return .error error
+  let config ←
+    match ← run git root upstreamConfigArguments with
+    | .ok read =>
+      pure read.stdout
+    | .error (.failed (.code 1) _) =>
+      pure .empty
+    | .error error =>
+      return .error error
+  match ← remotesIn git root with
+  | .error error =>
+    return .error error
+  | .ok remotes =>
+    return (Plumbing.branchesOf names config remotes).mapError .unparsable
+
+/-- Runs a checkout's or a checked-out create's `arguments` in `root`, as
+making a worktree runs: under `commitEnvironment`, since git runs the
+`post-checkout` hook, within `worktreeTime`. -/
+def runSwitch (git : String) (root : System.FilePath) (arguments : Array String) :
+    JobM (Except Error Unit) := do
+  return written
+      (outcome (← Process.runWithin (worktreeCommand git root arguments) statusOutput worktreeTime))
+
+/-- Deletes a branch as `spec` asks ("`deleteBranch`", in the module docs): a
+delete without force git refuses with status 1 is `notMerged` when the
+branch exists and no worktree has it checked out, the only refusal of that
+status git's branch.c has left; any other refusal is git's. -/
+def deleteBranchIn (git : String) (root : System.FilePath) (spec : DeleteSpec) :
+    JobM (Except Error Unit) := do
+  match ← run git root (deleteBranchArguments spec.name spec.force) with
+  | .ok _ =>
+    return .ok ()
+  | .error (.failed (.code 1) output) =>
+    if spec.force then
+      return .error (.failed (.code 1) output)
+    let exists_ := (← run git root (branchExistsArguments spec.name)) matches .ok _
+    let checkedOut :=
+      match parsed Plumbing.parseWorktrees (← run git root worktreeListArguments) with
+      | .ok worktrees => worktrees.any (·.head == .branch spec.name)
+      | .error _ => true
+    if exists_ && !checkedOut then
+      return .error (.notMerged spec.name output)
+    else
+      return .error (.failed (.code 1) output)
+  | .error error =>
+    return .error error
 
 /-- The git implementation, running `git` in `root` ("The command lines",
 "The replies", in the module docs). -/
@@ -1061,12 +1179,7 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error error
     | .ok ran =>
       return (Plumbing.parseWorktrees ran.stdout).mapError .unparsable
-  | .branches => do
-    match ← run git root branchArguments with
-    | .error error =>
-      return .error error
-    | .ok ran =>
-      return (Plumbing.parseBranches ran.stdout).mapError .unparsable
+  | .branches => branchesIn git root
   | request@(.changes revision against) => do
     match request.invalid? with
     | some detail =>
@@ -1156,5 +1269,38 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error (.invalid detail)
     | none =>
       logRangeIn git root base tip limit
+  | request@(.checkout target) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      runSwitch git root (checkoutArguments target)
+  | request@(.createBranch spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      if spec.checkout then
+        runSwitch git root (createArguments spec)
+      else
+        return written (← run git root (createArguments spec))
+  | request@(.renameBranch old new) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      return written (← run git root (renameArguments old new))
+  | request@(.deleteBranch spec) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      deleteBranchIn git root spec
+  | request@(.setUpstream branch upstream) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      return written (← run git root (setUpstreamArguments branch upstream))
 
 end Editor.VersionControl.Git

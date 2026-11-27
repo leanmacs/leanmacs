@@ -112,13 +112,11 @@ def Request.remoteSplit? : List Argument → Option Request
   | [.str "fetch", .bool named, .str remote] =>
     some (.fetch { remote := if named then some remote else none })
   | [.str "pull", .bool rebase] => some (.pull { rebase })
-  |
-  [.str "push", .bool targeted, .str remote, .str branch, .bool forceWithLease,
-      .bool setUpstream] =>
+  | [.str "push", .bool targeted, .str remote, .str branch, .bool forceWithLease, .bool upstream] =>
     some
       (.push
         { target := if targeted then some { remote, branch } else none, forceWithLease,
-          setUpstream })
+          setUpstream := upstream })
   | _ => none
 
 /-- The operation of a fetch, a pull or a push, which its job's key names. -/
@@ -160,11 +158,12 @@ def RemoteOrder.key (order : RemoteOrder) : String :=
 
 /-! ## The job -/
 
-/-- Whether a fetch's, a pull's or a push's `reply` comes from git having
-run, so the repository may have changed: a success, a refusal of git's, or a
-run killed at its time or output limit ("The job", in the module docs). -/
+/-- Whether a write's `reply` comes from git having run, so the repository
+may have changed: a success, a refusal of git's (a delete refused as not
+fully merged among them), or a run killed at its time or output limit ("The
+job", in the module docs). The branch job reads it too. -/
 def ranGit : Except Error Unit → Bool
-  | .ok () | .error (.failed ..) | .error (.couldNotRun (.timedOut _)) |
+  | .ok () | .error (.failed ..) | .error (.notMerged ..) | .error (.couldNotRun (.timedOut _)) |
     .error (.couldNotRun (.outputTooLarge ..)) => true
   | .error _ => false
 

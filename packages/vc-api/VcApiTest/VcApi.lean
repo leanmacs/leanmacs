@@ -230,6 +230,35 @@ def vcApiChecks : List Check :=
               invalid (.push {}) == none &&
               invalid (.pull { rebase := true }) == none &&
               invalid (.logRange "HEAD" "@{upstream}" 10) == none &&
-              invalid .remotes == none }]
+              invalid .remotes == none },
+      { name :=
+          "a checkout, a create, a rename, a delete and a set upstream of a dashed name are refused before anything runs, each of their names; well-formed ones are not, nor the branches"
+        run :=
+          pure <|
+            let invalid (request : VersionControl.Request) := request.invalid?
+            invalid (.checkout (.branch "-b")) == some "-b starts with -" &&
+              invalid (.checkout (.remote ⟨"-o", "main"⟩)) == some "-o starts with -" &&
+              invalid (.checkout (.remote ⟨"origin", "-m"⟩)) == some "-m starts with -" &&
+              invalid (.createBranch { name := "-n" }) == some "-n starts with -" &&
+              invalid (.createBranch { name := "n", start := "-s" }) == some "-s starts with -" &&
+              invalid (.renameBranch "-o" "n") == some "-o starts with -" &&
+              invalid (.renameBranch "o" "-n") == some "-n starts with -" &&
+              invalid (.deleteBranch { name := "-d", force := true }) == some "-d starts with -" &&
+              invalid (.setUpstream "-b" ⟨"origin", "main"⟩) == some "-b starts with -" &&
+              invalid (.setUpstream "b" ⟨"-o", "main"⟩) == some "-o starts with -" &&
+              invalid (.setUpstream "b" ⟨"origin", "-m"⟩) == some "-m starts with -" &&
+              invalid (.checkout (.branch "topic")) == none &&
+              invalid (.checkout (.remote ⟨"origin", "feature"⟩)) == none &&
+              invalid (.createBranch { name := "n", start := "HEAD", checkout := true }) == none &&
+              invalid (.renameBranch "o" "n") == none &&
+              invalid (.deleteBranch { name := "d" }) == none &&
+              invalid (.setUpstream "b" ⟨".", "main"⟩) == none &&
+              invalid .branches == none },
+      { name := "a branch not fully merged is said as one"
+        run :=
+          pure <|
+            (VersionControl.Error.notMerged "side"
+                  "error: the branch 'side' is not fully merged").describe ==
+              "side is not fully merged" }]
 
 end VcApiTest

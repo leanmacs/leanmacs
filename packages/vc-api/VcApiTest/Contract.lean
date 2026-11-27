@@ -106,6 +106,18 @@ repository in the property's own temporary directory, so nothing touches
 the network, and the config they run under asks for a pull that rebases
 and a push to `mirror`, which the explicit command lines pin away.
 
+The properties of the branches (`branchProperties`, magit-porcelain phase
+6) never write an id either: ids come from `log`, and a branch's upstream
+from the `branches` reply. Their repository (`branchRepository`) has a
+merged branch, `topic`, an unmerged one, `side`, and a branch only the
+remote has, `feature`. The config they run under over real git asks for a
+remote branch to be guessed from a name only a remote has
+(`checkout.defaultRemote`) and for every new branch to track its start
+(`branch.autoSetupMerge=always`): a checkout of `feature` refused, and a
+new branch with no upstream, show the command lines pinning both away. A
+delete refused as not fully merged is `Error.notMerged`, so git's wording,
+which is localized and has changed, never decides it.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -391,9 +403,9 @@ def listed : VersionControlM (Option (Array Worktree × Worktree)) := do
   | .error _ =>
     return none
 
-/-- The branches, or none when the read failed. -/
+/-- The local branches' names, or none when the read failed. -/
 def branchesOf : VersionControlM (Option (Array String)) := do
-  return (← branches).toOption
+  return (← branches).toOption.map (·.locals.map (·.name))
 
 /-- Whether a reply is a refusal before anything ran (`Error.invalid`). -/
 def invalidReply {α : Type} : Except Error α → Bool
@@ -1510,6 +1522,234 @@ def remoteProperties : List Property :=
               #[{ name := "mirror", branches := #["main"] },
                 { name := "origin", branches := #["main"] }] }]
 
+/-- The repository of the branch properties: `HEAD` is `l1`, adding
+`local.txt` to `head`, on `main`, whose upstream is `main` of `origin`;
+`topic` is at `head`, merged; `side` is at `s1`, a child of `head` adding
+`side.txt`, not merged; `origin`'s served `main` is `head` and its `feature`
+`f1`, a child of `head` adding `feature.txt`, both fetched, so `feature` is
+a branch only the remote has; `mirror` is on the same served repository and
+not fetched. -/
+def branchRepository : Model.Repository :=
+  let ahead := overHead #[("local.txt", "local\n")]
+  {
+    withRemotes
+      { ahead with
+        commits :=
+          ahead.commits ++
+            #[("s1",
+                { parents := #["head"], files := #[("a.txt", "a\n"), ("side.txt", "side\n")] }),
+              ("f1",
+                { parents := #["head"]
+                  files := #[("a.txt", "a\n"), ("feature.txt", "feature\n")] })]
+        branches := #[("topic", "head"), ("side", "s1")] }
+      #[("main", "head"), ("feature", "f1")] (some "head") with
+    tracking := #[("origin/main", "head"), ("origin/feature", "f1")] }
+
+/-- The local branches, each with its upstream, or none when the read
+failed. -/
+def localsOf : VersionControlM (Option (Array LocalBranch)) := do
+  return (← branches).toOption.map (·.locals)
+
+/-- The upstream of the local branch `name`, as the branches read it: none
+when the read failed or it is not listed, `some none` when it has none. -/
+def upstreamOf (name : String) : VersionControlM (Option (Option RemoteBranch)) := do
+  return (← localsOf).bind fun locals => (locals.find? (·.name == name)).map (·.upstream)
+
+/-- What is checked out, or none when the status read failed. -/
+def headOf : VersionControlM (Option Head) := do
+  return (← statusOf).map (·.head)
+
+/-- The interface's properties of the branches and their writes: checking
+out, making, renaming and deleting a branch and setting its upstream
+(magit-porcelain phase 6). No id is written: ids come from `log`. -/
+def branchProperties : List Property :=
+  [{  name :=
+        "the branches are each local branch in byte order with its upstream, a local upstream named ., and the remotes with their remote-tracking branches, a remote with none among them"
+      repository :=
+        { branchRepository with upstreams := branchRepository.upstreams.push ("topic", ".", "main") }
+      holds :=
+        return (← branches) ==
+            .ok
+              { locals :=
+                  #[{ name := "main", upstream := some ⟨"origin", "main"⟩ }, { name := "side" },
+                    { name := "topic", upstream := some ⟨".", "main"⟩ }]
+                remotes :=
+                  #[{ name := "mirror" }, { name := "origin", branches := #["feature", "main"] }] } },
+    { name :=
+        "criterion 1: checking out a local branch moves HEAD to it: the status's head becomes topic, HEAD's commit topic's, which it was not, and local.txt goes with l1"
+      repository := branchRepository
+      holds := do
+        let some topic ← idsOf "topic" 1 | return false
+        let some head ← idsOf "HEAD" 1 | return false
+        let before ← headOf
+        let checked ← VersionControl.checkout (.branch "topic")
+        let after ← statusOf
+        return topic != head && before == some (.branch "main") && succeeded checked &&
+            after.map (·.head) == some (.branch "topic") &&
+            after.map (·.files) == some #[] &&
+            (← idsOf "HEAD" 1) == some topic },
+    { name :=
+        "checking out a name only a remote has is refused with status 128, as no local branch, and HEAD stays on main"
+      repository := branchRepository
+      holds := do
+        let checked ← VersionControl.checkout (.branch "feature")
+        return refusedWith 128 checked && (← headOf) == some (.branch "main") &&
+            (← branchesOf).map (·.contains "feature") == some false },
+    { name :=
+        "criterion 3: checking out a remote-only branch creates a local branch at its commit whose upstream is that remote branch, and checks it out; a second such checkout, from main, is refused with status 128"
+      repository := branchRepository
+      holds := do
+        let before ← upstreamOf "feature"
+        let checked ← VersionControl.checkout (.remote ⟨"origin", "feature"⟩)
+        let some tracked ← idsOf "origin/feature" 1 | return false
+        let head ← headOf
+        let upstream ← upstreamOf "feature"
+        let status ← upstreamRead
+        let at_ ← idsOf "HEAD" 1
+        let back ← VersionControl.checkout (.branch "main")
+        let again ← VersionControl.checkout (.remote ⟨"origin", "feature"⟩)
+        return before.isNone && succeeded checked && head == some (.branch "feature") &&
+            upstream == some (some ⟨"origin", "feature"⟩) &&
+            status.map (·.name) == some "origin/feature" &&
+            at_ == some tracked &&
+            succeeded back &&
+            refusedWith 128 again &&
+            (← headOf) == some (.branch "main") },
+    { name :=
+        "a checkout that would overwrite a file changed in the working tree is refused with status 1, and nothing moves: HEAD stays on main and the working file is kept"
+      repository :=
+        writing
+          { branchRepository with
+            commits :=
+              branchRepository.commits.push
+                ("t1", { parents := #["head"], files := #[("a.txt", "topic\n")] })
+            branches := #[("topic", "t1"), ("side", "s1")] }
+          "a.txt" "dirty\n"
+      holds := do
+        let checked ← VersionControl.checkout (.branch "topic")
+        let head ← headOf
+        return refusedWith 1 checked && head == some (.branch "main") &&
+            (← worktreeOf "a.txt") == some "dirty\n" },
+    { name :=
+        "a checkout carries a change staged to a path that is the same in both commits"
+      repository :=
+        { branchRepository with
+          index := branchRepository.index.map fun (path, entry) =>
+            if path == "a.txt" then (path, .file "staged\n") else (path, entry)
+          worktree := (branchRepository.worktree.filter (·.1 != "a.txt")).push ("a.txt", "staged\n") }
+      holds := do
+        let checked ← VersionControl.checkout (.branch "topic")
+        return succeeded checked && (← headOf) == some (.branch "topic") &&
+            (← stateIs "a.txt" (.changed (some .modified) none)) },
+    { name :=
+        "criterion 4: create and check out at a chosen commit leaves HEAD on a new branch at that commit, with no upstream though every new branch is asked to track; a taken name and a start that is not there are each refused with status 128, the start first, and leave no branch"
+      repository := branchRepository
+      holds := do
+        let some ids ← idsOf "HEAD" 2 | return false
+        let some parent := ids[1]? | return false
+        let taken ← createBranch { name := "side", start := "nope", checkout := true }
+        let unknown ← createBranch { name := "other", start := "nope", checkout := true }
+        let made ← createBranch { name := "new", start := parent, checkout := true }
+        return refusedWith 128 taken && saidEach "invalid reference" taken &&
+            refusedWith 128 unknown &&
+            succeeded made &&
+            (← headOf) == some (.branch "new") &&
+            ids[0]? != some parent &&
+            (← idsOf "HEAD" 1) == some #[parent] &&
+            (← upstreamOf "new") == some none &&
+            (← branchesOf).map (·.contains "other") == some false },
+    { name :=
+        "creating a branch without checking it out leaves HEAD on main and the new branch at the start with no upstream, though every new branch is asked to track; a taken name is refused with status 128 before a start that is not there"
+      repository := branchRepository
+      holds := do
+        let taken ← createBranch { name := "side", start := "nope" }
+        let unknown ← createBranch { name := "other", start := "nope" }
+        let made ← createBranch { name := "new", start := "main" }
+        let some main ← idsOf "main" 1 | return false
+        return refusedWith 128 taken && saidEach "already exists" taken &&
+            refusedWith 128 unknown &&
+            succeeded made &&
+            (← headOf) == some (.branch "main") &&
+            (← idsOf "new" 1) == some main &&
+            (← upstreamOf "new") == some none &&
+            (← branchesOf).map (·.contains "other") == some false },
+    { name :=
+        "criterion 5: a rename leaves the branch under its new name only, its upstream carried; renaming the checked-out branch renames the status's head and keeps its upstream; renaming onto a taken name or a missing branch is refused with status 128"
+      repository :=
+        { branchRepository with upstreams := branchRepository.upstreams.push ("side", "origin", "main") }
+      holds := do
+        let before ← branchesOf
+        let renamed ← renameBranch "side" "side2"
+        let after ← branchesOf
+        let carried ← upstreamOf "side2"
+        let trunk ← renameBranch "main" "trunk"
+        let head ← headOf
+        let upstream ← upstreamRead
+        let taken ← renameBranch "trunk" "topic"
+        let missing ← renameBranch "nope" "x"
+        return before.map (fun names => names.contains "side" && !names.contains "side2") ==
+              some true &&
+            succeeded renamed &&
+            after.map (fun names => names.contains "side2" && !names.contains "side") ==
+              some true &&
+            carried == some (some ⟨"origin", "main"⟩) &&
+            succeeded trunk &&
+            head == some (.branch "trunk") &&
+            upstream.map (·.name) == some "origin/main" &&
+            refusedWith 128 taken &&
+            refusedWith 128 missing },
+    { name :=
+        "criterion 6: deleting an unmerged branch without force is refused as not fully merged, and the branch stays; forced, it is deleted"
+      repository := branchRepository
+      holds := do
+        let refused ← deleteBranch { name := "side" }
+        let kept ← branchesOf
+        let forced ← deleteBranch { name := "side", force := true }
+        return (refused matches .error (.notMerged "side" _)) &&
+            kept.map (·.contains "side") == some true &&
+            succeeded forced &&
+            (← branchesOf).map (·.contains "side") == some false },
+    { name :=
+        "a branch merged into HEAD deletes without force, and so does one merged to its upstream and not to HEAD; deleting the checked-out branch or a missing one is refused with status 1"
+      repository :=
+        { branchRepository with
+          tracking := branchRepository.tracking.push ("origin/side", "s1")
+          upstreams := branchRepository.upstreams.push ("side", "origin", "side") }
+      holds := do
+        let topic ← deleteBranch { name := "topic" }
+        let side ← deleteBranch { name := "side" }
+        let current ← deleteBranch { name := "main", force := true }
+        let missing ← deleteBranch { name := "nope" }
+        return succeeded topic && succeeded side && refusedWith 1 current && refusedWith 1 missing &&
+            (← branchesOf) == some #["main"] },
+    { name :=
+        "set upstream makes a remote-tracking branch or a local branch the branch's upstream, read back as set; a remote-tracking branch that is not there and a missing branch are each refused with status 128"
+      repository := branchRepository
+      holds := do
+        let remote ← VersionControl.setUpstream "topic" ⟨"origin", "main"⟩
+        let remoteRead ← upstreamOf "topic"
+        let local_ ← VersionControl.setUpstream "side" ⟨".", "main"⟩
+        let gone ← VersionControl.setUpstream "topic" ⟨"origin", "nope"⟩
+        let missing ← VersionControl.setUpstream "nope" ⟨"origin", "main"⟩
+        return succeeded remote && remoteRead == some (some ⟨"origin", "main"⟩) &&
+            succeeded local_ &&
+            (← upstreamOf "side") == some (some ⟨".", "main"⟩) &&
+            refusedWith 128 gone &&
+            refusedWith 128 missing &&
+            (← upstreamOf "topic") == some (some ⟨"origin", "main"⟩) },
+    { name :=
+        "a dashed name in a checkout, a create, a rename, a delete or a set upstream is refused before anything runs, and nothing changes"
+      repository := branchRepository
+      holds := do
+        let replies :=
+          #[← VersionControl.checkout (.branch "-b"),
+            ← VersionControl.checkout (.remote ⟨"origin", "-f"⟩),
+            ← createBranch { name := "-n", checkout := true }, ← createBranch { name := "n", start := "-s" },
+            ← renameBranch "side" "-x", ← deleteBranch { name := "-d", force := true },
+            ← VersionControl.setUpstream "topic" ⟨"-o", "main"⟩]
+        return replies.all invalidReply && (← headOf) == some (.branch "main") &&
+            (← branchesOf) == some #["main", "side", "topic"] }]
+
 /-- The interface's properties. -/
 def properties : List Property :=
   [{  name :=
@@ -1673,7 +1913,8 @@ def properties : List Property :=
     historyProperties ++
     discardProperties ++
     commitProperties ++
-    remoteProperties
+    remoteProperties ++
+    branchProperties
 
 end Editor.VersionControlContract
 

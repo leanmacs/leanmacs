@@ -154,6 +154,50 @@ def gitModelChecks : List Check :=
             range "@{upstream}" "HEAD" ==
               .finished (repository.logRangeOf "@{upstream}" "HEAD" limit) &&
             write (.pull { rebase := true }) == .finished (.ok ()) &&
-            write (.push { forceWithLease := true }) == .finished (.ok ()) }]
+            write (.push { forceWithLease := true }) == .finished (.ok ()) },
+    { name :=
+        "the model prints each local branch's full ref, none for an unborn branch; the git implementation's branches on the job model are the model's, and the job model answers each local branch's existence read with its commit and each branch write in its writes"
+      run :=
+        pure <|
+          let repository :=
+            { VersionControlContract.branchRepository with
+              upstreams :=
+                VersionControlContract.branchRepository.upstreams.push ("topic", ".", "main") }
+          let writes : Array VersionControl.Request :=
+            #[.checkout (.branch "topic"), .checkout (.remote ⟨"origin", "feature"⟩),
+              .createBranch { name := "new" }, .createBranch { name := "new", checkout := true },
+              .renameBranch "side" "side2", .deleteBranch { name := "side" },
+              .deleteBranch { name := "side", force := true },
+              .setUpstream "topic" ⟨"origin", "main"⟩]
+          let model := repository.jobModel "git" "/r" writes
+          let on {α : Type} (job : JobM α) := (job.runModel model).1
+          let git := VersionControl.Git.handler "git" "/r"
+          let write (request : VersionControl.Request)
+            (unit : request.Reply = Except VersionControl.Error Unit := by rfl) :=
+            on (unit ▸ git request : JobM (Except VersionControl.Error Unit))
+          let branches : Job.Outcome (Except VersionControl.Error VersionControl.Branches) :=
+            on (git .branches)
+          let exists_ (branch : String) : Job.Outcome (Except VersionControl.Error String) :=
+            on do
+              return (←
+                      VersionControl.Git.run "git" "/r"
+                          (VersionControl.Git.branchExistsArguments branch)).map
+                  fun ran => String.fromUTF8! ran.stdout
+          let unborn : VersionControl.Model.Repository := { branches := #[("b", "C")] }
+          String.fromUTF8! repository.branchesPrinted ==
+              "refs/heads/main\nrefs/heads/side\nrefs/heads/topic\n" &&
+            String.fromUTF8! unborn.branchesPrinted == "refs/heads/b\n" &&
+            branches == .finished (.ok repository.branchesOf) &&
+            exists_ "side" == .finished (.ok "s1\n") &&
+            exists_ "main" == .finished (.ok "l1\n") &&
+            writes.all fun request =>
+              match request with
+              | .checkout target => write (.checkout target) == .finished (.ok ())
+              | .createBranch spec => write (.createBranch spec) == .finished (.ok ())
+              | .renameBranch old new => write (.renameBranch old new) == .finished (.ok ())
+              | .deleteBranch spec => write (.deleteBranch spec) == .finished (.ok ())
+              | .setUpstream branch upstream =>
+                write (.setUpstream branch upstream) == .finished (.ok ())
+              | _ => false }]
 
 end VersionControlTest

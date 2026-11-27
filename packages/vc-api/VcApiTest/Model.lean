@@ -24,10 +24,14 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   the refusals in git's order, and a commit's full message; and the
   remotes: the status's upstream, its remote and branch, and divergence, a remote-tracking name
   and `@{upstream}` resolved, the remotes, a log range, and what a fetch, a
-  pull and a push do in each case of their order;
+  pull and a push do in each case of their order; and the branches: each
+  local branch with its upstream and the remotes, and what a checkout, a
+  create, a rename, a delete and a set upstream do in each case of their
+  order, a forced delete removing an unmerged branch and its upstream;
 - `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): a commit's
-  dashed target and malformed author, and a fetch's, a push's and a log
-  range's dashed names, refused before anything runs; its hunk
+  dashed target and malformed author, a fetch's, a push's and a log
+  range's dashed names, and each branch write's, refused before anything
+  runs, and a branch not fully merged said; its hunk
   helpers, a hunk located to discard with its context from the working
   file and partial hunks that change only the selected lines when staged,
   unstaged or discarded on the model, or are none; the backend

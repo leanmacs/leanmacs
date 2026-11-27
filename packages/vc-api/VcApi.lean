@@ -20,7 +20,8 @@ or a squash) and read a commit's message, its worktrees and branches, a
 branch's change against its base, to make and remove a worktree, a
 branch's history: its log, a range of it, a file's blame, and two ranges
 of commits compared, and to fetch, pull and push, with the remotes and how
-the checked-out branch stands against its upstream.
+the checked-out branch stands against its upstream, and to check out,
+make, rename and delete a branch and set its upstream.
 It is a port like the others (`Editor/Program.lean`): requests, a reply
 type for each, a pure model of a repository (`VcApiTest/Fake.lean`, the
 interface's fake) and a contract every implementation is held to
@@ -183,8 +184,38 @@ against it.
   path as the system spells it and what is checked out there. A bare main
   repository is no worktree and is not listed; a worktree whose directory
   is gone is still listed.
-- **`branches`** is every local branch's name, in byte order; an unborn
-  branch has no commit and is not one.
+- **`branches`** is every local branch (`LocalBranch`), in byte order, each
+  with its upstream as `branch.<b>.remote` and `branch.<b>.merge` hold it
+  (`.` for a local branch, `refs/heads/` dropped), and the remotes as
+  `remotes` gives them (`Branches`); an unborn branch has no commit and is
+  not one.
+- **`checkout target`** (`CheckoutTarget`): a local branch is checked out;
+  a remote-tracking branch makes a local branch of its branch's name at its
+  commit, tracking it, and checks that out. Refused: a name that is no
+  local branch, a name only a remote has among them (128, `fatal: invalid
+  reference: <b>`); a branch checked out in a linked worktree (128); a
+  remote-tracking branch that is not there (128), or whose name a local
+  branch already has (128); and a change in the index or the working tree,
+  or an untracked file, that the checkout would overwrite (1, with what the
+  system said), nothing moved. The checked-out branch is no change.
+  Changes to paths equal in both commits are carried.
+- **`createBranch spec`** (`BranchSpec`) makes the branch `name` at
+  `start`, with no upstream; with `checkout` it is checked out, as a
+  checkout is, and a refused checkout leaves no branch. Refused: without
+  `checkout`, a taken name (128) before a start that is not there (128);
+  with it, the start (128) before the name (128).
+- **`renameBranch old new`** renames a local branch, the checked-out one
+  too, unborn or not, carrying its upstream; `new == old` is no change.
+  Refused: `old` that is no branch (128); `new` taken (128).
+- **`deleteBranch spec`** (`DeleteSpec`) deletes a local branch and its
+  upstream. Refused, in this order: a branch checked out in any worktree (1,
+  forced or not); no such branch (1); without `force`, a branch not fully
+  merged (`Error.notMerged`): merged is its commit being an ancestor of its
+  upstream's, when it has one that is there, else of `HEAD`'s.
+- **`setUpstream branch upstream`** makes `upstream` the branch's upstream.
+  Refused: a branch that is not a born local branch (128); an upstream that
+  is not there, a remote-tracking branch or, for `.`, a local branch (128).
+  A local branch as its own upstream is no change.
 - **`changes revision against`** is committed content only (`Changes`):
   the merge base of `revision` and `against`, and every path whose content
   differs between that base and `revision`, sorted, each with its content
@@ -232,14 +263,19 @@ against it.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
   start, a range's base and tips, a fixup's or a squash's target, a
   fetch's remote, a push's target remote and branch, a log range's base
-  and tip), which a
+  and tip, a checkout's branch or remote and branch, a new branch's name
+  and start, a rename's names, a deleted branch, and a set upstream's
+  branch, remote and branch), which a
   system could read as an option, a worktree path that is not absolute,
   and a commit's author that is not `Name <email>` (a name that is not
   blank, ` <`, and an end of `>`), said `<author> is not Name <email>`,
   refuse the request before anything runs, as `invalid`
   (`Request.invalid?`). Every implementation calls it first.
 - **Errors are values** (`Error`): a reply is an `Except`, and nothing is
-  thrown. A command says `Error.describe` of a refusal.
+  thrown. A command says `Error.describe` of a refusal. A branch not fully
+  merged is a refusal of its own (`notMerged`), never read from what the
+  system said, which is localized and has changed between versions, so a
+  command can offer to force the delete.
 
 ## Where an addition goes
 
@@ -248,7 +284,7 @@ both implementations behind it; none goes in ahead of them.
 
 | Addition | Where |
 |---|---|
-| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); a commit's full message (`fullMessage`) (magit-porcelain phase 4); and fetching, pulling and pushing (`fetch`, `pull`, `push`), the remotes (`remotes`) and a log range (`logRange`), with the status's upstream (magit-porcelain phase 5) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
+| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); a commit's full message (`fullMessage`) (magit-porcelain phase 4); and fetching, pulling and pushing (`fetch`, `pull`, `push`), the remotes (`remotes`) and a log range (`logRange`), with the status's upstream (magit-porcelain phase 5); and checking out, making, renaming and deleting a branch and setting its upstream (`checkout`, `createBranch`, `renameBranch`, `deleteBranch`, `setUpstream`), with the branches' upstreams and the remote branches in `branches` (magit-porcelain phase 6) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
 | Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
 | Another kind of commit, or another switch | A constructor of `CommitKind`, or a field of `CommitFlags` (magit-porcelain phase 4's kinds and switches are there), its clause in the model's `committing` and in git's `commitArguments`, and a property of the contract; no new request |
 | Another switch of a fetch, a pull or a push | A field of `FetchSpec`, `PullSpec` or `PushSpec`, its clause in the model and in git's arguments, and a property of the contract; no new request |
@@ -449,6 +485,10 @@ inductive Error where
   /-- The request was refused before anything ran (`Request.invalid?`):
   `detail` says why. -/
   | invalid (detail : String)
+  /-- A delete without force was refused because `branch` is not fully
+  merged, the system having said `output`: a refusal of its own, so a
+  command can offer to force it whatever language the system speaks. -/
+  | notMerged (branch : String) (output : String)
   deriving DecidableEq, Repr
 
 /-- The first line of `text` that is not blank, trimmed; empty when there is
@@ -472,6 +512,7 @@ def Error.describe : Error → String
   | .failed (.signal signal) _ => s!"was ended by signal {signal}"
   | .unparsable detail => s!"printed what cannot be read: {detail}"
   | .invalid detail => s!"was not asked: {detail}"
+  | .notMerged branch _ => s!"{branch} is not fully merged"
 
 /-- Two status replies are equal when they are the same case with equal
 contents. `Except` derives no equality. -/
@@ -743,6 +784,54 @@ structure RemoteBranch where
   branch : String
   deriving DecidableEq, Repr
 
+/-- A local branch: its name and its upstream, if it has one. -/
+structure LocalBranch where
+  /-- Its name, `refs/heads/` dropped. -/
+  name : String
+  /-- Its upstream as `branch.<b>.remote` and `branch.<b>.merge` hold it:
+  the remote, `.` for a local branch, and the branch there, `refs/heads/`
+  dropped; none when it has none. -/
+  upstream : Option RemoteBranch := none
+  deriving DecidableEq, Repr
+
+/-- The branches ("The rules", in the module docs): the local ones, each
+with its upstream, and the remotes, each with its remote-tracking
+branches. -/
+structure Branches where
+  /-- The local branches, in byte order. -/
+  locals : Array LocalBranch := #[]
+  /-- The remotes, as `remotes` gives them. -/
+  remotes : Array Remote := #[]
+  deriving DecidableEq, Repr
+
+/-- What a checkout checks out ("The rules", in the module docs). -/
+inductive CheckoutTarget where
+  /-- The local branch of this name. -/
+  | branch (name : String)
+  /-- A remote-tracking branch: a local branch of its branch's name made at
+  its commit, tracking it, and checked out. -/
+  | remote (branch : RemoteBranch)
+  deriving DecidableEq, Repr
+
+/-- What a new branch is ("The rules", in the module docs): its name, the
+revision it starts at, and whether it is checked out. -/
+structure BranchSpec where
+  /-- Its name. -/
+  name : String
+  /-- The revision it is made at. -/
+  start : String := "HEAD"
+  /-- Whether it is checked out once made. -/
+  checkout : Bool := false
+  deriving DecidableEq, Repr
+
+/-- What a delete of a branch asks for ("The rules", in the module docs). -/
+structure DeleteSpec where
+  /-- The branch. -/
+  name : String
+  /-- Delete it even when it is not fully merged. -/
+  force : Bool := false
+  deriving DecidableEq, Repr
+
 /-- What a fetch asks for ("The rules", in the module docs). -/
 structure FetchSpec where
   /-- The remote to fetch from; none fetches every remote. -/
@@ -822,6 +911,16 @@ inductive Request where
   /-- `tip` and its first parents that are not ancestors of `base`, newest
   first, at most `limit`. -/
   | logRange (base tip : String) (limit : Nat)
+  /-- Check out `target`. -/
+  | checkout (target : CheckoutTarget)
+  /-- Make the branch `spec` asks for. -/
+  | createBranch (spec : BranchSpec)
+  /-- Rename the local branch `old` to `new`. -/
+  | renameBranch (old new : String)
+  /-- Delete the local branch `spec` names. -/
+  | deleteBranch (spec : DeleteSpec)
+  /-- Make `upstream` the local branch `branch`'s upstream. -/
+  | setUpstream (branch : String) (upstream : RemoteBranch)
   deriving DecidableEq, Repr
 
 /-- Why `request` is refused before anything runs, if it is ("The rules", in
@@ -845,6 +944,12 @@ def Request.invalid? : Request → Option String
   | .fetch spec => dashed spec.remote.toArray
   | .push spec => dashed ((spec.target.map fun target => #[target.remote, target.branch]).getD #[])
   | .logRange base tip _ => dashed #[base, tip]
+  | .checkout (.branch name) => dashed #[name]
+  | .checkout (.remote target) => dashed #[target.remote, target.branch]
+  | .createBranch spec => dashed #[spec.name, spec.start]
+  | .renameBranch old new => dashed #[old, new]
+  | .deleteBranch spec => dashed #[spec.name]
+  | .setUpstream branch upstream => dashed #[branch, upstream.remote, upstream.branch]
   | _ => none
 where
   /-- The first of `names` that starts with `-`, said. -/
@@ -884,7 +989,7 @@ instance : DecidableEq (Except Error (Array Worktree))
 
 /-- Two replies of `branches` are equal when they are the same case with
 equal contents. -/
-instance : DecidableEq (Except Error (Array String))
+instance : DecidableEq (Except Error Branches)
   | .ok a, .ok b =>
     if h : a = b then isTrue (congrArg Except.ok h) else isFalse fun e => h (Except.ok.inj e)
   | .error a, .error b =>
@@ -943,8 +1048,9 @@ instance : DecidableEq (Except Error (Array Remote))
   | .error _, .ok _ => isFalse fun e => by cases e
 
 /-- The type of the reply to each request: the status, nothing for a write
-(a discard, a fetch, a pull and a push among them), a file's content or
-none, what to watch, the worktree list, the branch names, a branch's change
+(a discard, a fetch, a pull, a push and each branch write among them), a
+file's content or none, what to watch, the worktree list, the branches, a
+branch's change
 against its base (`Changes`), a log or a log range, a blame or none, a
 range-diff, a commit's message, or the remotes; each refused with an
 `Error`. -/
@@ -958,7 +1064,7 @@ def Request.Reply : Request → Type
   | .unstageHunk .. => Except Error Unit
   | .commit _ => Except Error Unit
   | .worktrees => Except Error (Array Worktree)
-  | .branches => Except Error (Array String)
+  | .branches => Except Error Branches
   | .changes .. => Except Error Changes
   | .addWorktree .. => Except Error Unit
   | .removeWorktree _ => Except Error Unit
@@ -972,6 +1078,11 @@ def Request.Reply : Request → Type
   | .push _ => Except Error Unit
   | .remotes => Except Error (Array Remote)
   | .logRange .. => Except Error (Array LogEntry)
+  | .checkout _ => Except Error Unit
+  | .createBranch _ => Except Error Unit
+  | .renameBranch .. => Except Error Unit
+  | .deleteBranch _ => Except Error Unit
+  | .setUpstream .. => Except Error Unit
 
 /-- The version-control port: `Request` and the reply to each request. -/
 abbrev port : Port :=
@@ -1031,8 +1142,9 @@ ones in path order. -/
 def worktrees : VersionControlM (Except Error (Array Worktree)) :=
   Program.request (port := port) .worktrees
 
-/-- Every local branch's name, in byte order. -/
-def branches : VersionControlM (Except Error (Array String)) :=
+/-- The local branches, in byte order, each with its upstream, and the
+remotes. -/
+def branches : VersionControlM (Except Error Branches) :=
   Program.request (port := port) .branches
 
 /-- The change of `revision` against its merge base with `against`. -/
@@ -1093,6 +1205,29 @@ def remotes : VersionControlM (Except Error (Array Remote)) :=
 first, at most `limit`. -/
 def logRange (base tip : String) (limit : Nat) : VersionControlM (Except Error (Array LogEntry)) :=
   Program.request (port := port) (.logRange base tip limit)
+
+/-- Checks out `target`. Protected, as `fetch` is, so it never captures a
+name where this namespace is open. -/
+protected def checkout (target : CheckoutTarget) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.checkout target)
+
+/-- Makes the branch `spec` asks for. -/
+def createBranch (spec : BranchSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.createBranch spec)
+
+/-- Renames the local branch `old` to `new`. -/
+def renameBranch (old new : String) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.renameBranch old new)
+
+/-- Deletes the local branch `spec` names. -/
+def deleteBranch (spec : DeleteSpec) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.deleteBranch spec)
+
+/-- Makes `upstream` the local branch `branch`'s upstream. Protected, since
+`setUpstream` is also a push's switch. -/
+protected def setUpstream (branch : String) (upstream : RemoteBranch) :
+    VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.setUpstream branch upstream)
 
 /-! ## Hunks -/
 

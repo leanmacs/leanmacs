@@ -80,6 +80,15 @@ are ignored. The remote is the last value, as git reads a single-valued
 key, and the merged ref the first, as git takes a branch's upstream; with
 either missing there is none. Output that is not UTF-8 is refused.
 
+## The branches with their upstreams
+
+`branchesOf` puts together what `branches`' runs read: the local branches'
+names (`parseBranches`), each with its upstream read from the configured
+upstreams by `parseBranchConfig` for that branch, `refs/heads/` dropped
+from its merged ref, and the remotes (`parseRemotes`). The status's
+upstream is read from the same configuration, so the two never disagree. A
+configured branch with no ref is no local branch and is passed over.
+
 ## The batch
 
 `parseBatch` reads `git cat-file --batch`: for each id fed, `<id> <type>
@@ -340,5 +349,22 @@ def parseBranchConfig (branch : String) (bytes : ByteArray) :
     let remote ← remote
     let merge ← merge
     pure (remote, merge)
+
+/-- The branches ("The branches with their upstreams", in the module docs):
+each of `names` with its upstream as `config`, what `git config -z
+--get-regexp ^branch\..*\.(remote|merge)$` printed, holds it, and
+`remotes`; or why the configuration cannot be read. -/
+def branchesOf (names : Array String) (config : ByteArray) (remotes : Array Remote) :
+    Except String Branches := do
+  let locals ←
+    names.mapM fun name => do
+        let upstream :=
+          (← parseBranchConfig name config).map fun (remote, merge) =>
+            { remote
+              branch :=
+                if merge.startsWith headsPrefix then (merge.drop headsPrefix.length).toString
+                else merge }
+        return ({ name, upstream } : LocalBranch)
+  return { locals, remotes }
 
 end Editor.VersionControl.Plumbing

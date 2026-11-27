@@ -222,8 +222,9 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   history has several, and git picks one.
 - **`worktrees`**: the root on `head`, then each linked worktree on its
   branch, or detached, in path order.
-- **`branches`**: the checked-out branch while it is born, and the others,
-  in byte order.
+- **`branches`** (`branchesOf`): the checked-out branch while it is born,
+  and the others, in byte order (`branchNames`), each with its entry of
+  `upstreams`, and the remotes (`remotesOf`).
 - **`changes revision against`**: `Request.invalid?` first; then each name
   resolved, or refused with status 1, `<name> is not a commit`; then their
   merge base, or status 1, `<revision> and <against> have no merge base`;
@@ -269,6 +270,64 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   main working tree`), a path that is no linked worktree (128) and a dirty
   one (128, `contains modified or untracked files`) are refused; otherwise
   it is dropped, and its branch kept.
+
+## The branches
+
+Each write takes `Request.invalid?` first, then answers in the order git
+2.56.1 refuses in, its messages git's.
+
+- **The switch** (`switching b id`), shared by a checkout and a create
+  that checks out: refused with status 1 when a path whose content differs
+  between `HEAD`'s files and the target's (`changedPaths`) is `touched`,
+  git's `Your local changes to the following files would be overwritten by
+  checkout` with each path, or, for a path untracked on disk alone, `The
+  following untracked working tree files would be overwritten by
+  checkout`. Otherwise the branch checked out before, if born, goes into
+  `branches` at the old `headId`, `b` is taken out of `branches`, `HEAD`
+  moves to `id` (`movedTo`) when it is another commit, and `head` becomes
+  `b`. A path equal in both commits keeps its index and working-tree
+  changes, as git carries them.
+- **`checkout`** (`checkingOut`): of `.branch b`, the checked-out born
+  branch changes nothing (git's `Already on`); a name that is no local
+  branch, one only a remote has among them, is refused (128, `fatal:
+  invalid reference: <b>`), as `--no-guess` makes git refuse it; a branch
+  checked out in a linked worktree too (128, `is already used by worktree
+  at`); otherwise the switch. Of `.remote ⟨r, b⟩`: no `tracking` entry
+  `<r>/<b>` (128, `fatal: invalid reference: refs/remotes/<r>/<b>`), a
+  local `b` (128, `a branch named '<b>' already exists`), otherwise the
+  switch to its commit and `b` made there with the upstream `(b, r, b)`; a
+  refused switch makes no branch.
+- **`createBranch`** (`creatingBranch`): without `checkout` (git's
+  `branch`) a taken name (128) before a start that resolves to nothing
+  (128, `fatal: not a valid object name`), then the branch made, with no
+  upstream; with it (git's `switch -c`) the start first (128, `fatal:
+  invalid reference`), then the name (128), then the switch, a refused
+  one leaving no branch.
+- **`renameBranch`** (`renamingBranch`): an `old` that is neither a branch
+  nor the checked-out one (128, `fatal: no branch named`); an unborn
+  checked-out branch renames, as git lets it; `new == old` changes
+  nothing; a taken `new` (128); otherwise the name changes in `head`,
+  `branches`, `upstreams`, whose entry is carried over, and `linked`.
+- **`deleteBranch`** (`deletingBranch`), in branch.c's order: a branch
+  checked out at the root or in a linked worktree (1, `cannot delete
+  branch '<b>' used by worktree at`), forced or not; no such branch (1,
+  `branch '<b>' not found`); without `force`, not `merged`
+  (`Error.notMerged`); otherwise the branch and its entry of `upstreams`
+  are gone. Merged (`merged`, git's `branch_merged`) is the branch's commit
+  among the `ancestors` of its upstream's commit, when it has an upstream
+  that is there, else of `HEAD`'s, never on an unborn `HEAD`: so a branch
+  merged to its upstream and not to `HEAD` deletes without force, as git
+  deletes it with a warning.
+- **`setUpstream`** (`settingUpstream`): a branch that is not a born local
+  branch (128, `fatal: branch '<b>' does not exist`); an upstream that is
+  not there, a `tracking` entry or, for `.`, a local branch's commit (128,
+  `the requested upstream branch '<ref>' does not exist`); a local branch
+  as its own upstream changes nothing (git warns); otherwise the entry of
+  `upstreams` is set.
+- **Named gaps of the branches**: git carries a local change whose content
+  equals the target's, which the model refuses; a branch name's format
+  (`check-ref-format`) is left to git, and the model takes any name; and an
+  upstream whose remote is gone. No property meets them.
 
 The contract (`VcApiTest/Contract.lean`) is what says the model and an
 implementation agree.
@@ -1462,6 +1521,179 @@ def pushing (repository : Repository) (spec : PushSpec) : Except Error Repositor
         served := setting repository.served key (setting branches merge new)
         tracking := setting repository.tracking tracked new }
 
+/-- The branches of `repository` (`branches`): each local branch of
+`branchNames`, with its entry of `upstreams`, and the remotes
+(`remotesOf`). -/
+def branchesOf (repository : Repository) : Branches :=
+  { locals :=
+      repository.branchNames.map fun name =>
+        { name
+          upstream :=
+            (repository.upstreams.find? (·.1 == name)).map fun (_, remote, branch) =>
+              { remote, branch } }
+    remotes := repository.remotesOf }
+
+/-- `repository` with `branch` checked out at the commit `id` ("The
+branches", in the module docs), or git's refusal of a checkout that would
+overwrite a local change, or an untracked file, with status 1: the branch
+checked out before kept at its commit, `branch` taken out of `branches`,
+and `HEAD` moved to `id` (`movedTo`) when it is another commit, each path
+equal in both commits keeping its changes. -/
+def switching (repository : Repository) (branch id : String) : Except Error Repository := do
+  let files := (repository.filesAt id).getD #[]
+  let changed := changedPaths repository.committed files
+  let untracked (path : String) : Bool :=
+    (lookup repository.index path).isNone && (lookup repository.committed path).isNone
+  let blocked := changed.filter repository.touched
+  let listed (paths : Array String) : String := String.join (paths.toList.map (s!"\t{·}\n"))
+  let local_ := blocked.filter (!untracked ·)
+  unless local_.isEmpty do
+    throw <|
+        .failed (.code 1) <|
+        "error: Your local changes to the following files would be overwritten by checkout:\n" ++
+          listed local_ ++
+          "Please commit your changes or stash them before you switch branches.\nAborting"
+  unless blocked.isEmpty do
+    throw <|
+        .failed (.code 1) <|
+        "error: The following untracked working tree files would be overwritten by checkout:\n" ++
+          listed blocked ++
+          "Please move or remove them before you switch branches.\nAborting"
+  let kept :=
+    match repository.checkedOut with
+    | some old =>
+      if repository.committed.isEmpty then repository.branches
+      else setting repository.branches old repository.headId
+    | none => repository.branches
+  let moved :=
+    if id == repository.headId && !repository.committed.isEmpty then repository
+    else
+      let commit :=
+        (lookup repository.commits id).getD { files, authored := repository.authoredOf id }
+      repository.movedTo id commit
+  return { moved with
+      head := .branch branch, branches := without kept branch }
+
+/-- `repository` with `target` checked out ("The branches", in the module
+docs), or why it is refused, as `git switch --no-guess` and `git switch
+--track -c` refuse it. -/
+def checkingOut (repository : Repository) : CheckoutTarget → Except Error Repository
+  | .branch branch => do
+    if repository.checkedOut == some branch && !repository.committed.isEmpty then
+      return repository
+    if !repository.hasBranch branch then
+      throw (.failed (.code 128) s!"fatal: invalid reference: {branch}")
+    if let some linked := repository.linked.find? (·.branch == some branch) then
+      throw
+          (.failed (.code 128) s!"fatal: '{branch}' is already used by worktree at '{linked.path}'")
+    repository.switching branch ((lookup repository.branches branch).getD "")
+  | .remote target => do
+    let some id :=
+      lookup repository.tracking
+        s!"{target.remote}/{target.branch}" | throw (.failed (.code 128) s!"fatal: invalid reference: refs/remotes/{target.remote}/{target.branch}")
+    if repository.hasBranch target.branch then
+      throw (.failed (.code 128) s!"fatal: a branch named '{target.branch}' already exists")
+    let after ← repository.switching target.branch id
+    return { after with
+        upstreams :=
+          (after.upstreams.filter (·.1 != target.branch)).push
+            (target.branch, target.remote, target.branch) }
+
+/-- `repository` with the branch `spec` asks for made ("The branches", in
+the module docs), or why it is refused, in the order of git's two commands:
+`git branch` refuses a taken name before a start that is not there, `git
+switch -c` the start first. -/
+def creatingBranch (repository : Repository) (spec : BranchSpec) : Except Error Repository := do
+  let taken := repository.hasBranch spec.name
+  let takenError : Error :=
+    .failed (.code 128) s!"fatal: a branch named '{spec.name}' already exists"
+  if spec.checkout then
+    let some id :=
+      repository.resolve
+        spec.start | throw (.failed (.code 128) s!"fatal: invalid reference: {spec.start}")
+    if taken then
+      throw takenError
+    repository.switching spec.name id
+  else
+    if taken then
+      throw takenError
+    let some id :=
+      repository.resolve
+        spec.start | throw (.failed (.code 128) s!"fatal: not a valid object name: '{spec.start}'")
+    return { repository with branches := repository.branches.push (spec.name, id) }
+
+/-- `repository` with the local branch `old` renamed `new` ("The branches",
+in the module docs), its upstream carried over, or why it is refused. -/
+def renamingBranch (repository : Repository) (old new : String) : Except Error Repository := do
+  if !repository.hasBranch old && repository.checkedOut != some old then
+    throw (.failed (.code 128) s!"fatal: no branch named '{old}'")
+  if new == old then
+    return repository
+  if repository.hasBranch new then
+    throw (.failed (.code 128) s!"fatal: a branch named '{new}' already exists")
+  let renamed (name : String) : String := if name == old then new else name
+  return {
+      repository with
+      head := if repository.checkedOut == some old then .branch new else repository.head
+      branches := repository.branches.map fun (name, id) => (renamed name, id)
+      upstreams :=
+        repository.upstreams.map fun (name, remote, merge) => (renamed name, remote, merge)
+      linked :=
+        repository.linked.map fun linked => { linked with branch := linked.branch.map renamed } }
+
+/-- Whether the local branch `branch` is fully merged, as git's
+`branch_merged` decides it: its commit is among the ancestors of its
+upstream's commit, when it has an upstream that is there, else of `HEAD`'s;
+never when `HEAD` is unborn. -/
+def merged (repository : Repository) (branch : String) : Bool :=
+  let upstream : Option String := do
+    let (_, remote, merge) ← repository.upstreams.find? (·.1 == branch)
+    if remote == "." then
+      repository.branchTip merge
+    else
+      lookup repository.tracking s!"{remote}/{merge}"
+  let reference :=
+    upstream <|> if repository.committed.isEmpty then none else some repository.headId
+  match reference, repository.branchTip branch with
+  | some reference, some tip => (repository.ancestors reference).contains tip
+  | _, _ => false
+
+/-- `repository` with the local branch `spec` names deleted, its upstream
+with it ("The branches", in the module docs), or why it is refused, in git's
+order. -/
+def deletingBranch (repository : Repository) (spec : DeleteSpec) : Except Error Repository := do
+  let branch := spec.name
+  if let some at_ := repository.checkedOutAt branch then
+    throw (.failed (.code 1) s!"error: cannot delete branch '{branch}' used by worktree at '{at_}'")
+  if !repository.hasBranch branch then
+    throw (.failed (.code 1) s!"error: branch '{branch}' not found")
+  if !spec.force && !repository.merged branch then
+    throw (.notMerged branch s!"error: the branch '{branch}' is not fully merged")
+  return { repository with
+      branches := without repository.branches branch
+      upstreams := repository.upstreams.filter (·.1 != branch) }
+
+/-- `repository` with `upstream` made the local branch `branch`'s upstream
+("The branches", in the module docs), or why it is refused. -/
+def settingUpstream (repository : Repository) (branch : String) (upstream : RemoteBranch) :
+    Except Error Repository := do
+  if (repository.branchTip branch).isNone then
+    throw (.failed (.code 128) s!"fatal: branch '{branch}' does not exist")
+  let (ref, there) :=
+    if upstream.remote == "." then
+      (s!"refs/heads/{upstream.branch}", (repository.branchTip upstream.branch).isSome)
+    else
+      (s!"refs/remotes/{upstream.remote}/{upstream.branch}",
+        (lookup repository.tracking s!"{upstream.remote}/{upstream.branch}").isSome)
+  if !there then
+    throw (.failed (.code 128) s!"fatal: the requested upstream branch '{ref}' does not exist")
+  if upstream.remote == "." && upstream.branch == branch then
+    return repository
+  return { repository with
+      upstreams :=
+        (repository.upstreams.filter (·.1 != branch)).push
+          (branch, upstream.remote, upstream.branch) }
+
 end Repository
 
 /-- The model's answer to `request` in `repository`, and the repository
@@ -1499,7 +1731,7 @@ def handle : (request : Request) → Repository → request.Reply × Repository
       | .ok after => (.ok (), after)
       | .error error => (.error error, repository)
   | .worktrees, repository => (.ok repository.worktreesOf, repository)
-  | .branches, repository => (.ok repository.branchNames, repository)
+  | .branches, repository => (.ok repository.branchesOf, repository)
   | request@(.changes revision against), repository =>
     match request.invalid? with
     | some detail => (.error (.invalid detail), repository)
@@ -1564,6 +1796,25 @@ def handle : (request : Request) → Repository → request.Reply × Repository
     match request.invalid? with
     | some detail => (.error (.invalid detail), repository)
     | none => (repository.logRangeOf base tip limit, repository)
+  | request@(.checkout target), repository => written request repository (·.checkingOut target)
+  | request@(.createBranch spec), repository => written request repository (·.creatingBranch spec)
+  | request@(.renameBranch old new), repository =>
+    written request repository (·.renamingBranch old new)
+  | request@(.deleteBranch spec), repository => written request repository (·.deletingBranch spec)
+  | request@(.setUpstream branch upstream), repository =>
+    written request repository (·.settingUpstream branch upstream)
+where
+  /-- The reply to the write `request` that `write` makes of `repository`:
+  `Request.invalid?` first, then the repository after it, or its refusal
+  with the repository as it was. -/
+  written (request : Request) (repository : Repository)
+    (write : Repository → Except Error Repository) : Except Error Unit × Repository :=
+    match request.invalid? with
+    | some detail => (.error (.invalid detail), repository)
+    | none =>
+      match write repository with
+      | .ok after => (.ok (), after)
+      | .error error => (.error error, repository)
 
 /-- The model as an implementation of the port inside a job: each request
 answered as `handle` answers it in `repository`, the repository it gives
