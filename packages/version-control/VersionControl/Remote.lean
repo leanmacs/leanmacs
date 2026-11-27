@@ -29,11 +29,9 @@ lines").
   and the workspace's location (`RemoteOrder.key`): a second fetch of a
   workspace replaces the first in flight (the runner cancels it, killing
   git's process group), and a push does not cancel a fetch.
-- **What it comes to** (`remoteDone`): success says `<name>: <done>` and
-  starts the read of the workspace's kept status buffer, if it has one,
-  without showing it, so its head lines and its Unpulled and Unpushed
-  sections show the new state. A refusal of git's (`failed`: credentials
-  refused, a rejected push, a pull that cannot fast-forward) writes
+- **What it comes to** (`remoteDone`): success says `<name>: <done>`. A
+  refusal of git's (`failed`: credentials refused, a rejected push, a pull
+  that cannot fast-forward) writes
   everything git printed, its standard error then its standard output,
   into the read-only `*vc-remote-output: <label>*` (`showRemoteOutput`),
   made once and its text replaced after, shown for the opener `vc-remote`
@@ -41,6 +39,15 @@ lines").
   (output in *vc-remote-output: <label>*)`. Any other refusal (git could not
   run, ran past its limit, or a request refused before anything ran) is said
   in the echo area only.
+- **The read after it**: whenever git ran (`ranGit`: a success, a refusal
+  of git's, or a run killed at its time or output limit), the read of the
+  workspace's kept status buffer starts, if it has one, without showing it,
+  so its head lines and its Unpulled and Unpushed sections show the
+  repository as git left it: a refused pull may have fetched first (a
+  fast-forward over a changed file keeps its fetch), a refused `pull
+  --rebase` may stop with a rebase in progress, and a `fetch --all` one of
+  whose remotes fails has moved the others. A run that could not start, or
+  a request refused before anything ran, changed nothing and reads nothing.
 
 ## The record
 
@@ -171,22 +178,31 @@ def showRemoteOutput (order : RemoteOrder) (output : String) : EditorM Unit := d
   discard <| Workspace.set remoteStore location { output := some id.index }
   displayFor id order.read.view remoteOpener (focus := false)
 
+/-- Whether a fetch's, a pull's or a push's `reply` comes from git having
+run, so the repository may have changed: a success, a refusal of git's, or a
+run killed at its time or output limit ("The job", in the module docs). -/
+def ranGit : Except Error Unit → Bool
+  | .ok () | .error (.failed ..) | .error (.couldNotRun (.timedOut _)) |
+    .error (.couldNotRun (.outputTooLarge ..)) => true
+  | .error _ => false
+
 /-- The command a finished fetch, pull or push hands the loop ("The job", in
 the module docs). -/
 def remoteDone (order : RemoteOrder) (reply : Except Error Unit) : EditorM Unit := do
   match reply with
   | .ok () =>
     message s!"{order.name}: {order.done}"
-    let location := Location.local order.read.root
-    let state ← editorState
-    if (kept state (state.workspaces.get statusStore location)).isSome then
-      startRead order.read
   | .error (.failed exit output) =>
     showRemoteOutput order output
     message
         s!"{order.name}: {(Error.failed exit output).describe} (output in {remoteOutputName order.read.label})"
   | .error error =>
     message s!"{order.name}: {error.describe}"
+  if ranGit reply then
+    let location := Location.local order.read.root
+    let state ← editorState
+    if (kept state (state.workspaces.get statusStore location)).isSome then
+      startRead order.read
 
 /-- The remote job: runs its order's request through git, and finishes with
 what it comes to (`remoteDone`). It fails only for arguments that are not a

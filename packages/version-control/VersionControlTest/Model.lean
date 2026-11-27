@@ -160,7 +160,9 @@ the core's list).
   the status buffer's driver with `transient-api`'s fake: a push git
   refuses writing its output into the output buffer, shown without the
   focus and said, a second refusal replacing its text, a success making
-  none, a run that could not start said alone, and its order's arguments;
+  none, a pull refused after its fetch moved `origin/main` reading the
+  status buffer again, which runs whenever git ran, a run that could not
+  start said alone and reading nothing, and its order's arguments;
 - `remoteTransientChecks`: the fetch, pull and push transients
   (`VersionControl/RemoteTransient.lean`), on that driver, its git the
   job model's and the world after a push the model's: the localleader `P`,

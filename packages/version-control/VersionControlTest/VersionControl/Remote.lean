@@ -88,7 +88,49 @@ def remoteJobChecks : List Check :=
               echoOf twice ==
                 some
                   "vc-pull: exited with status 128: fatal: Not possible to fast-forward, aborting. (output in *vc-remote-output: r@main*)" },
-    { name := "a fetch git could not run is said alone, and makes no output buffer"
+    { name :=
+        "a pull git refuses after its fetch moved origin/main, a fast-forward over a changed file, reads the status buffer again: its head line and Unpulled section show the fetched commit, and the refusal is still what the echo area says"
+      run :=
+        let pull := gitNetworkRun #["pull", "--no-rebase", "--ff-only", "origin", "refs/heads/main"]
+        let before : VersionControl.Model.Repository :=
+          { remoteRepository with
+            commits :=
+              remoteRepository.commits.push
+                ("r1",
+                  { parents := #["l1"], files := #[("src/a.lean", "remote\n")]
+                    authored := { VersionControl.Model.fixedAuthored with subject := "r1" } })
+            served := #[("r", #[("main", "r1")])]
+            worktree := #[("src/a.lean", "changed\n")] }
+        let (modelReply, after) := VersionControl.Model.handle (.pull {}) before
+        let refused :=
+          refusedRun pull 1 ""
+            "error: Your local changes to the following files would be overwritten by merge:\n"
+        match remoteDriverOf before remoteWrites (some (pull, after)) #[refused] with
+        | none => pure false
+        | some driver =>
+          let start := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let pulled := settledAfter start "C-c F u"
+          let text := (namedText pulled statusBufferName).getD ""
+          saw
+            (modelReply matches .error (.failed (.code 1) _) &&
+              ((namedText start statusBufferName).getD "").startsWith
+                "r@main: on main\nUpstream: origin/main, ahead 1, behind 0\n" &&
+              text.startsWith "r@main: on main\nUpstream: origin/main, ahead 0, behind 1\n" &&
+              (text.splitOn "Unpulled from origin/main (1)\n").length == 2 &&
+              (echoOf pulled).any (·.startsWith "vc-pull: exited with status 1: "))
+            s!"{repr text} {echoOf pulled}" },
+    { name :=
+        "git ran for a success, a refusal of git's and a run killed at its time or output limit, so the status is read again; not for a run that could not start or a request refused before anything ran"
+      run :=
+        pure <|
+          [Except.ok (), .error (.failed (.code 1) "no"), .error (.couldNotRun (.timedOut 1)),
+                  .error (.couldNotRun (.outputTooLarge .out 1))].all
+              VersionControl.ranGit &&
+            ![.error (.couldNotRun (.notFound "git")), .error (.couldNotRun (.denied "no")),
+                    .error (.invalid "dashed")].any
+                VersionControl.ranGit },
+    { name :=
+        "a fetch git could not run is said alone, makes no output buffer and reads nothing again"
       run :=
         match remoteDriverOf remoteRepository with
         | none => pure false
@@ -97,7 +139,8 @@ def remoteJobChecks : List Check :=
           let fetched := settledAfter start "C-c f a"
           saw
             ((echoOf fetched).any (·.startsWith "vc-fetch: could not run: ") &&
-              buffers fetched "*vc-remote-output" == 0)
+              buffers fetched "*vc-remote-output" == 0 &&
+              gitStarted fetched == gitStarted start)
             s!"{echoOf fetched}" },
     { name :=
         "a remote order round-trips through its job arguments for a fetch of one remote and of all, a pull with and without --rebase, and a push to the upstream and elsewhere with each switch; its key names the job, the operation and the workspace, and another request has no remote arguments"

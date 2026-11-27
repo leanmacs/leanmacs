@@ -1391,14 +1391,20 @@ transient:
   start's restore, as a commit is.
 - **What it comes to**: success says `vc-fetch: fetched origin`,
   `fetched every remote`, `vc-pull: pulled origin/main` or `vc-push:
-  pushed main to origin/main`, and reads the kept status buffer again
-  without showing it, so its head lines and its Unpulled and Unpushed
-  sections show the new state. A refusal of git's writes everything git
+  pushed main to origin/main`. A refusal of git's writes everything git
   printed, its standard error then its standard output, into the
   read-only `*vc-remote-output: <label>*`, made once and its text replaced
   after, shown for the opener `vc-remote` without the focus, and the echo
   area says `<name>: <refusal> (output in *vc-remote-output: <label>*)`, as
-  a refused commit does; a run that could not start is said alone. Its
+  a refused commit does; a run that could not start is said alone.
+  Whenever git ran, a success, a refusal of git's or a run killed at its
+  time or output limit, the kept status buffer is read again without
+  showing it, so its head lines and its Unpulled and Unpushed sections show
+  the repository as git left it: unlike a refused commit, a refused pull
+  may have fetched first (a fast-forward over a changed file keeps its
+  fetch), a refused `pull --rebase` may stop mid-rebase, and a `fetch
+  --all` one of whose remotes fails has moved the others. A run that could
+  not start reads nothing. Its
   store, `vc-remote`, holds the output buffer's number and is not kept
   across a restart.
 
@@ -1416,8 +1422,9 @@ branch named `origin/topic`, which is on no remote); `F`'s pull with and without
 candidates, the refusals with no upstream, and a second fetch replacing
 the first; by `VersionControlTest.remoteJobChecks` (a refused push's
 output buffer and echo, a second refusal replacing its text, none for a
-success, a run that could not start said alone, and the order's
-arguments); and what git does of each request is the version-control
+success, a pull refused after its fetch moved `origin/main` reading the
+status buffer again, a run that could not start said alone and reading
+nothing, and the order's arguments); and what git does of each request is the version-control
 contract's over real git, with bare repositories in temporary directories
 as the remotes. The headless fixture
 `packages/version-control/tests/headless/vc-push`, with the package's
