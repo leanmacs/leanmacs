@@ -9,6 +9,8 @@ job 3 find-mode-markers: ok
 run vc-status: ok
 job 4 vc-status-read: started
 job 4 vc-status-read: ok
+job 5 vc-status-recent: started
+job 5 vc-status-recent: ok
 key arrived: j KeyJ -
 key arrived: j KeyJ -
 key arrived: j KeyJ -
@@ -30,10 +32,12 @@ status 3 in mode-line.inactive: mode-line.inactive "*vc-status: r@r*" +4 | mode-
 view 5 0,0 0x0: "Version control\nStatus\n  s  Stage\n  u  Unstage\n  x  Discard\n  g  Refresh\nOpen\n  c  Commit\n  l  Log\n  w  Worktrees\n", scroll 0, selections 0..0, padding 8 8
 status 5 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: vc-dispatch*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: s KeyS -
-job 5 vc-status-apply: started
-job 5 vc-status-apply: ok
-job 6 vc-status-read: started
-job 6 vc-status-read: ok
+job 6 vc-status-apply: started
+job 6 vc-status-apply: ok
+job 7 vc-status-read: started
+job 7 vc-status-read: ok
+job 8 vc-status-recent: started
+job 8 vc-status-recent: ok
 scene 0x0, focused 3, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4

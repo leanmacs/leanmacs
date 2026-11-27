@@ -29,7 +29,8 @@ The `version-control` package:
 - **The commands**: `vc-status`, which opens the status buffer
   of the focused buffer's workspace (`VersionControl.statusCommand`);
   `vc-status-refresh`, `vc-status-visit` and `vc-status-toggle`, the
-  status buffer's mode's `refresh`, `activate` and `toggle`; and
+  status buffer's mode's `refresh`, `activate` and `toggle`, the visit
+  handed the review's `startCommitReview` to open a commit row's change; and
   `vc-status-stage`, `vc-status-unstage` and `vc-status-discard`, its
   leader suffixes `s`, `u` and `x`, which act on the cursor's heading,
   file, hunk or selected lines, with `vc-status-discard-confirm`, which no
@@ -59,7 +60,9 @@ The `version-control` package:
   `vc-blame`, which opens a file's blame, with `vc-blame-visit`, its mode's
   `activate` (`VersionControl/Blame.lean`).
 - **The jobs**: `vc-status-read`, which reads a repository's
-  status and shows it (`VersionControl.readWork`), and `vc-status-apply`,
+  status and shows it (`VersionControl.readWork`), and `vc-status-recent`,
+  which reads `HEAD`'s recent commits for the status buffer's Recent commits
+  section (`VersionControl.recentReadWork`); `vc-status-apply`,
   which stages, unstages or discards and then starts a read
   (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
   which read the two sides of a file the status buffer expands and diff
@@ -147,7 +150,8 @@ def package : Package :=
       Extension.add ({ name := VcApi.gitBackendName, connect := Git.handler } : VcApi.Backend)
       commandWith statusName statusCommand
       commandWith refreshName refreshCommand
-      commandWith visitName visitCommand
+      commandWith visitName
+          (visitCommand fun read id => startCommitReview read.root read.git read.label read.view id)
       commandWith toggleName toggleCommand
       commandWith stageName stageCommand
       commandWith unstageName unstageCommand
@@ -177,6 +181,7 @@ def package : Package :=
       commandWith blameName blameCommand
       commandWith blameVisitName blameVisitCommand
       workJob readJob readWork
+      workJob recentJob recentReadWork
       workJob applyJob applyWork (reported := true)
       workJob statusFetchJob statusFetchWork
       workJob statusDiffJob statusDiffWork

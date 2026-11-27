@@ -735,6 +735,18 @@ in the major mode `vc-status`.
   are its hunks, and an open hunk's are its lines. The model also says
   which node each row is, which is how every command finds the node under
   the cursor.
+- **Recent commits** comes last: a heading `Recent commits` and a row
+  `  <id8> <subject>` for each of the last 10 commits of `HEAD`, newest
+  first, as magit's. They are read by a job of their own,
+  `vc-status-recent`, keyed by the workspace, which each read starts once
+  it has written the status, through the existing `log` request; the rows
+  the last read drew stay while it runs. On an unborn branch `log` refuses
+  `HEAD` as not a commit: the section is absent, nothing is said, and the
+  record says `unborn`, which the commit transient reads. Any other refusal
+  is said. The heading and the rows are stops of the motions, a commit's
+  parent is the heading, neither folds or has a place, and a gone file
+  section's place never resolves onto the heading. A fixup's target can be
+  picked there, and a commit made shows there at once.
 - **Membership** keeps the status's order in each section. An untracked
   file is in Untracked and a conflict in Unmerged. A change is in Staged
   when it has a staged change and in Unstaged when it has an unstaged one,
@@ -853,12 +865,12 @@ in the major mode `vc-status`.
   read again, then on the hunk that took its place.
 - **The workspace's store** keeps the buffer's number, found by it and
   never by its name, the head and files last shown, the folds, the hunks
-  read, each to show and to discard, the follow and the generation; its
-  version is 3.
+  read, each to show and to discard, the follow, the generation, the recent
+  commits and whether `HEAD` was found unborn; its version is 4.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
-| `vc-status-visit` | `activate` | Opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
+| `vc-status-visit` | `activate` | On a commit row of Recent commits, opens that commit's change in a review buffer, as the log's visit does; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
 | `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
 | `vc-status-stage` | localleader `s` | Stages the cursor's heading's files, its file, its hunk or the selected lines of one hunk, or says why it stages nothing |
@@ -916,7 +928,9 @@ fixture support (`VersionControlTest.FixtureSupport`, pinned by
 with no commit yet, with `SPC m ?` run from the binding search as its keys
 would run, and `s` stages `a.txt`, the file at point: the float closes, the
 status buffer is focused, and the status read after the stage shows
-`a.txt` staged alone. Its git is scripted from version control's own
+`a.txt` staged alone. Each read is followed by the recent read, which finds
+`HEAD` unborn (the fixture support's git exits 1 on its resolve), so no
+Recent commits section is drawn. Its git is scripted from version control's own
 command lines and the repository model, the status read after the stage
 answered only once `git add` of `a.txt` has run (`Process.Script.after`),
 so the scene shows that the write happened, as real git's did when the

@@ -34,7 +34,10 @@ stay defined once:
   fixture's last scene shows the write happened;
 - the one write scripted, the stage of `a.txt`, the file at the point.
   Staging `b.txt`, or anything else, has no script and is refused, and
-  says so in the echo area.
+  says so in the echo area;
+- the resolve of `HEAD`, which exits 1 before and after the stage, as git
+  does on a branch with no commit, so the status buffer's recent read finds
+  `HEAD` unborn and draws no Recent commits section.
 
 Pinned by `VersionControlTest.fixtureSupportChecks`
 (`VersionControlTest/VersionControlTest/FixtureSupport.lean`).

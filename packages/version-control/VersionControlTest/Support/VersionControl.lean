@@ -151,11 +151,21 @@ def statusKeys : Loop.Keys TestScheme.scheme :=
 the status buffer's keys and jobs (or `keys` and `registered`), whose git in `/r` meets `repository`
 (`Repository.jobModel`) and answers `writes`, and with each file of
 `repository`'s working tree on disk under `/r`; `none` if making the state
-was refused. -/
+was refused. The status buffer's read of its recent commits
+(`vc-status-recent`) runs over `reads`, the version-control model of
+`repository` by default (`Model.readHandler`), ahead of `registered`, as
+`reviewJobs` runs the review's, the log's and the blame's reads, so no
+driver's list of git commands changes. -/
 def statusDriverOf (repository : VersionControl.Model.Repository)
     (writes : Array VersionControl.Request := #[]) (missing : Array (String × String) := #[])
     (registered : String → Option (List Argument → Work) := statusJobs)
-    (keys : Loop.Keys TestScheme.scheme := statusKeys) : Option TestDriver :=
+    (keys : Loop.Keys TestScheme.scheme := statusKeys)
+    (reads : String → System.FilePath → VersionControl.Handler := fun _ _ =>
+      VersionControl.Model.readHandler repository) :
+    Option TestDriver :=
+  let registered (name : String) : Option (List Argument → Work) :=
+    if name == VersionControl.recentJob then some (VersionControl.recentReadWork reads)
+    else registered name
   (openDriver registered keys).map fun driver =>
     let scripts := (repository.jobModel "git" "/r" writes missing).processes.scripts
     { driver with
@@ -189,10 +199,17 @@ def gitStarted (driver : TestDriver) : Array Process.Command :=
   driver.jobs.processes.started.filter fun command =>
     command.program == "git" && command.directory == ("/r" : System.FilePath)
 
+/-- The Recent commits section the status buffer draws last of a repository
+whose one commit is the model's `HEAD`: its id and its subject are both
+`head`. -/
+def headRecent : String :=
+  "Recent commits\n  head head\n"
+
 /-- What the status buffer of `r@main` shows of the contract's first
 repository (`VersionControlContract.criterionStatus`), every section open
 and every file closed: the head line, then a heading with its count for
-each section, then its files. -/
+each section, then its files, as the tree draws it with no recent commits
+read; the buffer draws `headRecent` after it. -/
 def criterionText : String :=
   "r@main: on main\n" ++ "Untracked files (1)\n" ++ "  untracked.txt\n" ++
     "Unstaged changes (1)\n" ++
@@ -339,7 +356,7 @@ review of the commit `C` or `B` (`startCommitReview`); and `e`, which puts
 `f` and `d`, `vc-log` of `HEAD`, of `feature` and of `-x`; `v` and `r`,
 `vc-log-visit` and `vc-log-refresh`; `a` and `s`, which open `/r/a.txt`
 and `/r/s.txt`; `e`, `k` and `x`, `vc-blame` at `HEAD`, at `B` and at `-x`;
-and `o`, `vc-blame-visit`. -/
+and `o`, `vc-blame-visit`. And `C-v v`, `vc-status-visit`. -/
 def reviewBindings : List (String × Invocation) :=
   stagingBindings ++
     [("C-t r", { command := VersionControl.reviewName, arguments := [.str "base"] }),
@@ -369,7 +386,7 @@ def reviewBindings : List (String × Invocation) :=
       ("C-l s", opens "/r/s.txt"), ("C-l e", invoke VersionControl.blameName),
       ("C-l k", { command := VersionControl.blameName, arguments := [.str "B"] }),
       ("C-l x", { command := VersionControl.blameName, arguments := [.str "-x"] }),
-      ("C-l o", invoke VersionControl.blameVisitName)]
+      ("C-l o", invoke VersionControl.blameVisitName), ("C-v v", invoke VersionControl.visitName)]
 
 /-- The mode line of the review buffer checks: the default order resolved over
 the shipped segments and version control's, as a host's registry holds them

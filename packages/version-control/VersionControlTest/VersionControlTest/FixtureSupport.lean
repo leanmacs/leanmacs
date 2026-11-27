@@ -92,6 +92,25 @@ def fixtureSupportChecks : List Check :=
             FixtureSupport.after.porcelain ==
               ("# branch.oid (initial)\x00# branch.head main\x00" ++
                   s!"1 A. N... 100644 100644 100644 {Model.Repository.zeros} {Model.Repository.zeros} a.txt\x00" ++
-                  "? b.txt\x00").toUTF8 }]
+                  "? b.txt\x00").toUTF8 },
+    { name :=
+        "its git answers the resolve of HEAD with status 1 before the stage and after it, as git does of a branch with no commit, so the status buffer's recent read finds HEAD unborn"
+      run :=
+        pure <|
+          let resolve : JobM (Except Error String × Bool × Except Error String) := do
+            let first ← Git.resolveIn "git" FixtureSupport.root "HEAD"
+            let staged ←
+              match
+                ←
+                  Process.run
+                      (Git.command "git" FixtureSupport.root (Git.stageArguments #["a.txt"]))
+                      1000000 with
+              | .ok { exit := .code 0, .. } =>
+                pure true
+              | _ =>
+                pure false
+            return (first, staged, ← Git.resolveIn "git" FixtureSupport.root "HEAD")
+          (modelled resolve { processes := dispatchSetup.processes }).1 ==
+            .finished (.error (Error.notACommit "HEAD"), true, .error (Error.notACommit "HEAD")) }]
 
 end VersionControlTest

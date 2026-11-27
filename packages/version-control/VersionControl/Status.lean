@@ -43,7 +43,7 @@ The text, the node of each row, the folds, `toggle`, the motions and the
 faces are the tree's (`VersionControl/StatusTree.lean`), which this module
 forwards to: a head line, then the sections Untracked files, Unstaged
 changes, Staged changes and Unmerged, their files, an open file's hunks and
-an open hunk's lines. What a stage, an unstage or a discard asks of the
+an open hunk's lines, then Recent commits, `HEAD`'s last commits. What a stage, an unstage or a discard asks of the
 cursor's node or the selection is `VersionControl/StatusAction.lean`'s,
 the explicit forms of a file's stage and unstage
 (`StatusView.stageRequest`, `StatusView.unstageRequest`) among it. What
@@ -69,12 +69,30 @@ cursor follows the node a write acted on and where that node was, until
 the record is settled (`StatusRecord.settled`: every open file of a
 section that expands has its hunks read); and the generation of the read
 they belong to, which each read and each write that did something moves
-on, and which a diff started before is dropped by. The buffer's
+on, and which a diff started before is dropped by; and `HEAD`'s recent
+commits and whether `HEAD` was found unborn, as the recent read last read
+them (`LogEntry.encode`, `Authored.encode`). The buffer's
 text is always the tree's render of the record (`StatusRecord.input`,
 `redraw`): every write of the record redraws it, each view keeping its
-cursor's row, and sets its spans. The store's version is 3 since each hunk
-is kept as read twice and the record took its follow; it is not kept
-across a restart.
+cursor's row, and sets its spans. The store's version is 4 since the record
+took its recent commits and `unborn`; it is not kept across a restart.
+
+## The recent read
+
+After each read is written (`shown`), the job `vc-status-recent`
+(`recentJob`, `recentReadWork`) starts, keyed by the workspace
+(`recentKeyOf`), so a later read's replaces one in flight, with the read and
+its generation (`RecentOrder`). It asks for `log "HEAD"` of
+`StatusTree.recentLimit` (10) commits, through an implementation that is a
+parameter, git's by default, as the log's is (`connect`). What it comes to
+(`recentShown`): a record of another generation drops it; commits are kept
+and drawn, the record not unborn; `HEAD` refused as not a commit
+(`Error.notACommit "HEAD"`) keeps none, says nothing and marks the record
+`unborn`, which the commit transient's amending commands read; any other
+refusal keeps none and is said, `vc-status: <describe>`. The record is
+written with `keep`, so the buffer is redrawn and a follow moved, but only
+when the commits drawn change. Until it lands, the rows the last read drew
+stay drawn: a read keeps them.
 
 ## The commands
 
@@ -105,8 +123,14 @@ across a restart.
   buffer`, as each command below does.
 - **The cursor's node** (`cursorNode`) is the tree's node of the cursor's
   row; its file is a file's, a hunk's or a line's. On the head or a
-  heading, `vc-status-visit` says `vc-status: no file on this line`.
-- **`vc-status-visit`** (`visitName`, the mode's `activate`): opens the
+  heading, the Recent commits heading among them, `vc-status-visit` says
+  `vc-status: no file on this line`, and so do the stage, unstage and
+  discard on any row of Recent commits.
+- **`vc-status-visit`** (`visitName`, the mode's `activate`): on a commit
+  row of Recent commits it opens that commit's change in a review buffer,
+  as the log's visit does, through the opener compiled code hands it
+  (`openCommit`: `startCommitReview`, which this module cannot import);
+  elsewhere it opens the
   cursor's node's file at `<root>/<path>` in the window, at its first row
   (the files implementation's `visit`, `FilesApi.files?`; with none it says
   `vc-status-visit: no files implementation`). A deleted file
@@ -268,6 +292,11 @@ def dispatchName : String :=
 /-- The name the job that reads a status is registered under. -/
 def readJob : String :=
   "vc-status-read"
+
+/-- The name the job that reads `HEAD`'s recent commits for the Recent
+commits section is registered under. -/
+def recentJob : String :=
+  "vc-status-recent"
 
 /-- The name the job that stages or unstages is registered under. -/
 def applyJob : String :=
@@ -442,6 +471,30 @@ def StatusTree.Place.decode? : Value → Option StatusTree.Place
       | _ => none
   | _ => none
 
+/-- Who wrote a commit, as a tree: the author, the author time and the
+subject. -/
+def Authored.encode (authored : Authored) : Value :=
+  .list [.str authored.author, .nat authored.time, .str authored.subject]
+
+/-- Who wrote a commit, as a tree is it (`Authored.encode`), if it is. -/
+def Authored.decode? : Value → Option Authored
+  | .list [.str author, .nat time, .str subject] => some { author, time, subject }
+  | _ => none
+
+/-- A commit of a log as a tree: its id, its parents and who wrote it. -/
+def LogEntry.encode (entry : LogEntry) : Value :=
+  .list [.str entry.id, .list (entry.parents.toList.map .str), entry.authored.encode]
+
+/-- The commit of a log a tree is (`LogEntry.encode`), if it is one. -/
+def LogEntry.decode? : Value → Option LogEntry
+  | .list [.str id, .list parents, authored] => do
+    let parents ←
+      parents.toArray.mapM fun
+          | .str parent => some parent
+          | _ => none
+    return { id, parents, authored := ← Authored.decode? authored }
+  | _ => none
+
 /-- Whose cursor follows which node across the read after a write ("The
 commands", in the module docs). -/
 structure Follow where
@@ -483,6 +536,11 @@ structure StatusRecord where
   /-- The generation of the last read or write that did something, which a
   diff started before it is dropped by. -/
   generation : Nat := 0
+  /-- `HEAD`'s recent commits, newest first, as the recent read last read
+  them ("The recent read", in the module docs). -/
+  recent : Array LogEntry := #[]
+  /-- Whether the recent read last found `HEAD` unborn. -/
+  unborn : Bool := false
   deriving DecidableEq, Repr
 
 /-- A record as a tree. -/
@@ -499,14 +557,16 @@ def StatusRecord.encode (record : StatusRecord) : Value :=
         .list
           (record.diffs.toList.map fun ((kind, path), hunks) =>
             .list [kind.encode, .str path, .list (hunks.toList.map (·.encode))])),
-      ("follow", Follow.encode record.follow), ("generation", .nat record.generation)]
+      ("follow", Follow.encode record.follow), ("generation", .nat record.generation),
+      ("recent", .list (record.recent.toList.map (·.encode))), ("unborn", .bool record.unborn)]
 
 /-- The record a tree is (`StatusRecord.encode`), if it is one. -/
 def StatusRecord.decode? : Value → Option StatusRecord
   |
   .record
       [("buffer", buffer), ("head", head), ("files", .list files), ("folds", .list folds),
-        ("diffs", .list diffs), ("follow", follow), ("generation", .nat generation)] =>
+        ("diffs", .list diffs), ("follow", follow), ("generation", .nat generation),
+        ("recent", .list recent), ("unborn", .bool unborn)] =>
     do
     let buffer ←
       match buffer with
@@ -528,13 +588,14 @@ def StatusRecord.decode? : Value → Option StatusRecord
           | _ => none
     return {
         buffer, head := ← Head.decode? head, files := ← files.toArray.mapM FileStatus.decode?
-        folds, diffs, follow := ← Follow.decode? follow, generation }
+        folds, diffs, follow := ← Follow.decode? follow, generation
+        recent := ← recent.toArray.mapM LogEntry.decode?, unborn }
   | _ => none
 
 /-- What the tree draws of `record` for the workspace labelled `label`. -/
 def StatusRecord.input (record : StatusRecord) (label : String) : StatusTree.Input :=
-  { label, head := record.head, files := record.files, diffs := record.diffs,
-    folds := record.folds }
+  { label, head := record.head, files := record.files, diffs := record.diffs, folds := record.folds,
+    recent := record.recent }
 
 /-- Whether every file of `record` that is open, in a section that expands,
 has its hunks read: then a follow has gone where it goes ("The commands", in
@@ -547,7 +608,7 @@ def StatusRecord.settled (record : StatusRecord) : Bool :=
 
 /-- A workspace's record of its status buffer. -/
 def statusStore : Store StatusRecord :=
-  { name := "vc-status", version := 3, initial := {}, encode := StatusRecord.encode
+  { name := "vc-status", version := 4, initial := {}, encode := StatusRecord.encode
     decode := StatusRecord.decode? }
 
 /-- The kept status buffer of `record`, while its number still names a
@@ -585,6 +646,32 @@ def ReadOrder.ofArguments? : List Argument → Option ReadOrder
   | [.str root, .str git, .str label, .nat view, .bool shows] =>
     some { root, git, label, view := ⟨view⟩, shows }
   | _ => none
+
+/-- What the recent read is started with ("The recent read", in the module
+docs): the read it follows, less its `shows`, and that read's
+generation. -/
+structure RecentOrder where
+  /-- The read it follows, whose `shows` is off. -/
+  read : ReadOrder
+  /-- The generation of the read it follows. -/
+  generation : Nat
+  deriving DecidableEq, Repr
+
+/-- The order as the arguments a job is started with: the read's first four,
+then the generation. -/
+def RecentOrder.arguments (order : RecentOrder) : List Argument :=
+  order.read.arguments.take 4 ++ [.nat order.generation]
+
+/-- The order `arguments` are, if they are one (`RecentOrder.arguments`). -/
+def RecentOrder.ofArguments? : List Argument → Option RecentOrder
+  | [.str root, .str git, .str label, .nat view, .nat generation] =>
+    some { read := { root, git, label, view := ⟨view⟩, shows := false }, generation }
+  | _ => none
+
+/-- The job key of the recent reads of the repository at `root`, so a later
+read's replaces one in flight. -/
+def recentKeyOf (root : System.FilePath) : String :=
+  s!"{recentJob} {(Location.local root).describe}"
 
 /-- A hunk as job arguments: its rows, then its four runs of lines, each
 joined. The one encoding of a hunk a job is started with: the status
@@ -1013,6 +1100,52 @@ def startFetch (read : ReadOrder) (generation : Nat) (kind : StatusTree.SectionK
   if let .error refusal← startJob statusFetchJob order.arguments (key := some order.key) then
     message s!"{statusName}: {refusal.describe}"
 
+/-- The command a finished recent read hands the loop ("The recent read", in
+the module docs): a record of another generation drops it; commits are kept
+and drawn; an unborn `HEAD` keeps none, says nothing and marks the record
+unborn; any other refusal keeps none and is said. The buffer is redrawn only
+when the commits it draws change. -/
+def recentShown (order : RecentOrder) (reply : Except Error (Array LogEntry)) : EditorM Unit := do
+  let location := Location.local order.read.root
+  let old := (← editorState).workspaces.get statusStore location
+  if old.generation != order.generation then
+    return
+  let record :=
+    match reply with
+    | .ok entries =>
+      { old with
+        recent := entries, unborn := false }
+    | .error error =>
+      { old with
+        recent := #[], unborn := error == Error.notACommit "HEAD" }
+  if let .error error := reply then
+    unless record.unborn do
+      message (failed error)
+  if record.recent == old.recent then
+    discard <| Workspace.set statusStore location record
+  else
+    keep order.read.label location record
+
+/-- The recent read job: asks the implementation `connect` makes of its
+order's repository for `HEAD`'s log, at most `StatusTree.recentLimit`
+commits, and finishes with what it comes to (`recentShown`). Its
+implementation is a parameter, git's by default, as the log's is. It fails
+only for arguments that are not a recent order. -/
+def recentReadWork (connect : String → System.FilePath → Handler := Git.handler)
+    (arguments : List Argument) : Work := fun _ => do
+  let some order :=
+    RecentOrder.ofArguments? arguments | throw s!"{recentJob}: its arguments are not a recent order"
+  return recentShown order
+      (← Program.runM (connect order.read.git order.read.root) (log "HEAD" StatusTree.recentLimit))
+
+/-- Starts the recent read that follows the read `order` of generation
+`generation`, keyed by its root; a start that is refused is said. -/
+def startRecent (order : ReadOrder) (generation : Nat) : EditorM Unit := do
+  let recent : RecentOrder := { read := { order with shows := false }, generation }
+  if let .error refusal←
+      startJob recentJob recent.arguments (key := some (recentKeyOf order.root)) then
+    message s!"{statusName}: {refusal.describe}"
+
 /-- The command a finished read hands the loop ("What the read comes to", in
 the module docs). -/
 def shown (order : ReadOrder) (reply : Except Error Status) : EditorM Unit := do
@@ -1049,6 +1182,7 @@ def shown (order : ReadOrder) (reply : Except Error Status) : EditorM Unit := do
         for file in files do
           if record.folds.isOpen (.file kind file.path) then
             startFetch order record.generation kind file
+    startRecent order record.generation
     if order.shows then
       displayFor id order.view statusName
 
@@ -1163,9 +1297,15 @@ def refreshCommand (call : Call) : EditorM Unit := do
   let some (order, _) ← statusOf call refreshName | return
   startRead order
 
-/-- `vc-status-visit` ("The commands", in the module docs). -/
-def visitCommand (call : Call) : EditorM Unit := do
+/-- `vc-status-visit` ("The commands", in the module docs): on a commit row
+it opens that commit's change through `openCommit`, which compiled code
+hands it (`VersionControl/Compiled.lean`: the review's `startCommitReview`,
+which this module cannot import). -/
+def visitCommand (openCommit : ReadOrder → String → EditorM Unit) (call : Call) : EditorM Unit := do
   let some (order, record) ← statusOf call visitName | return
+  if let some (.commit _ entry) := ← cursorNode call order record then
+    openCommit order entry.id
+    return
   let some file ← cursorFile call order record | message noFile
   if StatusView.deleted record.files file then
     message s!"{visitName}: {file.path} is deleted"

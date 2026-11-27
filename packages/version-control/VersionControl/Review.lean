@@ -272,10 +272,6 @@ def reviewModeName : String :=
 def Review.keptRounds : Nat :=
   20
 
-/-- The first 8 characters of the commit id `id`, as a review names it. -/
-def shortId (id : String) : String :=
-  (id.take 8).toString
-
 /-- The name of the review buffer of `scope` in the workspace labelled
 `label`: `*vc-review: <label>*`, with ` since <c8>` for a review since a
 commit and ` <id8>` for a commit's. -/

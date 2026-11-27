@@ -1,6 +1,7 @@
 import Editor.Job.Model
 import VcApiTest.Fake
 import VersionControl.Git
+import VersionControl.StatusTree
 
 /-!
 # The git implementation's half of the repository model
@@ -9,8 +10,9 @@ What the git implementation prints and runs, as the pure model of a
 repository (`VcApiTest/Fake.lean`, the interface library `vc-api`'s fake)
 would make git print it: `Repository.porcelain` prints the status as git
 prints it with the git implementation's flags, so the real parser reads the
-model's status (`VersionControl/Porcelain.lean`), and
-`Repository.worktreePorcelain` the worktree list; `blobId` names a blob as
+model's status (`VersionControl/Porcelain.lean`),
+`Repository.worktreePorcelain` the worktree list, and `Repository.logPrinted`
+`HEAD`'s log as the log's format prints it; `blobId` names a blob as
 the job model does; and `Repository.jobModel` is the job model (`JobModel`,
 `Editor/Job/Model.lean`) whose process scripts answer the git
 implementation's command lines in a repository, so the git implementation
@@ -131,7 +133,10 @@ empty revision) and of each named revision, its id and then its bytes; its first
 revision and path of `missing`; and `watched` prints the git and the common
 directories; its worktree list read prints `worktreePorcelain`; and the
 resolve of `HEAD` (`Git.resolveArguments`) prints `headId`, or exits 1 on
-an unborn branch, as `git rev-parse --verify --quiet` does. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+an unborn branch, as `git rev-parse --verify --quiet` does, and the log of
+`headId` the status buffer's recent read asks for (`StatusTree.recentLimit`
+commits) prints `logPrinted`, so the job model answers every read the status
+buffer's git runs. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
 discard of files or of untracked files for exactly its paths, and so does
 its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
@@ -184,7 +189,9 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                 reply :=
                   if repository.committed.isEmpty then
                     .ok { exit := .code 1, stdout := .empty, stderr := .empty }
-                  else ran s!"{repository.headId}\n".toUTF8 }] } }
+                  else ran s!"{repository.headId}\n".toUTF8 },
+              script (Git.logArguments repository.headId StatusTree.recentLimit)
+                (repository.logPrinted StatusTree.recentLimit)] } }
 
 end Repository
 

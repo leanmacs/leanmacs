@@ -2358,7 +2358,10 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   and the cursor goes to `a.txt`'s Unstaged row; `SPC m ?`, run from the
   binding search as its keys would run, opens the `vc-dispatch` float
   listing its seven commands; and `s` stages `a.txt`, the float closes, and
-  the status read after the stage shows `a.txt` staged alone. Its git
+  the status read after the stage shows `a.txt` staged alone. Each read is
+  followed by `vc-status-recent`, the read of `HEAD`'s recent commits, which
+  finds no commit, so the buffer draws no Recent commits section and says
+  nothing. Its git
   answers are built from version control's command lines and the
   repository model, the read after the stage answered only once the stage
   has run (`Process.Script.after`), as real git's was when the CLI made its

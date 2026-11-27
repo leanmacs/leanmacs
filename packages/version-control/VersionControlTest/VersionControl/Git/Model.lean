@@ -2,6 +2,7 @@ import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.HistoryRead
 import VersionControl.Porcelain
+import VersionControl.StatusTree
 import VersionControlTest.Check
 import VersionControlTest.Git.Model
 import VersionControlTest.Support.Git
@@ -68,6 +69,17 @@ def gitModelChecks : List Check :=
           let born := VersionControlContract.clean #[("a.txt", "a\n")]
           resolved born == .finished (.ok born.headId) &&
             resolved { index := #[("a.txt", .file "a\n")] } ==
-              .finished (.error (VersionControl.Error.notACommit "HEAD")) }]
+              .finished (.error (VersionControl.Error.notACommit "HEAD")) },
+    { name :=
+        "the git implementation's log of HEAD at the recent read's limit, on the job model, is the model's log, through the resolve and the log scripts"
+      run :=
+        pure <|
+          let repository := VersionControlContract.historyRepository
+          let limit := VersionControl.StatusTree.recentLimit
+          let logged : Job.Outcome (Except VersionControl.Error (Array VersionControl.LogEntry)) :=
+            ((VersionControl.Git.handler "git" "/r" (.log "HEAD" limit) :
+                    JobM (Except VersionControl.Error (Array VersionControl.LogEntry))).runModel
+                (repository.jobModel "git" "/r")).1
+          logged == .finished (repository.logOf "HEAD" limit) }]
 
 end VersionControlTest

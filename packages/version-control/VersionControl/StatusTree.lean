@@ -36,6 +36,12 @@ does no I/O; the commands forward to it.
 - **A line** of an open hunk is a row: ` `, `-`, `+` or ` ` then the
   context before, a removed line, an added line or the context after,
   without its line feed.
+- **Recent commits** follows the file sections when the input holds recent
+  commits (`Input.recent`): a heading row `Recent commits`, then a row
+  `  <id8> <subject>` for each commit (`shortId`), newest first. The tree
+  draws what it is given; the read asks for `recentLimit`, 10. Neither
+  row has a key, so neither folds nor has a place, and an unborn branch's
+  input, which holds none, draws no heading.
 
 Each row ends with a line feed, and the row `r`'s node is `nodes[r]`
 (`render`).
@@ -73,8 +79,9 @@ the parent's drawn child at the node's index, the sibling that took its
 place, else its last drawn child, the sibling before it, else the parent
 itself. So a gone hunk goes to the hunk now at its index, a gone only hunk
 to its file, also while the file's diff is not read yet, and a gone section
-to the section now at its index; the head row only when no section is
-left.
+to the section now at its index; the head row only when no file section is
+left: the head's children are the file sections, never the Recent commits
+heading.
 
 ## Toggle
 
@@ -84,20 +91,23 @@ not read (`Toggled.fetch`); on a hunk's header it flips the hunk; on a
 line it closes the line's hunk and puts the cursor on its header. An
 unmerged file does not open: the folds stay as they were and it says
 `vc-status-toggle: <path> is unmerged; resolve its conflicts in the
-file`. On the head row nothing changes.
+file`. On the head row, the Recent commits heading and a commit row nothing
+changes.
 
 ## Motions
 
-The stops are the section, file and hunk rows (`Node.isStop`). Next goes
-to the first stop below (`nextStop`), previous to the nearest above
-(`previousStop`), and parent from a line to its hunk, from a hunk to its
-file and from a file to its section's heading (`parentRow`); a section
-and the head have none. `none` is to stay put.
+The stops are the section, file and hunk rows, the Recent commits heading
+and its commit rows (`Node.isStop`). Next goes to the first stop below
+(`nextStop`), previous to the nearest above (`previousStop`), and parent
+from a line to its hunk, from a hunk to its file, from a file to its
+section's heading and from a commit to the Recent commits heading
+(`parentRow`); a section, the Recent commits heading and the head have none.
+`none` is to stay put.
 
 ## Faces
 
-Each span covers its row's bytes, not its line feed: a heading takes
-`vc-status.section` (`sectionFace`), a hunk header `diff.hunk-header`
+Each span covers its row's bytes, not its line feed: a heading, the Recent
+commits heading among them, takes `vc-status.section` (`sectionFace`), a hunk header `diff.hunk-header`
 (`hunkHeaderFace`), a removed line `diff.removed` and an added line
 `diff.added` (`removedFace`, `addedFace`, `VersionControl/Hunk.lean`).
 
@@ -105,6 +115,11 @@ Pinned by `VersionControlTest.statusTreeChecks`.
 -/
 
 namespace Editor.VersionControl
+
+/-- The first 8 characters of the commit id `id`, as the status buffer's
+Recent commits section and a review name it. -/
+def shortId (id : String) : String :=
+  (id.take 8).toString
 
 /-- The name the command that expands and collapses the node on the
 cursor's row is registered under: the status buffer's `toggle`, whose
@@ -129,6 +144,11 @@ def Conflict.describe : Conflict → String
   | .deletedByThem => "deleted by them"
 
 namespace StatusTree
+
+/-- How many of `HEAD`'s commits the Recent commits section lists: 10, as
+magit's. The tree draws what it is given; the read asks for this many. -/
+def recentLimit : Nat :=
+  10
 
 /-- A section of the status buffer ("The tree", in the module docs). -/
 inductive SectionKind where
@@ -238,28 +258,33 @@ inductive Node where
   /-- The line `row` of the hunk `index` of a file's diff, counted from its
   first context line. -/
   | line (kind : SectionKind) (file : FileStatus) (index : Nat) (row : Nat)
+  /-- The Recent commits section's heading. -/
+  | recent
+  /-- The commit `index` of the Recent commits section, newest first. -/
+  | commit (index : Nat) (entry : LogEntry)
   deriving DecidableEq, Repr
 
 /-- The key of a node that opens and closes; none for the head and a
 line. -/
 def Node.key? : Node → Option NodeKey
-  | .head => none
+  | .head | .recent | .commit .. => none
   | .section kind _ => some (.section kind)
   | .file kind shown => some (.file kind shown.path)
   | .hunk kind shown _ anchor _ => some (.hunk kind shown.path anchor)
   | .line .. => none
 
-/-- Whether the motions stop on a node: a section, a file or a hunk. -/
+/-- Whether the motions stop on a node: a section, a file, a hunk, the
+Recent commits heading or a commit. -/
 def Node.isStop : Node → Bool
-  | .section .. | .file .. | .hunk .. => true
+  | .section .. | .file .. | .hunk .. | .recent | .commit .. => true
   | _ => false
 
-/-- How deep a node is in the tree: the head 0, a section 1, a file 2, a
-hunk 3 and a line 4. -/
+/-- How deep a node is in the tree: the head 0, a section and the Recent
+commits heading 1, a file and a commit 2, a hunk 3 and a line 4. -/
 def Node.depth : Node → Nat
   | .head => 0
-  | .section .. => 1
-  | .file .. => 2
+  | .section .. | .recent => 1
+  | .file .. | .commit .. => 2
   | .hunk .. => 3
   | .line .. => 4
 
@@ -342,6 +367,9 @@ structure Input where
   diffs : Diffs := #[]
   /-- The overrides of the default folds. -/
   folds : Folds := #[]
+  /-- `HEAD`'s recent commits, newest first, as read; none on an unborn
+  branch or before the read. -/
+  recent : Array LogEntry := #[]
   deriving DecidableEq, Repr
 
 /-- The status buffer drawn: its text, the node of each row, and the spans
@@ -416,6 +444,11 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
               if input.folds.isOpen (.hunk kind file.path anchor) then
                 for ((text, face), row) in (lineRows hunk).zipIdx do
                   rows := rows.push (text, .line kind file index row, face)
+    if !input.recent.isEmpty then
+      rows := rows.push ("Recent commits", .recent, some sectionFace)
+      for (entry, index) in input.recent.zipIdx do
+        rows :=
+          rows.push (s!"  {shortId entry.id} {entry.authored.subject}", .commit index entry, none)
     return rows
 
 /-- The status buffer `input` draws ("The tree" and "Faces", in the module
@@ -503,11 +536,12 @@ abbrev Place :=
   Array (NodeKey × Nat)
 
 /-- The rows of the drawn children of the row `parent` of `nodes`, or of the
-sections when `parent` is none, the head's: the rows below it, before the
-next as shallow as it, one deeper than it. -/
+file sections when `parent` is none, the head's: the rows below it, before
+the next as shallow as it, one deeper than it. The Recent commits heading is
+no file section, so a gone section's place never resolves onto it. -/
 def childRows (nodes : Array Node) (parent : Option Nat) : Array Nat :=
   match parent with
-  | none => (Array.range nodes.size).filter fun row => nodes[row]?.any (·.depth == 1)
+  | none => (Array.range nodes.size).filter fun row => (nodes[row]? matches some (.section ..))
   | some at_ =>
     let depth := (nodes[at_]?.map (·.depth)).getD 0
     let stop :=
