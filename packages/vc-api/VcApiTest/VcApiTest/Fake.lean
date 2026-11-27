@@ -342,7 +342,7 @@ def wrote (request : VersionControl.Request) (repository : VersionControl.Model.
   (unit ▸ reply, after)
 
 /-- The checks of the model's remotes (`VcApiTest/Fake.lean`, "How it
-answers"): the status's upstream and divergence, a remote-tracking name and
+answers"): the status's upstream, its remote and branch, and divergence, a remote-tracking name and
 `@{upstream}` resolved, the remotes, a log range, and what a fetch, a pull
 and a push do in each case of their order. -/
 def remoteModelChecks : List Check :=
@@ -353,24 +353,33 @@ def remoteModelChecks : List Check :=
   let fetched (repository : VersionControl.Model.Repository) :=
     (wrote (.fetch { remote := some "origin" }) repository).2
   [{  name :=
-        "the model's status names the upstream, ahead and behind as counts of all commits, none of them when its branch is not fetched or HEAD is unborn, no upstream when detached, and a local upstream by its branch's name"
+        "the model's status names the upstream, its remote and its branch there, ahead and behind as counts of all commits, none of them when its branch is not fetched or HEAD is unborn, no upstream when detached, and a local upstream by its branch's name with no remote"
       run :=
         pure <|
-          upstreamOf (fetched behind) ==
-              some { name := "origin/main", divergence := some ⟨0, 1⟩ } &&
-            upstreamOf ahead == some { name := "origin/main", divergence := some ⟨1, 0⟩ } &&
-            upstreamOf (fetched diverged) ==
-              some { name := "origin/main", divergence := some ⟨1, 1⟩ } &&
-            upstreamOf { behind with tracking := #[] } == some { name := "origin/main" } &&
+          let origin (divergence : Option VersionControl.Divergence) : VersionControl.Upstream :=
+            { name := "origin/main", remote := some "origin", branch := "main", divergence }
+          upstreamOf (fetched behind) == some (origin (some ⟨0, 1⟩)) &&
+            upstreamOf ahead == some (origin (some ⟨1, 0⟩)) &&
+            upstreamOf (fetched diverged) == some (origin (some ⟨1, 1⟩)) &&
+            upstreamOf { behind with tracking := #[] } == some (origin none) &&
             upstreamOf
                 { behind with
                   committed := #[], index := #[], worktree := #[] } ==
-              some { name := "origin/main" } &&
+              some (origin none) &&
             upstreamOf { behind with head := .detached } == none &&
             upstreamOf
                 { ahead with
                   branches := #[("base", "head")], upstreams := #[("main", ".", "base")] } ==
-              some { name := "base", divergence := some ⟨1, 0⟩ } &&
+              some
+                { name := "base", remote := none, branch := "base", divergence := some ⟨1, 0⟩ } &&
+            upstreamOf
+                { ahead with
+                  remotes := #[("origin", "r"), ("origin/team", "r")]
+                  tracking := #[("origin/team/main", "head")]
+                  upstreams := #[("main", "origin", "team/main")] } ==
+              some
+                { name := "origin/team/main", remote := some "origin", branch := "team/main"
+                  divergence := some ⟨1, 0⟩ } &&
             upstreamOf (VersionControlContract.clean #[("a", "a")]) == none },
     { name :=
         "the model resolves a remote-tracking name to its commit and @{upstream} to the upstream's, none with no upstream"

@@ -176,6 +176,29 @@ def remoteTransientChecks : List Check :=
               startedSince asked nowhere == #[])
             s!"{repr candidates} {echoOf nowhere}" },
     { name :=
+        "fetch from upstream fetches the remote the upstream's configuration names, never one its name only starts with: origin's team/main, among the remotes origin and origin/team, fetches origin; a local branch named origin/topic is not on a remote, though origin is one"
+      run :=
+        let prefixed :=
+          { remoteRepository with
+            remotes := #[("mirror", "r"), ("origin", "r"), ("origin/team", "r")]
+            tracking := #[("mirror/main", "head"), ("origin/team/main", "head")]
+            upstreams := #[("main", "origin", "team/main")] }
+        let local_ :=
+          { remoteRepository with
+            branches := #[("origin/topic", "head")], upstreams := #[("main", ".", "origin/topic")] }
+        match remoteStart prefixed, remoteStart local_ with
+        | some prefixedStart, some localStart =>
+          let fetched := settledAfter prefixedStart "C-c f u"
+          let refused := settledAfter localStart "C-c f u"
+          let since := startedSince prefixedStart fetched
+          saw
+            (since[0]? == some (gitNetworkRun #["fetch", "origin"]) &&
+              echoOf fetched == some "vc-fetch: fetched origin" &&
+              echoOf refused == some "vc-fetch-upstream: origin/topic is not on a remote" &&
+              startedSince localStart refused == #[])
+            s!"{repr since} {echoOf fetched} {echoOf refused}"
+        | _, _ => pure false },
+    { name :=
         "with no upstream, fetch, pull and push to upstream each say so and start no job; push to upstream points at push elsewhere with --set-upstream"
       run :=
         match remoteStart { remoteRepository with upstreams := #[] } with
@@ -211,16 +234,12 @@ def remoteTransientChecks : List Check :=
                 2 &&
               (remoteJobs mixed).size == 2 },
     { name :=
-        "the upstream's remote is the longest remote name its name starts with, none for a local upstream; a target splits at the longest remote name, none when it names no remote or no branch"
+        "a target splits at the longest remote name, none when it names no remote or no branch"
       run :=
         pure <|
           let remotes : Array VersionControl.Remote :=
             #[{ name := "origin" }, { name := "team" }, { name := "team/one" }]
-          VersionControl.upstreamRemote? { name := "team/one/main" } remotes == some "team/one" &&
-            VersionControl.upstreamRemote? { name := "origin/feature/x" } remotes ==
-              some "origin" &&
-            VersionControl.upstreamRemote? { name := "main" } remotes == none &&
-            VersionControl.splitTarget? remotes "team/one/feature/x" ==
+          VersionControl.splitTarget? remotes "team/one/feature/x" ==
               some { remote := "team/one", branch := "feature/x" } &&
             VersionControl.splitTarget? remotes "team/dev" ==
               some { remote := "team", branch := "dev" } &&

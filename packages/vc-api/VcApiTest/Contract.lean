@@ -1239,6 +1239,10 @@ was refused. -/
 def subjectsOf (revision : String) (limit : Nat) : VersionControlM (Option (Array String)) := do
   return (← logEntries revision limit).map (·.map (·.authored.subject))
 
+/-- The upstream `main` of `origin`, standing as `divergence` says. -/
+def originMain (divergence : Option Divergence) : Upstream :=
+  { name := "origin/main", remote := some "origin", branch := "main", divergence }
+
 /-- The status's upstream, or none when it has none or the read failed. -/
 def upstreamRead : VersionControlM (Option Upstream) := do
   return (← statusOf).bind (·.upstream)
@@ -1297,19 +1301,41 @@ def remoteProperties : List Property :=
       holds := do
         let unfetched ← upstreamRead
         let _ ← VersionControl.fetch { remote := some "origin" }
-        return (← upstreamRead) == some { name := "origin/main", divergence := some ⟨0, 1⟩ } &&
-            unfetched == some { name := "origin/main", divergence := some ⟨0, 0⟩ } },
+        return (← upstreamRead) == some (originMain (some ⟨0, 1⟩)) &&
+            unfetched == some (originMain (some ⟨0, 0⟩)) },
     { name := "a diverged branch reads ahead 1 and behind 1 once its upstream is fetched"
       repository := divergedRepository
       holds := do
         let _ ← VersionControl.fetch { remote := some "origin" }
-        return (← upstreamRead) == some { name := "origin/main", divergence := some ⟨1, 1⟩ } },
+        return (← upstreamRead) == some (originMain (some ⟨1, 1⟩)) },
     { name := "an upstream whose remote-tracking branch is not there reads with no divergence"
       repository := { behindRepository with tracking := #[] }
       holds := do
         let unfound ← upstreamRead
-        return unfound == some { name := "origin/main" } &&
+        return unfound == some (originMain none) &&
             ((← statusOf).map (·.head)) == some (.branch "main") },
+    { name :=
+        "the status's upstream carries its remote and its branch there as configured, a branch whose name holds / among them"
+      repository :=
+        { aheadRepository with
+          tracking := #[("origin/team/main", "head")]
+          upstreams := #[("main", "origin", "team/main")] }
+      holds :=
+        return (← upstreamRead) ==
+            some
+              { name := "origin/team/main", remote := some "origin", branch := "team/main"
+                divergence := some ⟨1, 0⟩ } },
+    { name := "a local branch's upstream reads with no remote"
+      repository :=
+        { aheadRepository with
+          branches := #[("base", "head")], upstreams := #[("main", ".", "base")] }
+      holds :=
+        return (← upstreamRead) ==
+            some { name := "base", remote := none, branch := "base", divergence := some ⟨1, 0⟩ } },
+    { name := "an unborn branch's upstream reads its remote and branch, with no divergence"
+      repository :=
+        withRemotes { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] } #[] none
+      holds := return (← upstreamRead) == some (originMain none) },
     { name := "a branch with no upstream reads no upstream"
       repository := clean #[("a.txt", "a\n")]
       holds := return (← statusOf).isSome && (← upstreamRead).isNone },
@@ -1338,7 +1364,7 @@ def remoteProperties : List Property :=
             (← statusOf) ==
               some
                 { head := .branch "main"
-                  upstream := some { name := "origin/main", divergence := some ⟨0, 0⟩ } } },
+                  upstream := some (originMain (some ⟨0, 0⟩)) } },
     { name := "a pull with --rebase of a branch behind its upstream fast-forwards it the same"
       repository := behindRepository
       holds := do
@@ -1401,7 +1427,7 @@ def remoteProperties : List Property :=
         let pushed ← VersionControl.push {}
         return before == parents[1]? && unpushed == some #["l1"] && succeeded pushed &&
             (← mirrored "main") == parents[0]? &&
-            (← upstreamRead) == some { name := "origin/main", divergence := some ⟨0, 0⟩ } &&
+            (← upstreamRead) == some (originMain (some ⟨0, 0⟩)) &&
             (← rangeSubjects "@{upstream}" "HEAD") == some #[] },
     { name :=
         "criterion 6: a push with --set-upstream of a branch with no upstream makes the target its upstream"
@@ -1412,7 +1438,10 @@ def remoteProperties : List Property :=
         let pushed ←
           VersionControl.push { target := some ⟨"origin", "feature"⟩, setUpstream := true }
         return before.isNone && succeeded pushed &&
-            (← upstreamRead) == some { name := "origin/feature", divergence := some ⟨0, 0⟩ } },
+            (← upstreamRead) ==
+              some
+                { name := "origin/feature", remote := some "origin", branch := "feature"
+                  divergence := some ⟨0, 0⟩ } },
     { name :=
         "a push elsewhere without --set-upstream moves the remote's branch and leaves the branch with no upstream"
       repository :=

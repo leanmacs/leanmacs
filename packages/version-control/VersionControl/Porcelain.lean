@@ -5,7 +5,10 @@ import VcApi
 
 `parseStatus` reads what `git -c status.renames=true -c diff.renames=true
 status --porcelain=v2 -z --branch --untracked-files=all --find-renames`
-prints (`VersionControl/Git.lean`) as a `Status`. It is pure, and
+prints (`VersionControl/Git.lean`) as a `Printed`: the `Status`, and the
+upstream git names, which a status takes once the git implementation has
+read the branch's configured remote and branch (`Printed.withConfig`), as
+git's status prints neither. It is pure, and
 tested on output git printed, checked in as fixtures
 (`VersionControlTest.versionControlParserChecks`).
 
@@ -18,7 +21,7 @@ allowed. Each record is UTF-8, or the whole output is refused.
 |---|---|---|
 | `# branch.head <name>` | | `.branch name` |
 | `# branch.head (detached)` | | `.detached` |
-| `# branch.upstream <name>` | | the upstream, named `name` |
+| `# branch.upstream <name>` | | the upstream, named `name` (`Tracking`) |
 | `# branch.ab +<ahead> -<behind>` | | how `HEAD` stands against the upstream (`Divergence`); git prints it only when the upstream's commit is there and `HEAD` is born |
 | any other `# ...` header | | ignored |
 | `1 XY sub mH mI mW hH hI path` | 7 fields after the kind, then the path | a change; the path is the rest of the record, so spaces survive |
@@ -216,16 +219,56 @@ def joined (files : Array FileStatus) : Array FileStatus :=
       | _, _ => kept.push file)
     #[]
 
+/-- The upstream git's status names: its name and how `HEAD` stands against
+it, not its remote or branch, which git's status does not print. -/
+structure Tracking where
+  /-- Its name as git names it. -/
+  name : String
+  /-- The counts of `branch.ab`, if git printed them. -/
+  divergence : Option Divergence := none
+  deriving DecidableEq, Repr
+
+/-- What git's status printed: the status, with no upstream, and the
+upstream it names, if any. -/
+structure Printed where
+  /-- What is checked out and the files, its upstream none. -/
+  status : Status
+  /-- The upstream git named. -/
+  tracking : Option Tracking := none
+  deriving DecidableEq, Repr
+
+/-- The status `printed` is, its upstream named by git and carrying the
+checked-out branch's configured remote and merged ref, as
+`Plumbing.parseBranchConfig` reads them (`configured`): a remote of `.` is a
+local branch's, so none, and the merged ref is named less `refs/heads/`.
+An upstream git names whose configuration is not both set cannot be read. -/
+def Printed.withConfig (printed : Printed) (configured : Option (String × String)) :
+    Except String Status :=
+  match printed.tracking, configured with
+  | none, _ => .ok printed.status
+  | some tracking, some (remote, merge) =>
+    .ok
+      { printed.status with
+        upstream :=
+          some
+            { name := tracking.name, remote := if remote == "." then none else some remote
+              branch :=
+                if merge.startsWith "refs/heads/" then (merge.drop "refs/heads/".length).toString
+                else merge
+              divergence := tracking.divergence } }
+  | some tracking, none =>
+    .error
+      s!"git names the upstream {tracking.name.quote}, but its branch's remote and merge are not both configured"
+
 /-- What `git -c status.renames=true -c diff.renames=true status
 --porcelain=v2 -z --branch --untracked-files=all --find-renames` printed,
-read as a status ("The records", in the module docs), or why it cannot be
-read. -/
-def parseStatus (bytes : ByteArray) : Except String Status := do
+read ("The records", in the module docs), or why it cannot be read. -/
+def parseStatus (bytes : ByteArray) : Except String Printed := do
   let some records := records bytes | throw "a record is not UTF-8"
   let (headers, files) ← readRecords (records.length + 1) records {} #[]
   let some head := headers.head | throw "there is no branch.head header"
   return {
-      head, files := joined files
-      upstream := headers.upstream.map fun name => { name, divergence := headers.divergence } }
+      status := { head, files := joined files }
+      tracking := headers.upstream.map fun name => { name, divergence := headers.divergence } }
 
 end Editor.VersionControl.Porcelain

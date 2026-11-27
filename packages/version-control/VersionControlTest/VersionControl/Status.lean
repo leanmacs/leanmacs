@@ -44,7 +44,7 @@ def statusViewChecks : List Check :=
   let file (path : String) (state : VersionControl.FileState) : VersionControl.FileStatus :=
     { path, state }
   [{  name :=
-        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits and the remotes is the record its tree decodes to; an upstream not found too"
+        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits and the remotes is the record its tree decodes to; a local upstream not found too"
       run :=
         let record : VersionControl.StatusRecord :=
           { buffer := some 3, head := .branch "main", files
@@ -71,7 +71,10 @@ def statusViewChecks : List Check :=
                     { author := "Bé", time := 1767225600, subject := "two: \"quoted\"" } },
                 { id := "c1", authored := { author := "a", time := 0, subject := "" } }]
             unborn := true
-            upstream := some { name := "origin/main", divergence := some ⟨1, 2⟩ }
+            upstream :=
+              some
+                { name := "origin/team/main", remote := some "origin", branch := "team/main"
+                  divergence := some ⟨1, 2⟩ }
             unpulled :=
               #[{ id := "u1", parents := #["c2"],
                   authored := { author := "b", time := 1, subject := "up" } }]
@@ -79,11 +82,11 @@ def statusViewChecks : List Check :=
               #[{ id := "c2", authored := { author := "a", time := 0, subject := "two" } }]
             remotes :=
               #[{ name := "origin", branches := #["feature/x", "main"] }, { name := "empty" }] }
+        let local_ : VersionControl.Upstream := { name := "base", remote := none, branch := "base" }
         pure <|
           VersionControl.StatusRecord.decode? record.encode == some record &&
-            VersionControl.StatusRecord.decode?
-                { record with upstream := some { name := "origin/main" } }.encode ==
-              some { record with upstream := some { name := "origin/main" } } &&
+            VersionControl.StatusRecord.decode? { record with upstream := some local_ }.encode ==
+              some { record with upstream := some local_ } &&
             VersionControl.statusStore.version == 5 &&
             VersionControl.StatusRecord.decode? ({} : VersionControl.StatusRecord).encode ==
               some {} },

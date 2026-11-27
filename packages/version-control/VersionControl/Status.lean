@@ -534,19 +534,39 @@ def LogEntry.decode? : Value → Option LogEntry
     return { id, parents, authored := ← Authored.decode? authored }
   | _ => none
 
-/-- An upstream as a tree: its name, and its counts or null. -/
+/-- An upstream as a tree: its name, its remote or null, its branch, and its
+counts or null. -/
 def Upstream.encode (upstream : Upstream) : Value :=
   .list
     [.str upstream.name,
+      match upstream.remote with
+      | some remote => .str remote
+      | none => .null,
+      .str upstream.branch,
       match upstream.divergence with
       | some counts => .list [.nat counts.ahead, .nat counts.behind]
       | none => .null]
 
 /-- The upstream a tree is (`Upstream.encode`), if it is one. -/
 def Upstream.decode? : Value → Option Upstream
-  | .list [.str name, .null] => some { name }
-  | .list [.str name, .list [.nat ahead, .nat behind]] =>
-    some { name, divergence := some ⟨ahead, behind⟩ }
+  | .list [.str name, remote, .str branch, divergence] => do
+    let remote ←
+      match remote with
+      | .str remote =>
+        some (some remote)
+      | .null =>
+        some none
+      | _ =>
+        none
+    let divergence ←
+      match divergence with
+      | .list [.nat ahead, .nat behind] =>
+        some (some ⟨ahead, behind⟩)
+      | .null =>
+        some none
+      | _ =>
+        none
+    return { name, remote, branch, divergence }
   | _ => none
 
 /-- A remote as a tree: its name and its branches. -/

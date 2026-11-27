@@ -123,7 +123,9 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   a commit stays where it was.
 - **The status's upstream**: the checked-out branch's entry of `upstreams`
   named `<remote>/<branch>`, or the branch's own name for a local one
-  (`.`), with its divergence (`divergenceOf`): of `HEAD`'s `ancestors`,
+  (`.`), its remote that entry's (none for `.`) and its branch that
+  entry's, born or unborn, with its divergence (`divergenceOf`): of
+  `HEAD`'s `ancestors`,
   how many the upstream's commit (`upstreamTip`: its remote-tracking
   branch's, or a local upstream's own) lacks, and the reverse, so of all
   commits, as git counts them; none when `HEAD` is unborn or the tip is not
@@ -546,10 +548,6 @@ def upstreamOf (repository : Repository) : Option (String × String) := do
 def upstreamNameOf (remote merge : String) : String :=
   if remote == "." then merge else s!"{remote}/{merge}"
 
-/-- The name of the checked-out branch's upstream, if it has one. -/
-def upstreamName (repository : Repository) : Option String :=
-  repository.upstreamOf.map fun (remote, merge) => upstreamNameOf remote merge
-
 /-- The commit of the checked-out branch's upstream: its remote-tracking
 branch's, or a local upstream's own; none when it is not there. -/
 def upstreamTip (repository : Repository) : Option String := do
@@ -633,7 +631,9 @@ def status (repository : Repository) : Status :=
   { head := repository.head
     files := sorted (repository.paired (repository.paths.flatMap repository.statesOf))
     upstream :=
-      repository.upstreamName.map fun name => { name, divergence := repository.divergenceOf } }
+      repository.upstreamOf.map fun (remote, merge) =>
+        { name := upstreamNameOf remote merge, remote := if remote == "." then none else some remote
+          branch := merge, divergence := repository.divergenceOf } }
 
 /-- The merge base of the commits `a` and `b`: the first of `a`'s ancestors,
 breadth-first, that is also `b`'s. Where the merge base is unique, as in

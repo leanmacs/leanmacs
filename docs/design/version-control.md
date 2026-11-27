@@ -226,7 +226,12 @@ request in `JobM`, run with `Program.runM` inside a job.
   or untracked file. Neither has a command yet: agent dispatch calls them
   ([agent-hosting.md](agent-hosting.md)).
 - **The status's upstream** is named as git names it (`<remote>/<branch>`,
-  or a local branch's name), with how `HEAD` stands against it: ahead and
+  or a local branch's name), and carries the remote it is a branch of
+  (none for a local branch) and its branch's name there, as the branch's
+  configuration says them, born or unborn: a consumer never splits the
+  name, which a remote's name holding `/` or beginning another's, or a
+  local branch named like a remote's, would confuse. With them goes how
+  `HEAD` stands against it: ahead and
   behind, counts of all commits, as git's `branch.ab` counts them. The
   counts are none when the upstream's commit is not there (its branch not
   fetched) or `HEAD` is unborn; the upstream is none with none configured
@@ -529,7 +534,8 @@ remote, `mirror`, on the same served repository, fetched after a push to
 of `origin/<branch>` cannot fake. They fetch one remote (its
 remote-tracking branch moving to a child of `HEAD`'s) and every remote,
 refusing an unknown one; read the upstream behind, diverged, not fetched
-and absent; read log ranges both ways and refuse `@{upstream}` with no
+and absent, and its remote and branch as configured, for a branch whose
+name holds `/`, a local branch's upstream and an unborn branch's; read log ranges both ways and refuse `@{upstream}` with no
 upstream; pull a branch behind its upstream (with and without
 `--rebase`), refuse a diverged one without `--rebase`, a branch with no
 upstream, a dirty tree under `--rebase` and a fast-forward over a changed
@@ -566,7 +572,7 @@ cancelled. No binding is added.
 
 | Request | Command line |
 |---|---|
-| status | `git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames` |
+| status | `git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames`; when it names an upstream of a branch, `git config -z --get-regexp ^branch\..*\.(remote|merge)$`, read for that branch's keys alone (exit 1 is none set) |
 | stage | `git add --all -- <paths>` |
 | unstage | `git reset -q -- <paths>` |
 | fileAt | `git rev-parse --verify --quiet <revision>:<path>`, then `git cat-file blob <id>` with the id it printed |
@@ -801,7 +807,7 @@ records ended by NUL; each must be UTF-8.
 | Record | Read as |
 |---|---|
 | `# branch.head <name>`, `# branch.head (detached)` | The head |
-| `# branch.upstream <name>` | The upstream, by the name git gives it: `origin/main`, or a local branch's name |
+| `# branch.upstream <name>` | The upstream, by the name git gives it: `origin/main`, or a local branch's name. Its remote and branch are not printed: the git implementation reads them from the branch's configuration (`branch.<b>.remote`, `.` for a local branch, and the first `branch.<b>.merge`, less `refs/heads/`), which also holds for an unborn branch, where `for-each-ref` prints nothing; an upstream whose keys are not both set is unparsable |
 | `# branch.ab +<ahead> -<behind>` | How `HEAD` stands against the upstream; git prints it only when the upstream's commit is there and `HEAD` is born, so an upstream not fetched has no counts. `status.aheadBehind=false` does not change porcelain v2, so no flag pins it. Other headers are ignored |
 | `1 XY sub mH mI mW hH hI path` | A change: `X` staged, `Y` unstaged; `.` none, `M` and `T` modified, `A` added, `D` deleted |
 | `2 XY … Xscore path`, then the origin as the next record | A staged rename (`R` staged); or, as `.R`, a rename in the working tree, read as the origin's unstaged deletion, joined with its own record's staged change, and the path's unstaged addition. A copy (`C`) is refused: the command line pins copies off |
@@ -1370,9 +1376,10 @@ transient:
   suffixes say so (`vc-push-upstream` points at push elsewhere with
   `--set-upstream`), with a local upstream `vc-fetch-upstream` says it is
   not on a remote, and with no remote the elsewhere suffixes say so; none
-  starts a job. The upstream's remote is the longest remote name its name
-  starts with, then `/`, and so is a picked target's split into a remote
-  and a branch; an answer that names no remote is said.
+  starts a job. The upstream's remote is the one the status's upstream
+  carries, as configured, never split out of its name; a picked target is
+  split into a remote and a branch at the longest remote name it starts
+  with, then `/`; an answer that names no remote is said.
 - **The remote job**, `vc-remote-run` (`VersionControl/Remote.lean`), runs
   the request through git: one plain run, fed nothing, so its standard
   input is closed, with git's terminal prompts off ("The git
@@ -1403,7 +1410,9 @@ upstream reading the branch and its upstream and pushing `main` to `main`
 of `origin`, said, after which the Unpushed section is gone and the head
 line reads ahead 0; `--force-with-lease` and `--set-upstream` sent when
 toggled; `f`'s fetch from upstream fetching `origin` alone among two
-remotes; `F`'s pull with and without `--rebase`; the prompts and their
+remotes, and the configured remote where the upstream's name would
+mislead (origin's `team/main` beside a remote `origin/team`, and a local
+branch named `origin/topic`, which is on no remote); `F`'s pull with and without `--rebase`; the prompts and their
 candidates, the refusals with no upstream, and a second fetch replacing
 the first; by `VersionControlTest.remoteJobChecks` (a refused push's
 output buffer and echo, a second refusal replacing its text, none for a

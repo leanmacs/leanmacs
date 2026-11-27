@@ -208,8 +208,9 @@ def networkRuns (request : VersionControl.Request) (started : Array Process.Comm
     after.processes.fed.isEmpty &&
     after.processes.children.isEmpty
 
-/-- The checks of the git implementation's fetch, pull, push, remotes and
-log range (`VersionControl/Git.lean`) on the job model: the literal command
+/-- The checks of the git implementation's fetch, pull, push, remotes, log
+range and the status's configured upstream (`VersionControl/Git.lean`) on
+the job model: the literal command
 lines, each network run plain, under the network environment, with terminal
 prompts off, fed nothing, within the network time limit; the refusals that start no network run; and how a
 refused network run reads. -/
@@ -332,6 +333,32 @@ def versionControlRemoteGitChecks : List Check :=
             within (.push {}) #["push", "origin", "refs/heads/main:refs/heads/main"] &&
             (gitWrite (.pull {}) slowRead).1 ==
               .finished (.error (.couldNotRun (.timedOut VersionControl.Git.gitTime))) },
+    { name :=
+        "a status naming an upstream then runs git config -z --get-regexp for the branch's configured remote and merged ref, carried by the status's upstream; with none set (an exit of 1) it is unparsable, and a refused read is that refusal"
+      run :=
+        pure <|
+          let statusRun := gitRun VersionControl.Git.statusArguments
+          let configRun := gitRun VersionControl.Git.upstreamConfigArguments
+          let reading (config : Process.Script) : JobModel :=
+            { processes := { scripts := #[scriptOf statusRun porcelainTracking, config] } }
+          let (read, after) :=
+            gitStatus
+              (reading
+                (scriptOf configRun
+                  "branch.main.remote\norigin\x00branch.main.merge\nrefs/heads/main\x00"))
+          read ==
+              .finished
+                (.ok
+                  { head := .branch "main"
+                    upstream :=
+                      some
+                        { name := "origin/main", remote := some "origin", branch := "main"
+                          divergence := some ⟨1, 2⟩ } }) &&
+            after.processes.started == #[statusRun, configRun] &&
+            (gitStatus (reading (scriptOf configRun "" 1))).1 matches
+              .finished (.error (.unparsable _)) &&
+            (gitStatus (reading (scriptOf configRun "" 3 "error: bad config\n"))).1 matches
+              .finished (.error (.failed (.code 3) _)) },
     { name :=
         "the remotes run git remote, then git for-each-ref --format=%(refname) refs/remotes/, and read both"
       run :=

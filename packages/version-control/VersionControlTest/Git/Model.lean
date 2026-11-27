@@ -13,8 +13,9 @@ prints it with the git implementation's flags, so the real parser reads the
 model's status (`VersionControl/Porcelain.lean`),
 `Repository.worktreePorcelain` the worktree list, `Repository.logPrinted`
 `HEAD`'s log as the log's format prints it, `Repository.logRangePrinted` a
-log range, and `remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted` and
-`upstreamPrinted` what the remotes' and the upstream's reads print;
+log range, and `remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted`,
+`upstreamPrinted` and `upstreamConfigPrinted` what the remotes', the
+upstream's and the configured upstreams' reads print;
 `blobId` names a blob as
 the job model does; and `Repository.jobModel` is the job model (`JobModel`,
 `Editor/Job/Model.lean`) whose process scripts answer the git
@@ -169,6 +170,19 @@ def upstreamPrinted (repository : Repository) (branch : String) : ByteArray :=
     | some (_, remote, merge) => s!"{remote}\x00refs/heads/{merge}\n".toUTF8
     | none => "\x00\n".toUTF8
 
+/-- What the read of every branch's configured upstream
+(`Git.upstreamConfigArguments`) prints of `repository`: for each entry of
+`upstreams`, its `branch.<b>.remote` and `branch.<b>.merge` entries, each
+its key, a line feed and its value, ended by a NUL; none, where git exits
+1, when there is no entry. -/
+def upstreamConfigPrinted (repository : Repository) : Option ByteArray :=
+  if repository.upstreams.isEmpty then none
+  else
+    some
+      (String.join
+          (repository.upstreams.toList.map fun (branch, remote, merge) =>
+            s!"branch.{branch}.remote\n{remote}\x00branch.{branch}.merge\nrefs/heads/{merge}\x00") |>.toUTF8)
+
 end Repository
 
 /-- The id the job model gives the blob of `content`: made of its content
@@ -191,7 +205,8 @@ commits) prints `logPrinted`, so the job model answers every read the status
 buffer's git runs; the remotes' two reads print `remotesPrinted` and
 `remoteRefsPrinted`; the head ref's read prints the checked-out branch's ref,
 or exits 1 detached, and the upstream's read of that branch prints
-`upstreamPrinted`; the resolve of `@{upstream}` prints the upstream's
+`upstreamPrinted`; the read of the configured upstreams prints
+`upstreamConfigPrinted`, or exits 1 with none; the resolve of `@{upstream}` prints the upstream's
 commit, or exits 1, and the two ranges the status buffer's recent read asks
 (`StatusTree.upstreamLimit` commits each way) print `logRangePrinted`; and
 a fetch, a pull or a push of `writes` runs as `Git.networkCommand` with the
@@ -288,6 +303,9 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
               script Git.remoteListArguments repository.remotesPrinted,
               script Git.remoteRefsArguments repository.remoteRefsPrinted] ++
             upstreamReads ++
+            #[match repository.upstreamConfigPrinted with
+              | some printed => script Git.upstreamConfigArguments printed
+              | none => exits Git.upstreamConfigArguments] ++
             ranges } }
 
 /-- Every script of `repository`'s job model (`jobModel`, with `writes`)

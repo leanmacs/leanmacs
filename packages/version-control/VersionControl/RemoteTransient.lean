@@ -42,14 +42,16 @@ Each suffix is handed the switches chosen as its arguments
 
 Each is gated as `vc-status` is (`readOrder`): a buffer with no workspace,
 or a workspace that cannot run commands, says so and starts nothing. Each
-reads the workspace's status record: its upstream, as the last status read
-read it, its head, and its remotes, as the last recent read read them.
+reads the workspace's status record: its upstream, with its remote and
+branch as configured, as the last status read read it, its head, and its
+remotes, as the last recent read read them.
 
 - **`vc-fetch-upstream`**: with no upstream it says `vc-fetch-upstream:
   <label> has no upstream`, and with a local one `vc-fetch-upstream: <name>
-  is not on a remote`; otherwise a fetch of the upstream's remote
-  (`upstreamRemote?`: the longest remote name the upstream's name starts
-  with, then `/`).
+  is not on a remote`; otherwise a fetch of the upstream's remote, the one
+  its branch's configuration names (vc-api's `Upstream.remote`), never
+  worked out of its name, which a remote's name holding `/` or beginning
+  another's, or a local branch named like a remote's, would confuse.
 - **`vc-fetch-elsewhere`**: with no remote it says so; otherwise the prompt
   `Fetch from: `, its candidates the remotes' names, its continuation
   `vc-fetch-pick`, which fetches the answer's first word, an empty answer
@@ -165,12 +167,6 @@ def splitRemote? (remotes : Array Remote) (name : String) : Option (String × St
     let rest := (name.drop (remote.length + 1)).toString
     if rest.isEmpty then none else some (remote, rest)
 
-/-- The remote of `upstream` among `remotes` ("The commands", in the module
-docs): the longest remote name its name starts with, then `/`; none for a
-local upstream. -/
-def upstreamRemote? (upstream : Upstream) (remotes : Array Remote) : Option String :=
-  (splitRemote? remotes upstream.name).map (·.1)
-
 /-- The remote and branch an answer `<remote>/<branch>` names among
 `remotes`, the longest remote name first; none when it names no remote. -/
 def splitTarget? (remotes : Array Remote) (answer : String) : Option RemoteBranch :=
@@ -213,8 +209,7 @@ def fetchUpstreamCommand (call : Call) : EditorM Unit := do
   let some upstream :=
     status.upstream | message s!"{fetchUpstreamName}: {order.label} has no upstream"
   let some remote :=
-    upstreamRemote? upstream
-      status.remotes | message s!"{fetchUpstreamName}: {upstream.name} is not on a remote"
+    upstream.remote | message s!"{fetchUpstreamName}: {upstream.name} is not on a remote"
   startRemote fetchUpstreamName
       { read := order, request := .fetch { remote := some remote }, name := "vc-fetch"
         done := s!"fetched {remote}" }

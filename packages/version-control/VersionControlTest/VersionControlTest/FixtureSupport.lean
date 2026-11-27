@@ -173,9 +173,15 @@ def fixtureSupportChecks : List Check :=
               (found.map (·.branch)) == some (.named "main") &&
               (Gutter.relativeTo FixtureSupport.pushRoot
                   (FixtureSupport.pushLink ++ "/a.txt" : String)).isNone &&
-              before.upstream == some { name := "origin/main", divergence := some ⟨1, 0⟩ } &&
+              before.upstream ==
+                some
+                  { name := "origin/main", remote := some "origin", branch := "main"
+                    divergence := some ⟨1, 0⟩ } &&
               pushed == .ok () &&
-              after.upstream == some { name := "origin/main", divergence := some ⟨0, 0⟩ }
+              after.upstream ==
+                some
+                  { name := "origin/main", remote := some "origin", branch := "main"
+                    divergence := some ⟨0, 0⟩ }
           | _ => false }]
 
 end VersionControlTest

@@ -11,7 +11,8 @@ import VersionControl.Porcelain
 (`Editor/VersionControl.lean`) by running `git` in the repository's root as
 a job: each run is one `Process.runWithin` (`Editor/Job.lean`), or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
-blobs and the empty tree, one for each request but `fileAt`, which is two, `changes`, which is
+blobs and the empty tree, one for each request but `status`, which is two
+when git names an upstream, `fileAt`, which is two, `changes`, which is
 five, or four against no base, `addWorktree`, which is up to three, `log`,
 which is two, `blame`, which is up to three, `rangeDiff`, which is
 four, `fullMessage`, which is two, `pull` and `push` to the upstream,
@@ -38,7 +39,16 @@ change:
   files one per file, so the status buffer has one line per file. Read by
   `parseStatus` (`VersionControl/Porcelain.lean`). The contract
   runs this under a config asking for copies and for no untracked files
-  (`VersionControlTest.Linked.pinnedAwayConfig`).
+  (`VersionControlTest.Linked.pinnedAwayConfig`). When it names an
+  upstream (`# branch.upstream`) of a branch, `git config -z --get-regexp
+  ^branch\..*\.(remote|merge)$` follows (`upstreamConfigArguments`), read
+  by `parseBranchConfig` (`VersionControl/Plumbing.lean`) for that branch's
+  keys alone, so the status's upstream carries its remote and branch as
+  configured (`Porcelain.Printed.withConfig`), never split out of its name:
+  a remote's name may hold `/` or begin another's. It reads configuration,
+  not refs, so an unborn branch's upstream has them too, where
+  `for-each-ref`'s `%(upstream:remotename)` prints nothing. An exit of 1 is
+  no key set; an upstream whose keys are not both set is `unparsable`.
 - **stage**: `git add --all -- <paths>`: a path that is gone is removed
   from the index, and a conflict is resolved.
 - **unstage**: `git reset -q -- <paths>`, which works on an unborn branch,
@@ -383,6 +393,12 @@ character, so the pattern matches it alone. -/
 def upstreamArguments (branch : String) : Array String :=
   #["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)",
     s!"refs/heads/{branch}"]
+
+/-- The arguments of the read of every branch's configured remote and merged
+ref, which a status naming an upstream runs ("The command lines", in the
+module docs). -/
+def upstreamConfigArguments : Array String :=
+  #["config", "-z", "--get-regexp", "^branch\\..*\\.(remote|merge)$"]
 
 /-- The arguments of a hunk's apply to the index, fed its patch: reversed for
 an unstage. -/
@@ -970,10 +986,26 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error error
     | .ok ran =>
       match Porcelain.parseStatus ran.stdout with
-      | .ok read =>
-        return .ok read
       | .error why =>
         return .error (.unparsable why)
+      | .ok printed =>
+        match printed.tracking, printed.status.head with
+        | some _, .branch branch =>
+          let config ←
+            match ← run git root upstreamConfigArguments with
+            | .ok read =>
+              pure read.stdout
+            | .error (.failed (.code 1) _) =>
+              pure .empty
+            | .error error =>
+              return .error error
+          match Plumbing.parseBranchConfig branch config >>= printed.withConfig with
+          | .ok read =>
+            return .ok read
+          | .error why =>
+            return .error (.unparsable why)
+        | _, _ =>
+          return .ok printed.status
   | .stage paths => do
     return written (← run git root (stageArguments paths))
   | .unstage paths => do

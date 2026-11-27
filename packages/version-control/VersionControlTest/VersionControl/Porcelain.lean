@@ -76,7 +76,10 @@ def refusedQuoting (printed quoted : String) : Bool :=
 /-- The checks of the reader of git's porcelain status
 (`VersionControl/Porcelain.lean`), on the fixtures. -/
 def versionControlParserChecks : List Check :=
-  let parse (printed : String) := (VersionControl.Porcelain.parseStatus printed.toUTF8).toOption
+  let parse (printed : String) :=
+    (VersionControl.Porcelain.parseStatus printed.toUTF8).toOption.map (·.status)
+  let tracked (printed : String) :=
+    (VersionControl.Porcelain.parseStatus printed.toUTF8).toOption.map (·.tracking)
   let renameRecord :=
     "2 R. N... 100644 100644 100644 3367afdbbf91e638efe983616377c60477cc6612 3367afdbbf91e638efe983616377c60477cc6612 R100 new.txt"
   [{  name := "a clean checkout on main reads as main with no files"
@@ -133,18 +136,36 @@ def versionControlParserChecks : List Check :=
                     { path := "c.txt", state := .changed (some .added) none }] } },
     { name := "a copy record is refused, since the command line pins copies off"
       run := pure (refusedQuoting porcelainCopied "c.txt") },
-    { name := "a branch with an upstream reads its name and the ahead and behind counts git printed"
+    { name :=
+        "a branch with an upstream reads its name and the ahead and behind counts git printed, the status's own upstream left to the configuration's read"
       run :=
         pure <|
-          parse porcelainTracking ==
-            some
-              { head := .branch "main"
-                upstream := some { name := "origin/main", divergence := some ⟨1, 2⟩ } } },
+          parse porcelainTracking == some { head := .branch "main" } &&
+            tracked porcelainTracking ==
+              some (some { name := "origin/main", divergence := some ⟨1, 2⟩ }) },
     { name := "an upstream git prints no counts for, its branch not fetched, reads with none"
+      run := pure (tracked porcelainUpstreamGone == some (some { name := "origin/main" })) },
+    { name :=
+        "the status takes the upstream git names with its branch's configured remote and branch: a remote of . is none, the merged ref named less refs/heads/; a named upstream with no configuration is refused, and no upstream needs none"
       run :=
         pure <|
-          parse porcelainUpstreamGone ==
-            some { head := .branch "main", upstream := some { name := "origin/main" } } },
+          let printed := (VersionControl.Porcelain.parseStatus porcelainTracking.toUTF8).toOption
+          let withConfig (configured : Option (String × String)) :=
+            printed.bind fun printed => (printed.withConfig configured).toOption
+          withConfig (some ("origin/team", "refs/heads/main")) ==
+              some
+                { head := .branch "main"
+                  upstream :=
+                    some
+                      { name := "origin/main", remote := some "origin/team", branch := "main"
+                        divergence := some ⟨1, 2⟩ } } &&
+            ((withConfig (some (".", "refs/heads/base"))).bind (·.upstream)).map
+                (fun upstream => (upstream.remote, upstream.branch)) ==
+              some (none, "base") &&
+            withConfig none == none &&
+            ((VersionControl.Porcelain.parseStatus porcelainClean.toUTF8).toOption.bind
+                fun printed => (printed.withConfig none).toOption) ==
+              some { head := .branch "main" } },
     { name := "a branch.ab header that is not two counts is refused, quoting the record"
       run :=
         pure <|

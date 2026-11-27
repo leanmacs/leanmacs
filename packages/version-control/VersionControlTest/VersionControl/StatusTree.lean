@@ -134,7 +134,10 @@ def upstreamTreeChecks : List Check :=
         { head := .branch "main",
           files :=
             #[treeStaged] } with
-      upstream := some { name := "origin/main", divergence := some ⟨1, 2⟩ }
+      upstream :=
+        some
+          { name := "origin/main", remote := some "origin", branch := "main"
+            divergence := some ⟨1, 2⟩ }
       unpulled, unpushed, recent }
   let rendered := render input
   let row (entry : LogEntry) :=
@@ -144,7 +147,11 @@ def upstreamTreeChecks : List Check :=
         "criterion 10: with an upstream the head lines are the branch, then the upstream with the ahead and behind counts, both the head's rows; with an upstream not found it says so; with none there is no second row"
       run :=
         pure <|
-          let notFound := render { input with upstream := some { name := "origin/main" } }
+          let notFound :=
+            render
+              { input with
+                upstream :=
+                  some { name := "origin/main", remote := some "origin", branch := "main" } }
           let none_ := render { input with upstream := none }
           rendered.text.startsWith
               "r@main: on main

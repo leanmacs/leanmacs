@@ -115,7 +115,10 @@ against it.
   with everything the system printed.
 - **The status's upstream** (`Upstream`) is the checked-out branch's
   upstream, named as the system names it (`<remote>/<branch>`, or a local
-  branch's name), and how `HEAD` stands against it (`Divergence`): of
+  branch's name), the remote it is a branch of (none for a local branch)
+  and its branch's name there, each as the branch's configuration says it,
+  so a remote's name holding `/` or beginning another's never confuses
+  them, born or unborn, and how `HEAD` stands against it (`Divergence`): of
   `HEAD`'s commits, how many the upstream lacks, and the reverse, counts of
   all commits, not first parents. The divergence is none when the
   upstream's commit is not there (its branch not fetched) or `HEAD` is
@@ -411,6 +414,11 @@ structure Upstream where
   /-- Its name as the system names it: `<remote>/<branch>`, or a local
   branch's name. -/
   name : String
+  /-- The remote it is a branch of; none for a local branch. Read as the
+  branch's configuration says it, never from `name`. -/
+  remote : Option String
+  /-- Its branch's name on that remote, or the local branch's name. -/
+  branch : String
   /-- How `HEAD` stands against it; none when its commit is not there or
   `HEAD` is unborn. -/
   divergence : Option Divergence := none

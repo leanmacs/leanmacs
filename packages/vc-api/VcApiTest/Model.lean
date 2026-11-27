@@ -22,7 +22,7 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   and what discarding files and untracked files does; and each kind of
   commit with its switches and author, a message cleaned as git cleans it,
   the refusals in git's order, and a commit's full message; and the
-  remotes: the status's upstream and divergence, a remote-tracking name
+  remotes: the status's upstream, its remote and branch, and divergence, a remote-tracking name
   and `@{upstream}` resolved, the remotes, a log range, and what a fetch, a
   pull and a push do in each case of their order;
 - `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): a commit's

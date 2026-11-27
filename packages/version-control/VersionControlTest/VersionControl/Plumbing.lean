@@ -182,6 +182,26 @@ def versionControlPlumbingChecks : List Check :=
             read "origin\n" == none &&
             read "a\x00b\nc\x00d\n" == none },
     { name :=
+        "a branch's configured upstream reads its own keys alone, exactly: its last remote and first merged ref, another branch's keys and one named like it ignored, nothing for no keys; output that is not UTF-8 is refused"
+      run :=
+        pure <|
+          let read (branch printed : String) :=
+            (VersionControl.Plumbing.parseBranchConfig branch printed.toUTF8).toOption
+          let printed :=
+            "branch.main.remote\norigin\x00branch.main.merge\nrefs/heads/main\x00" ++
+              "branch.team/main.remote\norigin/team\x00branch.team/main.merge\nrefs/heads/x\x00" ++
+              "branch.main.merge\nrefs/heads/second\x00branch.main.remote\nup\x00" ++
+              "branch.mainline.remote\nother\x00branch.mainline.merge\nrefs/heads/m\x00"
+          read "main" printed == some (some ("up", "refs/heads/main")) &&
+            read "team/main" printed == some (some ("origin/team", "refs/heads/x")) &&
+            read "loc" "branch.loc.remote\n.\x00branch.loc.merge\nrefs/heads/base\x00" ==
+              some (some (".", "refs/heads/base")) &&
+            read "main" "branch.main.merge\nrefs/heads/main\x00" == some none &&
+            read "main" "" == some none &&
+            read "ma.n" printed == some none &&
+            (VersionControl.Plumbing.parseBranchConfig "main" (ByteArray.mk #[0xff, 0])).toOption ==
+              none },
+    { name :=
         "a batch naming an id missing, an object that is not a blob, or content cut short is refused"
       run :=
         pure <|

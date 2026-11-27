@@ -2,7 +2,6 @@ import VcApiTest.Contract
 import VcApiTest.Fake
 import VersionControl.HistoryRead
 import VersionControl.Plumbing
-import VersionControl.Porcelain
 import VersionControl.StatusTree
 import VersionControlTest.Check
 import VersionControlTest.Git.Model
@@ -24,16 +23,17 @@ namespace VersionControlTest
 open Editor
 open VcApiTest
 
-/-- The checks of git's half of the repository model: the real parser
-(`VersionControl/Porcelain.lean`) reads what the printer prints
-(`Repository.porcelain`) as the model's status. -/
+/-- The checks of git's half of the repository model: the real parsers
+(`VersionControl/Porcelain.lean`, `VersionControl/Plumbing.lean`) read what
+the printers print (`Repository.porcelain`,
+`Repository.upstreamConfigPrinted`) as the model's status. -/
 def gitModelChecks : List Check :=
   let pairs : VersionControl.Model.Repository :=
     { committed := #[("a.txt", "x"), ("b.txt", "x"), ("e.txt", "")]
       index := #[("c.txt", .file "x"), ("f.txt", .file ""), ("z.txt", .file "x")]
       worktree := #[("c.txt", "x"), ("f.txt", ""), ("z.txt", "x")] }
   let printed (repository : VersionControl.Model.Repository) : Bool :=
-    (VersionControl.Porcelain.parseStatus repository.porcelain).toOption == some repository.status
+    (gitStatus (repository.jobModel "git" "/r")).1 == .finished (.ok repository.status)
   [{  name := "the real parser reads what the model prints as the model's status, in every state"
       run :=
         pure <|
@@ -83,7 +83,7 @@ def gitModelChecks : List Check :=
                 (repository.jobModel "git" "/r")).1
           logged == .finished (repository.logOf "HEAD" limit) },
     { name :=
-        "the real parser reads what the model prints of a branch with an upstream as the model's status: behind, diverged, not fetched, and none"
+        "the real parsers read what the model prints of a branch with an upstream as the model's status, its remote and branch as configured: behind, diverged, not fetched, a branch whose name holds / on a remote, a local upstream, an unborn branch's, and none"
       run :=
         pure <|
           let fetched (repository : VersionControl.Model.Repository) :=
@@ -92,10 +92,17 @@ def gitModelChecks : List Check :=
                 fetched VersionControlContract.divergedRepository,
                 { VersionControlContract.behindRepository with tracking := #[] },
                 VersionControlContract.aheadRepository,
+                { VersionControlContract.aheadRepository with
+                  remotes := #[("origin", "r"), ("origin/team", "r")]
+                  tracking := #[("origin/team/main", "head")]
+                  upstreams :=
+                    #[("main", "origin", "team/main"), ("other", "origin/team", "main")] },
+                { VersionControlContract.aheadRepository with
+                  branches := #[("base", "head")], upstreams := #[("main", ".", "base")] },
+                { VersionControlContract.behindRepository with
+                  committed := #[], index := #[], worktree := #[] },
                 VersionControlContract.clean #[("a.txt", "a\n")]].all
-            fun repository =>
-            (VersionControl.Porcelain.parseStatus repository.porcelain).toOption ==
-              some repository.status },
+            printed },
     { name :=
         "the real readers read what the model prints of a log range, of the remotes and of a branch's upstream as the model's own"
       run :=

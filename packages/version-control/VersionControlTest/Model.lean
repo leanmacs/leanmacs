@@ -59,8 +59,8 @@ the core's list).
   its counts and one not fetched among them, and the records it refuses;
 - `versionControlPlumbingChecks`: the readers of git's plumbing
   (`VersionControl/Plumbing.lean`): the worktree list, the branches,
-  a raw diff, a batch of blobs, the remotes and a branch's upstream, and
-  what each refuses;
+  a raw diff, a batch of blobs, the remotes, a branch's upstream and a
+  branch's configured upstream, and what each refuses;
 - `versionControlHistoryParserChecks`: the readers of git's history
   (`VersionControl/HistoryRead.lean`): a log, a blame with two
   authors and a commit named twice, and a range-diff of each relation, on
@@ -68,8 +68,9 @@ the core's list).
 - `gitModelChecks`: git's half of that model
   (`VersionControl/Git/Model.lean`): the real parser reads what its
   printer prints as the model's status, in every state and for every
-  repository of the contract, an upstream's among them, and the real
-  readers its log range, remotes and upstream;
+  repository of the contract, an upstream's among them with its remote and
+  branch as configured, through the git implementation's status read on
+  the job model, and the real readers its log range, remotes and upstream;
 - `versionControlGitChecks`, `versionControlWorktreeGitChecks`,
   `versionControlHistoryGitChecks` and `versionControlShowChecks`: the git
   implementation (`VersionControl/Git.lean`) on the job model: its
@@ -166,7 +167,8 @@ the core's list).
   `f` and `F` opening them with no git run, push to upstream sending the
   push and the Unpushed section gone after it, `--force-with-lease` and
   `--set-upstream` sent when toggled, fetch from upstream fetching its
-  remote alone, pull with and without `--rebase`, fetch all and elsewhere,
+  remote alone, the configured one where the upstream's name would
+  mislead, pull with and without `--rebase`, fetch all and elsewhere,
   push elsewhere's candidates and an answer naming no remote, the
   refusals with no upstream, a second fetch replacing the first, and the
   pure helpers;

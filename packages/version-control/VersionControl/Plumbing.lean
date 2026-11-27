@@ -69,6 +69,17 @@ alone for a branch with no upstream (`none`); otherwise the remote, `.` for
 a local branch, a NUL and the merged ref (`at`). Two lines, a line with one
 half or with no NUL, and output that is not UTF-8 are refused.
 
+## The branch's configured upstream
+
+`parseBranchConfig` reads `git config -z --get-regexp
+^branch\..*\.(remote|merge)$` for one branch: each entry its key, a line
+feed and its value, ended by a NUL. Only the keys `branch.<b>.remote` and
+`branch.<b>.merge` of that branch, compared whole, count, so another
+branch's keys, one whose name the pattern would also match among them,
+are ignored. The remote is the last value, as git reads a single-valued
+key, and the merged ref the first, as git takes a branch's upstream; with
+either missing there is none. Output that is not UTF-8 is refused.
+
 ## The batch
 
 `parseBatch` reads `git cat-file --batch`: for each id fed, `<id> <type>
@@ -310,5 +321,24 @@ def parseUpstream (bytes : ByteArray) : Except String BranchUpstream := do
       throw s!"an upstream that is not two NUL-separated fields: {line.quote}"
   | _ =>
     throw s!"an upstream of more than one line: {text.quote}"
+
+/-- What `git config -z --get-regexp ^branch\..*\.(remote|merge)$` printed,
+read for the local branch `branch` ("The branch's configured upstream", in
+the module docs): its remote and merged ref, when both keys are set, or why
+it cannot be read. -/
+def parseBranchConfig (branch : String) (bytes : ByteArray) :
+    Except String (Option (String × String)) := do
+  let some text := String.fromUTF8? bytes | throw "a branch's configuration is not UTF-8"
+  let entries :=
+    ((text.splitOn "\x00").filter (!·.isEmpty)).filterMap fun entry =>
+      match entry.splitOn "\n" with
+      | key :: value => some (key, "\n".intercalate value)
+      | [] => none
+  let remote := (entries.filter (·.1 == s!"branch.{branch}.remote")).getLast?.map (·.2)
+  let merge := (entries.find? (·.1 == s!"branch.{branch}.merge")).map (·.2)
+  return do
+    let remote ← remote
+    let merge ← merge
+    pure (remote, merge)
 
 end Editor.VersionControl.Plumbing
