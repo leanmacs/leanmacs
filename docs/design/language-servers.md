@@ -206,9 +206,214 @@ scenario. The test driver `lsp-api-test` (`lake -d ../packages/lsp-api test
 --wfail`, `mise run lean-test`) runs the contract on a fresh fake for each
 property (`contractFailures`) and three flawed fakes (`Fake.Flaws`), each
 refused on the property it breaks (`contractBiteChecks`). Phase 4 runs the
-same contract on the `lsp` crate over a scripted server.
+same contract on the `lsp` crate over a scripted server ("The lsp crate, as
+built", below).
 
 What the phase leaves out: no linked test and no fixture support module,
 since no criterion needs the stepped host (phase 5 adds both); no
 `Arguments` module (events as command arguments, phase 5); no store and no
 `$/lean/fileProgress` vocabulary, which stays in the crate (phase 4).
+
+## The lsp crate, as built (lsp-diagnostics-runner phase 4)
+
+The package `lsp` (`packages/lsp/`) implements `lsp-api`'s service `lsp`
+over a language server's JSON-RPC, parallel to `acp`
+([agent-hosting.md](agent-hosting.md), "The ACP client, as built"). Its
+crate `lsp-service` (`packages/lsp/rust/`) ships as a library of its own,
+`liblsp_service.dylib` (`.so` off macOS), which the package-set build stages
+beside every editor it links and the glue (`ffi/glue.c`) asks the core to
+load when the editor starts ([packages.md](packages.md), "A package's
+library, staged and loaded, as built"). Its lakefile builds the library
+with Cargo alone (`editorLibrary`); acp's second form, a library already
+built in the package's `lib/`, exists for `install --agents`, which does not
+install `lsp`, so it is left out until a phase installs it. The package is
+opt-in like `lsp-api`: the default set leaves both out, and the fixture set
+requires `lsp` after `lsp-api`. Consumers import `lsp-api` alone, and the
+package registers nothing but its service.
+
+Why the stream is parsed in Rust is [rust-library.md](rust-library.md)'s,
+"Open questions": typed parsing with `serde_json` and `lsp-types`, and the
+filtering below before anything crosses to Lean.
+
+### The session, sans IO, and its threads
+
+LSP has no SDK, so the JSON-RPC loop is the crate's own, and it is a state
+machine (`src/session.rs`): it is handed Lean's orders, the server's message
+bodies and the child's end, and answers what to write, which of Lean's
+requests are ready and which events Lean may see. It holds no thread, no
+channel and no clock, so its tests (`src/session/tests.rs`) drive it on the
+test's thread. The service (`Lsp`, `src/lib.rs`, acp's `Acp` shape) holds
+each session under its one lock, beside the requests by id, the long-poll
+`next`, `take`, `cancel` and `flush`. The real connector (`Threads<S>`)
+takes the child over through the package runtime and starts two threads a
+session, joined at a later start as acp's are ([rust-library.md](rust-library.md),
+"Threads"): `lsp-pull`, which hands each `Content-Length` body to the
+session and drops standard error, and `lsp-write`, the child's one writer,
+which frames each message (`Content-Length: <n>\r\n\r\n<body>`, one
+`ChildStreams::write` a message) in the order the session queued them under
+the lock. No async runtime and no `futures`.
+
+### Ids, the exchange and the endings
+
+The client numbers its requests 0, 1, 2, …, `initialize` first, so a
+hover's number in `Asked` is its JSON-RPC id and `shutdown` takes the next
+id after every hover's, as the contract's trace assumes. The outstanding
+table (`jsonrpc::Outstanding`) maps an id to what it asks and whether it was
+withdrawn; a withdrawn entry stays until its response comes, which is then
+dropped, and a response to an id not outstanding is dropped with no event.
+A server's request id is kept as the JSON value it came as (a number, or a
+string such as Lean's `register_lean_watcher`), and the reply echoes it.
+
+- `start` writes `initialize` and completes `started` once its result is
+  read and `initialized` is queued.
+- `open`, `change`, `save` and `close` complete `sent` once `lsp-write`
+  has written them, so a large `didOpen` is backpressure on the job that
+  sent it; a write refused completes refused with the platform's words. A
+  save carries no text, though Lean asks `includeText`, since `lsp-api`'s
+  carries none.
+- `hover` completes `asked` at once.
+- `end` writes `shutdown`, then `exit` on its response, and completes once
+  `exit` is written; every order after it is refused.
+
+The session's last event says how it ended: after `exit`, `shutDown` when
+the server exited 0 and `exited` with its status otherwise; before it, the
+child's end as it came (`exited`, `signalled`, `messageTooLong`, a
+standard-error line too long or a failed read as `failed`, and a pull
+cancelled by the job as `failed "the child was ended by its job"`). A start
+or an end still waiting is refused, saying the session ended first.
+
+### Encoding, sync and the client's capabilities
+
+The client offers `general.positionEncodings = ["utf-8", "utf-16"]`. An
+answer of `utf-8` is `utf8`; `utf-16`, or none (Lean 4.35's), is `utf16`;
+any other, never offered, refuses the start and ends the session as a
+protocol error. Sync is `incremental` only when the server says `2`, as a
+number or as its options' `change`; otherwise `full`, and an edit sent to a
+full session is refused, as the crate keeps no text to convert it. The
+other capabilities, pinned by every fixture's `initialize` line
+(`src/capabilities.rs`): `textDocument.synchronization` without dynamic
+registration and with `didSave`, `publishDiagnostics.versionSupport`,
+`hover.contentFormat` markdown then plain text, `window.workDoneProgress`,
+and `workspace.configuration` and `workspace.workspaceFolders`. Nothing
+under `lean`, so Lean's server keeps its incremental and silent diagnostics
+off and every `publishDiagnostics` replaces a document's set whole, which
+is `lsp-api`'s meaning of a `diagnostics` event.
+
+### The server's requests
+
+Answered in the crate, at once, from the pull, with the minimal valid
+reply: `workspace/configuration` an array of `null`, one an item;
+`client/registerCapability` and `window/workDoneProgress/create` `null`;
+any other request the error `MethodNotFound` (-32601), Lean's
+`workspace/inlayHint/refresh` and `workspace/semanticTokens/refresh` among
+them. Each is answered once, so none is pending at a crash, and none once
+`exit` is on its way. A notification the crate does not use is dropped.
+
+### Filtering before Lean
+
+An event reaches Lean when a `next` takes it, so each rule reaches the
+events still queued as well as one arriving (`src/queue.rs`), which keeps
+phase 3's withdrawal rule:
+
+- a document's diagnostics replace any of the same document still queued,
+  whatever their versions;
+- diagnostics of a document not open, and of a URI that is no file's, are
+  no event; a close removes its document's queued diagnostics;
+- a hover withdraws every live hover of the session, and a close every live
+  hover of its document: a hover is live until its answer is handed to
+  Lean, so one whose answer is queued and not yet taken is withdrawn too, as
+  the protocol's model keeps it. Each gets its `$/cancelRequest`, before the
+  new hover or the `didClose`; its queued answer is removed, and its
+  response, when it comes, is dropped by its id. A live hover answered with
+  an error is an answer with empty contents and no range;
+- a hover's contents are flattened to markdown (a `MarkupContent`'s value,
+  a marked string, a language string as a fenced block, an array's items
+  joined by a blank line), `null` empty;
+- a diagnostic with no severity is an error, and its code is text
+  (`src/convert.rs`).
+
+A `next` takes every event its session holds when it is taken. Should the
+rules have removed every event that readied it, it answers the session's
+state as it stands, so a batch is never empty.
+
+### Progress, and Lean's entry
+
+The session's state is posted only when it changes: `checking` while a
+`$/progress` work-done token is open or the language's entry says an open
+document's check is in progress, `checked` otherwise, computed after each
+notification, open and close once the session has started. The generic
+loop asks the language's entry (`src/entry.rs`) about every notification it
+does not know; `lean` gets Lean's (`src/lean.rs`), any other language the
+generic one, which knows nothing. Lean's reads `$/lean/fileProgress`: a
+document is in progress while its `processing` holds an entry of kind 1 (or
+none), finished when it is empty or holds only `fatalError` entries, and a
+just-opened document is in progress until its first notice, so the first
+state after an open is `checking`. So a run of Lean's progress notices gives
+`checking` and then `checked`, and no event of its own. No method of Lean's
+extension is named outside `src/lean.rs`, which review holds.
+
+### URIs and protocol errors
+
+A document's path becomes `file://` and the path, each byte outside the
+unreserved set and `/` percent-encoded; a `file:` URI with an empty or
+`localhost` authority reads back as its path, percent-decoded, absolute and
+UTF-8, and any other URI as none (`src/uri.rs`, our own code over
+`lsp_types::Uri`, `fluent-uri`'s, reached through `lsp-types` alone). A body
+that is not JSON-RPC 2.0 ends the session at once as `protocolError`, with
+words naming what was wrong: the crate then writes nothing and refuses
+every order, and drops what else the child delivers until it ends, so it
+never blocks, and posts no second end. A well-formed message whose params
+do not read as its method's is dropped.
+
+### The C table and its text
+
+Interface 1 (`src/ffi.rs`, mirrored by the glue's `lsp_table` and
+`LSP_INTERFACE`): `start`, `next`, `open`, `change`, `save`, `close`,
+`hover`, `end`, `take`, `withdraw`, `flush` and `free`. A version past the
+protocol's `i32`, or a line or character past its `u32`, is refused at the
+start of the call. A change's list crosses as text, one change a line
+(`whole` with its text, or `edit` with its range's four numbers and its
+text), which `Lsp.Codec.changesText` writes and `changes_of` reads. A reply
+crosses as one text (`src/reply.rs`): `started`, `sent`, `asked`, `ended`,
+`refused`, or a batch, one event a line (`diagnostics`, `hover`, `state`,
+and `stopped`, `lsp-api`'s `ended` event, named apart so it never reads as
+the end's reply). The same golden lines are literals in `reply.rs`'s tests
+and in `LspTest/Lsp/Codec.lean`. No `lsp-types` type crosses the table or
+the events, which the root `deny.toml` holds: `lsp-types`'s one wrapper is
+`lsp-service`, and `fluent-uri`'s is `lsp-types`. The crate's own
+`deny.toml` allows only its tree, run by `mise run deny`.
+
+### The fixtures
+
+`rust/tests/replay.rs` replays each hand-written transcript
+(`rust/tests/fixtures/<name>.jsonl`) through the real service on the
+test's thread, over a connector whose writes land in a vector: Lean's
+orders, each message the crate must write, compared as JSON whole, the
+server's bodies and its exit. The produced replies are compared whole with
+`<name>.events`. The fixtures' shapes are `lake serve` 4.35.0's as a local
+probe saw them on 2026-11-28, with placeholder values, and no recording is
+committed (their README). They cover Lean's open with its progress and its
+superseded empty diagnostics (`lean-open`), superseded diagnostics across
+two documents (`superseded`), Lean's and the protocol's progress
+(`progress`), every kind of server request (`server-requests`), the
+exchange's order (`exchange`), a second hover before the first is answered
+(`hover`) and after its answer is queued (`hover-queued`), a close
+(`close`) and a crash (`crash`).
+
+### The contract and the wiring check
+
+The linked test (`LspTest/Linked.lean`) runs, besides the library's load,
+`lsp-api`'s contract on the library (`LspTest/Linked/Lsp/Real/Contract.lean`,
+`.contract`), each of its ten properties on a scripted server, a POSIX
+`sh` script run as `/bin/sh -c` that plays the canonical scenario over
+`Content-Length` framing and exits 3 on anything out of order, a wrong reply
+to its own requests among it (`LspTest/ScriptedServer.lean`); and the wiring
+check on the real `lake serve` (`LspTest/Linked/Lsp/Real/LakeServe.lean`,
+`.wiring`): a session job, through `lsp-api`'s wrappers and the package
+services the edge builds from lsp's packages, starts the toolchain's own
+`lake serve` (`<sysroot>/bin/lake`) on a copy of the fixture project
+`packages/lsp/tests/lake-project/` in a temporary directory, since `lake
+serve` writes `lake-manifest.json` and `.lake/` into the project it serves,
+opens `Main.lean` with one type error, and sees its diagnostics event hold
+that error at line 0, then ends the session, `shutDown`. `Lsp/Real.lean`'s
+module docs name where such checks go.

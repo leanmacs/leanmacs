@@ -448,6 +448,20 @@ that holds the process's one process service provides it:
   that have ended are joined at the next session's start. Six or so a
   session, for a handful of sessions. The crate's tests run the same
   session future on a `LocalPool` the test steps on its own thread.
+  For a language server, as built (lsp-diagnostics-runner phase 4),
+  `lsp-service`'s real connector (`Threads<S>`, `packages/lsp/rust/src/lib.rs`)
+  starts two a session too, over the same take-over: `lsp-pull`, which
+  hands each `Content-Length` body the child delivers to the session and
+  drops its standard error, and `lsp-write`, the child's one writer, which
+  frames and writes each message from a channel in the order the session
+  queued them (`src/stream.rs`). It has no session thread: the JSON-RPC
+  connection is a state machine with no thread, channel or clock
+  (`src/session.rs`), run under the service's one lock by whichever thread
+  hands it something (a caller of the C table, the pull, the writer's
+  report), so no caller of the table blocks on a pipe and nothing waits on
+  a future. The crate's tests run the same service on the test's thread,
+  over a connector whose writes land in a vector
+  ([language-servers.md](language-servers.md), "The lsp crate, as built").
 
 **`Content-Length` framing**, which an LSP client needs, is the third
 `Framing` beside `Lines` and `Bytes`, in `editor_service::frame`:
@@ -3164,13 +3178,27 @@ better generic primitive, not a feature-specific service.
   the library needs no scheduler of its own. Plain threads and channels are
   the starting point; an async runtime (tokio) would only be justified by
   the number of open pipes.
-- **JSON throughput.** Decided for ACP: an agent's stream is parsed in
-  Rust, by the protocol's SDK in the ACP package's crate, which takes the
+- **JSON throughput.** Decided for both protocols: an agent's stream is
+  parsed in Rust, by the protocol's SDK in the ACP package's crate, and a
+  language server's in Rust too, in the `lsp` package's crate
+  (`lsp-service`; lsp-diagnostics-runner phase 4), each of which takes the
   child's stream over from the process service ("Handing a streaming child
-  to a package's crate, as built"), and Lean gets plain events. A
-  language server's stream is still to decide; the same hand-off, with the
-  `Content-Length` framing built beside it, would let an LSP client do the
-  same.
+  to a package's crate, as built"), and Lean gets plain events. For a
+  language server, because:
+  - `serde_json` into typed messages (`lsp-types`) is much faster than
+    Lean's `Json` parse followed by `fromJson?`, and a server sends a
+    document's diagnostics whole, again and again, while it is edited;
+  - the crate drops or coalesces what Lean need not see before it crosses:
+    a document's diagnostics superseded by newer ones not yet taken, its
+    progress notifications folded into one state event for each change of
+    the session's state, and the answers to withdrawn requests; so a job
+    sees one event for each change of state, not one for each message;
+  - a document's outgoing notices, `didChange`'s bodies among them, are
+    serialised in Rust too, so a large text crosses the boundary once, as
+    plain text.
+
+  [language-servers.md](language-servers.md), "The lsp crate, as built",
+  says what the crate does.
 - **HTTP.** A Lean client, or a small Rust one behind the same pattern.
 - **Backpressure** for a process that outpaces its consumer: answered for
   process output, which is held at its bound by not being read, and for

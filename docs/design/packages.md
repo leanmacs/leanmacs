@@ -939,9 +939,9 @@ globs = ["Config.+"]
   `execute-command-api`'s, `execute-command`'s, `binding-search-api`'s,
   `binding-search`'s, `compile`'s, `at-point`'s, `languages`', `mise`'
   and `login-shell`'s), and the
-  fixture set's fifty-four, the core's, `greeting-api`'s, `greeting`'s,
+  fixture set's fifty-five, the core's, `greeting-api`'s, `greeting`'s,
   `greeting-loud`'s, `echo`'s, the default set's forty-five in that
-  order, the opt-in `agents-api`'s, `acp`'s and `lsp-api`'s, and
+  order, the opt-in `agents-api`'s, `acp`'s, `lsp-api`'s and `lsp`'s, and
   `word-count`'s, each
   holding its package's modules.
 - **A directory given on the command line is a search path**, one
@@ -2232,7 +2232,7 @@ guide quotes.
 
 | Path | What |
 |---|---|
-| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the twenty-seven default packages and the eleven interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then `word-count` |
+| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the twenty-seven default packages and the eleven interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which registers only its service, then `word-count` |
 | `tests/packages/greeting-api/` | The interface package `greeting-api` (`keywords = ["editor-interface"]`): the name `greeting-reply` (`GreetingApi.replyName`) and every name it declares (`GreetingApi.names`); in its test library, the fake `GreetingApiTest.fake` and the contract check `GreetingApiTest.contractChecks`, and its test driver, which holds the fake to the contract and shows the contract refuse a package that lacks or misspells the name. It has no entry module and registers nothing |
 | `tests/packages/greeting/` | The Lake package `greeting`, an implementation of `greeting-api`: the commands `greeting-hello` and `greeting-reply` (`Greeting.lean`), the second under `GreetingApi.replyName`, its entry module, its test driver (`GreetingTest/Model.lean`, which runs `GreetingTest/Greeting.lean` and greeting-api's contract check), its linked test (`GreetingTest/Linked.lean`, with the config it loads in `tests/linked/config`) and the fixture `tests/headless/hello` |
 | `tests/packages/greeting-loud/` | The Lake package `greeting-loud`, which requires `greeting`, to register after it, and `greeting-api`, and registers `greeting-reply` again with another text, by the name `greeting-api` declares. It imports nothing of `greeting`; its tests use greeting-api's fake. Its test driver and the fixture `tests/headless/reply` |
@@ -2240,6 +2240,7 @@ guide quotes.
 | `packages/agents-api/` | The interface package of agents (`keywords = ["editor-interface"]`), opt-in and outside the default set: the plain events and orders of a session, the agent registration point `AgentsApi.Agent`, the conversation's view point `AgentsApi.ConversationView`, the permission policy point `AgentsApi.PermissionPolicy`, the package service `agents` with its request vocabulary, its replies and the job wrappers (`AgentsApi/Job.lean`), a session's values as command arguments (`AgentsApi/Arguments.lean`), and the agent table, its records, its pure reducer and its project store `agents-table` (`AgentsApi/Table.lean`). Its test library publishes the protocol's pure model with three theorems (`AgentsApiTest/Protocol.lean`, `Protocol/Theorems.lean`), the policy's theorem (`AgentsApiTest/AgentsApi/Policy/Theorems.lean`), the agent table's two theorems (`AgentsApiTest/AgentsApi/Table/Theorems.lean`), the service's fake built on that model (`AgentsApiTest/Fake.lean`, handed a stepped stage as a package's own fake, `Job.PackageFake`), the contract (`AgentsApiTest/Contract.lean`) and its fixture support (`AgentsApiTest/FixtureSupport.lean`); its linked test runs a session over the fake on the stepped host (`AgentsApiTest/Linked.lean`). It registers nothing ([agent-hosting.md](agent-hosting.md), "The ACP client, as built") |
 | `packages/acp/` | The implementation of `agents-api`'s service over the Agent Client Protocol's Rust SDK, opt-in and outside the default set, which holds Rust ("Rust in a package", below): its crate `acp-service` (`rust/`), which pins the SDK and keeps its types inside, its glue (`ffi/glue.c`), the codec of the crate's text (`Acp/Codec.lean`), the service over the binding (`Acp/Service.lean`, `Acp/Real.lean`), Claude Code's adapter (`Acp/ClaudeCode.lean`), the sessions and the conversation buffer (`Acp/Conversation.lean` and `Acp/Conversation/`), the queue of permission requests, the policy's application and the audit log (`Acp/Permissions.lean` and `Acp/Permissions/`), the agent table's feeds, its agents lists, the stall watchdog and resume (`Acp/Table.lean` and `Acp/Table/`), its test driver (`AcpTest/Model.lean`), its fixture support (`AcpTest/FixtureSupport.lean`), its headless fixture (`tests/headless/conversation/`) and its linked test (`AcpTest/Linked.lean`), which runs the conversation on the stepped host over `agents-api`'s fake, and `agents-api`'s contract and a whole session on the real crate over a scripted agent executable. It registers the package `acp`, which brings the service `agents` (`Package.services`) and registers the conversation, the permissions and the agent table's codec, list and resume ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation, as built", "Permissions, as built", "The agent table and resume, as built"). No package imports it |
 | `packages/lsp-api/` | The interface package of language sessions (`keywords = ["editor-interface"]`), opt-in and outside the default set: the plain events of a session (a document's diagnostics at a version, a hover's answer, the session's progress and its end), the session's state as one fold over them (`LspApi/State.lean`), positions with their encoding (`LspApi/Position.lean`), the server registration point `LspApi.Server`, a choice by language with its root rule (`LspApi/Server.lean`), and the package service `lsp` with its request vocabulary, its replies, its withdrawal rules and the job wrappers (`LspApi/Request.lean`, `LspApi/Job.lean`). Its test library publishes the protocol's pure model with three theorems (`LspApiTest/Protocol.lean`, `Protocol/Theorems.lean`), the service's fake built on that model, which records every request it is handed (`LspApiTest/Fake.lean`, handed a stepped stage as a package's own fake, `Job.PackageFake`), and the contract (`LspApiTest/Contract.lean`). It has no linked test and no fixture support yet, and registers nothing ([language-servers.md](language-servers.md), "The language session interface, as built") |
+| `packages/lsp/` | The implementation of `lsp-api`'s service over a language server's JSON-RPC, opt-in and outside the default set, which holds Rust ("Rust in a package", below): its crate `lsp-service` (`rust/`), which pins `lsp-types` and keeps its types inside, its own JSON-RPC loop a state machine on two plain threads a session, its glue (`ffi/glue.c`), the codec of the crate's text (`Lsp/Codec.lean`), the service over the binding (`Lsp/Service.lean`, `Lsp/Real.lean`), its package `lsp`, which brings the service and registers nothing else, its test driver (the codec's golden lines and the service over a binding written in the test), the crate's replay fixtures, the fixture Lake project `tests/lake-project/`, and its linked test: the library's load, `lsp-api`'s contract on the library over a scripted server, and the library on the real `lake serve` ([language-servers.md](language-servers.md), "The lsp crate, as built") |
 | `docs/packages/word-count/` | The Lake package `word-count`, the example the guide to writing a package ([writing-a-package.md](../packages/writing-a-package.md)) quotes: the command `word-count` (`WordCount.lean`), its entry module, its test driver (`WordCountTest/Model.lean`, which runs `WordCountTest/WordCount.lean`) and three fixtures: `count`, the command compiled in; `as-config`, the same code as a config file; and `from-config`, a config that imports the package's module. It has no linked test |
 
 - **A package outside the core is built by the package-set build and its
@@ -4893,23 +4894,25 @@ points it registers at and reads, and the names it declares or reaches.
 | `link-commands` | implementation | none | none | `Editor.Links.Resolver` (through `Links.follow`) | registers under names the core declares (`lean/Editor/Links.lean`): `link-follow`, `link-next` and `link-previous`, the job `url-open` and the mode `links` |
 | `fold-commands` | implementation | none | none | none | registers under names the core declares (`lean/Editor/Folds.lean`): `fold-toggle` and the mode `folds` |
 
-Three first-party packages live under `packages/` and have no row, as they
+Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,
 2026-11-26; `packages/lakefile.toml`'s header), since the app's bundle
-stages no package's library yet, and `lsp-api`, opt-in for the same reason,
-since its implementation (`lsp`, lsp-diagnostics-runner phase 4) ships a
-package library. acp ships its Rust as a package library
+stages no package's library yet, and the language sessions' two,
+`lsp-api` and its implementation `lsp`, opt-in for the same reason, since
+`lsp` ships a package library ([language-servers.md](language-servers.md),
+"The lsp crate, as built"). acp ships its Rust as a package library
 loaded at run time ("acp, ported, as built"), built at install time by
 `mise run install -- --agents`, which builds it from the checkout with the
 developer's Cargo into the package's `lib/` and adds both agents packages
 to a user's config, whose `:reload` then runs no Cargo. The fixture set
-requires all three, so the gate covers them.
+requires all four, so the gate covers them.
 
 | Package | Layer | Requires, beside the core | Extension points it registers at | Extension points it reads | Names it declares, or reaches |
 |---|---|---|---|---|---|
 | `agents-api` | interface | none | none | none | declares the project store `agents-table` (`AgentsApi.Table.store`) with the agent table's types and pure reducer, and the points `AgentsApi.Agent`, `AgentsApi.ConversationView` and `AgentsApi.PermissionPolicy`, each a choice by name (`AgentsApi.Agent.named`, `AgentsApi.ConversationView.named`, `AgentsApi.PermissionPolicy.named`, each an `Extension.named`; the policy's type admits only an offered option or "ask", and a theorem says so), the package service `agents` (`AgentsApi.serviceName`) with its vocabulary, its replies and their argument encoding (`AgentsApi/Arguments.lean`), the protocol's model and theorems, the service's fake, its contract and its fixture support |
 | `acp` | implementation | `agents-api`, `buffers-api` | `AgentsApi.Agent` (`claude-code`), `AgentsApi.ConversationView` (`default`), `AgentsApi.PermissionPolicy` (`default`, which asks), `BuffersApi.Closing` | `AgentsApi.Agent` (the session job, an `Extension.workJob`, and `agent-start`), `AgentsApi.ConversationView`, `AgentsApi.PermissionPolicy` (`agent-events`) | brings the service `agents` (`Package.services`) over its library `acp-service`, loaded when the editor starts; registers the session commands `agent-start`, `agent-prompt`, `agent-answer`, `agent-cancel`, `agent-stop` and `agent-toggle`, the queue's `agent-queue` and `agent-queue-answer` and the agents list's `agent-list` and `agent-visit`, with nine ex names, the jobs `agent-session`, `agent-send`, `agent-audit` and `agent-stall`, the modes `agent-conversation`, `agent-permissions` and `agent-list`, and the codec of the project store `agents-table`; no package imports it |
 | `lsp-api` | interface | none | none | none | declares the point `LspApi.Server`, a choice by language (`LspApi.Server.named`, an `Extension.named`), the package service `lsp` (`LspApi.serviceName`) with its vocabulary and its replies, the protocol's model and theorems, the service's fake and its contract |
+| `lsp` | implementation | `lsp-api` | none | none | brings the service `lsp` (`Package.services`) over its library `lsp-service`, loaded when the editor starts; registers nothing else, and no package imports it |
 
 This table and the one above are held to the tree
 ([structure.md](../../.agents/rules/structure.md), "Module map"): a change
@@ -4923,8 +4926,8 @@ lean-deny`: doc-modules rule 1 of `packages/lean-deny.toml` holds "The
 core's modules" to the core's `Editor.…` modules, and doc-packages rule 1
 holds columns 1–3 (package, layer, requires) of the first table above to
 the default set's lakefiles. Review holds the rest: columns 4 and 5, the
-names column, and this table (`agents-api`, `acp`, `lsp-api`, not in the
-default set).
+names column, and this table (`agents-api`, `acp`, `lsp-api`, `lsp`, not
+in the default set).
 
 ### Where each feature went
 
