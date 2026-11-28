@@ -882,8 +882,11 @@ for the rules, `Listed.lean` for the buffer):
   list, then the first other that is not the minibuffer's, else a split.
   Followable spans (rdm:phase/rich-text-display/phase-3-followable-spans)
   have not landed here, so it uses the compile mode's location mechanism.
-  On a row with no entry it says `diagnostics-visit: no diagnostic on this
-  line`. The mode's `refresh` is `diagnostics-list`.
+  On a row with no entry, a header or a blank, it says `diagnostics-visit:
+  no diagnostic on this line`; run from another buffer, `diagnostics-visit:
+  <name> is not the diagnostics buffer`; with no files implementation,
+  `diagnostics-visit: no files implementation`. Each moves nothing. The
+  mode's `refresh` is `diagnostics-list`.
 - **Regeneration.** Each report regenerates an open list in its own
   command (`Listed.regenerate`, at the end of `reportDiagnostics`), and so
   does the reconciler once a buffer left its session: the text, the spans
@@ -910,7 +913,9 @@ motion by `evil-test` (`EvilTest.vimGrammarChecks`,
 (`LspTest.Linked.diagnosticsNavigationChecks`), where the stage, which has
 no evil, runs a motion from the store with `test-move` in place of evil's
 move, and with `test-move-normal` as evil's normal state rests a cursor
-(two presses past a diagnostic on a line break). No single check types `]d` under the Vim scheme with lsp's own
+(two presses past a diagnostic on a line break); the checks there also
+cover RET's three refusals and the list regenerated once a buffer leaves
+its session. No single check types `]d` under the Vim scheme with lsp's own
 motion, since lsp's tests cannot load evil and evil's cannot load lsp: the
 criterion is shown in the three pieces that meet at the point and the
 binding. `SPC c x` by `ConfigTest.defaultConfigChecks`.

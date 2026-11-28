@@ -1,5 +1,6 @@
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
+import FilesApi
 import Lsp.Diagnostics.Listed
 import Lsp.Diagnostics.Motions
 import LspApiTest.Fake
@@ -41,8 +42,12 @@ the stage's `test-move`, which stands in for evil's move command; that
   workspace, that workspace's buffers alone, the headers relative to its
   root.
 - **AC6**: RET on an entry shows its file at its line and column, recording
-  a jump in the window it is shown in.
-- **AC7**: a late publish regenerates the open list, the focus kept.
+  a jump in the window it is shown in. RET on a header says there is no
+  diagnostic on that line and moves nothing; `diagnostics-visit` run from
+  another buffer says that buffer is not the diagnostics buffer; with no
+  files implementation, RET on an entry says so.
+- **AC7**: a late publish regenerates the open list, the focus kept, and so
+  does a buffer leaving its session, whose group goes.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -287,6 +292,62 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           -- The visit is shown in the window of `Loose.lean`, which it
           -- leaves from its start, recorded last.
           saw (says at_ "where: Shown.lean 48;" && (jumpsIn at_).endsWith "Loose.lean:0") at_ },
+    { name :=
+        "AC6: RET on a header row says there is no diagnostic on that line, and the focus and the cursor stay in *diagnostics*"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          unless ← listAll session do
+            return false
+          -- Row 3 is the header of `Shown.lean`'s group.
+          unless ← goto session (listedRow 3) do
+            return false
+          let before ← whereSaid session
+          session.pressKeys acceptKeys
+          settled session
+          let echo ← session.echo
+          let at_ ← whereSaid session
+          saw
+              (echo == "\"diagnostics-visit: no diagnostic on this line\"" &&
+                says at_ s!"where: *diagnostics* {listedRow 3};" &&
+                at_ == before)
+              s!"{echo}; {before}; {at_}" },
+    { name :=
+        "AC6: diagnostics-visit run from a buffer that is not the list, with the list open, says so, and moves nothing"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          unless ← listAll session do
+            return false
+          -- RET on the entry `error 5:5`, row 7, focuses `Shown.lean`.
+          unless ← goto session (listedRow 7) do
+            return false
+          session.pressKeys acceptKeys
+          settled session
+          let before ← whereSaid session
+          session.ask [.run Lsp.Diagnostics.Listed.visitName]
+          settled session
+          let echo ← session.echo
+          let at_ ← whereSaid session
+          saw
+              (echo == "\"diagnostics-visit: Shown.lean is not the diagnostics buffer\"" &&
+                says before "where: Shown.lean 48;" &&
+                at_ == before)
+              s!"{echo}; {before}; {at_}" },
+    { name :=
+        "AC6: with no files implementation, RET on an entry says so, and the focus stays in *diagnostics*"
+      run :=
+        withSessions context packages navigation (filesApi := false) fun session _ _ => do
+          unless ← listAll session do
+            return false
+          unless ← goto session (listedRow 7) do
+            return false
+          session.pressKeys acceptKeys
+          settled session
+          let echo ← session.echo
+          let at_ ← whereSaid session
+          saw
+              (echo == (FilesApi.noImplementation Lsp.Diagnostics.Listed.visitName).quote &&
+                says at_ "where: *diagnostics* ")
+              s!"{echo}; {at_}" },
     { name := "AC7: a late publish regenerates the open *diagnostics* buffer"
       run :=
         withSessions context packages navigation fun session fake _ => do
@@ -306,6 +367,26 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
                       "  error       1:5 bad a", "  warning     3:5 unused c",
                       "  information 4:5 d is 4", "  error       5:5 bad e"] &&
                 says at_ "where: *diagnostics* ")
-              s!"{text}; {at_}" }]
+              s!"{text}; {at_}" },
+    { name :=
+        "AC7: a buffer that leaves its session regenerates the open *diagnostics* buffer, its group gone"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          unless ← listAll session do
+            return false
+          -- RET on `Other.lean`'s entry, row 1, shows it, focused, in the
+          -- other window; it then leaves its session.
+          unless ← goto session (listedRow 1) do
+            return false
+          session.pressKeys acceptKeys
+          settled session
+          let visited ← whereSaid session
+          session.ask [.run noLanguageName]
+          settled session
+          unless ← exSettled session s!"{textName} {Lsp.Diagnostics.Listed.bufferName}" do
+            return false
+          let text ← session.echo
+          saw (says visited "where: Other.lean " && text == textOf (listedLines.drop 3))
+              s!"{visited}; {text}" }]
 
 end LspTest.Linked

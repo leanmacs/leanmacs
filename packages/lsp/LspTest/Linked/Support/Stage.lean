@@ -207,8 +207,9 @@ window's buffer, its cursor's offset and its jump list. -/
 def whereName : String :=
   "test-where"
 
-/-- The name of the check's command that says, in the echo area, the focused
-buffer's lines. -/
+/-- The name of the check's command that says, in the echo area, the lines
+of the buffer of the name its word names, or of the focused buffer with
+none. -/
 def textName : String :=
   "test-text"
 
@@ -329,13 +330,13 @@ with none; `test-where`, which says `where: <buffer> <offset>; jumps
 [<buffer>:<offset>, …]`, the focused window's buffer's name, its cursor
 and its jump list's entries, each its buffer's name and its marker's
 offset (a file's entry as `<path>:<row>`);
-`test-text`, which says `text: ` and the focused buffer's lines joined by
-` | `; `test-workspace <root>`, which gives the focused buffer the
-workspace rooted at `<root>`, recorded as a workspace of the editor's
-so `workspaceOf?` finds it (`Editor.Test.attachAt`); and
+`test-text [<name>]`, which says `text: ` and the lines of the buffer of
+that name, or of the focused buffer, joined by ` | `; `test-workspace
+<root>`, which gives the focused buffer the workspace rooted at `<root>`,
+recorded as a workspace of the editor's so `workspaceOf?` finds it (`Editor.Test.attachAt`); and
 `test-move <motion> [<count>]`, which moves by a vocabulary motion
 (`moveBy`), and `test-move-normal <motion> [<count>]`, which moves by it as
-a cell cursor off the line break does; each of the last three an ex name
+a cell cursor off the line break does; each of the last four an ex name
 too. -/
 def probePackage : Package :=
   { name := "lsp-test"
@@ -407,9 +408,13 @@ def probePackage : Package :=
                 | .file path row _ => return s!"{path}:{row}"
           message s!"where: {call.target.buffer.name} {head}; jumps {entries.toList}"
       commandWith textName fun call => do
-          let text := call.target.buffer.text
+          let state ← editorState
+          let named :=
+            (wordsOf call).head?.bind fun name => (state.findBuffer name).bind state.buffer?
+          let text := (named.map (·.text)).getD call.target.buffer.text
           let all ← text.slice 0 (← text.byteLength)
           message s!"text: {" | ".intercalate (all.splitOn "\n")}"
+      exCommand textName textName (takes := .text)
       commandWith workspaceName fun call => do
           let [root] := wordsOf call | return
           let id := call.target.window.buffer
@@ -451,28 +456,34 @@ def probePackage : Package :=
               s!"float-probe: buffer {yes buffer}; minors {call.target.buffer.minors.toList}; kept {yes kept}; {anchored}" }
 
 /-- The packages a stage's host is handed (the module docs): `first` before
-`packages`, and `extra` after them. -/
+`packages`, and `extra` after them; `files-api`'s fake with no `Files`
+value when `filesApi` is false, so that a caller of the interface finds no
+implementation while files still open. -/
 def stagePackages (packages : Array Package) (extra : Array Package := #[])
-    (first : Array Package := #[]) : Array Package :=
-  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake] ++ first ++
+    (first : Array Package := #[]) (filesApi : Bool := true) : Array Package :=
+  let files :=
+    if filesApi then FilesApiTest.fake
+    else { FilesApiTest.fake with setup := FilesApiTest.fakeSetup (implements := false) }
+  #[exLinePackage, Minibuffer.package, files, BuffersApiTest.fake] ++ first ++
     packages.map (fun package => { package with services := #[] }) ++
     extra ++
     #[probePackage]
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
-packages extra first`, whose service `lsp` is a fake over `script` and whose
+packages extra first filesApi`, whose service `lsp` is a fake over `script` and whose
 servers' children are `streams`, by default `leanChild` and `tomlChild`: a
 command with none is refused by the process fake, as a program that is not
-there is. `check` is handed the session, the fake and the stage's fakes. -/
+there is. With `filesApi` false no `Files` value implements `files-api`.
+`check` is handed the session, the fake and the stage's fakes. -/
 def withSessions (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (extra : Array Package := #[])
-    (first : Array Package := #[])
-    (streams : Array Process.StreamScript := #[leanChild, tomlChild]) : IO Bool := do
+    (first : Array Package := #[]) (streams : Array Process.StreamScript := #[leanChild, tomlChild])
+    (filesApi : Bool := true) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages extra first }
+        { packages := stagePackages packages extra first filesApi }
   let stage ← stage.stepped files { streams } (packageFakes := #[fake.packageFake])
   let some fakes := stage.fakes | return false
   onStage stage fun drive stage => check (Session.ofStage drive "/" stage) fake fakes
