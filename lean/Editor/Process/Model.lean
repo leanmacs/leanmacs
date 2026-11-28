@@ -55,10 +55,10 @@ runner's process service is this model behind a reference
   does not read it. Any read of it that finds something held on a stream,
   or finds it done, answers its `Content-Length` streams' frames as empty
   bytes, its other stream's frames as usual, and the end `failed`, as the
-  library's delivery of framing word 2 is decoded. It is the child's last
+  library answers a job's read of such a child. It is the child's last
   delivery: the child is forgotten, and recorded as killed if it was still
-  running, as the real adapter cancels it. A read that finds nothing waits
-  by the usual rules.
+  running, as the library kills its group at that read. A read that finds
+  nothing waits by the usual rules.
 
 The contract (`JobContract.processProperties`, `Editor/Job/Contract.lean`)
 is what says the model, the fake and the library agree: each property

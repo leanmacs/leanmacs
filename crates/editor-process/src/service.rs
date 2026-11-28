@@ -1135,6 +1135,17 @@ impl<P: Processes + 'static> Service<P> {
         true
     }
 
+    /// The child whose read the wait `wait` is, while that read is not yet
+    /// taken: `None` for any other wait, and for one the service does not
+    /// know. It tells a caller of [`Service::take_stream`] which child the
+    /// delivery it takes is of.
+    pub fn reading(&self, wait: u64) -> Option<u64> {
+        match self.inner.state().waits.get(&wait)? {
+            Wait::Reading(child) => Some(*child),
+            Wait::Writing(_) | Wait::Kept(_) | Wait::Flush { .. } => None,
+        }
+    }
+
     /// The reply of the wait `wait`, once: an open's, a write's, or a
     /// read's delivery, drained at the moment it is taken. `None` while it
     /// is not answered, once it was taken, and for a wait the service does

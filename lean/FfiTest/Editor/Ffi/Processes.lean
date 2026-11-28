@@ -38,6 +38,12 @@ def decodedStream (status : UInt64) (values : List UInt64) (detail : String := "
     (out err : ByteArray := .empty) : Option Editor.Ffi.StreamReply :=
   (Editor.Ffi.StreamReply.decode status (wordBytes values) detail out err).toOption
 
+/-- The detail with which the library fails a job's read of a child opened
+with `Content-Length` framing that wrote one message, `hi`, and sleeps: what
+`editor-ffi`'s `encoded_stream` names, the decode passing it on as it is. -/
+def contentLengthFailure : String :=
+  "the library delivered what a job does not read: 1 Content-Length messages of 2 bytes on its standard output; a child opened with Content-Length framing is a package's crate's to take over"
+
 /-- The reply of the wait `wait` on a streaming child, once its completion
 has come back; `none` when it did not come in time or left no reply. -/
 def streamReply (wait : UInt64) : IO (Option Editor.Ffi.StreamReply) := do
@@ -197,42 +203,44 @@ def processChecks (_ : Unit) : List Check :=
           return opened == some .opened && held && unknown == 2 && cancelled && reaped &&
               forgotten == 2 },
     -- Under lines framing the same child would deliver `Content-Length: 2\r`
-    -- as a line, so this bites if word 2 were read as anything else.
+    -- as a line, so this bites if word 2 were read as anything else. Seen
+    -- to bite once by hand, on 2026-11-28: with the cancel in `editor-ffi`'s
+    -- `taken_stream` taken out, the child sleeps on after its failed
+    -- delivery, the flush finds it still pending, and the check fails.
     { name :=
-        "an open's framing word 2 is Content-Length framing: a child that writes one message, read by the bindings, comes back as the child's failure naming one message of 2 bytes on its standard output"
+        "an open's framing word 2 is Content-Length framing: a child that writes one message and sleeps, read by the bindings, comes back as the child's failure naming one message of 2 bytes on its standard output, and the library has killed, reaped and forgotten it"
       run :=
         inOwnDirectory (targets := [filesFlushed, processesFlushed]) fun directory => do
+          let before ← Editor.Ffi.processesPending
           unless
             ←
               Editor.Ffi.processesOpen 1190 false .contentLength .lines "/bin/sh"
-                  #["-c", "printf 'Content-Length: 2\\r\\n\\r\\nhi'"] false #[] #[]
-                  directory.toString 64 do
+                  #["-c", "printf 'Content-Length: 2\\r\\n\\r\\nhi'; exec /bin/sleep 600"] false #[]
+                  #[] directory.toString 64 do
             return false
           let opened ← streamReply 1190
           let mut failed := false
-          for wait in [1191:1200] do
+          for wait in [1191:1199] do
             unless ← Editor.Ffi.processesRead 1190 wait.toUInt64 do
               break
             let reply ← streamReply wait.toUInt64
             if let some (.delivered (.bytes out) (.lines err) (some ended)) := reply then
-              failed :=
-                out.isEmpty && err.isEmpty &&
-                  (match ended with
-                  | .failed detail =>
-                    decide
-                      ((detail.splitOn
-                            "1 Content-Length messages of 2 bytes on its standard output").length >
-                        1)
-                  | _ => false)
+              failed := out.isEmpty && err.isEmpty && ended == .failed contentLengthFailure
               break
             unless reply matches some (.delivered _ _ none) do
               break
-          -- The delivery read may not be its last: the cancel forgets it
-          -- either way, as a job's end would.
+          -- A flush is completed once every child cancelled before it has
+          -- been reaped; a live child is not waited for, so one the read
+          -- left running is still pending after it.
+          let flushed ← Editor.Ffi.processesFlush 1199
+          let reaped :=
+            flushed && (← processCompleted 1199) && (← Editor.Ffi.processesPending) == before
+          let forgotten ← Editor.Ffi.processesHeld 1190
+          -- Whatever was found, no child is left sleeping.
           discard <| Editor.Ffi.processesCancel 1190
-          return opened == some .opened && failed },
+          return opened == some .opened && failed && reaped && forgotten == 2 },
     { name :=
-        "a stream reply's words decode by its status: opened, written, input closed, each refusal, a delivery's lines by their lengths, its bytes and each end, and Content-Length messages or a message too long as the child's failure, naming what arrived"
+        "a stream reply's words decode by its status: opened, written, input closed, each refusal, a delivery's lines by their lengths, its bytes and each end, and the library's failure of a job's read of a Content-Length child as any failed end, its detail as it is"
       run :=
         pure
           (decodedStream 10 [] == some .opened && decodedStream 12 [] == some .written &&
@@ -251,27 +259,19 @@ def processChecks (_ : Unit) : List Check :=
               some (.delivered (.lines #[]) (.lines #[]) (some (.lineTooLong .err 64))) &&
             decodedStream 11 [1, 1, 3] "EIO" ==
               some (.delivered (.bytes .empty) (.bytes .empty) (some (.failed "EIO"))) &&
-            decodedStream 11 [2, 2, 2, 3, 0, 0, 0] "" "hiabc".toUTF8 ==
+            decodedStream 11 [1, 0, 0, 3] contentLengthFailure ==
               some
-                (.delivered (.bytes .empty) (.lines #[])
-                  (some
-                    (.failed
-                      "the library delivered what a job does not read: 2 Content-Length messages of 5 bytes on its standard output; a child opened with Content-Length framing is a package's crate's to take over"))) &&
-            decodedStream 11 [0, 0, 0, 0, 4, 1, 64] ==
-              some
-                (.delivered (.lines #[]) (.lines #[])
-                  (some
-                    (.failed
-                      "the library delivered what a job does not read: a Content-Length message on its standard error longer than the bound of 64 bytes; a child opened with Content-Length framing is a package's crate's to take over")))) },
+                (.delivered (.bytes .empty) (.lines #[]) (some (.failed contentLengthFailure)))) },
     { name :=
-        "a stream reply the bindings cannot read is an error: a status the table does not have, line or message lengths that do not add up, words left over, and words a status has none of"
+        "a stream reply the bindings cannot read is an error: a status the table does not have, line lengths that do not add up, words left over, words a status has none of, and a delivery's framing 2 or end 4, which the library never sends"
       run :=
         pure
           ((decodedStream 9 []).isNone && (decodedStream 0 [0, 3]).isNone &&
             (decodedStream 11 [0, 1, 4, 0, 0] "" "one".toUTF8).isNone &&
             (decodedStream 11 [0, 0, 0, 0, 0, 7]).isNone &&
             (decodedStream 11 [0, 0, 0, 0, 4]).isNone &&
-            (decodedStream 11 [2, 1, 4, 0, 0, 0] "" "hi".toUTF8).isNone &&
+            (decodedStream 11 [2, 1, 2, 0, 0, 0] "" "hi".toUTF8).isNone &&
+            (decodedStream 11 [0, 0, 0, 0, 4, 1, 64]).isNone &&
             (decodedStream 10 [1]).isNone) }]
 
 end FfiTest

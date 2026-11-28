@@ -326,13 +326,15 @@ job reads as it comes and whose standard input it writes to (phase 2;
   bytes, 2 Content-Length, with the bound for the limit), a read, a write, a close of its input, a take of a wait's
   reply (the same record as a run's result, a delivery's two streams in its
   buffers) and a readout of whether it is held, for tests. A delivery's
-  frames cross as words, each stream's framing (0 lines, 1 bytes, 2
-  messages) and for lines and messages their count and lengths, and its end
-  as a code (0 not yet, 1 exited, 2 a line too long, 3 failed, 4 a message
-  too long); framing 2 and code 4 are `Content-Length`'s. Lean opens a
-  `Content-Length` child to hand to a package's crate, and decodes a
-  framing-2 delivery or an end 4 that reaches a job as the child's
-  failure, naming what arrived. One more C
+  frames cross as words, each stream's framing (0 lines, 1 bytes) and for
+  lines their count and lengths, and its end as a code (0 not yet, 1
+  exited, 2 a line too long, 3 failed). Lean opens a `Content-Length`
+  child to hand to a package's crate; a job does not read messages, so
+  `editor-ffi`'s take of a delivery of them, or of a message too long, is
+  that read failing, decided there alone: a child still running has its
+  group killed and is forgotten, its messages stream crosses as bytes with
+  none, and the end is 3, naming what arrived. No delivery crosses with
+  messages. One more C
   function, `editor_ffi_library_start`, which the entry point calls before
   Lean runs, provides the service as `editor-service`'s stream source
   ("Handing a streaming child to a package's crate, as built", below). In Lean a run is
@@ -479,10 +481,11 @@ that holds the process's one process service provides it:
   `Process.Framing.contentLength`, which crosses as framing word 2 of an
   open (`editor-ffi`'s `open_of`), and hands the child to a package's
   crate, which pulls whole message bodies. A job that reads such a child
-  itself gets the child's failure: the bindings decode a delivery's
-  framing word 2, or an end 4, as `End.failed` naming what arrived
-  ("Across the boundary", above), the job port's adapter then cancels the
-  child, and the process model answers such a read failed too. Echo's linked check, "the crate takes over a
+  itself gets the child's failure: `editor-ffi`'s take of the delivery
+  kills a child still running and forgets it, and the delivery crosses as
+  failed, naming what arrived ("Across the boundary", above), which Lean
+  decodes as any failed end, as `End.failed`; the process model answers
+  such a read failed and records the child killed too. Echo's linked check, "the crate takes over a
   Content-Length child a Lean job opened and receives each message whole"
   (`tests/packages/echo/EchoTest/Linked/Echo/Real/Attach.lean`), pins the
   hand-off on the real process service.

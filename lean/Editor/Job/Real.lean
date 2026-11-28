@@ -933,18 +933,9 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
           return .error (streamRefusalOf reply)
         | .error refusal =>
           return .error refusal
-      | .read child => do
+      | .read .. => do
         match ← takenStream refused id with
         | .ok (.delivered stdout stderr ended) =>
-          -- A failed end is the child's last delivery: the runner forgets
-          -- the child, so it is cancelled here. The library has already
-          -- killed one whose read failed, and the cancel finds nothing; a
-          -- delivery the bindings decoded as failed (a `Content-Length`
-          -- child's messages, which a job does not read) leaves the child
-          -- running in the library, and the cancel kills and reaps it.
-          if ended matches some (.failed _) then
-            (discard <| Ffi.processesCancel (word child.number) : IO Unit).catchExceptions fun _ =>
-                pure ()
           return .ok
               { stdout := framesOf stdout, stderr := framesOf stderr, ended := ended.map endOf }
         | .ok reply =>

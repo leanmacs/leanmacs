@@ -184,8 +184,9 @@ inductive StreamFraming where
   /-- As bytes: word 1. -/
   | bytes
   /-- As `Content-Length` messages: word 2. A child opened so is meant to be
-  handed to a package's crate; a delivery of its messages that reaches Lean
-  is decoded as the child's failure (`StreamReply.decode`). -/
+  handed to a package's crate. A read of it by a job is the library's to
+  fail: a delivery of its messages arrives as the child's failure (end 3),
+  the child killed and forgotten, so no delivery crosses with messages. -/
   | contentLength
   deriving DecidableEq, Repr
 
@@ -332,60 +333,20 @@ inductive StreamReply where
   | refused (refusal : ProcessResult)
   deriving DecidableEq
 
-/-- What a delivery holds of one stream, as the words spell it: frames a job
-reads, or `Content-Length` messages, which a job does not read and of which
-only their count and their bytes are kept. -/
-private inductive Arrived where
-  /-- Lines or bytes. -/
-  | frames (frames : StreamFrames)
-  /-- `count` messages whose bodies are `bytes` bytes together. -/
-  | messages (count bytes : Nat)
-
 /-- A stream's frames read off the front of `values`, with `bytes` its
-buffer: for lines and for messages, their count and each one's length, which
-must add up to the buffer; and the words after them. -/
-private def streamFramesOf? : List UInt64 → ByteArray → Option (Arrived × List UInt64)
-  | 1 :: rest, bytes => some (.frames (.bytes bytes), rest)
-  | framing :: count :: rest, bytes =>
+buffer: for lines, their count and each one's length, which must add up to
+the buffer; and the words after them. -/
+private def streamFramesOf? : List UInt64 → ByteArray → Option (StreamFrames × List UInt64)
+  | 1 :: rest, bytes => some (.bytes bytes, rest)
+  | 0 :: count :: rest, bytes =>
     let lengths := rest.take count.toNat
-    if
-        (framing != 0 && framing != 2) || lengths.length != count.toNat ||
-          lengths.foldl (· + ·.toNat) 0 != bytes.size then
-      none
+    if lengths.length != count.toNat || lengths.foldl (· + ·.toNat) 0 != bytes.size then none
     else
-      if framing == 2 then some (.messages count.toNat bytes.size, rest.drop count.toNat)
-      else
-        let (lines, _) :=
-          lengths.foldl (init := ((#[] : Array ByteArray), 0)) fun (lines, start) length =>
-            (lines.push (bytes.extract start (start + length.toNat)), start + length.toNat)
-        some (.frames (.lines lines), rest.drop count.toNat)
+      let (lines, _) :=
+        lengths.foldl (init := ((#[] : Array ByteArray), 0)) fun (lines, start) length =>
+          (lines.push (bytes.extract start (start + length.toNat)), start + length.toNat)
+      some (.lines lines, rest.drop count.toNat)
   | _, _ => none
-
-/-- How a delivery's end words read: an end a job reads, or a
-`Content-Length` message too long (end 4), which it does not. -/
-private inductive ArrivedEnd where
-  /-- No end yet, or an end a job reads. -/
-  | known (ended : Option StreamEnd)
-  /-- A message of `stream` was longer than `bound`. -/
-  | messageTooLong (stream : ProcessStream) (bound : UInt64)
-
-/-- A stream's name in a failure's words. -/
-private def ProcessStream.name : ProcessStream → String
-  | .out => "standard output"
-  | .err => "standard error"
-
-/-- The frames of a stream as a job gets them: a messages stream's are empty
-bytes, since a job does not read messages. -/
-private def Arrived.readable : Arrived → StreamFrames
-  | .frames readable => readable
-  | .messages _ _ => .bytes .empty
-
-/-- The words naming a messages stream, for a failure's detail; none for
-frames a job reads. -/
-private def Arrived.unread (stream : ProcessStream) : Arrived → List String
-  | .frames _ => []
-  | .messages count bytes =>
-    [s!"{count} Content-Length messages of {bytes} bytes on its {stream.name}"]
 
 /-- The reply a status, words, a detail and the two buffers spell, by the
 table in the module docs of `crates/editor-ffi/src/processes.rs`. An error,
@@ -409,45 +370,21 @@ def StreamReply.decode (status : UInt64) (words : ByteArray) (detail : String)
       | throw s!"its standard output's words do not spell frames of its {stdout.size} bytes"
     let some (err, values) := streamFramesOf? values stderr
       | throw s!"its standard error's words do not spell frames of its {stderr.size} bytes"
-    let ended : ArrivedEnd ←
-      match values with
-      | [0] =>
-        pure (.known none)
-      | [1, 0, code] =>
-        pure (.known (some (.exited (.code code))))
-      | [1, 1, signal] =>
-        pure (.known (some (.exited (.signal signal))))
-      | [2, 0, bound] =>
-        pure (.known (some (.lineTooLong .out bound)))
-      | [2, 1, bound] =>
-        pure (.known (some (.lineTooLong .err bound)))
-      | [3] =>
-        pure (.known (some (.failed detail)))
-      | [4, 0, bound] =>
-        pure (.messageTooLong .out bound)
-      | [4, 1, bound] =>
-        pure (.messageTooLong .err bound)
-      | values =>
-        throw s!"the words {values} spell no end of a delivery"
-    let unread := out.unread .out ++ err.unread .err
-    match ended, unread with
-    | .known ended, [] =>
-      return .delivered out.readable err.readable ended
-    | ended, unread =>
-      -- A job does not read messages: what arrived is the child's failure.
-      let endPart :=
-        match ended with
-        | .known none => []
-        | .known (some _) =>
-          [s!"then the end {values}" ++ if values == [3] then s!": {detail}" else ""]
-        | .messageTooLong stream bound =>
-          [s!"a Content-Length message on its {stream.name} longer than the bound of {bound} bytes"]
-      let parts := unread ++ endPart
-      return .delivered out.readable err.readable
-          (some
-            (.failed
-              ("the library delivered what a job does not read: " ++ "; ".intercalate parts ++
-                "; a child opened with Content-Length framing is a package's crate's to take over")))
+    match values with
+    | [0] =>
+      return .delivered out err none
+    | [1, 0, code] =>
+      return .delivered out err (some (.exited (.code code)))
+    | [1, 1, signal] =>
+      return .delivered out err (some (.exited (.signal signal)))
+    | [2, 0, bound] =>
+      return .delivered out err (some (.lineTooLong .out bound))
+    | [2, 1, bound] =>
+      return .delivered out err (some (.lineTooLong .err bound))
+    | [3] =>
+      return .delivered out err (some (.failed detail))
+    | values =>
+      throw s!"the words {values} spell no end of a delivery"
   | status, [] =>
     if [1, 2, 3, 4, 6, 7].contains status then
       return .refused (← ProcessResult.decode status .empty detail .empty .empty)

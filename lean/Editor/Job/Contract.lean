@@ -1288,10 +1288,11 @@ def streamProperties : List ProcessProperty :=
             first.ended.isNone &&
             linesOf rest .out == linesFrom ["two"] &&
             endOf rest == some (.exited (.code 0)) },
-    -- Seen to bite once by hand, on 2026-11-28: with the bindings' decode
-    -- of framing word 2 removed, the read of the real service's delivery
-    -- is refused, since its words spell no frames, and the property fails
-    -- there.
+    -- Seen to bite once by hand, on 2026-11-28: with `editor-ffi`'s
+    -- `encoded_stream` sending the delivery's messages as framing word 2,
+    -- not as the child's failure, the bindings refuse the read, since a
+    -- delivery's framing 2 spells no frames, and the property fails on the
+    -- real service.
     { name :=
         "a child opened with Content-Length framing that its job reads itself ends as failed, its stream's frames empty"
       streams := fun root => #[writes (sh root messageScript) messageBytes]

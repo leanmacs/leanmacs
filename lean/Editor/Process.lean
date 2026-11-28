@@ -191,8 +191,10 @@ inductive Framing where
   /-- As `Content-Length` messages, as a language server's JSON-RPC is
   framed. It is for a child the job hands to a package's crate, which pulls
   whole message bodies through `editor-service`'s stream port. A job that
-  reads such a child itself is not supported: its read ends the child as
-  `End.failed`, with words naming what arrived, and kills it. -/
+  reads such a child itself is not supported: the library fails that read
+  as it fails a read of the streams, killing the child's group and
+  forgetting it, and the read ends the child as `End.failed`, with words
+  naming what arrived. -/
   | contentLength
   deriving DecidableEq, Repr
 
@@ -226,9 +228,11 @@ inductive End where
   /-- A line of `stream` was longer than `bound`, so could never be delivered
   whole, and the child's group was killed. -/
   | lineTooLong (stream : Stream) (bound : Nat)
-  /-- A read of its streams failed, and its group was killed. Or the library
-  delivered what a job does not read (a `Content-Length` child's messages,
-  or one too long), and the child's group was killed then too. -/
+  /-- A read of its streams failed, and its group was killed. A job's read
+  of a child opened with `Content-Length` framing fails so too, in the
+  library: what arrived (its messages, or one too long) is not what a job
+  reads, so the library kills the child's group there and `detail` names
+  what arrived. -/
   | failed (detail : String)
   deriving DecidableEq, Repr
 
