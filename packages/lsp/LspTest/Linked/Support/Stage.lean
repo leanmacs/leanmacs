@@ -12,6 +12,7 @@ import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
 import Editor.Test.Minibuffer
+import Editor.Test.Workspace
 import Editor.Vocabulary
 import FilesApiTest.Fake
 import Lsp.Float
@@ -322,7 +323,8 @@ and its jump list's entries, each its buffer's name and its marker's
 offset (a file's entry as `<path>:<row>`);
 `test-text`, which says `text: ` and the focused buffer's lines joined by
 ` | `; `test-workspace <root>`, which gives the focused buffer the
-workspace rooted at `<root>` (`Workspace.setBufferWorkspace`); and
+workspace rooted at `<root>`, recorded as a workspace of the editor's
+so `workspaceOf?` finds it (`Editor.Test.attachAt`); and
 `test-move <motion> [<count>]`, which moves by a vocabulary motion
 (`moveBy`), each of the last two an ex name too. -/
 def probePackage : Package :=
@@ -400,7 +402,9 @@ def probePackage : Package :=
           message s!"text: {" | ".intercalate (all.splitOn "\n")}"
       commandWith workspaceName fun call => do
           let [root] := wordsOf call | return
-          Workspace.setBufferWorkspace call.target.window.buffer (.local root)
+          let id := call.target.window.buffer
+          let some file := ((← editorState).buffer? id).bind (·.file) | return
+          attachAt (Workspace.Found.ofMarker root) id file.path
       exCommand workspaceName workspaceName (takes := .text)
       commandWith moveName moveBy
       exCommand moveName moveName (takes := .text)
