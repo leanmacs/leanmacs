@@ -5085,6 +5085,34 @@ buffer while editing goes on.
   `activate` with `compile-goto-error`. It leaves `next-item` and
   `previous-item` unfilled, so under the Vim scheme `j` and `k` stay
   motions in a compilation buffer.
+- **The run panel** (`packages/compile/Compile/Run.lean`, the
+  lsp-diagnostics-runner roadmap's phase 1): a program's run on its input,
+  over and over, into `*run*`, docked at the bottom edge. It is a second
+  kind of the scope's record (`Compile.Kind`), on compile's job
+  (`compile-run`), with its own store, history (`run-history`), job key
+  (`run <location>`, so a compile and a run of one workspace run at once)
+  and list of locations. `run-command` asks for the workspace's run line,
+  `Run command: `, with the run history and the active modes' commands as
+  candidates, keeps it and runs it; `run` reruns it from any buffer of the
+  workspace, asking only when none is kept; `kill-run` kills it. A run
+  while one is going kills the old child before the new one starts, with
+  no prompt. A `{day}` in the line is the last run of digits in the
+  focused buffer's file name, padded to two digits (`Day3.lean` and
+  `2024Day03.lean` give `03`), else the day of the workspace's last run;
+  with neither the run is refused, naming `{day}`. The panel's first row is
+  its header, `<label>: <line> · <state> · run <n>`, rewritten on output,
+  at the end, at a kill and every second while the child runs (the job
+  `run-clock`): `running <elapsed>`, then `exit N after <duration>`,
+  `signal N after …`, `killed after …`, `stopped after …: <why>` or `could
+  not start: <why>`. Standard error lines are drawn in `run.stderr`, and a
+  location in either stream is one `next-error` and `RET` reach. With no
+  display rule that matches, the panel docks at the bottom edge when the
+  layout has one and opens in the stack when it has none (the fallback
+  target of `BufferId.display`, `Editor/DisplayRules.lean`). From `*run*`
+  or the compilation buffer `next-error` steps that buffer's own list; from
+  any other buffer, the list of whichever got the child's output last, as
+  Emacs's `next-error-last-buffer` (`Compile.stepKind`). The header shows
+  no clock time: task `run-header-wall-clock`.
 - **Not built here**: turning a buffer's on-modes on again after a
   reload, make's directory tracking (`Entering directory`), and resolving a
   mise task's output against a directory its commands `cd` to; cargo's
@@ -5101,14 +5129,16 @@ Pinned, in the package's test driver (`compile-test`,
 `packages/compile/CompileTest/Model.lean`), by `CompileTest.compileChecks`,
 `compileErrorChecks`, `compileLocationChecks`, `compileHookChecks`,
 `projectFormatChecks`, `miseTaskChecks`, `compileListedChecks`,
-`compileOfferChecks`, `projectModeChecks` and `compilePackageChecks`, on
+`compileOfferChecks`, `projectModeChecks`, `compilePackageChecks`,
+`compileDayChecks` and `runPanelChecks`, on
 the models, through the core's test kit; in the core's `model-test`, by
 `ModelTest.jsonChecks`, `modeMarkerChecks` and `readOnlyChecks`, of what
 stays the core's, and in `compile-api`'s test driver by
 `CompileApiTest.listingChecks`, `contributionChecks` and
 `formatDataChecks`, of the vocabulary and the listing, which are that
 interface package's since the features-as-packages roadmap's phase 8; by the package's headless fixtures, on the editor built from a
-set that holds it: `ex-names`, each of its six ex names reaching its
+set that holds it: `ex-names`, each of its nine ex names, the run
+panel's three among them, reaching its
 command, `config`, a real config that overrides a field of a shipped
 contribution and builds a format of its own (what the hook makes of such a
 config is `compileHookChecks`'), and `shipped-formats`, the shipped modes'
@@ -5682,6 +5712,12 @@ under the default config).
     opens one, as `SPC RET` does, as an excerpt buffer of its ranges;
     [review-and-navigation.md](review-and-navigation.md), "Working
     sets");
+    `SPC r` run (`r c` asks for the workspace's run command and runs it,
+    `r r` reruns it from any buffer of the workspace, `r k` kills it, into
+    the `*run*` panel docked at the bottom edge, "The compile mode, as
+    built", "The run panel"); the default config also chooses a layout with
+    a bottom edge, `layout (.edge .bottom 30 Layout.default)`, where the
+    panel docks (`config/default/init.lean`);
     `SPC f` file (`f f` open, `f s` save); `SPC b` buffer (`b`, `i`, `k`,
     `d`, `s`, `r`); `SPC w` window, Vim's `C-w` keys with `n`, `p`, `c`
     and `w` given back their window meanings; `SPC TAB` tab, Doom's
@@ -5704,6 +5740,8 @@ under the default config).
     the nearest thing it has to a named, kept collection of places, so it
     opens a working set here (checked against Doom's
     `modules/config/default/+evil-bindings.el`, which binds no `SPC k`).
+    `SPC r` (run) is a prefix of this editor's own, for the run panel
+    (the lsp-diagnostics-runner roadmap's phase 1), not Doom's.
   - **Pinned** by `ConfigTest.defaultConfigChecks`: a reload installs it
     with no diagnostic, `SPC f f` asks for a path to open and, once that
     is cancelled, `SPC :` opens the command prompt and, once that is
@@ -5712,10 +5750,14 @@ under the default config).
     cancelled, `SPC p p` runs `find-file-in-project`; every binding names a
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
     `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
-    `<leader> *`, `<leader> k a`, `<leader> k o` and `<leader> RET` among
+    `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
+    `<leader> r r`, `<leader> r c` and `<leader> r k` among
     them with their descriptions; `SPC k o` runs `working-set-open`; and
     every prefix under the leader has a name, `SPC p` named `project`,
-    `SPC s` `search` and `SPC k` `working set`.
+    `SPC s` `search`, `SPC k` `working set` and `SPC r` `run`. That the
+    default config's `<leader> r r` reruns the run line into the docked
+    panel is `CompileTest.runHostChecks`', through a host handed the
+    default config.
 - Built: completion at point from config ("Completion at point").
   `defineAtPoint` registers an at-point source by its name, and config's of
   a shipped name replaces it, so `defineAtPoint (Completion.AtPoint.words

@@ -1175,12 +1175,13 @@ over the process service, a major mode, ex names and contributions.
 |---|---|
 | `README.md` | What the package gives, and a walk through its source and tests in reading order, for a package author |
 | `lakefile.toml` | The package: it requires the core by path and, since the minibuffer moved out (features-as-packages phase 4), the interface package `minibuffer-api`, whose names and fake its tests use; declares the library `Compile` with `globs = ["Compile.*"]`, the test library `CompileTest` and the test driver `compile-test`, and turns every linter on |
-| `Compile.lean` | The commands and the run: `compile`, `compile-command`, `recompile`, `kill-compilation`, the output's commands, the locations and the steps over them, the mode `compilation` (from `lean/Editor/Compile.lean`) |
+| `Compile.lean` | The commands and the run: `compile`, `compile-command`, `recompile`, `kill-compilation`, the output's commands, the locations and the steps over them, the mode `compilation` (from `lean/Editor/Compile.lean`); the two kinds of a scope's record, a compile's and a run's (`Kind`), and the job they share |
+| `Compile/Run.lean`, `Compile/Day.lean` | The run panel (the lsp-diagnostics-runner roadmap's phase 1): `run`, `run-command`, `kill-run`, the run's output and end, its header, its clock job `run-clock`, the mode `run`; and `{day}`, the day of a file name and its substitution |
 | `Compile/Errors.lean`, `Compile/Contribution.lean`, `Compile/Shipped.lean` | The matcher and the sites it yields; the offers and the formats in use; `cargo-mode`, `lake-mode` and `mise-mode` with rustc's and Lean's formats |
-| `Compile/Compiled.lean` | The `Package` value `Editor.Compile.package`, still named `compile`: ten commands, the job `compile-run`, the mode, the three contributions and six ex names |
+| `Compile/Compiled.lean` | The `Package` value `Editor.Compile.package`, still named `compile`: fifteen commands, the jobs `compile-run` and `run-clock`, the modes `compilation` and `run`, the three contributions and nine ex names |
 | `Compile/EditorPackage.lean` | The entry module: `packages := #[Editor.Compile.package]`. It imports `Compile.Compiled`, and so the whole library, which is what config sees of the package |
-| `CompileTest/Model.lean` | The test driver's root, which runs the ten model lists, 98 checks, in the test modules that mirror the library's (`CompileTest/Compile.lean`, `CompileTest/Compile/…`), over the support in `CompileTest/Support/Compile.lean` |
-| `CompileTest/Linked.lean` | The linked test's root: it makes the hosts' context (`HostContext.run`) and starts the real services, and runs `compileHostChecks`, a compile through a host on a stepped stage, the compile over the real process service (`CompileTest/Linked/Compile.lean`) and the shipped modes on a stepped rig (`CompileTest/Linked/Compile/Shipped.lean`); 8 checks |
+| `CompileTest/Model.lean` | The test driver's root, which runs the thirteen model lists, 121 checks, in the test modules that mirror the library's (`CompileTest/Compile.lean`, `CompileTest/Compile/…`), over the support in `CompileTest/Support/Compile.lean` |
+| `CompileTest/Linked.lean` | The linked test's root: it makes the hosts' context (`HostContext.run`) and starts the real services, and runs `compileHostChecks`, a compile through a host on a stepped stage, the compile over the real process service (`CompileTest/Linked/Compile.lean`) and the shipped modes on a stepped rig (`CompileTest/Linked/Compile/Shipped.lean`), and the run panel through a host with the default config (`CompileTest/Linked/Compile/Run.lean`) and over the real process service; 10 checks |
 | `tests/headless/ex-names`, `config`, `shipped-formats` | Its headless fixtures |
 | `tests/compile/` | The fixtures of the linked checks: `three-lines`, which the compile over the real process service runs; the canned output of cargo, lake and mise, which the shipped modes' process fake answers; and the trees the shipped modes are checked in, read into the rig's file fake |
 
@@ -1235,7 +1236,9 @@ over the process service, a major mode, ex names and contributions.
   a real config, which is the fixture `config` now); and one in
   `compilePackageChecks`, of what the package registers on its own (which
   `ConfigTest.shippedChecks` held of the core's list). So the driver
-  prints `compile-test: 98 checks passed`, 95 and those three.
+  printed `compile-test: 98 checks passed` at the move, 95 and those
+  three; with the run panel's lists (`compileDayChecks`,
+  `runPanelChecks`) it prints 121.
 - **Its linked test runs what `contract-test` ran, and a host.**
   `CompileTest.compileRunChecks` was `ContractTest.compileChecks` and
   `CompileTest.projectRunChecks` was `ContractTest.projectModeChecks`: the
@@ -1252,7 +1255,10 @@ over the process service, a major mode, ex names and contributions.
   `next-error` is asked of the scene with its load held, and again once
   the load has ended. It was the script `tests/linked/run/script` until
   host-tests-on-fakes phase 4 (task `compile-linked-next-error-settle-race`).
-  It prints `compile linked test: 8 checks passed`.
+  It printed `compile linked test: 8 checks passed` at the move; with the
+  run panel's two (`runHostChecks`, through a host handed the default
+  config, and `runRealProcessCheck`, over the real process service) it
+  prints 10.
 - **One table of waits a process.** The library has one completion queue,
   and a pump ends the waits of the one table it is given, so the host,
   which makes a table and starts the pump, is started first, and the
@@ -4877,7 +4883,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `execute-command` | implementation | `execute-command-api`, `minibuffer-api` | none | none | registers `execute-command-api`'s name; reaches `minibuffer-api`'s names |
 | `binding-search-api` | interface | none | none | none | declares `search-bindings` |
 | `binding-search` | implementation | `binding-search-api`, `minibuffer-api` | none | none | registers `binding-search-api`'s name; reaches `minibuffer-api`'s names |
-| `compile` | implementation | `minibuffer-api`, `compile-api`, `shell-api` | `Compile.Contribution` | `Compile.Contribution`, `Compile.ProjectCommands`, `FilesApi.Files` | registers the compile mode's commands and its six ex names; reaches `minibuffer-api`'s names and `shell-api`'s history |
+| `compile` | implementation | `minibuffer-api`, `compile-api`, `shell-api` | `Compile.Contribution` | `Compile.Contribution`, `Compile.ProjectCommands`, `FilesApi.Files` | registers the compile mode's commands, the run panel's (`run`, `run-command`, `kill-run`, `run-output`, `run-tick`), the jobs `compile-run` and `run-clock`, the modes `compilation` and `run`, and its nine ex names; reaches `minibuffer-api`'s names and `shell-api`'s history |
 | `at-point` | implementation | `at-point-api`, `evil-api` | none | none | registers `at-point-api`'s names; reaches `insert-newline` and `insert-tab` by `evil-api`'s constants |
 | `languages` | implementation | none | `defineLanguage` of `yaml`, `java`, `swift`, `ruby`, `python`, `javascript`, `typescript`, `tsx`, `c`, `cpp` and `clojure`, and the grammars `rust`, `json`, `markdown`, `markdown_inline`, `toml`, `lean`, `yaml`, `java`, `swift`, `ruby`, `python`, `javascript`, `typescript`, `tsx`, `c`, `cpp` and `clojure_orchard` (package `languages-grammars`) | none | registers the `code` mode and the languages that ship |
 | `mise` | implementation | none | `EnvironmentApi.DirectorySource` | none | declares no name; its setting, `Mise.executable`, registers at the same point |
