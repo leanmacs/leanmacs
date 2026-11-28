@@ -74,7 +74,8 @@ def fairyFlossChosen (theme : Theme) (c : ShippedThemes.FairyFloss.Colours) : Bo
     (badgeFaces ++
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
             "compilation.warning", "compilation.note", "diagnostic-mark.error",
-            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong", "text.table-header"] ++
+            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong",
+            "text.table-header"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&
