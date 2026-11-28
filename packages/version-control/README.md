@@ -69,8 +69,12 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    fetch, pull and push transients, `vc-fetch-transient`,
    `vc-pull-transient` and `vc-push-transient`, on its localleader `f`, `F`
    and `P`, which start the remote job of
-   [`Remote.lean`](VersionControl/Remote.lean). All five are defined
-   through the interface package `transient-api`.
+   [`Remote.lean`](VersionControl/Remote.lean).
+   [`BranchTransient.lean`](VersionControl/BranchTransient.lean) is
+   `vc-branch-transient`, magit's branch transient, on its localleader `b`:
+   check out, create, rename and delete a branch and set its upstream, each
+   starting the branch job of [`Branch.lean`](VersionControl/Branch.lean).
+   All six are defined through the interface package `transient-api`.
 6. [`VersionControl/Gutter.lean`](VersionControl/Gutter.lean): the gutter's
    jobs, over the core's reconciler (`Editor/Gutter/Track.lean`).
 

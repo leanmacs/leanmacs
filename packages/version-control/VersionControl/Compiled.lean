@@ -3,6 +3,7 @@ import Editor.Package
 import TransientApi
 import VersionControl.Blame
 import VersionControl.Branch
+import VersionControl.BranchTransient
 import VersionControl.Commit
 import VersionControl.CommitTransient
 import VersionControl.Dispatch
@@ -66,7 +67,16 @@ The `version-control` package:
   the continuation of the push's prompt, and `vc-push-transient`, its
   leader suffix `P`, each transient's command the one `TransientApi.define`
   registers for `VersionControl.fetchTransient`, `pullTransient` and
-  `pushTransient` (`VersionControl/RemoteTransient.lean`); and `vc-worktrees`, the status
+  `pushTransient` (`VersionControl/RemoteTransient.lean`); `vc-branch-checkout`,
+  `vc-branch-create-checkout`, `vc-branch-create`, `vc-branch-rename`,
+  `vc-branch-delete` and `vc-branch-set-upstream`, the branch transient's
+  suffixes, with `vc-branch-pick`, which no key runs, the continuation of
+  its prompts and its delete question, `vc-branch-delete-force`, the
+  continuation of the question a delete refused as not fully merged asks,
+  and `vc-branch-transient`, the status buffer's leader suffix `b`, the
+  command `TransientApi.define` registers for
+  `VersionControl.branchTransient` (`VersionControl/BranchTransient.lean`);
+  and `vc-worktrees`, the status
   buffer's leader suffix `w`, which opens the worktree list, with
   `vc-worktrees-refresh` and `vc-worktrees-visit`, its mode's `refresh`
   and `activate` (`VersionControl/Worktrees.lean`); and
@@ -143,9 +153,10 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
-It registers five transients at `transient-api`'s point
+It registers six transients at `transient-api`'s point
 `TransientApi.Transient`, `vc-dispatch`, `vc-commit-transient`,
-`vc-fetch-transient`, `vc-pull-transient` and `vc-push-transient`, through
+`vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient` and
+`vc-branch-transient`, through
 `TransientApi.define`, which needs an implementation of `transient-open`
 (the default package `transient-menu`) to open them.
 
@@ -214,6 +225,15 @@ def package : Package :=
       commandWith pushElsewhereName pushElsewhereCommand
       commandWith pushPickName pushPickCommand
       TransientApi.define pushTransient
+      commandWith branchCheckoutName branchCheckoutCommand
+      commandWith branchCreateCheckoutName branchCreateCheckoutCommand
+      commandWith branchCreateName branchCreateCommand
+      commandWith branchRenameName branchRenameCommand
+      commandWith deleteName branchDeleteCommand
+      commandWith branchSetUpstreamName branchSetUpstreamCommand
+      commandWith branchPickName branchPickCommand
+      commandWith deleteForceName deleteForceCommand
+      TransientApi.define branchTransient
       commandWith worktreesName worktreesCommand
       commandWith worktreesRefreshName worktreesRefreshCommand
       commandWith worktreesVisitName worktreesVisitCommand

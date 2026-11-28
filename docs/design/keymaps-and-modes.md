@@ -5138,6 +5138,13 @@ with version control as its first user.
   remote or a branch ask through the prompt with the remotes the status
   buffer last read as candidates ([version-control.md](version-control.md),
   "Fetch, pull and push").
+- **The sixth user**, `vc-branch-transient`, is magit's branch transient on
+  the status buffer's localleader `b`, `SPC m b` under the Vim scheme: it
+  has no infixes; its suffixes check out, create, rename and delete a
+  branch and set its upstream, each picking a branch through the prompt
+  with the branches and remotes the status buffer last read as candidates,
+  and one continuation command serves every prompt and question
+  ([version-control.md](version-control.md), "Branches").
 - **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
   which is a motion under the Vim scheme; keys are written in key notation
   (`- s`, not `-s`); the values are text, with no faces of their own.

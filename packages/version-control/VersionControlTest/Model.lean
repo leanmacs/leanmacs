@@ -1,6 +1,7 @@
 import VersionControlTest.Check
 import VersionControlTest.VersionControl.Blame
 import VersionControlTest.VersionControl.Branch
+import VersionControlTest.VersionControl.BranchTransient
 import VersionControlTest.VersionControl.Commit
 import VersionControlTest.VersionControl.CommitTransient
 import VersionControlTest.VersionControl.Compiled
@@ -189,6 +190,18 @@ the core's list).
   buffer, shown without the focus and said, a second refusal replacing its
   text, a delete refused as not fully merged asking whether to force it,
   and a run that could not start said alone and reading nothing;
+- `branchTransientChecks`: the branch transient
+  (`VersionControl/BranchTransient.lean`), on that driver, its git the job
+  model's and the world after each write the model's: the localleader `b`
+  opening it with no git run; checkout of a local branch moving the head
+  line, and of a remote-only branch picked through completion, narrowed
+  and put in the prompt, as a new branch tracking it; create and checkout
+  at the cursor's commit row, at `HEAD` from a file row, and create at
+  `HEAD`; delete confirmed, refused as not fully merged and forced once
+  confirmed again, or declined at either question; rename and set upstream
+  sending their commands; each prompt's label and exact candidates; nothing
+  picked, an unknown answer and a detached set upstream; the pure helpers;
+  and the transient at the point on the mode's `b`;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -254,6 +267,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.remoteJobChecks ++
     VersionControlTest.remoteTransientChecks ++
     VersionControlTest.branchJobChecks ++
+    VersionControlTest.branchTransientChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++

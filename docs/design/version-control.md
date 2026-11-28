@@ -44,6 +44,12 @@ an unstage or a discard in the status buffer asks),
 `packages/version-control/VersionControl/Hunk.lean` and
 `packages/version-control/VersionControl/Stage.lean` (staging a hunk),
 `packages/version-control/VersionControl/Commit.lean` (the message buffer),
+`packages/version-control/VersionControl/RemoteTransient.lean` and
+`packages/version-control/VersionControl/Remote.lean` (the fetch, pull and
+push transients and their job),
+`packages/version-control/VersionControl/BranchTransient.lean` and
+`packages/version-control/VersionControl/Branch.lean` (the branch
+transient and its job),
 `packages/version-control/VersionControl/Worktrees.lean` (the worktree list),
 `packages/version-control/VersionControl/ReviewHunks.lean` and
 `packages/version-control/VersionControl/Review.lean` (the review buffer),
@@ -1134,6 +1140,7 @@ in the major mode `vc-status`.
 | `vc-fetch-transient` | localleader `f` | Opens the fetch transient ("Fetch, pull and push", below) |
 | `vc-pull-transient` | localleader `F` | Opens the pull transient ("Fetch, pull and push") |
 | `vc-push-transient` | localleader `P` | Opens the push transient ("Fetch, pull and push") |
+| `vc-branch-transient` | localleader `b` | Opens the branch transient ("Branches", below) |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
 | `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
@@ -1535,6 +1542,89 @@ Unpushed section is gone. The repository has commits, so its file is
 opened through a link to it: git's finder names the root with links
 resolved, the file's path is not under it, and the gutter, whose watch a
 `join` would wait on for good, tracks nothing.
+
+## Branches: `vc-branch-transient`
+
+magit's branch transient (`VersionControl/BranchTransient.lean`), on the
+status buffer's localleader `b`, defined through the interface package
+`transient-api`. It has no infixes. Its keys are magit's, inside the
+transient:
+
+| Group | Key | Command | What it does |
+|---|---|---|---|
+| Checkout | `b` | `vc-branch-checkout` | Asks `Checkout: `, then checks out the branch picked |
+| | `c` | `vc-branch-create-checkout` | Asks `Create and checkout branch at <id8\|HEAD>: `, then creates the branch there and checks it out |
+| Create | `n` | `vc-branch-create` | Asks `Create branch at <id8\|HEAD>: `, then creates the branch there, not checked out |
+| Do | `m` | `vc-branch-rename` | Asks `Rename branch: `, then `Rename <old> to: `, and renames it |
+| | `k` | `vc-branch-delete` | Asks `Delete branch: `, then `Delete branch <b>? (y or n) `, and deletes it |
+| Configure | `u` | `vc-branch-set-upstream` | Asks `Set upstream of <b> to: `, then sets the checked-out branch's upstream |
+
+- **Each command is gated** as the fetch, pull and push transients' are,
+  and reads the workspace's status record: the head the last status read
+  read, and the local branches and remotes the last recent read read, one
+  `branches` request. Every prompt and the first delete question continue
+  with one command, `vc-branch-pick`, whose arguments after the answer name
+  the step, so answers are read in one place; an empty answer says
+  `<command>: nothing picked` and starts nothing.
+- **Checkout** offers the local branches but the checked-out one, then
+  each remote-tracking branch whose branch names no local branch,
+  `<remote>/<branch>`. A local name checks that branch out; a listed
+  remote-tracking branch makes a local branch of its name, tracking it, and
+  checks it out; any other answer is said, `vc-branch-checkout: no branch
+  <word>`. A checkout over local changes is refused with git's message, in
+  the output buffer below.
+- **Create** starts at the commit of the cursor's row when it is asked in
+  the kept status buffer on a commit row of any commit section (Unpulled,
+  Unpushed, Recent commits), and otherwise at `HEAD`; an unborn branch with
+  no such row says it has no commit yet. The new branch takes no upstream.
+- **Rename** offers every local branch, then asks the new name.
+- **Delete** offers the local branches but the checked-out one, and
+  confirms; a yes deletes without force. git refusing it as not fully
+  merged (`notMerged`) asks `<b> is not fully merged; delete it anyway? (y
+  or n) `, whose yes deletes with force, the branch job's continuation
+  `vc-branch-delete-force`; a no at either question says
+  `vc-branch-delete: nothing deleted`.
+- **Set upstream** is of the checked-out branch, said for a detached
+  `HEAD`: it offers every remote-tracking branch, then the other local
+  branches, and a local one is set as `.`; an answer naming none is said.
+- **The branch job**, `vc-branch-run` (`VersionControl/Branch.lean`), runs
+  the request through git. It is unkeyed, so a second write never cancels
+  a checkout in flight, and registered reported, as `vc-status-apply` is.
+- **What it comes to**: success says `vc-branch-checkout: checked out
+  topic`, `… checked out feature, tracking origin/feature`, `created and
+  checked out new at <id8>`, `renamed side to side2`, `deleted side` or
+  `main tracks origin/feature`. A refusal of git's writes what git printed
+  into the read-only `*vc-branch-output: <label>*`, made once and its text
+  replaced after, shown for the opener `vc-branch` without the focus, and
+  the echo area says `<name>: <refusal> (output in *vc-branch-output:
+  <label>*)`; a run that could not start is said alone. Whenever git ran,
+  a refusal as not fully merged among it, the kept status buffer is read
+  again without showing it, so its head line names the branch checked out
+  and the next prompts offer the branches as git left them. Its store,
+  `vc-branch`, holds the output buffer's number and is not kept across a
+  restart.
+
+Pinned by `VersionControlTest.branchTransientChecks` on the status
+buffer's driver with `transient-api`'s fake, its git the job model's and
+the world after each write the model's own (`Process.Script.after`): the
+localleader `b` opening the transient with no git run; checkout of `topic`
+moving the head line from `on main` to `on topic`; checkout offering
+exactly `side`, `topic` and `origin/feature`, the last narrowed to by
+typing, put in the prompt and accepted, sending `switch --track -c
+feature refs/remotes/origin/feature` and the head line naming `feature`;
+create and checkout with the cursor on a Recent commits row sending a
+create-and-checkout at that commit, and at `HEAD` from a file row; delete
+confirmed, refused as not fully merged and forced once confirmed again,
+after which the branches no longer list `side`, or declined at either
+question; rename and set upstream sending their commands; each prompt's
+candidates, nothing picked, an unknown answer and a detached set
+upstream; by `VersionControlTest.branchJobChecks` (the order's arguments,
+a success said and the status read again, a refused checkout's output
+buffer and echo, a second refusal replacing its text, a delete refused as
+not fully merged asking to force it, and a run that could not start said
+alone and reading nothing); and what git does of each request is the
+version-control contract's over real git. `vc-dispatch` has no Branch
+group yet (rdm task `vc-dispatch-branch-group`).
 
 ## The worktree list: `vc-worktrees`
 

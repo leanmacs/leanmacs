@@ -241,13 +241,15 @@ stage applies:
 (`Editor/Command/Dispatch.lean`, "Read-only buffers"). It fills three
 roles, `refresh` with `vc-status-refresh`, `activate` with
 `vc-status-visit` and `toggle` with `vc-status-toggle`, and has the leader
-suffixes `s`, `u`, `x`, `c`, `f`, `F`, `P`, `w`, `n`, `p`, `^` and `?`: `x` is
+suffixes `s`, `u`, `x`, `c`, `f`, `F`, `P`, `b`, `w`, `n`, `p`, `^` and `?`: `x` is
 `vc-status-discard` (magit's key is `k`, which is a motion here), `c` is
 `vc-commit-transient`, the commit transient, whose `c` opens the message
 buffer (`VersionControl/CommitTransient.lean`,
 `VersionControl/Commit.lean`), `f`, `F` and `P` are `vc-fetch-transient`,
 `vc-pull-transient` and `vc-push-transient`, the fetch, pull and push
-transients (`VersionControl/RemoteTransient.lean`), `w` is
+transients (`VersionControl/RemoteTransient.lean`), `b` is
+`vc-branch-transient`, the branch transient
+(`VersionControl/BranchTransient.lean`), `w` is
 `vc-worktrees`, which opens the worktree list
 (`VersionControl/Worktrees.lean`), `n`, `p` and `^` are the motions, and
 `?` is `vc-dispatch`, the transient that lists the status buffer's commands
@@ -318,6 +320,12 @@ def pullTransientName : String :=
 `P`. -/
 def pushTransientName : String :=
   "vc-push-transient"
+
+/-- The name of the branch transient (`VersionControl/BranchTransient.lean`),
+the command `TransientApi.define` registers for it: the status buffer's
+leader suffix `b`. -/
+def branchTransientName : String :=
+  "vc-branch-transient"
 
 /-- The name the command that opens the worktree list
 (`VersionControl/Worktrees.lean`) is registered under, and the opener
@@ -1619,7 +1627,7 @@ def mode : Mode :=
     locals :=
       [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitTransientName),
         ("f", fetchTransientName), ("F", pullTransientName), ("P", pushTransientName),
-        ("w", worktreesName), ("n", nextName), ("p", previousName), ("^", parentName),
-        ("?", dispatchName)] }
+        ("b", branchTransientName), ("w", worktreesName), ("n", nextName), ("p", previousName),
+        ("^", parentName), ("?", dispatchName)] }
 
 end Editor.VersionControl
