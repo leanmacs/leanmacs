@@ -82,9 +82,10 @@ def carriedNow (text : TextId) (reported : Reported) : EditorM (Array Reported.I
     return #[]
 
 /-- The cursor of `target`'s window, the row it is on, from its start up
-to the next row's, and the revision of its text: none when the selection
+to the next row's (none on the last row, which runs to the end of the text,
+`Echo.onRow`), and the revision of its text: none when the selection
 marker does not answer. -/
-def cursorOf (target : Target) : EditorM (Option (Nat × Nat × Nat × Nat)) := do
+def cursorOf (target : Target) : EditorM (Option (Nat × Nat × Option Nat × Nat)) := do
   try
     let selection ← target.selection
     let some range := selection.ranges[selection.primary]? | return none
@@ -93,9 +94,9 @@ def cursorOf (target : Target) : EditorM (Option (Nat × Nat × Nat × Nat)) := 
     let start ← text.offsetOf ⟨row, 0⟩
     let stop ←
       if row + 1 < (← text.rowCount) then
-        text.offsetOf ⟨row + 1, 0⟩
+        some <$> text.offsetOf ⟨row + 1, 0⟩
       else
-        text.byteLength
+        pure none
     return some (range.head, start, stop, ← text.revision)
   catch _ =>
     return none

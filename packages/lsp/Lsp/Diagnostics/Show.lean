@@ -26,8 +26,9 @@ namespace Lsp.Diagnostics.Show
 open Editor
 
 /-- The items `diagnostic-show` floats for the cursor at `cursor` on the row
-from `rowStart` up to `rowStop` (the module docs, "Which"). -/
-def atCursorAll (items : Array Reported.Item) (cursor rowStart rowStop : Nat) :
+from `rowStart` up to `rowStop`, none on the last row (the module docs,
+"Which"). -/
+def atCursorAll (items : Array Reported.Item) (cursor rowStart : Nat) (rowStop : Option Nat) :
     Array Reported.Item :=
   (Echo.under items cursor rowStart rowStop).insertionSort fun a b =>
     rank a.severity > rank b.severity

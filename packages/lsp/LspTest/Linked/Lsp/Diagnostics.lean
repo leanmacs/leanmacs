@@ -34,6 +34,8 @@ marks, its status line and the echo area.
   the next publish replaces them.
 - **AC11**: the mode line counts errors, warnings and information.
 - **AC12**: the mode line says `checking`, `checked` and `stopped`.
+- **Leaving**: a buffer that leaves its session loses its underlines and
+  its gutter marks.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -274,6 +276,22 @@ def diagnosticsShownChecks (context : HostContext) (packages : Array Package) : 
                 says checked "mode-line.secondary \"lean checked\"" &&
                 says stopped "mode-line.secondary \"lean stopped\"" &&
                 !says stopped "exited")
-              s!"{checking}; {checked}; {stopped}" }]
+              s!"{checking}; {checked}; {stopped}" },
+    { name :=
+        "a buffer that leaves its session, its language taken away, loses its diagnostics' underlines and gutter marks"
+      run :=
+        withSessions context packages severities fun session _ _ => do
+          openShown session
+          let (before, beforeMarks, _) ← focusedLines session
+          session.ask [.run noLanguageName]
+          settled session
+          let (after, afterMarks, _) ← focusedLines session
+          let probed ← probe session
+          saw
+              (says before "diagnostic-error" && beforeMarks != "(no marks 0: line)" &&
+                !says after "diagnostic-" &&
+                afterMarks == "(no marks 0: line)" &&
+                says probed "probe: session -; diagnostics -;")
+              s!"{before}; {beforeMarks}; {after}; {afterMarks}; {probed}" }]
 
 end LspTest.Linked

@@ -26,9 +26,20 @@ def showChecks : List Check :=
         "two overlapping diagnostics at the cursor are both shown, the most severe first, and one off the cursor on its row is not; with none holding the cursor, every one on its row is shown"
       run :=
         pure <|
-          atCursorAll #[warning, error, elsewhere] 5 0 20 == #[error, warning] &&
-            atCursorAll #[warning, error, elsewhere] 11 0 20 == #[error, warning, elsewhere] &&
-            atCursorAll #[warning] 30 20 40 == #[] },
+          atCursorAll #[warning, error, elsewhere] 5 0 (some 20) == #[error, warning] &&
+            atCursorAll #[warning, error, elsewhere] 11 0 (some 20) ==
+              #[error, warning, elsewhere] &&
+            atCursorAll #[warning] 30 20 (some 40) == #[] },
+    { name :=
+        "an empty diagnostic at the end of a text with no trailing newline is shown from its last row's start, and not from the row before"
+      run :=
+        pure <|
+          -- The text `def a := 1\ndef x :=`: the last row runs from 11 to the
+          -- text's end, 19, where the server reports an empty error.
+          let atEnd : Reported.Item :=
+            { start := 19, stop := 19, severity := .error, message := "unexpected end of input" }
+          atCursorAll #[atEnd] 11 11 none == #[atEnd] &&
+            atCursorAll #[atEnd] 0 0 (some 11) == #[] },
     { name :=
         "the float's text holds every line of each message under its severity's header, a blank line between, each header a span in its mark face"
       run :=

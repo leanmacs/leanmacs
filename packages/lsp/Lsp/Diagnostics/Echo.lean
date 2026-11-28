@@ -13,8 +13,9 @@ the focused window's cursor, which the package's value before the scene
 
 - **Which** (`atCursor`): of the items whose range holds the cursor
   (`start ≤ c < stop`, or `c = start` for an empty one), else of those
-  whose start is on the cursor's row, the most severe, then the first
-  reported.
+  whose start is on the cursor's row (`onRow`: the row the gutter puts it
+  on, the last row taking an item that starts at the end of the text), the
+  most severe, then the first reported.
 - **What** (`text`): `<severity>: <first line>`, the severity's word
   (`Reported.severityWord`), with ` (+N lines)` for a message of `N` more
   lines, ` (+1 line)` for one, trailing empty lines not counted. So a
@@ -78,17 +79,27 @@ def mostSevere (items : Array Reported.Item) : Option Reported.Item :=
       | none => some item)
     none
 
+/-- Whether `offset` is on the row that starts at `rowStart` and stops at
+`rowStop`, the next row's start, or runs to the end of the text when it is
+the last row (`rowStop` none): the row the gutter puts it on
+(`Editor.Layer.rowOf`), so an item starting at the end of the text is on
+the last row. -/
+def onRow (rowStart : Nat) (rowStop : Option Nat) (offset : Nat) : Bool :=
+  rowStart ≤ offset && rowStop.all (offset < ·)
+
 /-- The items the cursor at `cursor`, on the row from `rowStart` up to
-`rowStop`, is on (the module docs): those whose range holds it, else those
-whose start is on its row. -/
-def under (items : Array Reported.Item) (cursor rowStart rowStop : Nat) : Array Reported.Item :=
+`rowStop` (none on the last row), is on (the module docs): those whose
+range holds it, else those whose start is on its row (`onRow`). -/
+def under (items : Array Reported.Item) (cursor rowStart : Nat) (rowStop : Option Nat) :
+    Array Reported.Item :=
   let holding := items.filter (holds · cursor)
-  if !holding.isEmpty then holding
-  else items.filter fun item => rowStart ≤ item.start && item.start < rowStop
+  if !holding.isEmpty then holding else items.filter fun item => onRow rowStart rowStop item.start
 
 /-- The diagnostic the echo area shows for the cursor at `cursor` on the row
-from `rowStart` up to `rowStop` (the module docs, "Which"). -/
-def atCursor (items : Array Reported.Item) (cursor rowStart rowStop : Nat) : Option Reported.Item :=
+from `rowStart` up to `rowStop`, none on the last row (the module docs,
+"Which"). -/
+def atCursor (items : Array Reported.Item) (cursor rowStart : Nat) (rowStop : Option Nat) :
+    Option Reported.Item :=
   mostSevere (under items cursor rowStart rowStop)
 
 /-- The lines of `message`, its trailing empty lines left out. -/

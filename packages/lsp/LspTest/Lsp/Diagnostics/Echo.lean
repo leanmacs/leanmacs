@@ -34,12 +34,22 @@ def echoChecks : List Check :=
         pure <|
           -- The row runs from 0 up to 20.
           let items := #[warning, error, later, onRow]
-          atCursor items 5 0 20 == some error && atCursor items 9 0 20 == some warning &&
-            atCursor items 11 0 20 == some error &&
-            atCursor #[warning, onRow] 11 0 20 == some warning &&
-            atCursor #[onRow] 11 0 20 == some onRow &&
-            atCursor items 11 20 30 == none &&
-            atCursor #[echoItem 6 6 .hint "end"] 6 0 20 == some (echoItem 6 6 .hint "end") },
+          atCursor items 5 0 (some 20) == some error &&
+            atCursor items 9 0 (some 20) == some warning &&
+            atCursor items 11 0 (some 20) == some error &&
+            atCursor #[warning, onRow] 11 0 (some 20) == some warning &&
+            atCursor #[onRow] 11 0 (some 20) == some onRow &&
+            atCursor items 11 20 (some 30) == none &&
+            atCursor #[echoItem 6 6 .hint "end"] 6 0 (some 20) == some (echoItem 6 6 .hint "end") },
+    { name :=
+        "an empty diagnostic at the end of a text with no trailing newline is on its last row, which the cursor at that row's start echoes, and not on the row before"
+      run :=
+        pure <|
+          -- The text `def a := 1\ndef x :=`: row 0 runs from 0 up to 11, and
+          -- the last row from 11 to the text's end, 19, where the server
+          -- reports an empty error.
+          let atEnd := echoItem 19 19 .error "unexpected end of input"
+          atCursor #[atEnd] 11 11 none == some atEnd && atCursor #[atEnd] 0 0 (some 11) == none },
     { name :=
         "the echo says the severity and the first line, with (+1 line) for two and (+3 lines) for four, trailing empty lines not counted"
       run :=

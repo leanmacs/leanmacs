@@ -187,6 +187,11 @@ whether a float is kept. -/
 def floatProbeName : String :=
   "test-float-probe"
 
+/-- The name of the check's command that takes the focused buffer's
+language away, so its document leaves its session at the next publish. -/
+def noLanguageName : String :=
+  "test-no-language"
+
 /-- What the `Saved` value of `stampPackage` inserts at the start of the
 buffer saved. -/
 def stampText : String :=
@@ -248,7 +253,7 @@ data, so the kit's opener records them); `test-insert <row> <column>
 <words>; diagnostics <revision> [<item>, …]; revision <n>`, each `-` when
 the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; `test-noop`;
 `test-goto <offset>`; `test-goto-say <offset> <text>`; `test-vc-mark
-<start> <stop>`; and `test-float-probe`, which says `float-probe: buffer
+<start> <stop>`; `test-no-language`; and `test-float-probe`, which says `float-probe: buffer
 <yes or no>; minors [<mode>, …]; kept <yes or no>; at <view> <offset>;
 beside <yes or no>`, of the first float anchored at a position, or `at -`
 with none. -/
@@ -308,6 +313,7 @@ def probePackage : Package :=
                     priority := Gutter.versionControlPriority
                     marks := #[{ start, stop, text := "~", face := ⟨"diff.changed"⟩ }] })
       exCommand vcMarkName vcMarkName (takes := .text)
+      commandWith noLanguageName fun call => discard <| call.target.window.buffer.setLanguage none
       commandWith floatProbeName fun call => do
           let state ← editorState
           let yes (holds : Bool) : String := if holds then "yes" else "no"

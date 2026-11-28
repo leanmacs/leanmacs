@@ -650,7 +650,10 @@ a refused patch leaves none.
 - **A diagnostic's line** is the row of its start, as Neovim's sign line
   and flymake's fringe line: a multi-line error marks only its first row,
   while its underline covers all of it. The gutter, the echo's fallback
-  and `diagnostic-show`'s use this rule.
+  and `diagnostic-show`'s use this rule (`Editor.Layer.rowOf`,
+  `Echo.onRow`): a row holds the offsets from its start up to the next
+  row's, and the last row those up to the end of the text, so an empty
+  item at the end of a text with no trailing newline is on its last row.
 - **The layer** (`Lsp.Diagnostics.layerOf`, of each item placed against the
   reported snapshot, `Shown.layerFor`): every item's span, ordered hint,
   information, warning, error, so a more severe span is drawn over a less
