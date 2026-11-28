@@ -768,10 +768,45 @@ structure Vocabulary.Motion where
   over that vocabulary with motions of its own added
   (`Evil.move (Evil.motions.push mine)`), without registering anything
   (`EvilTest.Linked.evilChecks`).
-- **Not built: registering a motion from `setup`.** Nothing needs it yet.
-  When it is built, the registry holds motions by owner and hands the move
-  command the table as it is when the command is looked up, which is how a
-  command over a store is made today.
+- **Registering a motion from `setup`, as built (lsp-diagnostics-runner
+  phase 7).** The core's `Vocabulary.Motion` is an extension point
+  (`Editor/Vocabulary.lean`, "A motion may be contributed"): a package's
+  or config's `setup` registers one with `Extension.add`, kept by owner and
+  replaced as a set on a reload, and it is a choice by name, so config's
+  motion of a package's name replaces the package's. Its keys are bound
+  with `bindMotion keys motion (states) (desc)` (`Editor/Setup.lean`),
+  which refuses a key string as `bindKey` does and no keys with
+  `motionBoundToNoKeys`; the registry collects it as a `KeyBinding` with
+  `motion` set, compared with every other binding for being bound twice and
+  never a menu item's key equivalent. What such a key is bound to is the
+  scheme's to say (`InputScheme.motion`, none by default, so under the test
+  scheme the key is unbound); the Vim scheme binds it to `.mode (.motion
+  name)` with no states, which holds where typing is not text, and
+  `.within states (.motion name)` with some. The grammar reaches it as a
+  plain `Bound.motion`, so the key takes a count, is a waiting operator's
+  target and moves in the visual states with nothing new in the grammar.
+  Evil's `move` and `operate` commands look a name up in
+  `Evil.withContributed (← Extension.values Vocabulary.Motion)`: the
+  contributed motions, the latest first, then `Evil.motions`, made when the
+  command runs, so a reload's motions hold from the next key, `.` replays
+  `d]d` as it replays `dw`, and a contributed motion of a compiled name
+  (`word-forward`) runs in its place. A contributed motion may be anything
+  a `Motion` says: any reach, a `taken` of its own, a jump, a count, a
+  `said`, a failure that cancels an operator, a place elsewhere. **Not
+  built:** binding a key to a motion that takes a character or a prompt
+  (`Bound.charMotion`, `promptMotion`), contributing an operator or a text
+  object, and a contributed motion on insert state's arrow keys, which keep
+  `Evil.motions`. lsp's `]d [d ]e [e` are the first
+  (`packages/lsp/Lsp/Diagnostics/Motions.lean`;
+  [language-servers.md](language-servers.md), "Getting to diagnostics, as
+  built"). Pinned by `ModelTest.vocabularyChecks` (the point),
+  `ModelTest.setupChecks`, `ModelTest.registryChecks` and
+  `ModelTest.schemeChecks` (the binding), `EvilTest.vimGrammarChecks`
+  (what the Vim scheme binds such a key to and what the grammar makes of
+  it) and `EvilTest.evilContributedChecks` (what evil's commands make of a
+  contributed motion, typed alone, counted, wrapping with its `said`,
+  failing, under each reach, in visual state, as a jump, repeated, in
+  place of a compiled one).
 - **A motion says how an operator takes it.** `reach` is one of three:
   up to its target (`exclusive`), through the cell at its target
   (`inclusive`), or the whole lines of both ends (`lines`). `taken` is
@@ -840,9 +875,11 @@ structure Vocabulary.Operator where
   sequence and a command name. A reload replaces config's and never a
   package's, so the packages' bindings run when config fails to load.
 - Vocabulary. Motions and operators each have a type and a compiled table
-  (`Evil.motions`, `Evil.operators`, "Vocabulary" above). A registry of
-  them by owner (entries replaced as a set, the latest wins), and text
-  objects, are not built.
+  (`Evil.motions`, `Evil.operators`, "Vocabulary" above). Motions are also
+  registered by owner at the extension point `Vocabulary.Motion` (entries
+  replaced as a set, the latest of a name wins), with their keys bound by
+  `bindMotion` ("Registering a motion from `setup`, as built"). Operators
+  and text objects are not.
 - The role set and the leader convention described under Modes, with each
   scheme's role table and leader as fields of the scheme.
 
@@ -2974,7 +3011,10 @@ file has its places dropped.
 
 **The jump motions** record the place the cursor starts from when they do
 not fail, with an operator or without (`Vocabulary.Motion.jumps`): `G`,
-`gg`, `/`, `?`, `n`, `N`, `*`, `#`, `%`, `` ` `` and `'`. `gg`, `*` and `#`
+`gg`, `/`, `?`, `n`, `N`, `*`, `#`, `%`, `` ` `` and `'`, and the package
+`lsp`'s contributed motions `]d`, `[d`, `]e` and `[e`, as Neovim's `]d` is
+in the jump list ([language-servers.md](language-servers.md), "Getting to
+diagnostics, as built"). `gg`, `*` and `#`
 are not in `:help jump-motions`' list, and Vim 9.1's `nv_goto` and
 `normal_search` set the previous-context mark for them all the same. So do
 the commands that start editing another file: opening a file
@@ -3268,6 +3308,7 @@ Which names have something behind them:
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
 | `clipboard-cut`, `clipboard-copy`, `clipboard-paste`, `select-all`, which the run tables name and the Edit menu's items and `s-x`, `s-c`, `s-v`, `s-a` run | Built and registered (the `evil` package, `packages/evil/Evil/Clipboard.lean`), under the names the core gives the Edit menu's clipboard items (`Clipboard.cutName` and the other three, `lean/Editor/Clipboard.lean`), which the menu names; the operator `replace`, which `visualRuns` names, is an entry of `Evil.operators` that no key binds |
 
 | Table | Keys |
@@ -5719,10 +5760,12 @@ under the default config).
     a bottom edge, `layout (.edge .bottom 30 Layout.default)`, where the
     panel docks (`config/default/init.lean`);
     `SPC c` code (`c d` floats every diagnostic at the cursor in full,
-    beside it: the opt-in package `lsp`'s `diagnostic-show`, which an
-    editor without `lsp` answers `diagnostic-show: no such command`;
+    beside it, and `c x` lists the workspace's diagnostics in
+    `*diagnostics*`: the opt-in package `lsp`'s `diagnostic-show` and
+    `diagnostics-list`, which an editor without `lsp` answers
+    `<name>: no such command`;
     [language-servers.md](language-servers.md), "Diagnostics shown, as
-    built");
+    built" and "Getting to diagnostics, as built");
     `SPC f` file (`f f` open, `f s` save); `SPC b` buffer (`b`, `i`, `k`,
     `d`, `s`, `r`); `SPC w` window, Vim's `C-w` keys with `n`, `p`, `c`
     and `w` given back their window meanings; `SPC TAB` tab, Doom's
@@ -5749,10 +5792,13 @@ under the default config).
     (the lsp-diagnostics-runner roadmap's phase 1), not Doom's. `SPC c`
     is Doom's code prefix, and `SPC c d` its key in the sketch of the
     roadmap's phase 6 (Doom's own `SPC c d` jumps to a definition, and
-    `SPC c x` lists errors). Where `lsp` is installed it also binds
-    `<Escape>` in normal state to `lsp-float-close`, as Doom's
+    `SPC c x` lists errors, as it does here). Where `lsp` is installed it
+    also binds `<Escape>` in normal state to `lsp-float-close`, as Doom's
     `doom/escape` closes popups; with no float open the key does what any
-    invocation does, clearing the echo area.
+    invocation does, clearing the echo area. And it binds `]d`, `[d`, `]e`
+    and `[e` itself, to its four motions to a diagnostic, as motion keys
+    (`bindMotion`), which hold where typing is not text and take a count
+    and an operator ("Vocabulary", "Registering a motion from `setup`").
   - **Pinned** by `ConfigTest.defaultConfigChecks`: a reload installs it
     with no diagnostic, `SPC f f` asks for a path to open and, once that
     is cancelled, `SPC :` opens the command prompt and, once that is
@@ -5763,7 +5809,7 @@ under the default config).
     `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
     `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
     `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
-    `<leader> c d` (`ConfigTest.optInPackageCommands`), among
+    `<leader> c d` and `<leader> c x` (`ConfigTest.optInPackageCommands`), among
     them with their descriptions; `SPC k o` runs `working-set-open`; and
     every prefix under the leader has a name, `SPC p` named `project`,
     `SPC s` `search`, `SPC k` `working set`, `SPC r` `run` and `SPC c`

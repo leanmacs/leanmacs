@@ -408,6 +408,26 @@ def setupChecks : List Check :=
             refusal (bindKey "" "save") == some "the command `save` is bound to no keys" &&
             refusal (bindKey "  " "save") == some "the command `save` is bound to no keys") },
     { name :=
+        "bindMotion makes the request to bind its key string's strokes to the motion of that name, with no states unless it is given some and its description; a key string that is not keys is refused with the parser's reason, and one that names no keys with motionBoundToNoKeys"
+      run :=
+        let requested (setup : SetupM Unit) :
+          Option (List Key.Stroke × String × List String × Option String) :=
+          match setup.run with
+          | .step (.bindMotion strokes motion states desc) _ => some (strokes, motion, states, desc)
+          | _ => none
+        let parsed : Option String :=
+          match Key.parseStrokes "] nope" with
+          | .error message => some message
+          | .ok _ => none
+        pure
+          (requested (bindMotion "] x" "m") == some (strokes "] x", "m", [], none) &&
+            requested (bindMotion "<leader> x" "m" (states := [⟨"visual"⟩]) (desc := "Em")) ==
+              some ([.leader, .key (charKey "x")], "m", ["visual"], some "Em") &&
+            parsed.isSome &&
+            refusal (bindMotion "] nope" "m") == parsed &&
+            refusal (bindMotion "" "m") == some (motionBoundToNoKeys "m") &&
+            motionBoundToNoKeys "m" == "the motion `m` is bound to no keys") },
+    { name :=
         "a setup that binds one key sequence twice is refused with a message that names the keys, whether to one command or to two; two sequences to one command are not"
       run :=
         let twice : SetupM Unit := do

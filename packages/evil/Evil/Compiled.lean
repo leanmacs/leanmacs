@@ -1,4 +1,6 @@
+import Editor.Extension
 import Editor.Package
+import Editor.Vocabulary
 import Evil
 import Evil.Clipboard
 import Evil.Jumps
@@ -28,11 +30,11 @@ when config fails to load, and a reload does not replace them.
 
   | Name | Runs |
   |---|---|
-  | `move` (`Vim.moveCommand`) | `Evil.move` over the compiled vocabulary, `Evil.motions` |
+  | `move` (`Vim.moveCommand`) | `Evil.move` over the motions registered at the vocabulary's point, then the compiled vocabulary (`Evil.withContributed`, `Evil.motions`), the table made when the command runs |
   | `normal`, `visual`, `visual-line` | `Evil.enter`, one function for the three: it reads the state it enters from its call's report |
   | `insert`, `append`, `insert-line-start`, `append-line-end` | `Evil.insert`, `Evil.append`, `Evil.insertLineStart`, `Evil.appendLineEnd`: an insert before the cursor's cell, after it, at the line's first character that is not a blank, and at the line's end |
   | `self-insert` (`Vim.selfInsertCommand`) | `Evil.selfInsert`: typed text, in insert state and in the minibuffer |
-  | `operate` (`Vim.operateCommand`) | `Evil.operate` over the compiled vocabulary, `Evil.operators`, `Evil.motions` and `Evil.objects` (`Evil/Operators.lean`) |
+  | `operate` (`Vim.operateCommand`) | `Evil.operate` over `Evil.operators`, the motions registered at the vocabulary's point then the compiled ones (`Evil.withContributed`, `Evil.motions`), the table made when the command runs, and `Evil.objects` (`Evil/Operators.lean`) |
   | `select-object` (`Vim.selectObjectCommand`) | `Evil.selectObject` over `Evil.objects`, Vim's objects and the syntax tree's: a visual selection set to a text object (`Evil/Objects.lean`, `Evil/TreeObjects.lean`) |
   | `delete-char` | `Evil.deleteChar`: the cell under the cursor, which is the operator `delete` over the motion `right` |
   | `put-after`, `put-before` | `Evil.putAfter`, `Evil.putBefore`: the register the call names, after and before the cursor (`Evil/Registers.lean`) |
@@ -97,7 +99,8 @@ default tables give its keys. -/
 def package : Package :=
   { name := "evil"
     setup := do
-      commandWith Vim.moveCommand (move motions)
+      commandWith Vim.moveCommand fun call => do
+          move (withContributed (← Extension.values Vocabulary.Motion)) call
       commandWith "normal" enter
       commandWith "visual" enter
       commandWith "visual-line" enter
@@ -106,7 +109,8 @@ def package : Package :=
       commandWith "insert-line-start" insertLineStart
       commandWith "append-line-end" appendLineEnd
       commandWith Vim.selfInsertCommand selfInsert
-      commandWith Vim.operateCommand (operate operators motions objects)
+      commandWith Vim.operateCommand fun call => do
+          operate operators (withContributed (← Extension.values Vocabulary.Motion)) objects call
       commandWith Vim.selectObjectCommand (selectObject objects)
       commandWith "delete-char" deleteChar
       commandWith "put-after" putAfter

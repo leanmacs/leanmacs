@@ -1,4 +1,5 @@
 import Editor.Command
+import Editor.Config.Registry
 import Editor.Event
 import Editor.InputScheme
 import Editor.Invocation
@@ -11,6 +12,7 @@ import Editor.Test.Config
 import Editor.Test.Keys
 import Editor.Text
 import Evil.Vim
+import Evil.Vim.Default
 import EvilTest.Check
 import EvilTest.Support.Vim
 
@@ -299,6 +301,19 @@ a menu item for view 0 from `state` (`InputScheme.invoked`), at the
 state's own type. -/
 def vimInvoked (state : Vim.State) (invocation : Invocation) : Vim.State × Invocation :=
   (Vim.scheme vimRunStates).invoked ⟨0⟩ state invocation
+
+/-- What the Vim scheme that ships binds a key bound to the vocabulary
+motion `m` to, in every state and in `visual` alone, at its own type. -/
+def vimMotionBindings : Option Vim.Bound × Option Vim.Bound :=
+  (Vim.Default.scheme.motion [] "m", Vim.Default.scheme.motion ["visual"] "m")
+
+/-- The active keymaps, for every view, a registry makes under the Vim
+scheme that ships of `] x` bound to the vocabulary motion `m` with
+`bindMotion`'s binding (`KeyBinding.motion`), in every state. -/
+def vimMotionMaps (_ : ViewId) : List (Keymap Vim.Bound) :=
+  [(({} : Config.Registry).replaceBindings .compiled
+          #[{ binding "] x" "m" with motion := true }]).keymap
+      Vim.Default.scheme]
 
 /-- The checks of the Vim scheme's grammar (`Evil/Vim.lean`),
 on the registry written here: the keymaps a key is looked up in, and what a
@@ -843,7 +858,24 @@ def vimGrammarChecks : List Check :=
         let (inInsert, yields) := vimFed "i C-w x" active ⟨0⟩ states
         pure
           (yields.drop 1 == [none, ran "t-exchange"] && inInsert.stateOf states ⟨0⟩ == "insert" &&
-            (vimFed "i C-w" vimNoMaps ⟨0⟩ states).2.drop 1 == [ran "t-delete-word"]) }]
+            (vimFed "i C-w" vimNoMaps ⟨0⟩ states).2.drop 1 == [ran "t-delete-word"]) },
+    { name :=
+        "the Vim scheme binds a key bound to a vocabulary motion as a mode's motion, which holds where typing is not text, and one given states as a motion within them"
+      run :=
+        pure
+          (vimMotionBindings ==
+            (some (.mode (.motion "m")), some (.within ["visual"] (.motion "m")))) },
+    { name :=
+        "a key a registry binds to a vocabulary motion, under the Vim scheme that ships, moves by that motion in normal state, with a count, is an operator's target, moves in visual state, and is typed text in insert state"
+      run :=
+        let fed (text : String) : List (Option Invocation) :=
+          (vimFed text vimMotionMaps (states := Vim.Default.states)).2
+        pure
+          (fed "] x" == [none, some (vimMove "m")] &&
+            fed "2 ] x" == [none, none, some (vimMove "m" 2)] &&
+            fed "d ] x" == [none, none, some (vimOperate "delete" "motion" "m")] &&
+            ((fed "v ] x").getLast?).join == some (vimMove "m") &&
+            (fed "i ] x").drop 1 == [some (Vim.selfInsert "]"), some (Vim.selfInsert "x")]) }]
 
 /-- `vimStates` with a state the checks register, `test`, whose keymap
 binds `m` to a motion and whose cursor is an underline, and with `q` bound

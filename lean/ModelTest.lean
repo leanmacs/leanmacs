@@ -164,6 +164,7 @@ import ModelTest.Editor.Text.Word
 import ModelTest.Editor.TypedPath
 import ModelTest.Editor.UndoTree
 import ModelTest.Editor.Version
+import ModelTest.Editor.Vocabulary
 import ModelTest.Editor.Watch.Contract
 import ModelTest.Editor.Watch.Model
 import ModelTest.Editor.Window
@@ -996,7 +997,8 @@ service.
 The config session's decisions are tested here too, with no elaborator:
 
 - `setupChecks`: what a `setup` registers, commands, stores, jobs, key
-  bindings (in a prompt category too, and of keys given as values), the leader and the localleader, modes, ex bindings and faces,
+  bindings (in a prompt category too, and of keys given as values), a
+  key binding of a vocabulary motion (`bindMotion`) and its refusals, the leader and the localleader, modes, ex bindings and faces,
   a job given as its work, an ex name's fixed arguments and menus, a
   store's codec across a restart and a job reported as stopped by one,
   grammar declarations (`defineGrammar`, `defineGrammarPerPlatform`) with
@@ -1008,7 +1010,10 @@ The config session's decisions are tested here too, with no elaborator:
   bindings, its modes, its ex bindings and its faces, replaced by owner,
   and the keymap it makes, its bindings expanded against the leaders in
   force and bound by where they hold, and the bindings a scheme's leaders
-  make one sequence, which are refused; a prompt category's keymap, first
+  make one sequence, which are refused; a motion's binding, bound to what
+  the scheme binds a motion's key to, left out under a scheme that
+  composes none and of the menu bar's key equivalents, and bound twice
+  beside a command's binding of its keys; a prompt category's keymap, first
   among the open prompt's minibuffer view's active keymaps and out of the
   global keymap and the menu bar's, and a sequence bound twice in one
   category, which is refused; its menus, replaced by owner, and the
@@ -1216,7 +1221,8 @@ need no model and no fake of a collaborator:
   test scheme (`Editor/InputScheme/Test.lean`), with keymaps written as key
   strings: what the keys of a bound sequence yield, that an unbound key
   resets the scheme, which of two keymaps wins, the pending keys it
-  reports, its self-insert, and the leaders in force;
+  reports, its self-insert, the leaders in force, and that it composes no
+  motions;
 - `schemePackageChecks`: the scheme a package supplies (`SchemePackage`):
   none is chosen of none, with what an editor says then, the last supplied
   is chosen of two, and a scheme written by hand in the test, supplied as a
@@ -1590,6 +1596,11 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   at each publish, a key release's included; a refused one is rolled back
   alone, the next still runs and the scene names it; a job it starts
   follows the step's own; and with none registered the step is its own;
+- `vocabularyChecks`: the vocabulary's extension point
+  (`Editor/Vocabulary.lean`, "A motion may be contributed"): a motion a
+  package registers is answered by `Extension.values Vocabulary.Motion` in
+  registration order, and config's motion of a package's name comes after
+  it and is the one chosen by name until a reload drops it;
 - `excerptViewedChecks`: what a view shows of a tracked excerpt
   (`Editor/ExcerptView.lean`) and the marking of what was viewed
   (`EditorState.markViewed`, `creditViewed`), on hand-built rows and
@@ -1986,6 +1997,7 @@ def checks : List Check :=
     layerChecks ++
     reconcilerChecks ++
     beforeSceneChecks ++
+    vocabularyChecks ++
     boundChecks
 
 end ModelTest

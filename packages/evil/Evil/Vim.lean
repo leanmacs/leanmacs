@@ -375,6 +375,17 @@ those states' names and what it runs (`InputScheme.stateCommand`:
 `.within states (.command { name })`, config's `bindKey … (states := …)`).
 The grammar reaches it as the binding it wraps too.
 
+A key bound to a vocabulary motion a `setup` contributes (`bindMotion`,
+`Editor/Vocabulary.lean`, "A motion may be contributed") is bound to that
+motion (`InputScheme.motion`): `.mode (.motion name)` with no states, so it
+holds where typing is not text, and `.within states (.motion name)` with
+some. The grammar reaches it as a plain `Bound.motion`, so it takes a
+count, is a waiting operator's target, moves in the visual states and is
+typed text in insert state, with nothing new in the grammar; the move
+command looks the name up among the contributed motions first
+(`Evil/Compiled.lean`). A key bound to a motion that takes a character or
+a prompt cannot be contributed.
+
 **Where a binding of the active keymaps holds** is one predicate,
 `Bound.holdsIn`, of the record of the view's Vim state, and `parse` leaves
 the bindings that do not hold out of the active keymaps (`Keymap.filter`),
@@ -382,7 +393,8 @@ so the keys are walked on to the state's own keymaps:
 
 - `.mode` holds only where typing is not text (`StateRecord.insertsText`,
   the field that already says a digit is not a count), so a key a mode
-  binds, or one under the leader, is typed text where it is.
+  binds, one under the leader, or a contributed motion's key bound with no
+  states, is typed text where it is.
 - `.within names` holds only in a state whose name is one of `names`.
 - Every other binding, such as one from config's `bindKey` with no
   `states` and not under a leader, holds in every state.
@@ -1236,7 +1248,9 @@ and it reports every key of the edit begun as pending. A key bound to a
 command name is bound to the command of that name, which changes no text
 and enters no state: the grammar cannot look either up. A key a mode binds,
 and a hand-tuned key, is marked as a mode's (`Bound.mode`), and a key bound
-for some states holds only in those (`Bound.within`). Its own keymaps are
+for some states holds only in those (`Bound.within`). A key bound to a
+vocabulary motion (`bindMotion`) is that motion, marked as a mode's, so it
+holds where typing is not text, or held in the states it names. Its own keymaps are
 every state's. A view that is closed has its Vim state forgotten, and a
 view that is opened as the minibuffer's is put in the state the registry
 names for it. A text it is told was committed in a view is typed text
@@ -1259,6 +1273,8 @@ def scheme (states : States) (modes : ModeKeys := {}) : InputScheme :=
     localLeader := modes.localLeader
     modeCommand := fun name => .mode (.command { name })
     stateCommand := fun states name => .within states (.command { name })
+    motion := fun states name =>
+      some (if states.isEmpty then .mode (.motion name) else .within states (.motion name))
     defaults :=
       states.initial.keymaps ++ states.initial.pending ++
         states.others.flatMap fun record => record.keymaps ++ record.pending

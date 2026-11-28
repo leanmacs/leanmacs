@@ -400,9 +400,14 @@ def Compiled.package (compiled : Compiled) : Package :=
       for job in compiled.jobs do
         workJob job.name job.work
       for binding in compiled.bindings do
-        ExceptT.lift
-            (Program.request (port := setupPort)
-              (.bind binding.keys binding.command binding.states binding.desc binding.category))
+        if binding.motion then
+          ExceptT.lift
+              (Program.request (port := setupPort)
+                (.bindMotion binding.keys binding.command binding.states binding.desc))
+        else
+          ExceptT.lift
+              (Program.request (port := setupPort)
+                (.bind binding.keys binding.command binding.states binding.desc binding.category))
       for mode in compiled.modes do
         defineMode mode
       for binding in compiled.ex do

@@ -89,6 +89,36 @@ A motion (`Motion`) is a name and a function from where a cursor is
   it back (`To.said`), and its caller says it. `Taken` carries both, and
   its default copies them from `To`.
 
+## A motion may be contributed
+
+`Motion` is an extension point (`Editor/Extension.lean`): a package's or
+config's `setup` registers a motion with `Extension.add`, and binds keys to
+it by its name with `bindMotion` (`Editor/Setup.lean`), which the registry
+hands the input scheme to bind (`InputScheme.motion`,
+`Editor/Config/Registry.lean`, "What a binding is bound to").
+
+- **It is a choice by name** (`docs/design/extension-points.md`, "A hook,
+  or a choice"): of the motions registered under one name, the latest is
+  the one used, so config's motion of a package's name replaces the
+  package's, and a reload that drops config's gives the package's back.
+- **Its readers put the contributed motions over their own**: evil's move
+  and operate commands look a name up among the motions registered here,
+  latest first, before evil's compiled table
+  (`packages/evil/Evil/Motions.lean`, `withContributed`), so a contributed
+  motion of a compiled name runs in its place. The table is read when the
+  command runs, so a reload's motions hold from the next key.
+- **What one can be is whatever a `Motion` says**: its reach, its `taken`,
+  whether it is a jump, what it says and whether it failed, a count from
+  `From.count`, and a place elsewhere. A key bound to it by `bindMotion` is
+  a plain motion's key to the scheme: under the Vim scheme it takes a
+  count, waits for no argument, is an operator's target and moves in the
+  visual states. A motion that takes a character or a prompt cannot be
+  bound from `setup`, and no operator or text object can be contributed.
+
+Pinned by `ModelTest.vocabularyChecks` (the point), `ModelTest.setupChecks`
+and `ModelTest.registryChecks` (the binding), and
+`EvilTest.evilContributedChecks` (what evil makes of one).
+
 ## Operators
 
 An operator (`Operator`) is a name and what it does with what it is handed
@@ -144,7 +174,7 @@ object, as Vim fails a text object.
 
 | Addition | Where |
 |---|---|
-| A new motion | An entry, a `Motion` value, in the table its command looks names up in (`packages/evil/Evil/Motions.lean`) |
+| A new motion | An entry, a `Motion` value, in the table its command looks names up in (`packages/evil/Evil/Motions.lean`); or, from a `setup`, a value at the point `Vocabulary.Motion` with its keys bound by `bindMotion` ("A motion may be contributed") |
 | Something every motion is told of where it starts | A field of `From` |
 | Something every motion says of where it leads | A field of `To`, with a default |
 | How an operator takes a motion | The motion's `reach`, or its `taken` when the position differs too |
@@ -281,6 +311,7 @@ structure Motion where
   makes it records the place it starts from in the window's jump list,
   unless it failed, with an operator or without. -/
   jumps : Bool := false
+  deriving TypeName
 
 /-- What an operator acts on. -/
 inductive Stretch where

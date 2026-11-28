@@ -54,7 +54,10 @@ scheme, with no model:
   equality: the checks compare records by their fields (`vimSeen`);
 - `vimGrammarChecks`: the grammar: which keymaps a key is looked up in,
   and what a key sequence parses to and yields, a command that takes a
-  character (`m`) among them;
+  character (`m`) among them, and what the scheme binds a key bound to a
+  vocabulary motion to, which a registry's keymap gives the grammar as a
+  move, a counted move, an operator's target, a move in visual state, and
+  typed text in insert state;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
@@ -131,6 +134,13 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
 - `evilSearchChecks`: the searches, `/`, `?`, `n`, `N`, `*` and `#`, as moves
   and under each operator (`searchOperatorRows`, held to the default
   tables), the text model answering the searches of literal patterns;
+- `evilContributedChecks`: motions a package written there contributes at
+  the vocabulary's point and binds with `bindMotion`, typed under the Vim
+  scheme that ships: alone, counted, wrapping with what it says in the
+  echo area and failing with why, under operators by their reach, in
+  visual state, as a jump that `C-o` comes back from, giving an operator
+  up, repeated by `.`, one of a compiled name in place of evil's, and the
+  order `withContributed` puts them in;
 - `evilSelectionChecks`: the operators over a `v` and a `V` selection, by
   the same rows, and that the operator's key leaves one cursor;
 - `evilObjectChecks`: the text objects (`Evil/Objects.lean`), by key: what
@@ -241,6 +251,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilOperatorChecks ++
     EvilTest.evilFindChecks ++
     EvilTest.evilSearchChecks ++
+    EvilTest.evilContributedChecks ++
     EvilTest.evilSelectionChecks ++
     EvilTest.evilObjectChecks ++
     EvilTest.evilRegisterChecks ++

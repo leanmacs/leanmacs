@@ -277,7 +277,16 @@ extension points is:
   of the language it serves, so config's server of a language replaces a
   package's, and config can add a language
   ([language-servers.md](language-servers.md), "The language session
-  interface, as built").
+  interface, as built"). The core's `Editor.Vocabulary.Motion` is a choice
+  by name too: a motion a `setup` contributes, with its keys bound by
+  `bindMotion`, which evil's `move` and `operate` read when they run, the
+  latest of a name first and before evil's compiled table, so config's
+  motion of a name replaces a package's and a contributed motion of a
+  compiled name replaces evil's (`lean/Editor/Vocabulary.lean`, "A motion
+  may be contributed"; [keymaps-and-modes.md](keymaps-and-modes.md),
+  "Vocabulary"). `lsp` contributes four, `]d`, `[d`, `]e` and `[e`
+  ([language-servers.md](language-servers.md), "Getting to diagnostics,
+  as built").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")

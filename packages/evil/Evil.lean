@@ -35,7 +35,13 @@ registers is moved in by the same commands.
 ## The move command
 
 `move motions` is the command a move runs: it is a function of the table it
-looks the motion's name up in, so the caller supplies the vocabulary.
+looks the motion's name up in, so the caller supplies the vocabulary. The
+command evil registers (`Evil/Compiled.lean`) hands it the motions
+registered at the vocabulary's point, the latest first, then the compiled
+table (`withContributed`, `Evil/Motions.lean`), made when the command
+runs: so a motion a package contributes is moved by as a compiled one is,
+and one of a compiled name runs in its place (`Editor/Vocabulary.lean`, "A
+motion may be contributed").
 
 - **Its arguments are the name of the motion, a string, and the count**, a
   number, with 0 for none, as the Vim scheme lays a move out

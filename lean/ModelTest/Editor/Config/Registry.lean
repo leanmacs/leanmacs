@@ -98,6 +98,17 @@ def spaceScheme : InputScheme :=
     leader := keys "SPC"
     localLeader := [.leader, .key (charKey "m")] }
 
+/-- What `motionScheme` binds a key bound to the motion `name` in `states`
+to: the invocation of `motion` with the name and the states' names as its
+arguments. -/
+def motionBound (states : List String) (name : String) : Invocation :=
+  { command := "motion", arguments := .str name :: states.map .str }
+
+/-- `apartScheme` composing motions: a key bound to a vocabulary motion is
+bound to `motionBound`. -/
+def motionScheme : InputScheme :=
+  { apartScheme with motion := fun states name => some (motionBound states name) }
+
 /-- What is wrong under `scheme` with what `setup` collects
 (`Registrations.problemUnder?`); `none` when nothing is, and when `setup` is
 refused before (`Registrations.ofSetup`). -/
@@ -406,6 +417,58 @@ def registryChecks : List Check :=
                 bindKey "<leader> a" "a" (states := [⟨"insert"⟩])
                 bindKey "SPC a" "b" (states := [⟨"normal"⟩])) ==
             some "the keys `SPC a` are bound twice: as `<leader> a` and as `SPC a`") },
+    { name :=
+        "bindMotion collects a binding marked as a motion's, of the motion's name, its states and its description, in no category; a scheme that composes motions binds its keys to what its motion says, with the states, and the test scheme, which composes none, leaves them out of its keymap; the menu bar's key equivalent never reads it"
+      run :=
+        let setup : SetupM Unit := do
+          bindMotion "] x" "m"
+          bindMotion "] y" "n" (states := [⟨"visual"⟩]) (desc := "En")
+          bindMotion "s-x" "x"
+          bindKey "C-x a" "a"
+        match Config.Registrations.ofSetup setup with
+        | .error _ => pure false
+        | .ok collected =>
+          let registry := ({} : Config.Registry).replaceBindings .config collected.bindings
+          let bound (text : String) : Option Invocation :=
+            (registry.keymap motionScheme).find? (keys text)
+          pure
+            (collected.bindings ==
+                #[{ keys := strokes "] x", command := "m", motion := true },
+                  { keys := strokes "] y", command := "n", states := ["visual"], desc := some "En"
+                    motion := true }, { keys := strokes "s-x", command := "x", motion := true },
+                  { keys := strokes "C-x a", command := "a" }] &&
+              bound "] x" == some (motionBound [] "m") &&
+              bound "] y" == some (motionBound ["visual"] "n") &&
+              bound "C-x a" == some (invoke "a") &&
+              (registry.keymap motionScheme).describe? (keys "] y") == some "En" &&
+              boundTo registry "] x" == none &&
+              boundTo registry "] y" == none &&
+              boundTo registry "C-x a" == some (invoke "a") &&
+              (registry.keymap TestScheme.scheme).bindings.length == 1 &&
+              registry.keyEquivalent? "x" == none) },
+    { name :=
+        "a key sequence bound once as a motion and once as a command, or twice as a motion, is bound twice, as written and as it expands under the leaders in force"
+      run :=
+        let refusedWith (setup : SetupM Unit) : Option String :=
+          match Config.Registrations.ofSetup setup with
+          | .error said => some said
+          | .ok _ => none
+        pure
+          (refusedWith
+                (do
+                  bindMotion "] x" "m"
+                  bindKey "] x" "x") ==
+              some "the keys `] x` are bound twice" &&
+            refusedWith
+                (do
+                  bindMotion "] x" "m"
+                  bindMotion "] x" "n") ==
+              some "the keys `] x` are bound twice" &&
+            problemUnder spaceScheme
+                (do
+                  bindMotion "<leader> x" "m"
+                  bindKey "SPC x" "x") ==
+              some "the keys `SPC x` are bound twice: as `<leader> x` and as `SPC x`") },
     { name :=
         "the menu bar's key equivalent of a command is never a binding written with a placeholder, whatever the leader is on"
       run :=
