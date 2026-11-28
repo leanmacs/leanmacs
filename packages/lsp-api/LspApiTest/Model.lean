@@ -1,5 +1,6 @@
 import LspApiTest.Check
 import LspApiTest.LspApi
+import LspApiTest.LspApi.Arguments
 import LspApiTest.LspApiTest.Contract
 import LspApiTest.LspApiTest.Fake
 import LspApiTest.LspApiTest.Protocol
@@ -20,6 +21,10 @@ imports the test modules and runs their checks:
   refused, the server registration point a choice by language, a server's
   command and its root's candidates, a session's state and its words, and
   a stop's and a refusal's words;
+- `argumentsChecks`: a session's values as command arguments
+  (`LspApi/Arguments.lean`), each read back as it was written, a batch of a
+  thousand events among them, and a truncated list, one with something
+  after the value and an unknown kind read as none;
 - `fakeChecks`: the fake of the service (`LspApiTest/Fake.lean`) at the
   runner's port: what each request answers, when a `next` completes, the
   withdrawals, the server's own moves, when it holds nothing, and its
@@ -32,7 +37,8 @@ imports the test modules and runs their checks:
 
 /-- Every check of the test driver, in the order they run. -/
 def LspApiTest.checks : List LspApiTest.Check :=
-  LspApiTest.protocolChecks ++ LspApiTest.lspApiChecks ++ LspApiTest.fakeChecks ++
+  LspApiTest.protocolChecks ++ LspApiTest.lspApiChecks ++ LspApiTest.argumentsChecks ++
+    LspApiTest.fakeChecks ++
     LspApiTest.contractBiteChecks
 
 /-- Runs the checks, and prints each that failed; the exit status is 1 when

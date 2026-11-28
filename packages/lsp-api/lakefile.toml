@@ -9,9 +9,13 @@
 # Its test library publishes the protocol's rules as a pure model with their
 # theorems (`LspApiTest/Protocol.lean`, `LspApiTest/Protocol/Theorems.lean`),
 # the fake of the service built on that model (`LspApiTest/Fake.lean`) and
-# the contract every implementation is held to (`LspApiTest/Contract.lean`).
-# It registers no behaviour: the package `lsp` (lsp-diagnostics-runner
-# phase 4) implements the service.
+# the contract every implementation is held to (`LspApiTest/Contract.lean`),
+# and the fixture support that brings the fake to a stepped fixture of a set
+# that holds this package (`LspApiTest/FixtureSupport.lean`). The library's
+# `LspApi/Arguments.lean` writes a session's values as command arguments, for
+# a consumer's jobs. It registers no behaviour: the package `lsp`
+# (lsp-diagnostics-runner phases 4 and 5) implements the service and runs
+# the sessions.
 #
 # It is an interface package: it declares the keyword `editor-interface`
 # below, so another package may import its modules, and the three-layer
