@@ -340,10 +340,15 @@ bold, as `vertico-group-title`. The compile mode's locations are bold, an error 
 and a note green, as Emacs's `compilation-error`, `-warning` and `-info`
 inherit `error`, `warning` and `success`. A run's standard error lines
 (`run.stderr`) are red and not bold, so a location's bold face still reads
-over one. The markup faces (`text.`): a
-heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points and the rest
-at the default's size; emphasis is italic and strong bold; a code span is
-green and a code block on raised, each in the monospace family
+over one. A language server's diagnostics take the same colours by
+severity: an error's range a curly red underline and a warning's a curly
+orange one, an information's a dotted green one and a hint's a dotted faint
+one, each setting nothing else, so the syntax colours under them stay; and
+their gutter marks and mode-line counts are bold in the same red, orange and
+green (`diagnostic-mark.error`, `.warning`, `.info`). The markup faces
+(`text.`): a heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points
+and the rest at the default's size; emphasis is italic and strong bold; a
+code span is green and a code block on raised, each in the monospace family
 (`Face.monospaceFamily`), so code over the prose face stays monospace, faces
 merging attribute by attribute; a link is cyan with a single underline; a
 quote is faint and italic; a list marker orange; a table's header row bold;
@@ -357,6 +362,8 @@ def Palette.theme (palette : Palette) : Theme :=
   let defined (name : String) (face : Face) : FaceDefinition := { name := ⟨name⟩, face }
   let bold (name : String) (foreground : Color) : FaceDefinition :=
     { name := ⟨name⟩, face := { foreground := some foreground, weight := some 700 } }
+  let underlined (name : String) (style : UnderlineStyle) (color : Color) : FaceDefinition :=
+    { name := ⟨name⟩, face := { underline := some { style, color := some color } } }
   let cursors := #["cursor"] ++ Theme.cursorStates.map (s!"cursor.{·}")
   let badge (state : String) (accent : Color) : FaceDefinition :=
     { name := ⟨s!"mode-line.state.{state}"⟩
@@ -399,6 +406,11 @@ def Palette.theme (palette : Palette) : Theme :=
           weight := some 700 },
       bold "compilation.error" palette.red, bold "compilation.warning" palette.orange,
       bold "compilation.note" palette.green, ink "run.stderr" palette.red,
+      underlined "diagnostic-error" .curly palette.red,
+      underlined "diagnostic-warning" .curly palette.orange,
+      underlined "diagnostic-info" .dotted palette.green,
+      underlined "diagnostic-hint" .dotted palette.faint, bold "diagnostic-mark.error" palette.red,
+      bold "diagnostic-mark.warning" palette.orange, bold "diagnostic-mark.info" palette.green,
       ink "syntax.attribute" palette.yellow,
       defined "syntax.comment" { foreground := some palette.faint, slant := some .italic },
       ink "syntax.constant" palette.violet, ink "syntax.constructor" palette.yellow,

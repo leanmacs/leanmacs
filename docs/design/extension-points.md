@@ -238,6 +238,14 @@ extension points is:
   from packages"). `lsp` registers one, which follows the shown buffers of
   a language with a server ([language-servers.md](language-servers.md),
   "Sessions from Lean, as built").
+  The core's `Editor.BeforeScene` is the other: every value, in
+  registration order, as a command at each publish before the scene is
+  made, so what it changes and says is in the scene of the step that
+  called for it (`lean/Editor/BeforeScene.lean`; `lean/Editor/Loop.lean`,
+  "Before the scene"). `lsp` registers one, which echoes the diagnostic
+  under the cursor and closes its float when the cursor leaves
+  ([language-servers.md](language-servers.md), "Diagnostics shown, as
+  built").
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value

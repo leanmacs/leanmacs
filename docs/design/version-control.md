@@ -678,6 +678,17 @@ editor with git integration does.
   changed `~` in `diff.changed`, and lines removed an empty `-` in
   `diff.removed` at the start of the line after them; glyphs that read on
   a grid of cells.
+- **The gutter is a layer.** The marks are the buffer's layer of owner
+  `version-control` (`Gutter.versionControlOwner`), at priority 0
+  (`Gutter.versionControlPriority`, `lean/Editor/Gutter/Track.lean`), set
+  whole with `setLayer` ([text-and-display.md](text-and-display.md),
+  "Decorations", as built: layers). Other owners share the column, one
+  mark a row by priority: a language server's diagnostic mark, the package
+  `lsp`'s at priority 10, wins its row, and a `~` over rows 1 to 4 with a
+  diagnostic on row 2 is drawn on rows 1 and 3 to 4
+  ([language-servers.md](language-servers.md), "Diagnostics shown, as
+  built"). The review buffer's `+` and `-` marks are its layer of the same
+  owner.
 - **The reconciler** (the core's `Gutter.reconcile`,
   `lean/Editor/Gutter/Track.lean`, which names the three jobs version
   control registers) runs after each publish, beside auto-reload's, and

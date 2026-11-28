@@ -28,7 +28,12 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
   `compilation.warning`, `compilation.note`; `Compile.Severity.face`), a
-  run's standard error lines (`run.stderr`; `Compile.stderrSpans`), the
+  run's standard error lines (`run.stderr`; `Compile.stderrSpans`), a
+  language server's diagnostics by severity, their underlines
+  (`diagnostic-error`, `diagnostic-warning`, `diagnostic-info`,
+  `diagnostic-hint`) and their gutter marks and mode-line counts
+  (`diagnostic-mark.error`, `diagnostic-mark.warning`,
+  `diagnostic-mark.info`; `packages/lsp/Lsp/Diagnostics.lean`), the
   matches of the last search (`Loop.searchMatchFace`), and the tab bar's
   chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
@@ -239,7 +244,28 @@ def vocabulary : Array Entry :=
           "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
       { name := ⟨"run.stderr"⟩
         meaning :=
-          "A line a run's child wrote on standard error in the `*run*` buffer, a span the compile package's run sets (`Compile.stderrSpans`)." }] ++
+          "A line a run's child wrote on standard error in the `*run*` buffer, a span the compile package's run sets (`Compile.stderrSpans`)." },
+      { name := ⟨"diagnostic-error"⟩
+        meaning :=
+          "The range of a language server's error diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-warning"⟩
+        meaning :=
+          "The range of a language server's warning diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-info"⟩
+        meaning :=
+          "The range of a language server's information diagnostic, such as an `#eval`'s value, a dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-hint"⟩
+        meaning :=
+          "The range of a language server's hint diagnostic, a faint dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-mark.error"⟩
+        meaning :=
+          "The gutter mark `E` of a row holding an error diagnostic, the mode line's error count and an error's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.warning"⟩
+        meaning :=
+          "The gutter mark `W` of a row whose most severe diagnostic is a warning, the mode line's warning count and a warning's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.info"⟩
+        meaning :=
+          "The gutter mark `i` of a row whose most severe diagnostic is information, the mode line's information count and the header of an information or a hint in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning := "Text a diff adds: drawn by a diff view, declared ahead." },

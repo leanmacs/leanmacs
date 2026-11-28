@@ -1433,8 +1433,9 @@ and `-`, [version-control.md](version-control.md), "Gutter marks").
   alike: they cannot disagree. The column's paper is the face `gutter`'s
   only behind a mark's glyphs, the rest of it the view's background: a
   fill of the whole column would need a fill a view, and frame fills are
-  drawn before views. A window has the column while its buffer has a
-  gutter (`EditorState.paddingOf`), `Buffer.Gutter.width` points.
+  drawn before views. A window has the column while its buffer has any
+  layer (`EditorState.paddingOf`), whatever its marks, `Buffer.Layer.width`
+  points.
 - **A mark is a row.** It is a row of the frame, `FrameRow::mark` naming
   it, pushed after each text row it is drawn beside: on every visual line
   of each buffer row its range has a byte in, or of the row that holds its
@@ -1452,14 +1453,14 @@ and `-`, [version-control.md](version-control.md), "Gutter marks").
 - **It holds no position.** Its offsets are moved back to a character
   boundary, and past the end to the end, as a block's are; marks beside
   rows not shown draw nothing.
-- **Carried through edits.** A buffer's gutter is marks at one revision of
-  its text (`Buffer.gutter`). A view carries them to the revision it shows
-  through the text's log (`Gutter.marksOf`): a start maps after an
+- **Carried through edits.** A buffer's marks are its layers', each at one
+  revision of its text (`Buffer.layers`, "Layers" above). A view carries
+  them to the revision it shows through the text's log (`Layer.marksOf`): a start maps after an
   insertion at it and a stop before, so a mark grows only by what is put
   inside it; a mark whose bytes were all deleted is dropped; an empty one
   maps its offset after; and a forgotten log draws none until the owner
   sets them again. They are clipped to the view's range as its
-  decorations are.
+  decorations are, and kept one a row by priority (`Layer.resolve`).
 
 **Blocks** (built by the excerpts roadmap's phase 3;
 `crates/editor-layout/src/query.rs`, "Blocks"; `lean/Editor/Display.lean`,
@@ -1521,17 +1522,37 @@ spans, as built"); a buffer's own spans, byte ranges each with a face that
 the buffer's owner sets (`Buffer.spans`, `lean/Editor/State.lean`,
 "Buffers"), such as the compile mode's locations in a compilation buffer
 and a rendered Markdown document's faces ("Rendered markdown, as built");
-then, over each tracked excerpt no scene has shown, a span in
-`review-unexamined` ("As built: the review buffer"); then the matches of
-the last search, in the face `search-match`. A later decoration is drawn
-over an earlier one, so a span is over a link, a match is over a span, and
-the mark of what was
-not examined is over the buffer's own spans. Each view but the minibuffer's covers the range from the
+then its layers' spans (below), layer by layer in ascending priority, such
+as the package `lsp`'s diagnostics; then, over each tracked excerpt no
+scene has shown, a span in `review-unexamined` ("As built: the review
+buffer"); then the matches of the last search, in the face `search-match`.
+A later decoration is drawn over an earlier one, so a span is over a link,
+a match is over a span, the mark of what was not examined is over the
+buffer's own spans and its layers', and a layer's span is over the buffer's
+own. An excerpt buffer's sources' layers are not drawn in it, so a review
+buffer draws no diagnostics. Each view but the minibuffer's covers the range from the
 start of its scroll anchor's row through as many text rows as it has
 display rows, and one more, which covers every visible row however the rows
 wrap; the loop reads it after the follow has placed the anchor. The spans
-that meet the range are kept, clipped to it; nothing moves a span on an
-edit, so spans are for a buffer its owner alone writes. Its snapshot is
+that meet the range are kept, clipped to it; nothing moves a buffer's own
+span on an edit, so those are for a buffer its owner alone writes.
+
+**Layers** (`Buffer.layers`, `lean/Editor/Layer.lean`, lsp-diagnostics-runner
+phase 6) are what several owners draw over a buffer that is edited: each
+owner's spans and gutter marks as byte ranges at one revision of its text,
+with the owner's priority, set whole by the owner (`EditorState.setLayer`).
+Version control's gutter is one owner, at priority 0, and the package
+`lsp`'s diagnostics another, at 10. A view carries each layer to the
+revision it shows through the text's log by the gutter's rule (a start maps
+after an insertion at it and a stop before, a range whose bytes were all
+deleted is dropped, an empty one maps after, and a forgotten log draws
+nothing of the layer), then clips its spans as a buffer's own and its marks
+as the gutter's. Its marks are kept one a row (`Layer.resolve`): taken
+highest priority first, then in list order within a layer, each keeps only
+the rows no mark before it took, a mark of several rows cut into one for
+each run it keeps, and an empty mark on a taken row dropped. So a
+diagnostic's mark wins its row, and Rust still gets at most one mark a
+row. Its snapshot is
 asked the matches of the pattern in the range. An empty match is not
 drawn, and a pattern the syntax refuses draws nothing. They are always
 drawn, where Vim's default is `nohlsearch`, and `:nohlsearch` is not
@@ -1661,7 +1682,13 @@ windows; the minibuffer's
 compile mode's locations by severity (`compilation.error`,
 `compilation.warning`, `compilation.note`: the core's names, which the
 compile mode's package draws with, `packages/compile/Compile.lean`,
-"Locations"); `search-match`, the matches of the last search; the tab
+"Locations"); a language server's diagnostics by severity, their
+underlines (`diagnostic-error` and `diagnostic-warning` curly,
+`diagnostic-info` and `diagnostic-hint` dotted, each setting its underline
+alone) and their gutter marks, mode-line counts and float headers
+(`diagnostic-mark.error`, `.warning`, `.info`, bold), which the package
+`lsp` draws ([language-servers.md](language-servers.md), "Diagnostics
+shown, as built"); `search-match`, the matches of the last search; the tab
 bar's (`tab-bar` for each chip and `tab-bar.selected` for the tab in view's,
 window management phase 5); and the markup faces, `text.heading.1` to
 `text.heading.6`, `text.emphasis`, `text.strong`, `text.code-span`,

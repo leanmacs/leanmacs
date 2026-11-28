@@ -53,7 +53,10 @@ def fairyFlossChoices (c : ShippedThemes.FairyFloss.Colours) :
       ("search-match", some c.background, some c.lemon), ("review-unexamined", none, none),
       ("block-header", some c.foreground, some c.lineHighlight),
       ("compilation.error", some c.removed, none), ("compilation.warning", some c.peach, none),
-      ("compilation.note", some c.added, none)] ++
+      ("compilation.note", some c.added, none), ("diagnostic-mark.error", some c.removed, none),
+      ("diagnostic-mark.warning", some c.peach, none), ("diagnostic-mark.info", some c.added, none),
+      ("diagnostic-error", none, none), ("diagnostic-warning", none, none),
+      ("diagnostic-info", none, none), ("diagnostic-hint", none, none)] ++
     markupHeadings.map (·, some c.renamed, none) ++
     [("text.emphasis", none, none), ("text.strong", none, none),
       ("text.code-span", some c.added, none), ("text.code-block", none, some c.lineHighlight),
@@ -70,13 +73,17 @@ def fairyFlossChosen (theme : Theme) (c : ShippedThemes.FairyFloss.Colours) : Bo
         (face name).foreground == foreground && (face name).background == background) &&
     (badgeFaces ++
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
-            "compilation.warning", "compilation.note", "text.strong", "text.table-header"] ++
+            "compilation.warning", "compilation.note", "diagnostic-mark.error",
+            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong", "text.table-header"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&
     (face "syntax.comment").slant == some .upright &&
     (face "syntax.type").slant == some .italic &&
-    (face "review-unexamined").underline == some { style := .single, color := some c.peach }
+    (face "review-unexamined").underline == some { style := .single, color := some c.peach } &&
+    [("diagnostic-error", UnderlineStyle.curly, c.removed), ("diagnostic-warning", .curly, c.peach),
+          ("diagnostic-info", .dotted, c.added), ("diagnostic-hint", .dotted, c.lavender)].all
+      fun (name, style, colour) => (face name).underline == some { style, color := some colour }
 
 /-- The checks of the Fairy Floss theme (`ShippedThemes/FairyFloss.lean`):
 the nineteen colours are sailorhg's published values, the source's commit

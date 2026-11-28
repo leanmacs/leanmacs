@@ -323,8 +323,8 @@ inductive StateRequest where
   | setMarkdown (id : BufferId) (doc : Option Markdown.Doc)
   /-- Fold or unfold the foldable range of the buffer `id` keyed `key`. -/
   | setFolded (id : BufferId) (key : String) (folded : Bool)
-  /-- Set the gutter of the buffer `id`, or take it away. -/
-  | setGutter (id : BufferId) (gutter : Option Buffer.Gutter)
+  /-- Set the layer of `owner` of the buffer `id`, or take it away. -/
+  | setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer)
   /-- Tell the version-control gutter's state what arrived. -/
   | gutter (change : GutterChange)
   /-- Set what the session's reconciler keeps (`Editor/Restore.lean`), in
@@ -498,7 +498,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .appendRichText .. => Except BufferRefusal Unit
   | .setMarkdown .. => Except BufferRefusal Unit
   | .setFolded .. => Except BufferRefusal Unit
-  | .setGutter .. => Except BufferRefusal Unit
+  | .setLayer .. => Except BufferRefusal Unit
   | .gutter _ => Unit
   | .setRestore _ => Unit
   | .restoreFrame .. => Except LayoutRefusal Unit
@@ -615,7 +615,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .appendRichText id tail offset, state => state.appendRichText id tail offset
   | .setMarkdown id doc, state => state.setMarkdown id doc
   | .setFolded id key folded, state => state.setFolded id key folded
-  | .setGutter id gutter, state => state.setGutter id gutter
+  | .setLayer id owner layer, state => state.setLayer id owner layer
   | .gutter change, state => ((), state.changeGutter change)
   | .setRestore kept, state => ((), { state with restore := kept })
   | .restoreFrame record windows anchors next, state =>

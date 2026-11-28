@@ -13,6 +13,7 @@ import ModelTest.Check
 import ModelTest.Editor.Api
 import ModelTest.Editor.Api.Cases
 import ModelTest.Editor.Appearance
+import ModelTest.Editor.BeforeScene
 import ModelTest.Editor.Bound
 import ModelTest.Editor.Clipboard.Contract
 import ModelTest.Editor.Clipboard.Model
@@ -96,6 +97,7 @@ import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
 import ModelTest.Editor.Language.Grammar.Register
+import ModelTest.Editor.Layer
 import ModelTest.Editor.Layout
 import ModelTest.Editor.Link
 import ModelTest.Editor.Links
@@ -694,7 +696,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   falls through to the default face's among them; one palette mapping over
   two palettes gives two complete themes; and the built-in theme is
   complete, pads the mode line and the echo area and defines the tab bar's
-  faces.
+  faces, the compile mode's, and a language server's diagnostics', their
+  underlines curly for an error and a warning and dotted for information
+  and a hint, and their marks bold.
 
 The palettes that ship are a package outside the core
 (`packages/shipped-themes/`), and their checks are its own
@@ -1555,6 +1559,14 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   and the end of both texts keeping the held parts that end there;
 - `gutterCarryChecks`: carrying a buffer's gutter marks through its edits
   (`Editor/Gutter.lean`), and the gutter column in a view's padding;
+- `layerChecks`: a buffer's layers (`Editor/Layer.lean`): a span's carry
+  across an insertion above it, inside it and a deletion that removes it,
+  an empty range mapped after; one mark a row, the higher priority's, a
+  multi-row mark cut round a taken row, an empty mark on a taken row
+  dropped and list order breaking a tie; a forgotten log drawing nothing;
+  and, on the loop's driver, a layer's spans after the buffer's own and
+  before a search's matches, carried through an edit, and the gutter's
+  column while any layer is set;
 - `gutterTrackChecks`: the version-control gutter's reconciler, the core's
   (`Editor/Gutter/Track.lean`), as the pure function it is on states built
   in the test, with the gutter's job names registered and no version-control
@@ -1571,6 +1583,13 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   job not started, the next still runs and the echo area names it; what it
   changed is in the loop's state and the next scene; and with none
   registered the step is its own;
+- `beforeSceneChecks`: the packages' values before the scene
+  (`Editor/BeforeScene.lean`), on the loop's driver over packages installed
+  as a host installs them: what a value says and changes is in the same
+  step's scene, and it sees the text and echo the step left; it runs once
+  at each publish, a key release's included; a refused one is rolled back
+  alone, the next still runs and the scene names it; a job it starts
+  follows the step's own; and with none registered the step is its own;
 - `excerptViewedChecks`: what a view shows of a tracked excerpt
   (`Editor/ExcerptView.lean`) and the marking of what was viewed
   (`EditorState.markViewed`, `creditViewed`), on hand-built rows and
@@ -1964,7 +1983,9 @@ def checks : List Check :=
     environmentApiChecks ++
     gutterCarryChecks ++
     gutterTrackChecks ++
+    layerChecks ++
     reconcilerChecks ++
+    beforeSceneChecks ++
     boundChecks
 
 end ModelTest

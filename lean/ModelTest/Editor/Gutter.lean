@@ -4,9 +4,11 @@ import Editor.Command.Call
 import Editor.Config.Stores
 import Editor.Event
 import Editor.Gutter
+import Editor.Gutter.Track
 import Editor.InputScheme.Test
 import Editor.Invocation
 import Editor.Job
+import Editor.Layer
 import Editor.Loop
 import Editor.Loop.Driver
 import Editor.Program
@@ -53,7 +55,9 @@ def gutterCarryCommands : List (String × Dispatched) :=
   [("mark-gutter", fun call => do
       let text := call.target.buffer.text
       let revision ← text.revision
-      discard <| call.target.window.buffer.setGutter (some { revision, marks := #[addedMark 0 2] })
+      discard <|
+          call.target.window.buffer.setLayer Gutter.versionControlOwner
+            (some { owner := Gutter.versionControlOwner, revision, marks := #[addedMark 0 2] })
       return none),
     ("edit-top", fun call => do
       call.target.buffer.text.insert 0 "z\n"
@@ -106,14 +110,15 @@ def gutterCarryChecks : List Check :=
         pure <|
           let program : TextM (Array GutterMark × Array GutterMark) := do
             let text ← createText "a\nb\n"
-            let gutter : Buffer.Gutter := { revision := 0, marks := #[addedMark 0 2] }
+            let gutter : Buffer.Layer :=
+              { owner := "gutter", revision := 0, marks := #[addedMark 0 2] }
             let at0 ← text.snapshot
-            let kept ← Gutter.marksOf text (some gutter) at0 0 4
+            let kept ← Layer.marksOf text #[gutter] at0 0 4
             text.insert 0 "z\n"
             text.insert 0 "y\n"
             text.forget 2
             let at2 ← text.snapshot
-            let forgotten ← Gutter.marksOf text (some gutter) at2 0 8
+            let forgotten ← Layer.marksOf text #[gutter] at2 0 8
             return (kept, forgotten)
           (program.runModel {}).1.toOption == some (#[addedMark 0 2], #[]) },
     { name := "a mark is carried to the revision a view shows, and clipped to the view's range"
@@ -121,11 +126,12 @@ def gutterCarryChecks : List Check :=
         pure <|
           let program : TextM (Array GutterMark) := do
             let text ← createText "a\nb\nc\n"
-            let gutter : Buffer.Gutter :=
-              { revision := 0, marks := #[addedMark 0 2, addedMark 2 6, addedMark 6 6] }
+            let gutter : Buffer.Layer :=
+              { owner := "gutter", revision := 0
+                marks := #[addedMark 0 2, addedMark 2 6, addedMark 6 6] }
             text.insert 0 "z\n"
             let shown ← text.snapshot
-            Gutter.marksOf text (some gutter) shown 2 6
+            Layer.marksOf text #[gutter] shown 2 6
           (program.runModel {}).1.toOption == some #[addedMark 2 4, addedMark 4 6] },
     { name :=
         "a buffer with a gutter has the gutter's column in its view's padding and its marks in the scene, carried through an edit; one with none has neither"
@@ -138,7 +144,7 @@ def gutterCarryChecks : List Check :=
             let (marked, _) := fedTo driver (presses "C-g m")
             let (edited, _) := fedTo marked (presses "C-g e")
             (bare.map (·.padding.gutter)) == some 0 && (bare.map (·.marks)) == some #[] &&
-              (gutterView marked).map (·.padding.gutter) == some Buffer.Gutter.width &&
+              (gutterView marked).map (·.padding.gutter) == some Buffer.Layer.width &&
               (gutterView marked).map (·.marks) == some #[addedMark 0 2] &&
               (gutterView edited).map (·.marks) == some #[addedMark 2 4] }]
 

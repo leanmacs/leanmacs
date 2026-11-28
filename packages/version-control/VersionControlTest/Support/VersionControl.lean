@@ -6,6 +6,7 @@ import Editor.Config.Packages
 import Editor.DisplayRules
 import Editor.File
 import Editor.File.Model
+import Editor.Gutter.Track
 import Editor.InputScheme
 import Editor.InputScheme.Test
 import Editor.Invocation
@@ -387,5 +388,10 @@ def reviewDriverOf (repository : VersionControl.Model.Repository) (rows : Nat :=
     (driver.feed
         { event := .resize { width := 40 * cells.advance, height, scale := 1.0 }
           stamp := 0 }).1
+
+/-- The version-control gutter's layer of `buffer`, if it has one: its layer
+of `Gutter.versionControlOwner` (`Editor/Gutter/Track.lean`). -/
+def gutterLayer (buffer : Buffer) : Option Buffer.Layer :=
+  buffer.layers.find? (·.owner == Gutter.versionControlOwner)
 
 end VersionControlTest

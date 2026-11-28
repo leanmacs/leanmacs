@@ -1,4 +1,5 @@
 import Editor.Api
+import Editor.BeforeScene
 import Editor.Command
 import Editor.Command.Call
 import Editor.Command.Dispatch
@@ -8,10 +9,10 @@ import Editor.Config.Owner
 import Editor.Config.Stores
 import Editor.Event
 import Editor.FileJobs
-import Editor.Gutter
 import Editor.Gutter.Track
 import Editor.InputScheme
 import Editor.Key.Notation
+import Editor.Layer
 import Editor.Marks.Follow
 import Editor.ModeLine
 import Editor.Quit
@@ -885,7 +886,9 @@ the store; what a command leaves behind is rolled back ("Rollback").
 ## After each event
 
 Every event but `quit` publishes a scene, whether it
-changed the state or not (`Loop.publish`):
+changed the state or not (`Loop.publish`). First the packages' values at
+`Editor.BeforeScene` run, each as a command ("Before the scene", below);
+then:
 
 1. **The histories.** Each buffer's undo tree is told the revision its text
    is at, and its group is closed (`EditorState.recordHistories`): what an
@@ -1153,6 +1156,35 @@ Pinned by `FilesTest.autoReloadChecks` on the models, and by
 `FilesTest.Linked.autoReloadChecks` on real files with the library's watch
 service.
 
+## Before the scene
+
+A package whose change must be in the scene of the step that called for it
+registers a value at the hook `Editor.BeforeScene`
+(`Editor/BeforeScene.lean`), and the loop runs every value at each publish
+of a step (`Loop.Stepped.published`, `Loop.beforeScene`), before the
+publish's first step, in registration order, as it read them from what it
+was told of the registry (`BeforeScene.registered
+keys.registered.extensions`). The package `lsp` echoes the diagnostic the
+cursor moved onto with one, and closes its float when the cursor leaves.
+
+- **Each runs as a command** (`dispatch`, through `hooked`, which the
+  reconcilers share), under `before-scene <name>`, from the state the
+  values before it left: one that is refused, interrupted or gives up is
+  rolled back alone, with the echo area saying so after its name, and the
+  next still runs.
+- **Its outbox's starts and cancels** join the step's, after the step's
+  own and before the file checks', in order. Every other entry of its
+  outbox is dropped. A view it closed is told to the scheme's two states
+  (`forgetViews`), as a command's is.
+- **In this step's scene.** What it changed, and what it put in the echo
+  area, is what the scene shows: it runs after the step's commands, so it
+  sees the echo area they left.
+- **With none registered**, nothing runs and nothing is kept for a
+  rollback: the step is as it was.
+
+Pinned by `ModelTest.beforeSceneChecks`, on the loop's driver over packages
+installed as a host installs them.
+
 ## Reconcilers from packages
 
 A package that keeps something in step with what the editor shows
@@ -1163,7 +1195,7 @@ reconciler and before the session journal's, in registration order, as it
 read them from what it was told of the registry
 (`Reconciler.registered keys.registered.extensions`).
 
-- **Each runs as a command** (`dispatch`), under `reconcile <name>`, from
+- **Each runs as a command** (`dispatch`, through `hooked`), under `reconcile <name>`, from
   the state the reconcilers before it left: one that is refused, interrupted
   or gives up is rolled back alone, with the echo area saying so after its
   name, and the next still runs.
@@ -1186,26 +1218,32 @@ excerpt of its source (`ExcerptView.sourceSpansOf`,
 `Editor/ExcerptView.lean`); its buffer's spans (`Buffer.spans`,
 `Editor/State.lean`, "Buffers"), each in the face its owner gave it, such
 as the compile mode's locations (`packages/compile/Compile.lean`, "Locations"); then
+its layers' spans (`Buffer.layers`, `Layer.spansOf`, `Editor/Layer.lean`),
+carried to the revision its snapshot shows, layer by layer in ascending
+priority, such as the package `lsp`'s diagnostics; then
 what no scene has shown of its tracked excerpts, each in
 `review-unexamined` (`ExcerptView.unexaminedOf`), read before this scene
 marks what it shows (step 4b of "After each event"); then the matches of
 the last search (`EditorState.lastSearch`), each in the face `search-match`
 (`searchMatchFace`, defined in the built-in theme, `Editor/Face.lean`). A
 later decoration is drawn over an earlier one, so a match is over a span,
-the mark of what was not examined is over the buffer's own spans, and an
-excerpt buffer's own span is over its sources'.
+the mark of what was not examined is over the buffer's own spans and its
+layers', a layer's span is over the buffer's own, and an excerpt buffer's
+own span is over its sources'. An excerpt buffer's sources' layers are not
+drawn in it.
 
 A view of an excerpt buffer also has its headers as blocks
 (`View.blocks`, `ExcerptView.blocksOf`), read of the snapshot it shows when
 the view is made (`views`), so the follow and a float's spot ask with them
 (`follow`, `spots`).
 
-A view of a buffer with a gutter (`Buffer.gutter`) has its marks
-(`View.marks`, `marksOf`), carried from the gutter's revision to the one
-its snapshot shows through the text's log and clipped to the same range as
-its decorations (`Gutter.marksOf`, `Editor/Gutter.lean`), and its window's
-padding has the gutter's column (`EditorState.paddingOf`), so the follow
-asks the display with it.
+A view of a buffer with layers (`Buffer.layers`) has their marks
+(`View.marks`, `marksOf`), carried from each layer's revision to the one
+its snapshot shows through the text's log, clipped to the same range as
+its decorations and kept one a row, the highest priority's first
+(`Layer.marksOf`, `Editor/Layer.lean`), and its window's padding has the
+gutter's column (`EditorState.paddingOf`), so the follow asks the display
+with it.
 
 A view of a buffer with align-to stops (`Buffer.stops`) has those whose
 offset is in the same range as its decorations (`View.stops`, `stopsOf`),
@@ -2003,16 +2041,17 @@ def rangeOf (state : EditorState) (view : View) : TextM (Option (Nat × Nat)) :=
   return some (start, stop)
 
 /-- The gutter marks of `view` in `state` ("Decorations", in the module docs):
-its buffer's gutter's marks carried to the revision its snapshot shows and
-clipped to its range (`Gutter.marksOf`); none for the minibuffer's view, a
-buffer with no gutter, and a text that refuses. -/
+its buffer's layers' marks carried to the revision its snapshot shows,
+clipped to its range and kept one a row, the highest priority's first
+(`Layer.marksOf`); none for the minibuffer's view, a buffer with no layer,
+and a text that refuses. -/
 def marksOf (state : EditorState) (view : View) : TextM (Array GutterMark) := do
   if state.prompt.map (·.view) == some view.id then
     return #[]
   let some target := state.target? view.id | return #[]
   try
     let some (start, stop) ← rangeOf state view | return #[]
-    Gutter.marksOf target.buffer.text target.buffer.gutter view.snapshot start stop
+    Layer.marksOf target.buffer.text target.buffer.layers view.snapshot start stop
   catch _ =>
     return #[]
 
@@ -2020,7 +2059,9 @@ def marksOf (state : EditorState) (view : View) : TextM (Array GutterMark) := do
 for a view that is not the minibuffer's, over the range from the row of the
 view's scroll anchor through `rect.height / heights.text + 1` rows below:
 for an excerpt buffer, its sources' spans, then its buffer's links in that
-range in `Link.face`, then its buffer's spans there (`spansIn`), then what is not examined of its tracked excerpts
+range in `Link.face`, then its buffer's spans there (`spansIn`), then its
+layers' spans carried to the revision its snapshot shows
+(`Layer.spansOf`), then what is not examined of its tracked excerpts
 (`ExcerptView.unexaminedOf`), then, when there is a last search, each match
 of its pattern there that is not empty, in `searchMatchFace`, in order. A pattern the syntax refuses draws no match,
 and a text that refuses draws nothing. -/
@@ -2043,7 +2084,11 @@ def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration)
         (target.buffer.links.map fun link =>
           { start := link.start, stop := link.stop, face := Link.face })
         start stop
-    let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ unexamined
+    -- The layers' spans, carried to the snapshot's revision, after the
+    -- buffer's own and under what is not examined and the matches.
+    let layers :=
+      spansIn (← Layer.spansOf target.buffer.text target.buffer.layers snapshot) start stop
+    let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ layers ++ unexamined
     let some search := state.lastSearch | return spans
     match ← snapshot.matches search.pattern start stop with
     | .ranges all =>
@@ -3323,29 +3368,63 @@ def fileJobs (loop : Loop scheme) (keys : Keys scheme) :
       seen := seenOf loop.state, state },
     checks ++ follows, cancels)
 
+/-- What the values of a hook the loop runs as commands came to (`hooked`):
+the state after them, the jobs their outboxes asked to start, the keys
+they asked to cancel, the log of a slow one, and the views they closed. -/
+structure Hooked where
+  /-- The state the last value left. -/
+  state : EditorState
+  /-- The jobs their outboxes asked to start, in order. -/
+  starts : Array JobStart := #[]
+  /-- The keys they asked to cancel, in order. -/
+  cancels : Array String := #[]
+  /-- The log of a slow one. -/
+  log : Array String := #[]
+  /-- The views they closed, in order. -/
+  closed : Array ViewId := #[]
+
+/-- The values `values` of a hook run in turn from `state`, each with its
+label: dispatched as a command under it, from the state the one before it
+left ("Reconcilers from packages" and "Before the scene", in the module
+docs). With none, `state` as it was and nothing else. -/
+def hooked (keys : Keys scheme) (state : EditorState) (values : Array (String × EditorM Unit)) :
+    EditorM Hooked := do
+  let mut hooked : Hooked := { state }
+  for (label, value) in values do
+    let ran ←
+      dispatch keys hooked.state label do
+          value
+          return none
+    hooked :=
+      { state := ran.state, starts := hooked.starts ++ ran.outbox.starts
+        cancels := hooked.cancels ++ ran.outbox.cancels, log := hooked.log ++ ran.log
+        closed := hooked.closed ++ ran.closed }
+  return hooked
+
 /-- The packages' reconcilers run in turn from `state` ("Reconcilers from
 packages", in the module docs): each value at `Editor.Reconciler`, as
 `keys` was told of the registry, dispatched as a command under its label
-(`Reconciler.label`), from the state the one before it left. The state
-after them, the jobs their outboxes asked to start, the keys they asked to
-cancel, and the log of a slow one. With none registered, `state` as it
-was and nothing else. -/
+(`Reconciler.label`), from the state the one before it left (`hooked`). The
+state after them, the jobs their outboxes asked to start, the keys they
+asked to cancel, and the log of a slow one. With none registered, `state`
+as it was and nothing else. -/
 def reconciled (keys : Keys scheme) (state : EditorState) :
     EditorM (EditorState × Array JobStart × Array String × Array String) := do
-  let mut state := state
-  let mut starts : Array JobStart := #[]
-  let mut cancels : Array String := #[]
-  let mut log : Array String := #[]
-  for reconciler in Reconciler.registered keys.registered.extensions do
-    let ran ←
-      dispatch keys state reconciler.label do
-          reconciler.reconcile
-          return none
-    state := ran.state
-    starts := starts ++ ran.outbox.starts
-    cancels := cancels ++ ran.outbox.cancels
-    log := log ++ ran.log
-  return (state, starts, cancels, log)
+  let ran ←
+    hooked keys state
+        ((Reconciler.registered keys.registered.extensions).map fun reconciler =>
+          (reconciler.label, reconciler.reconcile))
+  return (ran.state, ran.starts, ran.cancels, ran.log)
+
+/-- The packages' values at `Editor.BeforeScene` run in turn from `state`
+("Before the scene", in the module docs), as `keys` was told of the
+registry, each dispatched as a command under its label
+(`BeforeScene.label`), from the state the one before it left (`hooked`).
+With none registered, `state` as it was and nothing else. -/
+def beforeScene (keys : Keys scheme) (state : EditorState) : EditorM Hooked :=
+  hooked keys state
+    ((BeforeScene.registered keys.registered.extensions).map fun value =>
+      (value.label, value.settle))
 
 /-- The key the job of the source `source` of the prompt in `view` runs
 under ("Prompts", in the module docs). -/
@@ -3539,14 +3618,17 @@ def publishHinted (keys : Keys scheme) (loop : Loop scheme) :
         (generation := keys.registered.generation)
   return (published, change)
 
-/-- `stepped`, a step whose scene is not yet published, once it is
+/-- `stepped`, a step whose scene is not yet published, once the packages'
+values before the scene have run (`beforeScene`, "Before the scene", in the
+module docs) and it is published
 (`publish`), its views' status lines drawn by the mode line `keys` names
 and padded by its padding, its windows laid out by its layout and a
 prompt's candidates listed by its matching (`Keys.modeLine`,
 `Keys.padding`, `Keys.layout`, `Keys.matching`), a long one by a match
 job (`Keys.inlineMatches`): its loop is
-the one the publish left, with the file jobs it starts and cancels
-(`fileJobs`) after the step's own, then the open prompt's jobs it starts,
+the one the publish left, with the jobs the values before the scene start
+and cancel after the step's own, then the file jobs it starts and cancels
+(`fileJobs`), then the open prompt's jobs it starts,
 cancels and spawns (`completionJobs`), then the version-control gutter's
 (`Gutter.reconcile`, `Editor/Gutter/Track.lean`), handed the git program of the workspace
 settings `keys` was told of (`Registered.workspaceSettings`, what the
@@ -3560,7 +3642,14 @@ host is to do with their delay (`Stepped.hintDelay`). The scene comes
 first, so the scene of the step that says stop is the last one. -/
 def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM (Stepped scheme) :=
   do
-  let (loop, hintDelay) ← stepped.loop.publishHinted keys
+  -- The packages' values before the scene: what they change, and what they
+  -- say, is in this step's scene; the scheme is told of a view they closed.
+  let before ← beforeScene keys stepped.loop.state
+  let loop :=
+    { stepped.loop with
+      state := before.state, input := forgetViews before.closed stepped.loop.input
+      atRest := forgetViews before.closed stepped.loop.atRest }
+  let (loop, hintDelay) ← loop.publishHinted keys
   let (loop, starts, cancels) := loop.fileJobs keys
   let (loop, sourceStarts, sourceCancels, spawns) := loop.completionJobs keys
   let (state, gutterStarts, gutterCancels) ←
@@ -3586,12 +3675,14 @@ def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM 
   return { stepped with
       loop, next := nextOf loop
       starts :=
-        stepped.starts ++ starts ++ sourceStarts ++ gutterStarts ++ packageStarts ++
+        stepped.starts ++ before.starts ++ starts ++ sourceStarts ++ gutterStarts ++
+          packageStarts ++
           reconciled.starts
       cancels :=
-        stepped.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++ packageCancels ++
+        stepped.cancels ++ before.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++
+          packageCancels ++
           reconciled.cancels
-      log := stepped.log ++ packageLog
+      log := stepped.log ++ before.log ++ packageLog
       spawns := stepped.spawns ++ spawns
       answered := stepped.answered ++ asked ++ reconciled.answered, pause, hintDelay
       journal := stepped.journal ++ reconciled.orders }

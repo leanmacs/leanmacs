@@ -44,13 +44,28 @@ the snapshots the diffs are asked with:
   buffer gone, the job is cancelled.
 - **A buffer no longer wanted** (closed, its file's path changed, its
   workspace gone) has its jobs cancelled, its snapshots released, and its
-  gutter taken away.
+  gutter's layer taken away.
+
+The gutter is the buffer's layer of `versionControlOwner`, at
+`versionControlPriority` (`Buffer.layers`, `Editor/State.lean`,
+"Buffers"): version control sets it, and a layer of a higher priority, such
+as the package `lsp`'s diagnostics, wins a row both mark.
 
 Pinned by `ModelTest.gutterTrackChecks`, on states built in the test; what
 the jobs' commands do by version control's `VersionControlTest.gutterChecks`.
 -/
 
 namespace Editor.Gutter
+
+/-- The owner of the version-control gutter's layer of a buffer
+(`EditorState.setLayer`). -/
+def versionControlOwner : String :=
+  "version-control"
+
+/-- The priority of the version-control gutter's layer: the lowest, so a
+mark of any other owner wins its row. -/
+def versionControlPriority : Nat :=
+  0
 
 /-- The name of the job that fetches a buffer's file at `HEAD`. -/
 def headJob : String :=
@@ -192,7 +207,7 @@ def reconcile (registered : String → Bool) (git : String) (state : EditorState
       head.release
     if let some (_, taken) := entry.diffing then
       taken.release
-    state := (state.setGutter entry.buffer none).2
+    state := (state.setLayer entry.buffer versionControlOwner none).2
   let kept := state.tracked.filter wants
   let added : Array Tracked :=
     (wanted.filter fun (id, _, _) => !kept.any (·.buffer == id)).map fun (buffer, root, path) =>

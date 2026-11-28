@@ -858,14 +858,18 @@ candidate list with no typed text (`EditorState.keyHints`, a
   (`Editor/Markdown/View.lean`), kept so an append renders only its tail.
   Like the parts it made it is its owner's: an owner that also writes the
   text by hand renders the document again.
-- A buffer may have a **gutter** (`Buffer.gutter`, set by `setGutter`,
-  which refuses `noSuchBuffer`): marks, each a byte range of its text at
-  the gutter's revision with a short text and a face, which every window
-  of it draws in a column `Buffer.Gutter.width` points wide before its text
-  (`paddingOf`). Unlike spans they follow the edits made since: a view
-  carries them to the revision it shows through the text's log
-  (`Gutter.marksOf`). The version-control gutter is their owner
-  (`packages/version-control/VersionControl/Gutter.lean`).
+- A buffer may have **layers** (`Buffer.layers`, each set whole by its
+  owner with `setLayer`, which refuses `noSuchBuffer`): at most one for
+  each owner, each holding spans and gutter marks as byte ranges of its
+  text at the layer's revision, and a priority. Every window of a buffer
+  with a layer draws a column `Buffer.Layer.width` points wide before its
+  text (`paddingOf`), whatever its marks. Unlike `Buffer.spans`, a layer
+  follows the edits made since: a view carries it to the revision it shows
+  through the text's log (`Layer.spansOf`, `Layer.marksOf`,
+  `Editor/Layer.lean`), and draws one mark a row, the higher priority's
+  first. Version control is one owner
+  (`packages/version-control/VersionControl/Gutter.lean`), and the
+  package `lsp`'s diagnostics another.
 
 ### Excerpt buffers
 
@@ -1325,20 +1329,28 @@ structure Buffer.Excerpts where
   entries : Array Buffer.ExcerptEntry := #[]
   deriving DecidableEq, Repr
 
-/-- A buffer's gutter: the marks its views draw in a gutter column, as byte
-ranges of its text at `revision` ("Buffers", in the module docs). Its owner
-sets it; a view carries the marks to the revision it shows through the
-text's log (`Gutter.marksOf`, `Editor/Gutter.lean`). -/
-structure Buffer.Gutter where
-  /-- The revision of the text the marks are ranges of. -/
+/-- One owner's layer of a buffer: spans drawn over its text and marks drawn
+in its gutter column, as byte ranges of its text at `revision` ("Buffers",
+in the module docs). Its owner sets it whole; a view carries it to the
+revision it shows through the text's log (`Layer.spansOf`,
+`Layer.marksOf`, `Editor/Layer.lean`). -/
+structure Buffer.Layer where
+  /-- Who sets it: a buffer has at most one layer of each owner. -/
+  owner : String
+  /-- The revision of the text its spans and marks are ranges of. -/
   revision : Nat
-  /-- The marks. -/
+  /-- The spans, each with a face, drawn after the buffer's own spans. -/
+  spans : Array Decoration := #[]
+  /-- The marks, drawn in the gutter column. -/
   marks : Array GutterMark := #[]
+  /-- Its priority: on a row two layers mark, the higher one's mark is drawn,
+  and its spans are drawn over a lower one's. -/
+  priority : Nat := 0
   deriving DecidableEq, Repr
 
 /-- The width of a gutter column, in points: a named constant of policy, the
-padding of a window whose buffer has a gutter (`EditorState.paddingOf`). -/
-def Buffer.Gutter.width : Nat :=
+padding of a window whose buffer has a layer (`EditorState.paddingOf`). -/
+def Buffer.Layer.width : Nat :=
   12
 
 /-- A buffer: a text and what the editor keeps about it. -/
@@ -1389,9 +1401,10 @@ structure Buffer where
   /-- For an excerpt buffer, what its edits reached ("Excerpt buffers", in
   the module docs); `none` for any other buffer. -/
   excerpts : Option Buffer.Excerpts := none
-  /-- Its gutter, which every window of it draws in a column before its text
-  ("Buffers", in the module docs); `none`, no column, by default. -/
-  gutter : Option Buffer.Gutter := none
+  /-- Its layers, at most one of each owner, whose marks every window of it
+  draws in a column before its text ("Buffers", in the module docs); none,
+  no column, by default. -/
+  layers : Array Buffer.Layer := #[]
   /-- Its marks, Vim's lowercase marks: each letter with the anchor marker
   of its text it is held by ("The jump list and marks", in the module
   docs). No letter is here twice. -/
@@ -2913,9 +2926,9 @@ def paddingOf (state : EditorState) (id : ViewId) : Padding :=
       let top := if (state.rect? id).any (·.y == 0) then state.topInset else 0
       let gutter :=
         if
-            ((state.window? id).bind fun window =>
-                (state.buffer? window.buffer).bind (·.gutter)).isSome then
-          Buffer.Gutter.width
+            ((state.window? id).bind fun window => state.buffer? window.buffer).any
+              (!·.layers.isEmpty) then
+          Buffer.Layer.width
         else 0
       { across := state.padding, down := state.padding, top, gutter }
 
@@ -3801,12 +3814,24 @@ def changeGutter (change : GutterChange) (state : EditorState) : EditorState :=
         state.refWatches.map fun watch =>
           if watch.root == root then { watch with refused := true } else watch }
 
-/-- Sets the gutter of the buffer `id`, or takes it away with `none`
-("Buffers", in the module docs). Refused with `noSuchBuffer` for a buffer
-there is none of. -/
-def setGutter (id : BufferId) (gutter : Option Buffer.Gutter) (state : EditorState) :
+/-- Sets the layer of `owner` of the buffer `id` to `layer`, replacing that
+owner's layer whole, or takes it away with `none` ("Buffers", in the module
+docs). A new owner's layer goes after the others. Refused with
+`noSuchBuffer` for a buffer there is none of. -/
+def setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
-  changeBuffer id (fun buffer => ((), { buffer with gutter })) state
+  changeBuffer id
+    (fun buffer =>
+      let layers :=
+        match layer with
+        | none => buffer.layers.filter (·.owner != owner)
+        | some layer =>
+          let layer := { layer with owner }
+          if buffer.layers.any (·.owner == owner) then
+            buffer.layers.map fun was => if was.owner == owner then layer else was
+          else buffer.layers.push layer
+      ((), { buffer with layers }))
+    state
 
 /-- The buffer over the text `text` that is read-only, with its name: what
 refuses an edit of that text ("Buffers", in the module docs). -/

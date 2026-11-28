@@ -80,6 +80,9 @@ dark names, and `+` marks a definition appended after the shared ones
 | `tab-bar.selected` | base1 on base02, bold | + base2 on base01, bold | Vim `TabLineSel` (fg base01 bg base2 reversed, bold); its underline is not followed |
 | `compilation.error`, `compilation.warning`, `compilation.note` | fg red, orange, green, bold | fg red, orange, green, bold | Emacs `compilation-error`, `-warning`, `-info` inherit `error`, `warning`, `success`: the shared mapping's red, orange and green are kept |
 | `run.stderr` | fg red | fg red | Neither theme has one. The shared mapping is kept |
+| `diagnostic-error`, `diagnostic-warning` | curly underline red, orange | curly underline red, orange | Emacs `flymake-error`, `-warning` and `-note` underline in the `error`, `warning` and `success` colours, wavy: the shared mapping's red, orange and green are kept, and a hint's base01 |
+| `diagnostic-info`, `diagnostic-hint` | dotted underline green, base01 | dotted underline green, base01 | Emacs `flymake-note` underlines in `success` green; neither theme has a hint. The shared mapping is kept |
+| `diagnostic-mark.error`, `diagnostic-mark.warning`, `diagnostic-mark.info` | fg red, orange, green, bold | fg red, orange, green, bold | Emacs flymake's fringe bitmaps take `compilation-error`, `-warning`, `-info`: the shared mapping's red, orange and green are kept |
 | `text.heading.1` to `text.heading.6` | blue, bold; 24, 20 and 18 points for levels 1 to 3 | the same | Neither theme draws markdown headings by level. The shared mapping is kept |
 | `text.emphasis`, `text.strong` | italic; bold | the same | Not covered: shared mapping kept |
 | `text.code-span` | green, monospace | the same | Not covered: shared mapping kept |

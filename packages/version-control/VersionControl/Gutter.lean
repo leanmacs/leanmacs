@@ -10,8 +10,10 @@ import VersionControl.Show
 
 A buffer of a tracked file shows, in a column before its text, which of its
 lines were added, removed and changed against the file at `HEAD`: the
-buffer's gutter (`Buffer.gutter`, `Editor/State.lean`; drawn by layout,
-`Editor/Gutter.lean` carrying it through edits). The content at `HEAD` is
+buffer's gutter, its layer of `Gutter.versionControlOwner` at
+`Gutter.versionControlPriority` (`Buffer.layers`, `Editor/State.lean`;
+drawn by layout, `Editor/Layer.lean` carrying it through edits, where a
+mark of a higher priority, such as a diagnostic's, wins its row). The content at `HEAD` is
 the buffer's old text: fetched once a buffer, and again when `HEAD` or the
 index moves, which a watch of the repository's git directory reports; the
 diff of the buffer's text against it is worked off the editor thread, as
@@ -43,7 +45,7 @@ names from those, registers the jobs under them, and works them.
   the file at `HEAD` (`fileAt`), through its git implementation. What it
   comes to (`headFetched`): content is made a text, snapshotted, and the
   text released, the snapshot held in place of the last one; the buffer is
-  given a gutter, with no mark, if it had none, so the column appears.
+  given its gutter's layer, with no mark, if it had none, so the column appears.
   `none` or a failure takes the gutter away. A reply of an older epoch is
   ignored. The head it replaces is released even while a diff of an older
   epoch reads it: a snapshot id is never used again, so that diff reads
@@ -121,6 +123,14 @@ def marksOf (hunks : Diff.Hunks) : Array GutterMark :=
 
 /-! ## The jobs and what they come to -/
 
+/-- The version-control gutter's layer of `text` at its revision now, holding
+`marks`: of `Gutter.versionControlOwner`, at `Gutter.versionControlPriority`
+(`Editor/Gutter/Track.lean`). -/
+def layerAt (text : TextId) (marks : Array GutterMark) : EditorM Buffer.Layer := do
+  return {
+      owner := Gutter.versionControlOwner, revision := ← text.revision, marks
+      priority := Gutter.versionControlPriority }
+
 /-- The command a head fetch finishes with ("The jobs", in the module docs). -/
 def headFetched (order : Gutter.HeadOrder) (reply : Except Error (Option String)) : EditorM Unit :=
   do
@@ -137,13 +147,13 @@ def headFetched (order : Gutter.HeadOrder) (reply : Except Error (Option String)
     if let some old := entry.head then
       old.release
     discard <| EditorState.ask (.gutter (.held order.buffer order.epoch (some head)))
-    if buffer.gutter.isNone then
-      discard <| order.buffer.setGutter (some { revision := ← buffer.text.revision })
+    unless buffer.layers.any (·.owner == Gutter.versionControlOwner) do
+      discard <| order.buffer.setLayer Gutter.versionControlOwner (some (← layerAt buffer.text #[]))
   | _ =>
     if let some old := entry.head then
       old.release
     discard <| EditorState.ask (.gutter (.held order.buffer order.epoch none))
-    discard <| order.buffer.setGutter none
+    discard <| order.buffer.setLayer Gutter.versionControlOwner none
 
 /-- The head fetch job ("The jobs", in the module docs). It fails only for
 arguments that are not an order. -/
@@ -165,7 +175,10 @@ def diffed (order : Gutter.DiffOrder) (reply : Except DiffError Diff.Hunks) : Ed
   if let .ok hunks := reply then
     if latest then
       discard <|
-          order.buffer.setGutter (some { revision := order.revision, marks := marksOf hunks })
+          order.buffer.setLayer Gutter.versionControlOwner
+            (some
+              { owner := Gutter.versionControlOwner, revision := order.revision
+                marks := marksOf hunks, priority := Gutter.versionControlPriority })
 
 /-- The diff job ("The jobs", in the module docs). It fails only for
 arguments that are not an order. -/
