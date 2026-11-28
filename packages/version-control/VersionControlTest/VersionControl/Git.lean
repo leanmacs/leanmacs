@@ -448,13 +448,32 @@ def versionControlBranchGitChecks : List Check :=
   let listRun := gitRun #["worktree", "list", "--porcelain", "-z"]
   let mainOnly := "worktree /r\x00HEAD 0\x00branch refs/heads/main\x00\x00"
   let refused := "error: the branch 'side' is not fully merged\n"
-  let deleting (exists_ : Nat) (list : String) : JobModel :=
+  let busyRun (worktree : String) : Process.Command :=
     {
-      processes :=
+      gitRun
+        #["rev-parse", "--path-format=absolute", "--git-path", "rebase-merge/head-name",
+          "--git-path", "rebase-apply/head-name", "--git-path", "BISECT_START"] with
+      directory := System.FilePath.mk worktree }
+  let gitDirOf (worktree : String) : String :=
+    if worktree == "/r" then "/r/.git" else s!"/r/.git/worktrees{worktree}"
+  let busyScript (worktree : String) : Process.Script :=
+    scriptOf (busyRun worktree)
+      s!"{gitDirOf worktree}/rebase-merge/head-name\n{gitDirOf worktree}/rebase-apply/head-name\n{gitDirOf worktree}/BISECT_START\n"
+  let deleting (exists_ : Nat) (list : String) (worktrees : Array String := #["/r"])
+    (present : Array String := #[]) : JobModel :=
+    { processes :=
         {
           scripts :=
             #[scriptOf deleteRun "" 1 refused, scriptOf existsRun "S\n" exists_,
-              scriptOf listRun list] } }
+                scriptOf listRun list] ++
+              worktrees.map busyScript }
+      files :=
+        {
+          files :=
+            present.map fun path =>
+              { path := System.FilePath.mk path, bytes := "side\n".toUTF8,
+                stamp := { seconds := 0, nanoseconds := 0, size := 5 } } } }
+  let detachedW := mainOnly ++ "worktree /w\x00HEAD 0\x00detached\x00\x00"
   [{  name :=
         "a checkout of a local branch runs git switch --no-guess <b>, and of a remote-tracking branch git switch --track -c <b> refs/remotes/<r>/<b>, each under the environment of a commit, which git hands its post-checkout hook, within the worktree time limit and past the read's"
       run :=
@@ -525,7 +544,7 @@ def versionControlBranchGitChecks : List Check :=
                   { locals := #[{ name := "a/b" }, { name := "main" }, { name := "topic" }]
                     remotes := #[{ name := "origin", branches := #["main"] }] }) },
     { name :=
-        "a delete without force git refuses with status 1 is not fully merged when the branch exists and no worktree has it checked out, with git's output; with the branch gone, or checked out in a linked worktree, it is git's refusal; a forced refusal reads nothing more"
+        "a delete without force git refuses with status 1 is not fully merged when the branch exists, no worktree has it checked out and no worktree is rebasing or bisecting, each worktree asked once, with git's output; with the branch gone, checked out in a linked worktree, a rebase of either backend or a bisect in progress in any worktree, or a worktree that cannot be asked, it is git's refusal; a forced refusal reads nothing more"
       run :=
         pure <|
           let (notMerged, after) :=
@@ -538,10 +557,36 @@ def versionControlBranchGitChecks : List Check :=
           let (forced, forcedAfter) :=
             gitWrite (.deleteBranch { name := "side", force := true })
               { processes := { scripts := #[scriptOf forcedRun "" 1 "error: no\n"] } }
+          let (otherIdle, otherAfter) :=
+            gitWrite (.deleteBranch { name := "side" }) (deleting 0 detachedW #["/r", "/w"])
+          let rebasing (backend : String) :=
+            (gitWrite (.deleteBranch { name := "side" })
+                (deleting 0 detachedW #["/r", "/w"]
+                  #[s!"/r/.git/worktrees/w/{backend}/head-name"])).1
+          let (bisecting, _) :=
+            gitWrite (.deleteBranch { name := "side" })
+              (deleting 0 detachedW #["/r", "/w"] #["/r/.git/worktrees/w/BISECT_START"])
+          let (rootRebasing, _) :=
+            gitWrite (.deleteBranch { name := "side" })
+              (deleting 0 mainOnly #["/r"] #["/r/.git/rebase-merge/head-name"])
+          let (untold, _) :=
+            gitWrite (.deleteBranch { name := "side" }) (deleting 0 detachedW #["/r"])
+          let gitRefused : Job.Outcome (Except VersionControl.Error Unit) :=
+            .finished (.error (.failed (.code 1) "error: the branch 'side' is not fully merged"))
           notMerged ==
               .finished
                 (.error (.notMerged "side" "error: the branch 'side' is not fully merged")) &&
-            after.processes.started == #[deleteRun, existsRun, listRun] &&
+            after.processes.started == #[deleteRun, existsRun, listRun, busyRun "/r"] &&
+            otherIdle ==
+              .finished
+                (.error (.notMerged "side" "error: the branch 'side' is not fully merged")) &&
+            otherAfter.processes.started ==
+              #[deleteRun, existsRun, listRun, busyRun "/r", busyRun "/w"] &&
+            rebasing "rebase-merge" == gitRefused &&
+            rebasing "rebase-apply" == gitRefused &&
+            bisecting == gitRefused &&
+            rootRebasing == gitRefused &&
+            untold == gitRefused &&
             gone ==
               .finished
                 (.error (.failed (.code 1) "error: the branch 'side' is not fully merged")) &&

@@ -90,7 +90,8 @@ the core's list).
   the branches' four reads and each branch write (a checkout and a
   checked-out create under the commit's environment within the worktree
   time limit, a delete refused without force read as not fully merged only
-  when the branch exists and is checked out nowhere), their environments
+  when the branch exists, is checked out nowhere and no worktree is
+  rebasing or bisecting), their environments
   and limits, and how it reads what they answer;
 - `hunkChecks`: the pure core of staging a hunk
   (`VersionControl/Hunk.lean`) and the patch the git implementation

@@ -813,9 +813,16 @@ cancelled. No binding is added.
   worktree runs, under the commit's environment and the worktree time
   limit: git runs the `post-checkout` hook, and a large tree takes time.
   A delete without force that git refuses with status 1 is `notMerged`
-  when the branch exists and no worktree has it checked out, the only
-  refusal of that status git's branch.c has left once those two hold; its
-  wording, localized and changed between versions, is never read.
+  when the branch exists, no worktree has it checked out, and no worktree
+  has a rebase or a bisect in progress: git's branch.c counts a branch a
+  worktree rebases or bisects as checked out there, though the worktree
+  list shows that worktree detached, so each worktree's
+  `rebase-merge/head-name`, `rebase-apply/head-name` and `BISECT_START`
+  are looked for (their paths from `rev-parse --git-path`, their presence
+  from a stamp), and any there, or a worktree that cannot be asked, leaves
+  git's refusal. Once those hold, not fully merged is the only refusal of
+  that status left; its wording, localized and changed between versions,
+  is never read.
 - **A change** resolves each name first, so the merge base and the diff are
   of one pair of commits even if a branch moves meanwhile. `diff-tree` is
   plumbing: no textconv, external diff or colour, and `--no-renames` also

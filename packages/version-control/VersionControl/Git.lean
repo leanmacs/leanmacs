@@ -165,12 +165,19 @@ change:
   branch's configuration.
 - **deleteBranch**: `git branch -d <b>`, or forced `git branch -D <b>`. A
   delete without force git refuses with status 1 is read by two plumbing
-  runs: when `git rev-parse --verify --quiet refs/heads/<b>`
-  (`branchExistsArguments`) exits 0 and the worktree list shows no
-  worktree on the branch, the reply is `notMerged b` with git's standard
-  error, since once the branch exists and is checked out nowhere git's
-  branch.c has no other refusal of that status left; otherwise it is git's
-  refusal. git's wording is never read: it is localized and has changed.
+  runs and a read in each worktree: when `git rev-parse --verify --quiet
+  refs/heads/<b>` (`branchExistsArguments`) exits 0, the worktree list
+  shows no worktree on the branch, and no worktree has a rebase or a
+  bisect in progress (`mayBeBusy`: none of the files `git rev-parse
+  --path-format=absolute --git-path` names for `rebase-merge/head-name`,
+  `rebase-apply/head-name` and `BISECT_START`, `busyArguments`, is there),
+  the reply is `notMerged b` with git's standard error. git's branch.c
+  counts a branch a worktree rebases or bisects as checked out there,
+  though the worktree list shows that worktree detached; once the branch
+  exists and no worktree is on it or busy, it has no other refusal of
+  that status left. Otherwise, a worktree that cannot be asked among it,
+  it is git's refusal. git's wording is never read: it is localized and
+  has changed.
 - **setUpstream**: `git branch --set-upstream-to=<ref> <b>`, `<ref>` the
   full `refs/heads/<x>` for a local upstream (`.`) and
   `refs/remotes/<r>/<x>` otherwise.
@@ -609,6 +616,14 @@ def emptyTreeArguments : Array String :=
 /-- The arguments that check that a local branch named `branch` exists. -/
 def branchExistsArguments (branch : String) : Array String :=
   #["rev-parse", "--verify", "--quiet", s!"refs/heads/{branch}"]
+
+/-- The arguments that print, run in a worktree, the absolute paths of the
+files of its git directory that are there while a rebase of either backend
+or a bisect is in progress in it, one a line: the ones git's branch.c reads
+to count a branch a worktree rebases or bisects as checked out there. -/
+def busyArguments : Array String :=
+  #["rev-parse", "--path-format=absolute", "--git-path", "rebase-merge/head-name", "--git-path",
+    "rebase-apply/head-name", "--git-path", "BISECT_START"]
 
 /-- The arguments that delete the local branch `branch`, forced (`-D`) or
 not (`-d`, refused for a branch not fully merged); git refuses either while
@@ -1071,10 +1086,30 @@ def runSwitch (git : String) (root : System.FilePath) (arguments : Array String)
   return written
       (outcome (← Process.runWithin (worktreeCommand git root arguments) statusOutput worktreeTime))
 
+/-- Whether a rebase or a bisect may be in progress in the worktree at
+`worktree`: whether any file `busyArguments` names is there, or it cannot
+be told (git refused, printed other than three absolute paths, or a stamp
+was refused). -/
+def mayBeBusy (git : String) (worktree : System.FilePath) : JobM Bool := do
+  let .ok ran ← run git worktree busyArguments | return true
+  let paths := ((File.decodeBytes ran.stdout).splitOn "\n").filter (!·.isEmpty)
+  if paths.length != 3 then
+    return true
+  for path in paths do
+    match ← File.stamp path with
+    | .ok none =>
+      pure ()
+    | _ =>
+      return true
+  return false
+
 /-- Deletes a branch as `spec` asks ("`deleteBranch`", in the module docs): a
 delete without force git refuses with status 1 is `notMerged` when the
-branch exists and no worktree has it checked out, the only refusal of that
-status git's branch.c has left; any other refusal is git's. -/
+branch exists, no worktree has it checked out, and no worktree may be
+rebasing or bisecting (`mayBeBusy`), since git's branch.c counts a branch
+a worktree rebases or bisects as checked out there, though the worktree
+list shows that worktree detached; that leaves a not fully merged branch
+the only refusal of that status. Any other refusal is git's. -/
 def deleteBranchIn (git : String) (root : System.FilePath) (spec : DeleteSpec) :
     JobM (Except Error Unit) := do
   match ← run git root (deleteBranchArguments spec.name spec.force) with
@@ -1084,13 +1119,17 @@ def deleteBranchIn (git : String) (root : System.FilePath) (spec : DeleteSpec) :
     if spec.force then
       return .error (.failed (.code 1) output)
     let exists_ := (← run git root (branchExistsArguments spec.name)) matches .ok _
-    let checkedOut :=
+    let worktrees :=
       match parsed Plumbing.parseWorktrees (← run git root worktreeListArguments) with
-      | .ok worktrees => worktrees.any (·.head == .branch spec.name)
-      | .error _ => true
-    if exists_ && !checkedOut then
-      return .error (.notMerged spec.name output)
-    else
+      | .ok worktrees => some worktrees
+      | .error _ => none
+    match worktrees with
+    | some worktrees =>
+      if exists_ && !worktrees.any (·.head == .branch spec.name) then
+        if !(← worktrees.anyM fun worktree => mayBeBusy git worktree.path) then
+          return .error (.notMerged spec.name output)
+      return .error (.failed (.code 1) output)
+    | none =>
       return .error (.failed (.code 1) output)
   | .error error =>
     return .error error

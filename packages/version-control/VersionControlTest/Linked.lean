@@ -32,8 +32,10 @@ modules of the core:
   one check of the `N`, its `P` properties run `L` at a time;
 - `versionControlChecks` (the same module): what only git makes, a
   branch's change asked from two worktrees, a status read of files added
-  with intent to add, what to watch in a linked worktree, and a commit's
-  message under a config that strips one.
+  with intent to add, what to watch in a linked worktree, a commit's
+  message under a config that strips one, and a delete of a branch a
+  linked worktree is rebasing or bisecting read as git's refusal, not as
+  not fully merged.
 
 The buffers' checks over real git (`statusBufferChecks`,
 `reviewBufferChecks`, `historyBufferChecks`) and the gutter's through a

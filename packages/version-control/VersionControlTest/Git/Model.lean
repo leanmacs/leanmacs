@@ -204,7 +204,10 @@ meets `repository`: its status read prints `porcelain`; each of `writes`
 exits 0; `fileAt`'s two runs answer each file of `HEAD`, of the index (the
 empty revision) and of each named revision, its id and then its bytes; its first run exits 1 for each
 revision and path of `missing`; and `watched` prints the git and the common
-directories; its worktree list read prints `worktreePorcelain`; and the
+directories; its worktree list read prints `worktreePorcelain`, and the
+read in each worktree of what a rebase or a bisect leaves there
+(`Git.busyArguments`) three paths under its `.git` that the job model has
+no file at, so no worktree is busy; and the
 resolve of `HEAD` (`Git.resolveArguments`) prints `headId`, or exits 1 on
 an unborn branch, as `git rev-parse --verify --quiet` does, and the log of
 `headId` the status buffer's recent read asks for (`StatusTree.recentLimit`
@@ -243,6 +246,14 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
         | none => exits Git.headRefArguments] ++
       (repository.checkedOut.toArray.map fun branch =>
         script (Git.upstreamArguments branch) (repository.upstreamPrinted branch))
+  let busyReads : Array Process.Script :=
+    repository.worktreesOf.map fun worktree =>
+      let gitDir := worktree.path / ".git"
+      let paths :=
+        #[gitDir / "rebase-merge" / "head-name", gitDir / "rebase-apply" / "head-name",
+          gitDir / "BISECT_START"]
+      { command := Git.command git worktree.path Git.busyArguments
+        reply := ran (String.join (paths.toList.map (s!"{·}\n"))).toUTF8 }
   let ranges : Array Process.Script :=
     match repository.upstreamTip, repository.committed.isEmpty with
     | some tip, false =>
@@ -330,6 +341,7 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
               (repository.branchTip branch).map fun id =>
                 script (Git.branchExistsArguments branch) s!"{id}\n".toUTF8) ++
             upstreamReads ++
+            busyReads ++
             #[match repository.upstreamConfigPrinted with
               | some printed => script Git.upstreamConfigArguments printed
               | none => exits Git.upstreamConfigArguments] ++

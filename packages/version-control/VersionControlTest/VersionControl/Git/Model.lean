@@ -156,7 +156,7 @@ def gitModelChecks : List Check :=
             write (.pull { rebase := true }) == .finished (.ok ()) &&
             write (.push { forceWithLease := true }) == .finished (.ok ()) },
     { name :=
-        "the model prints each local branch's full ref, none for an unborn branch; the git implementation's branches on the job model are the model's, and the job model answers each local branch's existence read with its commit and each branch write in its writes"
+        "the model prints each local branch's full ref, none for an unborn branch; the git implementation's branches on the job model are the model's, and the job model answers each local branch's existence read with its commit, each worktree's busy read as no rebase or bisect in progress, and each branch write in its writes"
       run :=
         pure <|
           let repository :=
@@ -190,6 +190,7 @@ def gitModelChecks : List Check :=
             branches == .finished (.ok repository.branchesOf) &&
             exists_ "side" == .finished (.ok "s1\n") &&
             exists_ "main" == .finished (.ok "l1\n") &&
+            on (VersionControl.Git.mayBeBusy "git" "/r") == .finished false &&
             writes.all fun request =>
               match request with
               | .checkout target => write (.checkout target) == .finished (.ok ())
