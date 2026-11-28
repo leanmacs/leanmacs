@@ -91,7 +91,7 @@
 //! | Words | Then |
 //! |---|---|
 //! | the input: 0 closed, 1 a pipe | |
-//! | the framing of standard output: 0 lines, 1 bytes | |
+//! | the framing of standard output: 0 lines, 1 bytes, 2 Content-Length | |
 //! | the framing of standard error, the same | |
 //! | a run's words, whose limit is the bound | a run's string |
 //!
@@ -112,9 +112,12 @@
 //! A delivery's two buffers are its streams' bytes, the lines end to end
 //! without their line feeds, and the messages' bodies end to end without
 //! their headers. Messages (framing 2) are `editor-service`'s
-//! `Content-Length` framing, which an open's words do not spell yet: no
-//! child Lean opens delivers them, nor ends as a message too long (end
-//! 4).
+//! `Content-Length` framing. A child Lean opens with framing 2 is meant to
+//! be handed to a package's crate ([`editor_ffi_library_start`],
+//! [`editor_service::stream::take_over`]), which pulls its messages Rust
+//! to Rust. A job that reads one itself still gets deliveries with framing
+//! 2, or end 4: Lean decodes those as the child's failure, and its job
+//! port's adapter cancels the child.
 //!
 //! # The C functions
 //!
@@ -225,8 +228,8 @@ pub fn command_of(words: &[u8], strings: &[u8]) -> Option<(Command, u64)> {
 
 /// The command and the streaming that the words and the string of an open
 /// spell: three words, the input (0 closed, 1 a pipe), which only the
-/// streaming carries, and the framing of
-/// standard output and of standard error (0 lines, 1 bytes), then a run's
+/// streaming carries, and the framing of standard output and of standard
+/// error (0 lines, 1 bytes, 2 Content-Length), then a run's
 /// words, whose limit is read as the bound. `None` when they spell none.
 pub fn open_of(words: &[u8], strings: &[u8]) -> Option<(Command, Streaming)> {
     let mut reader = Reader::new(words.get(..24)?)?;
@@ -238,6 +241,7 @@ pub fn open_of(words: &[u8], strings: &[u8]) -> Option<(Command, Streaming)> {
     let framing = |word| match word {
         0 => Some(Framing::Lines),
         1 => Some(Framing::Bytes),
+        2 => Some(Framing::ContentLength),
         _ => None,
     };
     let out = framing(reader.word()?)?;
@@ -362,8 +366,8 @@ pub fn encoded(result: RunResult) -> Encoded {
 ///
 /// The match on `editor-service`'s [`Frames`] is exhaustive on purpose, as
 /// [`encoded_stream`]'s is: each framing crosses the C boundary as a word
-/// this function chooses. Messages (word 2) are a framing no child Lean
-/// opens yet: an open's framing words are 0 and 1 alone ([`open_of`]).
+/// this function chooses. Messages (word 2) are what a child opened with
+/// framing 2 delivers ([`open_of`]): `Content-Length` framing.
 fn frames_words(frames: Frames, words: &mut Vec<u64>) -> Vec<u8> {
     let counted = |framing, frames: Vec<Vec<u8>>, words: &mut Vec<u64>| {
         words.push(framing);
@@ -1083,7 +1087,11 @@ pub(crate) mod tests {
     /// as Lean lays them out.
     fn open_laid_out(command: &Command, streaming: Streaming) -> (Vec<u8>, String) {
         let (run, strings) = laid_out(command, streaming.bound);
-        let framing = |framing| u64::from(framing == Framing::Bytes);
+        let framing = |framing| match framing {
+            Framing::Lines => 0,
+            Framing::Bytes => 1,
+            Framing::ContentLength => 2,
+        };
         let mut words = buffer(&[
             u64::from(streaming.input == Input::Pipe),
             framing(streaming.out),
@@ -1119,6 +1127,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_open_reads_framing_two_as_content_length() {
+        for (out, err) in [
+            (Framing::ContentLength, Framing::Lines),
+            (Framing::Bytes, Framing::ContentLength),
+        ] {
+            let streaming = Streaming {
+                input: Input::Pipe,
+                out,
+                err,
+                bound: 4096,
+            };
+            let (words, strings) = open_laid_out(&full(), streaming);
+            assert_eq!(
+                open_of(&words, strings.as_bytes()),
+                Some((full(), streaming))
+            );
+        }
+    }
+
+    #[test]
     fn open_words_that_spell_no_open_are_refused() {
         let streaming = Streaming {
             input: Input::Pipe,
@@ -1129,9 +1157,16 @@ pub(crate) mod tests {
         let (words, strings) = open_laid_out(&full(), streaming);
         for word in 0..3 {
             let mut bad = words.clone();
-            bad[word * 8] = 2;
+            bad[word * 8] = 3;
             assert_eq!(open_of(&bad, strings.as_bytes()), None, "word {word}");
         }
+        let mut input = words.clone();
+        input[0] = 2;
+        assert_eq!(
+            open_of(&input, strings.as_bytes()),
+            None,
+            "an input word is 0 or 1 alone"
+        );
         assert_eq!(open_of(&words[..16], b""), None, "no run after them");
         assert_eq!(open_of(&[], b""), None);
         let mut longer = strings.clone();

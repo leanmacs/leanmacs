@@ -322,15 +322,17 @@ job reads as it comes and whose standard input it writes to (phase 2;
   which runs and streams leave unused, with no words and both streams in
   the buffers), a take (a status, words, a detail and both streams), a cancel,
   a shutdown and a readout of what is pending; and for a streaming child an
-  open (a run's words after its input and its two framings, with the bound
-  for the limit), a read, a write, a close of its input, a take of a wait's
+  open (a run's words after its input and its two framings, 0 lines, 1
+  bytes, 2 Content-Length, with the bound for the limit), a read, a write, a close of its input, a take of a wait's
   reply (the same record as a run's result, a delivery's two streams in its
   buffers) and a readout of whether it is held, for tests. A delivery's
   frames cross as words, each stream's framing (0 lines, 1 bytes, 2
   messages) and for lines and messages their count and lengths, and its end
   as a code (0 not yet, 1 exited, 2 a line too long, 3 failed, 4 a message
-  too long); framing 2 and code 4 are `Content-Length`'s, which an open's
-  words do not spell yet, so no child Lean opens produces them. One more C
+  too long); framing 2 and code 4 are `Content-Length`'s. Lean opens a
+  `Content-Length` child to hand to a package's crate, and decodes a
+  framing-2 delivery or an end 4 that reaches a job as the child's
+  failure, naming what arrived. One more C
   function, `editor_ffi_library_start`, which the entry point calls before
   Lean runs, provides the service as `editor-service`'s stream source
   ("Handing a streaming child to a package's crate, as built", below). In Lean a run is
@@ -471,12 +473,19 @@ that holds the process's one process service provides it:
 - Writes stay bytes: the consumer frames what it writes (an ACP line with
   its `\n`, an LSP header and body), and the writer writes every byte.
   Nothing in the service parses JSON.
-- **Reachable from Rust alone, for now.** `Service::open` takes it for
-  either stream, and the port, its fake and its contract cover it; the
-  open's words across the C boundary (framing 0 lines, 1 bytes) and Lean's
-  `Process.Framing` do not spell it yet. A delivery's messages would cross
-  as framing word 2 and a message too long as end code 4 ("Across the
-  boundary", above), which no child Lean opens produces yet.
+- **Opened from Lean, read in Rust** (built by lsp-diagnostics-runner
+  phase 2). `Service::open` takes it for either stream, and the port, its
+  fake and its contract cover it. A Lean job asks for it with
+  `Process.Framing.contentLength`, which crosses as framing word 2 of an
+  open (`editor-ffi`'s `open_of`), and hands the child to a package's
+  crate, which pulls whole message bodies. A job that reads such a child
+  itself gets the child's failure: the bindings decode a delivery's
+  framing word 2, or an end 4, as `End.failed` naming what arrived
+  ("Across the boundary", above), the job port's adapter then cancels the
+  child, and the process model answers such a read failed too. Echo's linked check, "the crate takes over a
+  Content-Length child a Lean job opened and receives each message whole"
+  (`tests/packages/echo/EchoTest/Linked/Echo/Real/Attach.lean`), pins the
+  hand-off on the real process service.
 
 **What pins it.**
 

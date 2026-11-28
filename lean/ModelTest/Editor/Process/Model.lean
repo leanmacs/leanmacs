@@ -318,6 +318,36 @@ def processChecks : List Check :=
         let (_, afterSecond, _) := afterRead.handle 0 none (.read ⟨1⟩)
         return heldAt started == some (10, some 10) && heldAt afterRead == some (10, some 20) &&
             heldAt afterSecond == some (5, none) },
+    { name :=
+        "the process model admits Content-Length framing at open; a read of such a child, once it has written, answers it failed with empty frames, its last delivery, forgetting it and recording it killed, and one that has written nothing waits as any child does"
+      run := do
+        let streaming : Process.Streaming :=
+          { input := true, stdout := .contentLength, bound := 64 }
+        let written : ProcessModel :=
+          { streams := #[{ command := sleeper, steps := #[.write .out "x".toUTF8, .awaitClosed] }] }
+        let (opened, started, _) := written.handle 0 none (.start sleeper streaming)
+        let (read, afterRead, _) := started.handle 0 none (.read ⟨1⟩)
+        let silent : ProcessModel :=
+          { streams := #[{ command := sleeper, steps := #[.awaitClosed] }] }
+        let (_, silentStarted, _) := silent.handle 0 none (.start sleeper streaming)
+        let (waits, _, _) := silentStarted.handle 0 none (.read ⟨1⟩)
+        let failed :=
+          match read with
+          | .ok delivery =>
+            delivery.stdout == .bytes .empty && delivery.stderr == .lines #[] &&
+              delivery.ended == some (.failed ProcessModel.contentLengthUnread)
+          | .error _ => false
+        let waited :=
+          match waits with
+          | .error (.failed detail) =>
+            detail == "the model's child waits for input that is never written"
+          | _ => false
+        let isOpened :=
+          match opened with
+          | .ok process => process.number == 1
+          | .error _ => false
+        return isOpened && failed && afterRead.children.isEmpty && afterRead.killed == #[sleeper] &&
+            waited },
     -- Seen to bite once by hand, on 2026-11-15: over the model as it was,
     -- which judged a partial line that fills the bound too long whatever
     -- the child did next, the first read ends the child and the check fails.

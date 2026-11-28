@@ -36,8 +36,8 @@ structure Reply where
 
 /-- What an attached request read of its child. -/
 structure Attached where
-  /-- The child's lines, then a last line that says how it ended or that it
-  was cancelled, joined by line feeds. -/
+  /-- The child's lines and messages, then a last line that says how it ended
+  or that it was cancelled, joined by line feeds. -/
   text : String
   /-- How many pulls it took. -/
   pulls : UInt32

@@ -1168,6 +1168,15 @@ def pausingStream (root : System.FilePath) : Process.StreamScript :=
   { command := pausing root
     steps := #[.write .out "one\n".toUTF8, .pause 500, .write .out "two\n".toUTF8] }
 
+/-- The script of a child that writes one `Content-Length` message, `hi`,
+and exits. -/
+def messageScript : String :=
+  "printf 'Content-Length: 2\\r\\n\\r\\nhi'"
+
+/-- What `messageScript` writes. -/
+def messageBytes : ByteArray :=
+  "Content-Length: 2\r\n\r\nhi".toUTF8
+
 /-- The properties every implementation of the job port's streaming process
 requests has. -/
 def streamProperties : List ProcessProperty :=
@@ -1278,7 +1287,18 @@ def streamProperties : List ProcessProperty :=
         return first.stdout == .lines (linesFrom ["one"]) && first.stderr == .lines #[] &&
             first.ended.isNone &&
             linesOf rest .out == linesFrom ["two"] &&
-            endOf rest == some (.exited (.code 0)) }]
+            endOf rest == some (.exited (.code 0)) },
+    -- Seen to bite once by hand, on 2026-11-28: with the bindings' decode
+    -- of framing word 2 removed, the read of the real service's delivery
+    -- is refused, since its words spell no frames, and the property fails
+    -- there.
+    { name :=
+        "a child opened with Content-Length framing that its job reads itself ends as failed, its stream's frames empty"
+      streams := fun root => #[writes (sh root messageScript) messageBytes]
+      holds := fun root => do
+        let child ← started (sh root messageScript) { stdout := .contentLength, bound := 64 }
+        let all ← toTheEnd child
+        return (endOf all matches some (.failed _)) && all.all (·.stdout == .bytes .empty) }]
 
 /-- The properties every implementation of the job port's process requests
 has. -/

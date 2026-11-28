@@ -938,7 +938,8 @@ and changes on disk:
     an untrusted directory `mise env` exits non-zero, which is this path.
 - **A streaming child is requests a job awaits, one at a time**:
   `Process.start` starts it with its input, how each output stream is
-  framed (lines or bytes) and its bound, and names it for the job;
+  framed (lines, bytes, or `Content-Length` messages for a child handed
+  to a package's crate) and its bound, and names it for the job;
   `Process.read` waits for the next delivery, every frame read and not yet
   taken, the last saying how the child ended; `Process.write` waits until
   its bytes are in the child's input, or is `inputClosed`; and

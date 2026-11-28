@@ -741,6 +741,12 @@ def takenHead (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessErro
   | .ok none =>
     return .error runNoResult
 
+/-- How the port's framing of a stream crosses in an open. -/
+def framingOf : Process.Framing → Ffi.StreamFraming
+  | .lines => .lines
+  | .bytes => .bytes
+  | .contentLength => .contentLength
+
 /-- The port's form of a stream's frames as the library delivered them. -/
 def framesOf : Ffi.StreamFrames → Process.Frames
   | .lines lines => .lines lines
@@ -878,8 +884,8 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
                     environment.set environment.unset command.directory.toString (word limit) input
                 | .start command streaming =>
                   let environment := command.environment
-                  Ffi.processesOpen id streaming.input (streaming.stdout == .bytes)
-                    (streaming.stderr == .bytes) command.program command.arguments environment.clear
+                  Ffi.processesOpen id streaming.input (framingOf streaming.stdout)
+                    (framingOf streaming.stderr) command.program command.arguments environment.clear
                     environment.set environment.unset command.directory.toString
                     (word streaming.bound)
                 | .read child => Ffi.processesRead (word child.number) id
@@ -927,9 +933,18 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
           return .error (streamRefusalOf reply)
         | .error refusal =>
           return .error refusal
-      | .read .. => do
+      | .read child => do
         match ← takenStream refused id with
         | .ok (.delivered stdout stderr ended) =>
+          -- A failed end is the child's last delivery: the runner forgets
+          -- the child, so it is cancelled here. The library has already
+          -- killed one whose read failed, and the cancel finds nothing; a
+          -- delivery the bindings decoded as failed (a `Content-Length`
+          -- child's messages, which a job does not read) leaves the child
+          -- running in the library, and the cancel kills and reaps it.
+          if ended matches some (.failed _) then
+            (discard <| Ffi.processesCancel (word child.number) : IO Unit).catchExceptions fun _ =>
+                pure ()
           return .ok
               { stdout := framesOf stdout, stderr := framesOf stderr, ended := ended.map endOf }
         | .ok reply =>

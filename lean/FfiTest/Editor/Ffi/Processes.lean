@@ -141,8 +141,8 @@ def processChecks (_ : Unit) : List Check :=
           let script := "echo one; read x; echo \"$x\"; read y; exit 4"
           unless
             ←
-              Editor.Ffi.processesOpen 1140 true false false "/bin/sh" #["-c", script] false #[] #[]
-                  directory.toString 1000000 do
+              Editor.Ffi.processesOpen 1140 true .lines .lines "/bin/sh" #["-c", script] false #[]
+                  #[] directory.toString 1000000 do
             return false
           let opened ← streamReply 1140
           unless ← Editor.Ffi.processesRead 1140 1141 do
@@ -179,7 +179,7 @@ def processChecks (_ : Unit) : List Check :=
           let before ← Editor.Ffi.processesPending
           unless
             ←
-              Editor.Ffi.processesOpen 1170 false false false "/bin/sh"
+              Editor.Ffi.processesOpen 1170 false .lines .lines "/bin/sh"
                   #["-c", "while :; do echo y; done"] false #[] #[] directory.toString 16 do
             return false
           -- Every step runs whatever the one before it found, so the cancel
@@ -196,8 +196,43 @@ def processChecks (_ : Unit) : List Check :=
           let forgotten ← Editor.Ffi.processesHeld 1170
           return opened == some .opened && held && unknown == 2 && cancelled && reaped &&
               forgotten == 2 },
+    -- Under lines framing the same child would deliver `Content-Length: 2\r`
+    -- as a line, so this bites if word 2 were read as anything else.
     { name :=
-        "a stream reply's words decode by its status: opened, written, input closed, each refusal, and a delivery's lines by their lengths, its bytes and each end"
+        "an open's framing word 2 is Content-Length framing: a child that writes one message, read by the bindings, comes back as the child's failure naming one message of 2 bytes on its standard output"
+      run :=
+        inOwnDirectory (targets := [filesFlushed, processesFlushed]) fun directory => do
+          unless
+            ←
+              Editor.Ffi.processesOpen 1190 false .contentLength .lines "/bin/sh"
+                  #["-c", "printf 'Content-Length: 2\\r\\n\\r\\nhi'"] false #[] #[]
+                  directory.toString 64 do
+            return false
+          let opened ← streamReply 1190
+          let mut failed := false
+          for wait in [1191:1200] do
+            unless ← Editor.Ffi.processesRead 1190 wait.toUInt64 do
+              break
+            let reply ← streamReply wait.toUInt64
+            if let some (.delivered (.bytes out) (.lines err) (some ended)) := reply then
+              failed :=
+                out.isEmpty && err.isEmpty &&
+                  (match ended with
+                  | .failed detail =>
+                    decide
+                      ((detail.splitOn
+                            "1 Content-Length messages of 2 bytes on its standard output").length >
+                        1)
+                  | _ => false)
+              break
+            unless reply matches some (.delivered _ _ none) do
+              break
+          -- The delivery read may not be its last: the cancel forgets it
+          -- either way, as a job's end would.
+          discard <| Editor.Ffi.processesCancel 1190
+          return opened == some .opened && failed },
+    { name :=
+        "a stream reply's words decode by its status: opened, written, input closed, each refusal, a delivery's lines by their lengths, its bytes and each end, and Content-Length messages or a message too long as the child's failure, naming what arrived"
       run :=
         pure
           (decodedStream 10 [] == some .opened && decodedStream 12 [] == some .written &&
@@ -215,15 +250,28 @@ def processChecks (_ : Unit) : List Check :=
             decodedStream 11 [0, 0, 0, 0, 2, 1, 64] ==
               some (.delivered (.lines #[]) (.lines #[]) (some (.lineTooLong .err 64))) &&
             decodedStream 11 [1, 1, 3] "EIO" ==
-              some (.delivered (.bytes .empty) (.bytes .empty) (some (.failed "EIO")))) },
+              some (.delivered (.bytes .empty) (.bytes .empty) (some (.failed "EIO"))) &&
+            decodedStream 11 [2, 2, 2, 3, 0, 0, 0] "" "hiabc".toUTF8 ==
+              some
+                (.delivered (.bytes .empty) (.lines #[])
+                  (some
+                    (.failed
+                      "the library delivered what a job does not read: 2 Content-Length messages of 5 bytes on its standard output; a child opened with Content-Length framing is a package's crate's to take over"))) &&
+            decodedStream 11 [0, 0, 0, 0, 4, 1, 64] ==
+              some
+                (.delivered (.lines #[]) (.lines #[])
+                  (some
+                    (.failed
+                      "the library delivered what a job does not read: a Content-Length message on its standard error longer than the bound of 64 bytes; a child opened with Content-Length framing is a package's crate's to take over")))) },
     { name :=
-        "a stream reply the bindings cannot read is an error: a status the table does not have, line lengths that do not add up, words left over, and words a status has none of"
+        "a stream reply the bindings cannot read is an error: a status the table does not have, line or message lengths that do not add up, words left over, and words a status has none of"
       run :=
         pure
           ((decodedStream 9 []).isNone && (decodedStream 0 [0, 3]).isNone &&
             (decodedStream 11 [0, 1, 4, 0, 0] "" "one".toUTF8).isNone &&
             (decodedStream 11 [0, 0, 0, 0, 0, 7]).isNone &&
             (decodedStream 11 [0, 0, 0, 0, 4]).isNone &&
+            (decodedStream 11 [2, 1, 4, 0, 0, 0] "" "hi".toUTF8).isNone &&
             (decodedStream 10 [1]).isNone) }]
 
 end FfiTest
