@@ -1,0 +1,55 @@
+# The crates lsp's library may be built from, checked by `mise run deny`
+# (AGENTS.md, "Test behaviour, never text"), which runs cargo-deny's bans
+# over this crate's own graph:
+#
+#   cargo deny --locked --manifest-path packages/lsp/rust/Cargo.toml \
+#     check --config packages/lsp/rust/deny.toml -D unused-wrapper bans
+#
+# Given the manifest of a workspace member, cargo-deny roots the graph at
+# that crate alone, so the graph is lsp's: its dependencies and its
+# dev-dependencies, and theirs, build edges included. An `allow` list that
+# is not empty refuses every crate it does not name ("crate '…' is not
+# explicitly allowed"), so this list is the whole of what lsp's library and
+# its tests may contain: the package wrapper and what the wrapper itself is
+# built from, `lsp-types` and `serde_json`, which lsp pins exactly, and the
+# rest of their tree, and no other crate of the editor's
+# (docs/design/language-servers.md, "The lsp crate, as built"). It holds
+# what the root `deny.toml` cannot: there, a crate nothing depends on
+# (`editor-ffi`, another package's crate) has no parent to name as a
+# wrapper, so an edge from lsp to it cannot be refused. Neither
+# `editor-service`, `editor-ffi`, `echo-service` nor `acp-service` is
+# named, so an edge to any of them, a dev-dependency's included, fails. The
+# root `deny.toml` still holds that lsp reaches the definitions and the
+# typed bounds through the wrapper alone, that no crate but lsp's depends on
+# `lsp-types`, and that `fluent-uri` is reached through `lsp-types` alone,
+# which an allow list cannot say.
+#
+# A crate added to lsp's graph, a third party's included, gets its entry
+# here in the commit of its edge, listed again from
+# `cargo tree -p lsp-service -e normal,build,dev --prefix none --target all`.
+# cargo-deny does not report an entry that matches no crate, so one is
+# taken out with the edge that needed it.
+
+[bans]
+multiple-versions = "allow"
+allow = [
+  { crate = "bitflags", reason = "a dependency of lsp-types' tree (lsp-types =0.97.0, pinned by the root lock): its 1.x, for the protocol's flag sets and fluent-uri's" },
+  { crate = "editor-package", reason = "the package wrapper, the one crate of the editor's lsp depends on" },
+  { crate = "editor-package-runtime", reason = "the runtime's C definitions, which the wrapper re-exports (`editor_package::raw`); no static" },
+  { crate = "editor-wait", reason = "the typed time bounds, which the wrapper re-exports (`editor_package::wait`); no static" },
+  { crate = "fluent-uri", reason = "the URI type of lsp-types (`lsp_types::Uri`), reached through it alone" },
+  { crate = "itoa", reason = "a dependency of serde_json's tree (=1.0.154, pinned by the root lock)" },
+  { crate = "lsp-service", reason = "lsp's crate itself, the root of the graph" },
+  { crate = "lsp-types", reason = "the Language Server Protocol's types, pinned exactly (=0.97.0), which lsp keeps inside its library" },
+  { crate = "memchr", reason = "a dependency of serde_json's tree (=1.0.154, pinned by the root lock)" },
+  { crate = "proc-macro2", reason = "a dependency of serde's derive macros, which lsp-types and serde_repr use" },
+  { crate = "quote", reason = "a dependency of serde's derive macros, which lsp-types and serde_repr use" },
+  { crate = "serde", reason = "the serialisation lsp-types derives for the protocol's messages" },
+  { crate = "serde_core", reason = "serde's own core" },
+  { crate = "serde_derive", reason = "serde's own derive macros" },
+  { crate = "serde_json", reason = "reads and writes the protocol's messages, and reads the replay test's fixtures (=1.0.154)" },
+  { crate = "serde_repr", reason = "a dependency of lsp-types' tree (lsp-types =0.97.0, pinned by the root lock): the protocol's integer enums" },
+  { crate = "syn", reason = "a dependency of serde's and serde_repr's derive macros" },
+  { crate = "unicode-ident", reason = "a dependency of serde's derive macros, which lsp-types and serde_repr use" },
+  { crate = "zmij", reason = "a dependency of serde_json's tree (=1.0.154, pinned by the root lock)" },
+]

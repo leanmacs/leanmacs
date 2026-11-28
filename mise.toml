@@ -68,7 +68,7 @@ run = [
 ]
 
 [tasks.deny]
-description = "cargo-deny's bans over the dependency graph (deny.toml), stale `wrappers` errors; and over echo's and acp's crates' own graphs and that of the languages package's grammar-source crate, each of which may hold only the crates its deny.toml allows"
+description = "cargo-deny's bans over the dependency graph (deny.toml), stale `wrappers` errors; and over echo's, acp's and lsp's crates' own graphs and that of the languages package's grammar-source crate, each of which may hold only the crates its deny.toml allows"
 run = [
   "cargo deny --locked check -D unused-wrapper bans",
   # echo's library is built from the package wrapper and nothing else of
@@ -86,6 +86,10 @@ run = [
   # grammars and their trees, and nothing else
   # (packages/languages/rust/deny.toml).
   "cargo deny --locked --manifest-path packages/languages/rust/Cargo.toml check --config packages/languages/rust/deny.toml -D unused-wrapper bans",
+  # lsp's library as acp's is: the package wrapper, lsp-types, serde_json
+  # and their tree, and nothing else of the editor's
+  # (packages/lsp/rust/deny.toml).
+  "cargo deny --locked --manifest-path packages/lsp/rust/Cargo.toml check --config packages/lsp/rust/deny.toml -D unused-wrapper bans",
 ]
 
 [tasks.doc]

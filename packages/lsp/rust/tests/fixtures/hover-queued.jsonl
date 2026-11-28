@@ -1,0 +1,14 @@
+{"lean":{"start":{"root":"/work/example","language":"lean"}}}
+{"client":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":null,"rootUri":"file:///work/example","workspaceFolders":[{"uri":"file:///work/example","name":"example"}],"capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]},"textDocument":{"synchronization":{"dynamicRegistration":false,"didSave":true},"publishDiagnostics":{"versionSupport":true},"hover":{"contentFormat":["markdown","plaintext"]}},"window":{"workDoneProgress":true},"workspace":{"configuration":true,"workspaceFolders":true}}}}}
+{"server":{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"typeDefinitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"foldingRangeProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","variable"],"tokenModifiers":[]},"full":true,"range":true},"codeActionProvider":{"resolveProvider":true},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"Lean 4 Server","version":"0.3.0"}}}}
+{"client":{"jsonrpc":"2.0","method":"initialized","params":{}}}
+{"lean":{"open":{"path":"/work/example/Main.lean","version":1,"text":"def x : Nat := \"a\"\n"}}}
+{"client":{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///work/example/Main.lean","languageId":"lean","version":1,"text":"def x : Nat := \"a\"\n"}}}}
+{"lean":{"hover":{"path":"/work/example/Main.lean","line":0,"character":4}}}
+{"client":{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///work/example/Main.lean"},"position":{"line":0,"character":4}}}}
+{"server":{"jsonrpc":"2.0","id":1,"result":{"contents":{"kind":"markdown","value":"first"}}}}
+{"lean":{"hover":{"path":"/work/example/Main.lean","line":0,"character":4}}}
+{"client":{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":1}}}
+{"client":{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///work/example/Main.lean"},"position":{"line":0,"character":4}}}}
+{"server":{"jsonrpc":"2.0","id":2,"result":{"contents":{"kind":"markdown","value":"```lean\nx : Nat\n```"},"range":{"start":{"line":0,"character":4},"end":{"line":0,"character":5}}}}}
+{"lean":{"next":{}}}

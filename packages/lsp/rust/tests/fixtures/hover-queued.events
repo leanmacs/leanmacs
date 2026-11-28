@@ -1,0 +1,6 @@
+started	session=1	encoding=utf16	sync=incremental
+sent
+asked	request=1
+asked	request=2
+state	progress=checking
+hover	request=2	encoding=utf16	contents=```lean\nx : Nat\n```	startLine=0	startCharacter=4	stopLine=0	stopCharacter=5
