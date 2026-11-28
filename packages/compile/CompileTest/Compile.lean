@@ -1061,7 +1061,61 @@ def compileLocationChecks : List Check :=
               currentOf back placeR == none &&
               fileOf back ⟨0⟩ == some "/r/src/a.lean" &&
               headsOf back ⟨0⟩ == headsOf ran ⟨0⟩ &&
-              headsOf back ⟨1⟩ == headsOf ran ⟨1⟩ }]
+              headsOf back ⟨1⟩ == headsOf ran ⟨1⟩ },
+    -- As the plan review asked (review 2026-11-28-0350-5451): the run's one
+    -- location arrives only with the child's end, so the run's `finished`,
+    -- not its output command, is what says the run got output last.
+    { name :=
+        "run criterion 8: after a compile and then a run whose only line comes with its end, next-error from a file buffer steps the run's list, and the compile's list and current location are unchanged; next-error from the compilation buffer steps the compile's own list"
+      run :=
+        pure <|
+          match compileDriver with
+          | none => false
+          | some driver =>
+            let scripted :=
+              withStreams driver
+                #[{ command := shellCommand "/r" "boom"
+                    steps := #[.write .err "src/main.rs:12:5: error: boom\n".toUTF8] }]
+            let compiled := drained (pressedOn (settledAfter scripted "C-o a") "C-k h")
+            let before := Compile.recordOf compiled.loop.state placeR
+            let ran := drained (ranLine compiled "boom")
+            let run (driver : TestDriver) := Compile.recordOf driver.loop.state placeR .run
+            let fromFile := drained (pressedOn ran "C-k n")
+            let past := drained (pressedOn fromFile "C-o a C-k n")
+            let fromCompilation := drained (pressedOn past "C-k o C-k n")
+            let after := Compile.recordOf fromFile.loop.state placeR
+            before.locations.size == 4 && ran.posting.isEmpty &&
+              (run ran).locations.map (·.file.toString) == #["/r/src/main.rs"] &&
+              after.latest == .run &&
+              fileOf fromFile ⟨0⟩ == some "/r/src/main.rs" &&
+              headsOf fromFile ⟨0⟩ == some #[135] &&
+              (run fromFile).current == some 0 &&
+              after.locations == before.locations &&
+              after.current == before.current &&
+              echoOf past == some "next-error: no more locations in r@main" &&
+              currentOf past placeR == none &&
+              currentOf fromCompilation placeR == some 0 &&
+              (run fromCompilation).current == some 0 },
+    { name :=
+        "a record with a run's day, its end and the latest kind crosses as a tree and back; a tree written before them, with none of the three fields, reads with none, none and compile, so the stores keep their version"
+      run :=
+        let record : Compile.Record :=
+          { runs := 2, last := some ("cat {day}", "/r"), day := some "03"
+            ended := some (.exited (.signal 9), 1500), latest := .run }
+        let hows : List Compile.How :=
+          [.exited (.code 0), .exited (.code 1), .exited (.signal 9), .killed, .stopped "x",
+            .couldNotStart "y"]
+        let older : Value :=
+          match ({ runs := 1 } : Compile.Record).encode with
+          | .record fields =>
+            .record (fields.filter fun (name, _) => !["day", "ended", "latest"].contains name)
+          | tree => tree
+        pure
+          (Compile.Record.decode record.encode == some record &&
+            hows.all (fun how => Compile.How.decode how.encode == some how) &&
+            Compile.Record.decode older == some { runs := 1 } &&
+            Compile.store.version == 3 &&
+            Compile.directoryStore.version == 3) }]
 
 /-- The links mode as a package, its `setup` the core's `Links.setup`, as
 the package `link-commands` registers it. -/

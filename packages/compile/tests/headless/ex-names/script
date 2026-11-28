@@ -1,5 +1,6 @@
-# The six ex names of the compile mode, each typed on the ex line of an
-# editor that has compiled nothing: every name reaches its command, which
+# The nine ex names of the compile mode and its run panel, each typed on
+# the ex line of an editor that has compiled and run nothing: every name
+# reaches its command, which
 # says what it has to say of an editor in that state. What it prints must
 # be exactly `expected`.
 #
@@ -50,3 +51,24 @@ key : Semicolon shift
 commit compile-command
 key <Enter> Enter -
 scene
+
+# `kill-run` stops the run in the `*run*` panel, and none is running.
+key : Semicolon shift
+commit kill-run
+key <Enter> Enter -
+scene
+
+# `run` reruns the workspace's run command, and none is kept, so it asks
+# for one, with the prompt `Run command: `, as `run-command` with no line
+# does. `<Escape>` cancels each, so nothing is started.
+key : Semicolon shift
+commit run
+key <Enter> Enter -
+scene
+key <Escape> Escape -
+
+key : Semicolon shift
+commit run-command
+key <Enter> Enter -
+scene
+key <Escape> Escape -

@@ -5,6 +5,7 @@ import CompileApiTest.Listing
 import CompileTest.Check
 import Editor.Config.Packages
 import Editor.Extension
+import Editor.Role
 
 /-!
 # Model tests: `Compile/Compiled.lean`
@@ -44,17 +45,17 @@ def compilePackageChecks : List Check :=
             (((CompileApiTest.contractChecks broken).filter (!·.2)).map (·.1) ==
               [s!"every contribution `{Compile.package.name}` registers has a marker"]) },
       { name :=
-          "the package compile binds the ex names compile, compile-command, recompile, kill-compilation, next-error and previous-error, in that order, each to a command it registers"
+          "the package compile binds the ex names compile, compile-command, recompile, kill-compilation, next-error, previous-error, run-command, run and kill-run, in that order, each to a command it registers"
         run :=
           let registered := Compile.package.registered
           pure
             (registered.ex.map (·.name) ==
                 #["compile", "compile-command", "recompile", "kill-compilation", "next-error",
-                  "previous-error"] &&
+                  "previous-error", "run-command", "run", "kill-run"] &&
               registered.ex.all fun binding =>
                 registered.commands.any (·.name == binding.command)) },
       { name :=
-          "the package compile is accepted alone and registers, for the owner compile: compile, compile-command, recompile, compile-confirm, kill-compilation, compilation-output, next-error, previous-error, compile-goto-error and compile-visit; the job compile-run and no job compile-list; the mode compilation; the ex names compile and compile-command, which take text, and recompile, kill-compilation, next-error and previous-error, each bound to the command of its name; no key; and cargo-mode, lake-mode and mise-mode as its contributions, in that order"
+          "the package compile is accepted alone and registers, for the owner compile: compile, compile-command, recompile, compile-confirm, kill-compilation, compilation-output, next-error, previous-error, compile-goto-error and compile-visit, and the run's run, run-command, kill-run, run-output and run-tick; the jobs compile-run and run-clock and no job compile-list; the modes compilation and run, run's refresh run and its activate compile-goto-error; the ex names compile, compile-command and run-command, which take text, and recompile, kill-compilation, next-error, previous-error, run and kill-run, each bound to the command of its name; no key; and cargo-mode, lake-mode and mise-mode as its contributions, in that order"
         run :=
           let (state, refused) : Config.State Unit Unit × Array String :=
             Config.State.ofPackages #[Compile.package]
@@ -65,11 +66,21 @@ def compilePackageChecks : List Check :=
             (refused == #[] &&
               [Compile.compileName, Compile.commandName, Compile.recompileName, Compile.confirmName,
                     Compile.killName, Compile.outputName, Compile.nextName, Compile.previousName,
-                    Compile.gotoName, Compile.visitName].all
+                    Compile.gotoName, Compile.visitName, Compile.runName, Compile.runCommandName,
+                    Compile.killRunName, Compile.runOutputName, Compile.tickName].all
                 owned &&
               registry.jobs.map (fun entry => (entry.registration.name, entry.owner)) ==
-                #[(Compile.runJob, Compile.package.owner)] &&
+                #[(Compile.runJob, Compile.package.owner),
+                  (Compile.clockJob, Compile.package.owner)] &&
               (registry.mode? Compile.modeName).isSome &&
+              ((registry.mode? Compile.runModeName).map fun mode =>
+                  mode.roles.map fun (role, command) => (role.name, command)) ==
+                some
+                  [(Role.refresh.name, Compile.runName), (Role.activate.name, Compile.gotoName)] &&
+              registry.ex? "run-command" ==
+                some { name := "run-command", command := Compile.runCommandName, takes := .text } &&
+              (registry.ex? "run").map (·.command) == some Compile.runName &&
+              (registry.ex? "kill-run").map (·.command) == some Compile.killRunName &&
               registry.ex? "compile" ==
                 some { name := "compile", command := Compile.compileName, takes := .text } &&
               registry.ex? "compile-command" ==
@@ -86,7 +97,7 @@ def compilePackageChecks : List Check :=
                   (·.owner) ==
                 #[Compile.package.owner, Compile.package.owner, Compile.package.owner]) },
       { name :=
-          "the package compile's job compile-run is reported as stopped by a restart, and it registers no other reported job and none restarted by its owner"
+          "the package compile's job compile-run is reported as stopped by a restart, and it registers no other reported job, so not the run's clock run-clock, and none restarted by its owner"
         run :=
           let (state, _) : Config.State Unit Unit × Array String :=
             Config.State.ofPackages #[Compile.package]
