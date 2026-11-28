@@ -1048,7 +1048,20 @@ in the major mode `vc-status`.
   are its hunks, and an open hunk's are its lines. The model also says
   which node each row is, which is how every command finds the node under
   the cursor.
-- **Unpulled and Unpushed** follow the file sections when the branch has
+- **Stashes** follows the file sections when there is a stash: a heading
+  `Stashes (<n>)` and a row `  stash@{<i>} <message>` for each stash,
+  newest first, as magit draws them before its commit sections; with none
+  nothing is drawn. The recent read asks for them (`stashes`) after the
+  branches, and a refusal is said and draws none. The heading and the rows
+  are stops, a stash's parent is the heading, neither folds or has a place,
+  and a gone file section's place never resolves onto the heading. A stash
+  row opens the stash's commit in a review buffer, its change against its
+  first parent, the commit it was made on: the index's and the working
+  tree's changes as one tree; its untracked files, which are a third
+  parent's, are not shown. A stage, an unstage or a discard on a stash row
+  has no file. The stash transient's apply, pop and drop act on the stash
+  of the cursor's row ("Stashes", below).
+- **Unpulled and Unpushed** follow the Stashes section when the branch has
   an upstream: `Unpulled from <name> (<n>)`, the upstream's commits `HEAD`
   lacks, and `Unpushed to <name> (<n>)`, `HEAD`'s commits the upstream
   lacks, each a row `  <id8> <subject>` a commit, newest first, at most
@@ -1196,11 +1209,12 @@ in the major mode `vc-status`.
   read, each to show and to discard, the follow, the generation, the recent
   commits and whether `HEAD` was found unborn, the upstream, the unpulled
   and unpushed commits, the remotes and the local branches with their
-  upstreams, both from the recent read's one `branches`; its version is 6.
+  upstreams, both from the recent read's one `branches`, and the stashes;
+  its version is 7.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
-| `vc-status-visit` | `activate` | On a commit row of Unpulled, Unpushed or Recent commits, opens that commit's change in a review buffer, as the log's visit does; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
+| `vc-status-visit` | `activate` | On a commit row of Unpulled, Unpushed or Recent commits, opens that commit's change in a review buffer, as the log's visit does, and on a stash row the stash's change against the commit it was made on; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
 | `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
 | `vc-status-stage` | localleader `s` | Stages the cursor's heading's files, its file, its hunk or the selected lines of one hunk, or says why it stages nothing |

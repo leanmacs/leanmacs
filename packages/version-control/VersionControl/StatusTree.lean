@@ -39,7 +39,12 @@ does no I/O; the commands forward to it.
 - **A line** of an open hunk is a row: ` `, `-`, `+` or ` ` then the
   context before, a removed line, an added line or the context after,
   without its line feed.
-- **The commit sections** (`CommitSection`) follow the file sections, in
+- **The Stashes section** (`Input.stashes`) follows the file sections: a
+  heading row `Stashes (<n>)`, then a row `  stash@{<i>} <message>` for each
+  stash, newest first (`stashRows`), as magit draws them before its commit
+  sections. With no stash nothing is drawn. Neither row has a key, so
+  neither folds or has a place.
+- **The commit sections** (`CommitSection`) follow the Stashes section, in
   this order: with an upstream, **Unpulled** (`Input.unpulled`, the
   upstream's commits `HEAD` lacks), a heading row `Unpulled from <name>
   (<n>)`, and **Unpushed** (`Input.unpushed`, `HEAD`'s commits the
@@ -90,8 +95,8 @@ place, else its last drawn child, the sibling before it, else the parent
 itself. So a gone hunk goes to the hunk now at its index, a gone only hunk
 to its file, also while the file's diff is not read yet, and a gone section
 to the section now at its index; the head row only when no file section is
-left: the head's children are the file sections, never a commit section's
-heading.
+left: the head's children are the file sections, never the Stashes heading
+or a commit section's heading.
 
 ## Toggle
 
@@ -101,23 +106,26 @@ not read (`Toggled.fetch`); on a hunk's header it flips the hunk; on a
 line it closes the line's hunk and puts the cursor on its header. An
 unmerged file does not open: the folds stay as they were and it says
 `vc-status-toggle: <path> is unmerged; resolve its conflicts in the
-file`. On a head row, a commit section's heading and a commit row nothing
-changes.
+file`. On a head row, a commit section's heading, a commit row, the Stashes
+heading and a stash row nothing changes.
 
 ## Motions
 
-The stops are the section, file and hunk rows, the commit sections'
-headings and their commit rows (`Node.isStop`). Next goes to the first stop below
+The stops are the section, file and hunk rows, the Stashes heading and
+its stash rows, the commit sections' headings and their commit rows
+(`Node.isStop`). Next goes to the first stop below
 (`nextStop`), previous to the nearest above (`previousStop`), and parent
 from a line to its hunk, from a hunk to its file, from a file to its
-section's heading and from a commit to its section's heading
-(`parentRow`); a section, a commit section's heading and the head have none.
+section's heading, from a stash to the Stashes heading and from a commit to
+its section's heading (`parentRow`); a section, the Stashes heading, a
+commit section's heading and the head have none.
 `none` is to stay put.
 
 ## Faces
 
-Each span covers its row's bytes, not its line feed: a heading, the commit
-sections' among them, takes `vc-status.section` (`sectionFace`), a hunk header `diff.hunk-header`
+Each span covers its row's bytes, not its line feed: a heading, the Stashes
+heading and the commit sections' among them, takes `vc-status.section`
+(`sectionFace`), a hunk header `diff.hunk-header`
 (`hunkHeaderFace`), a removed line `diff.removed` and an added line
 `diff.added` (`removedFace`, `addedFace`, `VersionControl/Hunk.lean`).
 
@@ -295,29 +303,34 @@ inductive Node where
   | commits (part : CommitSection) (count : Nat)
   /-- The commit `index` of a commit section, newest first. -/
   | commit (part : CommitSection) (index : Nat) (entry : LogEntry)
+  /-- The Stashes section's heading, with the count of its rows. -/
+  | stashes (count : Nat)
+  /-- The stash `stash@{index}`, newest first. -/
+  | stash (index : Nat) (stash : Stash)
   deriving DecidableEq, Repr
 
 /-- The key of a node that opens and closes; none for the head and a
 line. -/
 def Node.key? : Node → Option NodeKey
-  | .head | .commits .. | .commit .. => none
+  | .head | .commits .. | .commit .. | .stashes _ | .stash .. => none
   | .section kind _ => some (.section kind)
   | .file kind shown => some (.file kind shown.path)
   | .hunk kind shown _ anchor _ => some (.hunk kind shown.path anchor)
   | .line .. => none
 
 /-- Whether the motions stop on a node: a section, a file, a hunk, a commit
-section's heading or a commit. -/
+section's heading, a commit, the Stashes heading or a stash. -/
 def Node.isStop : Node → Bool
-  | .section .. | .file .. | .hunk .. | .commits .. | .commit .. => true
+  | .section .. | .file .. | .hunk .. | .commits .. | .commit .. | .stashes _ | .stash .. => true
   | _ => false
 
-/-- How deep a node is in the tree: the head 0, a section and a commit
-section's heading 1, a file and a commit 2, a hunk 3 and a line 4. -/
+/-- How deep a node is in the tree: the head 0, a section, a commit
+section's heading and the Stashes heading 1, a file, a commit and a stash
+2, a hunk 3 and a line 4. -/
 def Node.depth : Node → Nat
   | .head => 0
-  | .section .. | .commits .. => 1
-  | .file .. | .commit .. => 2
+  | .section .. | .commits .. | .stashes _ => 1
+  | .file .. | .commit .. | .stash .. => 2
   | .hunk .. => 3
   | .line .. => 4
 
@@ -410,6 +423,8 @@ structure Input where
   unpulled : Array LogEntry := #[]
   /-- `HEAD`'s commits the upstream lacks, newest first, as read. -/
   unpushed : Array LogEntry := #[]
+  /-- The stashes, newest first, as read. -/
+  stashes : Array Stash := #[]
   deriving DecidableEq, Repr
 
 /-- The status buffer drawn: its text, the node of each row, and the spans
@@ -457,6 +472,16 @@ def commitRows (upstream : String) (part : CommitSection) (entries : Array LogEn
     #[(heading, .commits part entries.size, some sectionFace)] ++
       entries.zipIdx.map fun (entry, index) =>
         (s!"  {shortId entry.id} {entry.authored.subject}", .commit part index entry, none)
+
+/-- The rows of the Stashes section of `stashes`: none when there is none,
+else its heading with its count, then a row `stash@{i} <message>` of each
+stash. -/
+def stashRows (stashes : Array Stash) : Array (String × Node × Option FaceName) :=
+  if stashes.isEmpty then #[]
+  else
+    #[(s!"Stashes ({stashes.size})", .stashes stashes.size, some sectionFace)] ++
+      stashes.zipIdx.map fun (stash, index) =>
+        (s!"  stash@\{{index}} {stash.message}", .stash index stash, none)
 
 /-- The row of `file` in the section `kind` ("The tree", in the module
 docs). -/
@@ -508,6 +533,7 @@ def rows (input : Input) : Array (String × Node × Option FaceName) :=
               if input.folds.isOpen (.hunk kind file.path anchor) then
                 for ((text, face), row) in (lineRows hunk).zipIdx do
                   rows := rows.push (text, .line kind file index row, face)
+    rows := rows ++ stashRows input.stashes
     if let some upstream := input.upstream then
       rows := rows ++ commitRows upstream.name .unpulled input.unpulled
       rows := rows ++ commitRows upstream.name .unpushed input.unpushed

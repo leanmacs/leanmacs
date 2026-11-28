@@ -44,7 +44,7 @@ def statusViewChecks : List Check :=
   let file (path : String) (state : VersionControl.FileState) : VersionControl.FileStatus :=
     { path, state }
   [{  name :=
-        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits, the remotes and the local branches with their upstreams is the record its tree decodes to, at version 6; a local upstream not found too"
+        "a record with a head, folds, the hunks of two files as read to show and to discard, one of them a line with no line feed at its end, a follow, a generation, an upstream, the unpulled and unpushed commits, the remotes, the local branches with their upstreams and the stashes is the record its tree decodes to, at version 7; a local upstream not found too"
       run :=
         let record : VersionControl.StatusRecord :=
           { buffer := some 3, head := .branch "main", files
@@ -84,13 +84,16 @@ def statusViewChecks : List Check :=
               #[{ name := "origin", branches := #["feature/x", "main"] }, { name := "empty" }]
             branches :=
               #[{ name := "main", upstream := some ⟨"origin", "team/main"⟩ }, { name := "side" },
-                { name := "topic", upstream := some ⟨".", "main"⟩ }] }
+                { name := "topic", upstream := some ⟨".", "main"⟩ }]
+            stashes :=
+              #[{ id := "s2", message := "On main: two \"quoted\"" },
+                { id := "s1", message := "WIP on (no branch): c1 é" }] }
         let local_ : VersionControl.Upstream := { name := "base", remote := none, branch := "base" }
         pure <|
           VersionControl.StatusRecord.decode? record.encode == some record &&
             VersionControl.StatusRecord.decode? { record with upstream := some local_ }.encode ==
               some { record with upstream := some local_ } &&
-            VersionControl.statusStore.version == 6 &&
+            VersionControl.statusStore.version == 7 &&
             VersionControl.StatusRecord.decode? ({} : VersionControl.StatusRecord).encode ==
               some {} },
     { name :=
@@ -1315,5 +1318,86 @@ def statusSectionChecks : List Check :=
                   namedText staged statusBufferName == some criterionShown)
                 s!"{echoOf staged} {repr (statusRecordOf staged).follow} {repr (gitStarted staged)}" }] ++
       recentSectionChecks ++ upstreamSectionChecks
+
+/-- The Stashes section as `stashedRepository` draws it: its heading and its
+two stashes, newest first. -/
+def stashesBlock : String :=
+  "Stashes (2)\n  stash@{0} On main: two\n  stash@{1} On main: one\n"
+
+/-- The checks of the Stashes section (`VersionControl/Status.lean`, "The
+recent read"; `VersionControl/StatusTree.lean`, "The tree"), on the loop's
+driver over the editor's models, the job model and the model of a
+repository in `/r`. -/
+def stashSectionChecks : List Check :=
+  [{  name :=
+        "criterion 2: the status buffer shows a Stashes section listing each stash, newest first, after the last file section and before the commit sections, and the record keeps both, in that order"
+      run :=
+        match statusDriverOf stashedRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let text := (namedText shown statusBufferName).getD ""
+          match text.splitOn stashesBlock with
+          | [above, below] =>
+            saw
+              (above.endsWith "Staged changes (1)\n  added: a.txt\n" &&
+                below.startsWith "Unpushed to origin/main (1)\n" &&
+                below.contains "Recent commits\n" &&
+                (statusRecordOf shown).stashes == stashedRepository.stashes &&
+                stashedRepository.stashes.map (·.message) == #["On main: two", "On main: one"])
+              s!"{repr text}"
+          | _ => saw false s!"{repr text}" },
+    { name := "a repository with no stash draws no Stashes heading, and its record keeps none"
+      run :=
+        match statusDriverOf remoteRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let text := (namedText shown statusBufferName).getD ""
+          saw (!text.contains "Stashes" && (statusRecordOf shown).stashes.isEmpty)
+            s!"{repr text}" },
+    { name := "a stashes read refused is said, draws no Stashes section, and keeps the other reads"
+      run :=
+        let reads : String → System.FilePath → VersionControl.Handler := fun _ _ => fun
+          | .stashes => pure (.error (.couldNotRun (.notFound "git")))
+          | request => VersionControl.Model.readHandler stashedRepository request
+        match statusDriverOf stashedRepository (reads := reads) with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let text := (namedText shown statusBufferName).getD ""
+          saw
+            (echoOf shown ==
+                some
+                  s!"vc-status: {(VersionControl.Error.couldNotRun (.notFound "git")).describe}" &&
+              !text.contains "Stashes" &&
+              text.contains "Recent commits\n" &&
+              (statusRecordOf shown).stashes.isEmpty)
+            s!"{repr text} {echoOf shown}" },
+    { name :=
+        "criterion 8: activating a stash row opens its change in a review buffer: the stash's commit against the commit it was made on, s.txt alone, not HEAD's commit's src/a.lean"
+      run :=
+        match reviewDriverOf stashedRepository with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let text := (namedText shown statusBufferName).getD ""
+          let id0 := (stashedRepository.stashes[0]?.map (·.id)).getD ""
+          match rowOf text "  stash@{0} On main: two" with
+          | none => saw false s!"{repr text}"
+          | some row =>
+            let visited := settledAfter shown s!"C-r {row} C-v v"
+            let focused := showingFocused visited
+            let record :=
+              focused.bind fun shown => VersionControl.reviewRecordOf visited.loop.state shown.id
+            let paths := (record.map fun record => record.hunks.map (·.path)).getD #[]
+            saw
+              (focused.map (·.buffer.name) ==
+                  some s!"*vc-review: r@main {VersionControl.shortId id0}*" &&
+                record.map (·.scope) == some (.commit id0) &&
+                !paths.isEmpty &&
+                paths.all (· == "s.txt") &&
+                !paths.contains "src/a.lean")
+              s!"{repr (focused.map (·.buffer.name))} {repr paths} {echoOf visited}" }]
 
 end VersionControlTest

@@ -75,14 +75,15 @@ on, and which a diff started before is dropped by; and `HEAD`'s recent
 commits and whether `HEAD` was found unborn, as the recent read last read
 them (`LogEntry.encode`, `Authored.encode`); the upstream the last read
 read (`Upstream.encode`); and the unpulled and unpushed commits, the
-remotes (`Remote.encode`) and the local branches with their upstreams
-(`LocalBranch.encode`), as the recent read last read them, the remotes for
-the fetch and push transients' prompts and the branches and remotes for
-the branch transient's. The buffer's
+remotes (`Remote.encode`), the local branches with their upstreams
+(`LocalBranch.encode`) and the stashes (`Stash.encode`), as the recent read
+last read them, the remotes for the fetch and push transients' prompts,
+the branches and remotes for the branch transient's, and the stashes for
+the Stashes section and the stash transient. The buffer's
 text is always the tree's render of the record (`StatusRecord.input`,
 `redraw`): every write of the record redraws it, each view keeping its
-cursor's row, and sets its spans. The store's version is 6 since the record
-took the local branches; it is not kept across a restart.
+cursor's row, and sets its spans. The store's version is 7 since the record
+took the stashes; it is not kept across a restart.
 
 ## The recent read
 
@@ -92,8 +93,8 @@ After each read is written (`shown`), the job `vc-status-recent`
 its generation and whether the status it read has an upstream whose
 commit is there (`RecentOrder`). It runs one program (`recentProgram`,
 read as a `RecentRead`): `log "HEAD"` of `StatusTree.recentLimit` (10)
-commits, `branches`, which holds the remotes too, and with an upstream the
-two ranges, `logRange "HEAD"
+commits, `branches`, which holds the remotes too, `stashes`, and with an
+upstream the two ranges, `logRange "HEAD"
 "@{upstream}"`, the unpulled, and `logRange "@{upstream}" "HEAD"`, the
 unpushed, each of `StatusTree.upstreamLimit` (100) commits, through an
 implementation that is a parameter, git's by default, as the log's is
@@ -103,9 +104,10 @@ and drawn, the record not unborn; `HEAD` refused as not a commit
 (`Error.notACommit "HEAD"`) keeps none, says nothing and marks the record
 `unborn`, which the commit transient's amending commands read; any other
 refusal keeps none and is said, `vc-status: <describe>`. The branches'
-local branches and remotes and the ranges are kept, the ranges none when
-not asked; a refusal of the branches or of a range is said the same and
-leaves that part empty, the branches' both. The record is
+local branches and remotes, the stashes and the ranges are kept, the
+ranges none when not asked; a refusal of the branches, of the stashes or
+of a range is said the same and leaves that part empty, the branches'
+both. The record is
 written with `keep`, so the buffer is redrawn and a follow moved, but only
 when what is drawn changes. Until it lands, the rows the last read drew
 stay drawn: a read keeps them, and writes only the upstream the status
@@ -140,13 +142,17 @@ read with the files.
   buffer`, as each command below does.
 - **The cursor's node** (`cursorNode`) is the tree's node of the cursor's
   row; its file is a file's, a hunk's or a line's. On the head or a
-  heading, a commit section's among them, `vc-status-visit` says
-  `vc-status: no file on this line`, and so do the stage, unstage and
-  discard on any row of a commit section.
+  heading, a commit section's and the Stashes heading among them,
+  `vc-status-visit` says `vc-status: no file on this line`, and so do the
+  stage, unstage and discard on any row of a commit section or of the
+  Stashes section.
 - **`vc-status-visit`** (`visitName`, the mode's `activate`): on a commit
   row of any commit section it opens that commit's change in a review buffer,
   as the log's visit does, through the opener compiled code hands it
-  (`openCommit`: `startCommitReview`, which this module cannot import);
+  (`openCommit`: `startCommitReview`, which this module cannot import); on
+  a stash row it opens the stash's commit the same way, its change against
+  its first parent, the commit it was made on: the index's and the working
+  tree's changes as one tree, its untracked files not shown;
   elsewhere it opens the
   cursor's node's file at `<root>/<path>` in the window, at its first row
   (the files implementation's `visit`, `FilesApi.files?`; with none it says
@@ -610,6 +616,15 @@ def LocalBranch.decode? : Value → Option LocalBranch
   | .list [.str name, .null] => some { name }
   | _ => none
 
+/-- A stash as a tree: its id and its message. -/
+def Stash.encode (stash : Stash) : Value :=
+  .list [.str stash.id, .str stash.message]
+
+/-- The stash a tree is (`Stash.encode`), if it is one. -/
+def Stash.decode? : Value → Option Stash
+  | .list [.str id, .str message] => some { id, message }
+  | _ => none
+
 /-- Whose cursor follows which node across the read after a write ("The
 commands", in the module docs). -/
 structure Follow where
@@ -670,6 +685,9 @@ structure StatusRecord where
   /-- The local branches with their upstreams, as the recent read last read
   them, which the branch transient's prompts offer. -/
   branches : Array LocalBranch := #[]
+  /-- The stashes, newest first, as the recent read last read them, which
+  the Stashes section draws and the stash transient acts on. -/
+  stashes : Array Stash := #[]
   deriving DecidableEq, Repr
 
 /-- A record as a tree. -/
@@ -692,7 +710,8 @@ def StatusRecord.encode (record : StatusRecord) : Value :=
       ("unpulled", .list (record.unpulled.toList.map (·.encode))),
       ("unpushed", .list (record.unpushed.toList.map (·.encode))),
       ("remotes", .list (record.remotes.toList.map (·.encode))),
-      ("branches", .list (record.branches.toList.map (·.encode)))]
+      ("branches", .list (record.branches.toList.map (·.encode))),
+      ("stashes", .list (record.stashes.toList.map (·.encode)))]
 
 /-- The record a tree is (`StatusRecord.encode`), if it is one. -/
 def StatusRecord.decode? : Value → Option StatusRecord
@@ -702,7 +721,7 @@ def StatusRecord.decode? : Value → Option StatusRecord
         ("diffs", .list diffs), ("follow", follow), ("generation", .nat generation),
         ("recent", .list recent), ("unborn", .bool unborn), ("upstream", upstream),
         ("unpulled", .list unpulled), ("unpushed", .list unpushed), ("remotes", .list remotes),
-        ("branches", .list branches)] =>
+        ("branches", .list branches), ("stashes", .list stashes)] =>
     do
     let buffer ←
       match buffer with
@@ -735,14 +754,15 @@ def StatusRecord.decode? : Value → Option StatusRecord
         unpulled := ← unpulled.toArray.mapM LogEntry.decode?
         unpushed := ← unpushed.toArray.mapM LogEntry.decode?
         remotes := ← remotes.toArray.mapM Remote.decode?
-        branches := ← branches.toArray.mapM LocalBranch.decode? }
+        branches := ← branches.toArray.mapM LocalBranch.decode?
+        stashes := ← stashes.toArray.mapM Stash.decode? }
   | _ => none
 
 /-- What the tree draws of `record` for the workspace labelled `label`. -/
 def StatusRecord.input (record : StatusRecord) (label : String) : StatusTree.Input :=
   { label, head := record.head, files := record.files, diffs := record.diffs, folds := record.folds,
     recent := record.recent, upstream := record.upstream, unpulled := record.unpulled
-    unpushed := record.unpushed }
+    unpushed := record.unpushed, stashes := record.stashes }
 
 /-- Whether every file of `record` that is open, in a section that expands,
 has its hunks read: then a follow has gone where it goes ("The commands", in
@@ -755,7 +775,7 @@ def StatusRecord.settled (record : StatusRecord) : Bool :=
 
 /-- A workspace's record of its status buffer. -/
 def statusStore : Store StatusRecord :=
-  { name := "vc-status", version := 6, initial := {}, encode := StatusRecord.encode
+  { name := "vc-status", version := 7, initial := {}, encode := StatusRecord.encode
     decode := StatusRecord.decode? }
 
 /-- The kept status buffer of `record`, while its number still names a
@@ -1260,38 +1280,41 @@ def startFetch (read : ReadOrder) (generation : Nat) (kind : StatusTree.SectionK
     message s!"{statusName}: {refusal.describe}"
 
 /-- What the recent read read ("The recent read", in the module docs):
-`HEAD`'s log, the branches with the remotes, and, when asked, the unpulled
-and the unpushed ranges. -/
+`HEAD`'s log, the branches with the remotes, the stashes, and, when asked,
+the unpulled and the unpushed ranges. -/
 structure RecentRead where
   /-- `HEAD`'s last commits. -/
   log : Except Error (Array LogEntry)
   /-- The local branches and the remotes. -/
   branches : Except Error Branches
+  /-- The stashes, newest first. -/
+  stashes : Except Error (Array Stash) := .ok #[]
   /-- The upstream's commits `HEAD` lacks and `HEAD`'s the upstream lacks;
   none when not asked. -/
   ranges : Option (Except Error (Array LogEntry) × Except Error (Array LogEntry)) := none
 
 /-- The program of the recent read: `HEAD`'s log of `StatusTree.recentLimit`
-commits, the branches with the remotes, and when `upstream` the ranges
-`HEAD..@{upstream}` and `@{upstream}..HEAD`, each of
+commits, the branches with the remotes, the stashes, and when `upstream`
+the ranges `HEAD..@{upstream}` and `@{upstream}..HEAD`, each of
 `StatusTree.upstreamLimit` commits. -/
 def recentProgram (upstream : Bool) : VersionControlM RecentRead := do
   let recent ← log "HEAD" StatusTree.recentLimit
   let branches ← branches
+  let stashes ← stashes
   if upstream then
     let unpulled ← logRange "HEAD" "@{upstream}" StatusTree.upstreamLimit
     let unpushed ← logRange "@{upstream}" "HEAD" StatusTree.upstreamLimit
-    return { log := recent, branches, ranges := some (unpulled, unpushed) }
+    return { log := recent, branches, stashes, ranges := some (unpulled, unpushed) }
   else
-    return { log := recent, branches }
+    return { log := recent, branches, stashes }
 
 /-- The command a finished recent read hands the loop ("The recent read", in
 the module docs): a record of another generation drops it; commits are kept
 and drawn; an unborn `HEAD` keeps none, says nothing and marks the record
 unborn; any other refusal keeps none and is said. The branches and the
-remotes, from one read, and the ranges are kept, the ranges none when not
-asked; a refusal of either is said and leaves it empty. The buffer is
-redrawn only when what it draws changes. -/
+remotes, from one read, the stashes and the ranges are kept, the ranges
+none when not asked; a refusal of any is said and leaves it empty. The
+buffer is redrawn only when what it draws changes. -/
 def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
   let location := Location.local order.read.root
   let old := (← editorState).workspaces.get statusStore location
@@ -1322,6 +1345,7 @@ def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
     | .error error =>
       message (failed error)
       pure (#[], #[])
+  let stashes ← said read.stashes
   let (unpulled, unpushed) ←
     match read.ranges with
     | some (unpulled, unpushed) =>
@@ -1330,7 +1354,7 @@ def recentShown (order : RecentOrder) (read : RecentRead) : EditorM Unit := do
       pure (#[], #[])
   let record :=
     { record with
-      remotes, branches, unpulled, unpushed }
+      remotes, branches, stashes, unpulled, unpushed }
   if record.input order.read.label == old.input order.read.label then
     discard <| Workspace.set statusStore location record
   else
@@ -1511,14 +1535,21 @@ def refreshCommand (call : Call) : EditorM Unit := do
   startRead order
 
 /-- `vc-status-visit` ("The commands", in the module docs): on a commit row
-it opens that commit's change through `openCommit`, which compiled code
+it opens that commit's change, and on a stash row the stash's commit's,
+through `openCommit`, which compiled code
 hands it (`VersionControl/Compiled.lean`: the review's `startCommitReview`,
 which this module cannot import). -/
 def visitCommand (openCommit : ReadOrder → String → EditorM Unit) (call : Call) : EditorM Unit := do
   let some (order, record) ← statusOf call visitName | return
-  if let some (.commit _ _ entry) := ← cursorNode call order record then
+  match ← cursorNode call order record with
+  | some (.commit _ _ entry) =>
     openCommit order entry.id
     return
+  | some (.stash _ stash) =>
+    openCommit order stash.id
+    return
+  | _ =>
+    pure ()
   let some file ← cursorFile call order record | message noFile
   if StatusView.deleted record.files file then
     message s!"{visitName}: {file.path} is deleted"

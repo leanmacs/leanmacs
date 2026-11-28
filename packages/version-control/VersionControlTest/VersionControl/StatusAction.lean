@@ -384,6 +384,19 @@ def statusActionChecks : List Check :=
             planRefusal (plan input .stage (.cursor 0)) == "vc-status: no file on this line" &&
             planRefusal (plan input .discard (.selection 0 0)) ==
               "vc-status: no file on this line" },
+    { name := "a stage, an unstage and a discard on the Stashes heading or a stash row have no file"
+      run :=
+        pure <|
+          let input : StatusTree.Input :=
+            { label := "r", head := .branch "main", files := #[]
+              stashes := #[{ id := "s1", message := "On main: one" }] }
+          (StatusTree.render input).nodes[2]? == some (.stashes 1) &&
+            (StatusTree.render input).nodes[3]? ==
+              some (.stash 0 { id := "s1", message := "On main: one" }) &&
+            [StatusAction.Action.stage, .unstage, .discard].all fun action =>
+              [2, 3].all fun row =>
+                planRefusal (plan input action (.cursor row)) ==
+                  "vc-status: no file on this line" },
     { name :=
         "discard refuses an Unstaged file only intended to be added, and a Staged discard of a file with unstaged changes too, each by name"
       run :=

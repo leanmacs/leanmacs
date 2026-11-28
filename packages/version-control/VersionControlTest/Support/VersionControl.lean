@@ -503,6 +503,30 @@ def branchStart (repository : VersionControl.Model.Repository := branchRepositor
   (remoteDriverOf repository branchWrites after extra keys).map fun driver =>
     settledAfter (settledAfter driver "C-o a") "C-v s"
 
+/-- The repository of the Stashes section's and the stash transient's
+checks: `remoteRepository`, its `HEAD`, `l1`, holding `b.txt` too, with two
+stashes made through the model: `stash@{1}`, `On main: one`, of
+`src/a.lean` changed to `stashed` in the working tree, and `stash@{0}`, `On
+main: two`, of `s.txt` added and staged, a path `HEAD`'s commit does not
+touch; then `a.txt` added and staged, `b.txt` changed to `B` in the working
+tree and `n.txt` untracked. -/
+def stashedRepository : VersionControl.Model.Repository :=
+  let files := #[("b.txt", "b\n"), ("src/a.lean", "one\n")]
+  let base :=
+    { remoteRepository with
+      committed := files, index := (VersionControlContract.clean files).index, worktree := files }
+  let save (message : String) (repository : VersionControl.Model.Repository) :=
+    (VersionControl.Model.handle (.stash (.save { message })) repository).2
+  let stage := VersionControl.Model.Repository.stageOne
+  let writing := VersionControlContract.writing
+  let one := save "one" (writing base "src/a.lean" "stashed\n")
+  let two := save "two" (stage (writing one "s.txt" "s\n") "s.txt")
+  writing (writing (stage (writing two "a.txt" "a\n") "a.txt") "b.txt" "B\n") "n.txt" "n\n"
+
+/-- The row of the line `line` of `text`, from 0, if it has it. -/
+def rowOf (text line : String) : Option Nat :=
+  ((text.splitOn "\n").zipIdx.find? (·.1 == line)).map (·.2)
+
 /-- The bindings of the review buffer checks: the hunk checks', and, under
 `C-t`: `r`, `m`, `n` and `d`, `vc-review` against `base`, against `main`,
 with no name, and against `-x`; `k`, `v` and `f`, `vc-review-keep`,

@@ -452,7 +452,8 @@ def plan (input : StatusTree.Input) (action : Action) (rows : Rows) : Except Str
       match hunkAt input nodes row with
       | some (kind, file, _, read) => onHunk input action kind file read place
       | none => .error noFile
-    | some .head | some (.commits ..) | some (.commit ..) | none => .error noFile
+    | some .head | some (.commits ..) | some (.commit ..) | some (.stashes _) | some (.stash ..) |
+      none => .error noFile
 
 end StatusAction
 

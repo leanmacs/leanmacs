@@ -109,19 +109,21 @@ the core's list).
   (`VersionControl/StatusTree.lean`), on values: the sections and their
   rows, the node of every row, the hunk headers and anchors, the spans,
   the folds and their pruning, `toggle`, and the next, previous and parent
-  rows from every row; the Recent commits section, and the upstream's head
-  row and the Unpulled and Unpushed sections;
+  rows from every row; the Recent commits section, the upstream's head
+  row and the Unpulled and Unpushed sections, and the Stashes section, its
+  rows, stops and parent, drawn before the commit sections;
 - `statusActionChecks`: what a stage, an unstage or a discard in the status
   buffer asks (`VersionControl/StatusAction.lean`), planned on rows of the
   tree a model repository draws and run over the model: a heading, a file,
   a hunk and a selection of each action, the whole-file rule, every
-  refusal and question, and running the requests until one is refused;
+  refusal and question, no file on a stash row, and running the requests
+  until one is refused;
   with the check of the explicit stage and unstage requests' refusals,
   which moved from `statusViewChecks` with them;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
   buffer (`VersionControl/Status.lean`), its record's codec among them,
-  with hunks read twice, a follow, an upstream, its ranges and the
-  remotes, its write order's job arguments for
+  with hunks read twice, a follow, an upstream, its ranges, the
+  remotes and the stashes, its write order's job arguments for
   every kind of write and a place, and when its record is settled, and
   of the worktree list (`VersionControl/Worktrees.lean`), on values the
   model gives;
@@ -136,6 +138,12 @@ the core's list).
   the Recent commits section; and the upstream's head lines and the
   Unpulled and Unpushed sections a branch behind, diverged from, not
   fetched against or without an upstream draws, a refused range said;
+- `stashSectionChecks`: the Stashes section on that driver: a repository
+  with two stashes listing both, newest first, after the last file section
+  and before the commit sections, one with none drawing no heading, a
+  refused stashes read said and drawing none, and activating a stash row
+  opening its change, against the commit it was made on, in a review
+  buffer;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
@@ -262,6 +270,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
     VersionControlTest.statusSectionChecks ++
+    VersionControlTest.stashSectionChecks ++
     VersionControlTest.dispatchChecks ++
     VersionControlTest.worktreeViewChecks ++
     VersionControlTest.worktreeBufferChecks ++

@@ -77,10 +77,6 @@ def afterBranch (request : VersionControl.Request) :
     Option (Process.Command × VersionControl.Model.Repository) :=
   some (branchRun request, (VersionControl.Model.handle request branchRepository).2)
 
-/-- The row of the line `line` of `text`, from 0, if it has it. -/
-def rowOf (text line : String) : Option Nat :=
-  ((text.splitOn "\n").zipIdx.find? (·.1 == line)).map (·.2)
-
 /-- The checks of the branch transient (`VersionControl/BranchTransient.lean`)
 on the status buffer's driver with `transient-api`'s fake, and of its pure
 helpers. -/
