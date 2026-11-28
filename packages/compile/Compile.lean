@@ -93,8 +93,9 @@ version 1), with histories of their own (`Kind.historyStore`:
 list. What differs is data on the kind: the job key (`Kind.jobKey`,
 `compile <location>` or `run <location>`, so a compile and a run of one
 workspace run at once), the output command (`Kind.outputName`), the
-buffer's mode (`Kind.modeName`), its name (`freeBufferName`) and where it
-is shown with no display rule that matches (`Kind.fallback`). The code
+buffer's mode (`Kind.modeName`), its name (`freeBufferName`), its first
+line (`Kind.firstLine`, a compile's header or a run's empty row) and where
+it is shown with no display rule that matches (`Kind.fallback`). The code
 both use takes a kind, `compile` by default: `recordOf`, `setRecord`,
 `history`, `remember`, `prepare`, `showFrom`, `start`, `current` and
 `visitLocation`.
@@ -1002,6 +1003,16 @@ def noSuchCommand (answer label : String) : String :=
 def header (label : String) (directory : System.FilePath) (line : String) : String :=
   s!"{label} in {directory}: {line}"
 
+/-- The first line of the kind's buffer for a run of `line` in `directory`
+in the scope labelled `label`: a compile's header line (`header`), or for a
+run an empty row, which `*run*`'s header is written over once the run is
+in its record (`Compile.rewriteHeader`). -/
+def Kind.firstLine (kind : Kind) (label : String) (directory : System.FilePath) (line : String) :
+    String :=
+  match kind with
+  | .compile => header label directory line
+  | .run => ""
+
 /-- The last line of a run that ended as `how` after `milliseconds`. -/
 def lastLine (how : How) (milliseconds : Nat) : String :=
   s!"Compilation {how.describe} after {elapsed milliseconds}"
@@ -1168,9 +1179,8 @@ scope's record of the kind keeps `stored` as its last line, by default the
 line itself, and the history of the kind records it: a run keeps its line
 with `{day}` there and runs it with the day put in (`Compile/Run.lean`). A
 run record also keeps `day`, the day the line was run with, and its last
-end is cleared. A compile's buffer starts with its header line; a run's
-with an empty row, which `*run*`'s header is written over
-(`Compile.rewriteHeader`). -/
+end is cleared. The buffer starts with the kind's first line
+(`Kind.firstLine`): a compile's header line, or a run's empty row. -/
 def start (name : String) (view : ViewId) (scope : Scope) (line : String)
     (directory : System.FilePath) (modes : Array Workspace.OnMode) (kind : Kind := .compile)
     (stored : String := line) (day : Option String := none) : EditorM Bool := do
@@ -1185,10 +1195,7 @@ def start (name : String) (view : ViewId) (scope : Scope) (line : String)
   | .ok () =>
     remember scope stored kind
     let started ← Watch.now
-    let first :=
-      match kind with
-      | .compile => header scope.label directory line
-      | .run => ""
+    let first := kind.firstLine scope.label directory line
     let prepared ← prepare scope record (first ++ "\n") kind
     setRecord place
         { record with
