@@ -20,6 +20,7 @@ import VersionControlTest.VersionControl.Review
 import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
 import VersionControlTest.VersionControl.Stage
+import VersionControlTest.VersionControl.Stash
 import VersionControlTest.VersionControl.Status
 import VersionControlTest.VersionControl.StatusAction
 import VersionControlTest.VersionControl.StatusTree
@@ -55,7 +56,7 @@ the core's list).
 - `versionControlPackageChecks`: the two `Package` values
   (`VersionControl/Compiled.lean`): `vc-api`'s registration check and that
   it bites, the twelve `vc-` ex names, the gutter's three jobs restarted by
-  their owner, the five jobs reported, and the one codec, `vc-review`;
+  their owner, the six jobs reported, and the one codec, `vc-review`;
 - `versionControlParserChecks`: the reader of git's porcelain status
   (`VersionControl/Porcelain.lean`), on the fixtures, an upstream with
   its counts and one not fetched among them, and the records it refuses;
@@ -216,6 +217,13 @@ the core's list).
   picked, an unknown answer, a detached set upstream, and a create or a
   create and checkout on an unborn branch, asking nothing; the pure helpers;
   and the transient at the point on the mode's `b`;
+- `stashJobChecks`: the stash job (`VersionControl/Stash.lean`), on that
+  driver, started by a command of the checks' own: its order's arguments
+  for every operation, a save said and the status read again, its Stashes
+  section listing the new entry first, a pop git refuses writing git's
+  whole message into the output buffer, shown without the focus and said,
+  and a drop of a stale entry said by its place and id, running no `git
+  stash` and reading the status again;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -283,6 +291,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.remoteTransientChecks ++
     VersionControlTest.branchJobChecks ++
     VersionControlTest.branchTransientChecks ++
+    VersionControlTest.stashJobChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++

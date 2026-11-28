@@ -523,6 +523,45 @@ def stashedRepository : VersionControl.Model.Repository :=
   let two := save "two" (stage (writing one "s.txt" "s\n") "s.txt")
   writing (writing (stage (writing two "a.txt" "a\n") "a.txt") "b.txt" "B\n") "n.txt" "n\n"
 
+/-- The ids of `stashedRepository`'s stashes, `stash@{0}`'s then
+`stash@{1}`'s. -/
+def stashIds : String × String :=
+  ((stashedRepository.stashes[0]?.map (·.id)).getD "",
+    (stashedRepository.stashes[1]?.map (·.id)).getD "")
+
+/-- The writes the stash checks expect git to be asked for, each its own
+command line on the job model, exiting 0: each save the transient makes,
+and an apply, a pop and a drop of each of `stashedRepository`'s stashes. -/
+def stashWrites : Array VersionControl.Request :=
+  let (id0, id1) := stashIds
+  #[.stash (.save { message := "wip" }), .stash (.save {}), .stash (.save { scope := .index }),
+      .stash (.save { scope := .worktree }), .stash (.save { includeUntracked := true })] ++
+    #[(0, id0), (1, id1)].flatMap fun (index, id) =>
+      #[.stash (.apply { index, id }), .stash (.pop { index, id }), .stash (.drop { index, id })]
+
+/-- The command the stash write `op` runs in `/r`, as the git implementation
+runs it: a drop plainly, the others as a checkout runs. -/
+def stashRun (op : VersionControl.StashOp) : Process.Command :=
+  match op with
+  | .drop _ => VersionControl.Git.command "git" "/r" (VersionControl.Git.stashArguments op)
+  | _ => VersionControl.Git.worktreeCommand "git" "/r" (VersionControl.Git.stashArguments op)
+
+/-- The world after the stash write `op`, for a driver: the command it runs
+and the model's repository after it, from `stashedRepository`. -/
+def afterStash (op : VersionControl.StashOp) :
+    Option (Process.Command × VersionControl.Model.Repository) :=
+  some (stashRun op, (VersionControl.Model.handle (.stash op) stashedRepository).2)
+
+/-- The stash checks' driver over `repository` (`remoteDriverOf`, with
+`stashWrites`, `after` and `extra`, and `keys`), its reads git's on the job
+model, `src/a.lean` opened and the status shown, settled. -/
+def stashStart (repository : VersionControl.Model.Repository := stashedRepository)
+    (extra : Array Process.Script := #[])
+    (after : Option (Process.Command × VersionControl.Model.Repository) := none)
+    (keys : Loop.Keys TestScheme.scheme := transientKeys) : Option TestDriver :=
+  (remoteDriverOf repository stashWrites after extra keys).map fun driver =>
+    settledAfter (settledAfter driver "C-o a") "C-v s"
+
 /-- The row of the line `line` of `text`, from 0, if it has it. -/
 def rowOf (text line : String) : Option Nat :=
   ((text.splitOn "\n").zipIdx.find? (·.1 == line)).map (·.2)

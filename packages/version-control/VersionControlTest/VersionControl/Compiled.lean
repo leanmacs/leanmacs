@@ -61,14 +61,15 @@ def versionControlPackageChecks : List Check :=
               VersionControl.gutterPackage.registered.jobs.size == 3 &&
               (VersionControl.package.registered.jobs.filter (·.restarted)).isEmpty) },
       { name :=
-          "the package version-control registers exactly its status apply, hunk apply, commit, remote and branch run, vc-status-apply, vc-hunk-apply, vc-commit-run, vc-remote-run and vc-branch-run, as reported, so one running when the process ends is said stopped by the next start's restore, and the gutter's package reports none"
+          "the package version-control registers exactly its status apply, hunk apply, commit, remote, branch and stash run, vc-status-apply, vc-hunk-apply, vc-commit-run, vc-remote-run, vc-branch-run and vc-stash-run, as reported, so one running when the process ends is said stopped by the next start's restore, and the gutter's package reports none"
         run :=
           pure
             (((VersionControl.package.registered.jobs.filter (·.reported)).map (·.name)) ==
                 #[VersionControl.applyJob, VersionControl.hunkApplyJob, VersionControl.commitJob,
-                  VersionControl.remoteJob, VersionControl.branchJob] &&
+                  VersionControl.remoteJob, VersionControl.branchJob, VersionControl.stashJob] &&
               VersionControl.remoteJob == "vc-remote-run" &&
               VersionControl.branchJob == "vc-branch-run" &&
+              VersionControl.stashJob == "vc-stash-run" &&
               (VersionControl.gutterPackage.registered.jobs.filter (·.reported)).isEmpty) },
       { name :=
           "the package version-control registers one codec, its reviews' store vc-review, which a restart keeps, and the gutter's package none"

@@ -14,6 +14,7 @@ import VersionControl.RemoteTransient
 import VersionControl.Review
 import VersionControl.Show
 import VersionControl.Stage
+import VersionControl.Stash
 import VersionControl.Status
 import VersionControl.Worktrees
 
@@ -106,7 +107,9 @@ The `version-control` package:
   pulls or pushes (`VersionControl.remoteWork`,
   `VersionControl/Remote.lean`), and `vc-branch-run`, which checks out,
   makes, renames or deletes a branch or sets its upstream
-  (`VersionControl.branchWork`, `VersionControl/Branch.lean`); `vc-worktrees-read`, which reads the
+  (`VersionControl.branchWork`, `VersionControl/Branch.lean`), and
+  `vc-stash-run`, which saves, applies, pops or drops a stash
+  (`VersionControl.stashWork`, `VersionControl/Stash.lean`); `vc-worktrees-read`, which reads the
   worktree list and shows it (`VersionControl.listWork`), and
   `vc-worktree-find`, which finds a listed worktree's workspace and opens
   its status (`VersionControl.visitFindWork`); `vc-review-read` and
@@ -115,13 +118,13 @@ The `version-control` package:
   shows it (`VersionControl.logReadWork`), and `vc-blame-read`, which reads a
   blame and shows it (`VersionControl.blameReadWork`). A host that is not handed them shows no
   status, and says so when one is asked for. `vc-status-apply`,
-  `vc-hunk-apply`, `vc-commit-run`, `vc-remote-run` and `vc-branch-run` are reported: one
+  `vc-hunk-apply`, `vc-commit-run`, `vc-remote-run`, `vc-branch-run` and `vc-stash-run` are reported: one
   running when the process ends is said stopped by the next start's
   restore.
 - **Kept across a restart**: a workspace's reviews (`vc-review`), their
   rounds and decisions, the number of their review buffer dropped, which
   means nothing in the next process. Not the status, commit, remote,
-  branch, worktree and log records, which hold buffer numbers.
+  branch, stash, worktree and log records, which hold buffer numbers.
 - **The modes**: `vc-status`, the status buffer's major mode
   (`VersionControl.mode`), `vc-commit`, the message buffer's
   (`VersionControl.commitMode`), `vc-worktrees`, the worktree list's
@@ -260,6 +263,7 @@ def package : Package :=
       workJob commitMessageJob commitMessageWork
       workJob remoteJob remoteWork (reported := true)
       workJob branchJob branchWork (reported := true)
+      workJob stashJob stashWork (reported := true)
       workJob worktreesReadJob listWork
       Extension.workJob ProjectApi.Workspaces worktreeFindJob visitFindWork
       workJob reviewReadJob reviewReadWork
