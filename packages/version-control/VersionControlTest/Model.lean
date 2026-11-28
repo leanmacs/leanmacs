@@ -200,7 +200,8 @@ the core's list).
   `HEAD`; delete confirmed, refused as not fully merged and forced once
   confirmed again, or declined at either question; rename and set upstream
   sending their commands; each prompt's label and exact candidates; nothing
-  picked, an unknown answer and a detached set upstream; the pure helpers;
+  picked, an unknown answer, a detached set upstream, and a create or a
+  create and checkout on an unborn branch, asking nothing; the pure helpers;
   and the transient at the point on the mode's `b`;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of

@@ -14,6 +14,7 @@ import VersionControlTest.Support.VersionControl
 import VersionControlTest.VersionControl.Branch
 import VersionControlTest.VersionControl.Remote
 import VersionControlTest.VersionControl.RemoteTransient
+import VersionControlTest.VersionControl.Status
 
 /-!
 # Model tests: `VersionControl/BranchTransient.lean`
@@ -258,6 +259,22 @@ def branchTransientChecks : List Check :=
               (startedSince asked done)[0]? == some (branchRun (.createBranch { name := "new" })) &&
               echoOf done == some "vc-branch-create: created new at HEAD")
             s!"{promptLabel asked} {repr (startedSince asked done)} {echoOf done}" },
+    { name :=
+        "create and create-and-checkout on an unborn branch say it has no commit yet, ask nothing and start nothing"
+      run :=
+        match branchStart unbornRepository with
+        | none => pure false
+        | some start =>
+          let created := settledAfter start "C-c b n"
+          let checkedOut := settledAfter start "C-c b c"
+          saw
+            (echoOf created == some "vc-branch-create: r@main has no commit yet" &&
+              promptLabel created == none &&
+              startedSince start created == #[] &&
+              echoOf checkedOut == some "vc-branch-create-checkout: r@main has no commit yet" &&
+              promptLabel checkedOut == none &&
+              startedSince start checkedOut == #[])
+            s!"{echoOf created} {promptLabel created} {repr (startedSince start created)} {echoOf checkedOut} {promptLabel checkedOut} {repr (startedSince start checkedOut)}" },
     { name :=
         "an empty answer says nothing picked and starts nothing; an answer naming no branch is said and starts nothing; set upstream of a detached HEAD is said and asks nothing"
       run :=
