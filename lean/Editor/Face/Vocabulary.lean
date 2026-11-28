@@ -27,7 +27,8 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `matchFace`, `annotationFace`, `groupFace`,
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
-  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), the
+  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), a
+  run's standard error lines (`run.stderr`; `Compile.stderrSpans`), the
   matches of the last search (`Loop.searchMatchFace`), and the tab bar's
   chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
@@ -235,7 +236,10 @@ def vocabulary : Array Entry :=
           "The location text of a warning in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
       { name := ⟨"compilation.note"⟩
         meaning :=
-          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." }] ++
+          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
+      { name := ⟨"run.stderr"⟩
+        meaning :=
+          "A line a run's child wrote on standard error in the `*run*` buffer, a span the compile package's run sets (`Compile.stderrSpans`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning := "Text a diff adds: drawn by a diff view, declared ahead." },

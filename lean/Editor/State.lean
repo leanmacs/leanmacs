@@ -4898,16 +4898,19 @@ a zoom has that edge and in the stack otherwise, and `float` a float
 anchored to the frame, of the rule's share, pinned when the rule says,
 and `newTab` the only window of a new tab after the one in view
 (`WindowSpot.tab`). The window that shows the buffer already is looked
-for in the tab in view only. `focus` is the caller's
-default: the fallback's focus when no rule matches. -/
+for in the tab in view only. `focus` and `fallback` are the caller's
+defaults: the fallback's focus and target when no rule matches, so a
+fallback of `edge side` under a layout with no edge there opens in the
+stack too. -/
 def displaying (state : EditorState) (rules : Array DisplayRule) (buffer : BufferId)
-    (asking : ViewId) (opener : String) (focus : Bool := true) : Displaying × Bool :=
+    (asking : ViewId) (opener : String) (focus : Bool := true)
+    (fallback : DisplayTarget := .stack) : Displaying × Bool :=
   let held := state.buffer? buffer
   let facts : DisplayRule.Facts :=
     { name := (held.map (·.name)).getD ""
       modes := (held.map fun buffer => buffer.major.toList ++ buffer.minors.toList).getD []
       opener }
-  let rule := DisplayRule.choose rules facts focus
+  let rule := DisplayRule.choose rules facts focus fallback
   match state.frame.all.find? fun view => (state.window? view).any (·.buffer == buffer) with
   | some view => (.shown view, rule.focus)
   | none =>

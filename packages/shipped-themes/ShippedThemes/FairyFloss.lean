@@ -114,6 +114,7 @@ a later definition's set attributes are over an earlier one's
 | `tab-bar` | lavender on lineHighlight | the same | Not covered: shared mapping kept |
 | `tab-bar.selected` | foreground on selection, bold | the same | Not covered: shared mapping kept |
 | `compilation.error`, `compilation.warning`, `compilation.note` | fg removed, peach, added, bold | the same | Not covered: shared mapping kept |
+| `run.stderr` | fg removed | the same | Not covered: shared mapping kept |
 | `text.heading.1` to `text.heading.6` | renamed, bold; 24, 20 and 18 points for levels 1 to 3 | the same | Not covered: shared mapping kept |
 | `text.emphasis`, `text.strong` | italic; bold | the same | Not covered: shared mapping kept |
 | `text.code-span` | added, monospace | the same | Not covered: shared mapping kept |

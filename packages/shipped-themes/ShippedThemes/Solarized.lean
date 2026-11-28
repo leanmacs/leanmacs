@@ -79,6 +79,7 @@ dark names, and `+` marks a definition appended after the shared ones
 | `tab-bar` | base01 on base02 | + base0 on base02 | Vim `TabLine` fg base0 bg base02; its underline is not followed |
 | `tab-bar.selected` | base1 on base02, bold | + base2 on base01, bold | Vim `TabLineSel` (fg base01 bg base2 reversed, bold); its underline is not followed |
 | `compilation.error`, `compilation.warning`, `compilation.note` | fg red, orange, green, bold | fg red, orange, green, bold | Emacs `compilation-error`, `-warning`, `-info` inherit `error`, `warning`, `success`: the shared mapping's red, orange and green are kept |
+| `run.stderr` | fg red | fg red | Neither theme has one. The shared mapping is kept |
 | `text.heading.1` to `text.heading.6` | blue, bold; 24, 20 and 18 points for levels 1 to 3 | the same | Neither theme draws markdown headings by level. The shared mapping is kept |
 | `text.emphasis`, `text.strong` | italic; bold | the same | Not covered: shared mapping kept |
 | `text.code-span` | green, monospace | the same | Not covered: shared mapping kept |

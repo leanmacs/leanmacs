@@ -2358,18 +2358,20 @@ anchor at the buffer's start and one cursor at its start, of the shape the
 asking view's selection has, marked on its text, and is opened
 (`EditorState.openWindow`). The window is focused when the rule that
 matched says so, and, when none matched, when `focus` does: the caller's
-default, the fallback's focus. Refused with `ofMinibuffer`, and the
+default, the fallback's focus. With no rule that matches, the buffer goes
+where `fallback` says, the caller's default target, the stack unless it
+says another. Refused with `ofMinibuffer`, and the
 minibuffer's view, for the minibuffer's buffer, and with `noSuchBuffer`
 for a buffer there is none of, each with no marker made. -/
-def BufferId.display (buffer : BufferId) (asking : ViewId) (opener : String)
-    (focus : Bool := true) : EditorM (Except LayoutRefusal ViewId) := do
+def BufferId.display (buffer : BufferId) (asking : ViewId) (opener : String) (focus : Bool := true)
+    (fallback : DisplayTarget := .stack) : EditorM (Except LayoutRefusal ViewId) := do
   let state ← editorState
   if let some minibuffer := state.minibufferView? then
     if state.minibufferBuffer? == some buffer then
       return .error (.ofMinibuffer minibuffer)
   let some shown := state.buffer? buffer | return .error (.noSuchBuffer buffer)
   let rules ← RegistryRequest.ask .displayRules
-  let (decided, focus) := state.displaying rules buffer asking opener focus
+  let (decided, focus) := state.displaying rules buffer asking opener focus fallback
   let placed : Except LayoutRefusal ViewId ←
     match decided with
     | .shown view =>

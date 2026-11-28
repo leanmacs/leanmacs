@@ -139,6 +139,38 @@ def displayRuleChecks : List Check :=
             DisplayRule.choose #[never, toMain] facts (focus := false) == toMain &&
             DisplayRule.choose #[never] facts (focus := true) == DisplayRule.fallback },
     { name :=
+        "a caller's default target is the fallback's when no rule matches, and a rule that matches keeps its own target: the run panel's bottom edge"
+      run :=
+        pure <|
+          let toMain : DisplayRule := { opener := some "make", target := .main }
+          let never : DisplayRule := { name := some "other", target := .focused }
+          DisplayRule.choose #[never] facts (focus := false) (target := .edge .bottom) ==
+              { target := .edge .bottom, focus := false } &&
+            DisplayRule.choose #[] facts (target := .edge .bottom) == { target := .edge .bottom } &&
+            DisplayRule.choose #[never, toMain] facts (target := .edge .bottom) == toMain },
+    { name :=
+        "with no rule that matches and the fallback target the bottom edge, a buffer no window shows docks at the bottom under a layout with that edge and opens in the stack under one without it; a rule that matches decides over the fallback"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | some two =>
+            let fresh : EditorState :=
+              { two with
+                frame := { two.frame with windows := #[⟨0⟩] }
+                windows := two.windows.filter (·.id == ⟨0⟩) }
+            let edged : EditorState :=
+              { fresh with frame := { fresh.frame with layout := .edge .bottom 30 Layout.default } }
+            let bottom : DisplayTarget := .edge .bottom
+            edged.displaying #[] ⟨1⟩ ⟨0⟩ "run" (focus := false) (fallback := bottom) ==
+                (.opened (.edge .bottom), false) &&
+              fresh.displaying #[] ⟨1⟩ ⟨0⟩ "run" (focus := false) (fallback := bottom) ==
+                (.opened .stack, false) &&
+              edged.displaying #[{ opener := some "run", target := .stack }] ⟨1⟩ ⟨0⟩ "run" (focus :=
+                  false) (fallback := bottom) ==
+                (.opened .stack, true) &&
+              edged.displaying #[] ⟨1⟩ ⟨0⟩ "run" == (.opened .stack, true)
+          | none => false },
+    { name :=
         "a target is missing when the layout lacks it: an edge the layout has no edge at; the focused window, main, the stack, a float, pinned or not, and a new tab never are"
       run :=
         pure <|

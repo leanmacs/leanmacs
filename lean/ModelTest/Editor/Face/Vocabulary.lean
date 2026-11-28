@@ -184,6 +184,14 @@ def faceVocabularyChecks : List Check :=
               (Theme.builtin.filter (·.name == ⟨name⟩)).size == 1 &&
               (Theme.builtin.merged ⟨name⟩).foreground == some colour &&
               (Theme.builtin.merged ⟨name⟩).weight == some 700) },
+    { name :=
+        "the run's standard error face, run.stderr, is in the vocabulary with a meaning, and the built-in theme defines it once, in its palette's red, setting no weight, so a location's bold face reads over it"
+      run :=
+        let face : FaceName := ⟨"run.stderr"⟩
+        pure
+          ((Face.vocabulary.find? (·.name == face)).any (!·.meaning.isEmpty) &&
+            (Theme.builtin.filter (·.name == face)).map (·.face.weight) == #[none] &&
+            (Theme.builtin.merged face).foreground == some Palette.placeholder.red) },
     { name := "the built-in theme has no problem the check finds"
       run := pure (Themes.problems Theme.builtin == #[]) },
     { name :=
