@@ -11,7 +11,10 @@
 -- word under the cursor, into an excerpt buffer whose `RET` visits a match.
 -- `SPC k a` adds the selection to a named working set and `SPC k o` (or
 -- `SPC RET`) opens one as an excerpt buffer of its ranges, kept per
--- workspace across restarts.
+-- workspace across restarts. `SPC r c` asks for the workspace's run command
+-- and runs it into the `*run*` panel docked at the bottom, `SPC r r` reruns
+-- it from any buffer of the workspace (a `{day}` in it is the day in the
+-- buffer's file name, `Day03.lean` giving `03`), and `SPC r k` kills it.
 --
 -- The map is `leaderMap`, in a config file of its own, apart from the root's
 -- `setup` (in `init.lean`), so it can be dropped into a config of your own:
@@ -36,6 +39,7 @@ def leaderMap : SetupM Unit := do
   prefixName "<leader> p" "project"
   prefixName "<leader> s" "search"
   prefixName "<leader> k" "working set"
+  prefixName "<leader> r" "run"
   -- Top level.
   bindKey "<leader> ." "open-file" (desc := "Find file")
   bindKey "<leader> ," "switch-buffer" (desc := "Switch buffer")
@@ -53,6 +57,10 @@ def leaderMap : SetupM Unit := do
   -- working set
   bindKey "<leader> k a" "working-set-add" (desc := "Add to working set")
   bindKey "<leader> k o" "working-set-open" (desc := "Open working set")
+  -- run: the compile package's run panel, `*run*`, docked at the bottom.
+  bindKey "<leader> r r" "run" (desc := "Run")
+  bindKey "<leader> r c" "run-command" (desc := "Run command")
+  bindKey "<leader> r k" "kill-run" (desc := "Kill run")
   -- file
   bindKey "<leader> f f" "open-file" (desc := "Find file")
   bindKey "<leader> f s" "save-buffer" (desc := "Save file")
