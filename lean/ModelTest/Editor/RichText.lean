@@ -150,6 +150,106 @@ def richTextChecks : List Check :=
             replaced.stops == richHeld.stops.push { offset := 12, x := 1 } &&
             replaced.links == richHeld.links.push (richLink 12 12 "end") &&
             replaced.folds == richHeld.folds.push (richFold "end" 12 12 "[end]") &&
-            replaced.indents == richHeld.indents.push (richIndent 12 12 9) }]
+            replaced.indents == richHeld.indents.push (richIndent 12 12 9) },
+    { name :=
+        "splice's text is the held bytes before start, then the piece's, then the held bytes from stop"
+      run :=
+        pure <|
+          (RichText.splice richHeld 4 8 { text := "XY\nZ\n" }).text == "abc\nXY\nZ\nghi\n" &&
+            (RichText.splice richHeld 0 12 { text := "" }).text == "" &&
+            (RichText.splice richHeld 4 4 { text := "new\n" }).text == "abc\nnew\ndef\nghi\n" },
+    { name := "splice keeps a span, stop, link, fold and indent wholly before start as it was"
+      run :=
+        pure <|
+          let spliced := RichText.splice richHeld 4 8 { text := "XY\nZ\n" }
+          spliced.spans == #[richSpan 0 3 "a"] && spliced.stops == #[{ offset := 1, x := 10 }] &&
+            spliced.links == #[richLink 0 3 "held:a"] &&
+            spliced.folds == #[richFold "first" 0 4 "[held first]" true] &&
+            spliced.indents == #[richIndent 0 4 2] },
+    { name :=
+        "splice moves each part that starts at or after stop by the length change, for a piece longer than the range and for one shorter"
+      run :=
+        pure <|
+          let longer := RichText.splice richHeld 0 4 { text := "ABCDE\n" }
+          let shorter := RichText.splice richHeld 0 4 { text := "A\n" }
+          let folded : RichText :=
+            { text := "ab\ncd\n", folds := #[richFold "later" 3 6 "[later]" true] }
+          longer.spans == #[richSpan 6 9 "b"] && longer.stops == #[{ offset := 7, x := 20 }] &&
+            longer.links == #[richLink 6 9 "held:b"] &&
+            longer.indents == #[richIndent 6 10 4] &&
+            shorter.spans == #[richSpan 2 5 "b"] &&
+            shorter.stops == #[{ offset := 3, x := 20 }] &&
+            shorter.links == #[richLink 2 5 "held:b"] &&
+            shorter.indents == #[richIndent 2 6 4] &&
+            (RichText.splice folded 0 3 { text := "" }).folds ==
+              #[richFold "later" 0 3 "[later]" true] &&
+            (RichText.splice folded 0 3 { text := "wxyz\n" }).folds ==
+              #[richFold "later" 5 8 "[later]" true] },
+    { name :=
+        "splice drops each part that overlaps the range: one crossing either end and one over it whole"
+      run :=
+        pure <|
+          let spliced := RichText.splice richHeld 2 6 { text := "--" }
+          spliced.text == "ab--f\nghi\n" && spliced.spans.isEmpty &&
+            spliced.stops == #[{ offset := 1, x := 10 }] &&
+            spliced.links.isEmpty &&
+            spliced.folds.isEmpty &&
+            spliced.indents.isEmpty },
+    { name := "splice takes the piece's parts, moved start bytes on"
+      run :=
+        pure <|
+          let piece : RichText :=
+            { text := "é\n", spans := #[richSpan 0 2 "p"], stops := #[{ offset := 0, x := 1 }]
+              links := #[richLink 0 2 "piece"], folds := #[richFold "piece" 0 3 "[piece]"]
+              indents := #[richIndent 0 3 6] }
+          let spliced := RichText.splice richHeld 4 8 piece
+          spliced.text == "abc\né\nghi\n" &&
+            spliced.spans == #[richSpan 0 3 "a", richSpan 4 6 "p"] &&
+            spliced.stops == #[{ offset := 1, x := 10 }, { offset := 4, x := 1 }] &&
+            spliced.links == #[richLink 0 3 "held:a", richLink 4 6 "piece"] &&
+            spliced.folds ==
+              #[richFold "first" 0 4 "[held first]" true, richFold "piece" 4 7 "[piece]"] &&
+            spliced.folds.all (·.decorations == #[richSpan 0 1 "placeholder"]) &&
+            spliced.indents == #[richIndent 0 4 2, richIndent 4 7 6] },
+    { name :=
+        "splice keeps the spans' draw order: the kept ones, then the piece's, then the moved ones"
+      run :=
+        pure <|
+          (RichText.splice richHeld 4 4 { text := "new\n", spans := #[richSpan 0 3 "p"] }).spans ==
+            #[richSpan 0 3 "a", richSpan 4 7 "p", richSpan 8 11 "b"] },
+    { name :=
+        "splice drops a held fold whose key the piece declares, wherever it lies, and orders the folds by start"
+      run :=
+        pure <|
+          let piece : RichText :=
+            { text := "x\n", folds := #[richFold "first" 1 2 "[piece first]"] }
+          let unordered : RichText :=
+            { text := "ab\ncd\n"
+              folds := #[richFold "two" 1 2 "[two]", richFold "one" 0 1 "[one]"] }
+          (RichText.splice richHeld 12 12 piece).folds ==
+              #[richFold "whole" 0 12 "[held whole]", richFold "first" 13 14 "[piece first]"] &&
+            (RichText.splice unordered 3 6 { text := "" }).folds ==
+              #[richFold "one" 0 1 "[one]", richFold "two" 1 2 "[two]"] },
+    { name := "a splice at the held text's end over no bytes is an append"
+      run :=
+        pure <|
+          let tail : RichText :=
+            { text := "é\n", spans := #[richSpan 0 2 "t"], stops := #[{ offset := 0, x := 1 }]
+              links := #[richLink 0 2 "tail"], folds := #[richFold "tail" 0 3 "[tail]"]
+              indents := #[richIndent 0 3 6] }
+          RichText.splice richHeld 12 12 tail == richHeld.append tail },
+    { name :=
+        "a splice from start to the held text's end, of a description's tail from start, is replaceFrom of that description"
+      run :=
+        pure <|
+          -- `richOther` with no fold crossing 4, so its tail from 4 holds
+          -- every part `replaceFrom` takes.
+          let rich : RichText :=
+            { richOther with folds := richOther.folds.filter (·.key != "whole") }
+          let tail : RichText :=
+            { text := "DEF\nGHI\n", spans := #[richSpan 0 3 "B", richSpan 4 7 "C"]
+              stops := #[{ offset := 5, x := 21 }], links := #[richLink 4 7 "other:c"]
+              folds := #[richFold "third" 4 8 "[other third]"], indents := #[richIndent 4 8 5] }
+          RichText.splice richHeld 4 12 tail == RichText.replaceFrom richHeld 4 rich }]
 
 end ModelTest

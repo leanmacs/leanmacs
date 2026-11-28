@@ -9,7 +9,8 @@ One value that says everything a generated buffer shows
 (`docs/design/text-and-display.md`, "The rich-text description, as
 built"): its text and, at byte offsets of that text, each part a view
 draws over it. A producer builds one and writes a buffer from it in one
-call (`BufferId.setRichText`, `BufferId.appendRichText`, `Editor/Api.lean`),
+call (`BufferId.setRichText`, `BufferId.appendRichText`,
+`BufferId.spliceRichText`, `Editor/Api.lean`),
 in place of a call per part. Pure.
 
 - **The text** (`text`): what the buffer holds.
@@ -59,13 +60,34 @@ vocabulary a remote client would be sent (`docs/design/remote-clients.md`,
     in `rich`'s, so spans keep their draw order;
   - a kept fold whose key a taken fold has is dropped, so each key is
     declared once, and the folds are then ordered by start, stably.
+- **`splice held start stop piece`**, the splice rule, is what a buffer
+  holding `held` holds once its bytes `start` to `stop` are written from
+  `piece`, so a producer rewrites an item in the middle of its buffer:
+  - the text is `held`'s bytes before `start`, then `piece`'s text, then
+    `held`'s bytes from `stop`;
+  - a part of `held` that lies before `start` (as `replaceFrom` says) is
+    kept; one that starts at or after `stop` is moved by the length change,
+    to `offset + length - (stop - start)` with `length` the piece's text's
+    byte length; one that overlaps the range is dropped;
+  - `piece`'s parts are taken, moved `start` bytes on;
+  - spans keep their draw order: the kept ones, then the piece's, then the
+    moved ones;
+  - a held fold whose key a taken fold has is dropped, and the folds are
+    ordered by start, stably, as `replaceFrom` does.
+
+  A splice at the held text's end over no bytes is `append`, and one from
+  `start` to the end is `replaceFrom … start` of a description whose tail
+  from `start` is `piece`. The parts depend on `piece`'s text only through
+  its length, so the state half (`EditorState.spliceRichText`) passes the
+  whole piece.
 
 ## Where an addition goes
 
 | Addition | Where |
 |---|---|
-| A new part | A field here, its arm in `shift`, `concat` and `replaceFrom`, its `Buffer` field and the two handlers of `Editor/State.lean` (`setRichText`, `appendRichText`), and a check in `ModelTest.richTextChecks` |
-| A new producer | A module of its own that builds a `RichText` and calls `BufferId.setRichText` or `BufferId.appendRichText`; nothing here |
+| A new part | A field here, its arm in `shift`, `concat`, `replaceFrom` and `splice`, its `Buffer` field and the three handlers of `Editor/State.lean` (`setRichText`, `appendRichText`, `spliceRichText`), and a check in `ModelTest.richTextChecks` |
+| A new write | A function here, its request (`Editor/State/Request.lean`), its state half (`Editor/State.lean`), its `BufferId` call (`Editor/Api.lean`), and checks in `ModelTest.richTextChecks` and an Api check list (`ModelTest/Editor/Api.lean`) |
+| A new producer | A module of its own that builds a `RichText` and calls `BufferId.setRichText`, `BufferId.appendRichText` or `BufferId.spliceRichText`; nothing here |
 
 Pinned by `ModelTest.richTextChecks`.
 -/
@@ -173,6 +195,49 @@ def replaceFrom (held : RichText) (start : Nat) (rich : RichText) : RichText :=
     links := part (fun link => (link.start, link.stop)) held.links rich.links
     folds := (kept ++ taken).insertionSort fun a b => a.start < b.start
     indents := part (fun indent => (indent.start, indent.stop)) held.indents rich.indents }
+
+/-- What a buffer holding `held` holds once its bytes `start` to `stop`, with
+`start` at most `stop`, are written from `piece` (the splice rule, in the
+module docs). The parts depend on `piece`'s text only through its length,
+and never on `held`'s text. -/
+def splice (held : RichText) (start stop : Nat) (piece : RichText) : RichText :=
+  let length := piece.text.utf8ByteSize
+  -- Only an offset at or past `stop` is moved, so the subtraction never
+  -- truncates: the change may be negative.
+  let moved (offset : Nat) : Nat := offset + length - (stop - start)
+  let taken := piece.shift start
+  let part {α : Type} (range : α → Nat × Nat) (move : α → α) (held taken : Array α) : Array α :=
+    held.filter (fun item => liesBefore (range item).1 (range item).2 start) ++ taken ++
+      (held.filter fun item => stop ≤ (range item).1).map move
+  let folds :=
+    part (fun fold => (fold.start, fold.stop))
+      (fun fold =>
+        { fold with
+          start := moved fold.start, stop := moved fold.stop })
+      (held.folds.filter fun fold => !taken.folds.any (·.key == fold.key)) taken.folds
+  { text := bytes held.text 0 start ++ piece.text ++ bytes held.text stop held.text.utf8ByteSize
+    spans :=
+      part (fun span => (span.start, span.stop))
+        (fun span =>
+          { span with
+            start := moved span.start, stop := moved span.stop })
+        held.spans taken.spans
+    stops :=
+      part (fun point => (point.offset, point.offset))
+        (fun point => { point with offset := moved point.offset }) held.stops taken.stops
+    links :=
+      part (fun link => (link.start, link.stop))
+        (fun link =>
+          { link with
+            start := moved link.start, stop := moved link.stop })
+        held.links taken.links
+    folds := folds.insertionSort fun a b => a.start < b.start
+    indents :=
+      part (fun indent => (indent.start, indent.stop))
+        (fun indent =>
+          { indent with
+            start := moved indent.start, stop := moved indent.stop })
+        held.indents taken.indents }
 
 end RichText
 

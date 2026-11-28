@@ -92,10 +92,18 @@ operation, such as `exBinding`, `runCommand` or `giveUp`, not the request.
 - `BufferId.appendRichText id tail` extends a generated buffer's
   description at its end: `tail`'s text inserted at the text's end, and its
   parts moved past it and listed after the buffer's own, so nothing before
-  the end is edited. Both keep each fold's state by its key, drop a
-  rendered document (`Editor/State.lean`, "Buffers") and refuse
-  `noSuchBuffer` with the buffer unchanged. Pinned by
-  `ModelTest.richTextCallChecks` and `ModelTest.richTextAppendChecks`.
+  the end is edited.
+- `BufferId.spliceRichText id start stop piece` rewrites one byte range of
+  a generated buffer's description: the text from `start` to `stop`
+  replaced by `piece`'s, as one edit and none when the bytes are already
+  equal, and its parts by the splice rule, those before the range kept,
+  those after it moved by the length change and those overlapping it
+  dropped, `piece`'s taken in their place. So a producer rewrites an item
+  in the middle of the buffer and leaves the bytes around it unedited. All
+  three keep each fold's state by its key, drop a rendered document
+  (`Editor/State.lean`, "Buffers") and refuse `noSuchBuffer` with the
+  buffer unchanged. Pinned by `ModelTest.richTextCallChecks`,
+  `ModelTest.richTextAppendChecks` and `ModelTest.richTextSpliceChecks`.
 - `BufferId.text` is the buffer's text. Reading a buffer is the text
   port's reads on it (`TextId.read`, `rowContent`, `slice`, `byteLength`
   and the rest of `Editor/Text.lean`): there is no read request of the
@@ -1608,6 +1616,30 @@ def appendRichText (id : BufferId) (tail : RichText) : EditorM (Except BufferRef
       unless tail.text.isEmpty do
         text.insert length tail.text
       EditorState.ask (.appendRichText id tail length)
+
+/-- Rewrites the bytes `start` to `stop` of the buffer `id` from the
+rich-text description `piece`, inside `writing` (`Editor/RichText.lean`, the
+splice rule): the text there is replaced by `piece`'s, as one edit, with
+none when the bytes are already equal; then each part before `start` is
+kept, each at or after `stop` moved by the length change, each overlapping
+the range dropped, and `piece`'s taken, moved `start` bytes on, each fold
+whose key survives keeping its state; the rendered document is dropped
+(`Editor/State.lean`, "Buffers"). A `stop` past the text's end is taken as
+its end, and a `start` past `stop` as `stop`. Nothing of the text outside
+the range is edited. Refused, with the buffer unchanged, with
+`noSuchBuffer` for a buffer there is none of. -/
+def spliceRichText (id : BufferId) (start stop : Nat) (piece : RichText) :
+    EditorM (Except BufferRefusal Unit) :=
+  id.writing do
+    match ← id.text with
+    | .error refusal =>
+      return .error refusal
+    | .ok text =>
+      let stop := min stop (← text.byteLength)
+      let start := min start stop
+      unless (← text.slice start stop) == piece.text do
+        text.replaceRange start stop piece.text
+      EditorState.ask (.spliceRichText id piece start stop)
 
 /-- Removes the buffer `id`. Refused with `noSuchBuffer` for a buffer there
 is none of, and with `shown` while a window shows it. -/

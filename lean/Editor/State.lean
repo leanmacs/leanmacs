@@ -842,14 +842,17 @@ candidate list with no typed text (`EditorState.keyHints`, a
   Like spans and links they are its owner's and nothing moves them on an
   edit.
 - A buffer's **parts may be written together from a rich-text
-  description** (`RichText`, `Editor/RichText.lean`; `setRichText` and
-  `appendRichText`, each refusing `noSuchBuffer`): its spans, stops, links,
-  foldable ranges and wrap indents at once, while its owner writes the text
-  through the text port. `setRichText` keeps each part that lies before the
-  start it is given and takes the rest from the description (the prefix
-  rule, `RichText.replaceFrom`); `appendRichText` lists the tail's parts,
-  moved past the text's end, after the buffer's own. Each fold whose key
-  survives keeps its state (`Fold.merge`), and both drop a rendered
+  description** (`RichText`, `Editor/RichText.lean`; `setRichText`,
+  `appendRichText` and `spliceRichText`, each refusing `noSuchBuffer`): its
+  spans, stops, links, foldable ranges and wrap indents at once, while its
+  owner writes the text through the text port. `setRichText` keeps each
+  part that lies before the start it is given and takes the rest from the
+  description (the prefix rule, `RichText.replaceFrom`); `appendRichText`
+  lists the tail's parts, moved past the text's end, after the buffer's
+  own; `spliceRichText` rewrites the parts of one byte range, keeping those
+  before it, moving those after it by the length change and dropping those
+  that overlap it (the splice rule, `RichText.splice`). Each fold whose key
+  survives keeps its state (`Fold.merge`), and all three drop a rendered
   document, so the document a buffer holds is the one its parts were last
   written from.
 - A buffer may have a **rendered Markdown document** (`Buffer.markdown`,
@@ -3742,6 +3745,20 @@ def appendRichText (id : BufferId) (tail : RichText) (offset : Nat) (state : Edi
     (fun buffer =>
       ((), withParts buffer ((partsOf buffer).concat ({ tail with text := "" }.shift offset))))
     state
+
+/-- Writes the parts of the buffer `id` between the bytes `start` and `stop`
+from `piece`, by the splice rule (`RichText.splice`): each part of the
+buffer's before `start` is kept, each at or after `stop` moved by the length
+change, each overlapping the range dropped, and `piece`'s taken, moved
+`start` bytes on; each fold whose key survives keeps its state, and the
+rendered document is dropped ("Buffers", in the module docs). `piece` keeps
+its text, since its length moves the later parts; the buffer's text is the
+text port's, which the caller writes. Refused, with the state unchanged,
+with `noSuchBuffer` for a buffer there is none of. -/
+def spliceRichText (id : BufferId) (piece : RichText) (start stop : Nat) (state : EditorState) :
+    Except BufferRefusal Unit × EditorState :=
+  changeBuffer id
+    (fun buffer => ((), withParts buffer (RichText.splice (partsOf buffer) start stop piece))) state
 
 /-- Sets the rendered Markdown document of the buffer `id` to `doc`, in
 place of any it had ("Buffers", in the module docs). Refused, with the

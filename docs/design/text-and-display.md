@@ -1892,8 +1892,9 @@ generated buffer's text that names a target, followed from the keyboard
 
 The rich text display roadmap's phase 7 named one value for everything a
 generated buffer shows, and one call that writes a buffer from it
-(`lean/Editor/RichText.lean`; `BufferId.setRichText` and
-`BufferId.appendRichText`, `lean/Editor/Api.lean`). Phases 1 to 4 and 6
+(`lean/Editor/RichText.lean`; `BufferId.setRichText`,
+`BufferId.appendRichText` and `BufferId.spliceRichText`,
+`lean/Editor/Api.lean`). Phases 1 to 4 and 6
 each added a part through a call of its own, which stay for a producer that
 sets one part alone; a producer of a whole format builds the description
 instead.
@@ -1915,7 +1916,7 @@ instead.
   - **Wrap indents** (`indents`, `WrapIndent`): ranges each with where the
     visual lines of the rows it covers start (phase 6, "Display layers",
     as built, "Wrap indents").
-- **Two calls**, each inside `BufferId.writing`, so a read-only generated
+- **Three calls**, each inside `BufferId.writing`, so a read-only generated
   buffer is written by its owner, and each refused `noSuchBuffer` with the
   buffer unchanged:
   - `setRichText id rich start` writes the buffer from `start` on: its
@@ -1928,7 +1929,13 @@ instead.
   - `appendRichText id tail` extends the buffer's description at its end:
     the tail's text inserted at the end, and its parts moved past it and
     listed after the buffer's own. Nothing before the end is edited, so a
-    streamed document updates only its tail.
+    streamed document updates only its tail;
+  - `spliceRichText id start stop piece` rewrites one byte range of the
+    buffer: its text from `start` to `stop` is replaced with the piece's,
+    as one edit and none when the bytes are already equal, and its parts by
+    the splice rule. Nothing outside the range is edited, so a producer
+    whose items change in the middle of its buffer (`acp`'s conversation,
+    whose header is at the top) rewrites only the item that changed.
 - **The prefix rule** (`RichText.replaceFrom`) is applied a part at a
   time. A range lies before `start` when it starts before it and stops at
   it or before; an empty range at `start` belongs to the tail; a stop lies
@@ -1940,10 +1947,25 @@ instead.
   is dropped, so each key is declared once, and the folds are then ordered
   by start. A heading's fold that reaches past `start` is restated by the
   new description with its new stop.
-- **It clears a rendered document.** Both calls drop `Buffer.markdown`, so
+- **The splice rule** (`RichText.splice held start stop piece`): the text
+  is the held bytes before `start`, the piece's text and the held bytes
+  from `stop`. A held part that lies before `start` (as the prefix rule
+  says) is kept; one that starts at or after `stop` is moved by the length
+  change, to `offset + length - (stop - start)` with `length` the piece's
+  text's byte length, which never truncates since the offset is at least
+  `stop`; one that overlaps the range is dropped. The piece's parts are
+  taken, moved `start` bytes on. Spans keep their draw order: the kept ones,
+  the piece's, then the moved ones. The fold-key rule is the prefix rule's:
+  a held fold whose key the piece declares is dropped, and the folds are
+  ordered by start. A splice at the end over no bytes is an append, and
+  one from `start` to the end is the prefix rule's write from `start`; the
+  checks state both (`ModelTest.richTextChecks`). The parts depend on the
+  piece's text only through its length, so the state half takes the whole
+  piece, never one with its text emptied.
+- **It clears a rendered document.** All three calls drop `Buffer.markdown`, so
   the document a buffer holds is always the one its parts were last written
   from; the markdown view keeps its document again after its write.
-- **Two producers.** Markdown lowers its layout-free description to it
+- **Three producers.** Markdown lowers its layout-free description to it
   (`Doc.richText`, `Editor/Markdown/Doc.lean`), adding the stops its tables
   were measured into, and writes the buffer with one `setRichText` from 0
   for a render and from where the text first changes for an append
@@ -1952,7 +1974,10 @@ instead.
   with `setRichText`, and each batch of output lines with `appendRichText`,
   every location a span and a link (`packages/compile/Compile.lean`,
   "Faces and links"). So the parts make a format that does not depend on
-  markdown.
+  markdown. `acp`'s conversation buffer is the third: its view's fields
+  each return a description, and the buffer is written whole once, then
+  spliced item by item with `spliceRichText` ([agent-hosting.md](agent-hosting.md),
+  "Sessions and the conversation, as built").
 - **An in-process value, not a wire format.** It is plain Lean data for
   generated buffers, handed from a producer to the core in one process. It
   is not the remote-clients content vocabulary and nothing serialises it

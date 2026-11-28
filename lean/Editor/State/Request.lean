@@ -318,6 +318,10 @@ inductive StateRequest where
   /-- Append the parts of the rich-text description `tail`, moved `offset`
   bytes on, to those of the buffer `id`. -/
   | appendRichText (id : BufferId) (tail : RichText) (offset : Nat)
+  /-- Write the parts of the buffer `id` between the bytes `start` and
+  `stop` from the rich-text description `piece`, by the splice rule; the
+  piece's text gives its length, and the text port holds the text. -/
+  | spliceRichText (id : BufferId) (piece : RichText) (start stop : Nat)
   /-- Set the rendered Markdown document of the buffer `id`, or take it
   away. -/
   | setMarkdown (id : BufferId) (doc : Option Markdown.Doc)
@@ -496,6 +500,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .setFolds .. => Except BufferRefusal Unit
   | .setRichText .. => Except BufferRefusal Unit
   | .appendRichText .. => Except BufferRefusal Unit
+  | .spliceRichText .. => Except BufferRefusal Unit
   | .setMarkdown .. => Except BufferRefusal Unit
   | .setFolded .. => Except BufferRefusal Unit
   | .setGutter .. => Except BufferRefusal Unit
@@ -613,6 +618,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .setFolds id declared, state => state.setFolds id declared
   | .setRichText id rich start, state => state.setRichText id rich start
   | .appendRichText id tail offset, state => state.appendRichText id tail offset
+  | .spliceRichText id piece start stop, state => state.spliceRichText id piece start stop
   | .setMarkdown id doc, state => state.setMarkdown id doc
   | .setFolded id key folded, state => state.setFolded id key folded
   | .setGutter id gutter, state => state.setGutter id gutter

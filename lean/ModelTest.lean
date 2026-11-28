@@ -670,6 +670,12 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   description's; and a write from 0, then from 9, whose text from there
   the buffer already holds making no edit and leaving the text's revision
   as it was, while each still writes its parts;
+  `richTextSpliceChecks`, one byte range of a description rewritten
+  (`BufferId.spliceRichText`): a splice of a read-only buffer's middle row
+  answering ok with no edit before the range, the text model holding the
+  spliced text, the buffer's parts `RichText.splice`'s, a fold toggled after
+  the range still folded, the next scene drawing the moved parts, and a
+  buffer there is none of refused `noSuchBuffer` with nothing changed;
 - `quitChecks`: the quit rule and its name, the core's (`Editor/Quit.lean`),
   on a driver whose `quit` runs the rule: with nothing unsaved the editor
   leaves, and a refusal is said under the core's name;
@@ -1542,7 +1548,14 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   before the start kept, a part crossing the start and an empty part at it
   taken from the description, a held fold whose key a taken fold has
   dropped, the folds ordered by start, a start of 0 giving the description,
-  and the end of both texts keeping the held parts that end there;
+  and the end of both texts keeping the held parts that end there; and
+  `splice`'s rule: the text the held bytes before the start, the piece's
+  and the held bytes from the stop, each part before the start kept, each
+  at or after the stop moved by the length change for a longer piece and a
+  shorter one, each overlapping the range dropped, the piece's parts moved
+  to the start, the spans' draw order kept, a held fold whose key the piece
+  declares dropped and the folds ordered by start, a splice at the end over
+  no bytes an append, and one from a start to the end `replaceFrom`;
 - `gutterCarryChecks`: carrying a buffer's gutter marks through its edits
   (`Editor/Gutter.lean`), and the gutter column in a view's padding;
 - `gutterTrackChecks`: the version-control gutter's reconciler, the core's
@@ -1859,6 +1872,7 @@ def checks : List Check :=
     apiStateChecks ++
     richTextCallChecks ++
     richTextAppendChecks ++
+    richTextSpliceChecks ++
     insertExcerptChecks ++
     journalFormatChecks ++
     restoreDocumentChecks ++
