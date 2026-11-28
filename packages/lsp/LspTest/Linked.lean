@@ -9,6 +9,7 @@ import LspTest.Check
 import LspTest.Linked.Lsp.Real.Contract
 import LspTest.Linked.Lsp.Real.LakeServe
 import LspTest.Linked.Lsp.Real.Load
+import LspTest.Linked.Lsp.Session
 
 /-!
 # The linked test of the package `lsp`
@@ -26,9 +27,17 @@ arguments.
 It makes the context of a harness of hosts over the real elaborator
 (`Editor.Test.Linked.HostContext.run`, on the config base `Editor`, which it
 imports for the link alone), starts the linked test kit's services and
-pump, one pump a process, which only the wired groups use, and runs, the
-library's checks on real children being in the mirror of its binding
-(`Lsp/Real.lean`'s module docs):
+pump, one pump a process, which only the wired groups use, and runs:
+
+- the language sessions through a host stepped on the check's thread over
+  `lsp-api`'s fake (`LspTest.Linked.sessionChecks`,
+  `LspTest/Linked/Lsp/Session.lean`): AC1 to AC10 of the
+  lsp-diagnostics-runner roadmap's phase 5, handed `Lsp.packages`, which
+  only this root may import since they bring the library's binding, a
+  plain group;
+
+and, the library's checks on real children being in the mirror of its
+binding (`Lsp/Real.lean`'s module docs):
 
 - the load of lsp's library through its glue and the core's loader
   (`LspTest.Linked.lspLoadChecks`, `LspTest/Linked/Lsp/Real/Load.lean`, a
@@ -46,7 +55,8 @@ library's checks on real children being in the mirror of its binding
 
 and says so. Its checks are a check set (`LspTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
-set runs"): the load's checks in a plain group, then two groups, of its two
+set runs"): the sessions' checks and the load's checks in a plain group
+each, then two groups, of its two
 modules of the wiring set, which the build's `linter.wiringSet` holds true
 and complete. With `--wiring` after the two directories it runs those
 groups alone, the stress loop's `linked-wiring` suite
@@ -64,14 +74,15 @@ started for the run (`Services.start`). -/
 abbrev LspTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
-/-- Every check of the linked test: its check set, the load's checks in a
-plain group, the contract's one check in the group of
+/-- Every check of the linked test: its check set, the sessions' checks over
+`Lsp.packages` and the load's checks in a plain group each, the contract's one check in the group of
 `LspTest/Linked/Lsp/Real/Contract.lean`, and the check on `lake serve` in
 the group of `LspTest/Linked/Lsp/Real/LakeServe.lean`, over the sysroot the
 context was made with and the package services the edge builds from lsp's
 packages. -/
 def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTest.Check) :=
-  [.plain fun _ => LspTest.Linked.lspLoadChecks,
+  [.plain fun (context, _) => LspTest.Linked.sessionChecks context Lsp.packages,
+    .plain fun _ => LspTest.Linked.lspLoadChecks,
     .wired "LspTest.Linked.Lsp.Real.Contract" wiringSet.LspTest.Linked.Lsp.Real.Contract
       fun (_, services) => LspTest.Linked.contractChecks services,
     .wired "LspTest.Linked.Lsp.Real.LakeServe" wiringSet.LspTest.Linked.Lsp.Real.LakeServe
@@ -98,7 +109,7 @@ private def LspTest.Linked.runSelected (sysroot oleans : String) (mode : Editor.
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        s!"lsp linked test: lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, each request completed through the completion queue"
+        s!"lsp linked test: the language sessions hold on the stepped host over lsp-api's fake, lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, each request completed through the completion queue"
   (← IO.getStdout).flush
   let stopped ← services.stop
   unless stopped do

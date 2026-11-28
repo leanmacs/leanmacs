@@ -707,6 +707,17 @@ the save. So a script waits for the job after `wq`
 returns only once the loop has ended (`Headless.withHost`, "Structured
 lifetimes"): a driver never has a live loop beside it after its run.
 
+**A package's work does not hold the quit** (lsp-diagnostics-runner phase
+5). The editor leaves when nothing is unsaved and no save is in flight
+(`EditorState.leaves`): it waits for no package's job. So a language
+session is never shut down at quit: the host cancels every job when its
+loop ends, and each session's job ends its child, with no `shutdown` and no
+`exit` sent to the server. Making the quit wait for package work is a
+change to the quit rule, with its own risk of a quit that hangs, and is
+the rdm task `lsp-shutdown-at-quit`
+([language-servers.md](language-servers.md), "Sessions from Lean, as
+built").
+
 Pinned by `ModelTest.stateChecks`, `stateRequestChecks` and
 `apiStateChecks` (the state's rules and the API's `quit`, which also has a
 case on the real binding), `dispatchQuitChecks` (the loop: stop, the wait
@@ -1129,6 +1140,14 @@ transaction through. Where those come from is open.
   dropped, as its result is. The loop's driver on the models holds a job
   at each post until the test says it arrives (`Loop.Driver.posted`,
   `lean/Editor/Loop/Driver.lean`).
+  - **a package's reconcilers run after each publish** too
+    (`Editor.Reconciler`, `lean/Editor/Reconciler.lean`; `lean/Editor/Loop.lean`,
+    "Reconcilers from packages"), after the gutter's and before the session
+    journal's: each value runs as a command, and the jobs it starts and the
+    keys it cancels are handed back with the step's, as the loop's own
+    reconcilers' are. The package `lsp` follows the shown buffers with one
+    ([language-servers.md](language-servers.md), "Sessions from Lean, as
+    built");
   - **a command may key a job and cancel one** too: `startJob name
     arguments (key := some key)` starts the job under a key, so it ends the
     running job of that key first, and `cancelJob key` asks for the job of
@@ -2532,6 +2551,33 @@ handled it, so a take cannot include what arrives after it; nothing here
 promises more than that, per take. Pinned on the stepped host
 (`packages/acp/AcpTest/Linked/Acp/Conversation.lean`, AC3: a thousand
 events in ten pieces, both ways, one memory-queue event and one scene).
+
+**A language session is one job run, and a restart a new one**
+(lsp-diagnostics-runner phase 5; `packages/lsp/Lsp/Session.lean`). A
+session of a root and a language is one run of the job `lsp-session`,
+keyed `lsp-session <language> <root>`: it starts the server, which hands
+its child to the crate, posts the session's start, then loops on `next`,
+posting each batch once and sleeping `batchPause`, 50 ms, on the job clock,
+as a conversation's job does (above), and ends with a command that says
+how the run ended. A restart after a crash is a new job of the same key,
+started by that command: a job has no request that ends one child of its
+own, and the old job has ended, so its child has, by `Handle.conclude`,
+whatever the crash was, one the crate gave up on as a protocol error with
+the child still running among them. Every post and command names its run,
+so one of an older run is ignored. A cancel of the key, as the last close
+before the session started does, ends the child the same way.
+
+**A session's notices go out from one job at a time** (the same phase).
+The notices of a session's documents, and its end, are queued in its
+record in an unscoped store, and one job at a time, `lsp-send`, hands the
+service the orders it was given, in order, and finishes with a command that
+drops what it sent and hands what was queued since to a new `lsp-send`, as
+the permission audit log's writer does (below). So versions reach the
+service in order, though jobs run on a pool, and a close always goes before
+the end. It is not keyed: a key would cancel a send in flight and lose its
+notices. Pinned on the stepped host
+(`packages/lsp/LspTest/Linked/Lsp/Session.lean`) and by the pure outbox's
+checks (`LspTest.sessionStateChecks`).
 
 **The stall watchdog: one keyed job armed once, judged by a generation**
 (acp-agents phase 7; `packages/agents-api/AgentsApi/Table.lean` decides,

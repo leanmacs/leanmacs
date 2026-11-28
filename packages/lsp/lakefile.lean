@@ -4,7 +4,8 @@ open Lake DSL System
 
 /-! The package `lsp`: the implementation of `lsp-api`'s service `lsp` over
 a language server's JSON-RPC (docs/design/language-servers.md, "The lsp
-crate, as built"). It holds a crate of its own, `lsp-service` (`rust/`),
+crate, as built"), and the language sessions that use it from Lean ("Sessions
+from Lean, as built"). It holds a crate of its own, `lsp-service` (`rust/`),
 which pins `lsp-types` and keeps every type of it inside, and ships it as a
 library of its own, as acp does (docs/design/packages.md, "acp, ported, as
 built"): the package-set build stages it beside every editor it links, and
@@ -32,19 +33,28 @@ that builds the library.
   executable and hands it to the glue's load. The library is not linked,
   so a rebuilt library needs no relink.
 - `Lsp` is the package's library: the codec of the crate's text
-  (`Lsp.Codec`), the service over a binding (`Lsp.Service`), its list of
-  packages and its entry module. `LspReal` is the Rust-backed binding
+  (`Lsp.Codec`), the service over a binding (`Lsp.Service`), the language
+  sessions (`Lsp.Session` and the pure modules under it, Lean's server
+  `Lsp.Lean`, the conversion of positions `Lsp.Positions` and the
+  diagnostics kept `Lsp.Reported`), its list of packages and its entry
+  module. `LspReal` is the Rust-backed binding
   alone, whose `moreLinkObjs` is the glue, so the glue is linked into
   exactly the executables that import `Lsp.Real`: the set's editor,
   through the entry module, and the linked test.
-- `lsp-test` is its test driver (`lake test`): the codec's golden lines
-  and the service over a binding written in the test, which need no Rust,
-  rooted at `LspTest/Model.lean`.
+- `lsp-test` is its test driver (`lake test`): the codec's golden lines,
+  the service over a binding written in the test, and the sessions' pure
+  rules, which need no Rust, rooted at `LspTest/Model.lean`.
 - `LspTest` holds the test modules, `LspTest/Linked.lean` among them: the
   root of the executable the core's `editorLinked` facet links as the
-  editor is linked, which runs the load of lsp's library, `lsp-api`'s
-  contract on the library over a scripted server, and the wiring check on
-  the real `lake serve`.
+  editor is linked, which runs the sessions on the stepped host over
+  `lsp-api`'s fake, the load of lsp's library, `lsp-api`'s contract on the
+  library over a scripted server, and the wiring check on the real `lake
+  serve`; and `LspTest.FixtureSupport`, the setup of the headless fixture
+  `tests/headless/server-table/`, which only the fixture harness's root
+  imports.
+- `buffers-api` is required for the linked test alone, whose checks close
+  a buffer with its fake's `close-buffer`; the library imports nothing of
+  it.
 
 After changing a `require`, run in lean/:
   lake -d ../packages/lsp update --keep-toolchain
@@ -59,6 +69,8 @@ package lsp where
   leanOptions := #[⟨`linter.all, true⟩, ⟨`warningAsError, true⟩]
 
 require «lsp-api» from ".." / "lsp-api"
+
+require «buffers-api» from ".." / "buffers-api"
 
 require «editor-core» from ".." / ".." / "lean"
 
@@ -107,10 +119,12 @@ target lspGlue.o pkg : FilePath := do
   let srcJob ← inputTextFile <| pkg.dir / "ffi" / "glue.c"
   buildLeanO (pkg.buildDir / "ffi" / "glue.o") srcJob #[] #["-O2", "-Wall", "-Wextra", "-Werror"]
 
-/-- The codec, the service, the packages and the entry module: every module
-of the package but its tests and the binding. -/
+/-- The codec, the service, the sessions, the packages and the entry module:
+every module of the package but its tests and the binding. -/
 @[default_target] lean_lib Lsp where
-  globs := #[.one `Lsp.Codec, .one `Lsp.Service, .one `Lsp.Packages, .one `Lsp.EditorPackage]
+  globs :=
+  #[.one `Lsp.Codec, .one `Lsp.Service, .one `Lsp.Lean, .one `Lsp.Positions, .one `Lsp.Reported,
+    .andSubmodules `Lsp.Session, .one `Lsp.Packages, .one `Lsp.EditorPackage]
   plugins := lintPlugin
 
 /-- The Rust-backed binding, with the package's glue. -/

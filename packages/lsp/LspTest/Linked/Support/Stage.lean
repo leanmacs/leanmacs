@@ -1,0 +1,287 @@
+import BuffersApiTest.Fake
+import Editor.Api
+import Editor.File.Model
+import Editor.Language
+import Editor.Process.Model
+import Editor.Test.Ex
+import Editor.Test.Linked.Host
+import Editor.Test.Linked.Keys
+import Editor.Test.Minibuffer
+import FilesApiTest.Fake
+import Lsp.Lean
+import Lsp.Reported
+import Lsp.Session
+import LspApiTest.Fake
+import LspTest.Check
+
+/-!
+# Linked tests' support: the stepped stage of language sessions
+
+What the linked checks of `Lsp/Session.lean` stand on
+(`LspTest/Linked/Lsp/Session.lean`): a host stepped on the check's thread
+over a stepped stage whose service `lsp` is `lsp-api`'s fake and whose
+servers' children are the stage's process fake, paused for ever
+(`withSessions`); the packages it is handed (`stagePackages`), the check's
+own package among them (`probePackage`); and the helpers a check types,
+steps and reads with.
+
+The stage's host is handed the core's test kit's ex line and minibuffer,
+`files-api`'s fake (whose open records the language the registry's table
+chooses), `buffers-api`'s fake (whose `close-buffer` closes the focused
+buffer), then the packages the root hands in, `lsp`'s, with its crate's
+service dropped (a stepped stage's package services are its fakes), then a
+check's own extra packages, then the check's own package. It imports no
+implementation package's module but `lsp`'s own library.
+
+The file model holds a Lake project at `/work/example`, a file under no
+root at `/scratch/Loose.lean`, and a TOML project at `/work/toml`; the
+process fake runs `lake serve` in `/work/example` and `taplo lsp stdio` in
+`/work/toml`, each paused for ever, as a server lives until it is ended.
+-/
+
+namespace LspTest.Linked
+
+open Editor
+open Editor.Test
+open Editor.Test.Linked
+open LspApi
+open LspApiTest
+
+/-- The Lake project's root. -/
+def root : String :=
+  "/work/example"
+
+/-- The Lake project's main file: `lsp-api`'s contract's document. -/
+def mainFile : String :=
+  Contract.document
+
+/-- A second file of the Lake project. -/
+def otherFile : String :=
+  "/work/example/Other.lean"
+
+/-- A file of the Lake project whose one line holds `→`, `×` and `·`. -/
+def arrowsFile : String :=
+  "/work/example/Arrows.lean"
+
+/-- The text of `arrowsFile`: `·` is at byte 13, and 10 code units in. -/
+def arrowsText : String :=
+  "a → b × c · d\n"
+
+/-- A file under no root. -/
+def looseFile : String :=
+  "/scratch/Loose.lean"
+
+/-- The TOML project's root. -/
+def tomlRoot : String :=
+  "/work/toml"
+
+/-- The TOML project's file. -/
+def notesFile : String :=
+  "/work/toml/notes.toml"
+
+/-- A server of TOML's, `taplo lsp stdio`, rooted at `taplo.toml`: what a
+config adds for a new language. -/
+def tomlServer : Server :=
+  { language := "toml", program := "taplo", arguments := #["lsp", "stdio"]
+    root := { markers := #["taplo.toml"] } }
+
+/-- A package that registers `tomlServer`, after `lsp`'s, as config's is. -/
+def tomlPackage : Package :=
+  { name := "lsp-test-toml", setup := Extension.add tomlServer }
+
+/-- A server's child, as the stage's process fake runs it: exactly the
+command the session job starts, paused for ever. -/
+def childOf (command : Process.Command) : Process.StreamScript :=
+  { command, steps := #[.pause 1000000000] }
+
+/-- `lake serve`'s child in the Lake project. -/
+def leanChild : Process.StreamScript :=
+  childOf (Lsp.leanServer.command root)
+
+/-- `taplo lsp stdio`'s child in the TOML project. -/
+def tomlChild : Process.StreamScript :=
+  childOf (tomlServer.command tomlRoot)
+
+/-- The file fake's model (the module docs). -/
+def files : FileModel :=
+  let directories : List System.FilePath := ["/", "/work", root, "/scratch", tomlRoot]
+  let model := directories.foldl FileModel.withDirectory {}
+  [((root ++ "/lakefile.toml" : String), ""), (mainFile, Contract.text),
+        (otherFile, "def y := 2\n"), (arrowsFile, arrowsText), (looseFile, "def z := 3\n"),
+        ((tomlRoot ++ "/taplo.toml" : String), ""), (notesFile, "a = 1\n")].foldl
+    (fun model (path, text) => model.withFile path text.toUTF8) model
+
+/-- The name of the check's command that inserts text, as one transaction, in
+the focused buffer: its words are the row, the byte column and the text. -/
+def insertName : String :=
+  "test-insert"
+
+/-- The name of the check's command that says, in the echo area, the focused
+buffer's values `lsp-session` and `lsp-diagnostics`. -/
+def probeName : String :=
+  "test-probe"
+
+/-- The name of the check's command that cancels the session job of the
+language and the root its words name. -/
+def cancelName : String :=
+  "test-cancel-session"
+
+/-- The name of the check's command that does nothing: run as an invocation,
+it clears the echo area. -/
+def noopName : String :=
+  "test-noop"
+
+/-- The words of a command's text argument, split at spaces. -/
+def wordsOf (call : Call) : List String :=
+  match call.arguments with
+  | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
+  | _ => []
+
+/-- What `test-probe` says of a report's item. -/
+def itemLine (item : Lsp.Reported.Item) : String :=
+  s!"{item.start}-{item.stop} {Lsp.Reported.severityWord item.severity} {item.message}"
+
+/-- The check's own package: the languages `lean` and `toml` (the core's
+data, so the kit's opener records them); `test-insert <row> <column>
+<text>`; `test-probe`, which says `probe: session <language> <root> <state>
+<words>; diagnostics <revision> [<item>, …]; revision <n>`, each `-` when
+the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; and `test-noop`. -/
+def probePackage : Package :=
+  { name := "lsp-test"
+    setup := do
+      defineLanguage Language.lean
+      defineLanguage Language.toml
+      commandWith insertName fun call => do
+          let [row, column, text] :=
+            wordsOf call | message "insert: give a row, a column and a text"
+          let some row := row.toNat? | return
+          let some column := column.toNat? | return
+          let target := call.target.buffer.text
+          let offset ← target.offsetOf ⟨row, column⟩
+          target.replaceRange offset offset text
+      exCommand insertName insertName (takes := .text)
+      commandWith probeName fun call => do
+          let id := call.target.window.buffer
+          let session :=
+            match
+              (← BufferId.value? id Lsp.Session.Status.localName).bind
+                Lsp.Session.Status.decode with
+            | some status =>
+              s!"{status.language} {status.root} {status.state} {status.words.getD "-"}"
+            | none => "-"
+          let diagnostics :=
+            match (← BufferId.value? id Lsp.Reported.localName).bind Lsp.Reported.decode with
+            | some reported => s!"{reported.revision} {reported.items.toList.map itemLine}"
+            | none => "-"
+          let revision ← call.target.buffer.text.revision
+          message s!"probe: session {session}; diagnostics {diagnostics}; revision {revision}"
+      commandWith cancelName fun call => do
+          let [language, root] := wordsOf call | return
+          cancelJob (Lsp.Session.sessionKey { language, root })
+      exCommand cancelName cancelName (takes := .text)
+      commandWith noopName fun _ => pure () }
+
+/-- The packages a stage's host is handed (the module docs): `extra` after
+`packages`. -/
+def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Array Package :=
+  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake] ++
+    packages.map (fun package => { package with services := #[] }) ++
+    extra ++
+    #[probePackage]
+
+/-- Runs `check` against a host stepped on the check's thread over a stepped
+stage of `context`'s elaborator with no config, handed `stagePackages
+packages extra`, whose service `lsp` is a fake over `script` and whose
+servers' children are `leanChild` and `tomlChild`. `check` is handed the
+session, the fake and the stage's fakes. -/
+def withSessions (context : HostContext) (packages : Array Package) (script : Fake.Script)
+    (check : Session → Fake → Stage.Fakes → IO Bool) (extra : Array Package := #[]) : IO Bool := do
+  let fake ← Fake.new script
+  let stage ←
+    Stage.new context context.elaborator (memorySource [])
+        { packages := stagePackages packages extra }
+  let stage ←
+    stage.stepped files { streams := #[leanChild, tomlChild] } (packageFakes := #[fake.packageFake])
+  let some fakes := stage.fakes | return false
+  onStage stage fun drive stage => check (Session.ofStage drive "/" stage) fake fakes
+
+/-- Types `line` on the kit's ex line: the command `ex` asks, `line` is
+committed into the minibuffer and the accept key pressed. Sends the
+requests and waits for nothing. -/
+def sendEx (session : Session) (line : String) : IO Unit := do
+  session.send (.run ExLine.name)
+  session.commit line
+  for key in acceptKeys do
+    session.press key
+
+/-- Types `line` on the kit's ex line, drains the host's queue, and steps
+the session to rest. -/
+def exStepped (session : Session) (line : String) : IO Bool := do
+  sendEx session line
+  unless ← session.handled do
+    return false
+  session.step
+  return true
+
+/-- Steps the session to rest, advances the clock by the session job's
+pause, and steps it to rest again: every batch taken and handled, and the
+session job parked on its next `next`. -/
+def settled (session : Session) : IO Unit := do
+  session.step
+  session.clock.advance Lsp.Session.batchPause
+  session.step
+
+/-- Opens `path` in the focused window and settles (`settled`). -/
+def opened (session : Session) (path : String) : IO Unit := do
+  session.ask [.open path]
+  settled session
+
+/-- The echo area's text after `test-probe`. -/
+def probe (session : Session) : IO String := do
+  session.ask [.run probeName]
+  session.echo
+
+/-- Whether the echo area's text `echo` says `text`. -/
+def says (echo text : String) : Bool :=
+  (echo.splitOn text).length > 1
+
+/-- The echo area's text after `lsp-sessions`. -/
+def sessionsSaid (session : Session) : IO String := do
+  session.ask [.run Lsp.Session.sessionsName]
+  session.echo
+
+/-- The requests the fake was handed, but for the `next`s. -/
+def requestsOf (fake : Fake) : IO (Array Request) := do
+  return (← fake.log).filterMap fun (request, _, _) =>
+      match request with
+      | .next _ => none
+      | request => some request
+
+/-- The commands the stage's process fake was asked to start as streaming
+children. -/
+def streamedCommands (fakes : Stage.Fakes) : IO (Array Process.Command) := do
+  return (← fakes.services.processes.started).filterMap fun (_, request) =>
+      match request with
+      | .start command _ => some command
+      | _ => none
+
+/-- The children the stage's process fake killed, by id. -/
+def killedChildren (fakes : Stage.Fakes) : IO (Array UInt64) := do
+  return (← fakes.services.processes.log).filterMap fun (order, _) =>
+      match order with
+      | .kill id => some id
+      | _ => none
+
+/-- Whether the trace of the fake's session `number` replays on the
+protocol's model with no violation. -/
+def replays (fake : Fake) (number : Nat := 1) : IO Bool := do
+  return (Protocol.replay (← fake.trace number)).toOption.isSome
+
+/-- The changes the fake was handed for `path`, each with its version. -/
+def changesSent (fake : Fake) (path : String) : IO (Array (Nat × Array LspApi.Change)) := do
+  return (← requestsOf fake).filterMap fun request =>
+      match request with
+      | .send _ (.change of version changes) => if of == path then some (version, changes) else none
+      | _ => none
+
+end LspTest.Linked

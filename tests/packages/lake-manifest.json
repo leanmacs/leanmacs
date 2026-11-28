@@ -86,7 +86,7 @@
    "name": "«buffers-api»",
    "manifestFile": "lake-manifest.json",
    "inherited": true,
-   "dir": "../../packages/acp/../buffers-api",
+   "dir": "../../packages/lsp/../buffers-api",
    "copy": false,
    "configFile": "lakefile.toml"},
   {"type": "path",

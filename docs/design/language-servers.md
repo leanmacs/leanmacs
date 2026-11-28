@@ -90,8 +90,8 @@ UTF-32. Every event that holds a position carries its encoding, so a
 consumer converts an event with nothing else in hand. `Started.encoding` is
 the negotiated encoding, which the client sends its own positions in: a
 hover's position and an edit's range. Converting them to the editor's
-points is phase 5's ([text-and-display.md](text-and-display.md),
-"Positions").
+points is phase 5's ("Sessions from Lean, as built", below;
+[text-and-display.md](text-and-display.md), "Positions").
 
 A document is named by its absolute path, and the implementation converts
 it to and from a `file:` URI; a server's notification about any other URI is
@@ -133,7 +133,8 @@ language. A root rule (`RootRule`) is a list of markers: a file's root is
 the nearest ancestor directory holding one of them, and a file under none
 gets no session. `RootRule.candidates` lists the directories to test,
 nearest first, and `Server.command` runs the server in the root; the
-file-system test and the `lake serve` entry are phase 5's.
+file-system test and the `lake serve` entry are phase 5's ("Sessions from
+Lean, as built", below).
 
 A session's streams are bounded at sixteen mebibytes
 (`LspApi.messageBound`), as `AgentsApi.lineBound` is: a message past it ends
@@ -210,8 +211,10 @@ same contract on the `lsp` crate over a scripted server ("The lsp crate, as
 built", below).
 
 What the phase leaves out: no linked test and no fixture support module,
-since no criterion needs the stepped host (phase 5 adds both); no
-`Arguments` module (events as command arguments, phase 5); no store and no
+since no criterion needs the stepped host; no `Arguments` module (events as
+command arguments). Phase 5 adds the fixture support and the `Arguments`
+module, and `lsp`'s linked test holds the stepped checks over the fake
+("Sessions from Lean, as built", below). No store and no
 `$/lean/fileProgress` vocabulary, which stays in the crate (phase 4).
 
 ## The lsp crate, as built (lsp-diagnostics-runner phase 4)
@@ -417,3 +420,174 @@ serve` writes `lake-manifest.json` and `.lake/` into the project it serves,
 opens `Main.lean` with one type error, and sees its diagnostics event hold
 that error at line 0, then ends the session, `shutDown`. `Lsp/Real.lean`'s
 module docs name where such checks go.
+
+## Sessions from Lean, as built (lsp-diagnostics-runner phase 5)
+
+The package `lsp` is the language-session feature, as `acp` is the agents
+feature ([agent-hosting.md](agent-hosting.md), "Sessions and the
+conversation, as built"): its Lean side follows the buffers, runs one
+session per root and language, syncs their documents, converts the
+server's positions, restarts a crashed server and publishes each session's
+state as data. It is written over the editor API and `lsp-api` alone
+(`packages/lsp/Lsp/Session.lean`, with every rule pure in
+`Lsp/Session/State.lean`, `Follow.lean` and `Sync.lean`), so it imports
+nothing of the crate's binding, `lsp-test` runs it with no Rust, and the
+shipped entry is present exactly where an implementation of the service
+is. `lsp` stays opt-in. `lsp-api` gains only its arguments codec
+(`LspApi/Arguments.lean`: an event, a batch, a started session, a stop and
+a list of notices as a job's `Argument`s) and its fixture support
+(`LspApiTest/FixtureSupport.lean`, the fake over the canonical script); it
+registers nothing.
+
+### Which server, and which buffers
+
+Lean's server is the package's registration at `LspApi.Server`
+(`Lsp/Lean.lean`, `Lsp.leanServer`): `lake serve`, rooted at the nearest
+directory holding `lakefile.toml` or `lakefile.lean`. `lake` is looked up
+on the child's `PATH`, so elan's proxy runs the toolchain the project
+pins. Config replaces it with a `lean` entry of its own and adds a
+language with an entry of a new name, since the latest registration wins.
+
+The loop's core hook `Editor.Reconciler` (`lean/Editor/Reconciler.lean`;
+[extension-points.md](extension-points.md), "A hook, or a choice") tells
+the package after each publish what is shown, edited and gone: no other
+point does, `FilesApi.Opened` fires before a buffer is shown and for
+buffers a restore never shows, and polling from a job would publish a scene
+many times a second while idle. The package's reconciler, `lsp`, returns
+at once when nothing is followed and no shown buffer has a language with a
+server. Otherwise it plans the publish:
+
+- a buffer is followed once it is shown, has a file and a language, and a
+  server is registered for its language; it is then synced while it is
+  open, shown or not;
+- its root is found off the editor thread, by the job `lsp-root` (keyed by
+  the buffer), as the first of the root rule's candidates holding a marker,
+  nearest first (`Process.firstStamped`); its answer attaches the buffer to
+  the session of that root and language, making the session if there is
+  none, and an answer for a buffer gone, or whose path or language changed
+  since, is dropped;
+- a file under no root is remembered as unrooted, so it is not asked again
+  at each publish, and gets no session;
+- a buffer closed, or whose path or language changed, closes its document;
+  the last two are then found again.
+
+What is followed lives in an unscoped store, `lsp-sessions`
+(`Lsp/Session/Store.lean`), as `acp`'s conversations do: it survives a
+reload of config, not a restart, after which the shown buffers are followed
+again.
+
+### A session is a job run, and a restart a new run
+
+One session per (root, language) is one run of the job `lsp-session`,
+registered over `LspApi.Server` and keyed `lsp-session <language> <root>`:
+it chooses the server, starts it (`LspApi.Job.start`), posts `lsp-started`
+with the run and what the service answered, then loops on `next`, posting
+each batch once (`lsp-events`) and sleeping `batchPause`, 50 ms on the job
+clock, as `acp`'s session does; it ends with the command that takes in how
+the run ended: the batch's `ended`, a refusal of the start, or a refusal of
+`next`, read as `failed`. Its end ends its child
+([concurrency.md](concurrency.md), "A long-lived job owns a handed-over
+child"), and every post and command names its run, so one of an older run
+is ignored. A restart is a new job of the same key, started by that
+command: the old job has ended, so its child has too, whatever the crash
+was, phase 4's `protocolError` among them.
+
+Notices go out from one job at a time, `lsp-send`, as `acp`'s audit log is
+written: it hands the session the orders it was given in order, each
+notice or the session's end, and finishes with the command that drops what
+it sent and hands what was queued since to a new `lsp-send`. So versions
+reach the service in order, and a close always goes before the end. It is
+not keyed, since a key would cancel a send in flight. A refusal, as of a
+session that has ended, drops the run's queue: the restart opens every
+document again.
+
+- **Start.** The first buffer attached makes the session and starts its
+  job; a buffer attached before `lsp-started` waits, and `lsp-started`
+  opens each at version 1 with its text then, a snapshot taken of it. A
+  buffer attached later to a started session is opened there.
+- **Last close.** In a started session the queue gets the document's close,
+  then the end, and the session is ending; the `ended .shutDown` that
+  follows drops the record. A buffer attached while ending waits, and a
+  fresh run starts for it once the end is seen, its crash count 0. Before
+  the session started, the last close cancels its job, which ends its
+  child, and drops the record.
+- **Restarts.** Every end but `shutDown` is a crash, and so is a refusal of
+  the service at start; a refusal of the child (the program not found, or
+  not allowed) stops the session at once, since running it again cannot
+  help. The count is of crashes in a row, and a `checked` progress sets it
+  to 0. A crash that leaves it under three starts a new run; the third
+  stops the session, `stopped`, and the echo area says `lsp: the
+  <language> server for <root> stopped: <why>` once. So a server runs at
+  most three times in a row without reaching `checked`: the phase's "at
+  most 3 times in a row" read with the first run counted. A stopped
+  session stays stopped: it keeps its documents, sends nothing and never
+  says why again; a newly shown buffer of its root and language joins it as
+  stopped, and closing its last buffer drops it, so a later show starts
+  afresh.
+- **Quit.** Nothing is sent: the host cancels every job when its loop
+  ends, so each session's child ends, with no `shutdown` and no `exit`.
+  The quit rule (`EditorState.leaves`) waits only for saves, and making it
+  wait for package work is a core change to the quit rule out of
+  proportion here (rdm task `lsp-shutdown-at-quit`).
+
+### Document sync from the edit log
+
+Each document keeps the last version it was sent and each version sent and
+not yet passed by a report, with its revision and a snapshot of the text
+then, at most 32: past that the oldest is released, and a report of a
+version no longer kept is dropped. At each publish, a started session's
+opened document whose buffer's text moved past its last version's revision
+gets one change at the next version, so one step of edits gives exactly one
+version more:
+
+- **incremental**: the patch since the last revision (`TextId.changesSince`),
+  each edit an edit of its old span, its points, which count bytes,
+  converted to the session's encoding over the rows of the last version's
+  snapshot, with the new span's text; the edits last first, since the
+  protocol applies a list of changes in sequence and the patch's edits do
+  not overlap, so each range read in the old text stays valid. A refused
+  patch, as a forgotten log is, sends the whole text instead;
+- **full**: the whole text.
+
+A save (`FilesApi.Saved`, the package's value `lsp`) first syncs the
+document, then queues its save. The close comes from the reconciler when
+the buffer is gone, not from `BuffersApi.Closing`, so every way a buffer
+leaves is covered.
+
+### Positions, and the diagnostics kept
+
+A server's position is converted against the snapshot of the revision it
+was reported against (`Lsp/Positions.lean`): the line's row read, its
+character converted to a byte column by the core's pure `Editor.Text.Columns`,
+which clamps as the protocol says, and the point's offset asked in bytes. A
+UTF-8 position needs only its line's own bytes; a line past the last row is
+the text's end ([text-and-display.md](text-and-display.md), "Positions").
+A diagnostics event is converted against the snapshot of its version, or
+the last sent when the server gave none, and kept as the buffer's value
+`lsp-diagnostics` (`Lsp/Reported.lean`): the revision its byte offsets are
+in and each item's span, severity, message, source and code, replacing the
+last whole. The versions older than the one reported are released then.
+Phase 6 builds its store on it and carries it to the revision shown. Hover
+events are left alone until phase 8.
+
+### The state, published as data
+
+A session's state is `lsp-api`'s fold over its run's events, `starting`
+again at each run, or `stopped` once stopped for good. Whenever it changes,
+and when a buffer joins, each of the session's buffers gets the value
+`lsp-session` (`Lsp/Session/Locals.lean`): its language, its root, the
+state's word and, once stopped, why. Phase 6's mode-line segment reads it
+from the buffer's locals, as version control's review segment does. Until
+then the ex command `lsp-sessions` says every session in the echo area,
+`lsp-sessions: <language> <root> <state> (<n> buffer[s])`.
+
+### Where it is pinned
+
+The pure rules by `lsp-test` (`LspTest/Lsp/…`), the core's hook and columns
+by `model-test` (`ModelTest.reconcilerChecks`, `ModelTest.columnsChecks`);
+the sessions on the stepped host over `lsp-api`'s fake and the process fake
+by the linked test's plain group (`LspTest/Linked/Lsp/Session.lean`, over
+`LspTest/Linked/Support/Stage.lean`); and the language-to-server table read
+from config by the fixture `packages/lsp/tests/headless/server-table/`,
+whose config registers `taplo lsp stdio` for TOML, run stepped by the
+fixture set's harness over `lsp-api`'s and `lsp`'s fixture supports.

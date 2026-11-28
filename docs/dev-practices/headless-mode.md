@@ -2336,6 +2336,18 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   its agent's child the process fake's, paused for ever, from `acp`'s. It
   is stepped only: through the CLI it would start the user's real
   `claude-agent-acp`.
+- **The server-table fixture is `lsp`'s**:
+  `packages/lsp/tests/headless/server-table`, whose config registers a
+  TOML server, `taplo lsp stdio` rooted at `taplo.toml`, beside the Lean
+  server `lsp` ships. `:e notes.toml` and an `advance 50` past the session
+  job's pause start that command in the working directory and check the
+  session, which `:lsp-sessions` says; `:e Main.lean` then starts Lean's
+  `lake serve` there, a second session; and `:bd` twice ends both, so
+  `:lsp-sessions` says `none`. Its service is `lsp-api`'s fake over the
+  canonical script, from `lsp-api`'s fixture support, and its servers'
+  children the process fake's, paused for ever, from `lsp`'s, which also
+  lays out the working directory's files. It is stepped only: through the
+  CLI it would start the user's real `taplo` and `lake serve`.
 - **An editor without the compile package**: a host of the core alone is
   handed no package, so it has nothing of the compile mode and `compile`
   as an ex name is not bound there (`ModelTest.packageChecks` and
