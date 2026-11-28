@@ -117,8 +117,8 @@ def selectAll (call : Call) : EditorM Unit := do
   let text := call.target.buffer.text
   let rest := restOf call.report
   let last ← text.motion .lineFirstNonBlank (← text.offsetOf ⟨← lastLine text, 0⟩)
-  let anchor ← rested rest text 0
-  let head ← rested rest text last
+  let anchor ← Vocabulary.rested rest text 0
+  let head ← Vocabulary.rested rest text last
   call.target.select { ranges := #[⟨anchor, head⟩], shape := .line }
   discard <| call.target.window.id.setWanted none
 

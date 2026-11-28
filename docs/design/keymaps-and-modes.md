@@ -702,6 +702,7 @@ structure Vocabulary.From where
   head   : Nat                          -- where the cursor is
   count  : Option Nat := none           -- none is not a count of 1
   wanted : Option WantedColumn := none  -- the kept column, when it still holds
+  rest   : Vocabulary.Rest := .anywhere -- the rule the caller rests the cursor by
 
 structure Vocabulary.To where
   head    : Nat                          -- the raw target
@@ -1736,6 +1737,11 @@ character widths are layout's, and Lean keeps no copy of layout.
 
 Status: decided 2026-11-14 and built, by the command loop's phase 11
 (`Evil.Rest`, `Evil.restOf` and `Evil.rested`, `packages/evil/Evil.lean`;
+the rule and `rested` moved to the core's vocabulary,
+`Vocabulary.Rest` and `Vocabulary.rested` in `lean/Editor/Vocabulary.lean`,
+by lsp-diagnostics-runner phase 7, so a motion told the rule
+(`Vocabulary.From.rest`) asks the one evil rests by; `Evil.restOf` reads
+which rule holds off the scheme's report;
 pinned by `evilRestChecks` from every position of a few small texts, and
 by the sweep of `evilMotionChecks`, which runs every motion of the table
 from every resting position of the sample texts, with no count and with
@@ -1744,8 +1750,12 @@ break of a line with content).
 
 A motion answers a position, its raw target, which the text port never
 clamps. Where the head of a selection may stay after a command is a rule
-of the view's state, applied to the raw target. The rule is evil's and is
-in Lean.
+of the view's state, applied to the raw target. The rule is in Lean, in
+the core's vocabulary, and evil picks which one a view's state rests by.
+The move and operate commands tell a motion that rule (`From.rest`: the
+move command the call's, the operate command that of the state before the
+operator's key), so a motion that chooses among places by where the
+cursor is, as lsp's `]d` does, compares where the cursor will rest.
 
 | The state's report | Rule | Where the head may rest |
 |---|---|---|
