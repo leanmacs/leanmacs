@@ -1,7 +1,7 @@
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
 import Lsp.Diagnostics.Listed
-import Lsp.Diagnostics.Moves
+import Lsp.Diagnostics.Motions
 import LspApiTest.Fake
 import LspTest.Check
 import LspTest.Linked.Support.Stage
@@ -9,19 +9,22 @@ import LspTest.Linked.Support.Stage
 /-!
 # Linked tests: getting to diagnostics
 
-The moves to a diagnostic and the `*diagnostics*` list
-(`Lsp/Diagnostics/Moves.lean`, `Lsp/Diagnostics/Listed.lean`), through the
-headless host stepped on the check's thread over `lsp-api`'s fake, on the
-stage of `LspTest/Linked/Support/Stage.lean`, under the script
+The motions to a diagnostic and the `*diagnostics*` list
+(`Lsp/Diagnostics/Motions.lean`, `Lsp/Diagnostics/Listed.lean`), through
+the headless host stepped on the check's thread over `lsp-api`'s fake, on
+the stage of `LspTest/Linked/Support/Stage.lean`, under the script
 `navigation`: `shownFile`'s diagnostics start at 4 (an error, row 0), 26
 (a warning, row 2), 37 (an information, row 3) and 48 (an error, row 4),
-reported out of order. Each check runs the commands by name or on the ex
-line and reads `test-where`, `test-text` and the echo area. The stage runs
-the test scheme, so the keys `] d` and the rest are pinned by
-`LspTest.setupChecks`, and RET is the test scheme's `activate`.
+reported out of order. Each check runs the commands on the ex line or by
+name and reads `test-where`, `test-text` and the echo area. The stage runs
+the test scheme, which has no evil, so a motion is run from the store by
+the stage's `test-move`, which stands in for evil's move command; that
+`lsp` binds `] d` and the rest as motion keys is pinned by
+`LspTest.setupChecks`, and what evil makes of such a key by
+`EvilTest.evilContributedChecks`. RET is the test scheme's `activate`.
 
 - **AC1**: `diagnostic-next` moves to the next diagnostic's start and
-  records a jump.
+  records a jump, and with a count of 2 two diagnostics on.
 - **AC2**: on the last diagnostic it wraps to the first.
 - **AC3**: a wrap says `diagnostics hit BOTTOM, continuing at TOP`, and
   `diagnostic-previous`'s `TOP, continuing at BOTTOM`.
@@ -47,10 +50,10 @@ open Editor.Test.Linked
 open LspApi
 open LspApiTest
 
-/-- Runs the command `name` in the focused window and settles. -/
-def runSettled (session : Session) (name : String) : IO Unit := do
-  session.ask [.run name]
-  settled session
+/-- Moves by the motion `name` with `test-move`, with `count` when it is
+given, and settles. -/
+def movedBy (session : Session) (name : String) (count : Option Nat := none) : IO Bool :=
+  exSettled session s!"{moveName} {name}{(count.map (s!" {·}")).getD ""}"
 
 /-- The echo area's text after `test-where`. -/
 def whereSaid (session : Session) : IO String := do
@@ -102,20 +105,32 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           unless ← goto session 4 do
             return false
           let before ← whereSaid session
-          runSettled session Lsp.Diagnostics.Moves.nextName
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName do
+            return false
           let echo ← session.echo
           let at_ ← whereSaid session
           saw
               (says at_ "where: Shown.lean 26;" && gained before at_ "Shown.lean:4" &&
                 echo == "\"warning: unused c\"")
               s!"{before}; {at_}; {echo}" },
+    { name := "AC1: a count of 2 moves two diagnostics on"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          unless ← goto session 4 do
+            return false
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName (some 2) do
+            return false
+          let at_ ← whereSaid session
+          saw (says at_ "where: Shown.lean 37;") at_ },
     { name := "AC2: diagnostic-next on the last diagnostic wraps to the first"
       run :=
         withSessions context packages navigation fun session _ _ => do
           openShown session
           unless ← goto session 48 do
             return false
-          runSettled session Lsp.Diagnostics.Moves.nextName
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName do
+            return false
           let at_ ← whereSaid session
           saw (says at_ "where: Shown.lean 4;") at_ },
     { name :=
@@ -125,9 +140,11 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           openShown session
           unless ← goto session 48 do
             return false
-          runSettled session Lsp.Diagnostics.Moves.nextName
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName do
+            return false
           let bottom ← session.echo
-          runSettled session Lsp.Diagnostics.Moves.previousName
+          unless ← movedBy session Lsp.Diagnostics.Motions.previousName do
+            return false
           let top ← session.echo
           let at_ ← whereSaid session
           saw
@@ -142,21 +159,23 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           unless ← goto session 4 do
             return false
           let before ← whereSaid session
-          runSettled session Lsp.Diagnostics.Moves.nextErrorName
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextErrorName do
+            return false
           let at_ ← whereSaid session
           saw (says at_ "where: Shown.lean 48;" && gained before at_ "Shown.lean:4")
-            s!"{before}; {at_}" },
+              s!"{before}; {at_}" },
     { name := "with no report, diagnostic-next says there are no diagnostics and moves nothing"
       run :=
         withSessions context packages navigation fun session _ _ => do
           openShown session
           opened session looseFile
           let before ← whereSaid session
-          runSettled session Lsp.Diagnostics.Moves.nextName
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName do
+            return false
           let echo ← session.echo
           let at_ ← whereSaid session
           saw (echo == "\"diagnostic-next: no diagnostics\"" && at_ == before)
-            s!"{echo}; {before}; {at_}" },
+              s!"{echo}; {before}; {at_}" },
     { name :=
         "AC5: :diagnostics lists both files' diagnostics, grouped by file and ordered by line, and not a buffer with no session"
       run :=
@@ -165,12 +184,12 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
             return false
           let text ← textSaid session
           let at_ ← whereSaid session
-          saw (text == textOf listedLines && says at_ "where: *diagnostics* 0;") s!"{text}; {at_}" },
+          saw (text == textOf listedLines && says at_ "where: *diagnostics* 0;")
+              s!"{text}; {at_}" },
     { name :=
         "AC5: :diagnostics from a buffer of a workspace lists that workspace's buffers alone, the headers relative to its root"
       run :=
-        withSessions context packages navigation (extra := #[tomlPackage])
-          fun session _ _ => do
+        withSessions context packages navigation (extra := #[tomlPackage]) fun session _ _ => do
           openShown session
           unless ← exSettled session s!"{workspaceName} {root}" do
             return false
@@ -188,7 +207,8 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
             return false
           let inWorkspace ← textSaid session
           saw
-              (says everything "/work/toml/notes.toml · 1 diagnostic |   error       1:1 bad a key" &&
+              (says everything
+                  "/work/toml/notes.toml · 1 diagnostic |   error       1:1 bad a key" &&
                 inWorkspace ==
                   textOf
                     ["Other.lean · 1 diagnostic", "  error       1:5 bad y", "",
@@ -217,8 +237,8 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           unless ← listAll session do
             return false
           fake.serverSends 1
-            [.publish otherFile (some 1)
-                #[diagnosticOn 0 4 5 .information "y is 2", diagnosticOn 0 0 3 .warning "def"]]
+              [.publish otherFile (some 1)
+                  #[diagnosticOn 0 4 5 .information "y is 2", diagnosticOn 0 0 3 .warning "def"]]
           settled session
           let text ← textSaid session
           let at_ ← whereSaid session

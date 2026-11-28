@@ -36,8 +36,8 @@ that builds the library.
   (`Lsp.Codec`), the service over a binding (`Lsp.Service`), the language
   sessions (`Lsp.Session` and the pure modules under it, Lean's server
   `Lsp.Lean`, the conversion of positions `Lsp.Positions` and the
-  diagnostics kept `Lsp.Reported`), the diagnostics shown
-  (`Lsp.Diagnostics` and the modules under it) and the float beside the
+  diagnostics kept `Lsp.Reported`), the diagnostics shown, moving to and
+  listing them (`Lsp.Diagnostics` and the modules under it) and the float beside the
   cursor (`Lsp.Float`), its list of packages and its entry module. `LspReal` is the Rust-backed binding
   alone, whose `moreLinkObjs` is the glue, so the glue is linked into
   exactly the executables that import `Lsp.Real`: the set's editor,

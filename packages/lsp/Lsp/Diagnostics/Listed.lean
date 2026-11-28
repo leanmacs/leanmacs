@@ -125,7 +125,7 @@ def rewrite (id : BufferId) (rendered : Rendered) : EditorM Unit := do
     let state ← editorState
     let mut rows : Array (ViewId × Nat) := #[]
     for view in viewsOf state id do
-      if let .ok selection ← view.selection then
+      if let .ok selection← view.selection then
         let head := (selection.ranges[selection.primary]?.map (·.head)).getD 0
         rows := rows.push (view, (← text.pointOf head).row)
     id.writing do
@@ -153,8 +153,7 @@ def listCommand (call : Call) : EditorM Unit := do
   let reused := was.bind (keptBuffer state)
   let scope :=
     match was with
-    | some was =>
-      if reused == some asking then was.scope else workspaceLocation state asking
+    | some was => if reused == some asking then was.scope else workspaceLocation state asking
     | none => workspaceLocation state asking
   let rendered ← renderNow scope
   let id ←
@@ -206,6 +205,6 @@ def visitCommand (call : Call) : EditorM Unit := do
   let some files ← FilesApi.files? | message (FilesApi.noImplementation visitName)
   let visiting ← visitingView call.target.window.id id
   files.visit visiting located.path { row := located.line - 1, column := located.column - 1 } true
-    true
+      true
 
 end Lsp.Diagnostics.Listed

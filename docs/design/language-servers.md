@@ -626,7 +626,8 @@ diagnostics come and go. A stopped or restarting session's diagnostics
 stay until a publish replaces them or the buffer leaves its session; the
 mode line's `stopped` says they are old.
 
-The echo, `diagnostic-show` and phase 7's motions carry the store's items
+The echo, `diagnostic-show` and phase 7's motions ("Getting to diagnostics,
+as built") carry the store's items
 to the buffer's revision themselves (`Lsp.Diagnostics.carried`, over
 `TextId.changesSince`), by the core's rule (`Layer.carryRange`), so they
 and the layer agree. An item whose bytes were all deleted is dropped, and
@@ -746,7 +747,8 @@ Without `lsp` both are left out of the default order, and nothing is said.
 
 ### Out of scope
 
-Navigation and the diagnostics list (phase 7) and hover (phase 8, which
+Navigation and the diagnostics list (phase 7, "Getting to diagnostics, as
+built") and hover (phase 8, which
 reuses `Lsp.Float`); diagnostics in excerpt and review buffers, since an
 excerpt buffer's sources' spans do not include their layers; related
 information, tags and code actions; a message's markdown; and a float that
@@ -766,3 +768,136 @@ information on its line, drawn as `diagnostic-info` with an `i`, by the
 wiring check on the real `lake serve` (`LspTest/Linked/Lsp/Real/LakeServe.lean`,
 over `tests/lake-project/Eval.lean`); and `SPC c d` by
 `ConfigTest.defaultConfigChecks`.
+
+## Getting to diagnostics, as built (lsp-diagnostics-runner phase 7)
+
+With several files open, or errors off screen, the diagnostics shown
+(phase 6) need a way to get to them: four motions, `]d`, `[d`, `]e` and
+`[e`, and a list, `:diagnostics`. Board 4 of the sketch
+(https://claude.ai/artifact/HdvsHL6XdQpZzgYvi7jQBD) shows the list. No
+Rust changed.
+
+### The motions, contributed from `setup`
+
+`lsp` contributes its motions as data, as it contributes a reconciler:
+the core's vocabulary motion type, `Editor.Vocabulary.Motion`, is an
+extension point, a choice by name, and a `setup` binds keys to a motion of
+its own with `bindMotion` ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Vocabulary", "Registering a motion from `setup`, as built"). So `lsp`
+imports nothing of evil, and the scheme composes them: under the Vim
+scheme `] d` holds where typing is not text, takes a count (`3]d`), is a
+waiting operator's target (`d]d`, `c]e`), moves in the visual states, and
+`.` repeats it. Evil's move and operate commands read the point when they
+run, so the motions hold from the next key after a reload.
+
+`Lsp.setup` registers `diagnostic-next`, `diagnostic-previous`,
+`diagnostic-next-error` and `diagnostic-previous-error`
+(`packages/lsp/Lsp/Diagnostics/Motions.lean`) and binds `] d`, `[ d`,
+`] e` and `[ e` to them, described `Next diagnostic`, `Previous
+diagnostic`, `Next error` and `Previous error`, in no states. `]` and `[`
+begin no binding of evil's tables, and `i ]`, `a ]` are text objects after
+`i` and `a`, which the active keymaps do not begin, so nothing is
+shadowed. Each motion is **exclusive and a jump**: in Vim a mapping that
+moves the cursor in operator-pending mode is a charwise exclusive motion,
+and Neovim's `]d` is in the jump list. The motion records nothing itself:
+evil's move records the jump when it did not fail, and gives back the
+previous-context mark when the cursor ends where it started
+(`Jumps.checkPrevious`).
+
+### Where a motion goes
+
+Each target reads the buffer's report carried to now (`Shown.reportOf`,
+`carriedNow`), the window's selection shape and the text's end and last
+cell, and decides by pure rules (`packages/lsp/Lsp/Diagnostics/Navigate.lean`):
+
+- **The stops** are the starts of the items kept, every severity for `d`
+  and errors alone for `e`, sorted, each once: the order is by start
+  whatever the report's, and two diagnostics starting at one offset are
+  one stop.
+- **Next** is the first stop strictly after the cursor, else the first,
+  wrapped; **previous** the last strictly before it, else the last,
+  wrapped. So on a start `]d` goes to the next one; inside a diagnostic
+  `]d` goes to the next start and `[d` to its own, as Neovim's
+  `goto_prev` does; and on the only diagnostic's start `]d` wraps to it.
+- **A count** takes that many steps, each from the last, wrapped if any
+  wrapped (`stepBy`): `3]d` is three stops on, and a count past the end
+  wraps, as Neovim's `vim.diagnostic.jump { count }` does.
+- **Nothing to go to** (no report, no items, or no error for `]e`): the
+  motion fails where it is and says `diagnostic-next: no diagnostics` (or
+  `no errors`), under its name; nothing moves, and a waiting operator is
+  cancelled.
+- **Landing.** A start at the text's end, under a cell cursor (a shape
+  other than `exclusive`), lands on the text's last cell, so a parse error
+  at the end of input is reachable and `]d` cannot stall on it. A
+  diagnostic that starts on the line break of a non-empty row is still
+  rested by evil onto the cell before it, so `]d` from that cell finds the
+  same stop again; widening the landing to every line break would change
+  what an operator takes there, so it waits on a report.
+
+### The wrap message
+
+A motion that went past an end hands back `diagnostics hit BOTTOM,
+continuing at TOP` or `diagnostics hit TOP, continuing at BOTTOM` (`errors`
+for `]e` and `[e`), Vim's search wording with what was searched, as
+`To.said`; evil's move says it. To the echo (phase 6, `Echo.decide`) it is
+the command's own message, so it holds for that step, and the landed
+diagnostic is echoed from the next move. A step that does not wrap says
+nothing, so the echo shows the diagnostic landed on in the same scene.
+
+### `:diagnostics` and its buffer
+
+`diagnostics-list` (the ex name `diagnostics`, `SPC c x` in the default
+config) lists into one generated, read-only `*diagnostics*` buffer of the
+major mode `diagnostics-list` (`packages/lsp/Lsp/Diagnostics/Listing.lean`
+for the rules, `Listed.lean` for the buffer):
+
+- **The scope.** From a buffer with a workspace, every open buffer with a
+  report whose workspace is that one; from one with none, every open
+  buffer with a report; from `*diagnostics*` itself, its own scope.
+- **Groups**, one a buffer, ordered by the header's path: the path
+  relative to the scope's root when under it, else whole, then ` · <n>
+  diagnostic(s)`; a blank line between groups.
+- **Entries**, each carried to now and ordered by line, then column, then
+  most severe first, then as reported: two spaces, the severity word
+  padded to `information`'s width in its mark face, `<line>:<col>` (both
+  from 1, the column in characters), and the message's first line. Hints
+  are listed. With nothing to list the text is `no diagnostics`.
+- **The buffer** is found by the number kept in the unscoped store
+  `lsp-diagnostics-list` (version 1, with its scope and where each entry
+  is), never by its name, and shown where the display rules say for the
+  opener `diagnostics-list`, else docked at the bottom edge, focused, as
+  Vim's `:copen`.
+- **RET** (the mode's `activate`, `diagnostics-visit`) visits the entry's
+  file at its line and column through `files-api`, recording a jump, in
+  the window compile's rule chooses: the asking one unless it shows the
+  list, then the first other that is not the minibuffer's, else a split.
+  Followable spans (rdm:phase/rich-text-display/phase-3-followable-spans)
+  have not landed here, so it uses the compile mode's location mechanism.
+  On a row with no entry it says `diagnostics-visit: no diagnostic on this
+  line`. The mode's `refresh` is `diagnostics-list`.
+- **Regeneration.** Each report regenerates an open list in its own
+  command (`Listed.regenerate`, at the end of `reportDiagnostics`), and so
+  does the reconciler once a buffer left its session: the text, the spans
+  and where the entries are, with the kept scope, each view keeping its
+  row; nothing is shown and the focus is not moved.
+
+### Where it is pinned
+
+The pure rules by `lsp-test`: `LspTest.navigateChecks` (the stops, next,
+previous, the count, the wrap, landing and what is said),
+`LspTest.listingChecks` (the groups, entries, scope and what is kept) and
+`LspTest.setupChecks` (the four motions at the point, exclusive jumps, the
+four motion bindings, `diagnostics-list`, its ex name, `diagnostics-visit`
+and the mode's roles). The extension point and the binding by
+`model-test` (`ModelTest.vocabularyChecks`, `setupChecks`,
+`registryChecks`, `schemeChecks`) and what evil makes of a contributed
+motion by `evil-test` (`EvilTest.vimGrammarChecks`,
+`EvilTest.evilContributedChecks`). The criteria on the stepped host over
+`lsp-api`'s fake by the linked test's plain group
+`LspTest/Linked/Lsp/Navigation.lean`
+(`LspTest.Linked.diagnosticsNavigationChecks`), where the stage, which has
+no evil, runs a motion from the store with `test-move` in place of evil's
+move. No single check types `]d` under the Vim scheme with lsp's own
+motion, since lsp's tests cannot load evil and evil's cannot load lsp: the
+criterion is shown in the three pieces that meet at the point and the
+binding. `SPC c x` by `ConfigTest.defaultConfigChecks`.

@@ -107,11 +107,13 @@ def defaultPackageCommands : Array String :=
 
 /-- The commands of opt-in packages (not in the default set) the default
 config binds, by name: the package `lsp`'s `diagnostic-show`, bound to
-`<leader> c d` (`packages/lsp/Lsp/Diagnostics/Shown.lean`). An editor
-without `lsp` says `diagnostic-show: no such command` for the key, as for any
-name nobody registered. -/
+`<leader> c d` (`packages/lsp/Lsp/Diagnostics/Shown.lean`), and its
+`diagnostics-list`, bound to `<leader> c x`
+(`packages/lsp/Lsp/Diagnostics/Listed.lean`). An editor without `lsp` says
+`diagnostic-show: no such command` for the key, as for any name nobody
+registered. -/
 def optInPackageCommands : Array String :=
-  #["diagnostic-show"]
+  #["diagnostic-show", "diagnostics-list"]
 
 /-- The checks of the default config `mise run install` ships
 (`config/default`), read from the directory the fourth argument names: it
@@ -132,7 +134,7 @@ def defaultConfigChecks (context : Context) : List Check :=
             let clean := !output.any (·.startsWith "diagnostic:")
             return installed && clean },
     { name :=
-        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d to the opt-in diagnostic-show (optInPackageCommands), described Show diagnostic"
+        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d and <leader> c x to the opt-in diagnostic-show and diagnostics-list (optInPackageCommands), described Show diagnostic and List diagnostics"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -197,7 +199,8 @@ def defaultConfigChecks (context : Context) : List Check :=
                     binding.desc == some "Open working set") &&
             [("<leader> r r", "run", "Run"), ("<leader> r c", "run-command", "Run command"),
                   ("<leader> r k", "kill-run", "Kill run"),
-                  ("<leader> c d", "diagnostic-show", "Show diagnostic")].all
+                  ("<leader> c d", "diagnostic-show", "Show diagnostic"),
+                  ("<leader> c x", "diagnostics-list", "List diagnostics")].all
               fun (keys, command, desc) =>
               registrations.bindings.any fun binding =>
                 Key.strokeNotations binding.keys == keys && binding.command == command &&

@@ -98,7 +98,8 @@ text is `row`: one more than the characters that start before it. -/
 def columnOf (row : String) (bytes : Nat) : Nat :=
   let (_, count) :=
     row.toList.foldl
-      (fun (at_, count) char => if at_ < bytes then (at_ + char.utf8Size, count + 1) else (at_, count))
+      (fun (at_, count) char =>
+        if at_ < bytes then (at_ + char.utf8Size, count + 1) else (at_, count))
       (0, 0)
   count + 1
 
@@ -201,8 +202,10 @@ def Kept.decode : Value → Option Kept
     let .nat buffer := Reported.field fields "buffer" | none
     let scope ←
       match Reported.field fields "scope" with
-      | .null => some none
-      | tree => (Location.decode? tree).map some
+      | .null =>
+        some none
+      | tree =>
+        (Location.decode? tree).map some
     let .list located := Reported.field fields "located" | none
     return { buffer, scope, located := (← located.mapM Located.decode).toArray }
   | _ => none

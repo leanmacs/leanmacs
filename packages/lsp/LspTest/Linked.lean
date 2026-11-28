@@ -46,7 +46,8 @@ pump, one pump a process, which only the wired groups use, and runs:
 - getting to diagnostics, on the same stepped host
   (`LspTest.Linked.diagnosticsNavigationChecks`,
   `LspTest/Linked/Lsp/Navigation.lean`): AC1 to AC7 of the roadmap's
-  phase 7, the moves to a diagnostic and the `*diagnostics*` list, handed
+  phase 7, the motions to a diagnostic run by the stage's `test-move` and
+  the `*diagnostics*` list, handed
   `Lsp.packages` too, a plain group;
 
 and, the library's checks on real children being in the mirror of its

@@ -1,7 +1,9 @@
 import Editor.BeforeScene
+import Editor.Extension
 import Editor.Key.Notation
 import Editor.Package
 import Editor.Test.Hosted
+import Editor.Vocabulary
 import LspTest.Check
 import LspTest.Lsp.Lean
 
@@ -13,10 +15,12 @@ diagnostics it shows, read as a host installs it (`hostedRegistry`): its
 value before the scene, the commands `diagnostic-show` and
 `lsp-float-close`, the float's mode filling `quit`, `<Escape>` in normal
 state, and the mode line's two segments; and for getting to them: the four
-moves to a diagnostic, each bound in normal state to its key (`] d`, `[ d`,
-`] e`, `[ e`), which the stepped checks cannot type since their stage runs
-the test scheme, `diagnostics-list` with its ex name `diagnostics`,
-`diagnostics-visit`, and the list's mode filling `activate` and `refresh`.
+motions to a diagnostic at the vocabulary's point, each exclusive and a
+jump, and their keys (`] d`, `[ d`, `] e`, `[ e`) bound as motions, which
+the stepped checks cannot type since their stage runs the test scheme
+(evil's checks type such keys, `EvilTest.evilContributedChecks`),
+`diagnostics-list` with its ex name `diagnostics`, `diagnostics-visit`, and
+the list's mode filling `activate` and `refresh`.
 The test driver's root, `LspTest/Model.lean`, runs them.
 -/
 
@@ -46,25 +50,37 @@ def setupChecks : List Check :=
             (registry.segment? "language-server").isSome)
           s!"values {values.map (·.name)}; commands {commands}; escape {escape}" },
     { name :=
-        "lsp's setup registers diagnostic-next, -previous, -next-error and -previous-error, bound to ] d, [ d, ] e and [ e in normal state, diagnostics-list with the ex name diagnostics, diagnostics-visit, and the mode diagnostics-list filling activate with diagnostics-visit and refresh with diagnostics-list"
+        "lsp's setup registers the motions diagnostic-next, -previous, -next-error and -previous-error at the vocabulary's point, each exclusive and a jump, binds ] d, [ d, ] e and [ e to them as motions in no states, with their descriptions, and registers diagnostics-list with the ex name diagnostics, diagnostics-visit, and the mode diagnostics-list filling activate with diagnostics-visit and refresh with diagnostics-list"
       run :=
-          let registry := hostedRegistry #[lspSetup]
-          let commands := registry.entries.map (·.registration.name)
-          let boundTo (keys command : String) : Bool :=
-          registry.bindings.any fun entry =>
-            entry.binding.command == command && entry.binding.states == ["normal"] &&
-              (Key.parseStrokes keys).toOption == some entry.binding.keys
-          let keys :=
-          [("] d", "diagnostic-next"), ("[ d", "diagnostic-previous"),
-              ("] e", "diagnostic-next-error"), ("[ e", "diagnostic-previous-error")]
-          let named :=
+        let registry := hostedRegistry #[lspSetup]
+        let commands := registry.entries.map (·.registration.name)
+        let motions :=
+          hostedAsked registry do
+            return (← Extension.values Vocabulary.Motion).map fun motion =>
+                (motion.name, motion.jumps, motion.reach == .exclusive)
+        let named :=
           ["diagnostic-next", "diagnostic-previous", "diagnostic-next-error",
-              "diagnostic-previous-error", "diagnostics-list", "diagnostics-visit"]
-          saw
-          (named.all commands.contains && keys.all (fun (k, c) => boundTo k c) &&
+            "diagnostic-previous-error"]
+        let keys :=
+          [("] d", "diagnostic-next", "Next diagnostic"),
+            ("[ d", "diagnostic-previous", "Previous diagnostic"),
+            ("] e", "diagnostic-next-error", "Next error"),
+            ("[ e", "diagnostic-previous-error", "Previous error")]
+        let boundTo (keys motion desc : String) : Bool :=
+          registry.bindings.any fun entry =>
+            entry.binding.motion && entry.binding.command == motion &&
+              entry.binding.states.isEmpty &&
+              entry.binding.desc == some desc &&
+              (Key.parseStrokes keys).toOption == some entry.binding.keys
+        saw
+          (motions == some (named.toArray.map (·, true, true)) &&
+            keys.all (fun (k, m, d) => boundTo k m d) &&
+            !named.any commands.contains &&
+            commands.contains "diagnostics-list" &&
+            commands.contains "diagnostics-visit" &&
             (registry.ex? "diagnostics").map (·.command) == some "diagnostics-list" &&
             (registry.mode? "diagnostics-list").map (·.roles) ==
               some [(Role.activate, "diagnostics-visit"), (Role.refresh, "diagnostics-list")])
-          s!"commands {commands}; keys {keys.map fun (k, c) => (k, boundTo k c)}; ex {(registry.ex? "diagnostics").map (·.command)}" }]
+          s!"motions {motions}; keys {keys.map fun (k, m, d) => (k, boundTo k m d)}; ex {(registry.ex? "diagnostics").map (·.command)}" }]
 
 end LspTest

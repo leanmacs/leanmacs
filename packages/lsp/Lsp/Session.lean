@@ -2,9 +2,10 @@ import Editor.Api
 import Editor.Command.Call
 import Editor.Extension
 import Editor.Reconciler
+import Editor.Vocabulary
 import FilesApi
 import Lsp.Diagnostics.Listed
-import Lsp.Diagnostics.Moves
+import Lsp.Diagnostics.Motions
 import Lsp.Diagnostics.Segments
 import Lsp.Diagnostics.Shown
 import Lsp.Float
@@ -98,9 +99,11 @@ the rules.
 ## Getting to diagnostics
 
 `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and
-`diagnostic-previous-error` move the cursor to a diagnostic as jumps, bound
-to `] d`, `[ d`, `] e` and `[ e` in normal state
-(`Lsp/Diagnostics/Moves.lean`); `diagnostics-list` (the ex name
+`diagnostic-previous-error` are motions to a diagnostic, jumps, registered
+at the vocabulary's point and bound to `] d`, `[ d`, `] e` and `[ e` with
+`bindMotion`, so the input scheme composes them with a count and an
+operator (`Lsp/Diagnostics/Motions.lean`; `Editor/Vocabulary.lean`, "A
+motion may be contributed"); `diagnostics-list` (the ex name
 `diagnostics`) lists the workspace's diagnostics in `*diagnostics*`, whose
 mode's `activate` runs `diagnostics-visit` (`Lsp/Diagnostics/Listed.lean`).
 Each report regenerates an open list in its own command
@@ -611,8 +614,9 @@ open Lsp.Session
 scene at `Editor.BeforeScene`, the save hook at `FilesApi.Saved`, the three
 jobs, the session job's two commands, `lsp-sessions` with its ex name,
 `diagnostic-show`, the float's mode and `lsp-float-close`, with
-`<Escape>` in normal state; the four moves to a diagnostic, with `] d`,
-`[ d`, `] e` and `[ e` in normal state; `diagnostics-list` with its ex
+`<Escape>` in normal state; the four motions to a diagnostic at
+`Editor.Vocabulary.Motion`, with `] d`, `[ d`, `] e` and `[ e` bound to
+them as motions; `diagnostics-list` with its ex
 name `diagnostics`, `diagnostics-visit` and the list's mode; and the mode
 line's two segments. -/
 def setup : SetupM Unit := do
@@ -631,22 +635,14 @@ def setup : SetupM Unit := do
   commandWith Float.closeName Float.closeCommand
   defineMode Float.floatMode
   bindKey "<Escape>" Float.closeName (states := [{ name := "normal" }]) (desc := "close the float")
-  commandWith Diagnostics.Moves.nextName
-    (Diagnostics.Moves.moveCommand false true Diagnostics.Moves.nextName)
-  commandWith Diagnostics.Moves.previousName
-    (Diagnostics.Moves.moveCommand false false Diagnostics.Moves.previousName)
-  commandWith Diagnostics.Moves.nextErrorName
-    (Diagnostics.Moves.moveCommand true true Diagnostics.Moves.nextErrorName)
-  commandWith Diagnostics.Moves.previousErrorName
-    (Diagnostics.Moves.moveCommand true false Diagnostics.Moves.previousErrorName)
-  bindKey "] d" Diagnostics.Moves.nextName (states := [{ name := "normal" }])
-    (desc := "Next diagnostic")
-  bindKey "[ d" Diagnostics.Moves.previousName (states := [{ name := "normal" }])
-    (desc := "Previous diagnostic")
-  bindKey "] e" Diagnostics.Moves.nextErrorName (states := [{ name := "normal" }])
-    (desc := "Next error")
-  bindKey "[ e" Diagnostics.Moves.previousErrorName (states := [{ name := "normal" }])
-    (desc := "Previous error")
+  Extension.add Diagnostics.Motions.next
+  Extension.add Diagnostics.Motions.previous
+  Extension.add Diagnostics.Motions.nextError
+  Extension.add Diagnostics.Motions.previousError
+  bindMotion "] d" Diagnostics.Motions.nextName (desc := "Next diagnostic")
+  bindMotion "[ d" Diagnostics.Motions.previousName (desc := "Previous diagnostic")
+  bindMotion "] e" Diagnostics.Motions.nextErrorName (desc := "Next error")
+  bindMotion "[ e" Diagnostics.Motions.previousErrorName (desc := "Previous error")
   commandWith Diagnostics.Listed.listName Diagnostics.Listed.listCommand
   exCommand Diagnostics.Listed.exName Diagnostics.Listed.listName
   commandWith Diagnostics.Listed.visitName Diagnostics.Listed.visitCommand

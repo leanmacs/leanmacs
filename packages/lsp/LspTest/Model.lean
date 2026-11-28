@@ -54,8 +54,9 @@ test modules and runs their checks:
   (`Lsp/Diagnostics/Show.lean`);
 - `segmentsChecks`: the mode line's counts and session state
   (`Lsp/Diagnostics/Segments.lean`);
-- `navigateChecks`: where `]d`, `[d`, `]e` and `[e` go, the wrap and what
-  is said (`Lsp/Diagnostics/Navigate.lean`);
+- `navigateChecks`: where the motions `]d`, `[d`, `]e` and `[e` go, a
+  count of stops, the wrap and what is said
+  (`Lsp/Diagnostics/Navigate.lean`);
 - `listingChecks`: what `:diagnostics` lists, where its entries are, which
   buffers a scope takes and what is kept (`Lsp/Diagnostics/Listing.lean`);
 - `floatChecks`: when the float is stale, its share, and what is kept of it

@@ -1,8 +1,10 @@
 import BuffersApiTest.Fake
 import Editor.Api
+import Editor.Extension
 import Editor.File.Model
 import Editor.Floating
 import Editor.Gutter.Track
+import Editor.Jumps
 import Editor.Language
 import Editor.Marks
 import Editor.Process.Model
@@ -10,7 +12,7 @@ import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
 import Editor.Test.Minibuffer
-import Editor.Test.Workspace
+import Editor.Vocabulary
 import FilesApiTest.Fake
 import Lsp.Float
 import Lsp.Lean
@@ -214,6 +216,17 @@ workspace rooted at the directory its word names. -/
 def workspaceName : String :=
   "test-workspace"
 
+/-- The name of the check's command that moves the focused window's cursor
+by the vocabulary motion its first word names, with the count its second
+word names if it has one: it stands in for an input scheme's move command
+(`moveBy`). -/
+def moveName : String :=
+  "test-move"
+
+/-- What `test-move` says of a name no motion registered has. -/
+def noMotion (name : String) : String :=
+  s!"{moveName}: no motion {name}"
+
 /-- What the `Saved` value of `stampPackage` inserts at the start of the
 buffer saved. -/
 def stampText : String :=
@@ -268,6 +281,31 @@ def gotoWord (call : Call) (word : String) : EditorM Bool := do
         ranges := #[⟨offset, offset⟩], primary := 0 }
   return true
 
+/-- Moves the call's window's cursor by the motion registered at the
+vocabulary's point under the call's first word (`Extension.named`), with
+the count its second word names, standing in for an input scheme's move
+command, without its resting rule, its selection's shape or its wanted
+column: the motion's target is asked from the window's primary head, a
+jump that did not fail is recorded first (`Jumps.record`), the cursor is
+put at the target (`Jumps.placeCursor`), the window keeps no wanted column,
+and what the motion hands back to say is said. A name no motion has says
+`noMotion`. -/
+def moveBy (call : Call) : EditorM Unit := do
+  let name :: rest := wordsOf call | message (noMotion "")
+  let some motion ← Extension.named Vocabulary.Motion (·.name) name | message (noMotion name)
+  let view := call.target.window.id
+  let selection ← call.target.selection
+  let head := (selection.ranges[selection.primary]?.map (·.head)).getD 0
+  let count := rest.head?.bind String.toNat?
+  let to ←
+    motion.target call.target.buffer.text { head, view, buffer := call.target.window.buffer, count }
+  if motion.jumps && !to.failed then
+    Jumps.record view
+  Jumps.placeCursor view to.head
+  discard <| view.setWanted none
+  if let some said := to.said then
+    message said
+
 /-- The check's own package: the languages `lean` and `toml` (the core's
 data, so the kit's opener records them); `test-insert <row> <column>
 <text>`; `test-insert-forgotten <row> <column> <text>`; `test-release-sent`;
@@ -283,8 +321,10 @@ with none; `test-where`, which says `where: <buffer> <offset>; jumps
 and its jump list's entries, each its buffer's name and its marker's
 offset (a file's entry as `<path>:<row>`);
 `test-text`, which says `text: ` and the focused buffer's lines joined by
-` | `; and `test-workspace <root>`, which gives the focused buffer the
-workspace rooted at `<root>` (`Editor.Test.attachAt`). -/
+` | `; `test-workspace <root>`, which gives the focused buffer the
+workspace rooted at `<root>` (`Workspace.setBufferWorkspace`); and
+`test-move <motion> [<count>]`, which moves by a vocabulary motion
+(`moveBy`), each of the last two an ex name too. -/
 def probePackage : Package :=
   { name := "lsp-test"
     setup := do
@@ -348,12 +388,11 @@ def probePackage : Package :=
           let state ← editorState
           let entries ←
             call.target.window.jumps.list.entries.mapM fun (place : Place) =>
-              match place with
-              | .held buffer marker => do
-                let name := ((state.buffer? buffer).map (·.name)).getD "-"
-                return s!"{name}:{← Marks.offsetOf marker}"
-              | .file path row _ =>
-                return s!"{path}:{row}"
+                match place with
+                | .held buffer marker => do
+                  let name := ((state.buffer? buffer).map (·.name)).getD "-"
+                  return s!"{name}:{← Marks.offsetOf marker}"
+                | .file path row _ => return s!"{path}:{row}"
           message s!"where: {call.target.buffer.name} {head}; jumps {entries.toList}"
       commandWith textName fun call => do
           let text := call.target.buffer.text
@@ -361,10 +400,10 @@ def probePackage : Package :=
           message s!"text: {" | ".intercalate (all.splitOn "\n")}"
       commandWith workspaceName fun call => do
           let [root] := wordsOf call | return
-          let id := call.target.window.buffer
-          let some file := ((← editorState).buffer? id).bind (·.file) | return
-          attachAt (Workspace.Found.ofMarker root) id file.path
+          Workspace.setBufferWorkspace call.target.window.buffer (.local root)
       exCommand workspaceName workspaceName (takes := .text)
+      commandWith moveName moveBy
+      exCommand moveName moveName (takes := .text)
       commandWith floatProbeName fun call => do
           let state ← editorState
           let yes (holds : Bool) : String := if holds then "yes" else "no"
@@ -564,13 +603,14 @@ of `shownFile`, an error on row 0 (4..5) of `otherFile` and an error on row
 def navigation : Fake.Script :=
   let items (path : String) : Option (Array Diagnostic) :=
     if path == shownFile then some navigationItems
-    else if path == otherFile then some #[diagnosticOn 0 4 5 .error "bad y"]
-    else if path == notesFile then some #[diagnosticOn 0 0 1 .error "bad a key"]
-    else none
+    else
+      if path == otherFile then some #[diagnosticOn 0 4 5 .error "bad y"]
+      else if path == notesFile then some #[diagnosticOn 0 0 1 .error "bad a key"] else none
   { Fake.canonical with
     onOpen := fun path version text =>
       match items path with
-      | some published => [.state .checking, .publish path (some version) published, .state .checked]
+      | some published =>
+        [.state .checking, .publish path (some version) published, .state .checked]
       | none => Fake.canonical.onOpen path version text
     onChange := fun _ _ _ => [.state .checking, .state .checked] }
 

@@ -4,11 +4,11 @@ import LspTest.Check
 /-!
 # Model tests: `Lsp/Diagnostics/Navigate.lean`
 
-`navigateChecks`: where `]d`, `[d`, `]e` and `[e` go, over a report's items
-and the cursor: the next and previous stop, by start whatever the report's
-order, the wrap at either end, on and inside a diagnostic, the errors'
-stops, none with nothing to go to, the landing at the text's end, and what
-a wrap and none say. The test driver's root, `LspTest/Model.lean`, runs
+`navigateChecks`: where the motions `]d`, `[d`, `]e` and `[e` go, over a
+report's items and the cursor: the next and previous stop, by start
+whatever the report's order, the wrap at either end, on and inside a
+diagnostic, the errors' stops, none with nothing to go to, a count of
+stops, the landing at the text's end, and what a wrap and none say. The test driver's root, `LspTest/Model.lean`, runs
 them.
 -/
 
@@ -18,7 +18,7 @@ open Editor
 open Lsp
 open Lsp.Diagnostics.Navigate
 
-/-- The checks of where the moves to a diagnostic go. -/
+/-- The checks of where the motions to a diagnostic go. -/
 def navigateChecks : List Check :=
   let item (start stop : Nat) (severity : LspApi.Severity) : Reported.Item :=
     { start, stop, severity, message := "m" }
@@ -71,13 +71,24 @@ def navigateChecks : List Check :=
         pure <|
           next none₁ 0 == none && previous none₁ 0 == none && next none₂ 0 == none &&
             previous none₂ 9 == none },
-    { name :=
-        "the errors' stops skip the warning and the information between two errors"
+    { name := "the errors' stops skip the warning and the information between two errors"
       run :=
         saw
           (errors == #[4, 48] && next errors 4 == some { offset := 48, wrapped := false } &&
             previous errors 48 == some { offset := 4, wrapped := false })
           s!"{errors}" },
+    { name :=
+        "a count takes that many steps, each from the last offset: none and 1 are one step, 3 from the first stop is the last, 5 wraps past the end and is marked wrapped, and with no stops it is none"
+      run :=
+        saw
+          (stepBy (next every) 4 none == next every 4 &&
+            stepBy (next every) 4 (some 1) == next every 4 &&
+            stepBy (next every) 4 (some 3) == some { offset := 48, wrapped := false } &&
+            stepBy (next every) 4 (some 5) == some { offset := 26, wrapped := true } &&
+            stepBy (previous every) 48 (some 2) == some { offset := 26, wrapped := false } &&
+            stepBy (previous every) 26 (some 2) == some { offset := 48, wrapped := true } &&
+            stepBy (next #[]) 0 (some 3) == none)
+          s!"{repr (stepBy (next every) 4 (some 5))}" },
     { name :=
         "a start at the text's end lands on its last cell under a cell cursor, with or without a final line feed and in an empty text, and is kept under a bar"
       run :=

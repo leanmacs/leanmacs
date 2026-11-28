@@ -42,8 +42,7 @@ def listingChecks : List Check :=
           (text == "/scratch/Loose.lean · 1 diagnostic\n  hint        1:1 h" &&
             unrooted == "/work/example/Other.lean · 1 diagnostic\n  error       1:5 bad")
           s!"{text.quote} {unrooted.quote}" },
-    { name :=
-        "entries are by line, then column, then the most severe first, then as reported"
+    { name := "entries are by line, then column, then the most severe first, then as reported"
       run :=
         let file : File :=
           { path := "/a"
@@ -61,8 +60,7 @@ def listingChecks : List Check :=
         pure <|
           entryLine (entry 4 2 .error "") == "  error       4:2 " &&
             entryLine (entry 4 2 .error "first\nsecond") == "  error       4:2 first" },
-    { name :=
-        "a column counts characters, not bytes, on a row holding an arrow, from 1"
+    { name := "a column counts characters, not bytes, on a row holding an arrow, from 1"
       run :=
         -- `a → b`: `→` is three bytes at byte 2, so `b` is at byte 6 and is
         -- the fifth character.
@@ -95,8 +93,7 @@ def listingChecks : List Check :=
             locatedAt rendered.located 2 == none &&
             locatedAt rendered.located 3 == none)
           s!"{repr rendered.located}" },
-    { name :=
-        "a scope takes the buffers of its workspace alone, and no scope takes every buffer"
+    { name := "a scope takes the buffers of its workspace alone, and no scope takes every buffer"
       run :=
         let here : Location := .local "/work/example"
         let there : Location := .local "/work/toml"
