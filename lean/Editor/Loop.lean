@@ -15,6 +15,7 @@ import Editor.Key.Notation
 import Editor.Marks.Follow
 import Editor.ModeLine
 import Editor.Quit
+import Editor.Reconciler
 import Editor.Restore
 import Editor.State
 
@@ -1036,7 +1037,11 @@ changed the state or not (`Loop.publish`):
    state shows with what it saw at the last publish (`Loop.Seen`) and
    starts one `check-files` for the files that are due ("Files that
    changed on disk", below).
-10. **The session journal** (`Restore.journalOrders`,
+10. **The packages' reconcilers** (`Loop.reconciled`, after the prompt's
+   jobs' and the version-control gutter's): each value registered at
+   `Editor.Reconciler`, run as a command ("Reconcilers from packages",
+   below).
+11. **The session journal** (`Restore.journalOrders`,
    `Editor/Restore.lean`): one record for each buffer whose text moved
    since its last, handed back as orders (`Loop.Stepped.journal`) for the
    host's file service, and the session index's write started when the
@@ -1147,6 +1152,31 @@ auto-reload is on.** A config's own jobs may still watch, as a plugin would.
 Pinned by `FilesTest.autoReloadChecks` on the models, and by
 `FilesTest.Linked.autoReloadChecks` on real files with the library's watch
 service.
+
+## Reconcilers from packages
+
+A package that keeps something in step with what the editor shows
+registers a value at the hook `Editor.Reconciler` (`Editor/Reconciler.lean`),
+and the loop runs every value after each step's publish
+(`Loop.Stepped.published`, `Loop.reconciled`), after the gutter's
+reconciler and before the session journal's, in registration order, as it
+read them from what it was told of the registry
+(`Reconciler.registered keys.registered.extensions`).
+
+- **Each runs as a command** (`dispatch`), under `reconcile <name>`, from
+  the state the reconcilers before it left: one that is refused, interrupted
+  or gives up is rolled back alone, with the echo area saying so after its
+  name, and the next still runs.
+- **Its outbox's starts and cancels** join the step's, after the gutter's,
+  in order. Every other entry of its outbox is dropped, and what it asked
+  to be written is not written. A slow one is logged as a command is.
+- **No scene of its own.** What it changed is in the loop's state, and the
+  next scene shows it, as the gutter reconciler's changes are.
+- **With none registered**, nothing runs and nothing is kept for a
+  rollback: the step is as it was.
+
+Pinned by `ModelTest.reconcilerChecks`, on the loop's driver over packages
+installed as a host installs them.
 
 ## Decorations
 
@@ -3293,6 +3323,30 @@ def fileJobs (loop : Loop scheme) (keys : Keys scheme) :
       seen := seenOf loop.state, state },
     checks ++ follows, cancels)
 
+/-- The packages' reconcilers run in turn from `state` ("Reconcilers from
+packages", in the module docs): each value at `Editor.Reconciler`, as
+`keys` was told of the registry, dispatched as a command under its label
+(`Reconciler.label`), from the state the one before it left. The state
+after them, the jobs their outboxes asked to start, the keys they asked to
+cancel, and the log of a slow one. With none registered, `state` as it
+was and nothing else. -/
+def reconciled (keys : Keys scheme) (state : EditorState) :
+    EditorM (EditorState × Array JobStart × Array String × Array String) := do
+  let mut state := state
+  let mut starts : Array JobStart := #[]
+  let mut cancels : Array String := #[]
+  let mut log : Array String := #[]
+  for reconciler in Reconciler.registered keys.registered.extensions do
+    let ran ←
+      dispatch keys state reconciler.label do
+          reconciler.reconcile
+          return none
+    state := ran.state
+    starts := starts ++ ran.outbox.starts
+    cancels := cancels ++ ran.outbox.cancels
+    log := log ++ ran.log
+  return (state, starts, cancels, log)
+
 /-- The key the job of the source `source` of the prompt in `view` runs
 under ("Prompts", in the module docs). -/
 def sourceKey (view : ViewId) (source : String) : String :=
@@ -3496,7 +3550,8 @@ the one the publish left, with the file jobs it starts and cancels
 cancels and spawns (`completionJobs`), then the version-control gutter's
 (`Gutter.reconcile`, `Editor/Gutter/Track.lean`), handed the git program of the workspace
 settings `keys` was told of (`Registered.workspaceSettings`, what the
-version-control commands ask for), then the session journal's orders, its
+version-control commands ask for), then the packages' reconcilers'
+(`reconciled`, `Editor/Reconciler.lean`), then the session journal's orders, its
 index write and the modes a restore deferred (`Restore.journalOrders`,
 `Editor/Restore.lean`), and it says stop when the editor then
 leaves (`nextOf`) and to go on otherwise. The key hints are opened, closed
@@ -3510,6 +3565,7 @@ def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM 
   let (loop, sourceStarts, sourceCancels, spawns) := loop.completionJobs keys
   let (state, gutterStarts, gutterCancels) ←
     Gutter.reconcile keys.registered.jobs keys.registered.workspaceSettings.git loop.state
+  let (state, packageStarts, packageCancels, packageLog) ← reconciled keys state
   let loop := { loop with state }
   let reconciled ←
     Restore.journalOrders loop.state (keys.registered.jobs Restore.restoreJob)
@@ -3529,8 +3585,13 @@ def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM 
   let loop := { loop with pausing }
   return { stepped with
       loop, next := nextOf loop
-      starts := stepped.starts ++ starts ++ sourceStarts ++ gutterStarts ++ reconciled.starts
-      cancels := stepped.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++ reconciled.cancels
+      starts :=
+        stepped.starts ++ starts ++ sourceStarts ++ gutterStarts ++ packageStarts ++
+          reconciled.starts
+      cancels :=
+        stepped.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++ packageCancels ++
+          reconciled.cancels
+      log := stepped.log ++ packageLog
       spawns := stepped.spawns ++ spawns
       answered := stepped.answered ++ asked ++ reconciled.answered, pause, hintDelay
       journal := stepped.journal ++ reconciled.orders }

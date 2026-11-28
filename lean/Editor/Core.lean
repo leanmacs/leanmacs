@@ -50,6 +50,7 @@ import Editor.Test.Shell
 import Editor.Test.Sources
 import Editor.Test.Views
 import Editor.Test.Windows
+import Editor.Text.Columns
 import Editor.Text.Word
 import Editor.Theme.Check
 import Editor.Theme.Picture
@@ -90,7 +91,9 @@ search package reads), what evil, a package since phase 7, is written on
 and no core module imports (the indent primitives, `Editor.Indent`, going
 to a place, `Editor.Jumps.Go`, the word rule, `Editor.Text.Word`, the
 vocabularies, `Editor.Vocabulary`, and the undo tree's theorems,
-`Editor.UndoTree.Theorems`), the contracts, fakes, cases and theorems, the elaborator port's model
+`Editor.UndoTree.Theorems`), a row's columns in other units, which the
+package `lsp` converts a language server's positions with
+(`Editor.Text.Columns`), the contracts, fakes, cases and theorems, the elaborator port's model
 (`Editor.Config.Elaborator.Model`), the executable's entry (`Editor.Main`, which brings the
 hosts, the executable's modes and `Editor.Command.Append`),
 and the test kit the core publishes for a package's tests: the model

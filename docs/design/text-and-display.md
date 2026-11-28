@@ -60,6 +60,21 @@ the text port: the undo tree (`lean/Editor/UndoTree.lean`, decided
   Lean's policy. An offset inside a character or past the end has no point.
   A point in a row the text does not have, past the end of its row, inside
   a character or between the two code units of one has no offset.
+- Lean's policy for a language server's position is the protocol's: a
+  character past its line's end is the line's end. The core's pure
+  `Editor.Text.Columns` (`lean/Editor/Text/Columns.lean`) converts a row's
+  columns between UTF-16 code units and bytes with that clamp, a unit
+  between the two of one character reading as its start, over a row the
+  client has read (`SnapshotId.rowContent`), and agrees with the port on
+  every exact point (`ModelTest.columnsChecks`). A client converts an
+  edit's points, which count bytes, and a server's positions with it,
+  against the snapshot of the revision each belongs to: the edit's old
+  points over the rows of the revision before it, a server's report over
+  the revision of the version it names (the package `lsp`,
+  [language-servers.md](language-servers.md), "Sessions from Lean, as
+  built"). So the edit log keeps its one pair of points in bytes (decided
+  in lsp-diagnostics-runner phase 5, the open question "Points in UTF-16
+  in an edit").
 - There is no character index. Nothing at the boundary counts in
   characters.
 
@@ -4924,9 +4939,6 @@ frame journal and the renderer's counters.
   transaction carried no selection, none is handed back, though a later one
   did. Taking a later one back through the transactions before it is one
   function in the library and one in the model if a caller needs it.
-- **Points in UTF-16 in an edit.** An edit's points count columns in bytes.
-  A language server client converts with the snapshots of the two
-  revisions, or the log grows a second pair of points.
 - **Extended grapheme clusters as the cell.** A cursor should rest on a
   cluster, and a cell here is a character: a letter and a combining mark
   after it are two. `unicode-segmentation` (1.13.3) was not added because

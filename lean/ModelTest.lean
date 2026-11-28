@@ -122,6 +122,7 @@ import ModelTest.Editor.Process.Model
 import ModelTest.Editor.Program
 import ModelTest.Editor.Quit
 import ModelTest.Editor.RealHost
+import ModelTest.Editor.Reconciler
 import ModelTest.Editor.Restart.Handover
 import ModelTest.Editor.Restart.Launch
 import ModelTest.Editor.Restore
@@ -154,6 +155,7 @@ import ModelTest.Editor.Test.Fixture.Setup
 import ModelTest.Editor.Test.Fixture.Support
 import ModelTest.Editor.Test.Jobs
 import ModelTest.Editor.Text
+import ModelTest.Editor.Text.Columns
 import ModelTest.Editor.Text.Contract
 import ModelTest.Editor.Text.Model
 import ModelTest.Editor.Text.Word
@@ -1386,7 +1388,15 @@ names a scheme's key:
   blanks and word characters, the word under the cursor by each of its
   four steps and none, its whole-word pattern, and Vim's E348 when there is
   none. Evil's `*` and `#` hold the same through the keys
-  (`evilSearchChecks`).
+  (`evilSearchChecks`);
+- `columnsChecks`: a row's columns in other units, the core's
+  (`Editor/Text/Columns.lean`), pure: a UTF-16 column after `→`, `×` and
+  `·` and its byte column, both ways; a character outside the Basic
+  Multilingual Plane as two units and four bytes; a unit between its two,
+  and a byte inside a character, at the character's start; a column past
+  the end clamped to the end; an empty row; and, on the text model,
+  agreement with its `pointOf` and `offsetOf` in UTF-16 code units on
+  every exact point of a table of rows.
 
 The interface library the core holds is checked with no git, on the
 core's kit (version control is the `version-control` package's,
@@ -1553,6 +1563,14 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   outside the root, a detached HEAD tracked, a diff once a head is held, a
   closed buffer's jobs cancelled and its head released, and the paths
   relative to a root;
+- `reconcilerChecks`: the packages' reconcilers (`Editor/Reconciler.lean`),
+  on the loop's driver over packages installed as a host installs them: a
+  reconciler runs once after each publish and sees the step's state; a job
+  it starts follows the step's own in the step's starts, and a key it
+  cancels is in the step's cancels; a refused one is rolled back alone, its
+  job not started, the next still runs and the echo area names it; what it
+  changed is in the loop's state and the next scene; and with none
+  registered the step is its own;
 - `excerptViewedChecks`: what a view shows of a tracked excerpt
   (`Editor/ExcerptView.lean`) and the marking of what was viewed
   (`EditorState.markViewed`, `creditViewed`), on hand-built rows and
@@ -1811,6 +1829,7 @@ def checks : List Check :=
     blockedScrollChecks ++
     originChecks ++
     wordChecks ++
+    columnsChecks ++
     heightChecks ++
     layoutChecks ++
     floatChecks ++
@@ -1945,6 +1964,7 @@ def checks : List Check :=
     environmentApiChecks ++
     gutterCarryChecks ++
     gutterTrackChecks ++
+    reconcilerChecks ++
     boundChecks
 
 end ModelTest

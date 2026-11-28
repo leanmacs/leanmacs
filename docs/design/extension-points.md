@@ -231,6 +231,13 @@ extension points is:
   A reader that ranks config's values before the packages' asks for
   config's apart (`configValues`): they are the tail of `values`, so the
   packages' are the values before it.
+  The core's `Editor.Reconciler` is one the loop itself runs: every value,
+  in registration order, as a command after each publish, so a package
+  keeps something in step with which buffers are shown, edited and gone
+  (`lean/Editor/Reconciler.lean`; `lean/Editor/Loop.lean`, "Reconcilers
+  from packages"). `lsp` registers one, which follows the shown buffers of
+  a language with a server ([language-servers.md](language-servers.md),
+  "Sessions from Lean, as built").
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value
