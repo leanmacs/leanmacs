@@ -1,0 +1,216 @@
+import Editor.Job.Fake
+import Editor.Job.Runner
+import Editor.RealHost
+import Editor.Test.Jobs
+import Editor.Test.Linked.Jobs
+import Editor.Test.Linked.Services
+import Lsp.Real
+import LspTest.Check
+
+/-!
+# Linked tests: lsp's library on the real `lake serve`
+
+lsp's library, loaded from where the build staged it and reached only
+through the glue's table, as the job runner's package service, given the
+package services the program's edge builds from lsp's packages
+(`Editor.Headless.packageServices Lsp.packages`, which the linked test's
+root hands in, as only the root may import the headless host), over the
+linked test kit's real services and the completion pump running over their
+table. The server is the toolchain's own `lake serve`
+(`<sysroot>/bin/lake`, the sysroot the linked test is handed), a real
+child of the core's process service that the library takes over through
+the package runtime, run as a consumer runs one, through `lsp-api`'s job
+wrappers alone.
+
+- **Its project** is a copy of the fixture Lake project checked in at
+  `tests/lake-project/` (`lakefile.toml` named `lsp-fixture`, and
+  `Main.lean`, `def x : Nat := "a"`, one type error on line 0), in a
+  temporary directory of the check's own, its path resolved
+  (`IO.FS.realPath`) so the paths the crate sends are the ones the server
+  echoes: `lake serve` writes `lake-manifest.json` and `.lake/` into the
+  project it serves, so it never serves the one in the repository.
+- **The session job** starts the session with `LspApi.Job.start` of a
+  server of the language `lean` in that directory, opens `Main.lean` at
+  version 1 with its text, and loops on `next`, posting each event, until
+  the session's state is `checked` after a diagnostics event of
+  `Main.lean`; then it ends the session and loops on `next` until its last
+  event.
+- **What must hold**: the start answers the encoding UTF-16, which Lean's
+  server leaves to the protocol's default; some diagnostics event of
+  `Main.lean` at version 1 holds one diagnostic, an error, whose range
+  starts at line 0; the session's last event is `ended .shutDown`, so the
+  server exited 0 after `exit`; and once the job has ended, the runner's
+  flushes of the service `lsp` and of the process service complete, so
+  the library and the process service have finished what was handed to
+  them.
+
+Each wait is on an event (the job's outcome, a flush's end), the kit's
+patience a hang guard. What the crate makes of each message is pinned by
+its fixtures (`rust/tests/replay.rs`), which reproduce this server's shapes;
+this check shows the crate and the server the toolchain ships agree.
+-/
+
+/-- This module is of the wiring set (`Editor/RealHost.lean`). -/
+def wiringSet.LspTest.Linked.Lsp.Real.LakeServe : Editor.WiringSet :=
+  .wiring "lsp's library on the real lake serve, through the process service"
+    "only the real server shows that the crate's exchange, notices and reading of lake serve's diagnostics and $/lean/fileProgress agree with the server the toolchain ships"
+
+namespace LspTest.Linked
+
+open Editor
+open Editor.Test
+
+/-- The name of the command the session job posts each event to. -/
+def lakeRecordName : String :=
+  "lsp-test-record"
+
+/-- Posts `word` to the record command. -/
+def lakeRecord (word : String) : JobM Unit :=
+  post { command := lakeRecordName, arguments := [.str word] }
+
+/-- The fixture project's files, copied into each check's directory. -/
+def projectFiles : List String :=
+  ["lakefile.toml", "Main.lean"]
+
+/-- The document the session opens, in the project at `directory`. -/
+def mainOf (directory : String) : String :=
+  s!"{directory}/Main.lean"
+
+/-- The server the check starts: the toolchain's `lake serve` under
+`sysroot`, of the language `lean`. -/
+def lakeServer (sysroot : String) : LspApi.Server :=
+  { language := "lean", program := s!"{sysroot}/bin/lake", arguments := #["serve"]
+    root := { markers := #["lakefile.toml"] } }
+
+/-- An event in a few words, as the session job posts it: a diagnostics
+event's path, version, count and its first item's severity and start
+line. -/
+def lakeSaid : LspApi.Event → String
+  | .diagnostics path version _ items =>
+    let first :=
+      match items[0]? with
+      | some item => s!" {repr item.severity} {item.range.start.line}"
+      | none => ""
+    s!"diagnostics {path} {repr version} {items.size}{first}"
+  | .hover request .. => s!"hover {request}"
+  | .state .checking => "state checking"
+  | .state .checked => "state checked"
+  | .ended why => s!"ended {repr why}"
+
+/-- Whether `event` is a diagnostics event of `path`. -/
+def isDiagnosticsOf (path : String) : LspApi.Event → Bool
+  | .diagnostics of .. => of == path
+  | _ => false
+
+/-- Loops on the session's `next`, posting each event, at most `budget`
+times, until `stop` holds of what was seen: whether it did. -/
+def lakeUntil (session : Nat) (stop : Array LspApi.Event → Bool) (budget : Nat) :
+    StateT (Array LspApi.Event) JobM Bool := do
+  for _ in [0:budget] do
+    match ← (LspApi.Job.next session : JobM _) with
+    | .error refusal =>
+      lakeRecord s!"refused {refusal.describe}"
+      return false
+    | .ok batch =>
+      for event in batch.events do
+        lakeRecord (lakeSaid event)
+      modify (· ++ batch.events)
+      if stop (← get) then
+        return true
+  return false
+
+/-- Whether `seen` holds a diagnostics event of `path` followed, then or
+later, by the state `checked`. -/
+def checkedAfterDiagnostics (path : String) (seen : Array LspApi.Event) : Bool :=
+  match seen.findIdx? (isDiagnosticsOf path) with
+  | some index => (seen.extract index seen.size).any (· == .state .checked)
+  | none => false
+
+/-- The session job: starts the session of `server` in `directory`, opens
+`path` at version 1 with `text`, loops until it is checked after its
+diagnostics, then ends the session and loops until its last event: whether
+every step was answered. -/
+def lakeWork (server : LspApi.Server) (directory path text : String) : JobM Bool := do
+  match ← LspApi.Job.start server directory with
+  | .error refusal =>
+    lakeRecord s!"refused {refusal.describe}"
+    return false
+  | .ok started =>
+    lakeRecord s!"started {repr started.encoding}"
+    match ← LspApi.Job.send started.session (.open path 1 text) with
+    | .error refusal =>
+      lakeRecord s!"refused {refusal.describe}"
+      return false
+    | .ok _ =>
+      let (checked, _) ← (lakeUntil started.session (checkedAfterDiagnostics path) 1024).run #[]
+      let ended ← LspApi.Job.end started.session
+      let (last, _) ← (lakeUntil started.session (·.any (· matches .ended _)) 1024).run #[]
+      return checked && ended.toOption.isSome && last
+
+/-- What the session job posted, oldest first. -/
+def lakePosts (words : IO.Ref (Array String)) (invocation : Invocation) : BaseIO Unit := do
+  let [.str word] := invocation.arguments | return
+  words.modify (·.push word)
+
+/-- How the job behind `handle` ended, waited for on its outcome, the kit's
+patience a hang guard; its value read back. -/
+def lakeEndedOf (handle : Job.Handle) : IO (Job.Outcome Bool) := do
+  discard <| Editor.Test.Linked.hangGuarded "the session job's end" handle.finishedRan.result?
+  match (← handle.outcome?).map texts with
+  | some (.finished values) =>
+    return .finished (values == #["true"])
+  | some (.failed message) =>
+    return .failed message
+  | _ =>
+    return .cancelled
+
+/-- Copies the fixture project `tests/lake-project/`, from the package's
+directory, where the linked test runs, into `directory`, and gives the
+copy's path resolved. -/
+def copyProject (directory : System.FilePath) : IO String := do
+  for name in projectFiles do
+    IO.FS.writeFile (directory / name)
+        (← IO.FS.readFile (("tests" : System.FilePath) / "lake-project" / name))
+  return (← IO.FS.realPath directory).toString
+
+/-- The checks of the crate on the real `lake serve` under `sysroot`, over
+`services`, whose pump is running, and the package services `packages`: the
+edge's for lsp's packages (`Editor.Headless.packageServices`), which the
+linked test's root hands in. -/
+def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
+    (packages : Job.PackageServices) : List Check :=
+  [{  name :=
+        "the real crate on lake serve, through the process service: a didOpen of a file with one type error is answered by a diagnostics event holding that error at its line, and the end shuts the server down"
+      run :=
+        Editor.Test.Linked.withFiles services.jobs (targets := [.processes]) fun temporary => do
+          let directory ← copyProject temporary
+          let path := mainOf directory
+          let text ← IO.FS.readFile path
+          let recorder ← Job.FakeRecorder.new
+          let runner : Job.Services :=
+            { services.jobs with
+              packages, recorder := recorder.recorder }
+          let words ← IO.mkRef #[]
+          let session ←
+            Job.spawn runner (reporting fun _ => lakeWork (lakeServer sysroot) directory path text)
+                (pure ()) (posted := lakePosts words)
+          let ended ← lakeEndedOf session
+          -- Each flush is waited for on its own end, the kit's patience a
+          -- hang guard: the crate and the process service have finished
+          -- what was handed to them.
+          let crate ←
+            Job.awaitWithin Editor.Test.Linked.patience
+                (← runner.flushed (.package LspApi.serviceName))
+          let processes ← Job.awaitWithin Editor.Test.Linked.patience (← runner.flushed .processes)
+          let words ← words.get
+          let started := words[0]? == some s!"started {repr LspApi.Encoding.utf16}"
+          let error := s!"diagnostics {path} {repr (some 1)} 1 {repr LspApi.Severity.error} 0"
+          let diagnosed := words.contains error
+          let shutDown := words.back? == some s!"ended {repr LspApi.Stop.shutDown}"
+          saw
+              (ended == .finished true && started && diagnosed && shutDown &&
+                crate == some .completed &&
+                processes == some .completed)
+              s!"ended {repr ended}, posts {words}, the flushes {repr crate} and {repr processes}" }]
+
+end LspTest.Linked

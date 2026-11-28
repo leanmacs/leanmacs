@@ -78,6 +78,15 @@ path = "../../packages/acp"
 name = "lsp-api"
 path = "../../packages/lsp-api"
 
+# `lsp` is lsp-api's implementation over a language server's JSON-RPC
+# (packages/lsp/), opt-in like lsp-api, which ships its crate as a library
+# of its own, as acp does: the package-set build stages it beside this
+# set's editor. It comes after lsp-api, and registers nothing but its
+# service, so where it comes among the others does not matter.
+[[require]]
+name = "lsp"
+path = "../../packages/lsp"
+
 # The example package of the guide to writing a package
 # (docs/packages/writing-a-package.md), kept beside the guide that quotes it:
 # required here so that every package step covers it.
