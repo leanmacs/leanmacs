@@ -89,6 +89,15 @@ from its merged ref, and the remotes (`parseRemotes`). The status's
 upstream is read from the same configuration, so the two never disagree. A
 configured branch with no ref is no local branch and is passed over.
 
+## The stashes
+
+`parseStashes` reads `git log --walk-reflogs -z --format=%H%x00%gs
+refs/stash --`: each stash, newest first, its id, a NUL, its reflog
+subject, the message the list shows, and a NUL. The last NUL leaves an
+empty field, which is dropped. Text is decoded by the store's escape rule
+(`File.decodeBytes`), so a byte that is not UTF-8 is kept as its escape.
+An odd count of fields and an empty id are refused.
+
 ## The batch
 
 `parseBatch` reads `git cat-file --batch`: for each id fed, `<id> <type>
@@ -366,5 +375,20 @@ def branchesOf (names : Array String) (config : ByteArray) (remotes : Array Remo
                 else merge }
         return ({ name, upstream } : LocalBranch)
   return { locals, remotes }
+
+/-- What `git log --walk-reflogs -z --format=%H%x00%gs refs/stash --`
+printed, read ("The stashes", in the module docs), or why it cannot be
+read. -/
+def parseStashes (bytes : ByteArray) : Except String (Array Stash) := do
+  let fields := (File.decodeBytes bytes).splitOn "\x00"
+  let fields := if fields.getLast? == some "" then fields.dropLast else fields
+  let rec pairs : List String → Except String (List Stash)
+    | [] => pure []
+    | [id] => throw s!"a stash with no message: {id.quote}"
+    | id :: message :: rest => do
+      if id.isEmpty then
+        throw s!"a stash with no id: {message.quote}"
+      return { id, message } :: (← pairs rest)
+  return (← pairs fields).toArray
 
 end Editor.VersionControl.Plumbing

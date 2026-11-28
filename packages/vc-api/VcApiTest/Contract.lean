@@ -118,6 +118,16 @@ new branch with no upstream, show the command lines pinning both away. A
 delete refused as not fully merged is `Error.notMerged`, so git's wording,
 which is localized and has changed, never decides it.
 
+The properties of the stashes (`stashProperties`, magit-porcelain phase
+7) never write an id either: ids come from the `stashes` reply, and every
+property starts from a repository with no stash, so the writer needs
+nothing new. Their repository (`stashRepository`) has `a.txt` staged and
+`b.txt` changed in the working tree, so a save that keeps the wrong half
+shows in the status. A working file is read the one way the interface can
+(`worktreeOf`), last. Over real git they run under the config that asks
+for no untracked files, which `--include-untracked` does not read: the
+untracked file's property shows it.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -1750,6 +1760,204 @@ def branchProperties : List Property :=
         return replies.all invalidReply && (← headOf) == some (.branch "main") &&
             (← branchesOf) == some #["main", "side", "topic"] }]
 
+/-- The repository of the stash properties: `a.txt` and `b.txt` in `HEAD`,
+`a.txt` staged as `A`, and `b.txt` changed to `B` in the working tree. -/
+def stashRepository : Model.Repository :=
+  let changed :=
+    writing (writing (clean #[("a.txt", "a\n"), ("b.txt", "b\n")]) "a.txt" "A\n") "b.txt" "B\n"
+  { changed with
+    index :=
+      changed.index.map fun (path, entry) =>
+        if path == "a.txt" then (path, .file "A\n") else (path, entry) }
+
+/-- The stashes, or none when the read failed. -/
+def stashList : VersionControlM (Option (Array Stash)) := do
+  return (← stashes).toOption
+
+/-- The files of the status, or none when the read failed. -/
+def filesOf : VersionControlM (Option (Array FileStatus)) := do
+  return (← statusOf).map (·.files)
+
+/-- The status of `stashRepository`: `a.txt` staged, `b.txt` unstaged. -/
+def stashedFiles : Array FileStatus :=
+  #[{ path := "a.txt", state := .changed (some .modified) none },
+    { path := "b.txt", state := .changed none (some .modified) }]
+
+/-- The interface's properties of the stashes: saving each scope, with and
+without untracked files and a message, applying, popping and dropping, and
+the refusals (magit-porcelain phase 7). No id is written: ids come from
+`stashes`. -/
+def stashProperties : List Property :=
+  [{  name :=
+        "criterion 1: a stash of both the index and the working tree leaves the working tree clean and adds one entry"
+      repository := stashRepository
+      holds := do
+        let before ← filesOf
+        let listedBefore ← stashList
+        let saved ← VersionControl.stash (.save {})
+        let after ← filesOf
+        let some listed ← stashList | return false
+        return before == some stashedFiles && listedBefore == some #[] && succeeded saved &&
+            after == some #[] &&
+            listed.size == 1 &&
+            listed.all
+              (fun stash =>
+                stash.message.startsWith "WIP on main: " && stash.message.endsWith " head") &&
+            (← worktreeOf "b.txt") == some "b\n" },
+    { name := "criterion 3: an index-only stash keeps the unstaged changes in the working tree"
+      repository := stashRepository
+      holds := do
+        let saved ← VersionControl.stash (.save { scope := .index, message := "idx" })
+        let after ← filesOf
+        let listed ← stashList
+        return succeeded saved &&
+            after == some #[{ path := "b.txt", state := .changed none (some .modified) }] &&
+            listed.map (·.map (·.message)) == some #["On main: idx"] &&
+            (← worktreeOf "b.txt") == some "B\n" },
+    { name := "criterion 4: pop on a stash restores its changes and removes it from the list"
+      repository := stashRepository
+      holds := do
+        let before ← filesOf
+        let saved ← VersionControl.stash (.save {})
+        let between ← filesOf
+        let some listed ← stashList | return false
+        let some stash := listed[0]? | return false
+        let popped ← VersionControl.stash (.pop { index := 0, id := stash.id })
+        let after ← filesOf
+        return before == some stashedFiles && succeeded saved && between == some #[] &&
+            succeeded popped &&
+            after == before &&
+            (← stashList) == some #[] },
+    { name :=
+        "a worktree-only stash keeps the staged change in the index and drops the unstaged one"
+      repository := stashRepository
+      holds := do
+        let saved ← VersionControl.stash (.save { scope := .worktree })
+        let after ← filesOf
+        return succeeded saved &&
+            after == some #[{ path := "a.txt", state := .changed (some .modified) none }] &&
+            (← stashList).map (·.size) == some 1 },
+    { name :=
+        "with untracked files a stash takes an untracked file away and a pop puts it back, untracked; without them the file stays"
+      repository := writing stashRepository "n.txt" "n\n"
+      holds := do
+        let saved ← VersionControl.stash (.save { includeUntracked := true })
+        let gone ← filesOf
+        let some listed ← stashList | return false
+        let some stash := listed[0]? | return false
+        let popped ← VersionControl.stash (.pop { index := 0, id := stash.id })
+        let back ← statesOf "n.txt"
+        let plain ← VersionControl.stash (.save {})
+        let stays ← statesOf "n.txt"
+        return succeeded saved && gone == some #[] && succeeded popped && back == #[.untracked] &&
+            succeeded plain &&
+            stays == #[.untracked] },
+    { name :=
+        "a clean tree, or one whose only change is an untracked file not asked for, saves nothing and succeeds, the list and the status unchanged"
+      repository := writing (clean #[("a.txt", "a\n")]) "n.txt" "n\n"
+      holds := do
+        let before ← statusOf
+        let plain ← VersionControl.stash (.save {})
+        let index ← VersionControl.stash (.save { scope := .index })
+        let worktree ← VersionControl.stash (.save { scope := .worktree })
+        return succeeded plain && succeeded index && succeeded worktree &&
+            (← stashList) == some #[] &&
+            (← statusOf) == before },
+    { name :=
+        "an index-only stash with nothing staged and a file changed is refused with status 128, and nothing changes"
+      repository := writing (clean #[("a.txt", "a\n")]) "a.txt" "A\n"
+      holds := do
+        let before ← statusOf
+        let refused ← VersionControl.stash (.save { scope := .index })
+        return refusedWith 128 refused && (← stashList) == some #[] && (← statusOf) == before },
+    { name := "on an unborn branch every scope of a stash is refused with status 128"
+      repository :=
+        { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n"), ("n.txt", "n\n")] }
+      holds := do
+        let both ← VersionControl.stash (.save {})
+        let index ← VersionControl.stash (.save { scope := .index })
+        let worktree ← VersionControl.stash (.save { scope := .worktree, includeUntracked := true })
+        return refusedWith 128 both && refusedWith 128 index && refusedWith 128 worktree &&
+            (← stashList) == some #[] },
+    { name :=
+        "an apply restores the changes and keeps the entry; a drop of stash@{1} out of two leaves only the newer, by id"
+      repository := stashRepository
+      holds := do
+        let first ← VersionControl.stash (.save { message := "one" })
+        let some once ← stashList | return false
+        let some older := once[0]? | return false
+        let applied ← VersionControl.stash (.apply { index := 0, id := older.id })
+        let restored ← filesOf
+        let kept ← stashList
+        let second ← VersionControl.stash (.save { message := "two" })
+        let some twice ← stashList | return false
+        let some newer := twice[0]? | return false
+        let dropped ← VersionControl.stash (.drop { index := 1, id := older.id })
+        return succeeded first && succeeded applied && restored == some stashedFiles &&
+            kept == some once &&
+            succeeded second &&
+            twice.map (·.message) == #["On main: two", "On main: one"] &&
+            succeeded dropped &&
+            (← stashList) == some #[newer] },
+    { name :=
+        "an apply, a pop and a drop with an id that is not the entry's are refused as stale, and the list and the status are unchanged"
+      repository := stashRepository
+      holds := do
+        let _ ← VersionControl.stash (.save {})
+        let before ← statusOf
+        let some listed ← stashList | return false
+        let some stash := listed[0]? | return false
+        let wrong := stash.id ++ "x"
+        let replies :=
+          #[← VersionControl.stash (.apply { index := 0, id := wrong }),
+            ← VersionControl.stash (.pop { index := 0, id := wrong }),
+            ← VersionControl.stash (.drop { index := 0, id := wrong }),
+            ← VersionControl.stash (.drop { index := 1, id := stash.id })]
+        return replies ==
+              #[.error (.staleStash 0 wrong), .error (.staleStash 0 wrong),
+                .error (.staleStash 0 wrong), .error (.staleStash 1 stash.id)] &&
+            (← stashList) == some listed &&
+            (← statusOf) == before },
+    { name :=
+        "a pop over a local change to a path the stash changes is refused with status 128, the entry kept and the working file keeping the local change"
+      repository := stashRepository
+      holds := do
+        let saved ← VersionControl.stash (.save {})
+        let some listed ← stashList | return false
+        let some stash := listed[0]? | return false
+        -- The one way the interface writes a working file: a discarded
+        -- hunk whose reverse makes `b.txt` hold `local`.
+        let changed ←
+          VersionControl.discard (.hunk "b.txt" (LineHunk.make 0 0 "" "local\n" "b\n" ""))
+        let popped ← VersionControl.stash (.pop { index := 0, id := stash.id })
+        let kept ← stashList
+        return succeeded saved && succeeded changed && refusedWith 128 popped &&
+            kept == some listed &&
+            (← worktreeOf "b.txt") == some "local\n" },
+    { name :=
+        "a pop whose untracked file is on disk again is refused with status 128, and the entry is kept"
+      repository := writing (clean #[("a.txt", "a\n")]) "n.txt" "n\n"
+      holds := do
+        let saved ← VersionControl.stash (.save { includeUntracked := true })
+        let gone ← filesOf
+        let some listed ← stashList | return false
+        let some stash := listed[0]? | return false
+        let applied ← VersionControl.stash (.apply { index := 0, id := stash.id })
+        let back ← statesOf "n.txt"
+        let popped ← VersionControl.stash (.pop { index := 0, id := stash.id })
+        return succeeded saved && gone == some #[] && succeeded applied && back == #[.untracked] &&
+            refusedWith 128 popped &&
+            (← stashList) == some listed },
+    { name :=
+        "an index-only stash with untracked files is refused before anything runs, and a message holding a line feed is listed with its lines joined by a space"
+      repository := stashRepository
+      holds := do
+        let refused ← VersionControl.stash (.save { scope := .index, includeUntracked := true })
+        let before ← filesOf
+        let saved ← VersionControl.stash (.save { message := "two\nlines" })
+        return invalidReply refused && before == some stashedFiles && succeeded saved &&
+            (← stashList).map (·.map (·.message)) == some #["On main: two lines"] }]
+
 /-- The interface's properties. -/
 def properties : List Property :=
   [{  name :=
@@ -1914,7 +2122,8 @@ def properties : List Property :=
     discardProperties ++
     commitProperties ++
     remoteProperties ++
-    branchProperties
+    branchProperties ++
+    stashProperties
 
 end Editor.VersionControlContract
 

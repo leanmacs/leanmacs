@@ -27,11 +27,19 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   pull and a push do in each case of their order; and the branches: each
   local branch with its upstream and the remotes, and what a checkout, a
   create, a rename, a delete and a set upstream do in each case of their
-  order, a forced delete removing an unmerged branch and its upstream;
+  order, a forced delete removing an unmerged branch and its upstream; and
+  the stashes: the commits a save makes, over `HEAD`'s commit unfrozen, and
+  their files, the `WIP` and `On` messages, white space folded and
+  detached, each scope's index and working tree, untracked files saved and
+  dropped, each refusal of a save and of an apply in git's order, a mixed
+  path's index-only save among them, `stashAt` and a stale ref, a pop, an
+  apply and a drop, and a stash's log and change read through its base;
 - `vcApiChecks`: the interface library `vc-api` (`VcApi.lean`): a commit's
   dashed target and malformed author, a fetch's, a push's and a log
   range's dashed names, and each branch write's, refused before anything
-  runs, and a branch not fully merged said; its hunk
+  runs, and a branch not fully merged said; an index-only stash with
+  untracked files refused, a dashed message not, and a stale stash said;
+  its hunk
   helpers, a hunk located to discard with its context from the working
   file and partial hunks that change only the selected lines when staged,
   unstaged or discarded on the model, or are none; the backend

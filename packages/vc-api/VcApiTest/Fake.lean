@@ -182,6 +182,8 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   conflicts (refused here with status 1, where git stops in the middle of
   a rebase) or meets a merge (dropped, as git drops it); `rebase.autoStash`;
   and a lease to a local upstream. No property meets them.
+- **The stashes**: `stash` and `stashes` are answered as "The stashes"
+  says, below.
 - **Named gaps of a commit**: signing off always adds a blank line first,
   where git joins a message's last trailer block and does not repeat its
   last trailer; a merge in progress is not modelled; and a commit whose
@@ -329,6 +331,66 @@ Each write takes `Request.invalid?` first, then answers in the order git
   (`check-ref-format`) is left to git, and the model takes any name; and an
   upstream whose remote is gone. No property meets them.
 
+## The stashes
+
+Each write takes `Request.invalid?` first, then answers as git 2.56.1 does,
+in its order and with its messages.
+
+- **A stash** is an entry of `stashes`, newest first, whose id is a commit
+  of `commits` with the parents `base`, the live `headId` at the save, and
+  `<id>-index`, then `<id>-untracked` when untracked files were saved. Its
+  files are the saved working tree; the index commit's (parent `base`) the
+  saved index; the untracked commit's, which has no parent, the untracked
+  files alone. So `log`, `changes`, `fileAt` and `resolve` read a stash
+  with no code of their own, and a stash's review is its commit against
+  its first parent. `HEAD` is not frozen by a save: `headId` and `parents`
+  stay as they were, so a stash applies right after it; a later commit
+  freezes `HEAD` under that same id, and the stash's parent stays
+  readable.
+- **`stash (.save spec)`** (`stashing`), in git's order: an unborn branch
+  (128, `You do not have the initial commit yet`), even with nothing
+  changed; a conflict entry (128, `<p>: needs merge`); nothing to save,
+  no staged change, no unstaged change and no untracked file asked for
+  (`.ok`, the repository unchanged); `index` with nothing staged (128, `No
+  staged changes`); `index` with a path that has both a staged and an
+  unstaged change (128, nothing saved). Otherwise the commits are made
+  under a fresh id, `stash<n>`, `n` the size of `commits`, and by scope:
+  `both` puts the index and every tracked working file (a path of the index
+  or of `HEAD`) back to `committed`; `index` puts each staged path back to
+  `HEAD` in the index and the working tree; `worktree` sets every working
+  file of the index to the index's content. With `includeUntracked` the
+  untracked files are dropped from the working tree. The entry goes first,
+  its message `On <b>: <message>`, each run of white space in the message
+  one space (`foldedSpaces`), or `WIP on <b>: <headId, 7 characters>
+  <subject>` for an empty one, `b` `(no branch)` when detached
+  (`stashMessage`).
+- **`stashAt ref`**: the entry at `ref.index`, refused as
+  `Error.staleStash` unless it is there and has `ref.id`.
+- **`stash (.apply ref)`** (`applyingStash`), with `--index`'s rules and
+  git's refusals, in this order: a conflict entry (128); a stash whose
+  first parent is not the current `headId` (status 1); staged changes in
+  the stash over an index that differs from `HEAD` (128); a path the stash
+  changes, its base against its index or its working tree, that is
+  `touched` (128, `Your local changes to the following files would be
+  overwritten by merge`); an untracked file of the stash already on disk
+  (128, `<p> already exists, no checkout`). Otherwise the index takes the
+  index commit's content of each path it changes, the working tree the
+  stash's of each path it changes, and the untracked files are written.
+- **`stash (.pop ref)`** is an apply, then a drop; **`stash (.drop ref)`**
+  takes the entry out of `stashes`, its commits kept in `commits`, as
+  unreachable objects stay in git (`droppingStash`). Each takes `stashAt`
+  first.
+- **Named gaps of the stashes**: the abbreviation in a `WIP` line, which
+  follows git's `core.abbrev`; an index-only stash of a path with both
+  staged and unstaged changes, which git takes the staged hunks out of by a
+  reverse patch, or saves and then fails with 128 when they overlap, where
+  the model refuses with 128 and saves nothing; a stash applied onto
+  another commit, which git merges or conflicts, where the model refuses
+  with status 1; git's unstaging of the current index when it refuses a
+  stash with staged changes; and the window between an implementation's
+  read of the list and its write, which the stale guard cannot close. No
+  property meets them.
+
 The contract (`VcApiTest/Contract.lean`) is what says the model and an
 implementation agree.
 -/
@@ -436,6 +498,9 @@ structure Repository where
   branch) and the branch there, as `branch.<b>.remote` and
   `branch.<b>.merge` less `refs/heads/` say it. -/
   upstreams : Array (String × String × String) := #[]
+  /-- The stashes, newest first, each a commit of `commits` ("The stashes",
+  in the module docs). -/
+  stashes : Array Stash := #[]
   deriving DecidableEq, Repr
 
 /-- `path` with its spelling made one: no empty or `.` component, and each
@@ -1694,6 +1759,176 @@ def settingUpstream (repository : Repository) (branch : String) (upstream : Remo
         (repository.upstreams.filter (·.1 != branch)).push
           (branch, upstream.remote, upstream.branch) }
 
+/-! ## The stashes -/
+
+/-- `message` with each run of white space one space and none at either end,
+as git's reflog keeps a stash's message. -/
+def foldedSpaces (message : String) : String :=
+  (message.toList.foldl
+      (fun ((out, space) : String × Bool) character =>
+        if character.isWhitespace then (out, true)
+        else ((if space && !out.isEmpty then out.push ' ' else out).push character, false))
+      ("", false)).1
+
+/-- The branch a stash's message names: the checked-out one, or `(no branch)`
+when detached. -/
+def stashBranch (repository : Repository) : String :=
+  repository.checkedOut.getD "(no branch)"
+
+/-- What git says of `HEAD` in a stash's messages: its id's first 7
+characters and its subject. -/
+def stashHead (repository : Repository) : String :=
+  s!"{(repository.headId.take 7).toString} {(repository.authoredOf repository.headId).subject}"
+
+/-- The message a stash saved with `message` is listed with ("The stashes",
+in the module docs): `On <b>: <message folded>`, or `WIP on <b>: <head>` for
+an empty one. -/
+def stashMessage (repository : Repository) (message : String) : String :=
+  match foldedSpaces message with
+  | "" => s!"WIP on {repository.stashBranch}: {repository.stashHead}"
+  | folded => s!"On {repository.stashBranch}: {folded}"
+
+/-- The paths whose index content differs from `HEAD`'s, a conflict
+aside. -/
+def stagedPaths (repository : Repository) : Array String :=
+  repository.paths.filter fun path =>
+    !(lookup repository.index path matches some (.conflict ..)) &&
+      lookup repository.committed path != repository.indexed? path
+
+/-- The paths the index holds whose working file differs from it. -/
+def unstagedPaths (repository : Repository) : Array String :=
+  repository.paths.filter fun path =>
+    (repository.indexed? path).isSome && repository.indexed? path != lookup repository.worktree path
+
+/-- The working tree's files the index does not hold, sorted. -/
+def untrackedFiles (repository : Repository) : Array (String × String) :=
+  sortedFiles (repository.worktree.filter fun (path, _) => (lookup repository.index path).isNone)
+
+/-- `repository` with a stash saved as `spec` asks ("The stashes", in the
+module docs), or why it is refused, in git's order. -/
+def stashing (repository : Repository) (spec : StashSpec) : Except Error Repository := do
+  if let some detail := (Request.stash (.save spec)).invalid? then
+    throw (.invalid detail)
+  if repository.committed.isEmpty then
+    throw (.failed (.code 128) "You do not have the initial commit yet")
+  if let some (path, _) := repository.index.find? (·.2 matches .conflict ..) then
+    throw (.failed (.code 128) s!"{path}: needs merge")
+  let staged := repository.stagedPaths
+  let unstaged := repository.unstagedPaths
+  let untracked := if spec.includeUntracked then repository.untrackedFiles else #[]
+  if staged.isEmpty && unstaged.isEmpty && untracked.isEmpty then
+    return repository
+  if spec.scope == .index then
+    if staged.isEmpty then
+      throw (.failed (.code 128) "No staged changes")
+    if let some path := staged.find? unstaged.contains then
+      throw
+          (.failed (.code 128)
+            s!"error: {path} has staged and unstaged changes, which the model stashes no index of alone")
+  let id := s!"stash{repository.commits.size}"
+  let base := repository.headId
+  let listed := repository.stashMessage spec.message
+  let indexFiles := repository.indexFiles
+  let saved :=
+    if spec.scope == .index then indexFiles
+    else
+      sortedFiles
+        (repository.index.filterMap fun (path, _) =>
+          (lookup repository.worktree path).map (path, ·))
+  let subject (what : String) : Authored :=
+    { fixedAuthored with subject := s!"{what} on {repository.stashBranch}: {repository.stashHead}" }
+  let untrackedCommits : Array (String × Commit) :=
+    if untracked.isEmpty then #[]
+    else #[(s!"{id}-untracked", { files := untracked, authored := subject "untracked files" })]
+  let made : Array (String × Commit) :=
+    #[(s!"{id}-index", { parents := #[base], files := indexFiles, authored := subject "index" })] ++
+      untrackedCommits ++
+      #[(id,
+          { parents := #[base, s!"{id}-index"] ++ untrackedCommits.map (·.1), files := saved
+            authored := { fixedAuthored with subject := listed } })]
+  let after :=
+    { repository with
+      commits := repository.commits ++ made
+      stashes := #[({ id, message := listed } : Stash)] ++ repository.stashes }
+  let toHead (files : Array (String × String)) (paths : Array String) :=
+    paths.foldl (fun files path => placing repository.committed files path fun content => content)
+      files
+  let after : Repository :=
+    match spec.scope with
+    | .both =>
+      let tracked := repository.index.map (·.1) ++ repository.committed.map (·.1)
+      { after with
+        index := repository.committed.map fun (path, content) => (path, Entry.file content)
+        worktree := toHead after.worktree tracked }
+    | .index =>
+      { after with
+        index :=
+          staged.foldl (fun index path => placing repository.committed index path Entry.file)
+            after.index
+        worktree := toHead after.worktree staged }
+    | .worktree =>
+      { after with
+        worktree :=
+          repository.index.foldl
+            (fun worktree (path, entry) =>
+              match entry with
+              | .file content => setting worktree path content
+              | .conflict .. => worktree)
+            after.worktree }
+  return { after with
+      worktree := after.worktree.filter fun (path, _) => !untracked.any (·.1 == path) }
+
+/-- The stash `ref` names ("The stashes", in the module docs): the entry at
+its place, or `staleStash` when that is another or there is none. -/
+def stashAt (repository : Repository) (ref : StashRef) : Except Error Stash :=
+  match repository.stashes[ref.index]? with
+  | some stash => if stash.id == ref.id then .ok stash else .error (.staleStash ref.index ref.id)
+  | none => .error (.staleStash ref.index ref.id)
+
+/-- `repository` with the stash `stash` applied as git's `stash apply
+--index` applies it ("The stashes", in the module docs), or why it is
+refused, in git's order. -/
+def applyingStash (repository : Repository) (stash : Stash) : Except Error Repository := do
+  if let some (path, _) := repository.index.find? (·.2 matches .conflict ..) then
+    throw (.failed (.code 128) s!"error: {path}: needs merge")
+  let some commit :=
+    lookup repository.commits
+      stash.id | throw (.failed (.code 128) s!"error: {stash.id} is not a stash")
+  let base := commit.parents[0]?.getD ""
+  if base != repository.headId then
+    throw (.failed (.code 1) s!"error: the model applies {stash.id} only onto {base}")
+  let baseFiles := repository.committed
+  let indexFiles :=
+    ((commit.parents[1]?.bind (lookup repository.commits ·)).map (·.files)).getD baseFiles
+  let untracked := ((commit.parents[2]?.bind (lookup repository.commits ·)).map (·.files)).getD #[]
+  let staged := changedPaths baseFiles indexFiles
+  let changed := changedPaths baseFiles commit.files
+  if !staged.isEmpty && !repository.stagedPaths.isEmpty then
+    throw (.failed (.code 128) "error: Conflicts in index. Try without --index.")
+  let blocked := (changed ++ staged.filter (!changed.contains ·)).filter repository.touched
+  unless blocked.isEmpty do
+    throw <|
+        .failed (.code 128) <|
+        "error: Your local changes to the following files would be overwritten by merge:\n" ++
+          String.join (blocked.toList.map (s!"\t{·}\n"))
+  if let some (path, _) :=
+      untracked.find? fun (path, _) => (lookup repository.worktree path).isSome then
+    throw (.failed (.code 128) s!"{path} already exists, no checkout")
+  return {
+      repository with
+      index :=
+        staged.foldl (fun index path => placing indexFiles index path Entry.file) repository.index
+      worktree :=
+        untracked.foldl (fun worktree (path, content) => setting worktree path content)
+          (changed.foldl
+            (fun worktree path => placing commit.files worktree path fun content => content)
+            repository.worktree) }
+
+/-- `repository` without the stash at `index`; its commits stay in
+`commits`, as unreachable objects stay in git. -/
+def droppingStash (repository : Repository) (index : Nat) : Repository :=
+  { repository with stashes := repository.stashes.eraseIdxIfInBounds index }
+
 end Repository
 
 /-- The model's answer to `request` in `repository`, and the repository
@@ -1803,6 +2038,19 @@ def handle : (request : Request) → Repository → request.Reply × Repository
   | request@(.deleteBranch spec), repository => written request repository (·.deletingBranch spec)
   | request@(.setUpstream branch upstream), repository =>
     written request repository (·.settingUpstream branch upstream)
+  | request@(.stash (.save spec)), repository => written request repository (·.stashing spec)
+  | request@(.stash (.apply ref)), repository =>
+    written request repository fun repository => do
+      repository.applyingStash (← repository.stashAt ref)
+  | request@(.stash (.pop ref)), repository =>
+    written request repository fun repository => do
+      let applied ← repository.applyingStash (← repository.stashAt ref)
+      return applied.droppingStash ref.index
+  | request@(.stash (.drop ref)), repository =>
+    written request repository fun repository => do
+      let _ ← repository.stashAt ref
+      return repository.droppingStash ref.index
+  | .stashes, repository => (.ok repository.stashes, repository)
 where
   /-- The reply to the write `request` that `write` makes of `repository`:
   `Request.invalid?` first, then the repository after it, or its refusal

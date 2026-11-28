@@ -259,6 +259,24 @@ def vcApiChecks : List Check :=
           pure <|
             (VersionControl.Error.notMerged "side"
                   "error: the branch 'side' is not fully merged").describe ==
-              "side is not fully merged" }]
+              "side is not fully merged" },
+      { name :=
+          "an index-only stash with untracked files is refused before anything runs; a dashed message is not, nor any other save, an apply, a pop, a drop or the stashes"
+        run :=
+          pure <|
+            let invalid (request : VersionControl.Request) := request.invalid?
+            invalid (.stash (.save { scope := .index, includeUntracked := true })) ==
+                some "an index-only stash takes no untracked files" &&
+              invalid (.stash (.save { message := "-m" })) == none &&
+              invalid (.stash (.save { scope := .index, message := "--all" })) == none &&
+              invalid (.stash (.save { scope := .worktree, includeUntracked := true })) == none &&
+              invalid (.stash (.save { includeUntracked := true })) == none &&
+              invalid (.stash (.apply ⟨0, "-x"⟩)) == none &&
+              invalid (.stash (.pop ⟨1, "abc"⟩)) == none &&
+              invalid (.stash (.drop ⟨2, "abc"⟩)) == none &&
+              invalid .stashes == none },
+      { name := "a stash that is no longer the entry it was read as is said by its place and id"
+        run :=
+          pure <| (VersionControl.Error.staleStash 1 "abc").describe == "stash@{1} is not abc" }]
 
 end VcApiTest

@@ -36,6 +36,16 @@ def worktreeListBare : String :=
   "worktree /d/bare.git\x00bare\x00\x00" ++
     "worktree /d/from-bare\x00HEAD a655a818d91215d2e13ebd735265b112d61e150d\x00branch refs/heads/main\x00\x00"
 
+/-- What `git log --walk-reflogs --no-show-signature --no-color -z
+--format=%H%x00%gs refs/stash --` printed: `git init d; cd d; echo a >
+a.txt; git add -A; g commit -m head`, then `echo b > a.txt; git stash push
+--quiet`, `echo c > a.txt; git stash push --quiet --message="two<LF>lines"`
+and `echo é > a.txt; git stash push --quiet --message=héllo`. -/
+def stashListThree : String :=
+  "9a1040d3984bb20935ce5988b9b2ad6316ffcb10\x00On main: héllo\x00" ++
+    "9bc4aecf8bed654959c289eebc1df9dba6ac52f9\x00On main: two lines\x00" ++
+    "9632397e0bdbe0b1a478b6fefee1bb126e644393\x00WIP on main: a655a81 head\x00"
+
 /-- What `git for-each-ref --format=%(refname) refs/heads/` printed in
 `worktreeListMixed`'s repository. -/
 def branchRefs : String :=
@@ -228,6 +238,25 @@ def versionControlPlumbingChecks : List Check :=
                 "0123456789012345678901234567890123456789 missing\n".toUTF8 matches
               .error _ &&
             VersionControl.Plumbing.parseBatch s!"{zero} tree 0\n\n".toUTF8 matches .error _ &&
-            VersionControl.Plumbing.parseBatch s!"{zero} blob 9\nshort\n".toUTF8 matches .error _ }]
+            VersionControl.Plumbing.parseBatch s!"{zero} blob 9\nshort\n".toUTF8 matches .error _ },
+    { name :=
+        "the stash list is each stash, newest first, its id and its message, a message whose lines git joined and one past ASCII among them"
+      run :=
+        pure <|
+          (VersionControl.Plumbing.parseStashes stashListThree.toUTF8).toOption ==
+            some
+              #[{ id := "9a1040d3984bb20935ce5988b9b2ad6316ffcb10", message := "On main: héllo" },
+                { id := "9bc4aecf8bed654959c289eebc1df9dba6ac52f9",
+                  message := "On main: two lines" },
+                { id := "9632397e0bdbe0b1a478b6fefee1bb126e644393"
+                  message := "WIP on main: a655a81 head" }] },
+    { name :=
+        "a stash list of an odd count of fields or with an empty id is refused, and nothing is no stash"
+      run :=
+        pure <|
+          VersionControl.Plumbing.parseStashes "abc\x00On main: x\x00def\x00".toUTF8 matches
+              .error _ &&
+            VersionControl.Plumbing.parseStashes "\x00On main: x\x00".toUTF8 matches .error _ &&
+            (VersionControl.Plumbing.parseStashes ByteArray.empty).toOption == some #[] }]
 
 end VersionControlTest

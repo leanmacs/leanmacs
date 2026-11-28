@@ -422,6 +422,92 @@ under the environment of a commit, which git hands its hooks. -/
 def gitWorktreeRun (arguments : Array String) : Process.Command :=
   { gitRun arguments with environment := gitCommitRun.environment }
 
+/-- The checks of the git implementation's stashes and stash writes
+(`VersionControl/Git.lean`) on the job model: the literal command lines,
+their environments and limits, the list read before an apply, a pop or a
+drop, and a stale entry refused with no write. -/
+def versionControlStashGitChecks : List Check :=
+  let refRun := gitRun #["rev-parse", "--verify", "--quiet", "refs/stash"]
+  let listRun :=
+    gitRun
+      #["log", "--walk-reflogs", "--no-show-signature", "--no-color", "-z", "--format=%H%x00%gs",
+        "refs/stash", "--"]
+  let listed := "s0\x00On main: two\x00s1\x00On main: one\x00"
+  let reads : Array Process.Script := #[scriptOf refRun "s0\n", scriptOf listRun listed]
+  let saves (spec : VersionControl.StashSpec) (arguments : Array String) : Bool :=
+    let command := gitWorktreeRun (#["stash", "push", "--quiet"] ++ arguments)
+    let slowed (takes : Nat) : JobModel :=
+      { processes := { scripts := #[{ scriptOf command "" with takes }] } }
+    let (reply, after) := gitWrite (.stash (.save spec)) (slowed 0)
+    reply == .finished (.ok ()) && after.processes.started == #[command] &&
+      after.processes.fed.isEmpty &&
+      (gitWrite (.stash (.save spec)) (slowed (VersionControl.Git.gitTime + 1))).1 ==
+        .finished (.ok ()) &&
+      (gitWrite (.stash (.save spec)) (slowed (VersionControl.Git.worktreeTime + 1))).1 ==
+        .finished (.error (.couldNotRun (.timedOut VersionControl.Git.worktreeTime)))
+  let uses (op : VersionControl.StashOp) (command : Process.Command) : Bool :=
+    let (reply, after) :=
+      gitWrite (.stash op) { processes := { scripts := reads.push (scriptOf command "") } }
+    reply == .finished (.ok ()) && after.processes.started == #[refRun, listRun, command]
+  [{  name :=
+        "a stash save runs git stash push --quiet, then --staged or --keep-index by scope, --include-untracked when asked and --message=<m> when there is one, under the environment of a commit within the worktree time limit and past the read's"
+      run :=
+        pure <|
+          saves {} #[] && saves { message := "wip" } #["--message=wip"] &&
+            saves { message := "-a\nb" } #["--message=-a\nb"] &&
+            saves { scope := .index } #["--staged"] &&
+            saves { scope := .worktree } #["--keep-index"] &&
+            saves { includeUntracked := true } #["--include-untracked"] &&
+            saves { scope := .worktree, includeUntracked := true, message := "m" }
+              #["--keep-index", "--include-untracked", "--message=m"] },
+    { name :=
+        "an apply, a pop and a drop read the stash ref and the list, then run git stash apply --index, pop --index or drop of refs/stash@{n}, an apply and a pop under the environment of a commit, a drop under the read's"
+      run :=
+        pure <|
+          uses (.apply ⟨1, "s1"⟩)
+              (gitWorktreeRun #["stash", "apply", "--index", "--quiet", "refs/stash@{1}"]) &&
+            uses (.pop ⟨0, "s0"⟩)
+              (gitWorktreeRun #["stash", "pop", "--index", "--quiet", "refs/stash@{0}"]) &&
+            uses (.drop ⟨1, "s1"⟩) (gitRun #["stash", "drop", "--quiet", "refs/stash@{1}"]) },
+    { name :=
+        "an apply, a pop or a drop whose entry has another id, or is past the list, runs the two reads and no write, and is refused as stale; with no stash it runs the ref's read alone"
+      run :=
+        pure <|
+          let stale (op : VersionControl.StashOp) (index : Nat) (id : String) : Bool :=
+            let (reply, after) := gitWrite (.stash op) { processes := { scripts := reads } }
+            reply == .finished (.error (.staleStash index id)) &&
+              after.processes.started == #[refRun, listRun]
+          let (none_, noneAfter) :=
+            gitWrite (.stash (.drop ⟨0, "s0"⟩))
+              { processes := { scripts := #[scriptOf refRun "" 1] } }
+          stale (.apply ⟨0, "s1"⟩) 0 "s1" && stale (.pop ⟨1, "s0"⟩) 1 "s0" &&
+            stale (.drop ⟨2, "s1"⟩) 2 "s1" &&
+            none_ == .finished (.error (.staleStash 0 "s0")) &&
+            noneAfter.processes.started == #[refRun] },
+    { name :=
+        "the stashes run the ref's read and the list's and read each stash, newest first; with no stash (an exit of 1) only the ref's read runs and there is none; an index-only save with untracked files runs nothing"
+      run :=
+        pure <|
+          let stashes (model : JobModel) :
+            Job.Outcome (Except VersionControl.Error (Array VersionControl.Stash)) × JobModel :=
+            (VersionControl.Git.handler "git" "/r" .stashes :
+                  JobM (Except VersionControl.Error (Array VersionControl.Stash))).runModel
+              model
+          let (read, after) := stashes { processes := { scripts := reads } }
+          let (empty, emptyAfter) := stashes { processes := { scripts := #[scriptOf refRun "" 1] } }
+          let (invalid, invalidAfter) :=
+            gitWrite (.stash (.save { scope := .index, includeUntracked := true })) {}
+          read ==
+              .finished
+                (.ok
+                  #[{ id := "s0", message := "On main: two" },
+                    { id := "s1", message := "On main: one" }]) &&
+            after.processes.started == #[refRun, listRun] &&
+            empty == .finished (.ok #[]) &&
+            emptyAfter.processes.started == #[refRun] &&
+            (invalid matches .finished (.error (.invalid _))) &&
+            invalidAfter.processes.started.isEmpty }]
+
 /-- The checks of the git implementation's branches and branch writes
 (`VersionControl/Git.lean`) on the job model: the literal command lines,
 their environments and limits, the branches' four reads, and how a delete
@@ -621,157 +707,160 @@ def versionControlGitChecks : List Check :=
   -- implementation's status on the job model that prints it
   -- (`Repository.jobModel`): the third way the contract runs.
   (VersionControlContract.properties.map fun property =>
-            { name :=
-                s!"the git implementation's status on the job model reads the repository of the version-control contract's property {property.name} as the model's"
-              run :=
-                pure
-                  ((gitStatus (property.repository.jobModel "git" "/r")).1 ==
-                    .finished (.ok property.repository.status)) }) ++
-          [{  name :=
-                "a status read runs git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames in the root, once, with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE removed, GIT_OPTIONAL_LOCKS=0 and GIT_LITERAL_PATHSPECS=1"
-              run :=
-                pure <|
-                  let (read, after) := status (mixedRepository.jobModel "git" "/r")
-                  read == .finished (.ok mixedStatus) &&
-                    after.processes.started == #[gitRun statusArguments] },
-            { name :=
-                "staging runs git add --all -- and the paths, in the root, a path with a space whole"
-              run :=
-                pure <|
-                  let (reply, after) :=
-                    gitStage #["with space.txt", "b.txt"]
-                      (mixedRepository.jobModel "git" "/r" #[.stage #["with space.txt", "b.txt"]])
-                  reply == .finished (.ok ()) &&
-                    after.processes.started ==
-                      #[gitRun #["add", "--all", "--", "with space.txt", "b.txt"]] },
-            { name := "unstaging runs git reset -q -- and the paths, in the root"
-              run :=
-                pure <|
-                  let (reply, after) :=
-                    gitUnstage #["new.txt", "old.txt"]
-                      (mixedRepository.jobModel "git" "/r" #[.unstage #["new.txt", "old.txt"]])
-                  reply == .finished (.ok ()) &&
-                    after.processes.started ==
-                      #[gitRun #["reset", "-q", "--", "new.txt", "old.txt"]] },
-            { name :=
-                "discarding a hunk runs git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse - in the root, under the read environment, fed the hunk's discard patch, whose two starts are the hunk's row in the working file"
-              run :=
-                pure <|
-                  let hunk := VersionControl.LineHunk.make 2 5 "a\n" "b\n" "B\n" "c\n"
-                  let (reply, after) :=
-                    gitDiscard (.hunk "with space.txt" hunk)
-                      (mixedRepository.jobModel "git" "/r" #[.discard (.hunk "" hunk)])
-                  reply == .finished (.ok ()) && after.processes.started == #[gitDiscardRun] &&
-                    after.processes.fed ==
-                      #[(gitDiscardRun,
-                          ("diff --git \"a/with space.txt\" \"b/with space.txt\"\n--- \"a/with space.txt\"\n+++ \"b/with space.txt\"\n" ++
-                              "@@ -6,3 +6,3 @@\n a\n-b\n+B\n c\n").toUTF8)] &&
-                    VersionControl.Git.discardPatch "with space.txt" hunk ==
-                      VersionControl.Git.patch "with space.txt" { hunk with oldLine := 5 } true },
-            { name :=
-                "discarding files runs git checkout-index --force -- and the paths in the root, and discarding untracked files git clean --force --quiet -- and the paths"
-              run :=
-                pure <|
-                  let (restored, restoredAfter) :=
-                    gitDiscard (.files #["a.txt", "with space.txt"])
-                      (mixedRepository.jobModel "git" "/r"
-                        #[.discard (.files #["a.txt", "with space.txt"])])
-                  let (cleaned, cleanedAfter) :=
-                    gitDiscard (.untracked #["u.txt", "d/u.txt"])
-                      (mixedRepository.jobModel "git" "/r"
-                        #[.discard (.untracked #["u.txt", "d/u.txt"])])
-                  restored == .finished (.ok ()) &&
-                    restoredAfter.processes.started ==
-                      #[gitRun #["checkout-index", "--force", "--", "a.txt", "with space.txt"]] &&
-                    cleaned == .finished (.ok ()) &&
-                    cleanedAfter.processes.started ==
-                      #[gitRun #["clean", "--force", "--quiet", "--", "u.txt", "d/u.txt"]] },
-            { name :=
-                "discarding no files or no untracked paths runs nothing, so a git clean of no path never deletes every untracked file"
-              run :=
-                pure <|
-                  let (restored, restoredAfter) := gitDiscard (.files #[]) {}
-                  let (cleaned, cleanedAfter) := gitDiscard (.untracked #[]) {}
-                  restored == .finished (.ok ()) && restoredAfter.processes.started == #[] &&
-                    cleaned == .finished (.ok ()) &&
-                    cleanedAfter.processes.started == #[] },
-            { name :=
-                "a discard git refuses, of a hunk, of files or of untracked files, failed, with what git said"
-              run :=
-                pure <|
-                  let hunk := VersionControl.LineHunk.make 0 0 "" "x\n" "y\n" ""
-                  (gitDiscard (.hunk "a.txt" hunk)
-                          (refusing gitDiscardRun "error: patch failed: a.txt:1\n")).1 ==
-                      .finished (.error (.failed (.code 1) "error: patch failed: a.txt:1")) &&
-                    (gitDiscard (.files #["nope.txt"])
-                          (refusing (gitRun #["checkout-index", "--force", "--", "nope.txt"])
-                            "git checkout-index: nope.txt is not in the cache\n")).1 ==
+              { name :=
+                  s!"the git implementation's status on the job model reads the repository of the version-control contract's property {property.name} as the model's"
+                run :=
+                  pure
+                    ((gitStatus (property.repository.jobModel "git" "/r")).1 ==
+                      .finished (.ok property.repository.status)) }) ++
+            [{  name :=
+                  "a status read runs git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames in the root, once, with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE removed, GIT_OPTIONAL_LOCKS=0 and GIT_LITERAL_PATHSPECS=1"
+                run :=
+                  pure <|
+                    let (read, after) := status (mixedRepository.jobModel "git" "/r")
+                    read == .finished (.ok mixedStatus) &&
+                      after.processes.started == #[gitRun statusArguments] },
+              { name :=
+                  "staging runs git add --all -- and the paths, in the root, a path with a space whole"
+                run :=
+                  pure <|
+                    let (reply, after) :=
+                      gitStage #["with space.txt", "b.txt"]
+                        (mixedRepository.jobModel "git" "/r" #[.stage #["with space.txt", "b.txt"]])
+                    reply == .finished (.ok ()) &&
+                      after.processes.started ==
+                        #[gitRun #["add", "--all", "--", "with space.txt", "b.txt"]] },
+              { name := "unstaging runs git reset -q -- and the paths, in the root"
+                run :=
+                  pure <|
+                    let (reply, after) :=
+                      gitUnstage #["new.txt", "old.txt"]
+                        (mixedRepository.jobModel "git" "/r" #[.unstage #["new.txt", "old.txt"]])
+                    reply == .finished (.ok ()) &&
+                      after.processes.started ==
+                        #[gitRun #["reset", "-q", "--", "new.txt", "old.txt"]] },
+              { name :=
+                  "discarding a hunk runs git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse - in the root, under the read environment, fed the hunk's discard patch, whose two starts are the hunk's row in the working file"
+                run :=
+                  pure <|
+                    let hunk := VersionControl.LineHunk.make 2 5 "a\n" "b\n" "B\n" "c\n"
+                    let (reply, after) :=
+                      gitDiscard (.hunk "with space.txt" hunk)
+                        (mixedRepository.jobModel "git" "/r" #[.discard (.hunk "" hunk)])
+                    reply == .finished (.ok ()) && after.processes.started == #[gitDiscardRun] &&
+                      after.processes.fed ==
+                        #[(gitDiscardRun,
+                            ("diff --git \"a/with space.txt\" \"b/with space.txt\"\n--- \"a/with space.txt\"\n+++ \"b/with space.txt\"\n" ++
+                                "@@ -6,3 +6,3 @@\n a\n-b\n+B\n c\n").toUTF8)] &&
+                      VersionControl.Git.discardPatch "with space.txt" hunk ==
+                        VersionControl.Git.patch "with space.txt" { hunk with oldLine := 5 } true },
+              { name :=
+                  "discarding files runs git checkout-index --force -- and the paths in the root, and discarding untracked files git clean --force --quiet -- and the paths"
+                run :=
+                  pure <|
+                    let (restored, restoredAfter) :=
+                      gitDiscard (.files #["a.txt", "with space.txt"])
+                        (mixedRepository.jobModel "git" "/r"
+                          #[.discard (.files #["a.txt", "with space.txt"])])
+                    let (cleaned, cleanedAfter) :=
+                      gitDiscard (.untracked #["u.txt", "d/u.txt"])
+                        (mixedRepository.jobModel "git" "/r"
+                          #[.discard (.untracked #["u.txt", "d/u.txt"])])
+                    restored == .finished (.ok ()) &&
+                      restoredAfter.processes.started ==
+                        #[gitRun #["checkout-index", "--force", "--", "a.txt", "with space.txt"]] &&
+                      cleaned == .finished (.ok ()) &&
+                      cleanedAfter.processes.started ==
+                        #[gitRun #["clean", "--force", "--quiet", "--", "u.txt", "d/u.txt"]] },
+              { name :=
+                  "discarding no files or no untracked paths runs nothing, so a git clean of no path never deletes every untracked file"
+                run :=
+                  pure <|
+                    let (restored, restoredAfter) := gitDiscard (.files #[]) {}
+                    let (cleaned, cleanedAfter) := gitDiscard (.untracked #[]) {}
+                    restored == .finished (.ok ()) && restoredAfter.processes.started == #[] &&
+                      cleaned == .finished (.ok ()) &&
+                      cleanedAfter.processes.started == #[] },
+              { name :=
+                  "a discard git refuses, of a hunk, of files or of untracked files, failed, with what git said"
+                run :=
+                  pure <|
+                    let hunk := VersionControl.LineHunk.make 0 0 "" "x\n" "y\n" ""
+                    (gitDiscard (.hunk "a.txt" hunk)
+                            (refusing gitDiscardRun "error: patch failed: a.txt:1\n")).1 ==
+                        .finished (.error (.failed (.code 1) "error: patch failed: a.txt:1")) &&
+                      (gitDiscard (.files #["nope.txt"])
+                            (refusing (gitRun #["checkout-index", "--force", "--", "nope.txt"])
+                              "git checkout-index: nope.txt is not in the cache\n")).1 ==
+                        .finished
+                          (.error
+                            (.failed (.code 1)
+                              "git checkout-index: nope.txt is not in the cache")) &&
+                      (gitDiscard (.untracked #["u.txt"])
+                            (refusing (gitRun #["clean", "--force", "--quiet", "--", "u.txt"])
+                              "fatal: no\n")).1 ==
+                        .finished (.error (.failed (.code 1) "fatal: no")) },
+              { name := "with no git to run, a status read could not run, as notFound"
+                run :=
+                  pure (status {} matches (.finished (.error (.couldNotRun (.notFound _))), _)) },
+              { name :=
+                  "a status read git refuses with status 128 failed, with what git said on its standard error"
+                run :=
+                  pure <|
+                    (status
+                          (statusAnswering
+                            (.ok
+                              { exit := .code 128, stdout := .empty
+                                stderr := "fatal: not a git repository\n".toUTF8 }))).1 ==
+                      .finished (.error (.failed (.code 128) "fatal: not a git repository")) },
+              { name := "a write git refuses with status 128 failed, and is not read as a success"
+                run :=
+                  pure <|
+                    let model : JobModel :=
+                      {
+                        processes :=
+                          {
+                            scripts :=
+                              #[{ command := gitRun #["add", "--all", "--", "nope.txt"]
+                                  reply :=
+                                    .ok {
+                                        exit := .code 128, stdout := .empty
+                                        stderr :=
+                                          "fatal: pathspec 'nope.txt' did not match any files\n".toUTF8 } }] } }
+                    (gitStage #["nope.txt"] model).1 ==
                       .finished
                         (.error
-                          (.failed (.code 1) "git checkout-index: nope.txt is not in the cache")) &&
-                    (gitDiscard (.untracked #["u.txt"])
-                          (refusing (gitRun #["clean", "--force", "--quiet", "--", "u.txt"])
-                            "fatal: no\n")).1 ==
-                      .finished (.error (.failed (.code 1) "fatal: no")) },
-            { name := "with no git to run, a status read could not run, as notFound"
-              run :=
-                pure (status {} matches (.finished (.error (.couldNotRun (.notFound _))), _)) },
-            { name :=
-                "a status read git refuses with status 128 failed, with what git said on its standard error"
-              run :=
-                pure <|
-                  (status
-                        (statusAnswering
-                          (.ok
-                            { exit := .code 128, stdout := .empty
-                              stderr := "fatal: not a git repository\n".toUTF8 }))).1 ==
-                    .finished (.error (.failed (.code 128) "fatal: not a git repository")) },
-            { name := "a write git refuses with status 128 failed, and is not read as a success"
-              run :=
-                pure <|
-                  let model : JobModel :=
-                    {
-                      processes :=
-                        {
-                          scripts :=
-                            #[{ command := gitRun #["add", "--all", "--", "nope.txt"]
-                                reply :=
-                                  .ok {
-                                      exit := .code 128, stdout := .empty
-                                      stderr :=
-                                        "fatal: pathspec 'nope.txt' did not match any files\n".toUTF8 } }] } }
-                  (gitStage #["nope.txt"] model).1 ==
-                    .finished
-                      (.error
-                        (.failed (.code 128)
-                          "fatal: pathspec 'nope.txt' did not match any files")) },
-            { name :=
-                "a status read past the output limit could not run, and is never read cut short"
-              run :=
-                pure <|
-                  (status
-                        (statusAnswering
-                          (.error (.outputTooLarge .out VersionControl.Git.statusOutput)))).1 ==
-                    .finished
-                      (.error
-                        (.couldNotRun (.outputTooLarge .out VersionControl.Git.statusOutput))) },
-            { name := "a status read past its time limit could not run, as timedOut"
-              run :=
-                pure <|
-                  (status
-                        (statusAnswering (VersionControl.Model.Repository.ran porcelainClean.toUTF8)
-                          (VersionControl.Git.gitTime + 1))).1 ==
-                    .finished (.error (.couldNotRun (.timedOut VersionControl.Git.gitTime))) },
-            { name := "a status read git answers with what cannot be read is unparsable"
-              run :=
-                pure <|
-                  (status
-                        (statusAnswering
-                          (VersionControl.Model.Repository.ran "x what\x00".toUTF8))).1 matches
-                    .finished (.error (.unparsable _)) }] ++
-        versionControlCommitGitChecks ++
-      versionControlRemoteGitChecks ++
-    versionControlBranchGitChecks
+                          (.failed (.code 128)
+                            "fatal: pathspec 'nope.txt' did not match any files")) },
+              { name :=
+                  "a status read past the output limit could not run, and is never read cut short"
+                run :=
+                  pure <|
+                    (status
+                          (statusAnswering
+                            (.error (.outputTooLarge .out VersionControl.Git.statusOutput)))).1 ==
+                      .finished
+                        (.error
+                          (.couldNotRun (.outputTooLarge .out VersionControl.Git.statusOutput))) },
+              { name := "a status read past its time limit could not run, as timedOut"
+                run :=
+                  pure <|
+                    (status
+                          (statusAnswering
+                            (VersionControl.Model.Repository.ran porcelainClean.toUTF8)
+                            (VersionControl.Git.gitTime + 1))).1 ==
+                      .finished (.error (.couldNotRun (.timedOut VersionControl.Git.gitTime))) },
+              { name := "a status read git answers with what cannot be read is unparsable"
+                run :=
+                  pure <|
+                    (status
+                          (statusAnswering
+                            (VersionControl.Model.Repository.ran "x what\x00".toUTF8))).1 matches
+                      .finished (.error (.unparsable _)) }] ++
+          versionControlCommitGitChecks ++
+        versionControlRemoteGitChecks ++
+      versionControlBranchGitChecks ++
+    versionControlStashGitChecks
 
 /-- The git implementation's worktree list in `/r` on `model`. -/
 def gitWorktrees (model : JobModel) :

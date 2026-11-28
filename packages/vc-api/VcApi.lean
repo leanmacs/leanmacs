@@ -20,8 +20,9 @@ or a squash) and read a commit's message, its worktrees and branches, a
 branch's change against its base, to make and remove a worktree, a
 branch's history: its log, a range of it, a file's blame, and two ranges
 of commits compared, and to fetch, pull and push, with the remotes and how
-the checked-out branch stands against its upstream, and to check out,
-make, rename and delete a branch and set its upstream.
+the checked-out branch stands against its upstream, to check out,
+make, rename and delete a branch and set its upstream, and to save, apply,
+pop and drop a stash, with the list of stashes.
 It is a port like the others (`Editor/Program.lean`): requests, a reply
 type for each, a pure model of a repository (`VcApiTest/Fake.lean`, the
 interface's fake) and a contract every implementation is held to
@@ -216,6 +217,37 @@ against it.
   Refused: a branch that is not a born local branch (128); an upstream that
   is not there, a remote-tracking branch or, for `.`, a local branch (128).
   A local branch as its own upstream is no change.
+- **`stashes`** is every stash (`Stash`), newest first, its place the `n`
+  of `stash@{n}`, each its id and its message as listed: `On <branch>:
+  <message>`, the message's lines joined by a space, or the system's own
+  for an empty message (git's `WIP on <branch>: <abbrev> <subject>`), the
+  branch `(no branch)` when detached. No stash is an empty list.
+- **`stash (.save spec)`** (`StashSpec`) saves a stash, newest first, as
+  its scope says (`StashScope`): `both` saves the index and the working
+  tree and leaves both at `HEAD`; `index` saves the staged changes alone,
+  each staged path put back to `HEAD` in the index and the working tree,
+  and keeps unstaged changes to other paths; `worktree` saves both and
+  keeps the index, the working tree put back to it. With
+  `includeUntracked` the untracked files are saved too and removed from the
+  working tree; without it they stay. Refused, in this order: an unborn
+  branch (128), even with nothing changed; a conflict (128). A tree with
+  nothing to save, its only changes untracked files that are not asked
+  for among it, saves nothing and is no refusal. Then `index` with
+  nothing staged (128). An index-only save of a path with both a staged
+  and an unstaged change is the system's: git takes the staged hunks out
+  of the working file, or saves and then fails, and the model refuses it
+  (`VcApiTest/Fake.lean`, "The stashes").
+- **`stash (.apply r)`** and **`stash (.pop r)`** give back the stash `r`
+  names (`StashRef`), its index and its working tree as they were saved,
+  onto the commit it was made on, and its untracked files; unrelated local
+  changes are kept, and a pop then drops it. Refused with status 128, the
+  entry kept: a conflict; staged changes over an index that differs from
+  `HEAD`; a path the stash changes that is changed locally; an untracked
+  file of the stash already on disk.
+- **`stash (.drop r)`** drops the stash `r` names from the list.
+- **A stash is named by its place and its id**: an apply, a pop and a
+  drop first read the list, and are refused with `Error.staleStash` when
+  `stash@{n}` is not `r.id` or there is none, nothing written.
 - **`changes revision against`** is committed content only (`Changes`):
   the merge base of `revision` and `against`, and every path whose content
   differs between that base and `revision`, sorted, each with its content
@@ -270,12 +302,17 @@ against it.
   and a commit's author that is not `Name <email>` (a name that is not
   blank, ` <`, and an end of `>`), said `<author> is not Name <email>`,
   refuse the request before anything runs, as `invalid`
-  (`Request.invalid?`). Every implementation calls it first.
+  (`Request.invalid?`). So does an index-only stash with untracked files,
+  said `an index-only stash takes no untracked files`, a pair git refuses.
+  A stash's message is never read as an option: a system is handed it as
+  the value of its option. Every implementation calls it first.
 - **Errors are values** (`Error`): a reply is an `Except`, and nothing is
   thrown. A command says `Error.describe` of a refusal. A branch not fully
   merged is a refusal of its own (`notMerged`), never read from what the
   system said, which is localized and has changed between versions, so a
-  command can offer to force the delete.
+  command can offer to force the delete. A stash that is no longer the
+  entry it was read as is a refusal of its own too (`staleStash`), the
+  editor's, said `stash@{<n>} is not <id>`.
 
 ## Where an addition goes
 
@@ -284,10 +321,11 @@ both implementations behind it; none goes in ahead of them.
 
 | Addition | Where |
 |---|---|
-| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); a commit's full message (`fullMessage`) (magit-porcelain phase 4); and fetching, pulling and pushing (`fetch`, `pull`, `push`), the remotes (`remotes`) and a log range (`logRange`), with the status's upstream (magit-porcelain phase 5); and checking out, making, renaming and deleting a branch and setting its upstream (`checkout`, `createBranch`, `renameBranch`, `deleteBranch`, `setUpstream`), with the branches' upstreams and the remote branches in `branches` (magit-porcelain phase 6) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
+| Another question of the repository or another write. A file at a revision (`fileAt`) and what to watch (`watched`) are here (phase 2), staging and unstaging a hunk (`stageHunk`, `unstageHunk`) and committing (`commit`) (phase 3), and the worktrees (`worktrees`), the branches (`branches`), a branch's change against its base (`changes`) and making and removing a worktree (`addWorktree`, `removeWorktree`) (phase 4), and a branch's log (`log`), a file's blame (`blame`) and two ranges compared (`rangeDiff`) (phase 5), all of the version-control roadmap; discarding a change from the working tree (`discard`) (magit-porcelain phase 2); a commit's full message (`fullMessage`) (magit-porcelain phase 4); and fetching, pulling and pushing (`fetch`, `pull`, `push`), the remotes (`remotes`) and a log range (`logRange`), with the status's upstream (magit-porcelain phase 5); and checking out, making, renaming and deleting a branch and setting its upstream (`checkout`, `createBranch`, `renameBranch`, `deleteBranch`, `setUpstream`), with the branches' upstreams and the remote branches in `branches` (magit-porcelain phase 6); and saving, applying, popping and dropping a stash (`stash`, its operation as data, `StashOp`) and the stashes (`stashes`) (magit-porcelain phase 7) | A constructor of `Request`, its case in `Request.Reply`, an operation here, a clause of `Model.handle`, a clause of `Git.handler`, and a property of the contract |
 | Another way a file differs | A constructor of `FileState` (or of `Change` or `Conflict`), its case in the parser (`packages/version-control/VersionControl/Porcelain.lean`), in the model's status and printer, and in the status buffer's sections and rows (`packages/version-control/VersionControl/StatusTree.lean`) |
 | Another kind of commit, or another switch | A constructor of `CommitKind`, or a field of `CommitFlags` (magit-porcelain phase 4's kinds and switches are there), its clause in the model's `committing` and in git's `commitArguments`, and a property of the contract; no new request |
 | Another switch of a fetch, a pull or a push | A field of `FetchSpec`, `PullSpec` or `PushSpec`, its clause in the model and in git's arguments, and a property of the contract; no new request |
+| Another way to stash | A constructor of `StashScope` or a field of `StashSpec`, its clause in the model (`stashing`) and in git's `stashArguments`, and a property of the contract; no new request |
 | Another way a request fails | A constructor of `Error`, with its sentence in `Error.describe`; one refused before anything runs is a case of `Request.invalid?` |
 | Another system (jj) | A handler of these requests, held to the contract; nothing here |
 
@@ -489,6 +527,11 @@ inductive Error where
   merged, the system having said `output`: a refusal of its own, so a
   command can offer to force it whatever language the system speaks. -/
   | notMerged (branch : String) (output : String)
+  /-- An apply, a pop or a drop was refused because the stash at
+  `stash@{index}` is no longer `id`, or there is none: the editor's own
+  refusal, never read from the system, so a list read before another write
+  never names the wrong stash. -/
+  | staleStash (index : Nat) (id : String)
   deriving DecidableEq, Repr
 
 /-- The first line of `text` that is not blank, trimmed; empty when there is
@@ -513,6 +556,7 @@ def Error.describe : Error → String
   | .unparsable detail => s!"printed what cannot be read: {detail}"
   | .invalid detail => s!"was not asked: {detail}"
   | .notMerged branch _ => s!"{branch} is not fully merged"
+  | .staleStash index id => s!"stash@\{{index}} is not {id}"
 
 /-- Two status replies are equal when they are the same case with equal
 contents. `Except` derives no equality. -/
@@ -858,6 +902,58 @@ structure PushSpec where
   setUpstream : Bool := false
   deriving DecidableEq, Repr
 
+/-- What a stash save takes ("The rules", in the module docs). -/
+inductive StashScope where
+  /-- The index and the working tree, both left at `HEAD`. -/
+  | both
+  /-- The staged changes alone (git's `--staged`). -/
+  | index
+  /-- Both, the index kept and the working tree put back to it (git's
+  `--keep-index`). -/
+  | worktree
+  deriving DecidableEq, Repr
+
+/-- What a stash save asks for ("The rules", in the module docs). -/
+structure StashSpec where
+  /-- What it takes. -/
+  scope : StashScope := .both
+  /-- Also save the untracked files, and drop them from the working tree. -/
+  includeUntracked : Bool := false
+  /-- Its message; empty for the system's own. -/
+  message : String := ""
+  deriving DecidableEq, Repr
+
+/-- One stash as listed: its id and its message. Its place in the list,
+newest first, is its `n` in `stash@{n}`. -/
+structure Stash where
+  /-- Its commit's id. -/
+  id : String
+  /-- Its message, as the list says it. -/
+  message : String
+  deriving DecidableEq, Repr
+
+/-- A stash named by its place in the list and by the id read there, so a
+write is refused when the entry at that place is another
+(`Error.staleStash`). -/
+structure StashRef where
+  /-- Its place, the `n` of `stash@{n}`. -/
+  index : Nat
+  /-- The id read at that place. -/
+  id : String
+  deriving DecidableEq, Repr
+
+/-- What a stash request does ("The rules", in the module docs). -/
+inductive StashOp where
+  /-- Save a stash as `spec` asks. -/
+  | save (spec : StashSpec)
+  /-- Apply `stash`, its index and its working tree, and keep it. -/
+  | apply (stash : StashRef)
+  /-- Apply `stash` as `apply` does, then drop it. -/
+  | pop (stash : StashRef)
+  /-- Drop `stash` from the list. -/
+  | drop (stash : StashRef)
+  deriving DecidableEq, Repr
+
 /-- What may be asked of a repository. -/
 inductive Request where
   /-- What is checked out, and every file that differs from it. -/
@@ -921,13 +1017,17 @@ inductive Request where
   | deleteBranch (spec : DeleteSpec)
   /-- Make `upstream` the local branch `branch`'s upstream. -/
   | setUpstream (branch : String) (upstream : RemoteBranch)
+  /-- Save, apply, pop or drop a stash, as `op` says. -/
+  | stash (op : StashOp)
+  /-- Every stash, newest first. -/
+  | stashes
   deriving DecidableEq, Repr
 
 /-- Why `request` is refused before anything runs, if it is ("The rules", in
 the module docs): a name that starts with `-`, which a system could read as
-an option, a worktree path that is not absolute, or a commit's author that is
-not `Name <email>`. Every implementation calls it first, so none can
-disagree. -/
+an option, a worktree path that is not absolute, a commit's author that is
+not `Name <email>`, or an index-only stash that would take untracked files.
+Every implementation calls it first, so none can disagree. -/
 def Request.invalid? : Request → Option String
   | .commit spec =>
     (match spec.kind with
@@ -950,6 +1050,8 @@ def Request.invalid? : Request → Option String
   | .renameBranch old new => dashed #[old, new]
   | .deleteBranch spec => dashed #[spec.name]
   | .setUpstream branch upstream => dashed #[branch, upstream.remote, upstream.branch]
+  | .stash (.save { scope := .index, includeUntracked := true, .. }) =>
+    some "an index-only stash takes no untracked files"
   | _ => none
 where
   /-- The first of `names` that starts with `-`, said. -/
@@ -1047,13 +1149,23 @@ instance : DecidableEq (Except Error (Array Remote))
   | .ok _, .error _ => isFalse fun e => by cases e
   | .error _, .ok _ => isFalse fun e => by cases e
 
+/-- Two replies of `stashes` are equal when they are the same case with equal
+contents. -/
+instance : DecidableEq (Except Error (Array Stash))
+  | .ok a, .ok b =>
+    if h : a = b then isTrue (congrArg Except.ok h) else isFalse fun e => h (Except.ok.inj e)
+  | .error a, .error b =>
+    if h : a = b then isTrue (congrArg Except.error h) else isFalse fun e => h (Except.error.inj e)
+  | .ok _, .error _ => isFalse fun e => by cases e
+  | .error _, .ok _ => isFalse fun e => by cases e
+
 /-- The type of the reply to each request: the status, nothing for a write
-(a discard, a fetch, a pull, a push and each branch write among them), a
-file's content or none, what to watch, the worktree list, the branches, a
-branch's change
+(a discard, a fetch, a pull, a push, each branch write and each stash write
+among them), a file's content or none, what to watch, the worktree list,
+the branches, a branch's change
 against its base (`Changes`), a log or a log range, a blame or none, a
-range-diff, a commit's message, or the remotes; each refused with an
-`Error`. -/
+range-diff, a commit's message, the remotes, or the stashes; each refused
+with an `Error`. -/
 def Request.Reply : Request → Type
   | .status => Except Error Status
   | .stage _ => Except Error Unit
@@ -1083,6 +1195,8 @@ def Request.Reply : Request → Type
   | .renameBranch .. => Except Error Unit
   | .deleteBranch _ => Except Error Unit
   | .setUpstream .. => Except Error Unit
+  | .stash _ => Except Error Unit
+  | .stashes => Except Error (Array Stash)
 
 /-- The version-control port: `Request` and the reply to each request. -/
 abbrev port : Port :=
@@ -1228,6 +1342,15 @@ def deleteBranch (spec : DeleteSpec) : VersionControlM (Except Error Unit) :=
 protected def setUpstream (branch : String) (upstream : RemoteBranch) :
     VersionControlM (Except Error Unit) :=
   Program.request (port := port) (.setUpstream branch upstream)
+
+/-- Saves, applies, pops or drops a stash, as `op` says. Protected, as
+`fetch` is, so it never captures a name where this namespace is open. -/
+protected def stash (op : StashOp) : VersionControlM (Except Error Unit) :=
+  Program.request (port := port) (.stash op)
+
+/-- Every stash, newest first. -/
+def stashes : VersionControlM (Except Error (Array Stash)) :=
+  Program.request (port := port) .stashes
 
 /-! ## Hunks -/
 

@@ -62,8 +62,8 @@ the core's list).
 - `versionControlPlumbingChecks`: the readers of git's plumbing
   (`VersionControl/Plumbing.lean`): the worktree list, the branches,
   a raw diff, a batch of blobs, the remotes, a branch's upstream, a
-  branch's configured upstream and the branches with their upstreams, and
-  what each refuses;
+  branch's configured upstream, the branches with their upstreams and the
+  stash list, and what each refuses;
 - `versionControlHistoryParserChecks`: the readers of git's history
   (`VersionControl/HistoryRead.lean`): a log, a blame with two
   authors and a commit named twice, and a range-diff of each relation, on
@@ -75,7 +75,9 @@ the core's list).
   branch as configured, through the git implementation's status read on
   the job model, and the real readers its log range, remotes and upstream;
   its local branches' refs, and the git implementation's branches, each
-  branch's existence read and each branch write on the job model;
+  branch's existence read and each branch write on the job model; and its
+  stash list, read back by the real reader, and the git implementation's
+  stashes on the job model, none when the stash ref's read exits 1;
 - `versionControlGitChecks`, `versionControlWorktreeGitChecks`,
   `versionControlHistoryGitChecks` and `versionControlShowChecks`: the git
   implementation (`VersionControl/Git.lean`) on the job model: its
@@ -91,8 +93,10 @@ the core's list).
   checked-out create under the commit's environment within the worktree
   time limit, a delete refused without force read as not fully merged only
   when the branch exists, is checked out nowhere and no worktree is
-  rebasing or bisecting), their environments
-  and limits, and how it reads what they answer;
+  rebasing or bisecting), each stash save's command line by scope and
+  switch, an apply, a pop and a drop after the list's two reads, a stale
+  entry refused with no write, and the stashes with none, their
+  environments and limits, and how it reads what they answer;
 - `hunkChecks`: the pure core of staging a hunk
   (`VersionControl/Hunk.lean`) and the patch the git implementation
   feeds `git apply` (`Git.patch`);

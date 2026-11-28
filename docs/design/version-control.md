@@ -24,7 +24,7 @@ hunk helpers, the backend point `VcApi.Backend` and the names others
 reach),
 `packages/version-control/VersionControl/Porcelain.lean` (the reader of git's status),
 `packages/version-control/VersionControl/Plumbing.lean` (the readers of its worktree
-list, branches, raw diff and blobs),
+list, branches, raw diff, blobs and stashes),
 `packages/version-control/VersionControl/HistoryRead.lean` (the readers of its log,
 blame and range-diff),
 `packages/version-control/VersionControl/Git.lean` (the git implementation),
@@ -112,6 +112,8 @@ request in `JobM`, run with `Program.runM` inside a job.
 | `renameBranch old new` | Nothing; the local branch `old` is `new`, its upstream carried, the checked-out one too |
 | `deleteBranch spec` | Nothing; the local branch and its upstream are gone. A branch checked out in any worktree refuses it, and one not fully merged without `force` (`notMerged`) |
 | `setUpstream branch upstream` | Nothing; `upstream`, a remote-tracking branch or a local one (`.`), is the branch's upstream |
+| `stashes` | Every stash, newest first, its place the `n` of `stash@{n}`, each its id and its message as listed (`On <branch>: <message>`, or the system's own for an empty message, git's `WIP on <branch>: …`) |
+| `stash op` | Nothing; by its operation (`StashOp`): a save of the index and the working tree (`both`), of the staged changes alone (`index`), or of both keeping the index (`worktree`), with or without the untracked files and with a message; an apply or a pop of a stash, its index and working tree given back onto the commit it was made on, the pop dropping it; or a drop. An apply, a pop and a drop name the stash by its place and its id, and are refused as `staleStash` when the entry there is another |
 
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings.
@@ -279,6 +281,21 @@ request in `JobM`, run with `Program.runM` inside a job.
   without force, for one not fully merged: its commit not an ancestor of
   its upstream's, when it has one that is there, else of `HEAD`'s. Setting
   an upstream that is not there is refused.
+- **A stash grows by data, not by requests**: one request, `stash op`,
+  carries its operation (`StashOp`), and a save its scope and switches
+  (`StashSpec`), so another way to stash is a constructor or a field, a
+  clause of the model and of git's arguments, and a property. A save with
+  nothing to save, a tree whose only changes are untracked files not asked
+  for among it, saves nothing and is no refusal; an unborn branch, a
+  conflict, and an index-only save with nothing staged are refused with
+  status 128, and an index-only save with untracked files before anything
+  runs. An apply and a pop give back the staged changes as staged and
+  keep unrelated local changes; each refuses with status 128, the entry
+  kept, a path it changes that is changed locally and an untracked file of
+  it already on disk. A stash is named by its place and the id read there:
+  an implementation reads the list again before an apply, a pop or a drop,
+  and refuses one whose entry has changed, so a status buffer that is out
+  of date never drops the wrong stash.
 - **Network requests never wait for input**: an implementation turns its
   own prompts off, so a request that needs a password is refused, its
   output kept, never left waiting at a prompt the editor cannot show.
@@ -299,7 +316,8 @@ request in `JobM`, run with `Program.runM` inside a job.
   because the branch is not fully merged (`notMerged`, with what the system
   said), a refusal of its own because the status buffer offers to force
   it, and the system's wording is localized and has changed between
-  versions.
+  versions; or a stash that is no longer the entry it was read as
+  (`staleStash`), the editor's own refusal.
 
 The interface grows by data, one request at a time, with the phase that
 first uses it: a file at a revision and what to watch came with the gutter
@@ -311,7 +329,9 @@ stage and discard at every level, a commit's kinds and full message with
 its commit transient, and fetching, pulling, pushing, the remotes, a log
 range and the status's upstream with its remotes phase, and checking out,
 making, renaming and deleting a branch and setting its upstream, with the
-branches' upstreams and the remote branches, with its branch transient.
+branches' upstreams and the remote branches, with its branch transient,
+and saving, applying, popping and dropping a stash and the stashes with
+its stash transient.
 Each comes with its reply type, a clause
 of the model, a clause of the git implementation and a property of the
 contract.
@@ -428,6 +448,26 @@ gaps are named in its module doc: git carries a local change whose
 content equals the target's, which the model refuses; a branch name's
 format is left to git; an upstream whose remote is gone.
 
+Its stashes (magit-porcelain phase 7) are a list, newest first, each a
+commit of the graph whose first parent is the live `HEAD` at the save and
+whose second is a commit of the saved index, with a third of the untracked
+files when they were saved; so `log`, `changes` and `fileAt` read a stash
+with no code of their own, and a save does not freeze `HEAD`, so an apply
+right after it finds its base. A save refuses in git's order (unborn, a
+conflict, then, after a tree with nothing to save is answered with no
+change, an index-only save with nothing staged, or with a path that has
+both a staged and an unstaged change), and is listed `On <b>: <message>`,
+white space folded, or `WIP on <b>: <id> <subject>`. An apply refuses in
+git's order (a conflict, a stash made on another commit, staged changes
+over a changed index, a local change to a path it changes, an untracked
+file of it on disk), and otherwise gives back the index and the working
+tree; a pop drops it after, and a drop keeps its commits. Its gaps are
+named in its module doc: the abbreviation in a `WIP` line; an index-only
+save of a path with both staged and unstaged changes, which git takes the
+staged hunks out of and the model refuses; a stash applied onto another
+commit; git's unstaging of the index when it refuses a staged stash; and
+the window between an implementation's list read and its write.
+
 The model also prints its status as git prints it with the git
 implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
@@ -449,7 +489,11 @@ with the arguments the repository's upstream gives, exiting 0; and of the
 branches phase: the branch list read, the existence read of each local
 branch, printing its commit, and each branch write a test names, exiting
 0 on its command line, a checkout's and a checked-out create's under the
-worktree command. Its scripts
+worktree command; and of the stash phase: the stash ref's read, printing
+the newest stash's id or exiting 1 with none, the list read, printing the
+model's stashes as git prints them, so a fixture whose setup has no stash
+draws none, and each stash write a test names, exiting 0, a drop under the
+plain command and the others under the worktree command. Its scripts
 can be tagged to answer only once a write has started
 (`Repository.scriptsAfter`), so a driver's git answers as the repository
 is after a push.
@@ -628,6 +672,26 @@ the checked-out branch's and a missing one's; set a remote and a local
 upstream, refusing one that is not there and a missing branch; and refuse
 a dashed name in each before anything runs.
 
+The properties of the stashes (magit-porcelain phase 7) never write an id
+either: ids come from the `stashes` reply, and every property starts from
+a repository with no stash. Their repository has a staged and an unstaged
+file, so a save that keeps the wrong half shows in the status. A save of
+both leaves the working tree clean and adds one entry, `WIP on main: … head`;
+an index-only save keeps the unstaged file, its working file read back;
+a pop gives the status back exactly, the staged and unstaged split with
+it, the list empty again, through a clean status in between; a
+worktree-only save keeps the staged file alone; untracked files go with
+`-u` and come back, untracked, on a pop, under the hostile config's
+`status.showUntrackedFiles=no`, and stay without it; a tree with nothing
+to save saves nothing; an index-only save with nothing staged and every
+save on an unborn branch are refused with status 128; an apply keeps the
+entry and a drop of the older of two leaves the newer, by id; a stale id
+is refused with nothing changed; a pop over a local change, made through a
+discarded hunk, and one whose untracked file is back on disk are refused
+with status 128, the entry kept; and an index-only save with untracked
+files is refused before anything runs, a message's lines listed joined by
+a space.
+
 The properties of a branch's history never compare an id with a written
 one: ids come from replies, and authors, times and subjects are compared.
 A log lists a branch's commits through a merge, each with its parents and
@@ -649,7 +713,7 @@ and message.
 Each run is one `Process.runWithin` in the repository's root, or a fed
 `Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
 blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`,
-`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes`, `logRange`, `branches` and a refused `deleteBranch`, which run several, so the child gets its directory's
+`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes`, `logRange`, `branches`, a refused `deleteBranch`, `stashes` and a stash's apply, pop and drop, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
 
@@ -690,6 +754,9 @@ cancelled. No binding is added.
 | renameBranch | `git branch -m <old> <new>` |
 | deleteBranch | `git branch -d <b>`, or forced `git branch -D <b>`; refused with status 1 without force, `git rev-parse --verify --quiet refs/heads/<b>` and the worktree list |
 | setUpstream | `git branch --set-upstream-to=<ref> <b>`, `<ref>` `refs/heads/<x>` for `.`, else `refs/remotes/<r>/<x>` |
+| stashes | `git rev-parse --verify --quiet refs/stash` (exit 1 is none), then `git log --walk-reflogs --no-show-signature --no-color -z --format=%H%x00%gs refs/stash --` |
+| stash, save | `git stash push --quiet`, then `--staged` (index) or `--keep-index` (worktree), `--include-untracked` when asked, and `--message=<m>` when there is one, as a checkout runs |
+| stash, apply, pop or drop | The stashes' two reads, refused as `staleStash` unless `stash@{n}` has the id; then `git stash apply --index --quiet refs/stash@{n}`, `git stash pop --index --quiet refs/stash@{n}`, each as a checkout runs, or `git stash drop --quiet refs/stash@{n}` |
 
 - git runs under the user's config, so each flag pins what that config
   could change: `-z` ends each record with a NUL and never quotes a path;

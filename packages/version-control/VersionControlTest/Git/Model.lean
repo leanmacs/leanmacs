@@ -16,7 +16,8 @@ model's status (`VersionControl/Porcelain.lean`),
 log range, `branchesPrinted` the local branches' refs, and
 `remotesPrinted`, `remoteRefsPrinted`, `headRefPrinted`,
 `upstreamPrinted` and `upstreamConfigPrinted` what the remotes', the
-upstream's and the configured upstreams' reads print;
+upstream's and the configured upstreams' reads print, and `stashesPrinted`
+what the stash list's read prints;
 `blobId` names a blob as
 the job model does; and `Repository.jobModel` is the job model (`JobModel`,
 `Editor/Job/Model.lean`) whose process scripts answer the git
@@ -190,6 +191,13 @@ def upstreamConfigPrinted (repository : Repository) : Option ByteArray :=
           (repository.upstreams.toList.map fun (branch, remote, merge) =>
             s!"branch.{branch}.remote\n{remote}\x00branch.{branch}.merge\nrefs/heads/{merge}\x00") |>.toUTF8)
 
+/-- What the stash list's read (`Git.stashListArguments`) prints of
+`repository`: each stash, newest first, its id, a NUL, its message and a
+NUL. -/
+def stashesPrinted (repository : Repository) : ByteArray :=
+  String.join
+      (repository.stashes.toList.map fun stash => s!"{stash.id}\x00{stash.message}\x00") |>.toUTF8
+
 end Repository
 
 /-- The id the job model gives the blob of `content`: made of its content
@@ -216,7 +224,11 @@ buffer's git runs; the remotes' two reads print `remotesPrinted` and
 `remoteRefsPrinted`; the head ref's read prints the checked-out branch's ref,
 or exits 1 detached, and the upstream's read of that branch prints
 `upstreamPrinted`; the read of the configured upstreams prints
-`upstreamConfigPrinted`, or exits 1 with none; the resolve of `@{upstream}` prints the upstream's
+`upstreamConfigPrinted`, or exits 1 with none; the stash ref's read
+(`Git.stashRefArguments`) prints the newest stash's id, or exits 1 with
+none, and the stash list's read prints `stashesPrinted`, so a status
+buffer's recent read finds a repository's stashes, and none in a fixture
+whose setup has none; the resolve of `@{upstream}` prints the upstream's
 commit, or exits 1, and the two ranges the status buffer's recent read asks
 (`StatusTree.upstreamLimit` commits each way) print `logRangePrinted`; the
 branch list read prints `branchesPrinted`, and the existence read of each
@@ -224,7 +236,9 @@ local branch (`Git.branchExistsArguments`) its commit; and
 a fetch, a pull or a push of `writes` runs as `Git.networkCommand` with the
 arguments the repository's upstream and branch give, exiting 0; a branch
 write of `writes` exits 0 on its command line: a checkout and a create that
-checks out as `Git.worktreeCommand`, the others as `Git.command`. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
+checks out as `Git.worktreeCommand`, the others as `Git.command`; a stash
+write of `writes` exits 0 on its command line, a drop as `Git.command`
+and the others as `Git.worktreeCommand`. A hunk's apply or discard of `writes` exits 0 whatever it is fed, a
 discard of files or of untracked files for exactly its paths, and so does
 its commit, but in a repository with a `hook`, where it exits 1 with
 the hook's output on its standard error. A command no script names is refused as `notFound`, as a
@@ -317,6 +331,8 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
                   some (script (Git.deleteBranchArguments spec.name spec.force) .empty)
                 | .setUpstream branch upstream =>
                   some (script (Git.setUpstreamArguments branch upstream) .empty)
+                | .stash op@(.drop _) => some (script (Git.stashArguments op) .empty)
+                | .stash op => some (switch (Git.stashArguments op))
                 | _ => none) ++
             files.flatMap
               (fun (revision, path, content) =>
@@ -344,7 +360,11 @@ def jobModel (repository : Repository) (git : String) (root : System.FilePath)
             busyReads ++
             #[match repository.upstreamConfigPrinted with
               | some printed => script Git.upstreamConfigArguments printed
-              | none => exits Git.upstreamConfigArguments] ++
+              | none => exits Git.upstreamConfigArguments,
+              match repository.stashes[0]? with
+              | some newest => script Git.stashRefArguments s!"{newest.id}\n".toUTF8
+              | none => exits Git.stashRefArguments,
+              script Git.stashListArguments repository.stashesPrinted] ++
             ranges } }
 
 /-- Every script of `repository`'s job model (`jobModel`, with `writes`)

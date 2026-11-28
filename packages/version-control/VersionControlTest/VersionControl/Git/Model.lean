@@ -199,6 +199,29 @@ def gitModelChecks : List Check :=
               | .deleteBranch spec => write (.deleteBranch spec) == .finished (.ok ())
               | .setUpstream branch upstream =>
                 write (.setUpstream branch upstream) == .finished (.ok ())
-              | _ => false }]
+              | _ => false },
+    { name :=
+        "the stash list's read prints the model's stashes, newest first, which parseStashes reads back, and the git implementation's stashes on the job model are the model's; with none, the stash ref's read exits 1 and the reply is no stash"
+      run :=
+        pure <|
+          let save (message : String) (repository : VersionControl.Model.Repository) :=
+            (VersionControl.Model.handle (.stash (.save { message }))
+                (VersionControlContract.writing repository "a.txt" s!"{message}\n")).2
+          let repository :=
+            save "two" (save "one" (VersionControlContract.clean #[("a.txt", "a\n")]))
+          let none_ := VersionControlContract.clean #[("a.txt", "a\n")]
+          let stashes (model : VersionControl.Model.Repository) :
+            Job.Outcome (Except VersionControl.Error (Array VersionControl.Stash)) :=
+            ((VersionControl.Git.handler "git" "/r" .stashes : JobM _).runModel
+                (model.jobModel "git" "/r")).1
+          let refRead : Job.Outcome (Except VersionControl.Error Process.Ran) :=
+            ((VersionControl.Git.run "git" "/r" VersionControl.Git.stashRefArguments).runModel
+                (none_.jobModel "git" "/r")).1
+          repository.stashes.map (·.message) == #["On main: two", "On main: one"] &&
+            (VersionControl.Plumbing.parseStashes repository.stashesPrinted).toOption ==
+              some repository.stashes &&
+            stashes repository == .finished (.ok repository.stashes) &&
+            stashes none_ == .finished (.ok #[]) &&
+            (refRead matches .finished (.error (.failed (.code 1) _))) }]
 
 end VersionControlTest

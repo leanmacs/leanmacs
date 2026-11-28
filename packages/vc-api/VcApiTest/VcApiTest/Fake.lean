@@ -19,6 +19,221 @@ namespace VcApiTest
 open Editor
 open VcApiTest
 
+/-- The repository of the stash model checks: `a.txt` and `b.txt` in `HEAD`,
+`a.txt` staged as `A`, `b.txt` changed to `B` in the working tree, and
+`n.txt` untracked. -/
+def stashFixture : VersionControl.Model.Repository :=
+  let staged :=
+    VersionControlContract.writing
+      (VersionControlContract.clean #[("a.txt", "a\n"), ("b.txt", "b\n")]) "a.txt" "A\n"
+  VersionControlContract.writing
+    (VersionControlContract.writing (VersionControl.Model.Repository.stageOne staged "a.txt")
+      "b.txt" "B\n")
+    "n.txt" "n\n"
+
+/-- What the model's stash write `op` in `repository` comes to: its reply and
+the repository after it. -/
+def stashed (op : VersionControl.StashOp) (repository : VersionControl.Model.Repository) :
+    Except VersionControl.Error Unit × VersionControl.Model.Repository :=
+  VersionControl.Model.handle (.stash op) repository
+
+/-- Whether a reply is a refusal with status `status` whose message starts
+with `start`. -/
+def refusedSaying (status : Nat) (start : String) : Except VersionControl.Error Unit → Bool
+  | .error (.failed (.code code) message) => code == status && message.startsWith start
+  | _ => false
+
+/-- The checks of the model's stashes (`VcApiTest/Fake.lean`, "The
+stashes"). -/
+def stashModelChecks : List Check :=
+  let lookup := @VersionControl.Model.lookup
+  let ref (repository : VersionControl.Model.Repository) (index : Nat) : VersionControl.StashRef :=
+    { index, id := (repository.stashes[index]?.map (·.id)).getD "" }
+  [{  name :=
+        "a save of both makes the index commit over HEAD's commit and the stash commit over HEAD's commit and it, of the saved index and working tree, lists it first as WIP on main with HEAD's id and subject, and leaves the index and the tracked working files at HEAD, the untracked file kept and HEAD not moved"
+      run :=
+        pure <|
+          let (reply, after) := stashed (.save {}) stashFixture
+          let id := (after.stashes[0]?.map (·.id)).getD ""
+          reply == .ok () && id == "stash0" &&
+            after.stashes == #[{ id := "stash0", message := "WIP on main: head head" }] &&
+            lookup after.commits "stash0-index" ==
+              some
+                { parents := #["head"], files := #[("a.txt", "A\n"), ("b.txt", "b\n")]
+                  authored :=
+                    { VersionControl.Model.fixedAuthored with
+                      subject := "index on main: head head" } } &&
+            (lookup after.commits "stash0").map (fun commit => (commit.parents, commit.files)) ==
+              some (#["head", "stash0-index"], #[("a.txt", "A\n"), ("b.txt", "B\n")]) &&
+            (lookup after.commits "stash0-untracked").isNone &&
+            after.status.files == #[{ path := "n.txt", state := .untracked }] &&
+            after.headId == "head" &&
+            after.parents == stashFixture.parents &&
+            after.committed == stashFixture.committed },
+    { name :=
+        "a save with a message lists it as On main with each run of white space one space; detached, the branch is (no branch); a later save is listed first, under a fresh id"
+      run :=
+        pure <|
+          let (_, once) := stashed (.save { message := "  two\n\tlines  " }) stashFixture
+          let again := VersionControlContract.writing once "b.txt" "C\n"
+          let (_, twice) := stashed (.save {}) again
+          let (_, detached) := stashed (.save {}) { stashFixture with head := .detached }
+          once.stashes.map (·.message) == #["On main: two lines"] &&
+            twice.stashes.map (·.message) == #["WIP on main: head head", "On main: two lines"] &&
+            (twice.stashes[0]?.map (·.id)) != (twice.stashes[1]?.map (·.id)) &&
+            detached.stashes.map (·.message) == #["WIP on (no branch): head head"] },
+    { name :=
+        "an index-only save takes the staged path back to HEAD in the index and the working tree and keeps the unstaged one; its working tree is its index; a worktree-only save keeps the index and puts the working tree back to it"
+      run :=
+        pure <|
+          let (indexReply, index) := stashed (.save { scope := .index }) stashFixture
+          let (worktreeReply, worktree) := stashed (.save { scope := .worktree }) stashFixture
+          indexReply == .ok () &&
+            index.status.files ==
+              #[{ path := "b.txt", state := .changed none (some .modified) },
+                { path := "n.txt", state := .untracked }] &&
+            lookup index.worktree "a.txt" == some "a\n" &&
+            (lookup index.commits "stash0").map (·.files) ==
+              some #[("a.txt", "A\n"), ("b.txt", "b\n")] &&
+            worktreeReply == .ok () &&
+            worktree.status.files ==
+              #[{ path := "a.txt", state := .changed (some .modified) none },
+                { path := "n.txt", state := .untracked }] &&
+            (lookup worktree.commits "stash0").map (·.files) ==
+              some #[("a.txt", "A\n"), ("b.txt", "B\n")] },
+    { name :=
+        "with untracked files a save makes a parentless commit of them alone, the stash's third parent, and drops them from the working tree; a staged addition is removed from disk and a staged deletion restored by an index-only save"
+      run :=
+        pure <|
+          let (reply, after) := stashed (.save { includeUntracked := true }) stashFixture
+          let added :=
+            VersionControl.Model.Repository.stageOne
+              (VersionControlContract.removing
+                (VersionControlContract.writing (VersionControlContract.clean #[("a.txt", "a\n")])
+                  "new.txt" "new\n")
+                "a.txt")
+              "new.txt"
+          let both := VersionControl.Model.Repository.stageOne added "a.txt"
+          let (indexReply, index) := stashed (.save { scope := .index }) both
+          reply == .ok () &&
+            (lookup after.commits "stash0").map (·.parents) ==
+              some #["head", "stash0-index", "stash0-untracked"] &&
+            (lookup after.commits "stash0-untracked").map
+                (fun commit => (commit.parents, commit.files)) ==
+              some (#[], #[("n.txt", "n\n")]) &&
+            after.status.files == #[] &&
+            indexReply == .ok () &&
+            index.worktree.qsort (fun a b => decide (a.1 < b.1)) == #[("a.txt", "a\n")] &&
+            index.status.files == #[] },
+    { name :=
+        "a save is refused in git's order: invalid index-only with untracked files; unborn with 128 even when clean; a conflict with 128; nothing to save, untracked files alone not asked for among it, succeeds and changes nothing; index-only with nothing staged with 128; index-only with a path both staged and unstaged with 128, nothing saved"
+      run :=
+        pure <|
+          let clean := VersionControlContract.clean #[("a.txt", "a\n")]
+          let unborn : VersionControl.Model.Repository := {}
+          let conflicted :=
+            { clean with index := #[("a.txt", .conflict (some "a\n") (some "o\n") (some "t\n"))] }
+          let untrackedOnly := VersionControlContract.writing clean "n.txt" "n\n"
+          let unstagedOnly := VersionControlContract.writing clean "a.txt" "A\n"
+          let mixed :=
+            VersionControlContract.writing
+              (VersionControl.Model.Repository.stageOne unstagedOnly "a.txt") "a.txt" "AA\n"
+          let invalidReply :=
+            (stashed (.save { scope := .index, includeUntracked := true }) stashFixture).1
+          (match invalidReply with
+            | .error (.invalid _) => true
+            | _ => false) &&
+            refusedSaying 128 "You do not have the initial commit yet"
+              (stashed (.save {}) unborn).1 &&
+            refusedSaying 128 "a.txt: needs merge" (stashed (.save {}) conflicted).1 &&
+            stashed (.save {}) clean == (.ok (), clean) &&
+            stashed (.save {}) untrackedOnly == (.ok (), untrackedOnly) &&
+            stashed (.save { scope := .index }) clean == (.ok (), clean) &&
+            refusedSaying 128 "No staged changes"
+              (stashed (.save { scope := .index }) unstagedOnly).1 &&
+            (stashed (.save { scope := .index }) unstagedOnly).2 == unstagedOnly &&
+            refusedSaying 128 "error: a.txt" (stashed (.save { scope := .index }) mixed).1 &&
+            (stashed (.save { scope := .index }) mixed).2 == mixed },
+    { name :=
+        "stashAt names the entry at its place only while it has the id read; another id or a place past the list is staleStash"
+      run :=
+        pure <|
+          let (_, after) := stashed (.save {}) stashFixture
+          let at_ (ref : VersionControl.StashRef) :
+            Option VersionControl.Stash × Option VersionControl.Error :=
+            match after.stashAt ref with
+            | .ok stash => (some stash, none)
+            | .error error => (none, some error)
+          at_ ⟨0, "stash0"⟩ ==
+              (some { id := "stash0", message := "WIP on main: head head" }, none) &&
+            at_ ⟨0, "other"⟩ == (none, some (.staleStash 0 "other")) &&
+            at_ ⟨1, "stash0"⟩ == (none, some (.staleStash 1 "stash0")) },
+    { name :=
+        "a pop gives back the index and the working tree as they were and drops the entry; an apply keeps it; a drop keeps the stash's commits; a stale ref is refused and nothing changes"
+      run :=
+        pure <|
+          let (_, saved) := stashed (.save { includeUntracked := true }) stashFixture
+          let (popReply, popped) := stashed (.pop (ref saved 0)) saved
+          let (applyReply, applied) := stashed (.apply (ref saved 0)) saved
+          let (dropReply, dropped) := stashed (.drop (ref saved 0)) saved
+          let (staleReply, stale) := stashed (.drop ⟨0, "nope"⟩) saved
+          popReply == .ok () && popped.status == stashFixture.status && popped.stashes == #[] &&
+            applyReply == .ok () &&
+            applied.status == stashFixture.status &&
+            applied.stashes == saved.stashes &&
+            dropReply == .ok () &&
+            dropped.stashes == #[] &&
+            dropped.commits == saved.commits &&
+            staleReply == .error (.staleStash 0 "nope") &&
+            stale == saved },
+    { name :=
+        "an apply is refused in git's order: a conflict with 128; onto another commit with 1; staged changes over a changed index with 128; a local change to a path it changes with 128; an untracked file of it on disk with 128; each keeping the entry"
+      run :=
+        pure <|
+          let (_, saved) := stashed (.save { includeUntracked := true }) stashFixture
+          let pop (repository : VersionControl.Model.Repository) :=
+            (stashed (.pop (ref saved 0)) repository)
+          let conflicted :=
+            { saved with
+              index :=
+                saved.index.map fun (path, entry) =>
+                  if path == "a.txt" then (path, .conflict (some "a\n") (some "o\n") (some "t\n"))
+                  else (path, entry) }
+          let moved := saved.commit "moved"
+          let stagedElsewhere :=
+            VersionControl.Model.Repository.stageOne
+              (VersionControlContract.writing saved "c.txt" "c\n") "c.txt"
+          let local_ := VersionControlContract.writing saved "b.txt" "local\n"
+          let onDisk := VersionControlContract.writing saved "n.txt" "there\n"
+          refusedSaying 128 "error: a.txt: needs merge" (pop conflicted).1 &&
+            refusedSaying 1 "error: the model applies" (pop moved).1 &&
+            refusedSaying 128 "error: Conflicts in index" (pop stagedElsewhere).1 &&
+            refusedSaying 128 "error: Your local changes" (pop local_).1 &&
+            (pop local_).2 == local_ &&
+            refusedSaying 128 "n.txt already exists" (pop onDisk).1 &&
+            (pop onDisk).2.stashes == saved.stashes },
+    { name :=
+        "the log and the changes of a stash's id read its base, HEAD's commit, and its files, before and after a commit freezes HEAD"
+      run :=
+        pure <|
+          let (_, saved) := stashed (.save {}) stashFixture
+          let logged : Except VersionControl.Error (Array VersionControl.LogEntry) :=
+            (VersionControl.Model.handle (.log "stash0" 1) saved).1
+          let changed : Except VersionControl.Error VersionControl.Changes :=
+            (VersionControl.Model.handle (.changes "stash0" "head") saved).1
+          let later := saved.commit "later"
+          let laterChanged : Except VersionControl.Error VersionControl.Changes :=
+            (VersionControl.Model.handle (.changes "stash0" "head") later).1
+          let files : Array VersionControl.FileChange :=
+            #[{ path := "a.txt", old := some "a\n", new := some "A\n" },
+              { path := "b.txt", old := some "b\n", new := some "B\n" }]
+          (logged.toOption.map fun entries => entries.map (·.parents)) ==
+              some #[#["head", "stash0-index"]] &&
+            (changed.toOption.map fun change => (change.base, change.files)) ==
+              some ("head", files) &&
+            (laterChanged.toOption.map fun change => (change.base, change.files)) ==
+              some ("head", files) }]
+
 /-- What the model's discard of `what` in `repository` comes to: its reply
 and the repository after it. -/
 def discarded (what : VersionControl.Discard) (repository : VersionControl.Model.Repository) :
@@ -800,111 +1015,112 @@ def versionControlModelChecks : List Check :=
     { committed := #[("a.txt", "x"), ("b.txt", "x"), ("e.txt", "")]
       index := #[("c.txt", .file "x"), ("f.txt", .file ""), ("z.txt", .file "x")]
       worktree := #[("c.txt", "x"), ("f.txt", ""), ("z.txt", "x")] }
-  [{          name :=
-                "the model's status of a repository in every state is each file with its state, sorted by path"
-              run := pure (mixedRepository.status == mixedStatus) },
-            { name :=
-                "the model pairs renames as git does: the added paths in path order each take the first deleted path with their content, an empty file among them"
-              run :=
-                pure <|
-                  pairs.status.files ==
-                    #[{ path := "c.txt", state := .renamed "a.txt" none },
-                      { path := "f.txt", state := .renamed "e.txt" none },
-                      { path := "z.txt", state := .renamed "b.txt" none }] },
-            { name :=
-                "a path deleted in the index and still on disk is a staged deletion and untracked"
-              run :=
-                pure <|
-                  ({ committed := #[("d.txt", "d")], worktree := #[("d.txt", "d")] } :
-                        VersionControl.Model.Repository).status.files ==
-                    #[{ path := "d.txt", state := .changed (some .deleted) none },
-                      { path := "d.txt", state := .untracked }] },
-            { name := "a path in a rename's origin and on disk is untracked beside the rename"
-              run :=
-                pure <|
-                  ({ committed := #[("o.txt", "m")], index := #[("n.txt", .file "m")],
-                     worktree := #[("n.txt", "m"), ("o.txt", "m")] } :
-                        VersionControl.Model.Repository).status.files ==
-                    #[{ path := "n.txt", state := .renamed "o.txt" none },
-                      { path := "o.txt", state := .untracked }] },
-            { name :=
-                "staging a path in neither the index nor the working tree is refused with status 128, and nothing changes"
-              run :=
-                pure <|
-                  let repository :=
-                    VersionControlContract.writing
-                      (VersionControlContract.clean #[("a.txt", "one")]) "a.txt" "two"
-                  let (reply, after) :=
-                    VersionControl.Model.handle (.stage #["a.txt", "nope.txt"]) repository
-                  reply matches .error (.failed (.code 128) _) && after == repository },
-            { name :=
-                "the model resolves HEAD and the checked-out branch to HEAD's commit while it is born, a branch to its commit, a tag and a commit's id to themselves, and nothing else"
-              run :=
-                pure <|
-                  let repository : VersionControl.Model.Repository :=
-                    { VersionControlContract.clean
-                        #[("a", "a")] with
-                      commits := #[("C", { files := #[] })], branches := #[("b", "C")]
-                      revisions := #[("v1", #[])] }
-                  let unborn : VersionControl.Model.Repository := {}
-                  ["HEAD", "main", "b", "v1", "C", "nope"].map repository.resolve ==
-                      [some "head", some "head", some "C", some "v1", some "C", none] &&
-                    unborn.resolve "HEAD" == none &&
-                    unborn.resolve "main" == none },
-            { name :=
-                "the model's merge base is the first of one commit's ancestors, breadth-first, that is the other's, and none for two with no common ancestor"
-              run :=
-                pure <|
-                  let repository :=
-                    VersionControlContract.forked #[] #[]
-                      #[("F", { parents := #["B"], files := #[] }),
-                        ("G", { parents := #["F"], files := #[] }), ("L", { files := #[] })]
-                      #[]
-                  repository.ancestors "G" == #["G", "F", "B"] &&
-                    repository.mergeBase "G" "head" == some "B" &&
-                    repository.mergeBase "head" "G" == some "B" &&
-                    repository.mergeBase "F" "G" == some "F" &&
-                    repository.mergeBase "L" "G" == none },
-            { name :=
-                "a commit in the model freezes HEAD's commit with its parents and who wrote it, and HEAD becomes a new commit whose parent it is, with the subject given; on an unborn branch nothing is frozen"
-              run :=
-                pure <|
-                  let repository :=
-                    VersionControlContract.writing (VersionControlContract.clean #[("a", "one")])
-                      "a" "two"
-                  let after :=
-                    (VersionControl.Model.Repository.stageOne repository "a").commit "next"
-                  let first :=
-                    ({ index := #[("a", .file "a")] } : VersionControl.Model.Repository).commit
-                  after.commits ==
-                      #[("head",
-                          { files := #[("a", "one")]
-                            authored :=
-                              { VersionControl.Model.fixedAuthored with subject := "head" } })] &&
-                    after.parents == #["head"] &&
-                    after.headId != "head" &&
-                    after.committed == #[("a", "two")] &&
-                    after.headAuthored.subject == "next" &&
-                    first.commits == #[] &&
-                    first.committed == #[("a", "a")] &&
-                    first.headAuthored.subject == "commit" },
-            { name :=
-                "a commit request keeps its message's subject as git's %s gives it: the first paragraph after any blank lines, each line's trailing white space dropped, its lines joined by a space"
-              run :=
-                pure <|
-                  let repository : VersionControl.Model.Repository :=
-                    { committed := #[("a", "one")], index := #[("a", .file "two")]
-                      worktree := #[("a", "two")] }
-                  let (reply, after) :=
-                    VersionControl.Model.handle
-                      (.commit { message := "\n  Subject line  \nwraps here\t\n\nbody\n" })
-                      repository
-                  let reply : Except VersionControl.Error Unit := reply
-                  let logged : Except VersionControl.Error (Array VersionControl.LogEntry) :=
-                    (VersionControl.Model.handle (.log "HEAD" 2) after).1
-                  reply == .ok () &&
-                    (logged.toOption.map fun entries => entries.map (·.authored.subject)) ==
-                      some #["  Subject line wraps here", "head"] }] ++
-          discardModelChecks ++ commitModelChecks ++ remoteModelChecks ++ branchModelChecks
+  [{            name :=
+                  "the model's status of a repository in every state is each file with its state, sorted by path"
+                run := pure (mixedRepository.status == mixedStatus) },
+              { name :=
+                  "the model pairs renames as git does: the added paths in path order each take the first deleted path with their content, an empty file among them"
+                run :=
+                  pure <|
+                    pairs.status.files ==
+                      #[{ path := "c.txt", state := .renamed "a.txt" none },
+                        { path := "f.txt", state := .renamed "e.txt" none },
+                        { path := "z.txt", state := .renamed "b.txt" none }] },
+              { name :=
+                  "a path deleted in the index and still on disk is a staged deletion and untracked"
+                run :=
+                  pure <|
+                    ({ committed := #[("d.txt", "d")], worktree := #[("d.txt", "d")] } :
+                          VersionControl.Model.Repository).status.files ==
+                      #[{ path := "d.txt", state := .changed (some .deleted) none },
+                        { path := "d.txt", state := .untracked }] },
+              { name := "a path in a rename's origin and on disk is untracked beside the rename"
+                run :=
+                  pure <|
+                    ({ committed := #[("o.txt", "m")], index := #[("n.txt", .file "m")],
+                       worktree := #[("n.txt", "m"), ("o.txt", "m")] } :
+                          VersionControl.Model.Repository).status.files ==
+                      #[{ path := "n.txt", state := .renamed "o.txt" none },
+                        { path := "o.txt", state := .untracked }] },
+              { name :=
+                  "staging a path in neither the index nor the working tree is refused with status 128, and nothing changes"
+                run :=
+                  pure <|
+                    let repository :=
+                      VersionControlContract.writing
+                        (VersionControlContract.clean #[("a.txt", "one")]) "a.txt" "two"
+                    let (reply, after) :=
+                      VersionControl.Model.handle (.stage #["a.txt", "nope.txt"]) repository
+                    reply matches .error (.failed (.code 128) _) && after == repository },
+              { name :=
+                  "the model resolves HEAD and the checked-out branch to HEAD's commit while it is born, a branch to its commit, a tag and a commit's id to themselves, and nothing else"
+                run :=
+                  pure <|
+                    let repository : VersionControl.Model.Repository :=
+                      { VersionControlContract.clean
+                          #[("a", "a")] with
+                        commits := #[("C", { files := #[] })], branches := #[("b", "C")]
+                        revisions := #[("v1", #[])] }
+                    let unborn : VersionControl.Model.Repository := {}
+                    ["HEAD", "main", "b", "v1", "C", "nope"].map repository.resolve ==
+                        [some "head", some "head", some "C", some "v1", some "C", none] &&
+                      unborn.resolve "HEAD" == none &&
+                      unborn.resolve "main" == none },
+              { name :=
+                  "the model's merge base is the first of one commit's ancestors, breadth-first, that is the other's, and none for two with no common ancestor"
+                run :=
+                  pure <|
+                    let repository :=
+                      VersionControlContract.forked #[] #[]
+                        #[("F", { parents := #["B"], files := #[] }),
+                          ("G", { parents := #["F"], files := #[] }), ("L", { files := #[] })]
+                        #[]
+                    repository.ancestors "G" == #["G", "F", "B"] &&
+                      repository.mergeBase "G" "head" == some "B" &&
+                      repository.mergeBase "head" "G" == some "B" &&
+                      repository.mergeBase "F" "G" == some "F" &&
+                      repository.mergeBase "L" "G" == none },
+              { name :=
+                  "a commit in the model freezes HEAD's commit with its parents and who wrote it, and HEAD becomes a new commit whose parent it is, with the subject given; on an unborn branch nothing is frozen"
+                run :=
+                  pure <|
+                    let repository :=
+                      VersionControlContract.writing (VersionControlContract.clean #[("a", "one")])
+                        "a" "two"
+                    let after :=
+                      (VersionControl.Model.Repository.stageOne repository "a").commit "next"
+                    let first :=
+                      ({ index := #[("a", .file "a")] } : VersionControl.Model.Repository).commit
+                    after.commits ==
+                        #[("head",
+                            { files := #[("a", "one")]
+                              authored :=
+                                { VersionControl.Model.fixedAuthored with subject := "head" } })] &&
+                      after.parents == #["head"] &&
+                      after.headId != "head" &&
+                      after.committed == #[("a", "two")] &&
+                      after.headAuthored.subject == "next" &&
+                      first.commits == #[] &&
+                      first.committed == #[("a", "a")] &&
+                      first.headAuthored.subject == "commit" },
+              { name :=
+                  "a commit request keeps its message's subject as git's %s gives it: the first paragraph after any blank lines, each line's trailing white space dropped, its lines joined by a space"
+                run :=
+                  pure <|
+                    let repository : VersionControl.Model.Repository :=
+                      { committed := #[("a", "one")], index := #[("a", .file "two")]
+                        worktree := #[("a", "two")] }
+                    let (reply, after) :=
+                      VersionControl.Model.handle
+                        (.commit { message := "\n  Subject line  \nwraps here\t\n\nbody\n" })
+                        repository
+                    let reply : Except VersionControl.Error Unit := reply
+                    let logged : Except VersionControl.Error (Array VersionControl.LogEntry) :=
+                      (VersionControl.Model.handle (.log "HEAD" 2) after).1
+                    reply == .ok () &&
+                      (logged.toOption.map fun entries => entries.map (·.authored.subject)) ==
+                        some #["  Subject line wraps here", "head"] }] ++
+            discardModelChecks ++ commitModelChecks ++ remoteModelChecks ++ branchModelChecks ++
+    stashModelChecks
 
 end VcApiTest

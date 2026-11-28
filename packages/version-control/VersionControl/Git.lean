@@ -17,8 +17,10 @@ five, or four against no base, `addWorktree`, which is up to three, `log`,
 which is two, `blame`, which is up to three, `rangeDiff`, which is
 four, `fullMessage`, which is two, `pull` and `push` to the upstream,
 which are three, `push` elsewhere and `remotes`, which are two,
-`logRange`, which is three, `branches`, which is four, and `deleteBranch`
-refused without force, which is three, so the child gets its directory's
+`logRange`, which is three, `branches`, which is four, `deleteBranch`
+refused without force, which is three, `stashes`, which is two, or one
+with no stash, and a stash's apply, pop and drop, which are three, so the
+child gets its directory's
 environment, and
 is killed with its process group when the job is cancelled. No new binding is needed. Its model is
 `VersionControl/Model.lean`, and both are held to the contract
@@ -181,6 +183,31 @@ change:
 - **setUpstream**: `git branch --set-upstream-to=<ref> <b>`, `<ref>` the
   full `refs/heads/<x>` for a local upstream (`.`) and
   `refs/remotes/<r>/<x>` otherwise.
+- **stashes**: `git rev-parse --verify --quiet refs/stash`
+  (`stashRefArguments`), whose exit of 1 is no stash, an empty list; then
+  `git log --walk-reflogs --no-show-signature --no-color -z
+  --format=%H%x00%gs refs/stash --` (`stashListArguments`), read by
+  `parseStashes` (`VersionControl/Plumbing.lean`). The ref is read first
+  because the list read exits 128 when there is no `refs/stash`, which
+  cannot be told from another refusal but by its message. `rev-list
+  --walk-reflogs` leaves `%gs` empty, so it is `log`, with `--no-color`
+  pinning colour and `--no-show-signature` pinning `log.showSignature`; a
+  stash's commits are unsigned, so no hostile setting can show that pin, a
+  named gap.
+- **stash** (`stashArguments`): a save `git stash push --quiet`, then
+  `--staged` for an index-only save or `--keep-index` for a worktree-only
+  one, then `--include-untracked` when asked, then `--message=<m>` when the
+  message is not empty: one argument, so a message is never read as an
+  option. An apply `git stash apply --index --quiet refs/stash@{n}`, a pop
+  the same with `pop`, and a drop `git stash drop --quiet refs/stash@{n}`:
+  the full ref, so a branch named `stash` is never read instead, and
+  `--index`, so a pop gives back what was staged as staged. An apply, a pop
+  and a drop first read the list (`stashesIn`) and are refused as
+  `staleStash` unless the entry at `n` has the id asked for, nothing run. A
+  save, an apply and a pop rewrite the working tree as a checkout does, so
+  they run as making a worktree does (`worktreeCommand`, `worktreeTime`); a
+  drop runs as a plain write. A save with nothing to save exits 0 and saves
+  nothing. A run that exits non-zero is git's refusal.
 - **changes**: `git rev-parse --verify --quiet <name>^{commit}` for each
   name, so the merge base and the diff are of one pair of commits even if
   a branch moves meanwhile; an exit of 1 is `<name> is not a commit`, with
@@ -673,6 +700,36 @@ not see an untracked file and would delete it with the worktree. -/
 def removeWorktreeArguments (path : System.FilePath) : Array String :=
   #["-c", "status.showUntrackedFiles=normal", "worktree", "remove", path.toString]
 
+/-- The arguments that check whether there is a stash: the newest stash's
+id, or an exit of 1 when there is none. -/
+def stashRefArguments : Array String :=
+  #["rev-parse", "--verify", "--quiet", "refs/stash"]
+
+/-- The arguments of the stash list's read: each stash's id and reflog
+subject, separated and ended by NULs, newest first (`Plumbing.parseStashes`),
+`log.showSignature` and colour pinned. -/
+def stashListArguments : Array String :=
+  #["log", "--walk-reflogs", "--no-show-signature", "--no-color", "-z", "--format=%H%x00%gs",
+    "refs/stash", "--"]
+
+/-- The arguments of the stash write `op` ("The command lines", in the module
+docs): a save with its scope's switch, `--include-untracked` and its message
+as the value of `--message=`; an apply, a pop and a drop of the full
+`refs/stash@{n}`, so a branch named `stash` is never read instead, apply and
+pop with `--index`. -/
+def stashArguments : StashOp → Array String
+  | .save spec =>
+    #["stash", "push", "--quiet"] ++
+      (match spec.scope with
+      | .both => #[]
+      | .index => #["--staged"]
+      | .worktree => #["--keep-index"]) ++
+      (if spec.includeUntracked then #["--include-untracked"] else #[]) ++
+      (if spec.message.isEmpty then #[] else #[s!"--message={spec.message}"])
+  | .apply stash => #["stash", "apply", "--index", "--quiet", s!"refs/stash@\{{stash.index}}"]
+  | .pop stash => #["stash", "pop", "--index", "--quiet", s!"refs/stash@\{{stash.index}}"]
+  | .drop stash => #["stash", "drop", "--quiet", s!"refs/stash@\{{stash.index}}"]
+
 /-- The arguments of `watched`. -/
 def watchedArguments : Array String :=
   #["rev-parse", "--git-dir", "--git-common-dir"]
@@ -1086,6 +1143,40 @@ def runSwitch (git : String) (root : System.FilePath) (arguments : Array String)
   return written
       (outcome (← Process.runWithin (worktreeCommand git root arguments) statusOutput worktreeTime))
 
+/-- The stashes ("`stashes`", in the module docs): none when `git rev-parse
+--verify --quiet refs/stash` exits 1, else the list read. -/
+def stashesIn (git : String) (root : System.FilePath) : JobM (Except Error (Array Stash)) := do
+  match ← run git root stashRefArguments with
+  | .error (.failed (.code 1) _) =>
+    return .ok #[]
+  | .error error =>
+    return .error error
+  | .ok _ =>
+    return parsed Plumbing.parseStashes (← run git root stashListArguments)
+
+/-- A stash write ("The command lines", in the module docs): a save runs at
+once, as a checkout runs; an apply, a pop and a drop first read the list and
+are refused as `staleStash` unless the entry at their place has their id,
+then run, an apply and a pop as a checkout runs, a drop plainly. -/
+def stashIn (git : String) (root : System.FilePath) (op : StashOp) : JobM (Except Error Unit) := do
+  let stash ←
+    match op with
+    | .save _ =>
+      return ← runSwitch git root (stashArguments op)
+    | .apply stash | .pop stash | .drop stash =>
+      pure stash
+  match ← stashesIn git root with
+  | .error error =>
+    return .error error
+  | .ok listed =>
+    unless listed[stash.index]?.any (·.id == stash.id) do
+      return .error (.staleStash stash.index stash.id)
+  match op with
+  | .drop _ =>
+    return written (← run git root (stashArguments op))
+  | _ =>
+    runSwitch git root (stashArguments op)
+
 /-- Whether a rebase or a bisect may be in progress in the worktree at
 `worktree`: whether any file `busyArguments` names is there, or it cannot
 be told (git refused, printed other than three absolute paths, or a stamp
@@ -1341,5 +1432,12 @@ def handler (git : String) (root : System.FilePath) : Handler
       return .error (.invalid detail)
     | none =>
       return written (← run git root (setUpstreamArguments branch upstream))
+  | request@(.stash op) => do
+    match request.invalid? with
+    | some detail =>
+      return .error (.invalid detail)
+    | none =>
+      stashIn git root op
+  | .stashes => stashesIn git root
 
 end Editor.VersionControl.Git
