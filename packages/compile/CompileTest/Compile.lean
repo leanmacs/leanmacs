@@ -1096,6 +1096,44 @@ def compileLocationChecks : List Check :=
               currentOf past placeR == none &&
               currentOf fromCompilation placeR == some 0 &&
               (run fromCompilation).current == some 0 },
+    -- As the code review asked (review 2026-11-28-0445-6c17): the reverse
+    -- order, so a compile's output hands the stepping back. `check`'s first
+    -- location is the run's own, `src/main.rs:12:5`, so which list stepped is
+    -- read from the two records' current locations. A compile whose only
+    -- line comes with its end (`late`) says it through its `finished`, and
+    -- `check`'s first post through its output command.
+    { name :=
+        "run criterion 8, reversed: after a run and then a compile, next-error from a file buffer steps the compile's list and the run's current location is unchanged; a compile's first post, and a compile whose only line comes with its end, each make the compile's buffer the one that got output last"
+      run :=
+        pure <|
+          match compileDriver with
+          | none => false
+          | some driver =>
+            let scripted :=
+              withStreams driver
+                #[{ command := shellCommand "/r" "boom"
+                    steps := #[.write .err "src/main.rs:12:5: error: boom\n".toUTF8] },
+                  { command := shellCommand "/r" "late"
+                    steps := #[.write .out "src/lib.lean:3: warning: late\n".toUTF8] }]
+            let ran := drained (ranLine (settledAfter scripted "C-o a") "boom")
+            let run (driver : TestDriver) := Compile.recordOf driver.loop.state placeR .run
+            let firstPost := postedNext (pressedOn ran "C-k h")
+            let compiled := drained (pressedOn ran "C-k h")
+            let fromFile := drained (pressedOn compiled "C-o a C-k n")
+            let late := drained (compiledLine ran "late")
+            let latestOf (driver : TestDriver) := (Compile.recordOf driver.loop.state placeR).latest
+            latestOf ran == .run && (run ran).current == none &&
+              (Compile.recordOf firstPost.loop.state placeR).running.isSome &&
+              latestOf firstPost == .compile &&
+              latestOf compiled == .compile &&
+              (Compile.recordOf compiled.loop.state placeR).locations.size == 4 &&
+              fileOf fromFile ⟨0⟩ == some "/r/src/main.rs" &&
+              headsOf fromFile ⟨0⟩ == some #[135] &&
+              currentOf fromFile placeR == some 0 &&
+              (run fromFile).current == (run ran).current &&
+              (run fromFile).locations == (run ran).locations &&
+              (Compile.recordOf late.loop.state placeR).locations.size == 1 &&
+              latestOf late == .compile },
     { name :=
         "a record with a run's day, its end and the latest kind crosses as a tree and back; a tree written before them, with none of the three fields, reads with none, none and compile, so the stores keep their version"
       run :=

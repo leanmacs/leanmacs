@@ -400,6 +400,35 @@ def runPanelChecks : List Check :=
                 both.jobs.processes.killed.isEmpty &&
                 (compiledText (drained both) "*compilation: r@main*").isSome &&
                 (runText (drained both)).isSome },
+      -- As the code review asked (review 2026-11-28-0445-6c17).
+      { name :=
+          "a run in /w after one in /r gets its own panel, *run: r@feature*, since *run* is taken; each run record keeps its own buffer, each run writes only to its own, and a rerun in /r writes to *run* again; a buffer that holds *run: r@feature* gives *run: r@feature*<2>"
+        run :=
+          pure <|
+            match runDriver with
+            | none => false
+            | some driver =>
+              let inR := drained (ranLine (settledAfter driver "C-o a") "pausing")
+              let inW := drained (ranLine (settledAfter inR "C-o w") "build")
+              let again := drained (pressedOn (settledAfter inW "C-o a") "C-r r")
+              let squatted := pressedOn (settledAfter inR "C-o w") "C-r s"
+              let pushed := drained (ranLine squatted "build")
+              let named := "*run: r@feature*"
+              let keeps (driver : TestDriver) (place : Compile.Place) (name : String) : Bool :=
+                let state := driver.loop.state
+                (state.findBuffer name).isSome &&
+                  Compile.kept state (Compile.recordOf state place .run) == state.findBuffer name
+              let inWHeader := "r@feature: build · exit 0 after 0.0 s · run 1"
+              runText inW == some (runHeader "pausing" "exit 0 after 0.0 s" ++ "\np1\np2\np3\n") &&
+                namedText inW named == some (inWHeader ++ "\nb1\n") &&
+                keeps inW placeR Compile.runBufferName &&
+                keeps inW placeW named &&
+                runText again ==
+                  some (runHeader "pausing" "exit 0 after 0.0 s" 2 ++ "\np1\np2\np3\n") &&
+                namedText again named == namedText inW named &&
+                namedText pushed s!"{named}<2>" == some (inWHeader ++ "\nb1\n") &&
+                namedText pushed named == some "" &&
+                keeps pushed placeW s!"{named}<2>" },
       { name :=
           "the ex line runs the run commands: :run-command pausing runs it, :kill-run kills it and :run reruns it"
         run :=

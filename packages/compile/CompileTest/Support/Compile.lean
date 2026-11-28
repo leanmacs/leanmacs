@@ -162,7 +162,8 @@ def runStreams : Array Process.StreamScript :=
 /-- The bindings of the run checks: `C-r r` (`run`), `C-r c`
 (`run-command`), `C-r k` (`kill-run`), `C-r z` (a stale `run-output` of
 `/r`'s first run, one line of standard output), `C-r o` (`focus-run`, which
-focuses the first view that shows `*run*`), and `C-o 5`, `C-o 6`, `C-o 7`,
+focuses the first view that shows `*run*`), `C-r s` (`squat-run`, which
+makes a buffer `*run: r@feature*` no run made), and `C-o 5`, `C-o 6`, `C-o 7`,
 `C-o 8` and `C-o 9`, which open `/r/Day3.lean`, `/r/Day03.lean`,
 `/r/2024Day03.lean`, `/r/Day04.lean` and `/r/src/main.rs`. -/
 def runBindings : List (String × Invocation) :=
@@ -171,7 +172,7 @@ def runBindings : List (String × Invocation) :=
     ("C-r z",
       { command := Compile.runOutputName
         arguments := placeR.arguments ++ [.nat 1, .nat 1, .str "stale"] }),
-    ("C-r o", invoke "focus-run"), ("C-o 5", opens "/r/Day3.lean"),
+    ("C-r o", invoke "focus-run"), ("C-r s", invoke "squat-run"), ("C-o 5", opens "/r/Day3.lean"),
     ("C-o 6", opens "/r/Day03.lean"), ("C-o 7", opens "/r/2024Day03.lean"),
     ("C-o 8", opens "/r/Day04.lean"), ("C-o 9", opens "/r/src/main.rs")]
 
@@ -274,6 +275,9 @@ def compileCommands : List (String × Dispatched) :=
   let squat : Dispatched := fun _ => do
     discard <| createBuffer "*compilation: r@main (clone)*"
     return none
+  let squatRun : Dispatched := fun _ => do
+    discard <| createBuffer "*run: r@feature*"
+    return none
   let toPoint : Dispatched := fun call => do
     if let .nat row :: .nat column :: _ := call.arguments then
       let offset ← call.target.buffer.text.offsetOf ⟨row, column⟩
@@ -300,8 +304,8 @@ def compileCommands : List (String × Dispatched) :=
         Compile.package.registered.commands) ++
     windowCommands ++
     [("insert-x", insertX), ("to-start", toStart), ("focus-compilation", focusCompilation),
-      ("focus-run", focusRun), ("squat-clone", squat), ("to-point", toPoint),
-      ("zero-base", zeroBase), ("relink", relink)]
+      ("focus-run", focusRun), ("squat-clone", squat), ("squat-run", squatRun),
+      ("to-point", toPoint), ("zero-base", zeroBase), ("relink", relink)]
 
 /-- The ex bindings of the compile checks: the kit's ex line's
 (`Editor.Test.exLinePackage`, standing in for the `ex` package, whose module
