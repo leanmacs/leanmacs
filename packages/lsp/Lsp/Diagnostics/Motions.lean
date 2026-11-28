@@ -36,7 +36,8 @@ them.
   cancelled.
 
 Pinned by `LspTest.setupChecks` (the point and the keys),
-`LspTest.navigateChecks` (where they go) and
+`LspTest.navigateChecks` (where they go), `LspTest.motionsChecks` (the
+target and `taken` run on a buffer under normal state's rule) and
 `LspTest.Linked.diagnosticsNavigationChecks` (run from the store on the
 stepped host).
 -/
