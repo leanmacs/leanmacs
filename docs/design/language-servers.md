@@ -586,7 +586,7 @@ review segment does ("Diagnostics shown, as built", below). The ex command
 ### Where it is pinned
 
 The pure rules by `lsp-test` (`LspTest/Lsp/…`), the core's hook and columns
-by `model-test` (`ModelTest.reconcilerChecks`, `ModelTest.columnsChecks`);
+by `model-test` (`ModelTest.reconcilerChecks`, `ModelTest.textColumnsChecks`);
 the sessions on the stepped host over `lsp-api`'s fake and the process fake
 by the linked test's plain group (`LspTest/Linked/Lsp/Session.lean`, over
 `LspTest/Linked/Support/Stage.lean`); and the language-to-server table read

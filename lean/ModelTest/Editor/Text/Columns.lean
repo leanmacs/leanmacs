@@ -6,7 +6,7 @@ import ModelTest.Check
 /-!
 # Model tests: `Editor/Text/Columns.lean`
 
-The model tests of `Editor/Text/Columns.lean`: `columnsChecks`. The root
+The model tests of `Editor/Text/Columns.lean`: `textColumnsChecks`. The root
 module `ModelTest` runs them; its module doc says what each shows.
 -/
 
@@ -53,7 +53,7 @@ def agreesWithModel (row : String) : Bool :=
 
 /-- The checks of the columns of a row in other units
 (`Editor/Text/Columns.lean`). -/
-def columnsChecks : List Check :=
+def textColumnsChecks : List Check :=
   [{  name := "a UTF-16 column after →, × and · is the byte column of the same character, and back"
       run :=
         pure <|

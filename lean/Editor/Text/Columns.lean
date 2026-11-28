@@ -29,7 +29,7 @@ a character or past its row's end is refused (`Editor/Text.lean`). A
 server's position may be either, and the protocol says how to read it, so
 the client clamps first, here, and then asks the port for the offset of a
 point in bytes. On every exact point the two agree, which the model tests
-hold against the text model (`ModelTest.columnsChecks`).
+hold against the text model (`ModelTest.textColumnsChecks`).
 
 It is a core module because a client of any language server needs it, as
 the conversion of an edit's points does (`docs/design/text-and-display.md`,

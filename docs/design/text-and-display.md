@@ -66,7 +66,7 @@ the text port: the undo tree (`lean/Editor/UndoTree.lean`, decided
   columns between UTF-16 code units and bytes with that clamp, a unit
   between the two of one character reading as its start, over a row the
   client has read (`SnapshotId.rowContent`), and agrees with the port on
-  every exact point (`ModelTest.columnsChecks`). A client converts an
+  every exact point (`ModelTest.textColumnsChecks`). A client converts an
   edit's points, which count bytes, and a server's positions with it,
   against the snapshot of the revision each belongs to: the edit's old
   points over the rows of the revision before it, a server's report over

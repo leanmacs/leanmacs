@@ -1399,7 +1399,7 @@ names a scheme's key:
   four steps and none, its whole-word pattern, and Vim's E348 when there is
   none. Evil's `*` and `#` hold the same through the keys
   (`evilSearchChecks`);
-- `columnsChecks`: a row's columns in other units, the core's
+- `textColumnsChecks`: a row's columns in other units, the core's
   (`Editor/Text/Columns.lean`), pure: a UTF-16 column after `→`, `×` and
   `·` and its byte column, both ways; a character outside the Basic
   Multilingual Plane as two units and four bytes; a unit between its two,
@@ -1859,7 +1859,7 @@ def checks : List Check :=
     blockedScrollChecks ++
     originChecks ++
     wordChecks ++
-    columnsChecks ++
+    textColumnsChecks ++
     heightChecks ++
     layoutChecks ++
     floatChecks ++
