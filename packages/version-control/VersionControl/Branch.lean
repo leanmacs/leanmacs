@@ -27,7 +27,8 @@ branch writes (`VcApi.lean`), through its git implementation
   (`Request.branchArguments`, its data as job arguments); the name that
   speaks (`vc-branch-checkout`, `vc-branch-create`, …); and what success
   says (`checked out topic`, `deleted side`, …).
-- **What it comes to** (`branchDone`): success says `<name>: <done>`. A
+- **What it comes to** (`branchDone`, through the remote job's `writeDone`,
+  with the one answer of its own below): success says `<name>: <done>`. A
   delete without force refused as not fully merged (`Error.notMerged`)
   asks `<b> is not fully merged; delete it anyway? (y or n) `, its
   continuation `vc-branch-delete-force` (`deleteForceName`,
@@ -44,9 +45,9 @@ branch writes (`VcApi.lean`), through its git implementation
   echo area only.
 - **The read after it**: whenever git ran (`ranGit`, a refusal as not
   fully merged among it), the read of the workspace's kept status buffer
-  starts, if it has one, without showing it, so its head line and sections
-  show the branch checked out, and the recent read the branches as git
-  left them. A run that could not start, or a request refused before
+  starts, if it has one, without showing it (`rereadKept`), so its head
+  line and sections show the branch checked out, and the recent read the
+  branches as git left them. A run that could not start, or a request refused before
   anything ran, reads nothing.
 
 ## The record
@@ -171,27 +172,20 @@ def deleteForceQuestion (branch : String) : String :=
 
 /-- The command a finished branch write hands the loop ("The job", in the
 module docs). -/
-def branchDone (order : BranchOrder) (reply : Except Error Unit) : EditorM Unit := do
-  match reply, order.request with
-  | .ok (), _ =>
-    message s!"{order.name}: {order.done}"
-  | .error (.notMerged branch _), .deleteBranch { force := false, .. } =>
-    if let .error refusal←
-        prompt (deleteForceQuestion branch)
-          { command := deleteForceName, arguments := order.arguments } then
-      message s!"{order.name}: {refusal.describe}"
-  | .error (.failed exit output), _ =>
-    showJobOutput branchStore (·.output) (fun record index => { record with output := some index })
-        (.local order.read.root) (branchOutputName order.read.label) branchOpener order.read.view
-        output
-    message (outputSaid order.name exit output (branchOutputName order.read.label))
-  | .error error, _ =>
-    message s!"{order.name}: {error.describe}"
-  if ranGit reply then
-    let location := Location.local order.read.root
-    let state ← editorState
-    if (kept state (state.workspaces.get statusStore location)).isSome then
-      startRead order.read
+def branchDone (order : BranchOrder) (reply : Except Error Unit) : EditorM Unit :=
+  let answer : Error → Option (EditorM Unit)
+    | .notMerged branch _ =>
+      match order.request with
+      | .deleteBranch { force := false, .. } =>
+        some do
+          if let .error refusal←
+              prompt (deleteForceQuestion branch)
+                { command := deleteForceName, arguments := order.arguments } then
+            message s!"{order.name}: {refusal.describe}"
+      | _ => none
+    | _ => none
+  writeDone branchStore (·.output) (fun record index => { record with output := some index })
+    (branchOutputName order.read.label) branchOpener order.read order.name order.done reply answer
 
 /-- The branch job: runs its order's request through git, and finishes with
 what it comes to (`branchDone`). It fails only for arguments that are not a

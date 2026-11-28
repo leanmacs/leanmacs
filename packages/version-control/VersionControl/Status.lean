@@ -1049,6 +1049,15 @@ def startRead (order : ReadOrder) : EditorM Unit := do
   if let .error refusal← startJob readJob order.arguments (key := some (keyOf order.root)) then
     message s!"{statusName}: {refusal.describe}"
 
+/-- Starts the read of `order` once a write may have changed its workspace,
+if the workspace keeps a status buffer, so that buffer shows the
+repository as the write left it: the one re-read the jobs that write share
+(the apply's, the commit's, the remote and branch jobs'). -/
+def rereadKept (order : ReadOrder) : EditorM Unit := do
+  let state ← editorState
+  if (kept state (state.workspaces.get statusStore (.local order.root))).isSome then
+    startRead order
+
 /-- The row of the cursor of `view` showing `text`, if it has one. -/
 def cursorRow (view : ViewId) (text : TextId) : EditorM (Option Nat) := do
   match ← view.selection with

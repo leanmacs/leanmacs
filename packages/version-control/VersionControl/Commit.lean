@@ -62,7 +62,7 @@ is.
     writes everything git printed into the read-only
     `*vc-commit-output: <label>*`, in place of its text, shown for the
     opener `vc-commit` without taking the focus (`showJobOutput`, which the
-    remote job shows its refusals with too), so a hook's output is seen
+    remote and branch jobs show their refusals with too), so a hook's output is seen
     and not swallowed. The message buffer is kept with its text, to
     be fixed and accepted again. The echo area says `vc-commit:
     <Error.describe> (output in *vc-commit-output: <label>*)`
@@ -324,9 +324,10 @@ def CommitOrder.read (order : CommitOrder) : ReadOrder :=
 workspace at `location`: the one whose number `store`'s record holds
 (`number`), in place of its text, while it is still there, otherwise one
 made and its number written back to the record (`withNumber`); and shows
-it for `opener` without taking the focus, asked from `view`. The commit job
-and the remote job (`VersionControl/Remote.lean`) show git's output of a
-refusal so ("The commands", in the module docs). -/
+it for `opener` without taking the focus, asked from `view`. The commit job,
+and the remote and branch jobs through `writeDone`
+(`VersionControl/Remote.lean`), show git's output of a refusal so ("The
+commands", in the module docs). -/
 def showJobOutput {α : Type} (store : Store α) (number : α → Option Nat) (withNumber : α → Nat → α)
     (location : Location) (name opener : String) (view : ViewId) (output : String) : EditorM Unit :=
   do
@@ -386,9 +387,7 @@ def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit :
         message s!"{said}; the message buffer was edited since, and is kept"
     | _, _ =>
       message said
-    let state ← editorState
-    if (kept state (state.workspaces.get statusStore location)).isSome then
-      startRead order.read
+    rereadKept order.read
   | .error (.failed exit output) =>
     showJobOutput commitStore (·.output) (fun record index => { record with output := some index })
         (.local order.root) (outputBufferName order.label) commitName order.view output

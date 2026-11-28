@@ -28,9 +28,10 @@ lines").
   and the workspace's location (`RemoteOrder.key`): a second fetch of a
   workspace replaces the first in flight (the runner cancels it, killing
   git's process group), and a push does not cancel a fetch.
-- **What it comes to** (`remoteDone`): success says `<name>: <done>`. A
-  refusal of git's (`failed`: credentials refused, a rejected push, a pull
-  that cannot fast-forward) writes everything git printed, its standard
+- **What it comes to** (`remoteDone`, through `writeDone`, which the branch
+  job shares): success says `<name>: <done>`. A refusal of git's
+  (`failed`: credentials refused, a rejected push, a pull that cannot
+  fast-forward) writes everything git printed, its standard
   error then its standard output, into the read-only `*vc-remote-output:
   <label>*`, made once and its text replaced after, shown for the opener
   `vc-remote` without taking the focus, as a refused commit's output is
@@ -41,7 +42,8 @@ lines").
   in the echo area only.
 - **The read after it**: whenever git ran (`ranGit`: a success, a refusal
   of git's, or a run killed at its time or output limit), the read of the
-  workspace's kept status buffer starts, if it has one, without showing it,
+  workspace's kept status buffer starts, if it has one, without showing it
+  (`rereadKept`, `VersionControl/Status.lean`, which every write job shares),
   so its head lines and its Unpulled and Unpushed sections show the
   repository as git left it: a refused pull may have fetched first (a
   fast-forward over a changed file keeps its fetch), a refused `pull
@@ -167,24 +169,37 @@ def ranGit : Except Error Unit → Bool
     .error (.couldNotRun (.outputTooLarge ..)) => true
   | .error _ => false
 
-/-- The command a finished fetch, pull or push hands the loop ("The job", in
-the module docs). -/
-def remoteDone (order : RemoteOrder) (reply : Except Error Unit) : EditorM Unit := do
+/-- What a finished write of the remote or the branch job comes to, as
+`name`'s, for the workspace of `read` ("The job", in the module docs):
+success says `<name>: <done>`; a refusal `answer` has an answer for runs
+that answer; any other refusal of git's (`failed`) is shown in the output
+buffer `outputName` of `store`'s record (`showJobOutput`, its record's
+number read by `number` and written by `withNumber`, shown for `opener`)
+and said (`outputSaid`); any other refusal is said. Whenever git ran
+(`ranGit`), the kept status buffer is read again (`rereadKept`). -/
+def writeDone {α : Type} (store : Store α) (number : α → Option Nat) (withNumber : α → Nat → α)
+    (outputName opener : String) (read : ReadOrder) (name done : String) (reply : Except Error Unit)
+    (answer : Error → Option (EditorM Unit) := fun _ => none) : EditorM Unit := do
   match reply with
   | .ok () =>
-    message s!"{order.name}: {order.done}"
-  | .error (.failed exit output) =>
-    showJobOutput remoteStore (·.output) (fun record index => { record with output := some index })
-        (.local order.read.root) (remoteOutputName order.read.label) remoteOpener order.read.view
-        output
-    message (outputSaid order.name exit output (remoteOutputName order.read.label))
+    message s!"{name}: {done}"
   | .error error =>
-    message s!"{order.name}: {error.describe}"
+    match answer error, error with
+    | some answered, _ =>
+      answered
+    | none, .failed exit output =>
+      showJobOutput store number withNumber (.local read.root) outputName opener read.view output
+      message (outputSaid name exit output outputName)
+    | none, _ =>
+      message s!"{name}: {error.describe}"
   if ranGit reply then
-    let location := Location.local order.read.root
-    let state ← editorState
-    if (kept state (state.workspaces.get statusStore location)).isSome then
-      startRead order.read
+    rereadKept read
+
+/-- The command a finished fetch, pull or push hands the loop ("The job", in
+the module docs). -/
+def remoteDone (order : RemoteOrder) (reply : Except Error Unit) : EditorM Unit :=
+  writeDone remoteStore (·.output) (fun record index => { record with output := some index })
+    (remoteOutputName order.read.label) remoteOpener order.read order.name order.done reply
 
 /-- The remote job: runs its order's request through git, and finishes with
 what it comes to (`remoteDone`). It fails only for arguments that are not a

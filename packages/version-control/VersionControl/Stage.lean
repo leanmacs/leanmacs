@@ -270,11 +270,9 @@ def hunkApplied (order : HunkOrder) (reply : Except Error Unit) : EditorM Unit :
     message s!"{order.name}: {error.describe}"
   | .ok () =>
     message s!"{if order.unstage then "unstaged" else "staged"} a hunk of {order.path}"
-    let state ← editorState
-    if (kept state (state.workspaces.get statusStore (.local order.root))).isSome then
-      startRead
-          { root := order.root, git := order.git, label := order.label, view := order.view
-            shows := false }
+    rereadKept
+        { root := order.root, git := order.git, label := order.label, view := order.view
+          shows := false }
 
 /-- The apply job: stages or unstages its hunk through git, and finishes with
 what it comes to (`hunkApplied`). It fails only for arguments that are not
