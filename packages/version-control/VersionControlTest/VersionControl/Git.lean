@@ -485,6 +485,29 @@ def versionControlStashGitChecks : List Check :=
             none_ == .finished (.error (.staleStash 0 "s0")) &&
             noneAfter.processes.started == #[refRun] },
     { name :=
+        "a stash ref read that fails other than with an exit of 1 (an exit of 128, or past the read's time limit) is the stashes' error and an apply's, a pop's or a drop's, not no stash nor stale, and nothing more runs"
+      run :=
+        pure <|
+          let failing : Array (Process.Script × VersionControl.Error) :=
+            #[(scriptOf refRun "" 128 "fatal: bad\n", .failed (.code 128) "fatal: bad"),
+              ({ scriptOf refRun "s0\n" with takes := VersionControl.Git.gitTime + 1 },
+                .couldNotRun (.timedOut VersionControl.Git.gitTime))]
+          let stashes (model : JobModel) :
+            Job.Outcome (Except VersionControl.Error (Array VersionControl.Stash)) × JobModel :=
+            (VersionControl.Git.handler "git" "/r" .stashes :
+                  JobM (Except VersionControl.Error (Array VersionControl.Stash))).runModel
+              model
+          failing.all fun (script, error) =>
+            let model : JobModel := { processes := { scripts := #[script] } }
+            let (read, readAfter) := stashes model
+            let writes (op : VersionControl.StashOp) : Bool :=
+              let (reply, after) := gitWrite (.stash op) model
+              reply == .finished (.error error) && after.processes.started == #[refRun]
+            read == .finished (.error error) && readAfter.processes.started == #[refRun] &&
+              writes (.apply ⟨0, "s0"⟩) &&
+              writes (.pop ⟨0, "s0"⟩) &&
+              writes (.drop ⟨0, "s0"⟩) },
+    { name :=
         "the stashes run the ref's read and the list's and read each stash, newest first; with no stash (an exit of 1) only the ref's read runs and there is none; an index-only save with untracked files runs nothing"
       run :=
         pure <|
