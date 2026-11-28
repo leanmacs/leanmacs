@@ -10,7 +10,10 @@
 # starts that command in `/work/lean`, the directory holding `taplo.toml`,
 # and its session is checked; opening `Main.lean` then starts the Lean
 # server lsp ships in the same root, a session of its own; and closing both
-# buffers ends both sessions.
+# buffers ends both sessions. Each followed buffer's view has the gutter
+# column, since its session's first report, empty here, sets lsp's layer,
+# and its mode line the report's counts, all 0, and the session's language
+# and state; the scratch buffer left after the closes has neither.
 
 reload
 settle

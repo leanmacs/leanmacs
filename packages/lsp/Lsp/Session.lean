@@ -3,6 +3,9 @@ import Editor.Command.Call
 import Editor.Extension
 import Editor.Reconciler
 import FilesApi
+import Lsp.Diagnostics.Segments
+import Lsp.Diagnostics.Shown
+import Lsp.Float
 import Lsp.Lean
 import Lsp.Positions
 import Lsp.Reported
@@ -75,6 +78,20 @@ one version each.
 Each post and each job's command names its run, and one of an older run is
 ignored. Whenever a session's state changes, and when a buffer joins, each
 of its buffers gets the value `lsp-session` (`Lsp/Session/Locals.lean`).
+
+## Diagnostics shown
+
+Each report is also drawn, in the same command, as the buffer's layer of
+owner `lsp` (`Diagnostics.Shown.layerFor`), which the core carries to the
+revision each view shows; the reconciler's clear takes it away with the
+report. The value before the scene `lsp` (`Diagnostics.Shown.settle`)
+echoes the diagnostic under the cursor and closes a stale float;
+`diagnostic-show` floats every diagnostic at the cursor (`Lsp/Float.lean`),
+which `lsp-float-close`, the float's mode's `quit` and `<Escape>` in normal
+state close; and the segments `diagnostics` and `language-server` give the
+mode line the counts and the state (`Lsp/Diagnostics/Segments.lean`).
+`docs/design/language-servers.md`, "Diagnostics shown, as built", says
+the rules.
 
 ## A save
 
@@ -266,9 +283,11 @@ def changeDocument (record : Record) (buffer : Nat) : EditorM Record := do
 
 /-- `record` after the diagnostics of the document at `path`, at the
 server's `version`, their positions in `encoding`: converted against the
-snapshot of that version, or of the last sent with none, and kept as the
-buffer's `lsp-diagnostics`; the versions older than it released. A report of
-a version no longer held, or one the text port refuses, is dropped. -/
+snapshot of that version, or of the last sent with none, kept as the
+buffer's `lsp-diagnostics` and drawn as its layer (`Diagnostics.Shown.layerFor`,
+"Diagnostics shown" in the module docs); the versions older than it
+released. A report of a version no longer held, or one the text port
+refuses, is dropped. -/
 def reportDiagnostics (record : Record) (path : String) (version : Option Nat) (encoding : Encoding)
     (items : Array Diagnostic) : EditorM Record := do
   let some document := record.documents.find? (·.path == path) | return record
@@ -287,7 +306,13 @@ def reportDiagnostics (record : Record) (path : String) (version : Option Nat) (
       catch _ =>
         pure none) | return record
   let reported : Reported := { revision := chosen.revision, items := converted }
+  let some layer ←
+    (try
+        (some <$> (Diagnostics.Shown.layerFor snapshot reported : EditorM Buffer.Layer))
+      catch _ =>
+        pure none) | return record
   discard <| BufferId.setValue ⟨document.buffer⟩ Reported.localName reported.encode
+  discard <| BufferId.setLayer ⟨document.buffer⟩ Diagnostics.owner (some layer)
   releaseAll released
   return record.put kept
 
@@ -509,6 +534,7 @@ def reconcile : EditorM Unit := do
     if (state.buffer? ⟨buffer⟩).isSome then
       discard <| BufferId.setValue ⟨buffer⟩ Status.localName .null
       discard <| BufferId.setValue ⟨buffer⟩ Reported.localName .null
+      discard <| BufferId.setLayer ⟨buffer⟩ Diagnostics.owner none
     match closed with
     | .kept | .ending =>
       now := now.put (← flush record)
@@ -561,12 +587,15 @@ open Editor
 open Lsp.Session
 
 /-- What the package `lsp` registers (the module docs): Lean's server at
-`LspApi.Server`, the reconciler at `Editor.Reconciler`, the save hook at
-`FilesApi.Saved`, the three jobs, the session job's two commands, and
-`lsp-sessions` with its ex name. -/
+`LspApi.Server`, the reconciler at `Editor.Reconciler`, the value before the
+scene at `Editor.BeforeScene`, the save hook at `FilesApi.Saved`, the three
+jobs, the session job's two commands, `lsp-sessions` with its ex name,
+`diagnostic-show`, the float's mode and `lsp-float-close`, with
+`<Escape>` in normal state, and the mode line's two segments. -/
 def setup : SetupM Unit := do
   Extension.add leanServer
   Extension.add ({ name := valueName, reconcile } : Reconciler)
+  Extension.add Diagnostics.Shown.beforeScene
   Extension.add ({ name := valueName, saved } : FilesApi.Saved)
   Extension.workJob LspApi.Server sessionJob sessionWork (restarted := true)
   workJob sendJob sendWork (restarted := true)
@@ -575,5 +604,11 @@ def setup : SetupM Unit := do
   commandWith eventsName eventsCommand
   commandWith sessionsName sessionsCommand
   exCommand sessionsName sessionsName
+  commandWith Diagnostics.Shown.showName Diagnostics.Shown.showCommand
+  commandWith Float.closeName Float.closeCommand
+  defineMode Float.floatMode
+  bindKey "<Escape>" Float.closeName (states := [{ name := "normal" }]) (desc := "close the float")
+  defineSegment Diagnostics.diagnosticsSegment.name Diagnostics.diagnosticsSegment.fields
+  defineSegment Diagnostics.serverSegment.name Diagnostics.serverSegment.fields
 
 end Lsp

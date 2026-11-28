@@ -105,10 +105,19 @@ def defaultPackageCommands : Array String :=
     "window-edge-bottom", "window-edge-top", "window-edge-right", "window-float", "run",
     "run-command", "kill-run"]
 
+/-- The commands of opt-in packages (not in the default set) the default
+config binds, by name: the package `lsp`'s `diagnostic-show`, bound to
+`<leader> c d` (`packages/lsp/Lsp/Diagnostics/Shown.lean`). An editor
+without `lsp` says `diagnostic-show: no such command` for the key, as for any
+name nobody registered. -/
+def optInPackageCommands : Array String :=
+  #["diagnostic-show"]
+
 /-- The checks of the default config `mise run install` ships
 (`config/default`), read from the directory the fourth argument names: it
 loads with no reload error, each binding names a registered command or one of
-`defaultPackageCommands`, and each prefix it binds under the leader is named.
+`defaultPackageCommands` or `optInPackageCommands`, and each prefix it binds
+under the leader is named.
 What its keys into the default packages do is the headless fixture
 `tests/headless/default-config`'s. -/
 def defaultConfigChecks (context : Context) : List Check :=
@@ -123,7 +132,7 @@ def defaultConfigChecks (context : Context) : List Check :=
             let clean := !output.any (·.startsWith "diagnostic:")
             return installed && clean },
     { name :=
-        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, and <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run"
+        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d to the opt-in diagnostic-show (optInPackageCommands), described Show diagnostic"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -131,7 +140,8 @@ def defaultConfigChecks (context : Context) : List Check :=
           registrations.bindings.filter fun binding =>
             (registry.find? binding.command).isNone &&
               !registrations.commands.any (·.name == binding.command) &&
-              !defaultPackageCommands.contains binding.command
+              !defaultPackageCommands.contains binding.command &&
+              !optInPackageCommands.contains binding.command
         unless unregistered.isEmpty do
           throw <| IO.userError s!"unregistered commands: {unregistered.toList.map (·.command)}"
         return !registrations.bindings.isEmpty &&
@@ -186,13 +196,14 @@ def defaultConfigChecks (context : Context) : List Check :=
                     binding.command == "working-set-open" &&
                     binding.desc == some "Open working set") &&
             [("<leader> r r", "run", "Run"), ("<leader> r c", "run-command", "Run command"),
-                  ("<leader> r k", "kill-run", "Kill run")].all
+                  ("<leader> r k", "kill-run", "Kill run"),
+                  ("<leader> c d", "diagnostic-show", "Show diagnostic")].all
               fun (keys, command, desc) =>
               registrations.bindings.any fun binding =>
                 Key.strokeNotations binding.keys == keys && binding.command == command &&
                   binding.desc == some desc },
     { name :=
-        "the default config: every prefix it binds under the leader has a prefix name, and those prefixes are <leader> f, <leader> b, <leader> w, <leader> TAB, <leader> h, <leader> p, <leader> s, <leader> k and <leader> r, the last four named project, search, working set and run"
+        "the default config: every prefix it binds under the leader has a prefix name, and those prefixes are <leader> f, <leader> b, <leader> w, <leader> TAB, <leader> h, <leader> p, <leader> s, <leader> k, <leader> r and <leader> c, the last five named project, search, working set, run and code"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -218,12 +229,13 @@ def defaultConfigChecks (context : Context) : List Check :=
             []
         let expected :=
           ["<leader> f", "<leader> b", "<leader> w", "<leader> TAB", "<leader> h", "<leader> p",
-                "<leader> s", "<leader> k", "<leader> r"].map
+                "<leader> s", "<leader> k", "<leader> r", "<leader> c"].map
             under
         return prefixes.size == expected.length && expected.all prefixes.contains &&
             registry.prefixName? TestScheme.scheme (under "<leader> p") == some "project" &&
             registry.prefixName? TestScheme.scheme (under "<leader> s") == some "search" &&
             registry.prefixName? TestScheme.scheme (under "<leader> k") == some "working set" &&
-            registry.prefixName? TestScheme.scheme (under "<leader> r") == some "run" }]
+            registry.prefixName? TestScheme.scheme (under "<leader> r") == some "run" &&
+            registry.prefixName? TestScheme.scheme (under "<leader> c") == some "code" }]
 
 end ConfigTest

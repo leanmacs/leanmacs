@@ -17,8 +17,8 @@ job 4 lsp-session: ok
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 scene 0x0, focused 0, echo "lsp-sessions: toml /work/lean checked (1 buffer)", echo padding 8, preedit -, theme "default"
-view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
-status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "notes.toml" +4, mode-line.secondary "/work/lean" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8 gutter 12
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "notes.toml" +4, mode-line.secondary "/work/lean" +4 | diagnostic-mark.error "E 0" +4, diagnostic-mark.warning "W 0" +4, diagnostic-mark.info "i 0" +4, mode-line.secondary "toml checked" +4, mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 job 7 load-file: started
@@ -35,8 +35,8 @@ job 10 lsp-session: ok
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 scene 0x0, focused 0, echo "lsp-sessions: toml /work/lean checked (1 buffer); lean /work/lean checked (1 buffer)", echo padding 8, preedit -, theme "default"
-view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
-status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "Main.lean" +4, mode-line.secondary "/work/lean" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8 gutter 12
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "Main.lean" +4, mode-line.secondary "/work/lean" +4 | diagnostic-mark.error "E 0" +4, diagnostic-mark.warning "W 0" +4, diagnostic-mark.info "i 0" +4, mode-line.secondary "lean checked" +4, mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 job 12 check-files: started

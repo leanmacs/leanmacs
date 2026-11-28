@@ -4,6 +4,9 @@ import Editor.RealHost
 import Editor.Test.Jobs
 import Editor.Test.Linked.Jobs
 import Editor.Test.Linked.Services
+import Editor.Test.Models
+import Lsp.Diagnostics.Shown
+import Lsp.Positions
 import Lsp.Real
 import LspTest.Check
 
@@ -23,8 +26,9 @@ the package runtime, run as a consumer runs one, through `lsp-api`'s job
 wrappers alone.
 
 - **Its project** is a copy of the fixture Lake project checked in at
-  `tests/lake-project/` (`lakefile.toml` named `lsp-fixture`, and
-  `Main.lean`, `def x : Nat := "a"`, one type error on line 0), in a
+  `tests/lake-project/` (`lakefile.toml` named `lsp-fixture`,
+  `Main.lean`, `def x : Nat := "a"`, one type error on line 0, and
+  `Eval.lean`, below), in a
   temporary directory of the check's own, its path resolved
   (`IO.FS.realPath`) so the paths the crate sends are the ones the server
   echoes: `lake serve` writes `lake-manifest.json` and `.lake/` into the
@@ -35,7 +39,16 @@ wrappers alone.
   the session's state is `checked` after a diagnostics event of
   `Main.lean`; then it ends the session and loops on `next` until its last
   event.
-- **What must hold**: the start answers the encoding UTF-16, which Lean's
+- **A second check** opens `Eval.lean` (`def three := 1 + 2`, a blank line,
+  `#eval three`) the same way: some diagnostics event of it at version 1
+  holds one information item whose range starts at line 2, the `#eval`'s,
+  and whose message is `3`; that item, converted against the file's text
+  (`Lsp.Positions.offsetOf`) and placed by the drawing rule
+  (`Lsp.Diagnostics.Shown.layerFor`), is a `diagnostic-info` span on that
+  row with one mark there, `i` in `diagnostic-mark.info`; and the session
+  ends `shutDown`. The underline's dotted style is the theme's, held by the
+  shipped themes' checks.
+- **What must hold** of the first: the start answers the encoding UTF-16, which Lean's
   server leaves to the protocol's default; some diagnostics event of
   `Main.lean` at version 1 holds one diagnostic, an error, whose range
   starts at line 0; the session's last event is `ended .shutDown`, so the
@@ -70,7 +83,7 @@ def lakeRecord (word : String) : JobM Unit :=
 
 /-- The fixture project's files, copied into each check's directory. -/
 def projectFiles : List String :=
-  ["lakefile.toml", "Main.lean"]
+  ["lakefile.toml", "Main.lean", "Eval.lean"]
 
 /-- The document the session opens, in the project at `directory`. -/
 def mainOf (directory : String) : String :=
@@ -97,6 +110,34 @@ def lakeSaid : LspApi.Event → String
   | .state .checked => "state checked"
   | .ended why => s!"ended {repr why}"
 
+/-- Each item of a diagnostics event in a few words, as the session job posts
+them after the event: `item <path> <version> <severity> <start line>
+<start character> <stop line> <stop character> <message>`, the message's
+line breaks as `\n`. -/
+def lakeItems : LspApi.Event → Array String
+  | .diagnostics path version _ items =>
+    items.map fun item =>
+      let range := item.range
+      s!"item {path} {repr version} {Lsp.Reported.severityWord item.severity} {range.start.line} {range.start.character} {range.stop.line} {range.stop.character} {item.message.replace "\n" "\\n"}"
+  | _ => #[]
+
+/-- The diagnostic an item's words say (`lakeItems`), of `path` at `version`,
+if they say one. -/
+def lakeItemOf (path : String) (version : Option Nat) (words : String) : Option LspApi.Diagnostic :=
+  do
+  let head := s!"item {path} {repr version} "
+  guard (words.startsWith head)
+  match ((words.drop head.length).toString.splitOn " ") with
+  | severity :: startLine :: startCharacter :: stopLine :: stopCharacter :: message =>
+    let severity ← Lsp.Reported.severity? severity
+    return {
+        range :=
+          { start := { line := ← startLine.toNat?, character := ← startCharacter.toNat? }
+            stop := { line := ← stopLine.toNat?, character := ← stopCharacter.toNat? } }
+        severity, message := (" ".intercalate message).replace "\\n" "\n" }
+  | _ =>
+    none
+
 /-- Whether `event` is a diagnostics event of `path`. -/
 def isDiagnosticsOf (path : String) : LspApi.Event → Bool
   | .diagnostics of .. => of == path
@@ -114,6 +155,8 @@ def lakeUntil (session : Nat) (stop : Array LspApi.Event → Bool) (budget : Nat
     | .ok batch =>
       for event in batch.events do
         lakeRecord (lakeSaid event)
+        for words in lakeItems event do
+          lakeRecord words
       modify (· ++ batch.events)
       if stop (← get) then
         return true
@@ -211,6 +254,52 @@ def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
               (ended == .finished true && started && diagnosed && shutDown &&
                 crate == some .completed &&
                 processes == some .completed)
-              s!"ended {repr ended}, posts {words}, the flushes {repr crate} and {repr processes}" }]
+              s!"ended {repr ended}, posts {words}, the flushes {repr crate} and {repr processes}" },
+    { name :=
+        "a session on the real lake serve reports an #eval's value as information on its line, which lsp draws in diagnostic-info with an i mark on that row"
+      run :=
+        Editor.Test.Linked.withFiles services.jobs (targets := [.processes]) fun temporary => do
+          let directory ← copyProject temporary
+          let path := s!"{directory}/Eval.lean"
+          let text ← IO.FS.readFile path
+          let recorder ← Job.FakeRecorder.new
+          let runner : Job.Services :=
+            { services.jobs with
+              packages, recorder := recorder.recorder }
+          let words ← IO.mkRef #[]
+          let session ←
+            Job.spawn runner (reporting fun _ => lakeWork (lakeServer sysroot) directory path text)
+                (pure ()) (posted := lakePosts words)
+          let ended ← lakeEndedOf session
+          let words ← words.get
+          let items := words.filterMap (lakeItemOf path (some 1))
+          let information :=
+            items.filter fun item =>
+              item.severity == .information && item.range.start.line == 2 &&
+                item.message.trimAscii.toString == "3"
+          -- The real server's item, converted against the file's text and
+          -- placed by the drawing rule.
+          let drawn :=
+            onTextModel do
+              let snapshot ← (← createText text).snapshot
+              let converted ←
+                information.mapM fun item => do
+                    let start ← Lsp.Positions.offsetOf snapshot .utf16 item.range.start
+                    let stop ← Lsp.Positions.offsetOf snapshot .utf16 item.range.stop
+                    return ({ start, stop, severity := item.severity, message := item.message } :
+                        Lsp.Reported.Item)
+              Lsp.Diagnostics.Shown.layerFor snapshot { revision := 0, items := converted }
+          let rowTwo :=
+            ((text.splitOn "\n").take 2).foldl (fun offset line => offset + line.utf8ByteSize + 1) 0
+          let shown :=
+            drawn.any fun layer =>
+              layer.spans.size == 1 &&
+                layer.spans.all
+                  (fun span => span.face.name == "diagnostic-info" && span.start == rowTwo) &&
+                layer.marks.map (fun mark => (mark.text, mark.face.name, mark.start)) ==
+                  #[("i", "diagnostic-mark.info", rowTwo)]
+          let shutDown := words.back? == some s!"ended {repr LspApi.Stop.shutDown}"
+          saw (ended == .finished true && information.size == 1 && shown && shutDown)
+              s!"ended {repr ended}, posts {words}, drawn {repr drawn}" }]
 
 end LspTest.Linked

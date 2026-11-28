@@ -5718,6 +5718,11 @@ under the default config).
     built", "The run panel"); the default config also chooses a layout with
     a bottom edge, `layout (.edge .bottom 30 Layout.default)`, where the
     panel docks (`config/default/init.lean`);
+    `SPC c` code (`c d` floats every diagnostic at the cursor in full,
+    beside it: the opt-in package `lsp`'s `diagnostic-show`, which an
+    editor without `lsp` answers `diagnostic-show: no such command`;
+    [language-servers.md](language-servers.md), "Diagnostics shown, as
+    built");
     `SPC f` file (`f f` open, `f s` save); `SPC b` buffer (`b`, `i`, `k`,
     `d`, `s`, `r`); `SPC w` window, Vim's `C-w` keys with `n`, `p`, `c`
     and `w` given back their window meanings; `SPC TAB` tab, Doom's
@@ -5741,7 +5746,13 @@ under the default config).
     opens a working set here (checked against Doom's
     `modules/config/default/+evil-bindings.el`, which binds no `SPC k`).
     `SPC r` (run) is a prefix of this editor's own, for the run panel
-    (the lsp-diagnostics-runner roadmap's phase 1), not Doom's.
+    (the lsp-diagnostics-runner roadmap's phase 1), not Doom's. `SPC c`
+    is Doom's code prefix, and `SPC c d` its key in the sketch of the
+    roadmap's phase 6 (Doom's own `SPC c d` jumps to a definition, and
+    `SPC c x` lists errors). Where `lsp` is installed it also binds
+    `<Escape>` in normal state to `lsp-float-close`, as Doom's
+    `doom/escape` closes popups; with no float open the key does what any
+    invocation does, clearing the echo area.
   - **Pinned** by `ConfigTest.defaultConfigChecks`: a reload installs it
     with no diagnostic, `SPC f f` asks for a path to open and, once that
     is cancelled, `SPC :` opens the command prompt and, once that is
@@ -5751,10 +5762,12 @@ under the default config).
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
     `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
     `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
-    `<leader> r r`, `<leader> r c` and `<leader> r k` among
+    `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
+    `<leader> c d` (`ConfigTest.optInPackageCommands`), among
     them with their descriptions; `SPC k o` runs `working-set-open`; and
     every prefix under the leader has a name, `SPC p` named `project`,
-    `SPC s` `search`, `SPC k` `working set` and `SPC r` `run`. That the
+    `SPC s` `search`, `SPC k` `working set`, `SPC r` `run` and `SPC c`
+    `code`. That the
     default config's `<leader> r r` reruns the run line into the docked
     panel is `CompileTest.runHostChecks`', through a host handed the
     default config.

@@ -15,6 +15,9 @@
 -- and runs it into the `*run*` panel docked at the bottom, `SPC r r` reruns
 -- it from any buffer of the workspace (a `{day}` in it is the day in the
 -- buffer's file name, `Day03.lean` giving `03`), and `SPC r k` kills it.
+-- `SPC c d` floats every diagnostic at the cursor in full, beside it: the
+-- opt-in package `lsp`'s `diagnostic-show`, which an editor without `lsp`
+-- answers with `diagnostic-show: no such command`.
 --
 -- The map is `leaderMap`, in a config file of its own, apart from the root's
 -- `setup` (in `init.lean`), so it can be dropped into a config of your own:
@@ -40,6 +43,7 @@ def leaderMap : SetupM Unit := do
   prefixName "<leader> s" "search"
   prefixName "<leader> k" "working set"
   prefixName "<leader> r" "run"
+  prefixName "<leader> c" "code"
   -- Top level.
   bindKey "<leader> ." "open-file" (desc := "Find file")
   bindKey "<leader> ," "switch-buffer" (desc := "Switch buffer")
@@ -61,6 +65,8 @@ def leaderMap : SetupM Unit := do
   bindKey "<leader> r r" "run" (desc := "Run")
   bindKey "<leader> r c" "run-command" (desc := "Run command")
   bindKey "<leader> r k" "kill-run" (desc := "Kill run")
+  -- code: the opt-in package lsp's diagnostics.
+  bindKey "<leader> c d" "diagnostic-show" (desc := "Show diagnostic")
   -- file
   bindKey "<leader> f f" "open-file" (desc := "Find file")
   bindKey "<leader> f s" "save-buffer" (desc := "Save file")

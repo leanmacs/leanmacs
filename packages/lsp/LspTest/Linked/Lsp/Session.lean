@@ -63,13 +63,6 @@ open LspApiTest
 def fullScript : Fake.Script :=
   { Fake.canonical with sync := .full }
 
-/-- A server that never finishes a check: an open or a change gives only
-`checking`. -/
-def unchecked : Fake.Script :=
-  { Fake.canonical with
-    onOpen := fun _ _ _ => [.state .checking]
-    onChange := fun _ _ _ => [.state .checking] }
-
 /-- A diagnostic over `·` in `arrowsFile`, at its UTF-16 columns. -/
 def middleDot : Diagnostic :=
   { range := { start := { line := 0, character := 10 }, stop := { line := 0, character := 11 } }
@@ -91,13 +84,6 @@ def startsIn (directory language : String) : Request → Bool
 /-- The starts the fake was handed. -/
 def startsOf (fake : Fake) : IO (Array Request) := do
   return (← requestsOf fake).filter (· matches .start ..)
-
-/-- The server of the session `number` crashes, exiting 1, and the session
-settles. -/
-def crash (session : Session) (fake : Fake) (number : Nat) : IO Unit := do
-  fake.serverSends number [.exit 1]
-  settled session
-  settled session
 
 /-- The texts of `arrowsFile` after each of the three edits of AC3. -/
 def editedArrows : List String :=

@@ -1,8 +1,14 @@
 import LspTest.Lsp.Codec
+import LspTest.Lsp.Diagnostics
+import LspTest.Lsp.Diagnostics.Echo
+import LspTest.Lsp.Diagnostics.Segments
+import LspTest.Lsp.Diagnostics.Show
+import LspTest.Lsp.Float
 import LspTest.Lsp.Lean
 import LspTest.Lsp.Positions
 import LspTest.Lsp.Reported
 import LspTest.Lsp.Service
+import LspTest.Lsp.Session
 import LspTest.Lsp.Session.Follow
 import LspTest.Lsp.Session.State
 import LspTest.Lsp.Session.Store
@@ -36,7 +42,20 @@ test modules and runs their checks:
 - `storeChecks`: the store's tree and a session's status, read back
   (`Lsp/Session/Store.lean`, `Lsp/Session/Locals.lean`);
 - `reportedChecks`: a document's report as a buffer value, read back
-  (`Lsp/Reported.lean`).
+  (`Lsp/Reported.lean`);
+- `diagnosticsChecks`: a report drawn as a layer, one mark a row in its
+  most severe item's letter and mark face, its spans hint to error, the
+  carry of items through a patch, and the counts (`Lsp/Diagnostics.lean`);
+- `echoChecks`: the diagnostic under the cursor, what the echo area says of
+  it and when, and what the echo keeps (`Lsp/Diagnostics/Echo.lean`);
+- `showChecks`: what `diagnostic-show` floats and the float's text
+  (`Lsp/Diagnostics/Show.lean`);
+- `segmentsChecks`: the mode line's counts and session state
+  (`Lsp/Diagnostics/Segments.lean`);
+- `floatChecks`: when the float is stale, its share, and what is kept of it
+  (`Lsp/Float.lean`);
+- `setupChecks`: what the setup registers for the diagnostics shown
+  (`Lsp/Session.lean`).
 
 The service over the real crate, with `lsp-api`'s contract, the library on
 the real `lake serve`, and the sessions on the stepped host over `lsp-api`'s
@@ -51,7 +70,13 @@ def LspTest.checks : List LspTest.Check :=
     LspTest.syncChecks ++
     LspTest.positionsChecks ++
     LspTest.storeChecks ++
-    LspTest.reportedChecks
+    LspTest.reportedChecks ++
+    LspTest.diagnosticsChecks ++
+    LspTest.echoChecks ++
+    LspTest.showChecks ++
+    LspTest.segmentsChecks ++
+    LspTest.floatChecks ++
+    LspTest.setupChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

@@ -567,8 +567,9 @@ the last sent when the server gave none, and kept as the buffer's value
 `lsp-diagnostics` (`Lsp/Reported.lean`): the revision its byte offsets are
 in and each item's span, severity, message, source and code, replacing the
 last whole. The versions older than the one reported are released then.
-Phase 6 builds its store on it and carries it to the revision shown. Hover
-events are left alone until phase 8.
+Phase 6 builds its store on it and carries it to the revision shown
+("Diagnostics shown, as built", below). Hover events are left alone until
+phase 8.
 
 ### The state, published as data
 
@@ -576,9 +577,10 @@ A session's state is `lsp-api`'s fold over its run's events, `starting`
 again at each run, or `stopped` once stopped for good. Whenever it changes,
 and when a buffer joins, each of the session's buffers gets the value
 `lsp-session` (`Lsp/Session/Locals.lean`): its language, its root, the
-state's word and, once stopped, why. Phase 6's mode-line segment reads it
-from the buffer's locals, as version control's review segment does. Until
-then the ex command `lsp-sessions` says every session in the echo area,
+state's word and, once stopped, why. Phase 6's mode-line segment
+`language-server` reads it from the buffer's locals, as version control's
+review segment does ("Diagnostics shown, as built", below). The ex command
+`lsp-sessions` says every session in the echo area,
 `lsp-sessions: <language> <root> <state> (<n> buffer[s])`.
 
 ### Where it is pinned
@@ -591,3 +593,173 @@ by the linked test's plain group (`LspTest/Linked/Lsp/Session.lean`, over
 from config by the fixture `packages/lsp/tests/headless/server-table/`,
 whose config registers `taplo lsp stdio` for TOML, run stepped by the
 fixture set's harness over `lsp-api`'s and `lsp`'s fixture supports.
+
+## Diagnostics shown, as built (lsp-diagnostics-runner phase 6)
+
+A session's diagnostics are drawn where they are: an underline in a face
+of their severity, one gutter mark a row, the one under the cursor in the
+echo area, all of them at the cursor in a float on demand, and the
+buffer's counts and session state in the mode line. Boards 1 and 2 of the
+sketch (https://claude.ai/artifact/HdvsHL6XdQpZzgYvi7jQBD) show the look;
+the message in the echo area is its option C, as Emacs's flymake shows it.
+No Rust changed: the underline styles `curly` and `dotted` already crossed
+the FFI.
+
+### The store, and the layer drawn from it
+
+The per-buffer store is phase 5's `lsp-diagnostics`, keyed by the revision
+the server reported against and replaced whole by each publish; no second
+copy of the messages is kept. In the same command as the store, the
+session sets the buffer's **layer** of owner `lsp`
+(`Lsp.Diagnostics.owner`, at priority 10, `Lsp.Diagnostics.priority`):
+spans and gutter marks at the reported revision, which the core carries to
+each view's revision through the edit log
+([text-and-display.md](text-and-display.md), "Decorations", as built). So
+after an edit the underline and the mark stay on their text until the
+server's next publish replaces them, and a forgotten log draws none until
+then. A reconciler's change would show only at the next scene, which after
+an edit may not come until the next key, so the carry is the core's, at
+the scene. The layer is set at a document's first report, even an empty
+one (Lean's first is empty), and taken away when the buffer leaves its
+session, when the store is cleared; so the text does not move sideways as
+diagnostics come and go. A stopped or restarting session's diagnostics
+stay until a publish replaces them or the buffer leaves its session; the
+mode line's `stopped` says they are old.
+
+The echo, `diagnostic-show` and phase 7's motions carry the store's items
+to the buffer's revision themselves (`Lsp.Diagnostics.carried`, over
+`TextId.changesSince`), by the core's rule (`Layer.carryRange`), so they
+and the layer agree. An item whose bytes were all deleted is dropped, and
+a refused patch leaves none.
+
+### Faces, a line, and its mark
+
+- **Faces, not colours.** `diagnostic-error` is a curly red underline,
+  `diagnostic-warning` a curly orange one, `diagnostic-info` a dotted green
+  one and `diagnostic-hint` a dotted faint one, the compile mode's colours
+  by severity. Each sets its underline alone: a Lean error's range often
+  covers a whole term or `by` block, and a foreground would replace the
+  syntax colours under it. Every shipped theme gets them through the shared
+  mapping.
+- **The marks' faces.** A mark in an underline-only face would be an
+  underlined letter in the gutter's ink, so the gutter's letters, the mode
+  line's counts and the float's headers are drawn in three faces of their
+  own, `diagnostic-mark.error`, `.warning` and `.info`, bold in red, orange
+  and green; a hint's header takes information's. "In its most severe
+  diagnostic's face" is read as that severity's mark face.
+- **A diagnostic's line** is the row of its start, as Neovim's sign line
+  and flymake's fringe line: a multi-line error marks only its first row,
+  while its underline covers all of it. The gutter, the echo's fallback
+  and `diagnostic-show`'s use this rule.
+- **The layer** (`Lsp.Diagnostics.layerOf`, of each item placed against the
+  reported snapshot, `Shown.layerFor`): every item's span, ordered hint,
+  information, warning, error, so a more severe span is drawn over a less
+  severe one; and one mark for each row holding the start of an item that
+  is not a hint, its row's most severe item's letter, `E`, `W` or `i`, in
+  that severity's mark face, from the row's first start to the furthest
+  stop of its items, cut at the row's end. A row of hints alone has no
+  mark: a hint is drawn by its dotted underline alone. The marks are listed
+  errors first, so of two rows joined the `E` is kept.
+- **Empty ranges.** An item whose range is empty (a parse error at the end
+  of input) has no underline, since an empty decoration is not drawn; it
+  still has its mark, is at the cursor when the cursor is at its offset,
+  and is counted.
+- **The gutter is shared** with version control by a fixed priority, a
+  constant of each owner the core compares: a diagnostic's mark wins its
+  row, and a version-control mark over rows 1 to 4 with an `E` on row 2 is
+  drawn on rows 1 and 3 to 4 ([version-control.md](version-control.md),
+  "Gutter marks").
+
+### The echo area
+
+A hook the core runs before the scene (`Editor.BeforeScene`,
+[extension-points.md](extension-points.md), "A hook, or a choice") carries
+the echo out, so it is in the scene of the step that moved the cursor;
+`lsp` registers one value, `lsp` (`Lsp.Diagnostics.Shown.settle`), which
+returns at once when the focused buffer has no report, no float is open and
+the echo keeps nothing.
+
+- **Which diagnostic** (`Echo.atCursor`), of the items carried to the
+  buffer's revision: those whose range holds the cursor (`start ≤ c <
+  stop`, or `c = start` for an empty one), else those whose start is on the
+  cursor's row; the most severe, then the first reported.
+- **What text** (`Echo.text`): `<severity>: <first line>`, the severity's
+  word `error`, `warning`, `information` or `hint`, and ` (+N lines)` for a
+  message of `N` more lines, ` (+1 line)` for one, trailing empty lines not
+  counted. So a four-line message shows `(+3 lines)`.
+- **When** (`Echo.decide`, over what the unscoped store `lsp-echo` keeps:
+  the text lsp put there, the cursor last seen and the text last wanted). A
+  step moved when the focused window's cursor (its view, buffer, offset and
+  revision) is not the one seen, or the text wanted is not the one last
+  wanted, so a new publish under a still cursor counts. A message the
+  step's command put in the echo area wins: it is kept, the cursor is seen,
+  and the diagnostic is shown after the next move. Otherwise a move shows
+  the wanted text, or clears lsp's own text when none is wanted, and no one
+  else's. A step that moved nothing changes nothing, so a clear that did
+  not move the cursor is not undone. While a prompt is open nothing
+  changes.
+
+### `diagnostic-show` and its float
+
+`diagnostic-show` (`SPC c d` in the default config, `config/default/Config/Leader.lean`)
+floats every diagnostic at the cursor in full: those that hold it, else
+every one on its row, the most severe first (`Show.atCursorAll`). Each is a
+header line, its severity's word in its mark face, then every line of its
+message verbatim, a blank line between two (`Show.floatText`). With none
+the echo says `diagnostic-show: no diagnostic here`; without `lsp`, which
+is opt-in, the key says `diagnostic-show: no such command`.
+
+The float (`Lsp/Float.lean`, which phase 8's hover reuses with a hover's
+text) is the read-only buffer `*lsp-float*`, opened beside the cursor's
+offset (`Floating.At.position`), transient and unfocused, so the focus stays
+in the source window. It is 60 percent wide and tall enough for its lines
+and a row more, 5 to 50 percent of the tiled area (`Float.share`); it cannot
+scroll while unfocused, so a long line that wraps may cut its last rows.
+What was opened is kept in the unscoped store `lsp-float`, and the source
+buffer gets the minor mode `lsp-float`. It closes when the source window's
+cursor moves, its text changes or the window shows another buffer
+(`Float.stale`, checked by the value before the scene), when its view is
+gone (the core closed it for its focus or its anchor), on `q` (the mode's
+`quit` role) and on `Esc` (`lsp` binds `<Escape>` in normal state to
+`lsp-float-close`, Doom's `doom/escape`, which closes popups; with no float
+open it does what any invocation does, clearing the echo area). Closing
+closes the view, removes the buffer and the mode, and drops what was kept.
+
+### The mode line
+
+Two segments, contributed as data (`Lsp/Diagnostics/Segments.lean`) and
+named by the core's default order after the pending keys
+([packages/mode-line/README.md](../../packages/mode-line/README.md)):
+
+- **`diagnostics`**: in a buffer with a report, `E <n>`, `W <n>` and
+  `i <n>`, the errors, warnings and information as reported, each in its
+  mark face, shown at 0 so the row keeps its shape. Hints are not counted.
+- **`language-server`**: in a buffer with a session, `<language> <state>`
+  (`lean checking`) in `mode-line.secondary`, the state `starting`,
+  `checking`, `checked` or `stopped`. A stopped session's reason is said in
+  the echo area (phase 5), not here.
+
+Without `lsp` both are left out of the default order, and nothing is said.
+
+### Out of scope
+
+Navigation and the diagnostics list (phase 7) and hover (phase 8, which
+reuses `Lsp.Float`); diagnostics in excerpt and review buffers, since an
+excerpt buffer's sources' spans do not include their layers; related
+information, tags and code actions; a message's markdown; and a float that
+can be focused and scrolled.
+
+### Where it is pinned
+
+The pure rules by `lsp-test` (`LspTest/Lsp/Diagnostics.lean`,
+`Diagnostics/Echo.lean`, `Show.lean`, `Segments.lean`,
+`LspTest/Lsp/Float.lean`, and what the setup registers,
+`LspTest/Lsp/Session.lean`); the core's layers and hook by `model-test`
+(`ModelTest.layerChecks`, `ModelTest.beforeSceneChecks`); the faces by
+`ModelTest.faceVocabularyChecks` and `ShippedThemesTest.shippedThemesChecks`;
+the criteria on the stepped host over `lsp-api`'s fake by the linked test's
+plain group `LspTest/Linked/Lsp/Diagnostics.lean`; an `#eval`'s value as
+information on its line, drawn as `diagnostic-info` with an `i`, by the
+wiring check on the real `lake serve` (`LspTest/Linked/Lsp/Real/LakeServe.lean`,
+over `tests/lake-project/Eval.lean`); and `SPC c d` by
+`ConfigTest.defaultConfigChecks`.

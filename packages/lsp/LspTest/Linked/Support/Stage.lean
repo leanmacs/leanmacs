@@ -1,6 +1,8 @@
 import BuffersApiTest.Fake
 import Editor.Api
 import Editor.File.Model
+import Editor.Floating
+import Editor.Gutter.Track
 import Editor.Language
 import Editor.Process.Model
 import Editor.Test.Ex
@@ -8,6 +10,7 @@ import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
 import Editor.Test.Minibuffer
 import FilesApiTest.Fake
+import Lsp.Float
 import Lsp.Lean
 import Lsp.Reported
 import Lsp.Session
@@ -17,8 +20,9 @@ import LspTest.Check
 /-!
 # Linked tests' support: the stepped stage of language sessions
 
-What the linked checks of `Lsp/Session.lean` stand on
-(`LspTest/Linked/Lsp/Session.lean`): a host stepped on the check's thread
+What the linked checks of `Lsp/Session.lean` and of the diagnostics shown
+stand on (`LspTest/Linked/Lsp/Session.lean`,
+`LspTest/Linked/Lsp/Diagnostics.lean`): a host stepped on the check's thread
 over a stepped stage whose service `lsp` is `lsp-api`'s fake and whose
 servers' children are the stage's process fake, paused for ever
 (`withSessions`); the packages it is handed (`stagePackages`), the check's
@@ -34,7 +38,13 @@ stage's package services are its fakes), then a check's own extra
 packages, then the check's own package. It imports no
 implementation package's module but `lsp`'s own library.
 
-The file model holds a Lake project at `/work/example`, a file under no
+The scripts more than one module uses are here too: `unchecked`, a server
+that never finishes a check, and the diagnostics' `quiet`, `severities`
+and `evalShape`, each of whose open of `shownFile` publishes its items and
+whose changes publish nothing; and `crash`, a server's exit 1.
+
+The file model holds a Lake project at `/work/example`, among its files
+`Shown.lean`, six rows of eleven bytes for the diagnostics' checks, a file under no
 root at `/scratch/Loose.lean`, and a TOML project at `/work/toml`; the
 process fake runs `lake serve` in `/work/example` and `taplo lsp stdio` in
 `/work/toml`, each paused for ever, as a server lives until it is ended.
@@ -67,6 +77,16 @@ def arrowsFile : String :=
 /-- The text of `arrowsFile`: `·` is at byte 13, and 10 code units in. -/
 def arrowsText : String :=
   "a → b × c · d\n"
+
+/-- A file of the Lake project whose rows give the diagnostics' checks room:
+six rows of eleven bytes, so row `r` starts at `11 * r`, the last an
+`#eval`. -/
+def shownFile : String :=
+  "/work/example/Shown.lean"
+
+/-- The text of `shownFile`. -/
+def shownText : String :=
+  "def a := 1\ndef b := 2\ndef c := 3\ndef d := 4\ndef e := 5\n#eval 1+2\n"
 
 /-- A file under no root. -/
 def looseFile : String :=
@@ -108,8 +128,9 @@ def files : FileModel :=
   let directories : List System.FilePath := ["/", "/work", root, "/scratch", tomlRoot]
   let model := directories.foldl FileModel.withDirectory {}
   [((root ++ "/lakefile.toml" : String), ""), (mainFile, Contract.text),
-        (otherFile, "def y := 2\n"), (arrowsFile, arrowsText), (looseFile, "def z := 3\n"),
-        ((tomlRoot ++ "/taplo.toml" : String), ""), (notesFile, "a = 1\n")].foldl
+        (otherFile, "def y := 2\n"), (arrowsFile, arrowsText), (shownFile, shownText),
+        (looseFile, "def z := 3\n"), ((tomlRoot ++ "/taplo.toml" : String), ""),
+        (notesFile, "a = 1\n")].foldl
     (fun model (path, text) => model.withFile path text.toUTF8) model
 
 /-- The name of the check's command that inserts text, as one transaction, in
@@ -143,6 +164,28 @@ def insertForgottenName : String :=
 version sent of the focused buffer's document. -/
 def releaseSentName : String :=
   "test-release-sent"
+
+/-- The name of the check's command that puts the focused window's cursor at
+the offset its word names. -/
+def gotoName : String :=
+  "test-goto"
+
+/-- The name of the check's command that puts the focused window's cursor at
+the offset its first word names, then says the rest in the echo area. -/
+def gotoSayName : String :=
+  "test-goto-say"
+
+/-- The name of the check's command that gives the focused buffer a
+version-control layer holding one `~` mark over the offsets its two words
+name, at the text's revision now. -/
+def vcMarkName : String :=
+  "test-vc-mark"
+
+/-- The name of the check's command that says, in the echo area, whether a
+buffer called `*lsp-float*` is there, the focused buffer's minor modes, and
+whether a float is kept. -/
+def floatProbeName : String :=
+  "test-float-probe"
 
 /-- What the `Saved` value of `stampPackage` inserts at the start of the
 buffer saved. -/
@@ -188,12 +231,27 @@ def insertWords (call : Call) : EditorM (Option TextId) := do
     message "insert: give a row, a column and a text"
     return none
 
+/-- Puts the call's window's cursor at the offset `word` names, keeping its
+selection's shape; whether it did. -/
+def gotoWord (call : Call) (word : String) : EditorM Bool := do
+  let some offset := word.toNat? | return false
+  let selection ← call.target.selection
+  call.target.select
+      { selection with
+        ranges := #[⟨offset, offset⟩], primary := 0 }
+  return true
+
 /-- The check's own package: the languages `lean` and `toml` (the core's
 data, so the kit's opener records them); `test-insert <row> <column>
 <text>`; `test-insert-forgotten <row> <column> <text>`; `test-release-sent`;
 `test-probe`, which says `probe: session <language> <root> <state>
 <words>; diagnostics <revision> [<item>, …]; revision <n>`, each `-` when
-the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; and `test-noop`. -/
+the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; `test-noop`;
+`test-goto <offset>`; `test-goto-say <offset> <text>`; `test-vc-mark
+<start> <stop>`; and `test-float-probe`, which says `float-probe: buffer
+<yes or no>; minors [<mode>, …]; kept <yes or no>; at <view> <offset>;
+beside <yes or no>`, of the first float anchored at a position, or `at -`
+with none. -/
 def probePackage : Package :=
   { name := "lsp-test"
     setup := do
@@ -230,7 +288,55 @@ def probePackage : Package :=
           let [language, root] := wordsOf call | return
           cancelJob (Lsp.Session.sessionKey { language, root })
       exCommand cancelName cancelName (takes := .text)
-      commandWith noopName fun _ => pure () }
+      commandWith noopName fun _ => pure ()
+      commandWith gotoName fun call => do
+          let [word] := wordsOf call | return
+          discard <| gotoWord call word
+      exCommand gotoName gotoName (takes := .text)
+      commandWith gotoSayName fun call => do
+          let word :: said := wordsOf call | return
+          if ← gotoWord call word then
+            message (" ".intercalate said)
+      exCommand gotoSayName gotoSayName (takes := .text)
+      commandWith vcMarkName fun call => do
+          let [start, stop] := (wordsOf call).map String.toNat! | return
+          let revision ← call.target.buffer.text.revision
+          discard <|
+              call.target.window.buffer.setLayer Gutter.versionControlOwner
+                (some
+                  { owner := Gutter.versionControlOwner, revision
+                    priority := Gutter.versionControlPriority
+                    marks := #[{ start, stop, text := "~", face := ⟨"diff.changed"⟩ }] })
+      exCommand vcMarkName vcMarkName (takes := .text)
+      commandWith floatProbeName fun call => do
+          let state ← editorState
+          let yes (holds : Bool) : String := if holds then "yes" else "no"
+          let buffer := (state.findBuffer Lsp.Float.bufferName).isSome
+          let kept := (state.workspaces.getUnscoped Lsp.Float.store).isSome
+          -- The first float's anchor, and whether its rectangle is the one
+          -- beside its spot in the tiled area.
+          let anchored ←
+            match state.frame.floats[0]? with
+            | some float =>
+              match float.anchor with
+              | .position view marker =>
+                let offset ←
+                  match ← call.target.buffer.text.marker marker with
+                  | .anchor anchor =>
+                    pure (toString anchor.offset)
+                  | _ =>
+                    pure "-"
+                let beside :=
+                  float.spot.isSome &&
+                    state.rect? float.view ==
+                      float.spot.map (Floating.beside float.share · state.tiled)
+                pure s!"at {view.index} {offset}; beside {yes beside}"
+              | _ =>
+                pure "at -"
+            | none =>
+              pure "at -"
+          message
+              s!"float-probe: buffer {yes buffer}; minors {call.target.buffer.minors.toList}; kept {yes kept}; {anchored}" }
 
 /-- The packages a stage's host is handed (the module docs): `first` before
 `packages`, and `extra` after them. -/
@@ -337,5 +443,55 @@ def changesSent (fake : Fake) (path : String) : IO (Array (Nat × Array LspApi.C
       match request with
       | .send _ (.change of version changes) => if of == path then some (version, changes) else none
       | _ => none
+
+/-- A server that never finishes a check: an open or a change gives only
+`checking`. -/
+def unchecked : Fake.Script :=
+  { Fake.canonical with
+    onOpen := fun _ _ _ => [.state .checking]
+    onChange := fun _ _ _ => [.state .checking] }
+
+/-- A diagnostic of `severity` on row `line` from column `start` up to
+`stop`, saying `message`. -/
+def diagnosticOn (line start stop : Nat) (severity : Severity) (message : String) : Diagnostic :=
+  { range := { start := { line, character := start }, stop := { line, character := stop } }
+    severity, message }
+
+/-- The canonical script, but for `shownFile`, whose open publishes `items`
+at the open's version, and each of whose changes publishes nothing. -/
+def quiet (items : Array Diagnostic) : Fake.Script :=
+  { Fake.canonical with
+    onOpen := fun path version text =>
+      if path == shownFile then
+        [.state .checking, .publish path (some version) items, .state .checked]
+      else Fake.canonical.onOpen path version text
+    onChange := fun path version changes =>
+      if path == shownFile then [.state .checking, .state .checked]
+      else Fake.canonical.onChange path version changes }
+
+/-- The diagnostics `severities` publishes of `shownFile`: on row 1, an
+error over `b := ` (bytes 15..20), a four-line warning over `def b `
+(11..17), which overlaps it, and a hint over `2` (20..21); a warning on
+row 3 (37..38) and an information on row 4 (48..49). -/
+def severityItems : Array Diagnostic :=
+  #[diagnosticOn 1 4 9 .error "type mismatch",
+    diagnosticOn 1 0 6 .warning "w one\nw two\nw three\nw four", diagnosticOn 1 9 10 .hint "a hint",
+    diagnosticOn 3 4 5 .warning "unused d", diagnosticOn 4 4 5 .information "e is 5"]
+
+/-- The script whose open of `shownFile` publishes `severityItems`. -/
+def severities : Fake.Script :=
+  quiet severityItems
+
+/-- The script whose open of `shownFile` publishes an `#eval`'s value as the
+real server does: an information `3` over `#eval` on row 5 (bytes 55..60). -/
+def evalShape : Fake.Script :=
+  quiet #[diagnosticOn 5 0 5 .information "3"]
+
+/-- The server of the session `number` crashes, exiting 1, and the session
+settles. -/
+def crash (session : Session) (fake : Fake) (number : Nat) : IO Unit := do
+  fake.serverSends number [.exit 1]
+  settled session
+  settled session
 
 end LspTest.Linked

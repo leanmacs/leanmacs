@@ -131,18 +131,22 @@ def modeLineChecks : List Check :=
             texts loopContext ==
               #["NORMAL", "Loop.lean", "●", "lean/Editor", "lean", "959:5", "41%"]) },
     { name :=
-        "the default order is the badge, buffer, modified mark, changed mark, a review's counts and directory on the left, and the pending keys, major mode, line:col and position on the right; review is not shipped, so the shipped mode line leaves it out, the one name the shipped segments do not resolve"
+        "the default order is the badge, buffer, modified mark, changed mark, a review's counts and directory on the left, and the pending keys, diagnostic counts, language server, major mode, line:col and position on the right; review, diagnostics and language-server are not shipped, so the shipped mode line leaves them out, the names the shipped segments do not resolve"
       run :=
         pure
           (ModeLine.Order.standard ==
               { left := #["state", "buffer", "modified", "changed", "review", "directory"]
-                right := #["pending-keys", "major-mode", "line-column", "position"] } &&
+                right :=
+                  #["pending-keys", "diagnostics", "language-server", "major-mode", "line-column",
+                    "position"] } &&
             ModeLine.shipped.map (·.name) ==
               #["state", "buffer", "modified", "changed", "directory", "pending-keys", "major-mode",
                 "line-column", "position"] &&
-            (ModeLine.resolve ModeLine.Order.standard ModeLine.shipped?).2 == #["review"] &&
+            (ModeLine.resolve ModeLine.Order.standard ModeLine.shipped?).2 ==
+              #["review", "diagnostics", "language-server"] &&
             ModeLine.standard.left.map (·.name) == ModeLine.Order.standard.left.erase "review" &&
-            ModeLine.standard.right.map (·.name) == ModeLine.Order.standard.right) },
+            ModeLine.standard.right.map (·.name) ==
+              #["pending-keys", "major-mode", "line-column", "position"]) },
     { name := "the modified segment reads the context's modified, not the buffer's history"
       run :=
         let marks (context : ModeLine.Context) : Array String :=
