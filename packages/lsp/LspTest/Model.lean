@@ -2,6 +2,7 @@ import LspTest.Lsp.Codec
 import LspTest.Lsp.Diagnostics
 import LspTest.Lsp.Diagnostics.Echo
 import LspTest.Lsp.Diagnostics.Listing
+import LspTest.Lsp.Diagnostics.Motions
 import LspTest.Lsp.Diagnostics.Navigate
 import LspTest.Lsp.Diagnostics.Segments
 import LspTest.Lsp.Diagnostics.Show
@@ -55,8 +56,11 @@ test modules and runs their checks:
 - `segmentsChecks`: the mode line's counts and session state
   (`Lsp/Diagnostics/Segments.lean`);
 - `navigateChecks`: where the motions `]d`, `[d`, `]e` and `[e` go, a
-  count of stops, the wrap and what is said
+  count of stops, where a cursor rests on each, the wrap and what is said
   (`Lsp/Diagnostics/Navigate.lean`);
+- `motionsChecks`: `diagnostic-next` run on a buffer under normal state's
+  resting rule, where it leads a cursor and an operator
+  (`Lsp/Diagnostics/Motions.lean`);
 - `listingChecks`: what `:diagnostics` lists, where its entries are, which
   buffers a scope takes and what is kept (`Lsp/Diagnostics/Listing.lean`);
 - `floatChecks`: when the float is stale, its share, and what is kept of it
@@ -83,6 +87,7 @@ def LspTest.checks : List LspTest.Check :=
     LspTest.showChecks ++
     LspTest.segmentsChecks ++
     LspTest.navigateChecks ++
+    LspTest.motionsChecks ++
     LspTest.listingChecks ++
     LspTest.floatChecks ++
     LspTest.setupChecks

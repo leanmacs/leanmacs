@@ -224,6 +224,13 @@ word names if it has one: it stands in for an input scheme's move command
 def moveName : String :=
   "test-move"
 
+/-- The name of the check's command that moves as `test-move` does, but
+for a cell cursor off the line break, as evil's normal state's is: the
+motion is told that resting rule, and the cursor is rested by it
+(`moveBy`). -/
+def moveNormalName : String :=
+  "test-move-normal"
+
 /-- What `test-move` says of a name no motion registered has. -/
 def noMotion (name : String) : String :=
   s!"{moveName}: no motion {name}"
@@ -285,24 +292,25 @@ def gotoWord (call : Call) (word : String) : EditorM Bool := do
 /-- Moves the call's window's cursor by the motion registered at the
 vocabulary's point under the call's first word (`Extension.named`), with
 the count its second word names, standing in for an input scheme's move
-command, without its resting rule, its selection's shape or its wanted
-column: the motion's target is asked from the window's primary head, a
-jump that did not fail is recorded first (`Jumps.record`), the cursor is
-put at the target (`Jumps.placeCursor`), the window keeps no wanted column,
-and what the motion hands back to say is said. A name no motion has says
-`noMotion`. -/
-def moveBy (call : Call) : EditorM Unit := do
-  let name :: rest := wordsOf call | message (noMotion "")
+command under the resting rule `rest`, without its selection's shape or
+its wanted column: the motion's target is asked from the window's primary
+head, told `rest`, a jump that did not fail is recorded first
+(`Jumps.record`), the cursor is put at the target rested by `rest`
+(`Vocabulary.rested`, `Jumps.placeCursor`), the window keeps no wanted
+column, and what the motion hands back to say is said. A name no motion
+has says `noMotion`. -/
+def moveBy (rest : Vocabulary.Rest) (call : Call) : EditorM Unit := do
+  let name :: words := wordsOf call | message (noMotion "")
   let some motion ← Extension.named Vocabulary.Motion (·.name) name | message (noMotion name)
   let view := call.target.window.id
   let selection ← call.target.selection
   let head := (selection.ranges[selection.primary]?.map (·.head)).getD 0
-  let count := rest.head?.bind String.toNat?
-  let to ←
-    motion.target call.target.buffer.text { head, view, buffer := call.target.window.buffer, count }
+  let count := words.head?.bind String.toNat?
+  let text := call.target.buffer.text
+  let to ← motion.target text { head, view, buffer := call.target.window.buffer, count, rest }
   if motion.jumps && !to.failed then
     Jumps.record view
-  Jumps.placeCursor view to.head
+  Jumps.placeCursor view (← Vocabulary.rested rest text to.head)
   discard <| view.setWanted none
   if let some said := to.said then
     message said
@@ -326,7 +334,9 @@ offset (a file's entry as `<path>:<row>`);
 workspace rooted at `<root>`, recorded as a workspace of the editor's
 so `workspaceOf?` finds it (`Editor.Test.attachAt`); and
 `test-move <motion> [<count>]`, which moves by a vocabulary motion
-(`moveBy`), each of the last two an ex name too. -/
+(`moveBy`), and `test-move-normal <motion> [<count>]`, which moves by it as
+a cell cursor off the line break does; each of the last three an ex name
+too. -/
 def probePackage : Package :=
   { name := "lsp-test"
     setup := do
@@ -406,8 +416,10 @@ def probePackage : Package :=
           let some file := ((← editorState).buffer? id).bind (·.file) | return
           attachAt (Workspace.Found.ofMarker root) id file.path
       exCommand workspaceName workspaceName (takes := .text)
-      commandWith moveName moveBy
+      commandWith moveName (moveBy .anywhere)
       exCommand moveName moveName (takes := .text)
+      commandWith moveNormalName (moveBy .offLineBreak)
+      exCommand moveNormalName moveNormalName (takes := .text)
       commandWith floatProbeName fun call => do
           let state ← editorState
           let yes (holds : Bool) : String := if holds then "yes" else "no"

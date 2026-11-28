@@ -1,5 +1,4 @@
 import Editor.Api
-import Editor.Text
 import Editor.Vocabulary
 import Lsp.Diagnostics.Navigate
 import Lsp.Diagnostics.Shown
@@ -22,16 +21,19 @@ them.
   that moves the cursor in operator-pending mode is a charwise exclusive
   motion, and Neovim's `]d` is in the jump list. Whoever makes the motion
   records the jump, so it records nothing itself.
-- **Its target is one function** (`motionOf`): the buffer's report carried
-  to the text's revision (`Shown.carriedNow`), the window's selection
-  shape, the text's end and its last cell (`lastCellOf`), and the
-  cursor's offset and the count, decided by `Navigate`. It changes
-  nothing.
-- **What it hands back.** The stop's offset, with no wanted column, and
-  the wrap message when it went past an end (`To.said`, which the move
-  command says); with no stop it fails where it is and says so under its
-  name (`Navigate.noneMessage`), so nothing moves and a waiting operator
-  is cancelled.
+- **Its target is one function** (`motionOf`, over `stepOf`): the
+  buffer's report carried to the text's revision (`Shown.carriedNow`),
+  each start landed where the cursor will rest on it by the rule the
+  caller says it rests by (`From.rest`, asked of `Vocabulary.rested`, the
+  rule evil rests a cursor by), and the cursor's offset and the count,
+  decided by `Navigate`. It changes nothing.
+- **What it hands back.** To a cursor, where the stop rests, with no
+  wanted column; to an operator (`taken`), where the stop starts, so `d]d`
+  takes up to the diagnostic's real start. Each with the wrap message when
+  it went past an end (`said`, which the move or operate command says);
+  with no stop it fails where it is and says so under its name
+  (`Navigate.noneMessage`), so nothing moves and a waiting operator is
+  cancelled.
 
 Pinned by `LspTest.setupChecks` (the point and the keys),
 `LspTest.navigateChecks` (where they go) and
@@ -59,47 +61,43 @@ def nextErrorName : String :=
 def previousErrorName : String :=
   "diagnostic-previous-error"
 
-/-- Where the last cell of `text` starts: the last character before its
-final line feed, or before its end with none; 0 for an empty text. -/
-def lastCellOf (text : TextId) : EditorM Nat := do
-  let length ← text.byteLength
-  if length == 0 then
-    return 0
-  let stop := if (← text.slice (length - 1) length) == "\n" then length - 1 else length
-  if stop == 0 then
-    return 0
-  text.motion .previousCell stop
+/-- Where the motion over the errors alone with `errorsOnly`, forward with
+`forward`, goes in `text` from `origin` (the module docs): none with no
+stop. -/
+def stepOf (errorsOnly forward : Bool) (text : TextId) (origin : Vocabulary.From) :
+    EditorM (Option Navigate.Step) := do
+  let items ←
+    match Shown.reportOf (← editorState) origin.buffer with
+    | some reported =>
+      Shown.carriedNow text reported
+    | none =>
+      pure #[]
+  let keep (item : Reported.Item) : Bool := !errorsOnly || item.severity == .error
+  let stops ← Navigate.stops items keep fun start => Vocabulary.rested origin.rest text start
+  let step := if forward then Navigate.next stops else Navigate.previous stops
+  return Navigate.stepBy step origin.head origin.count
 
 /-- The motion called `name` (the module docs): over the errors alone with
 `errorsOnly`, forward with `forward`. -/
 def motionOf (errorsOnly forward : Bool) (name : String) : Vocabulary.Motion :=
+  let nothing := Navigate.noneMessage name errorsOnly
+  let wrapped (step : Navigate.Step) : Option String :=
+    if step.wrapped then some (Navigate.wrapMessage errorsOnly forward) else none
   { name
     reach := .exclusive
     jumps := true
     target := fun text origin => do
-      let items ←
-        match Shown.reportOf (← editorState) origin.buffer with
-        | some reported =>
-          Shown.carriedNow text reported
-        | none =>
-          pure #[]
-      let shape :=
-        match ← origin.view.selection with
-        | .ok selection => selection.shape
-        | .error _ => .exclusive
-      let land := Navigate.landing shape (← text.byteLength) (← lastCellOf text)
-      let keep (item : Reported.Item) : Bool := !errorsOnly || item.severity == .error
-      let stops := Navigate.stops items keep land
-      let step := if forward then Navigate.next stops else Navigate.previous stops
-      match Navigate.stepBy step origin.head origin.count with
+      match ← stepOf errorsOnly forward text origin with
       | none =>
-        return { head := origin.head, failed := true,
-                 said := some (Navigate.noneMessage name errorsOnly) }
+        return { head := origin.head, failed := true, said := some nothing }
       | some step =>
-        return {
-            head := step.offset
-            said :=
-              if step.wrapped then some (Navigate.wrapMessage errorsOnly forward) else none } }
+        return { head := step.stop.rest, said := wrapped step }
+    taken := fun _ text origin => do
+      match ← stepOf errorsOnly forward text origin with
+      | none =>
+        return { head := origin.head, reach := .exclusive, failed := true, said := some nothing }
+      | some step =>
+        return { head := step.stop.start, reach := .exclusive, said := wrapped step } }
 
 /-- The motion to the next diagnostic, `] d`. -/
 def next : Vocabulary.Motion :=

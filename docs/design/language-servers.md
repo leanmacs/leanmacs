@@ -807,17 +807,22 @@ previous-context mark when the cursor ends where it started
 ### Where a motion goes
 
 Each target reads the buffer's report carried to now (`Shown.reportOf`,
-`carriedNow`), the window's selection shape and the text's end and last
-cell, and decides by pure rules (`packages/lsp/Lsp/Diagnostics/Navigate.lean`):
+`carriedNow`) and the rule its caller rests the cursor by
+(`Vocabulary.From.rest`), and decides by pure rules
+(`packages/lsp/Lsp/Diagnostics/Navigate.lean`):
 
 - **The stops** are the starts of the items kept, every severity for `d`
-  and errors alone for `e`, sorted, each once: the order is by start
-  whatever the report's, and two diagnostics starting at one offset are
-  one stop.
-- **Next** is the first stop strictly after the cursor, else the first,
-  wrapped; **previous** the last strictly before it, else the last,
-  wrapped. So on a start `]d` goes to the next one; inside a diagnostic
-  `]d` goes to the next start and `[d` to its own, as Neovim's
+  and errors alone for `e`, each landed where a cursor on it rests by that
+  rule (`Vocabulary.rested`, the rule evil rests a cursor by, which is the
+  core's: [keymaps-and-modes.md](keymaps-and-modes.md), "Where a cursor
+  rests"), sorted by where they rest and each place once, with the least
+  start there: the order is by start whatever the report's, and two
+  diagnostics starting at one offset, or resting on one cell, are one
+  stop.
+- **Next** is the first stop resting strictly after the cursor, else the
+  first, wrapped; **previous** the last resting strictly before it, else
+  the last, wrapped. So on a start `]d` goes to the next one; inside a
+  diagnostic `]d` goes to the next start and `[d` to its own, as Neovim's
   `goto_prev` does; and on the only diagnostic's start `]d` wraps to it.
 - **A count** takes that many steps, each from the last, wrapped if any
   wrapped (`stepBy`): `3]d` is three stops on, and a count past the end
@@ -826,13 +831,17 @@ cell, and decides by pure rules (`packages/lsp/Lsp/Diagnostics/Navigate.lean`):
   motion fails where it is and says `diagnostic-next: no diagnostics` (or
   `no errors`), under its name; nothing moves, and a waiting operator is
   cancelled.
-- **Landing.** A start at the text's end, under a cell cursor (a shape
-  other than `exclusive`), lands on the text's last cell, so a parse error
-  at the end of input is reachable and `]d` cannot stall on it. A
-  diagnostic that starts on the line break of a non-empty row is still
-  rested by evil onto the cell before it, so `]d` from that cell finds the
-  same stop again; widening the landing to every line break would change
-  what an operator takes there, so it waits on a report.
+- **Landing.** In normal state a diagnostic that starts on the line break
+  of a row with content, or at the text's end, is landed on the cell the
+  cursor rests on: the one before the line break, or the text's last cell
+  (the empty last line of a text ending in two line feeds). The cursor is
+  compared with where it rests on each stop, not with the stop's start,
+  so the next `]d` from that cell goes on, or wraps when it is the only
+  one, and a parse error at the end of input is reachable. Neovim compares
+  a diagnostic's column clamped to its line the same way. An operator is
+  handed the stop's start (`taken`), so `d]d` takes up to the real start,
+  the line break included. Under an exclusive cursor (insert state, the
+  stepped stage's `test-move`) every start is where it rests.
 
 ### The wrap message
 
@@ -884,7 +893,10 @@ for the rules, `Listed.lean` for the buffer):
 ### Where it is pinned
 
 The pure rules by `lsp-test`: `LspTest.navigateChecks` (the stops, next,
-previous, the count, the wrap, landing and what is said),
+previous, the count, the wrap, where a start rests under each rule and
+what is said), `LspTest.motionsChecks` (`diagnostic-next` run on a buffer
+under normal state's rule: the cursor to the cell a line-break or end
+start rests on, an operator up to the start),
 `LspTest.listingChecks` (the groups, entries, scope and what is kept) and
 `LspTest.setupChecks` (the four motions at the point, exclusive jumps, the
 four motion bindings, `diagnostics-list`, its ex name, `diagnostics-visit`
@@ -897,7 +909,8 @@ motion by `evil-test` (`EvilTest.vimGrammarChecks`,
 `LspTest/Linked/Lsp/Navigation.lean`
 (`LspTest.Linked.diagnosticsNavigationChecks`), where the stage, which has
 no evil, runs a motion from the store with `test-move` in place of evil's
-move. No single check types `]d` under the Vim scheme with lsp's own
+move, and with `test-move-normal` as evil's normal state rests a cursor
+(two presses past a diagnostic on a line break). No single check types `]d` under the Vim scheme with lsp's own
 motion, since lsp's tests cannot load evil and evil's cannot load lsp: the
 criterion is shown in the three pieces that meet at the point and the
 binding. `SPC c x` by `ConfigTest.defaultConfigChecks`.

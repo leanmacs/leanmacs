@@ -30,6 +30,11 @@ the stage's `test-move`, which stands in for evil's move command; that
   `diagnostic-previous`'s `TOP, continuing at BOTTOM`.
 - **AC4**: `diagnostic-next-error` passes a warning and an information.
 - **None**: with no report the move says so and moves nothing.
+- **A line break**: under a cell cursor's rule (`test-move-normal`, as
+  evil's normal state rests), a diagnostic that starts on the line break of
+  a row with content is landed on the cell before it, and the next press
+  goes on to the next diagnostic, or wraps when it is the only one, rather
+  than finding the same stop again.
 - **AC5**: `:diagnostics` from a buffer with no workspace lists every
   buffer with a report, grouped by file and ordered by line, whole paths
   in the headers, and not a buffer with no session; from a buffer of a
@@ -50,10 +55,20 @@ open Editor.Test.Linked
 open LspApi
 open LspApiTest
 
-/-- Moves by the motion `name` with `test-move`, with `count` when it is
-given, and settles. -/
-def movedBy (session : Session) (name : String) (count : Option Nat := none) : IO Bool :=
-  exSettled session s!"{moveName} {name}{(count.map (s!" {·}")).getD ""}"
+/-- Moves by the motion `name` with `test-move`, or `test-move-normal` when
+`normal`, with `count` when it is given, and settles. -/
+def movedBy (session : Session) (name : String) (count : Option Nat := none)
+    (normal : Bool := false) : IO Bool :=
+  let mover := if normal then moveNormalName else moveName
+  exSettled session s!"{mover} {name}{(count.map (s!" {·}")).getD ""}"
+
+/-- The script whose open of `shownFile` publishes an error starting on the
+line break of row 0 (byte 10), and with `more` a warning on row 2 (26..27)
+too. -/
+def onLineBreak (more : Bool) : Fake.Script :=
+  quiet
+    (#[diagnosticOn 0 10 10 .error "expected token"] ++
+      if more then #[diagnosticOn 2 4 5 .warning "unused c"] else #[])
 
 /-- The echo area's text after `test-where`. -/
 def whereSaid (session : Session) : IO String := do
@@ -86,6 +101,10 @@ def listedLines : List String :=
 /-- What `test-text` says of `lines`, quoted as the echo area is read. -/
 def textOf (lines : List String) : String :=
   s!"text: {" | ".intercalate lines}".quote
+
+/-- The offset of the start of the list's row `row` of `listedLines`. -/
+def listedRow (row : Nat) : Nat :=
+  (listedLines.take row).foldl (fun at_ line => at_ + line.utf8ByteSize + 1) 0
 
 /-- Opens `shownFile`, `otherFile` and `looseFile`, which has no session, in
 turn, and runs `:diagnostics` from `looseFile`. -/
@@ -177,6 +196,44 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           saw (echo == "\"diagnostic-next: no diagnostics\"" && at_ == before)
               s!"{echo}; {before}; {at_}" },
     { name :=
+        "under a cell cursor's rule, diagnostic-next lands a diagnostic on a line break on the cell before it, the next press goes on to the next diagnostic, and diagnostic-previous comes back to that cell"
+      run :=
+        withSessions context packages (onLineBreak true) fun session _ _ => do
+          openShown session
+          unless ← goto session 0 do
+            return false
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName (normal := true) do
+            return false
+          let first ← whereSaid session
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName (normal := true) do
+            return false
+          let second ← whereSaid session
+          unless ← movedBy session Lsp.Diagnostics.Motions.previousName (normal := true) do
+            return false
+          let back ← whereSaid session
+          saw
+              (says first "where: Shown.lean 9;" && says second "where: Shown.lean 26;" &&
+                says back "where: Shown.lean 9;")
+              s!"{first}; {second}; {back}" },
+    { name :=
+        "under a cell cursor's rule, a second diagnostic-next from the cell an only diagnostic on a line break was landed on wraps to it and says so"
+      run :=
+        withSessions context packages (onLineBreak false) fun session _ _ => do
+          openShown session
+          unless ← goto session 0 do
+            return false
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName (normal := true) do
+            return false
+          let first ← whereSaid session
+          unless ← movedBy session Lsp.Diagnostics.Motions.nextName (normal := true) do
+            return false
+          let echo ← session.echo
+          let second ← whereSaid session
+          saw
+              (says first "where: Shown.lean 9;" && says second "where: Shown.lean 9;" &&
+                echo == "\"diagnostics hit BOTTOM, continuing at TOP\"")
+              s!"{first}; {echo}; {second}" },
+    { name :=
         "AC5: :diagnostics lists both files' diagnostics, grouped by file and ordered by line, and not a buffer with no session"
       run :=
         withSessions context packages navigation fun session _ _ => do
@@ -222,8 +279,7 @@ def diagnosticsNavigationChecks (context : HostContext) (packages : Array Packag
           unless ← listAll session do
             return false
           -- The entry `error 5:5` is the list's row 7.
-          let offset := (listedLines.take 7).foldl (fun at_ line => at_ + line.utf8ByteSize + 1) 0
-          unless ← goto session offset do
+          unless ← goto session (listedRow 7) do
             return false
           session.pressKeys acceptKeys
           settled session
