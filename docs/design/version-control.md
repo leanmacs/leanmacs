@@ -50,6 +50,9 @@ push transients and their job),
 `packages/version-control/VersionControl/BranchTransient.lean` and
 `packages/version-control/VersionControl/Branch.lean` (the branch
 transient and its job),
+`packages/version-control/VersionControl/StashTransient.lean` and
+`packages/version-control/VersionControl/Stash.lean` (the stash
+transient and its job),
 `packages/version-control/VersionControl/Worktrees.lean` (the worktree list),
 `packages/version-control/VersionControl/ReviewHunks.lean` and
 `packages/version-control/VersionControl/Review.lean` (the review buffer),
@@ -1229,6 +1232,7 @@ in the major mode `vc-status`.
 | `vc-pull-transient` | localleader `F` | Opens the pull transient ("Fetch, pull and push") |
 | `vc-push-transient` | localleader `P` | Opens the push transient ("Fetch, pull and push") |
 | `vc-branch-transient` | localleader `b` | Opens the branch transient ("Branches", below) |
+| `vc-stash-transient` | localleader `z` | Opens the stash transient ("Stashes", below) |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
 | `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
@@ -1713,6 +1717,82 @@ not fully merged asking to force it, and a run that could not start said
 alone and reading nothing); and what git does of each request is the
 version-control contract's over real git. `vc-dispatch` has no Branch
 group yet (rdm task `vc-dispatch-branch-group`).
+
+## Stashes: `vc-stash-transient`
+
+magit's stash transient (`VersionControl/StashTransient.lean`), on the
+status buffer's localleader `z`, defined through the interface package
+`transient-api`. Its keys are magit's, inside the transient:
+
+| Group | Key | Infix or command | What it does |
+|---|---|---|---|
+| Arguments | `- u` | `--include-untracked` | Also saves the untracked files, and removes them from the working tree |
+| Stash | `z` | `vc-stash-both` | Asks `Stash message: `, then saves the index and the working tree |
+| | `i` | `vc-stash-index` | Asks the message, then saves the staged changes alone (git's `--staged`) |
+| | `w` | `vc-stash-worktree` | Asks the message, then saves both and keeps the index (git's `--keep-index`) |
+| Use | `a` | `vc-stash-apply` | Applies the stash of the cursor's row, its staged changes staged, and keeps it |
+| | `p` | `vc-stash-pop` | Applies the stash of the cursor's row, and drops it |
+| | `k` | `vc-stash-drop` | Asks `Drop stash@{<i>}? (y or n) `, then drops the stash of the cursor's row |
+
+- **Each command is gated** as the fetch, pull and push transients' are,
+  and reads the workspace's status record: the files and whether `HEAD`
+  was found unborn, as the last reads read them, and the stashes the last
+  recent read read.
+- **A save** takes its scope from its key and `includeUntracked` from the
+  switch. Before anything starts it says, and starts nothing for, an
+  index-only save with untracked files, which git refuses (`an index-only
+  stash takes no untracked files`); an unborn branch (`<label> has no
+  commit yet`); and a record with nothing to save (`no local changes to
+  save`, or `no staged changes to save` for an index-only save), worked out
+  from the record's files, since git exits 0 and saves nothing: a record
+  that is out of date could still send a save that saves nothing, said
+  done, and the read after it shows the truth. Otherwise it asks `Stash
+  message: `, its continuation `vc-stash-message` carrying the spec; the
+  answer, trimmed, is the message, and an empty one gives git's `WIP on …`
+  line. Done: `stashed the index and the working tree`, `stashed the
+  index` or `stashed the working tree`, with `, untracked files too` when
+  asked.
+- **Apply, pop and drop** act on the stash of the cursor's row of the
+  Stashes section in the kept status buffer, named by its place and its
+  id, so the git implementation refuses a stash that is no longer that
+  entry (`staleStash`); anywhere else they say `<command>: no stash on this
+  line`. An apply and a pop start at once, `applied stash@{<i>}` and
+  `popped stash@{<i>}`. A drop asks first, its continuation
+  `vc-stash-drop-confirm` carrying the order: a yes drops it, `dropped
+  stash@{<i>}`, and anything else says `vc-stash-drop: nothing dropped`.
+- **The stash job**, `vc-stash-run` (`VersionControl/Stash.lean`), runs the
+  request through git. It is unkeyed, so a second write never cancels a pop
+  in flight, and registered reported, as `vc-branch-run` is.
+- **What it comes to**: success says its done. A stale stash is said,
+  `<name>: stash@{<i>} is not <id>`, and the kept status buffer read again,
+  since the list it acted on is out of date. A refusal of git's (a pop over
+  a local change, an untracked file already on disk) writes what git
+  printed into the read-only `*vc-stash-output: <label>*`, made once and
+  its text replaced after, shown for the opener `vc-stash` without the
+  focus, and the echo area says `<name>: <refusal> (output in
+  *vc-stash-output: <label>*)`; a run that could not start is said alone.
+  Whenever git ran, the kept status buffer is read again without showing
+  it, so its sections and its Stashes section show the repository as git
+  left it. Its store, `vc-stash`, holds the output buffer's number and is
+  not kept across a restart.
+
+Pinned by `VersionControlTest.stashTransientChecks` on the status buffer's
+driver with `transient-api`'s fake, its git the job model's and the world
+after each write the model's own: each save choice (both with a message,
+index-only, worktree-only, and both with `- u`) sending its command line
+alone of the four, said, and the Stashes section gaining the new entry
+first; opening the transient running no git; an index-only save with
+untracked files, a clean record and an unborn one said with nothing asked;
+drop on a stash row asking `Drop stash@{1}? (y or n) `, accepted (the
+list's two reads then the drop, the section and the record losing it) and
+declined (nothing sent, both kept), and on a file row saying no stash;
+apply and pop on a stash row starting at once; by
+`VersionControlTest.stashJobChecks` (the order's arguments, a save said and
+the status read again, a refused pop's output buffer and echo, and a stale
+drop said, running no `git stash`); by `VersionControlTest.stashSectionChecks`
+(the Stashes section, and a stash row opening its change); and what git
+does of each request is the version-control contract's over real git.
+`vc-dispatch` has no Stash group yet, as it has no Branch group.
 
 ## The worktree list: `vc-worktrees`
 

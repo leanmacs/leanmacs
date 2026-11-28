@@ -74,7 +74,13 @@ what it does in [version-control.md](../../docs/design/version-control.md).
    `vc-branch-transient`, magit's branch transient, on its localleader `b`:
    check out, create, rename and delete a branch and set its upstream, each
    starting the branch job of [`Branch.lean`](VersionControl/Branch.lean).
-   All six are defined through the interface package `transient-api`.
+   [`StashTransient.lean`](VersionControl/StashTransient.lean) is
+   `vc-stash-transient`, magit's stash transient, on its localleader `z`:
+   save the index and the working tree, the index alone or both keeping
+   the index, with or without untracked files, and apply, pop or drop the
+   stash of the cursor's row, each starting the stash job of
+   [`Stash.lean`](VersionControl/Stash.lean).
+   All seven are defined through the interface package `transient-api`.
 6. [`VersionControl/Gutter.lean`](VersionControl/Gutter.lean): the gutter's
    jobs, over the core's reconciler (`Editor/Gutter/Track.lean`).
 
@@ -89,7 +95,10 @@ they were modules of the core.
   run by `lake test`: the model checks, one module under
   [`VersionControlTest/VersionControl/`](VersionControlTest/VersionControl)
   for each module of the library, with no git: on what git printed,
-  captured as fixtures, the model of a repository and the job model.
+  captured as fixtures, the model of a repository and the job model; the
+  stash job's and the stash transient's among them, in
+  [`Stash.lean`](VersionControlTest/VersionControl/Stash.lean) and
+  [`StashTransient.lean`](VersionControlTest/VersionControl/StashTransient.lean).
 - **The linked test**, [`VersionControlTest/Linked.lean`](VersionControlTest/Linked.lean),
   run by the package steps in `mise run ffi-test`: the contract of the
   version-control interface and the buffers over real git, and the gutter

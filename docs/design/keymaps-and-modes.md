@@ -5145,6 +5145,13 @@ with version control as its first user.
   with the branches and remotes the status buffer last read as candidates,
   and one continuation command serves every prompt and question
   ([version-control.md](version-control.md), "Branches").
+- **The seventh user**, `vc-stash-transient`, is magit's stash transient
+  on the status buffer's localleader `z`, `SPC m z` under the Vim scheme:
+  one switch (`- u` `--include-untracked`), three suffixes that save (both,
+  the index alone, or both keeping the index), each asking a message
+  through the prompt, and three that apply, pop and drop the stash of the
+  cursor's row of the Stashes section, the drop confirmed first
+  ([version-control.md](version-control.md), "Stashes").
 - **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
   which is a motion under the Vim scheme; keys are written in key notation
   (`- s`, not `-s`); the values are text, with no faces of their own.

@@ -21,11 +21,12 @@
 #   interface package `vc-api` (its backend `git`, the gutter's jobs and the
 #   segment) and reaches a path's workspace through the interface package
 #   `project-api`, both of which it requires, beside the core; it closes
-#   buffers through `buffers-api`, and defines its six transients,
+#   buffers through `buffers-api`, and defines its seven transients,
 #   `vc-dispatch`, the commit transient `vc-commit-transient`, the fetch,
 #   pull and push transients `vc-fetch-transient`, `vc-pull-transient` and
-#   `vc-push-transient`, and the branch transient `vc-branch-transient`,
-#   through `transient-api`, which it requires too.
+#   `vc-push-transient`, the branch transient `vc-branch-transient`, and
+#   the stash transient `vc-stash-transient`, through `transient-api`,
+#   which it requires too.
 # - `version-control-test` is its test driver (`lake test`): the tests that
 #   need no Rust library, rooted at `VersionControlTest/Model.lean`. It is no
 #   default target, as the core's `model-test` is not: `mise run lean` links

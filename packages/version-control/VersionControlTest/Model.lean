@@ -21,6 +21,7 @@ import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
 import VersionControlTest.VersionControl.Stage
 import VersionControlTest.VersionControl.Stash
+import VersionControlTest.VersionControl.StashTransient
 import VersionControlTest.VersionControl.Status
 import VersionControlTest.VersionControl.StatusAction
 import VersionControlTest.VersionControl.StatusTree
@@ -224,6 +225,18 @@ the core's list).
   whole message into the output buffer, shown without the focus and said,
   and a drop of a stale entry said by its place and id, running no `git
   stash` and reading the status again;
+- `stashTransientChecks`: the stash transient
+  (`VersionControl/StashTransient.lean`), on that driver, its git the job
+  model's and the world after each write the model's: each save choice,
+  both with a message, index-only, worktree-only and with untracked files,
+  sending its command line alone of the four, said, and the Stashes section
+  gaining the entry; opening it running no git; an index-only save with
+  untracked files, a record with nothing to save and an unborn one said,
+  asking nothing; drop on a stash row asking first, accepted (the list's
+  two reads, then the drop, the section losing it) and declined (nothing
+  sent), and on a file row saying no stash; apply and pop on a stash row
+  starting at once; the pure helpers; and the transient at the point on
+  the mode's `z`;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -292,6 +305,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.branchJobChecks ++
     VersionControlTest.branchTransientChecks ++
     VersionControlTest.stashJobChecks ++
+    VersionControlTest.stashTransientChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++

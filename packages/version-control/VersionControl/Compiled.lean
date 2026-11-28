@@ -15,6 +15,7 @@ import VersionControl.Review
 import VersionControl.Show
 import VersionControl.Stage
 import VersionControl.Stash
+import VersionControl.StashTransient
 import VersionControl.Status
 import VersionControl.Worktrees
 
@@ -77,6 +78,13 @@ The `version-control` package:
   and `vc-branch-transient`, the status buffer's leader suffix `b`, the
   command `TransientApi.define` registers for
   `VersionControl.branchTransient` (`VersionControl/BranchTransient.lean`);
+  `vc-stash-both`, `vc-stash-index`, `vc-stash-worktree`, `vc-stash-apply`,
+  `vc-stash-pop` and `vc-stash-drop`, the stash transient's suffixes, with
+  `vc-stash-message`, which no key runs, the continuation of a save's
+  message prompt, `vc-stash-drop-confirm`, the continuation of a drop's
+  question, and `vc-stash-transient`, the status buffer's leader suffix
+  `z`, the command `TransientApi.define` registers for
+  `VersionControl.stashTransient` (`VersionControl/StashTransient.lean`);
   and `vc-worktrees`, the status
   buffer's leader suffix `w`, which opens the worktree list, with
   `vc-worktrees-refresh` and `vc-worktrees-visit`, its mode's `refresh`
@@ -156,10 +164,10 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
-It registers six transients at `transient-api`'s point
+It registers seven transients at `transient-api`'s point
 `TransientApi.Transient`, `vc-dispatch`, `vc-commit-transient`,
-`vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient` and
-`vc-branch-transient`, through
+`vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`,
+`vc-branch-transient` and `vc-stash-transient`, through
 `TransientApi.define`, which needs an implementation of `transient-open`
 (the default package `transient-menu`) to open them.
 
@@ -237,6 +245,15 @@ def package : Package :=
       commandWith branchPickName branchPickCommand
       commandWith deleteForceName deleteForceCommand
       TransientApi.define branchTransient
+      commandWith stashBothName stashBothCommand
+      commandWith stashIndexName stashIndexCommand
+      commandWith stashWorktreeName stashWorktreeCommand
+      commandWith stashApplyName stashApplyCommand
+      commandWith stashPopName stashPopCommand
+      commandWith stashDropName stashDropCommand
+      commandWith stashMessageName stashMessageCommand
+      commandWith stashDropConfirmName stashDropConfirmCommand
+      TransientApi.define stashTransient
       commandWith worktreesName worktreesCommand
       commandWith worktreesRefreshName worktreesRefreshCommand
       commandWith worktreesVisitName worktreesVisitCommand
