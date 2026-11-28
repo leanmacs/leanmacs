@@ -2325,9 +2325,10 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   one on a stepped stage, the child the stage's process fake
   (`CompileTest.compileHostChecks`).
 - **The conversation's fixture is `acp`'s**:
-  `packages/acp/tests/headless/conversation`, in which `:e` opens the
-  working directory's marker, `:agent-start` starts a session in its
-  workspace, `:agent-prompt Read notes.txt.` and an `advance 50` past the
+  `packages/acp/tests/headless/conversation`, in which `:e` opens a text
+  file beside the working directory's marker (a text file of no language,
+  so `lsp`, also in the fixture set, follows no buffer), `:agent-start`
+  starts a session in its workspace, `:agent-prompt Read notes.txt.` and an `advance 50` past the
   session job's pause show the reply, the tool call folded, the usage, the
   title and the mode the session reports, `/Edit` and `<Tab>` unfold the
   call to its final diff, `:agent-cancel` says there is no turn in flight
