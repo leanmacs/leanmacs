@@ -1,5 +1,5 @@
 import Editor.Command
-import Editor.Config.Registry
+import Editor.Config.Packages
 import Editor.Event
 import Editor.InputScheme
 import Editor.Invocation
