@@ -609,6 +609,34 @@ fn an_encoding_never_offered_refuses_the_start_and_ends_the_session_as_a_protoco
 }
 
 #[test]
+fn an_initialize_answered_with_an_error_refuses_the_start_and_ends_the_session_as_a_protocol_error()
+{
+    let mut session = Session::start(START, ROOT, "lean").expect("an absolute root");
+    written(&mut session);
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 0, "error": {"code": -32603, "message": "boom"}}),
+    );
+    let ready = session.take_ready();
+    assert!(
+        matches!(
+            ready.as_slice(),
+            [(START, Reply::Refused(reason))] if reason.contains("boom")
+        ),
+        "only the start, refused for the server's words: {ready:?}"
+    );
+    assert!(matches!(
+        session.take_events().as_slice(),
+        [Event::Stopped(Stop::ProtocolError(_))]
+    ));
+    assert_eq!(
+        written(&mut session).0,
+        Vec::<Value>::new(),
+        "no initialized"
+    );
+}
+
+#[test]
 fn a_start_the_child_s_end_overtakes_is_refused() {
     let mut session = Session::start(START, ROOT, "lean").expect("an absolute root");
     session.ended(Ending::Exited(2));
