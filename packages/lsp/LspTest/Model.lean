@@ -1,6 +1,8 @@
 import LspTest.Lsp.Codec
 import LspTest.Lsp.Diagnostics
 import LspTest.Lsp.Diagnostics.Echo
+import LspTest.Lsp.Diagnostics.Listing
+import LspTest.Lsp.Diagnostics.Navigate
 import LspTest.Lsp.Diagnostics.Segments
 import LspTest.Lsp.Diagnostics.Show
 import LspTest.Lsp.Float
@@ -52,10 +54,14 @@ test modules and runs their checks:
   (`Lsp/Diagnostics/Show.lean`);
 - `segmentsChecks`: the mode line's counts and session state
   (`Lsp/Diagnostics/Segments.lean`);
+- `navigateChecks`: where `]d`, `[d`, `]e` and `[e` go, the wrap and what
+  is said (`Lsp/Diagnostics/Navigate.lean`);
+- `listingChecks`: what `:diagnostics` lists, where its entries are, which
+  buffers a scope takes and what is kept (`Lsp/Diagnostics/Listing.lean`);
 - `floatChecks`: when the float is stale, its share, and what is kept of it
   (`Lsp/Float.lean`);
-- `setupChecks`: what the setup registers for the diagnostics shown
-  (`Lsp/Session.lean`).
+- `setupChecks`: what the setup registers for the diagnostics shown and
+  for getting to them (`Lsp/Session.lean`).
 
 The service over the real crate, with `lsp-api`'s contract, the library on
 the real `lake serve`, and the sessions on the stepped host over `lsp-api`'s
@@ -75,6 +81,8 @@ def LspTest.checks : List LspTest.Check :=
     LspTest.echoChecks ++
     LspTest.showChecks ++
     LspTest.segmentsChecks ++
+    LspTest.navigateChecks ++
+    LspTest.listingChecks ++
     LspTest.floatChecks ++
     LspTest.setupChecks
 

@@ -1,0 +1,235 @@
+import Editor.Test.Linked.Host
+import Editor.Test.Linked.Keys
+import Lsp.Diagnostics.Listed
+import Lsp.Diagnostics.Moves
+import LspApiTest.Fake
+import LspTest.Check
+import LspTest.Linked.Support.Stage
+
+/-!
+# Linked tests: getting to diagnostics
+
+The moves to a diagnostic and the `*diagnostics*` list
+(`Lsp/Diagnostics/Moves.lean`, `Lsp/Diagnostics/Listed.lean`), through the
+headless host stepped on the check's thread over `lsp-api`'s fake, on the
+stage of `LspTest/Linked/Support/Stage.lean`, under the script
+`navigation`: `shownFile`'s diagnostics start at 4 (an error, row 0), 26
+(a warning, row 2), 37 (an information, row 3) and 48 (an error, row 4),
+reported out of order. Each check runs the commands by name or on the ex
+line and reads `test-where`, `test-text` and the echo area. The stage runs
+the test scheme, so the keys `] d` and the rest are pinned by
+`LspTest.setupChecks`, and RET is the test scheme's `activate`.
+
+- **AC1**: `diagnostic-next` moves to the next diagnostic's start and
+  records a jump.
+- **AC2**: on the last diagnostic it wraps to the first.
+- **AC3**: a wrap says `diagnostics hit BOTTOM, continuing at TOP`, and
+  `diagnostic-previous`'s `TOP, continuing at BOTTOM`.
+- **AC4**: `diagnostic-next-error` passes a warning and an information.
+- **None**: with no report the move says so and moves nothing.
+- **AC5**: `:diagnostics` from a buffer with no workspace lists every
+  buffer with a report, grouped by file and ordered by line, whole paths
+  in the headers, and not a buffer with no session; from a buffer of a
+  workspace, that workspace's buffers alone, the headers relative to its
+  root.
+- **AC6**: RET on an entry shows its file at its line and column, recording
+  a jump in the window it is shown in.
+- **AC7**: a late publish regenerates the open list, the focus kept.
+
+None is of the wiring set: the root runs them in a plain group.
+-/
+
+namespace LspTest.Linked
+
+open Editor
+open Editor.Test
+open Editor.Test.Linked
+open LspApi
+open LspApiTest
+
+/-- Runs the command `name` in the focused window and settles. -/
+def runSettled (session : Session) (name : String) : IO Unit := do
+  session.ask [.run name]
+  settled session
+
+/-- The echo area's text after `test-where`. -/
+def whereSaid (session : Session) : IO String := do
+  session.ask [.run whereName]
+  session.echo
+
+/-- The jump list `test-where` said in `said`, its entries joined by `, `. -/
+def jumpsIn (said : String) : String :=
+  let list := ((said.splitOn "jumps [")[1]?).getD ""
+  (list.dropEnd 2).toString
+
+/-- Whether the jump list `after` said is the one `before` said with
+`entry` recorded last. -/
+def gained (before after entry : String) : Bool :=
+  let was := jumpsIn before
+  jumpsIn after == if was.isEmpty then entry else s!"{was}, {entry}"
+
+/-- The echo area's text after `test-text`. -/
+def textSaid (session : Session) : IO String := do
+  session.ask [.run textName]
+  session.echo
+
+/-- The lines of the list of `navigation`'s `shownFile` and `otherFile`
+with no workspace: whole paths, `Other.lean` first. -/
+def listedLines : List String :=
+  ["/work/example/Other.lean · 1 diagnostic", "  error       1:5 bad y", "",
+    "/work/example/Shown.lean · 4 diagnostics", "  error       1:5 bad a",
+    "  warning     3:5 unused c", "  information 4:5 d is 4", "  error       5:5 bad e"]
+
+/-- What `test-text` says of `lines`, quoted as the echo area is read. -/
+def textOf (lines : List String) : String :=
+  s!"text: {" | ".intercalate lines}".quote
+
+/-- Opens `shownFile`, `otherFile` and `looseFile`, which has no session, in
+turn, and runs `:diagnostics` from `looseFile`. -/
+def listAll (session : Session) : IO Bool := do
+  openShown session
+  opened session otherFile
+  opened session looseFile
+  exSettled session Lsp.Diagnostics.Listed.exName
+
+/-- The checks of getting to diagnostics through the stepped host, over
+`packages`, the packages the root hands in (`Lsp.packages`). -/
+def diagnosticsNavigationChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name := "AC1: diagnostic-next moves to the next diagnostic's start and records a jump"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          unless ← goto session 4 do
+            return false
+          let before ← whereSaid session
+          runSettled session Lsp.Diagnostics.Moves.nextName
+          let echo ← session.echo
+          let at_ ← whereSaid session
+          saw
+              (says at_ "where: Shown.lean 26;" && gained before at_ "Shown.lean:4" &&
+                echo == "\"warning: unused c\"")
+              s!"{before}; {at_}; {echo}" },
+    { name := "AC2: diagnostic-next on the last diagnostic wraps to the first"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          unless ← goto session 48 do
+            return false
+          runSettled session Lsp.Diagnostics.Moves.nextName
+          let at_ ← whereSaid session
+          saw (says at_ "where: Shown.lean 4;") at_ },
+    { name :=
+        "AC3: a wrapping diagnostic-next says diagnostics hit BOTTOM, continuing at TOP, and a wrapping diagnostic-previous TOP, continuing at BOTTOM"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          unless ← goto session 48 do
+            return false
+          runSettled session Lsp.Diagnostics.Moves.nextName
+          let bottom ← session.echo
+          runSettled session Lsp.Diagnostics.Moves.previousName
+          let top ← session.echo
+          let at_ ← whereSaid session
+          saw
+              (bottom == "\"diagnostics hit BOTTOM, continuing at TOP\"" &&
+                top == "\"diagnostics hit TOP, continuing at BOTTOM\"" &&
+                says at_ "where: Shown.lean 48;")
+              s!"{bottom}; {top}; {at_}" },
+    { name := "AC4: diagnostic-next-error passes the warning and the information to the next error"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          unless ← goto session 4 do
+            return false
+          let before ← whereSaid session
+          runSettled session Lsp.Diagnostics.Moves.nextErrorName
+          let at_ ← whereSaid session
+          saw (says at_ "where: Shown.lean 48;" && gained before at_ "Shown.lean:4")
+            s!"{before}; {at_}" },
+    { name := "with no report, diagnostic-next says there are no diagnostics and moves nothing"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          openShown session
+          opened session looseFile
+          let before ← whereSaid session
+          runSettled session Lsp.Diagnostics.Moves.nextName
+          let echo ← session.echo
+          let at_ ← whereSaid session
+          saw (echo == "\"diagnostic-next: no diagnostics\"" && at_ == before)
+            s!"{echo}; {before}; {at_}" },
+    { name :=
+        "AC5: :diagnostics lists both files' diagnostics, grouped by file and ordered by line, and not a buffer with no session"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          unless ← listAll session do
+            return false
+          let text ← textSaid session
+          let at_ ← whereSaid session
+          saw (text == textOf listedLines && says at_ "where: *diagnostics* 0;") s!"{text}; {at_}" },
+    { name :=
+        "AC5: :diagnostics from a buffer of a workspace lists that workspace's buffers alone, the headers relative to its root"
+      run :=
+        withSessions context packages navigation (extra := #[tomlPackage])
+          fun session _ _ => do
+          openShown session
+          unless ← exSettled session s!"{workspaceName} {root}" do
+            return false
+          opened session otherFile
+          unless ← exSettled session s!"{workspaceName} {root}" do
+            return false
+          opened session notesFile
+          -- From `notes.toml`, in no workspace: every buffer with a report,
+          -- so it has one.
+          unless ← exSettled session Lsp.Diagnostics.Listed.exName do
+            return false
+          let everything ← textSaid session
+          opened session shownFile
+          unless ← exSettled session Lsp.Diagnostics.Listed.exName do
+            return false
+          let inWorkspace ← textSaid session
+          saw
+              (says everything "/work/toml/notes.toml · 1 diagnostic |   error       1:1 bad a key" &&
+                inWorkspace ==
+                  textOf
+                    ["Other.lean · 1 diagnostic", "  error       1:5 bad y", "",
+                      "Shown.lean · 4 diagnostics", "  error       1:5 bad a",
+                      "  warning     3:5 unused c", "  information 4:5 d is 4",
+                      "  error       5:5 bad e"])
+              s!"{everything}; {inWorkspace}" },
+    { name := "AC6: RET on an entry shows its file at its line and column"
+      run :=
+        withSessions context packages navigation fun session _ _ => do
+          unless ← listAll session do
+            return false
+          -- The entry `error 5:5` is the list's row 7.
+          let offset := (listedLines.take 7).foldl (fun at_ line => at_ + line.utf8ByteSize + 1) 0
+          unless ← goto session offset do
+            return false
+          session.pressKeys acceptKeys
+          settled session
+          let at_ ← whereSaid session
+          -- The visit is shown in the window of `Loose.lean`, which it
+          -- leaves from its start, recorded last.
+          saw (says at_ "where: Shown.lean 48;" && (jumpsIn at_).endsWith "Loose.lean:0") at_ },
+    { name := "AC7: a late publish regenerates the open *diagnostics* buffer"
+      run :=
+        withSessions context packages navigation fun session fake _ => do
+          unless ← listAll session do
+            return false
+          fake.serverSends 1
+            [.publish otherFile (some 1)
+                #[diagnosticOn 0 4 5 .information "y is 2", diagnosticOn 0 0 3 .warning "def"]]
+          settled session
+          let text ← textSaid session
+          let at_ ← whereSaid session
+          saw
+              (text ==
+                  textOf
+                    ["/work/example/Other.lean · 2 diagnostics", "  warning     1:1 def",
+                      "  information 1:5 y is 2", "", "/work/example/Shown.lean · 4 diagnostics",
+                      "  error       1:5 bad a", "  warning     3:5 unused c",
+                      "  information 4:5 d is 4", "  error       5:5 bad e"] &&
+                says at_ "where: *diagnostics* ")
+              s!"{text}; {at_}" }]
+
+end LspTest.Linked

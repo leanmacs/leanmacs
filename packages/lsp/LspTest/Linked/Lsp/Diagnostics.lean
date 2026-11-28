@@ -13,7 +13,7 @@ The diagnostics a session receives, shown where they are
 `Lsp/Session.lean` sets), through the headless host stepped on the
 check's thread over `lsp-api`'s fake, on the stage of
 `LspTest/Linked/Support/Stage.lean`. Each check sizes the frame, opens
-`shownFile`, whose rows are eleven bytes each, settles, and reads what the
+`shownFile` (`openShown`), whose rows are eleven bytes each, settles, and reads what the
 host prints of the scene: the focused view's decorations, its gutter
 marks, its status line and the echo area.
 
@@ -48,16 +48,6 @@ open Editor.Test.Linked
 open LspApi
 open LspApiTest
 
-/-- The frame's width and height the checks size it to. -/
-def shownFrame : Nat × Nat :=
-  (1200, 900)
-
-/-- Sizes the frame (`shownFrame`), reloads, opens `shownFile` and settles. -/
-def openShown (session : Session) : IO Unit := do
-  session.resize shownFrame.1 shownFrame.2
-  session.ask [.reload]
-  opened session shownFile
-
 /-- The line of `lines` that starts with `head`, if there is one. -/
 def lineOf (lines : Array String) (head : String) : String :=
   (lines.find? (·.startsWith head)).getD s!"(no {head}line)"
@@ -67,21 +57,6 @@ its status line, each `(no …)` when it has none. -/
 def focusedLines (session : Session) : IO (String × String × String) := do
   let lines ← session.sceneLines
   return (lineOf lines "decorations 0: ", lineOf lines "marks 0: ", lineOf lines "status 0 ")
-
-/-- Moves the focused window's cursor to `offset` with `test-goto`, and
-settles. -/
-def goto (session : Session) (offset : Nat) : IO Bool := do
-  unless ← exStepped session s!"{gotoName} {offset}" do
-    return false
-  settled session
-  return true
-
-/-- Runs `line` on the ex line and settles. -/
-def exSettled (session : Session) (line : String) : IO Bool := do
-  unless ← exStepped session line do
-    return false
-  settled session
-  return true
 
 /-- The view lines of the scene. -/
 def viewLines (session : Session) : IO (Array String) := do

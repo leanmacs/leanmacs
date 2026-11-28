@@ -3,6 +3,8 @@ import Editor.Command.Call
 import Editor.Extension
 import Editor.Reconciler
 import FilesApi
+import Lsp.Diagnostics.Listed
+import Lsp.Diagnostics.Moves
 import Lsp.Diagnostics.Segments
 import Lsp.Diagnostics.Shown
 import Lsp.Float
@@ -92,6 +94,19 @@ state close; and the segments `diagnostics` and `language-server` give the
 mode line the counts and the state (`Lsp/Diagnostics/Segments.lean`).
 `docs/design/language-servers.md`, "Diagnostics shown, as built", says
 the rules.
+
+## Getting to diagnostics
+
+`diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and
+`diagnostic-previous-error` move the cursor to a diagnostic as jumps, bound
+to `] d`, `[ d`, `] e` and `[ e` in normal state
+(`Lsp/Diagnostics/Moves.lean`); `diagnostics-list` (the ex name
+`diagnostics`) lists the workspace's diagnostics in `*diagnostics*`, whose
+mode's `activate` runs `diagnostics-visit` (`Lsp/Diagnostics/Listed.lean`).
+Each report regenerates an open list in its own command
+(`Diagnostics.Listed.regenerate`), and so does the reconciler once a
+buffer left its session. `docs/design/language-servers.md`, "Getting to
+diagnostics, as built", says the rules.
 
 ## A save
 
@@ -314,6 +329,7 @@ def reportDiagnostics (record : Record) (path : String) (version : Option Nat) (
   discard <| BufferId.setValue ⟨document.buffer⟩ Reported.localName reported.encode
   discard <| BufferId.setLayer ⟨document.buffer⟩ Diagnostics.owner (some layer)
   releaseAll released
+  Diagnostics.Listed.regenerate
   return record.put kept
 
 /-- The command a finished session job hands the loop (the module docs): how
@@ -527,6 +543,7 @@ def reconcile : EditorM Unit := do
           shown := state.windows.any (·.buffer == ⟨index⟩), revision }
   let plan := Session.plan was facts served
   let mut now := plan.followed
+  let mut left := false
   for (key, buffer) in plan.closes do
     let some record := now.session? key | continue
     let (record, closed, released) := record.close buffer
@@ -535,6 +552,7 @@ def reconcile : EditorM Unit := do
       discard <| BufferId.setValue ⟨buffer⟩ Status.localName .null
       discard <| BufferId.setValue ⟨buffer⟩ Reported.localName .null
       discard <| BufferId.setLayer ⟨buffer⟩ Diagnostics.owner none
+    left := true
     match closed with
     | .kept | .ending =>
       now := now.put (← flush record)
@@ -543,6 +561,8 @@ def reconcile : EditorM Unit := do
       now := now.drop key
     | .drop =>
       now := now.drop key
+  if left then
+    Diagnostics.Listed.regenerate
   for pending in plan.finds do
     let markers := ((Server.choose servers pending.language).map (·.root.markers)).getD #[]
     match
@@ -591,7 +611,10 @@ open Lsp.Session
 scene at `Editor.BeforeScene`, the save hook at `FilesApi.Saved`, the three
 jobs, the session job's two commands, `lsp-sessions` with its ex name,
 `diagnostic-show`, the float's mode and `lsp-float-close`, with
-`<Escape>` in normal state, and the mode line's two segments. -/
+`<Escape>` in normal state; the four moves to a diagnostic, with `] d`,
+`[ d`, `] e` and `[ e` in normal state; `diagnostics-list` with its ex
+name `diagnostics`, `diagnostics-visit` and the list's mode; and the mode
+line's two segments. -/
 def setup : SetupM Unit := do
   Extension.add leanServer
   Extension.add ({ name := valueName, reconcile } : Reconciler)
@@ -608,6 +631,26 @@ def setup : SetupM Unit := do
   commandWith Float.closeName Float.closeCommand
   defineMode Float.floatMode
   bindKey "<Escape>" Float.closeName (states := [{ name := "normal" }]) (desc := "close the float")
+  commandWith Diagnostics.Moves.nextName
+    (Diagnostics.Moves.moveCommand false true Diagnostics.Moves.nextName)
+  commandWith Diagnostics.Moves.previousName
+    (Diagnostics.Moves.moveCommand false false Diagnostics.Moves.previousName)
+  commandWith Diagnostics.Moves.nextErrorName
+    (Diagnostics.Moves.moveCommand true true Diagnostics.Moves.nextErrorName)
+  commandWith Diagnostics.Moves.previousErrorName
+    (Diagnostics.Moves.moveCommand true false Diagnostics.Moves.previousErrorName)
+  bindKey "] d" Diagnostics.Moves.nextName (states := [{ name := "normal" }])
+    (desc := "Next diagnostic")
+  bindKey "[ d" Diagnostics.Moves.previousName (states := [{ name := "normal" }])
+    (desc := "Previous diagnostic")
+  bindKey "] e" Diagnostics.Moves.nextErrorName (states := [{ name := "normal" }])
+    (desc := "Next error")
+  bindKey "[ e" Diagnostics.Moves.previousErrorName (states := [{ name := "normal" }])
+    (desc := "Previous error")
+  commandWith Diagnostics.Listed.listName Diagnostics.Listed.listCommand
+  exCommand Diagnostics.Listed.exName Diagnostics.Listed.listName
+  commandWith Diagnostics.Listed.visitName Diagnostics.Listed.visitCommand
+  defineMode Diagnostics.Listed.listMode
   defineSegment Diagnostics.diagnosticsSegment.name Diagnostics.diagnosticsSegment.fields
   defineSegment Diagnostics.serverSegment.name Diagnostics.serverSegment.fields
 

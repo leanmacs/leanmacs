@@ -4,11 +4,13 @@ import Editor.File.Model
 import Editor.Floating
 import Editor.Gutter.Track
 import Editor.Language
+import Editor.Marks
 import Editor.Process.Model
 import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
 import Editor.Test.Minibuffer
+import Editor.Test.Workspace
 import FilesApiTest.Fake
 import Lsp.Float
 import Lsp.Lean
@@ -20,9 +22,10 @@ import LspTest.Check
 /-!
 # Linked tests' support: the stepped stage of language sessions
 
-What the linked checks of `Lsp/Session.lean` and of the diagnostics shown
-stand on (`LspTest/Linked/Lsp/Session.lean`,
-`LspTest/Linked/Lsp/Diagnostics.lean`): a host stepped on the check's thread
+What the linked checks of `Lsp/Session.lean`, of the diagnostics shown and
+of getting to them stand on (`LspTest/Linked/Lsp/Session.lean`,
+`LspTest/Linked/Lsp/Diagnostics.lean`,
+`LspTest/Linked/Lsp/Navigation.lean`): a host stepped on the check's thread
 over a stepped stage whose service `lsp` is `lsp-api`'s fake and whose
 servers' children are the stage's process fake, paused for ever
 (`withSessions`); the packages it is handed (`stagePackages`), the check's
@@ -41,7 +44,11 @@ implementation package's module but `lsp`'s own library.
 The scripts more than one module uses are here too: `unchecked`, a server
 that never finishes a check, and the diagnostics' `quiet`, `severities`
 and `evalShape`, each of whose open of `shownFile` publishes its items and
-whose changes publish nothing; and `crash`, a server's exit 1.
+whose changes publish nothing; `navigation`, whose opens of `shownFile`,
+`otherFile` and `notesFile` publish out of order and whose changes publish
+nothing; and `crash`, a server's exit 1. So are the helpers the checks of
+the diagnostics shown and of getting to them share: `openShown`, `goto`
+and `exSettled`.
 
 The file model holds a Lake project at `/work/example`, among its files
 `Shown.lean`, six rows of eleven bytes for the diagnostics' checks, a file under no
@@ -192,6 +199,21 @@ language away, so its document leaves its session at the next publish. -/
 def noLanguageName : String :=
   "test-no-language"
 
+/-- The name of the check's command that says, in the echo area, the focused
+window's buffer, its cursor's offset and its jump list. -/
+def whereName : String :=
+  "test-where"
+
+/-- The name of the check's command that says, in the echo area, the focused
+buffer's lines. -/
+def textName : String :=
+  "test-text"
+
+/-- The name of the check's command that gives the focused buffer the
+workspace rooted at the directory its word names. -/
+def workspaceName : String :=
+  "test-workspace"
+
 /-- What the `Saved` value of `stampPackage` inserts at the start of the
 buffer saved. -/
 def stampText : String :=
@@ -253,10 +275,16 @@ data, so the kit's opener records them); `test-insert <row> <column>
 <words>; diagnostics <revision> [<item>, …]; revision <n>`, each `-` when
 the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; `test-noop`;
 `test-goto <offset>`; `test-goto-say <offset> <text>`; `test-vc-mark
-<start> <stop>`; `test-no-language`; and `test-float-probe`, which says `float-probe: buffer
+<start> <stop>`; `test-no-language`; `test-float-probe`, which says `float-probe: buffer
 <yes or no>; minors [<mode>, …]; kept <yes or no>; at <view> <offset>;
 beside <yes or no>`, of the first float anchored at a position, or `at -`
-with none. -/
+with none; `test-where`, which says `where: <buffer> <offset>; jumps
+[<buffer>:<offset>, …]`, the focused window's buffer's name, its cursor
+and its jump list's entries, each its buffer's name and its marker's
+offset (a file's entry as `<path>:<row>`);
+`test-text`, which says `text: ` and the focused buffer's lines joined by
+` | `; and `test-workspace <root>`, which gives the focused buffer the
+workspace rooted at `<root>` (`Editor.Test.attachAt`). -/
 def probePackage : Package :=
   { name := "lsp-test"
     setup := do
@@ -314,6 +342,29 @@ def probePackage : Package :=
                     marks := #[{ start, stop, text := "~", face := ⟨"diff.changed"⟩ }] })
       exCommand vcMarkName vcMarkName (takes := .text)
       commandWith noLanguageName fun call => discard <| call.target.window.buffer.setLanguage none
+      commandWith whereName fun call => do
+          let selection ← call.target.selection
+          let head := (selection.ranges[selection.primary]?.map (·.head)).getD 0
+          let state ← editorState
+          let entries ←
+            call.target.window.jumps.list.entries.mapM fun (place : Place) =>
+              match place with
+              | .held buffer marker => do
+                let name := ((state.buffer? buffer).map (·.name)).getD "-"
+                return s!"{name}:{← Marks.offsetOf marker}"
+              | .file path row _ =>
+                return s!"{path}:{row}"
+          message s!"where: {call.target.buffer.name} {head}; jumps {entries.toList}"
+      commandWith textName fun call => do
+          let text := call.target.buffer.text
+          let all ← text.slice 0 (← text.byteLength)
+          message s!"text: {" | ".intercalate (all.splitOn "\n")}"
+      commandWith workspaceName fun call => do
+          let [root] := wordsOf call | return
+          let id := call.target.window.buffer
+          let some file := ((← editorState).buffer? id).bind (·.file) | return
+          attachAt (Workspace.Found.ofMarker root) id file.path
+      exCommand workspaceName workspaceName (takes := .text)
       commandWith floatProbeName fun call => do
           let state ← editorState
           let yes (holds : Bool) : String := if holds then "yes" else "no"
@@ -499,5 +550,53 @@ def crash (session : Session) (fake : Fake) (number : Nat) : IO Unit := do
   fake.serverSends number [.exit 1]
   settled session
   settled session
+
+/-- The diagnostics `navigation` publishes of `shownFile`, out of order: a
+warning on row 2 (bytes 26..27), an error on row 4 (48..49), an error on
+row 0 (4..5) and an information on row 3 (37..38). -/
+def navigationItems : Array Diagnostic :=
+  #[diagnosticOn 2 4 5 .warning "unused c", diagnosticOn 4 4 5 .error "bad e",
+    diagnosticOn 0 4 5 .error "bad a", diagnosticOn 3 4 5 .information "d is 4"]
+
+/-- The script whose opens publish, at the open's version, `navigationItems`
+of `shownFile`, an error on row 0 (4..5) of `otherFile` and an error on row
+0 (0..1) of `notesFile`, and each of whose changes publishes nothing. -/
+def navigation : Fake.Script :=
+  let items (path : String) : Option (Array Diagnostic) :=
+    if path == shownFile then some navigationItems
+    else if path == otherFile then some #[diagnosticOn 0 4 5 .error "bad y"]
+    else if path == notesFile then some #[diagnosticOn 0 0 1 .error "bad a key"]
+    else none
+  { Fake.canonical with
+    onOpen := fun path version text =>
+      match items path with
+      | some published => [.state .checking, .publish path (some version) published, .state .checked]
+      | none => Fake.canonical.onOpen path version text
+    onChange := fun _ _ _ => [.state .checking, .state .checked] }
+
+/-- The frame's width and height the diagnostics' checks size it to. -/
+def shownFrame : Nat × Nat :=
+  (1200, 900)
+
+/-- Sizes the frame (`shownFrame`), reloads, opens `shownFile` and settles. -/
+def openShown (session : Session) : IO Unit := do
+  session.resize shownFrame.1 shownFrame.2
+  session.ask [.reload]
+  opened session shownFile
+
+/-- Moves the focused window's cursor to `offset` with `test-goto`, and
+settles. -/
+def goto (session : Session) (offset : Nat) : IO Bool := do
+  unless ← exStepped session s!"{gotoName} {offset}" do
+    return false
+  settled session
+  return true
+
+/-- Runs `line` on the ex line and settles. -/
+def exSettled (session : Session) (line : String) : IO Bool := do
+  unless ← exStepped session line do
+    return false
+  settled session
+  return true
 
 end LspTest.Linked
