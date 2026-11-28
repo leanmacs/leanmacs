@@ -2295,7 +2295,14 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   `packages/execute-command/tests/headless/command-prompt` and
   `packages/binding-search/tests/headless/binding-search`, written on the
   editor with both features in the core and moved with their config's
-  import changed (`import ExecuteCommand`, `import BindingSearch`).
+  import changed (`import ExecuteCommand`, `import BindingSearch`). The
+  command prompt lists every registered command, and the fixture set
+  registers more than `Loop.inlineMatches` while the default set
+  registers fewer, so on one the prompt is matched by a `completion-match`
+  job and on the other inline: its script `join`s after the typed text,
+  which waits for that job or for nothing, and its setup
+  (`ExecuteCommandTest.FixtureSupport`) drops the `job ` lines, so one
+  expected file holds on both.
 - **The fixtures of the three features that moved in its phase 4 are
   their packages'**: `packages/minibuffer/tests/headless/prompt` and
   `candidates`, and `packages/at-point/tests/headless/at-point`, the
