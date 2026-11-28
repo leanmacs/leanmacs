@@ -256,7 +256,13 @@ extension points is:
   `PermissionPolicy.choose`): what answers a permission request, chosen by
   the name `default`, whose type admits only one of the request's own
   options or "ask" ([agent-hosting.md](agent-hosting.md), "Permissions, as
-  built").
+  built"). `lsp-api`'s server registration point, `LspApi.Server`, is a
+  choice by language (`LspApi.Server.named`, the pure choice
+  `LspApi.Server.choose`): a language server is chosen by the editor's name
+  of the language it serves, so config's server of a language replaces a
+  package's, and config can add a language
+  ([language-servers.md](language-servers.md), "The language session
+  interface, as built").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")

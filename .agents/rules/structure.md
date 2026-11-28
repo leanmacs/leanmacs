@@ -146,8 +146,8 @@ See `docs/design/packages.md`, "The generated root", and
 Checked by lean-deny: doc-modules rule 1 and doc-packages rule 1. They
 check "The core's modules" and columns 1–3 (package, layer, requires) of
 the first table under "The packages". Columns 4 and 5 (registrations and
-reads) and the agents table (`agents-api`, `acp`, not in the default set)
-stay with review. So a change that adds a core module or a default-set
+reads) and the opt-in table (`agents-api`, `acp`, `lsp-api`, not in the
+default set) stay with review. So a change that adds a core module or a default-set
 package, or changes a package's layer or requires, updates `packages.md`
 in the same change or the gate fails.
 
