@@ -327,10 +327,10 @@ def toSession (fake : Fake) (id : UInt64) (request : Request) (number : Nat) (th
     (state : State) (act : Session → Session × PackageReply) : Bool × List UInt64 × State :=
   match state.session? number with
   | none =>
-    ({ state with
+    (true, [id],
+      { state with
         log := state.log.push (request, .init, thread)
-        pending := state.pending.push (id, request, refusal s!"no session {number}") } |>
-      fun state => (true, [id], state))
+        pending := state.pending.push (id, request, refusal s!"no session {number}") })
   | some session =>
     let state := { state with log := state.log.push (request, session.protocol, thread) }
     if session.ending.isSome then
