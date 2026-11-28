@@ -24,6 +24,10 @@ private def after (actions : List Action) : Option State :=
 private def mainPath : Path :=
   "/work/example/Main.lean"
 
+/-- The second document some checks open beside `mainPath`. -/
+private def otherPath : Path :=
+  "/work/example/Other.lean"
+
 /-- The exchange that starts a connection: `initialize` as request 0, its
 response, and `initialized`. -/
 private def started : List Action :=
@@ -32,6 +36,10 @@ private def started : List Action :=
 /-- A connection started, with `mainPath` open. -/
 private def opened : List Action :=
   started ++ [.notify (.didOpen mainPath)]
+
+/-- A connection started, with `mainPath` and `otherPath` open. -/
+private def bothOpened : List Action :=
+  started ++ [.notify (.didOpen mainPath), .notify (.didOpen otherPath)]
 
 /-- The checks of the protocol's model. -/
 def protocolChecks : List Check :=
@@ -89,6 +97,36 @@ def protocolChecks : List Check :=
             (state.map (·.cancels) == some [1] && state.map (·.delivered) == some [] &&
               state.map (·.opened) == some [] &&
               other.map (·.delivered) == some [])
+            s!"{repr state}" },
+    -- Seen to bite once by hand, on 2026-11-28: with the close rule's
+    -- `Pending.isOf path` made `fun _ => true`, and again made
+    -- `Pending.isHover`, the close of B withdraws A's hover and this check
+    -- fails.
+    { name :=
+        "a close of one document leaves another's hover live: with A and B open, a hover of A, then B closed, A's id is not cancelled and its response delivers A"
+      run := do
+        let state :=
+          after
+            (bothOpened ++
+              [.request 1 (.hover mainPath), .notify (.didClose otherPath), .respond 1])
+        saw
+            (state.map (·.cancels) == some [] && state.map (·.delivered) == some [mainPath] &&
+              state.map (·.opened) == some [mainPath] &&
+              state.map (·.outstanding) == some [])
+            s!"{repr state}" },
+    -- Seen to bite once by hand, on 2026-11-28: with the hover rule's
+    -- `Pending.isHover` made `Pending.isOf path`, a same-path filter, the
+    -- hover of B leaves A's live and this check fails.
+    { name :=
+        "a hover of one document withdraws another's: with A and B open, a hover of A, then a hover of B, A's id is cancelled and its response delivers nothing"
+      run := do
+        let state :=
+          after
+            (bothOpened ++
+              [.request 1 (.hover mainPath), .request 2 (.hover otherPath), .respond 1])
+        saw
+            (state.map (·.cancels) == some [1] && state.map (·.delivered) == some [] &&
+              state.map (·.outstanding) == some [{ id := 2, kind := .hover otherPath }])
             s!"{repr state}" },
     { name :=
         "the end: shutdown only while running, exit only after its response and refused while a server request is pending, and every outstanding request withdrawn"

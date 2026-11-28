@@ -27,7 +27,9 @@ on the runner with no crate and no child.
   `send`, `hover` and `end` at once; `next` at once when the outbox gives
   an event, and otherwise once a request or a move of the server's gives
   one, or never if it is withdrawn first. A second `next` of a session
-  while one is pending is refused at its start.
+  while one is pending is refused at its start, and so is a `next` once
+  the session's `ended` has been handed over. Once its end is decided, the
+  server's moves are dropped, so no event follows `ended`.
 - **It records** every request with the session's model state it arrived
   in and the thread that handed it (`Fake.log`), each session's trace of
   the model's actions (`Fake.trace`), and says when it holds no request
@@ -170,19 +172,23 @@ def new (script : Script := canonical) (flaws : Flaws := .none) : BaseIO Fake :=
   return { script, flaws, state := ← IO.mkRef {}, waker := ← IO.mkRef fun _ => pure () }
 
 /-- `session` after the server's `moves`: a request of its own is answered at
-once, through the model, and every other move waits in the outbox. -/
+once, through the model, and every other move waits in the outbox. Once the
+session's end is decided, by an `end` or by the server's exit, every move is
+dropped, so no event follows its `ended`. -/
 def Session.push (session : Session) (moves : List Move) : Session :=
-  moves.foldl
-    (fun session move =>
-      match move with
-      | .ask id =>
-        match session.protocol.step (.ask id) |>.bind (·.step (.answer id)) with
-        | none => session
-        | some protocol =>
-          { session with
-            protocol, trace := session.trace ++ #[.ask id, .answer id] }
-      | move => { session with outbox := session.outbox.push move })
-    session
+  if session.ending.isSome then session
+  else
+    moves.foldl
+      (fun session move =>
+        match move with
+        | .ask id =>
+          match session.protocol.step (.ask id) |>.bind (·.step (.answer id)) with
+          | none => session
+          | some protocol =>
+            { session with
+              protocol, trace := session.trace ++ #[.ask id, .answer id] }
+        | move => { session with outbox := session.outbox.push move })
+      session
 
 /-- `session` with the action `action` taken by its model, and `event` handed
 over when the model hands it to Lean (or `forced`); unchanged when the model
@@ -363,7 +369,7 @@ def startIn (fake : Fake) (id : UInt64) (request : Request) (thread : UInt64) (s
     | none => (false, [], { state with log := state.log.push (request, .init, thread) })
     | some session =>
       let state := { state with log := state.log.push (request, session.protocol, thread) }
-      if session.waiting.isSome then (false, [], state)
+      if session.waiting.isSome || session.last then (false, [], state)
       else
         let handed := fake.handOver session
         let reply := refusal "no events"

@@ -150,7 +150,8 @@ handed to Lean, the server's requests asked, pending, answered and
 abandoned, and whether the connection has ended. `State.step` is the one
 transition function, over the actions `request`, `respond`, `notify`,
 `publish`, `ask`, `answer` and `close`; `replay` checks a trace against it.
-`protocolChecks` pins its rules one at a time.
+`protocolChecks` pins its rules one at a time, and each withdrawal, a
+close's and a hover's, over two open documents as well as one.
 
 `LspApiTest/Protocol/Theorems.lean` proves three theorems, the first two
 through `Reachable` and one invariant (`Inv`, by `inv_init` and
@@ -160,12 +161,13 @@ through `Reachable` and one invariant (`Inv`, by `inv_init` and
   response the model takes answers the one outstanding request it names,
   takes it out, and hands nothing to Lean when that request was withdrawn;
   and a response to a request that is not outstanding is refused.
-- `server_request_answered_exactly_once`: no request of the server's is
-  answered twice, none pending is answered, each answered was asked, and in
-  a session ended by the client's `exit` every one asked was answered
-  exactly once. `exit` is refused while one is pending. When the connection
-  ends with one pending, the server having crashed, nobody is left to
-  answer it: the model records it as abandoned, never as answered.
+- `server_request_answered_exactly_once`: every request of the server's is
+  answered at most once in every state (none answered twice, none pending
+  answered, each answered asked), and exactly once in a session the client
+  ends with `exit`, which is refused while one is pending. It claims no
+  more: when the connection ends with one pending, the server having
+  crashed, nobody is left to answer it, and the model records it as
+  abandoned, never answered.
 - `no_event_after_close`: after a document's `didClose`, whatever steps
   follow, none of them its `didOpen`, none of the events handed to Lean is
   of it.
@@ -186,11 +188,14 @@ fake keeps the theorems' rules by construction. The server's moves wait in
 an outbox until a `next` takes them, when they go through the model in
 order, so a withdrawn hover's answer or a closed document's diagnostics is
 dropped even when the server sent it before the withdrawal. A request of
-the server's is answered at once. `Fake.serverSends` plays an unprompted
-move: a late publish, a request of the server's, a crash. `Fake.log`
-records every request the fake is handed, `next` included, with the model
-state it arrived in and the thread that handed it; `Fake.packageFake` and
-`Fake.fresh` hand it to a stepped stage for phase 5's checks.
+the server's is answered at once. Once a session's end is decided, by an
+`end` or by the server's exit, its server's moves are dropped, and a `next`
+after its `ended` is handed over is refused, so no event follows `ended`.
+`Fake.serverSends` plays an unprompted move: a late publish, a request of
+the server's, a crash. `Fake.log` records every request the fake is handed,
+`next` included, with the model state it arrived in and the thread that
+handed it; `Fake.packageFake` and `Fake.fresh` hand it to a stepped stage
+for phase 5's checks.
 
 The contract (`LspApiTest/Contract.lean`) is ten properties over the port,
 each recording what it observed as a model trace that must replay

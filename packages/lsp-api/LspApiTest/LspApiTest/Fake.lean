@@ -7,8 +7,9 @@ import LspApiTest.Fake
 `fakeChecks`: the fake of the service `lsp`, at the port the runner reaches
 it through, over a table of waits whose completions it finishes at once:
 what `start` answers, when a `next` completes, a second hover's and a
-close's withdrawals, a request of the server's answered once, a crash, a
-withdrawn `next`, when it holds nothing and how a fresh fake is made, and
+close's withdrawals, over one document and over two, a request of the
+server's answered once, a crash, the server's moves dropped once a session
+has ended, a withdrawn `next`, when it holds nothing and how a fresh fake is made, and
 its log of every request with the model state it arrived in. The test
 driver's root, `LspApiTest/Model.lean`, runs them.
 -/
@@ -115,6 +116,34 @@ def fakeChecks : List Check :=
               events == some #[.hover 2 .utf16 Contract.hoverContents Contract.hoverRange] &&
               cancels == some [1])
             s!"first {first}, second {second}, events {repr events}, cancels {cancels}" },
+    -- Seen to bite once by hand, on 2026-11-28: with the model's close rule
+    -- withdrawing every hover, or its hover rule only the same document's,
+    -- this check fails.
+    { name :=
+        "with two documents open, a close of the other leaves a hover's answer live, and a hover of the other withdraws it: the events hold the first hover's answer, then only the third's"
+      run := do
+        let (fake, service, completions) ← startedFake
+        let other := "/work/example/Other.lean"
+        discard <| answered service completions openDocument
+        discard <| answered service completions (.send 1 (.open other 1 Contract.fixed))
+        discard <| eventsNow service completions
+        let first :=
+          askedNumber (← answered service completions (.hover 1 Contract.document Contract.hoverAt))
+        discard <| answered service completions (.send 1 (.close other))
+        let kept ← eventsNow service completions
+        discard <| answered service completions (.send 1 (.open other 2 Contract.fixed))
+        discard <| eventsNow service completions
+        let second :=
+          askedNumber (← answered service completions (.hover 1 Contract.document Contract.hoverAt))
+        let third := askedNumber (← answered service completions (.hover 1 other Contract.hoverAt))
+        let withdrawn ← eventsNow service completions
+        let cancels := (← fake.session?).map (·.protocol.cancels)
+        saw
+            (first == some 1 && second == some 2 && third == some 3 &&
+              kept == some #[.hover 1 .utf16 Contract.hoverContents Contract.hoverRange] &&
+              withdrawn == some #[.hover 3 .utf16 Contract.hoverContents Contract.hoverRange] &&
+              cancels == some [2])
+            s!"first {first}, second {second}, third {third}, kept {repr kept}, withdrawn {repr withdrawn}, cancels {cancels}" },
     { name := "a close drops the document's diagnostics and hover answer not yet taken"
       run := do
         let (fake, service, completions) ← startedFake
@@ -163,6 +192,36 @@ def fakeChecks : List Check :=
               refusedReply after &&
               closed == some true)
             s!"woken {woken}, late {repr late}, crashed {repr crashed}" },
+    -- Seen to bite once by hand, on 2026-11-28: with `Session.push`'s guard
+    -- on the session's end taken out, the progress is handed over after
+    -- `ended` and this check fails; with the `next`'s guard on the last
+    -- event taken out, the `next` started while `ended` waits to be taken
+    -- is taken, and it fails.
+    { name :=
+        "once an end's ended event is handed over, a next is refused, even before it is taken, and the server's own moves are dropped, so no event follows ended"
+      run := do
+        let (fake, service, completions) ← startedFake
+        discard <| answered service completions openDocument
+        discard <| eventsNow service completions
+        let ended ← answered service completions (.end 1)
+        let (id, wait, _) ← started service completions (.next 1)
+        let (_, _, beforeTaken) ← started service completions (.next 1)
+        let last ←
+          match ← service.take id (Request.next 1).toPackage with
+          | .ok reply =>
+            pure ((reply.get? Batch).map (·.events))
+          | .error _ =>
+            pure none
+        fake.serverSends 1 [.state .checking, .publish Contract.document (some 1) #[], .exit 1]
+        let later ← answered service completions (.next 1)
+        let session ← fake.session?
+        saw
+            (ended.any (·.toOption.isSome) && (← wait.isResolved) && !beforeTaken &&
+              last == some #[.ended .shutDown] &&
+              later.isNone &&
+              session.map (·.outbox.isEmpty) == some true &&
+              session.map (·.queue.isEmpty) == some true)
+            s!"before taken {beforeTaken}, last {repr last}, later {repr (later.map (·.toOption.isSome))}, outbox {repr (session.map (·.outbox))}" },
     { name := "a withdrawn next is never completed, and the events go to the next one"
       run := do
         let (_, service, completions) ← startedFake

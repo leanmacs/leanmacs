@@ -13,12 +13,12 @@ axiom, `sorryAx` among them, fails the build.
   outstanding twice; a response answers the one outstanding request it
   names and takes it out, and a withdrawn one's answer reaches no one; and a
   response to a request that is not outstanding is refused.
-- `server_request_answered_exactly_once`: in every reachable state no
-  request of the server's is answered twice, none pending is answered, and
-  every answer is to one asked; and once the client's `exit` is sent, every
-  request asked has been answered exactly once. When the connection ends
-  with one pending, the server having crashed, nobody is left to answer it:
-  the model records it as abandoned, never as answered.
+- `server_request_answered_exactly_once`: every request of the server's is
+  answered at most once in every reachable state (none answered twice, none
+  pending answered, every answer to one asked), and exactly once in a
+  session the client ends with `exit`. When the connection ends with one
+  pending, the server having crashed, nobody is left to answer it: the
+  model records it as abandoned, and it is never answered.
 - `no_event_after_close`: from a document's `didClose` on, whatever
   happens, no event of that document is handed to Lean until it is opened
   again. This holds of any state, reachable or not.
@@ -355,12 +355,14 @@ theorem respond_answers_exactly_one {state : State} (reached : Reachable state) 
           missing (List.mem_map.mpr ⟨entry, inOutstanding, by simpa using same⟩)
       simp [absent]
 
-/-- Every request from the server is answered at most once, and, in a session
-ended by the client's exit, exactly once (criterion 2): in every reachable
-state no request of the server's is answered twice, none pending is
-answered, and every one answered was asked; and once `exit` is sent, every
-one asked has been answered exactly once. A request pending when the
-connection ended is abandoned, never answered (`State.abandoned`). -/
+/-- Every request from the server is answered at most once in every state,
+and exactly once in a session the client ends with `exit` (criterion 2): in
+every reachable state no request of the server's is answered twice, none
+pending is answered, and every one answered was asked; and once `exit` is
+sent, every one asked has been answered exactly once. A request pending when
+the connection ends, the server having crashed, is recorded as abandoned and
+never answered (`State.abandoned`): "exactly once" is claimed only of a
+session ended by `exit`. -/
 theorem server_request_answered_exactly_once {state : State} (reached : Reachable state) :
     state.answers.Nodup ∧
       (∀ id ∈ state.pending, id ∉ state.answers) ∧
