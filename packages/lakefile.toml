@@ -57,8 +57,12 @@
 # `mise run install -- --agents` adds both to a user's config, with acp's
 # library built from the checkout into the package's `lib/`, so that
 # config's `:reload` builds with no Cargo.
-# The fixture set (tests/packages/) requires them, so every package step
-# covers them.
+# Nor is lsp-api/ required, the interface of language sessions: it is
+# opt-in for the same reason, since its implementation (`lsp`,
+# lsp-diagnostics-runner phase 4) ships a package library and the bundle
+# stages none yet.
+# The fixture set (tests/packages/) requires all three, so every package
+# step covers them.
 #
 # After changing a `require`, run in lean/:
 #   lake -d ../packages update --keep-toolchain
