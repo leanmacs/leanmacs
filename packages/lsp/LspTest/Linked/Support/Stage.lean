@@ -28,9 +28,10 @@ steps and reads with.
 The stage's host is handed the core's test kit's ex line and minibuffer,
 `files-api`'s fake (whose open records the language the registry's table
 chooses), `buffers-api`'s fake (whose `close-buffer` closes the focused
-buffer), then the packages the root hands in, `lsp`'s, with its crate's
-service dropped (a stepped stage's package services are its fakes), then a
-check's own extra packages, then the check's own package. It imports no
+buffer), then a check's own packages to register first, then the packages
+the root hands in, `lsp`'s, with its crate's service dropped (a stepped
+stage's package services are its fakes), then a check's own extra
+packages, then the check's own package. It imports no
 implementation package's module but `lsp`'s own library.
 
 The file model holds a Lake project at `/work/example`, a file under no
@@ -131,6 +132,36 @@ it clears the echo area. -/
 def noopName : String :=
   "test-noop"
 
+/-- The name of the check's command that inserts as `test-insert` does, then
+forgets the focused buffer's edit log up to its revision now, in the same
+command: so the publish after it finds the log refusing the patch since the
+last version sent. -/
+def insertForgottenName : String :=
+  "test-insert-forgotten"
+
+/-- The name of the check's command that releases the snapshot of the last
+version sent of the focused buffer's document. -/
+def releaseSentName : String :=
+  "test-release-sent"
+
+/-- What the `Saved` value of `stampPackage` inserts at the start of the
+buffer saved. -/
+def stampText : String :=
+  "-- saved\n"
+
+/-- A package whose `Saved` value inserts `stampText` at the start of the
+buffer it is handed: registered before `lsp`, it runs before lsp's in the
+save's own command, so lsp's meets an edit no publish has synced. -/
+def stampPackage : Package :=
+  { name := "lsp-test-stamp"
+    setup :=
+      Extension.add
+        ({  name := "lsp-test-stamp"
+            saved := fun id => do
+              let some held := (← editorState).buffer? id | return
+              held.text.replaceRange 0 0 stampText } :
+          FilesApi.Saved) }
+
 /-- The words of a command's text argument, split at spaces. -/
 def wordsOf (call : Call) : List String :=
   match call.arguments with
@@ -141,9 +172,26 @@ def wordsOf (call : Call) : List String :=
 def itemLine (item : Lsp.Reported.Item) : String :=
   s!"{item.start}-{item.stop} {Lsp.Reported.severityWord item.severity} {item.message}"
 
+/-- Inserts in the call's buffer the text its words name at their row and
+byte column, as one transaction, and hands back the buffer's text; none,
+inserting nothing, when the words are not a row, a column and a text. -/
+def insertWords (call : Call) : EditorM (Option TextId) := do
+  match wordsOf call with
+  | [row, column, text] =>
+    let some row := row.toNat? | return none
+    let some column := column.toNat? | return none
+    let target := call.target.buffer.text
+    let offset ← target.offsetOf ⟨row, column⟩
+    target.replaceRange offset offset text
+    return some target
+  | _ =>
+    message "insert: give a row, a column and a text"
+    return none
+
 /-- The check's own package: the languages `lean` and `toml` (the core's
 data, so the kit's opener records them); `test-insert <row> <column>
-<text>`; `test-probe`, which says `probe: session <language> <root> <state>
+<text>`; `test-insert-forgotten <row> <column> <text>`; `test-release-sent`;
+`test-probe`, which says `probe: session <language> <root> <state>
 <words>; diagnostics <revision> [<item>, …]; revision <n>`, each `-` when
 the buffer holds none, and the revision the buffer's text is at now; `test-cancel-session <language> <root>`; and `test-noop`. -/
 def probePackage : Package :=
@@ -151,15 +199,18 @@ def probePackage : Package :=
     setup := do
       defineLanguage Language.lean
       defineLanguage Language.toml
-      commandWith insertName fun call => do
-          let [row, column, text] :=
-            wordsOf call | message "insert: give a row, a column and a text"
-          let some row := row.toNat? | return
-          let some column := column.toNat? | return
-          let target := call.target.buffer.text
-          let offset ← target.offsetOf ⟨row, column⟩
-          target.replaceRange offset offset text
+      commandWith insertName fun call => discard <| insertWords call
       exCommand insertName insertName (takes := .text)
+      commandWith insertForgottenName fun call => do
+          let some target ← insertWords call | return
+          target.forget (← target.revision)
+      exCommand insertForgottenName insertForgottenName (takes := .text)
+      commandWith releaseSentName fun call => do
+          let buffer := call.target.window.buffer.index
+          for record in (← Lsp.Session.followed).sessions do
+            let some document := record.document? buffer | continue
+            let some last := document.sent.back? | continue
+            ((SnapshotId.mk last.snapshot).release : EditorM Unit)
       commandWith probeName fun call => do
           let id := call.target.window.buffer
           let session :=
@@ -181,27 +232,30 @@ def probePackage : Package :=
       exCommand cancelName cancelName (takes := .text)
       commandWith noopName fun _ => pure () }
 
-/-- The packages a stage's host is handed (the module docs): `extra` after
-`packages`. -/
-def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Array Package :=
-  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake] ++
+/-- The packages a stage's host is handed (the module docs): `first` before
+`packages`, and `extra` after them. -/
+def stagePackages (packages : Array Package) (extra : Array Package := #[])
+    (first : Array Package := #[]) : Array Package :=
+  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake] ++ first ++
     packages.map (fun package => { package with services := #[] }) ++
     extra ++
     #[probePackage]
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
-packages extra`, whose service `lsp` is a fake over `script` and whose
-servers' children are `leanChild` and `tomlChild`. `check` is handed the
-session, the fake and the stage's fakes. -/
+packages extra first`, whose service `lsp` is a fake over `script` and whose
+servers' children are `streams`, by default `leanChild` and `tomlChild`: a
+command with none is refused by the process fake, as a program that is not
+there is. `check` is handed the session, the fake and the stage's fakes. -/
 def withSessions (context : HostContext) (packages : Array Package) (script : Fake.Script)
-    (check : Session → Fake → Stage.Fakes → IO Bool) (extra : Array Package := #[]) : IO Bool := do
+    (check : Session → Fake → Stage.Fakes → IO Bool) (extra : Array Package := #[])
+    (first : Array Package := #[])
+    (streams : Array Process.StreamScript := #[leanChild, tomlChild]) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages extra }
-  let stage ←
-    stage.stepped files { streams := #[leanChild, tomlChild] } (packageFakes := #[fake.packageFake])
+        { packages := stagePackages packages extra first }
+  let stage ← stage.stepped files { streams } (packageFakes := #[fake.packageFake])
   let some fakes := stage.fakes | return false
   onStage stage fun drive stage => check (Session.ofStage drive "/" stage) fake fakes
 

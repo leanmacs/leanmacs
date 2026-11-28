@@ -32,7 +32,8 @@ pump, one pump a process, which only the wired groups use, and runs:
 - the language sessions through a host stepped on the check's thread over
   `lsp-api`'s fake (`LspTest.Linked.sessionChecks`,
   `LspTest/Linked/Lsp/Session.lean`): AC1 to AC10 of the
-  lsp-diagnostics-runner roadmap's phase 5, handed `Lsp.packages`, which
+  lsp-diagnostics-runner roadmap's phase 5, a save, a refused child and a
+  refused patch, handed `Lsp.packages`, which
   only this root may import since they bring the library's binding, a
   plain group;
 

@@ -1,5 +1,6 @@
 import BuffersApi
 import Editor.Test.Linked.Host
+import FilesApi
 import Lsp.Lean
 import LspApiTest.Fake
 import LspTest.Check
@@ -38,6 +39,14 @@ session job's pause (`settled`).
 - **AC9**: a third crash in a row stops the session, said once.
 - **AC10**: a later registration for a new language starts its own
   command for that language's buffers.
+- **A save**: the saved buffer's document is sent its save, after the
+  change of an edit no publish has synced, made by a `Saved` value
+  registered before lsp's, and of the buffer saved alone.
+- **A refused child**: a session whose server's program cannot be started
+  is tried once and stopped at once, why said once; a buffer of a language
+  no server is registered for starts nothing.
+- **A refused patch**: an edit whose patch the edit log refuses, or whose
+  last version's snapshot is gone, is sent as one whole text.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -104,6 +113,24 @@ def editArrows (session : Session) : IO Bool := do
       return false
     settled session
   return true
+
+/-- The reason the echo area says when the session of the Lake project stops
+because `lake` cannot be started, up to the process fake's own words. -/
+def childRefused : String :=
+  s!"lsp: the lean server for {root} stopped: the program or the directory is not there"
+
+/-- Opens `arrowsFile`, then runs `before` and, as the ex line, `line`, each
+settled: the changes sent for `arrowsFile`, or none when the line was not
+handled. -/
+def editArrowsOnce (session : Session) (fake : Fake) (before : IO Unit) (line : String) :
+    IO (Option (Array (Nat × Array LspApi.Change))) := do
+  session.ask [.reload]
+  opened session arrowsFile
+  before
+  unless ← exStepped session line do
+    return none
+  settled session
+  return some (← changesSent fake arrowsFile)
 
 /-- The checks of the language sessions through the stepped host, over
 `packages`, the packages the root hands in (`Lsp.packages`). -/
@@ -333,6 +360,91 @@ def sessionChecks (context : HostContext) (packages : Array Package) : List Chec
               (streamed == #[tomlChild.command] && starts.size == 1 &&
                 starts.all (startsIn tomlRoot "toml") &&
                 says sessions s!"lsp-sessions: toml {tomlRoot} checked (1 buffer)")
-              s!"streamed {repr streamed}; starts {repr starts}; sessions {sessions}" }]
+              s!"streamed {repr streamed}; starts {repr starts}; sessions {sessions}" },
+    { name :=
+        "A save sends the saved document's save after the change of an edit no publish has synced, made by a Saved value registered before lsp's, and for the buffer saved alone of a session of two"
+      run :=
+        withSessions context packages Fake.canonical (first := #[stampPackage])
+          fun session fake _ => do
+          session.ask [.reload]
+          opened session otherFile
+          opened session mainFile
+          session.ask [.run FilesApi.saveName]
+          settled session
+          let requests ← requestsOf fake
+          let tail := requests.extract (requests.size - 2) requests.size
+          let stamped : LspApi.Change :=
+            .edit { start := { line := 0, character := 0 }, stop := { line := 0, character := 0 } }
+              stampText
+          let saves := requests.filter fun request => request matches .send _ (.save _)
+          let replayed ← replays fake
+          saw
+              (tail == #[.send 1 (.change mainFile 2 #[stamped]), .send 1 (.save mainFile)] &&
+                saves.size == 1 &&
+                replayed)
+              s!"requests {repr requests}; replayed {replayed}" },
+    { name :=
+        "A session whose server's program cannot be started is tried once and stopped at once, and the echo area says why exactly once"
+      run :=
+        withSessions context packages Fake.canonical (streams := #[tomlChild])
+          fun session fake fakes => do
+          session.ask [.reload, .open mainFile]
+          session.step
+          let said ← session.echo
+          settled session
+          let probed ← probe session
+          session.ask [.run noopName]
+          let cleared ← session.echo
+          opened session otherFile
+          let afterOpen ← session.echo
+          session.clock.advance 1000
+          session.step
+          let afterClock ← session.echo
+          let streamed ← streamedCommands fakes
+          let requests ← requestsOf fake
+          let otherProbe ← probe session
+          saw
+              ((said.splitOn childRefused).length == 2 && streamed == #[leanChild.command] &&
+                requests.isEmpty &&
+                says probed
+                  s!"session lean {root} stopped the program or the directory is not there" &&
+                !says cleared childRefused &&
+                !says afterOpen childRefused &&
+                !says afterClock childRefused &&
+                says otherProbe s!"session lean {root} stopped")
+              s!"said {said}; streamed {repr streamed}; requests {repr requests}; probe {probed}; cleared {cleared}; after open {afterOpen}; after clock {afterClock}; other {otherProbe}" },
+    { name :=
+        "A buffer of a language no server is registered for, under a root another server's markers name, starts nothing"
+      run :=
+        withSessions context packages Fake.canonical fun session fake fakes => do
+          session.ask [.reload]
+          opened session s!"{root}/lakefile.toml"
+          let streamed ← streamedCommands fakes
+          let requests ← requestsOf fake
+          let probed ← probe session
+          let sessions ← sessionsSaid session
+          saw
+              (streamed.isEmpty && requests.isEmpty && says probed "probe: session -;" &&
+                says sessions "lsp-sessions: none")
+              s!"streamed {repr streamed}; requests {repr requests}; probe {probed}; sessions {sessions}" },
+    { name :=
+        "An edit whose patch the edit log refuses, forgotten, is sent as one whole text, the buffer's"
+      run :=
+        withSessions context packages Fake.canonical fun session fake _ => do
+          let some changes ←
+            editArrowsOnce session fake (pure ()) s!"{insertForgottenName} 0 0 x" | return false
+          let replayed ← replays fake
+          saw (changes == #[(2, #[.whole "xa → b × c · d\n"])] && replayed)
+              s!"changes {repr changes}; replayed {replayed}" },
+    { name :=
+        "An edit whose last version's snapshot is gone is sent as one whole text, the buffer's"
+      run :=
+        withSessions context packages Fake.canonical fun session fake _ => do
+          let some changes ←
+            editArrowsOnce session fake (session.ask [.run releaseSentName])
+                s!"{insertName} 0 0 x" | return false
+          let replayed ← replays fake
+          saw (changes == #[(2, #[.whole "xa → b × c · d\n"])] && replayed)
+              s!"changes {repr changes}; replayed {replayed}" }]
 
 end LspTest.Linked
