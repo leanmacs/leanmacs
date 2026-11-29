@@ -128,7 +128,11 @@ only `main`, which runs them in the order its doc gives.
   directory of its own, made here, handed to its job as a path, read back
   when the job has ended and removed whatever happened; no file is touched
   anywhere else. `model-test` runs the same list against the model of files
-  and against the runner over the fake of the file service.
+  and against the runner over the fake of the file service. The library's
+  live snapshots are judged as no more than before them, since another
+  check's finalisers can only lower the count: `fileLeakChecks` frees a
+  snapshot held across their baseline read while they run, and requires
+  that no leak is named.
 
 - The job port's watch properties (`JobContract.fileWatchProperties`)
   against the runner over the library's watch and process services, on real
@@ -473,6 +477,8 @@ def main (arguments : List String) : IO UInt32 := do
   let grammarCheckFailed ← ContractTest.checkFailures grammarChecks
   let snapshotJobFailed ← ContractTest.snapshotJobFailures services
   let fileFailed ← ContractTest.fileFailures services held
+  let fileLeakChecks := ContractTest.fileLeakChecks services held
+  let fileLeakFailed ← ContractTest.checkFailures fileLeakChecks
   let processFailed ← ContractTest.processFailures services
   let processChecks := ContractTest.processChecks services
   let processCheckFailed ← ContractTest.checkFailures processChecks
@@ -508,6 +514,8 @@ def main (arguments : List String) : IO UInt32 := do
   let grepChecks := ContractTest.grepChecks completions
   let grepCheckFailed ← ContractTest.checkFailures grepChecks
   let caseFailed ← ContractTest.caseFailures completions
+  let caseLeakChecks := ContractTest.caseLeakChecks completions
+  let caseLeakFailed ← ContractTest.checkFailures caseLeakChecks
   let displayFailed ← ContractTest.displayFailures
   let recorderContractFailed ← ContractTest.recorderFailures
   let recorderChecks := ContractTest.recorderChecks
@@ -538,6 +546,8 @@ def main (arguments : List String) : IO UInt32 := do
   let watchChecks := ContractTest.watchChecks services.timers
   let watchCheckFailed ← ContractTest.checkFailures watchChecks
   let apiFailed ← ContractTest.apiFailures
+  let apiLeakChecks := ContractTest.apiLeakChecks
+  let apiLeakFailed ← ContractTest.checkFailures apiLeakChecks
   let pumpEnded ← running.stop
   let failed :=
     textFailed.map (s!"the real text binding: {·}") ++ pairCheckFailed ++ jobFailed ++ postFailed ++
@@ -547,6 +557,7 @@ def main (arguments : List String) : IO UInt32 := do
       grammarCheckFailed ++
       snapshotJobFailed ++
       fileFailed ++
+      fileLeakFailed ++
       processFailed ++
       processCheckFailed ++
       flushContractFailed ++
@@ -566,6 +577,7 @@ def main (arguments : List String) : IO UInt32 := do
       fileCheckFailed ++
       grepCheckFailed ++
       caseFailed ++
+      caseLeakFailed ++
       displayFailed ++
       recorderContractFailed ++
       recorderFailed ++
@@ -584,12 +596,13 @@ def main (arguments : List String) : IO UInt32 := do
       watchFailed ++
       watchCheckFailed ++
       apiFailed ++
+      apiLeakFailed ++
       if pumpEnded then [] else ["quit ends the completion pump"]
   for name in failed do
     IO.eprintln s!"FAILED: {name}"
   unless failed.isEmpty do
     IO.Process.exit 1
   IO.println
-      s!"contract-test: {properties.length + adoptProperties.length} properties hold of the real text binding, {cases.length} cases of the undo tree hold over it, {pairChecks.length} check of its bracket walk against the text model passed, and its documents and snapshots are freed when released and with its table; {Editor.JobContract.properties.length} properties hold of the job runner over the timer service, and {Editor.JobContract.postProperties.length} post properties, and {Editor.JobContract.fuzzyProperties.length} fuzzy properties over the library's matcher, and {Editor.JobContract.urlOpenerProperties.length} URL opener properties over the library's recording and failing openers, and {(Editor.JobContract.grammarProperties grammarFixture).length} grammar properties over the library's grammar registrations, on the fixture grammar library, with {grammarChecks.length} checks of the grammar service's adapter, and {Editor.JobContract.snapshotProperties.length} snapshot properties over a published table, and {Editor.JobContract.fileProperties.length} file properties over the file service, on real files, and {Editor.JobContract.grepProperties.length} search properties over the grep service, on real files, with {grepChecks.length} checks of the grep service's adapter, and {Editor.JobContract.processProperties.length} process properties over the process service, on real processes, with {processChecks.length} checks of the process service's adapter, {flushContractChecks.length} of the services' flushes, {handleContractChecks.length} of a file request's handle, {journalContractChecks.length} of the session journal over it, {pumpContractChecks.length} of the completion pump over the library's queue, {linkedServicesChecks.length} of a test directory's bracket over the file service, and {filteringChecks.length} of a source a command filters, with fzf standing in as a fixture, and {launchRecordChecks.length} of the launch fixtures the launcher reads, and {restoreRunChecks.length} of session restore over the file service, through a restart, and {Editor.JobContract.fileWatchProperties.length} watch properties over the watch service, on real files, with {fileWatchChecks.length} checks of the watch service's adapter; {checks.length} checks of the timer service passed, {protocolContractChecks.length} of the runner's protocol over the timer and file services, on real threads, {fileChecks.length} of the file service, {Editor.FileCases.cases.length} cases across the text port and the job port hold of the binding and the file service; {(Editor.DisplayContract.properties { advance := 1, lineHeight := 1 }).length} properties of the display interface hold of its real binding in cells of {ContractTest.displayCells.length} sizes, and of the recorder over real snapshots in cells of the same sizes, and {recorderChecks.length} checks of the recorder passed; {Editor.ClipboardContract.properties.length} properties of the clipboard interface hold of the in-process clipboard and of the real binding over the library's memory clipboard, and {clipboardChecks.length} checks of it passed; {urlOpenerChecks.length} checks of the URL opener's real binding passed; {Editor.FuzzyContract.properties.length} properties of the fuzzy matching interface hold of its real binding, {Editor.Completion.StyleContract.properties.length} properties of the completion styles hold of the core's own style over it, and {fuzzyChecks.length} checks of a command's ranking and locating passed; {Editor.SyntaxTreeContract.properties.length} properties of the syntax tree interface hold of its real binding over the library's syntax service, and {syntaxTreeChecks.length} checks of it passed, and {syntaxDeliveryChecks.length} of its deliveries, and {grammarDeclarationChecks.length} of a declared grammar registered, read and drawn through it, and {markdownCaseChecks.length} of the Markdown fixtures parsed once through it; {Editor.WatchContract.properties.length} properties of the watch port hold of its real binding, and {watchChecks.length} checks of it passed; {Editor.ApiCases.cases.length} cases of the editor API hold of the real text binding; and quit ended the pump"
+      s!"contract-test: {properties.length + adoptProperties.length} properties hold of the real text binding, {cases.length} cases of the undo tree hold over it, {pairChecks.length} check of its bracket walk against the text model passed, and its documents and snapshots are freed when released and with its table; {Editor.JobContract.properties.length} properties hold of the job runner over the timer service, and {Editor.JobContract.postProperties.length} post properties, and {Editor.JobContract.fuzzyProperties.length} fuzzy properties over the library's matcher, and {Editor.JobContract.urlOpenerProperties.length} URL opener properties over the library's recording and failing openers, and {(Editor.JobContract.grammarProperties grammarFixture).length} grammar properties over the library's grammar registrations, on the fixture grammar library, with {grammarChecks.length} checks of the grammar service's adapter, and {Editor.JobContract.snapshotProperties.length} snapshot properties over a published table, and {Editor.JobContract.fileProperties.length} file properties over the file service, on real files, with {fileLeakChecks.length} check of their judgement of the library's counts, and {Editor.JobContract.grepProperties.length} search properties over the grep service, on real files, with {grepChecks.length} checks of the grep service's adapter, and {Editor.JobContract.processProperties.length} process properties over the process service, on real processes, with {processChecks.length} checks of the process service's adapter, {flushContractChecks.length} of the services' flushes, {handleContractChecks.length} of a file request's handle, {journalContractChecks.length} of the session journal over it, {pumpContractChecks.length} of the completion pump over the library's queue, {linkedServicesChecks.length} of a test directory's bracket over the file service, and {filteringChecks.length} of a source a command filters, with fzf standing in as a fixture, and {launchRecordChecks.length} of the launch fixtures the launcher reads, and {restoreRunChecks.length} of session restore over the file service, through a restart, and {Editor.JobContract.fileWatchProperties.length} watch properties over the watch service, on real files, with {fileWatchChecks.length} checks of the watch service's adapter; {checks.length} checks of the timer service passed, {protocolContractChecks.length} of the runner's protocol over the timer and file services, on real threads, {fileChecks.length} of the file service, {Editor.FileCases.cases.length} cases across the text port and the job port hold of the binding and the file service, with {caseLeakChecks.length} check of their judgement of the library's counts; {(Editor.DisplayContract.properties { advance := 1, lineHeight := 1 }).length} properties of the display interface hold of its real binding in cells of {ContractTest.displayCells.length} sizes, and of the recorder over real snapshots in cells of the same sizes, and {recorderChecks.length} checks of the recorder passed; {Editor.ClipboardContract.properties.length} properties of the clipboard interface hold of the in-process clipboard and of the real binding over the library's memory clipboard, and {clipboardChecks.length} checks of it passed; {urlOpenerChecks.length} checks of the URL opener's real binding passed; {Editor.FuzzyContract.properties.length} properties of the fuzzy matching interface hold of its real binding, {Editor.Completion.StyleContract.properties.length} properties of the completion styles hold of the core's own style over it, and {fuzzyChecks.length} checks of a command's ranking and locating passed; {Editor.SyntaxTreeContract.properties.length} properties of the syntax tree interface hold of its real binding over the library's syntax service, and {syntaxTreeChecks.length} checks of it passed, and {syntaxDeliveryChecks.length} of its deliveries, and {grammarDeclarationChecks.length} of a declared grammar registered, read and drawn through it, and {markdownCaseChecks.length} of the Markdown fixtures parsed once through it; {Editor.WatchContract.properties.length} properties of the watch port hold of its real binding, and {watchChecks.length} checks of it passed; {Editor.ApiCases.cases.length} cases of the editor API hold of the real text binding, with {apiLeakChecks.length} check of their judgement of the library's counts; and quit ended the pump"
   (← IO.getStdout).flush
   IO.Process.exit 0
