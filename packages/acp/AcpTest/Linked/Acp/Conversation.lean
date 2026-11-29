@@ -83,6 +83,16 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   `test-probe-jumps`, criteria 6 and 7); and `RET` off a call, on one
   that names no file, or on a folded one at a relative path, which it
   names, says so and visits nothing.
+- **Moving around a conversation** (`navigationChecks`,
+  agent-chat-interface phase 4): over two turns, the next and previous
+  item roles (`C-n`, `C-p`) land on each prompt's first byte and at
+  either end say so; with `code.md` as the reply, the localleader's `]`
+  and `[` land on each fence's first byte, skip the indented block, say
+  so at either end and reveal a folded block (`test-probe-folds`); and
+  its `y` puts the rust block, without its fence lines, line-wise in the
+  unnamed register (`test-probe-register`) and refuses the indented
+  block. Every landing is the cursor's byte (`test-probe-head`), and the
+  text revision is unchanged throughout (criteria 1 to 5).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -828,6 +838,162 @@ def renderedChecks (context : HostContext) (packages : Array Package) : List Che
                 says rendered "rendered: none")
               s!"lines {lines}; rendered {rendered}" }]
 
+/-- The byte the focused view's cursor's head is at, as `test-probe-head`
+says it. -/
+def headOf (session : Session) : IO (Option Nat) := do
+  session.ask [.run headProbe]
+  return numberAfter (← session.echo) "head: "
+
+/-- The first row of `lines` that `pick` holds of. -/
+def rowWhere (lines : Array String) (pick : String → Bool) : Option Nat :=
+  lines.findIdx? pick
+
+/-- The byte where `needle` starts in the row `row` of `lines`: the row's
+first byte and how far into it the needle is. -/
+def startIn (lines : Array String) (row : Nat) (needle : String) : Nat :=
+  let text := (lines[row]?).getD ""
+  bytesOf (lines.extract 0 row) + ((text.splitOn needle).headD "").utf8ByteSize
+
+/-- The unnamed register, as `test-probe-register` says it. -/
+def registerOf (session : Session) : IO String := do
+  session.ask [.run registerProbe]
+  session.echo
+
+/-- One step of a walk: the keys `press` pressed, then where the cursor's
+head is and what the echo area says. -/
+def walked (session : Session) (press : IO Unit) : IO (Option Nat × String) := do
+  press
+  let echo ← session.echo
+  return (← headOf session, echo)
+
+/-- A session prompted twice over `Fake.conversation`, each turn's batch
+applied: whether each step was handled. -/
+def twoTurns (session : Session) : IO Bool := do
+  unless ← started session do
+    return false
+  unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+    return false
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
+  unless ← exStepped session s!"{Acp.Conversation.promptName} Again." do
+    return false
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
+  return true
+
+/-- The checks of moving around a conversation and copying a code block
+(agent-chat-interface phase 4's criteria 1 to 5). Every landing is read as
+the byte of the cursor's head (`test-probe-head`), and each expected byte
+from the rows the scene shows. -/
+def navigationChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "the next and previous item roles move the cursor to the first byte of the next and previous turn, and at either end say so and stay, writing nothing"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← twoTurns session do
+            return false
+          let lines ← conversationLines session
+          let revision ← revisionOf session
+          let some first := rowWhere lines (· == s!"> {promptText}") | return false
+          let some second := rowWhere lines (· == "> Again.") | return false
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          let forward ←
+            [0, 1, 2].mapM fun _ => walked session (pressRole session Role.nextItem)
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let back ←
+            [0, 1, 2].mapM fun _ => walked session (pressRole session Role.previousItem)
+          let after ← revisionOf session
+          unless ← stopped session do
+            return false
+          let rowStart (row : Nat) := some (bytesOf (lines.extract 0 row))
+          saw
+              (forward.map (·.1) == [rowStart first, rowStart second, rowStart second] &&
+                says (forward[2]?.map (·.2) |>.getD "")
+                  s!"{Acp.Conversation.nextTurnName}: no turn after the cursor" &&
+                back.map (·.1) == [rowStart second, rowStart first, rowStart first] &&
+                says (back[2]?.map (·.2) |>.getD "")
+                  s!"{Acp.Conversation.previousTurnName}: no turn before the cursor" &&
+                after == revision)
+              s!"lines {lines}; forward {forward}; back {back}; revision {revision} {after}" },
+    { name :=
+        "the localleader's ] and [ move the cursor to the first byte of the next and previous code block, an indented block none, and at either end say so; a folded block is shown where the cursor lands"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          let reply := Editor.Test.Markdown.code.source
+          unless ← burstStarted session fake [.event (.chunk (some "msg-1") reply)] do
+            return false
+          let lines ← conversationLines session
+          let revision ← revisionOf session
+          let some prompt := rowWhere lines (· == s!"> {promptText}") | return false
+          let needles := ["fn main() {", "{\"a\": 1}", "plain text", "fn f() {}"]
+          let some rows := needles.mapM fun needle => rowWhere lines (·.endsWith needle)
+            | return false
+          let starts := (rows.zip needles).map fun (row, needle) => some (startIn lines row needle)
+          unless ← exStepped session s!"{cursorToRow} {prompt}" do
+            return false
+          let forward ← (List.range 5).mapM fun _ => walked session (pressLocal session "]")
+          let back ← (List.range 4).mapM fun _ => walked session (pressLocal session "[")
+          let some rust := rows[0]? | return false
+          unless ← exStepped session s!"{cursorToRow} {rust}" do
+            return false
+          pressRole session Role.toggle
+          let folded ← foldsOf session
+          unless ← exStepped session s!"{cursorToRow} {rust - 1}" do
+            return false
+          let landed ← walked session (pressLocal session "]")
+          let shown ← foldsOf session
+          let after ← revisionOf session
+          unless ← stopped session do
+            return false
+          let backward := (starts.extract 0 3).reverse ++ [starts[0]!]
+          saw
+              (forward.map (·.1) == starts ++ [starts[3]!] &&
+                says (forward[4]?.map (·.2) |>.getD "")
+                  s!"{Acp.Conversation.nextCodeName}: no code block after the cursor" &&
+                back.map (·.1) == backward &&
+                says (back[3]?.map (·.2) |>.getD "")
+                  s!"{Acp.Conversation.previousCodeName}: no code block before the cursor" &&
+                says folded s!"item {messageIndex}: code 1" && says folded "folded" &&
+                landed.1 == starts[0]! &&
+                !says shown "folded" &&
+                after == revision)
+              s!"lines {lines}; starts {starts}; forward {forward}; back {back}; folded {folded}; landed {landed}; shown {shown}" },
+    { name :=
+        "the localleader's y puts the code block on the cursor's row, without its fence lines, line-wise into the unnamed register, writing nothing, and off every block says so and leaves the register"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          let reply := Editor.Test.Markdown.code.source
+          unless ← burstStarted session fake [.event (.chunk (some "msg-1") reply)] do
+            return false
+          let lines ← conversationLines session
+          let revision ← revisionOf session
+          let some inside := rowWhere lines (· == "    let x = 1;") | return false
+          let some indented := rowWhere lines (·.endsWith "indented code") | return false
+          unless ← exStepped session s!"{cursorToRow} {inside}" do
+            return false
+          pressLocal session "y"
+          let copied ← session.echo
+          let register ← registerOf session
+          unless ← exStepped session s!"{cursorToRow} {indented}" do
+            return false
+          pressLocal session "y"
+          let refused ← session.echo
+          let kept ← registerOf session
+          let after ← revisionOf session
+          unless ← stopped session do
+            return false
+          -- The probe writes each line feed ` | `.
+          let expected := "register: linewise fn main() { |     let x = 1; | } | "
+          saw
+              (says copied s!"{Acp.Conversation.copyCodeName}: copied 3 lines" &&
+                says register expected &&
+                says refused s!"{Acp.Conversation.copyCodeName}: no code block at the cursor" &&
+                says kept expected &&
+                after == revision)
+              s!"lines {lines}; copied {copied}; register {register}; refused {refused}; kept {kept}; revision {revision} {after}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1008,6 +1174,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
-    toolCallChecks context packages
+    toolCallChecks context packages ++
+    navigationChecks context packages
 
 end AcpTest.Linked

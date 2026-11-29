@@ -192,6 +192,17 @@ focused view's cursor row: `cursor: <row>`. -/
 def cursorProbe : String :=
   "test-probe-cursor"
 
+/-- The name of the check's command that says, in the echo area, the byte
+the focused view's cursor's head is at: `head: <offset>`. -/
+def headProbe : String :=
+  "test-probe-head"
+
+/-- The name of the check's command that says, in the echo area, the
+unnamed register (`Register.unnamedName`): `register: <linewise|charwise>
+<its text>`, each line feed written ` | `, or `register: none`. -/
+def registerProbe : String :=
+  "test-probe-register"
+
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's spans, links and folds, each `<start>-<stop>`:
 `parts: spans [...], links [...], folds [...]`; with a face's name for its
@@ -314,7 +325,9 @@ extents record of the conversation `n`, or the focused buffer's;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
 focused buffer's text revision and its edits since a revision;
 `test-cursor-to-row <row|end>` and `test-probe-cursor`, which place the
-focused view's cursor on a row and say its row; `test-probe-parts [face]`,
+focused view's cursor on a row and say its row; `test-probe-head`, which
+says the byte its cursor's head is at; `test-probe-register`, which says
+the unnamed register, line-wise or not, and its text; `test-probe-parts [face]`,
 which says the focused buffer's spans, or those of one face, links and
 folds; `test-probe-rendered <n> <index>`, which says how many block
 renders the document kept for an item of the conversation `n` has had;
@@ -446,6 +459,16 @@ def probePackage : Package :=
       commandWith cursorProbe fun call => do
           let row ← Acp.Generated.cursorRow call.target.window.id call.target.buffer.text
           message s!"cursor: {(row.map toString).getD "none"}"
+      commandWith headProbe fun call => do
+          let head ← Links.headOf call
+          message s!"head: {(head.map toString).getD "none"}"
+      commandWith registerProbe fun _ => do
+          match (← editorState).register? Register.unnamedName with
+          | some register =>
+            message
+                s!"register: {if register.linewise then "linewise" else "charwise"} {" | ".intercalate (register.text.splitOn "\n")}"
+          | none =>
+            message "register: none"
       commandWith partsProbe fun call => do
           let some buffer := (← editorState).buffer? call.target.window.buffer
             | message "parts: none"
@@ -677,6 +700,17 @@ def bytesOf (rows : Array String) : Nat :=
 to rest. -/
 def pressRole (session : Session) (role : Role) : IO Unit := do
   for key in (TestScheme.scheme.roleKey role).getD [] do
+    session.press key
+  discard <| session.handled
+  session.step
+
+/-- Presses the test scheme's localleader in force (its leader, `C-c`) and
+then the keys `suffix` names, and steps the session to rest. -/
+def pressLocal (session : Session) (suffix : String) : IO Unit := do
+  let keys :=
+    Key.expand { leader := TestScheme.leader } TestScheme.localLeader ++
+      (Key.parse suffix).toOption.getD []
+  for key in keys do
     session.press key
   discard <| session.handled
   session.step

@@ -38,7 +38,9 @@ pump, one pump a process, which only the wired groups use, and runs:
   sessions-and-conversation phase, the commands' refusals, the close of
   a conversation buffer, the buffer written item by item, its messages
   rendered as Markdown and its tool calls folded, cut, drawn and followed
-  (agent-chat-interface phases 1 to 3), handed
+  (agent-chat-interface phases 1 to 3), and its turns and code blocks
+  moved between and a code block copied (`navigationChecks`, phase 4),
+  handed
   `Acp.packages`, which only this root may import since they bring the
   library's binding;
 - the queue of a project's permission requests, the policy and the audit

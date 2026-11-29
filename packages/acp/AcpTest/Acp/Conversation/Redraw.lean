@@ -30,7 +30,8 @@ A whole batch in one step plans the header's write and one
 insertion, which give the whole render too. The map of rows a command
 reads (`rowMapFor`) is the record's when it describes the conversation,
 and a fresh render's with no record, a stale count of items or another
-conversation's number. The record round-trips through its tree. The test driver's root,
+conversation's number, and so are the item starts a command reads
+(`startsFor`), each a fresh render's piece's place in its text. The record round-trips through its tree. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
