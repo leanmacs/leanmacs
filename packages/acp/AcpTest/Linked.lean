@@ -36,14 +36,17 @@ pump, one pump a process, which only the wired groups use, and runs:
   `agents-api`'s fake (`AcpTest.Linked.conversationChecks`,
   `AcpTest/Linked/Acp/Conversation.lean`): AC1 to AC4 of the
   sessions-and-conversation phase, the commands' refusals, the close of
-  a conversation buffer and the buffer written item by item, handed
+  a conversation buffer, the buffer written item by item, its messages
+  rendered as Markdown and its tool calls folded, cut, drawn and followed
+  (agent-chat-interface phases 1 to 3), handed
   `Acp.packages`, which only this root may import since they bring the
   library's binding;
 - the queue of a project's permission requests, the policy and the audit
   log through the same stepped host (`AcpTest.Linked.permissionChecks`,
   `AcpTest/Linked/Acp/Permissions.lean`): AC2 to AC4 of the permissions
-  phase, silence, the queue's refusals and prompt, and the close of a
-  queue buffer, likewise handed `Acp.packages`;
+  phase, silence, the queue's refusals and prompt, the close of a queue
+  buffer, and a conversation's option spans answering their own request
+  (agent-chat-interface phase 3), likewise handed `Acp.packages`;
 - the agent table, the stall watchdog, the agents list and resume through
   the same stepped host, two of them in turn across a restart over the
   journal's recording fake (`AcpTest.Linked.tableChecks`,

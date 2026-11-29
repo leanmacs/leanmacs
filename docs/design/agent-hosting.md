@@ -204,11 +204,15 @@ service alone: its setup (`Acp.setup`) registers what follows.
   the session is open and while a prompt is on its way or a turn is in
   flight; `agent-answer <ticket> <option-id>` answers a pending permission
   request with an option it offered, and sends nothing otherwise, the one
-  path the queue's answer shares ("Permissions, as built");
+  path the queue's answer shares ("Permissions, as built"), and the
+  command a pending request's option span runs, with the ticket and the
+  option's id as two arguments so an id is never split;
   `agent-cancel` cancels the turn in flight; `agent-stop` cancels the
-  session's job by its key, ending its child; and `agent-toggle`, the
-  mode's `toggle`, folds or unfolds the tool call on the cursor's row. Each
-  but the last has an ex name. **No command, job or handler sends
+  session's job by its key, ending its child; `agent-follow-call`, the
+  mode's `activate`, follows the location of the tool call on the cursor's
+  row as its span does; and `agent-show-output <id>`, which a call's
+  hidden-lines span runs, shows that call's output whole. Each but the last
+  two has an ex name. **No command, job or handler sends
   `session/set_mode` or a configuration option**: the session keeps the
   mode the user's Claude settings give it, and the buffer shows the mode
   the session reports, from `session/new` and each `current_mode_update`.
@@ -238,8 +242,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   a permission request is pending until the service withdraws it or acp's
   answer to it is taken, both final, and a turn's end marks no ticket.
 - **The buffer** is read-only, named `*agent: <agent> <label>*`, in the
-  session's workspace and the major mode `agent-conversation` (`toggle`,
-  and the localleader's `p`, `c` and `k`), and shown where the display
+  session's workspace and the major mode `agent-conversation` (`activate`,
+  and the localleader's `p`, `c` and `k`; `toggle` is the core's folds
+  mode's, since every tool call is a foldable range), and shown where the display
   rules say for the opener `agent-start`. It is ordinary buffer text, so
   evil's motions and search work in it. A view whose cursor is on the last
   line follows the end; every other keeps its row. Closing it stops the
@@ -251,13 +256,14 @@ service alone: its setup (`Acp.setup`) registers what follows.
   (`Acp/Conversation/Redraw.lean`, `Redraw.plan`), each write one
   `BufferId.spliceRichText` of one byte range
   ([text-and-display.md](text-and-display.md), "The rich-text description,
-  as built"). A chunk rewrites its message, a tool call or a toggle its
-  item, a `usage`, `title` or `mode` event the header, and a new item is
-  appended at the end; nothing else's bytes are edited. What the buffer
+  as built"). A chunk rewrites its message, a tool call or a request to
+  see its output whole its item, a `usage`, `title` or `mode` event the
+  header, and a new item is appended at the end; nothing else's bytes are
+  edited, and folding or unfolding a call writes nothing at all. What the buffer
   shows is kept as extents, the bytes and rows of the header and of each
   item as last written, in the unscoped store `acp-conversation-shown`
   (plain numbers: the rich-text description is never serialised), and
-  the map of rows `agent-toggle` reads is derived from them, so no view
+  the map of rows `agent-follow-call` reads is derived from them, so no view
   runs to find a row and the map describes the buffer as written, even
   after a reload changed the view; with no record, or one of another
   conversation or item count, it is a fresh render's
@@ -301,10 +307,54 @@ service alone: its setup (`Acp.setup`) registers what follows.
   turn's end are drawn in faces of the core's vocabulary of their own
   (`agent.header.agent`, `.root`, `.title`, `.mode`, `.usage`,
   `agent.turn-marker`), none setting a family, so the header stays
-  monospace. Markdown faces stay out of tool output, which phase 3 draws
-  in monospace with markdown faces stripped, and out of the input area
-  (phase 7). Following a `path:line` reference or a link through the jump
-  list is phase 6's.
+  monospace. Markdown faces stay out of tool output, which is never
+  rendered as Markdown (below), and out of the input area (phase 7).
+  Following a `path:line` reference or a link through the jump list is
+  phase 6's.
+- **Tool calls fold, show their output in place, and link**
+  (agent-chat-interface phase 3; `Acp/Conversation/View.lean`,
+  `toolCallRich`, `permissionRich`):
+  - **The fold is the core's.** The default view writes a call with all
+    its content, `[-] <kind>: <title> (<status>) <location>` and then each
+    item of it, under one fold over all its rows, keyed `tool call`,
+    declared folded, whose placeholder is the summary row as `[+] …`. The
+    reader scopes the key by the item (`item <i>: tool call`), so a call
+    rewritten by an update keeps the user's toggle (`Fold.merge`). `TAB` is
+    the core's `fold-toggle` ([text-and-display.md](text-and-display.md),
+    "Folds, as built"), which never touches the text; the conversation
+    keeps no fold state, and a tree of the store written before, holding
+    `unfolded`, is read with that field ignored. A search that lands in a
+    folded call unfolds it, as every jump does.
+  - **Output is cut, never lost.** Each text of a call's output longer
+    than the view's `outputLines` (ten) shows its first lines up to it,
+    then the row `  (<k> more lines)`, a span that runs
+    `agent-show-output <id>`: the conversation then keeps the call in
+    `whole` and rewrites that call's item alone, every line shown, its
+    fold's state kept. The field is handed the limit (`some outputLines`,
+    or none once whole), so config changes the count without rebuilding
+    the field.
+  - **Diffs are shown whole**, the path in `diff.header`, each removed
+    line from its `- ` in `diff.removed` and each added one in
+    `diff.added` (`Acp/Conversation/Diff.lean`'s typed rows, `diffRows`),
+    drawn over the content's `agent.tool-output` span, the monospace
+    family alone, so output stays monospace whatever it sits in. Output
+    is never rendered as Markdown and holds no `text.*` face.
+  - **The location is followable, from agent data, never as a URL.** The
+    summary row's place text is a `.location` span to the call's first
+    location, on its line (read from 1; no line is the first row), only
+    when the path is absolute: a relative one is not linked. Following it
+    goes through `Links.followTarget` and `Jumps.goTo`, which records the
+    conversation's place on the jump list and visits the file in the
+    editor; no agent path reaches the system opener. A folded call's
+    placeholder holds no link (the core hides links under a shown fold),
+    so `RET` there runs the mode's `activate`, `agent-follow-call`, which
+    follows the same target the same way. `path:line` text inside tool
+    output is not linked yet (phase 6).
+  - **A permission's options answer it.** While a request is pending each
+    option's name in `[…]` is a span running `agent-answer` with the item's
+    own ticket and the option's id, the same checks, order and origin
+    (`user`) as typing it, in the conversation of the buffer that holds
+    it; once withdrawn, answered or closed its row has no links.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
@@ -315,42 +365,55 @@ service alone: its setup (`Acp.setup`) registers what follows.
   one of that name, built from it with a field changed if it likes. The
   default prints the header (agent and root, title, mode, usage), each
   field's value in its `agent.header` face, `> ` and the prompt's rendered
-  Markdown, the message's rendered Markdown, a tool call folded as `[+] <kind>:
-  <title> (<status>) <location>`, unfolded with its content, a diff as its
+  Markdown, the message's rendered Markdown, a tool call as `[-] <kind>:
+  <title> (<status>) <location>` and its content under a fold whose
+  placeholder is `[+] …`, a diff as its
   path and its middle with two lines of context
   (`Acp/Conversation/Diff.lean`: the shared head and tail dropped, linear,
   right for the adapter's diffs; a hunked review is the review interface's
   later work), a permission request with its options and where it stands,
-  and a turn's end under `agent.turn-marker`; the tool call and the
-  permission request are plain text built from their lines
-  (`ConversationView.lines`), with no parts. The reader terminates each
+  and a turn's end under `agent.turn-marker`; the tool call's and the
+  permission request's descriptions carry the fold, faces and spans of the
+  bullet above. The reader terminates each
   field's text (`ConversationView.terminated`): a non-empty text with no
   final line feed is ended with one, and an empty text shows no rows, so a
   view cannot merge an item's last row into the next item's, and the map
-  of rows `agent-toggle` reads stays true.
+  of rows `agent-follow-call` reads stays true.
 - **Tests**: the pure parts in `acp-test`; the commands on the stepped host
   over `agents-api`'s fake in `acp`'s linked test
   (`AcpTest/Linked/Acp/Conversation.lean`: the reply, tool call and final
   diff; no `setMode` and the registration's command as the child's; a
   thousand events in one turn and one scene; an answer and a cancel forced
   in both orders; `incrementalChecks`: a batch that appends to one message
-  rewrites only that message's rows, `agent-toggle` after incremental
-  rewrites, the cursor rule in four runs, and a config view built from the
+  rewrites only that message's rows, the toggle role folding a call from
+  any of its rows with the text revision unchanged, the cursor rule in
+  four runs, and a config view built from the
   default with the message field replaced, whose span, link and fold reach
   the buffer at the message's offsets; `renderedChecks`, on a stage whose
   syntax tree answers the core's Markdown fixtures: a reply recorded from
   a Claude Code session (`tests/markdown/agent-reply.md`) drawn as the
   core renders it at the message's place with its table's stops and its
   link, a streamed reply rendering only its tail by its document's count
-  of block renders, and a refused parse showing the plain text; and, in
+  of block renders, and a refused parse showing the plain text;
+  `toolCallChecks`: an unfolded call's tool-output and diff faces in the
+  buffer, a long output cut and then shown whole by `RET` on its
+  hidden-lines row, writing the call alone, and a call's location
+  followed, unfolded through its span and folded through `RET`, into
+  `notes.txt` on its line with the conversation's place on the jump list;
+  in `AcpTest/Linked/Acp/Permissions.lean`, `optionSpanChecks`: an
+  option's span hands the fake exactly the answer typing `agent-answer`
+  does, and answers only its own request; and, in
   `AcpTest/Linked/Acp/Table.lean`, `agent-visit` on a two-row listed
   session's second row); the plan's own checks
-  (`AcpTest.redrawChecks`: each kind of change writes what it should, and
+  (`AcpTest.redrawChecks`: each kind of change writes what it should, a
+  call's fold keeping its key across a rewrite, and
   every plan of a session's steps spliced in turn gives exactly the whole
   render, parts and map of rows with it, rendered Markdown among them);
   the default view's (`AcpTest.defaultViewChecks`: each header field's and
   a turn's end's face, a message the description it is handed and a
-  prompt the same behind `> `); the rendering's (`AcpTest.renderedChecks`,
+  prompt the same behind `> `, and a tool call's fold, faces, cut output,
+  hidden-lines span and location span, and a pending permission's option
+  spans); the rendering's (`AcpTest.renderedChecks`,
   on the stepped loop over the models: a streamed reply's document after
   each chunk the core's own chain's, and an agent's `file:` links, in a
   prompt and a message, locations and never URLs); the core's rendering of

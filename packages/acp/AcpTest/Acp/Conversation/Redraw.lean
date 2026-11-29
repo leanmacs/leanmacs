@@ -78,8 +78,9 @@ def planFrom (view : ConversationView) (previous next : Acp.Conversation)
     (wholeText view previous lookup).text.utf8ByteSize
 
 /-- The conversations a session steps through: `example1`, its open, its
-prompt and its label, then `Fake.conversation`'s events one at a time, the
-call unfolded, a usage event, a permission request and its settling. -/
+prompt and its label, then `Fake.conversation`'s events one at a time, a
+usage event, a permission request and a 25-line call, then the edit and
+the long call asked whole, the request's settling and a note. -/
 def stepped : Array Acp.Conversation :=
   let opened :=
     example1.opened

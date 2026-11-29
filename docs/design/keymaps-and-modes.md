@@ -3923,7 +3923,9 @@ walked after the active ones ("Which keymaps a key is looked up in").
   the buffer's own modes fill `toggle` with (`RegistryRequest.roleCommand`,
   which never asks the folds mode either), guarded against calling itself.
   A buffer with no foldable range, such as `version-control`'s status
-  buffer or acp's conversation, keeps its own `toggle`. With the package
+  buffer, keeps its own `toggle`. acp's conversation declares each tool
+  call a foldable range (agent-chat-interface phase 3), so `toggle` there
+  is this mode's and its major mode fills only `activate`. With the package
   `fold-commands` left out it contributes nothing. Built by the rich text
   display roadmap's phase 4.
 - **A prompt category's keymap comes first** for the open prompt's

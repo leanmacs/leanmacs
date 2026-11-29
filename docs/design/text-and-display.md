@@ -2533,11 +2533,15 @@ its own faces (`crates/editor-layout/src/folds.rs`, `src/query.rs`,
   at its start; off every range it runs the buffer's own `toggle`. Its
   keymaps go after the links mode's in a buffer with foldable ranges
   ([keymaps-and-modes.md](keymaps-and-modes.md), "Active keymaps").
+  Producers of folds are the rendered-markdown view (a fence, a section)
+  and acp's agent conversation, which declares each tool call a fold
+  under its summary row, folded, and never regenerates its buffer to hide
+  one ([agent-hosting.md](agent-hosting.md), "Tool calls fold, show their
+  output in place, and link").
 - **Not built**: fold commands beyond the toggle (fold all, unfold all),
   folds over a range of a row rather than whole rows, `foldopen` for
-  horizontal motion, folds that move with edits of a buffer the user
-  writes, and folds in the agent conversation, which still regenerates its
-  buffer to hide a tool call (rdm task `acp-conversation-on-folds`).
+  horizontal motion, and folds that move with edits of a buffer the user
+  writes.
 
 ## Views
 

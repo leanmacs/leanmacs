@@ -19,8 +19,9 @@ still drawn, and still honoured by motion.
   buffer's minor and major modes' in a buffer with any foldable range
   (`Config.Registry.activeMaps`), so on a foldable range toggling a fold
   takes precedence over the mode's own `toggle`. A buffer with no foldable
-  range, such as `version-control`'s status buffer or acp's conversation,
-  keeps its own `toggle`.
+  range, such as `version-control`'s status buffer, keeps its own
+  `toggle`; acp's conversation declares each tool call a foldable range,
+  so its calls are toggled here.
 - **Toggling** (`toggle`, `fold-toggle`) acts on the ranges whose covered
   rows hold the cursor's row (`Fold.toggleTarget`): the outermost folded
   one is unfolded, and with none folded the innermost one is folded and
