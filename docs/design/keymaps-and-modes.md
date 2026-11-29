@@ -1899,9 +1899,12 @@ point `InputMethodsApi.Method`: a name, a short name and a table, each
 entry a key sequence, as the text its keys print, with one or more
 translations. It is a hook merged by name (`Method.resolve`), so config
 extends or overrides a package's method. The key command is a thin
-adapter: it resolves the buffer's method, decodes what it composes in the
-view, makes one call into the pure engine (`InputMethods.Quail.feed`) and
-hands the answer to the loop.
+adapter: it resolves the method its argument names, decodes what it
+composes in the view, makes one call into the pure engine
+(`InputMethods.Quail.feed`) and hands the answer to the loop. The argument
+is the core's: the loop names the buffer's method, the one it read to
+route the key, so which method a key goes to is decided once, in the
+core, and the command reads no buffer of its own.
 
 The engine follows Quail's rules, with these fixed where the phase left
 them open:

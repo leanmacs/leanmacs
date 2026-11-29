@@ -51,6 +51,16 @@ def fixture : Package :=
           if let .str text :: _ := call.arguments then
             call.target.replaceSelections text }
 
+/-- A fixture that registers a second method, `other`, shown as `O`, with
+`\o` giving `ø` and nothing else. Installed before `fixture`, it leaves
+`test` the latest method, the one `toggle-input-method` turns on. -/
+def otherFixture : Package :=
+  { name := "other-fixture"
+    setup :=
+      Extension.add
+        ({  name := "other", short := "O"
+            entries := #[{ keys := "\\o", translations := #["ø"] }] } : InputMethodsApi.Method) }
+
 /-- A driver over the package and `fixture`, once `toggle-input-method` has
 turned the method on in buffer 0. -/
 def methodOnDriver : Option TestDriver :=
@@ -142,6 +152,22 @@ def inputMethodsChecks : List Check :=
             let state := (driver.loop.state.setValue ⟨0⟩ InputMethod.bufferLocal gone.encode).2
             let typed := keysFed { driver with loop := { driver.loop with state } } "\\ a"
             driverText typed == some "\\a" && typed.loop.state.composing.isNone },
+    { name :=
+        "input-method-key composes with the method its call's argument names, the one the loop routed the key for, and does not read the buffer's method again: with test on in the buffer and the argument naming other, \\, o and Space commit ø"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, otherFixture, fixture]).any fun driver =>
+            let on := hostedRan driver { command := InputMethodsApi.toggleName }
+            let keys := on.keys
+            let naming : Loop.Keys TestScheme.scheme :=
+              { keys with
+                command? := fun name =>
+                  (keys.command? name).map fun run =>
+                    if name == InputMethod.keyCommand then fun call =>
+                      run { call with arguments := [.str "other"] }
+                    else run }
+            ((on.loop.state.buffer? ⟨0⟩).bind InputMethod.active?).map (·.name) == some "test" &&
+              driverText (keysFed { on with keys := naming } "\\ o SPC") == some "ø" },
     { name :=
         "the segment input-method shows the buffer's method's short name in mode-line.secondary while it is on, and nothing once it is off"
       run :=

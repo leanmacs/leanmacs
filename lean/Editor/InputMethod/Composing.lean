@@ -16,7 +16,10 @@ it and the call a method makes are in `Editor/InputMethod.lean`, above
 - **`keyCommand`** is the name the core runs a key routed to the buffer's
   method under. A package registers the method's engine there
   (`packages/input-methods`), as a package registers completion at point's
-  `at-point-triggered`. With none registered, no key is routed.
+  `at-point-triggered`. With none registered, no key is routed. The core
+  runs it with the buffer's method's name (`Active.name`) as its one
+  argument, the method it read to route the key, so the command composes
+  with that method and reads no buffer of its own.
 - **`bufferLocal`** is the buffer-local value a method is on under: an
   `Active` kept as a plain tree (`Active.encode`). `Value.null` means the
   method was turned off, and no value that it was never set. `Active.decode?`
@@ -48,7 +51,7 @@ namespace InputMethod
 
 /-- The name of the command the loop runs for a key routed to the buffer's
 input method (`InputMethod.routes?`): the method's engine, which a package
-registers. -/
+registers. It is run with the method's name as its one argument. -/
 def keyCommand : String :=
   "input-method-key"
 

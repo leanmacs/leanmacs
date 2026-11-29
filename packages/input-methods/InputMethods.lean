@@ -15,12 +15,16 @@ under the names the interface package `input-methods-api` declares:
 
 - **`input-method-key`** (`keyCommand`), which the loop runs for each key
   routed to the buffer's input method (`Editor/InputMethod.lean`): a thin
-  adapter over the pure engine (`InputMethods/Quail.lean`). It reads the
-  buffer's method (`InputMethod.active?`) and resolves it over the values
-  registered at `InputMethodsApi.Method` (`Method.resolve`), decodes what
-  it is composing in the view, makes one call to `Quail.feed`, and hands
-  the answer to the loop (`InputMethod.compose`). A method that resolves to
-  nothing hands the key on with nothing composed.
+  adapter over the pure engine (`InputMethods/Quail.lean`). It resolves
+  the method its call's one argument names over the values registered at
+  `InputMethodsApi.Method` (`Method.resolve`), decodes what it is composing
+  in the view, makes one call to `Quail.feed`, and hands the answer to the
+  loop (`InputMethod.compose`). The argument is the core's: the loop names
+  the buffer's method, the one it read to route the key
+  (`InputMethod.active?`, `Loop.composeKey`), so which method a key goes to
+  is decided once, in the core, and the command reads no buffer of its
+  own. A method that resolves to nothing, or a call that names none, hands
+  the key on with nothing composed.
 - **`toggle-input-method`** (`toggle`), Emacs's `toggle-input-method` with
   `default-input-method` the latest method registered
   (`Method.latest?`): it turns that method on in the buffer, saying
@@ -61,8 +65,9 @@ def keyCommand (call : Call) : EditorM Unit := do
   let key := call.keys.headD { logical := .unidentified }
   let methods ← Extension.values InputMethodsApi.Method
   let method :=
-    (InputMethod.active? call.target.buffer).bind fun active =>
-      InputMethodsApi.Method.resolve methods active.name
+    match call.arguments with
+    | [.str name] => InputMethodsApi.Method.resolve methods name
+    | _ => none
   let some method := method | InputMethod.compose { state := none, handOn := true }
   let composing := composingIn (← editorState) call.target.window.id
   InputMethod.compose (Quail.feed (Quail.Table.of method) composing key)
