@@ -224,17 +224,23 @@ def renderedProbe : String :=
 /-- The name of the check's command that says, in the echo area, whether
 the buffer's parts over the extent of the item its second word names, of
 the conversation its first names, are exactly the document its buffer
-keeps for it, lowered (`Doc.richText`), its fold keys scoped by the item
+keeps for it, as the view is handed it (`Rendered.described`: lowered,
+its URLs guarded), its fold keys scoped by the item
 and moved to the item's first byte (`Redraw.Shown.starts`); then the
 item's link targets and its count of stops: `item-parts: <bool>, links
 [<target>, …], stops <k>`, or `item-parts: none`. -/
 def itemPartsProbe : String :=
   "test-probe-item-parts"
 
-/-- A link's target as a probe says it: `url <url>`, or `location <path>`. -/
+/-- A link's target as a probe says it: `url <url>`, `location <path>`, or
+`command <name> <first string argument>`. -/
 def targetText : LinkTarget → String
   | .url url => s!"url {url}"
   | .location path _ _ => s!"location {path}"
+  | .command invocation =>
+    match invocation.arguments with
+    | .str first :: _ => s!"command {invocation.command} {first}"
+    | _ => s!"command {invocation.command}"
   | _ => "other"
 
 /-- The parts of `rich` that lie in the bytes `start` to `stop`, the text
@@ -304,7 +310,10 @@ def itemPartsText (conversation : Acp.Conversation) (id : BufferId) (index : Nat
       indents := buffer.indents }
   let within := partsWithin held start (start + extent.bytes)
   let expected :=
-    { (ConversationView.scope (Acp.Conversation.itemKey index) doc.richText).shift start with
+    {
+      (ConversationView.scope (Acp.Conversation.itemKey index)
+            (Acp.Conversation.Rendered.described doc)).shift
+        start with
       text := "" }
   let targets := within.links.toList.map (targetText ·.target)
   return s!"item-parts: {within == expected}, links [{", ".intercalate targets}], stops {within.stops.size}"

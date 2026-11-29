@@ -1,3 +1,4 @@
+import Acp.Conversation.References
 import Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.State
 import AcpTest.Check
@@ -33,8 +34,12 @@ alike (**criterion 2**, acp's half); `kept` gives a document's
 description only when its source is the item's text; and an agent's
 `file:` links (`agent-file-links.md`), in a prompt and a message, link to
 their paths' locations and none to a URL the system opener is handed, an
-`https` link still to its URL (`Rendered.options`). The test driver's
-root, `AcpTest/Model.lean`, runs them.
+`https` link still to its URL in the document (`Rendered.options`); and
+the description `renderItems` and `kept` give for them holds no URL
+target, the `https` link the guarded `agent-open-url` command with its
+destination and the `file:` links still locations (`Rendered.described`,
+agent-chat-interface phase 6). The test driver's root,
+`AcpTest/Model.lean`, runs them.
 -/
 
 namespace AcpTest
@@ -47,6 +52,26 @@ open Acp.Conversation
 /-- A conversation of the workspace `/work/example` whose items are `items`. -/
 def holding (items : Array Item) : Acp.Conversation :=
   { example1 with items }
+
+/-- `target` in words: `url <url>`, `location <path> <row>`, `command
+<name> <arguments>` or `reference <scheme>:<rest>`. -/
+def targetWords : LinkTarget → String
+  | .url url => s!"url {url}"
+  | .location path row _ => s!"location {path} {row}"
+  | .command invocation =>
+    let arguments :=
+      invocation.arguments.map fun
+        | .str value => value
+        | argument => toString (repr argument)
+    s!"command {" ".intercalate (invocation.command :: arguments)}"
+  | .reference scheme rest => s!"reference {scheme}:{rest}"
+
+/-- Each link of `rich` as the text it is over, `=`, and its target in words
+(`targetWords`), joined by `; `. -/
+def linkWords (rich : RichText) : String :=
+  "; ".intercalate
+    (rich.links.toList.map fun link =>
+      s!"{RichText.bytes rich.text link.start link.stop}={targetWords link.target}")
 
 /-- The buffer `conv`, which the commands render into: the one there is, or
 a new read-only one shown in `call`'s window. -/
@@ -78,7 +103,10 @@ def keepAnswer (conv : BufferId) (answer : Option Editor.RichText) : EditorM Uni
   in one whose item 0 has another, as `other-kept`;
 - `files`: a conversation of a prompt and a message of
   `agent-file-links.md`'s text rendered whole (`renderItems`), kept as
-  items 0 and 1. -/
+  items 0 and 1;
+- `guarded`: the same conversation rendered whole, then read with `kept`,
+  each of the four descriptions' links in words (`linkWords`) as the value
+  `guarded`, joined by ` | `. -/
 def renderedCommands : List (String × Dispatched) :=
   let root := example1.root
   [("stream", fun call => do
@@ -128,6 +156,16 @@ def renderedCommands : List (String × Dispatched) :=
       discard <|
           Rendered.renderItems conv (holding #[.prompt text none, .message (some "msg-1") text])
             #[0, 1]
+      return none),
+    ("guarded", fun call => do
+      let some conv ← convBuffer call | return none
+      let text := Test.Markdown.agentFileLinks.source
+      let conversation := holding #[.prompt text none, .message (some "msg-1") text]
+      let rendered ← Rendered.renderItems conv conversation #[0, 1]
+      let kept ← Rendered.kept conv conversation
+      let described :=
+        [rendered 0, rendered 1, kept 0, kept 1].map fun rich => (rich.map linkWords).getD "none"
+      discard <| conv.setValue "guarded" (.str (" | ".intercalate described))
       return none)]
 
 /-- A driver whose window shows an empty buffer, with each of
@@ -140,7 +178,7 @@ def renderedDriver : Option TestDriver :=
       dispatchKeys
         [("C-c s", invoke "stream"), ("C-c c", invoke "chunk"), ("C-c o", invoke "other"),
           ("C-c u", invoke "unknown"), ("C-c a", invoke "alike"), ("C-c k", invoke "kept"),
-          ("C-c f", invoke "files")]
+          ("C-c f", invoke "files"), ("C-c g", invoke "guarded")]
         renderedCommands with
       registered := { languages := Language.shipped.toList } }
   let model := { editorModel with syntaxTree := { once := Test.Markdown.canned } }
@@ -279,6 +317,16 @@ def renderedChecks : List Check :=
                   linkOver doc "the diagram" == some (.location "/tmp/z.app" 0 0) &&
                   linkOver doc "the guide" == some (.url "https://example.com/guide") &&
                   !doc.description.links.any (fileUrl ·.target))
-            s!"{repr targets}" }]
+            s!"{repr targets}" },
+    { name :=
+        "the description an item renders to holds no URL target: the agent's https link is the open-url command with its destination, its file: links still locations"
+      run := do
+        let described :=
+          "README.md=location /tmp/x.command 0; file:///tmp/y.command=location /tmp/y.command 0; " ++
+            "the diagram=location /tmp/z.app 0; " ++
+            s!"the guide=command {References.openUrlName} https://example.com/guide"
+        let expected := " | ".intercalate (List.replicate 4 described)
+        let seen := (renderedFed "C-c g").bind (convValue · "guarded")
+        saw (seen == some (.str expected)) s!"{repr seen}" }]
 
 end AcpTest

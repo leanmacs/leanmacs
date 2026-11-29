@@ -798,7 +798,8 @@ def renderedChecks (context : HostContext) (packages : Array Package) : List Che
             return false
           let stops := (numberAfter parts "stops ").getD 0
           saw
-              (says parts "item-parts: true" && says parts "url https://agentclientprotocol.com" &&
+              (says parts "item-parts: true" &&
+                says parts "command agent-open-url https://agentclientprotocol.com" &&
                 stops ≥ 1 &&
                 says rendered "rendered: 3")
               s!"parts {parts}; rendered {rendered}" },

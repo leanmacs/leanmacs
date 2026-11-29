@@ -67,8 +67,9 @@ test modules and runs their checks:
   the core's chain's with its count of block renders, documents kept apart
   by index, a refused parse dropping its document, a prompt and a message
   of one text rendered alike, what `kept` reads, and an agent's `file:`
-  links made locations, never URLs for the system opener
-  (`Acp/Conversation/Rendered.lean`);
+  links made locations, never URLs for the system opener, and the
+  description handed the view holding no URL target, an `https` link the
+  guarded open-url command (`Acp/Conversation/Rendered.lean`);
 - `referencesChecks`: every URL target of an agent's description made the
   open-url command with its destination, every other target kept; a tool
   output row's references resolved against the root at the row's offsets,

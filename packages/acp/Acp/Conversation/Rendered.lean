@@ -1,3 +1,4 @@
+import Acp.Conversation.References
 import Acp.Conversation.Render
 import Editor.Markdown.View
 
@@ -35,7 +36,12 @@ field as data (`Rendered`, `Acp/Conversation/Render.lean`).
   stream too, and a prompt is rendered as a message is, while a link's text
   hides its destination. The document keeps the option, so an extended one
   follows its tail's links alike. Any other URL (`https`, `mailto`) is
-  still a URL.
+  still a URL in the document, but the description the view is handed
+  (`described`, which `renderItem` and `kept` give) has every URL target
+  guarded (`References.guardUrls`, `Acp/Conversation/References.lean`):
+  the command `agent-open-url <url>`, which shows the whole destination in
+  `Open <url>? (y or n) ` and opens it only on `y` (agent-chat-interface
+  phase 6), whatever the link's text said.
 - **A refused parse** drops the item's document and answers none, so the
   reader shows the text as one plain line, as before the view rendered
   Markdown: a parse is refused before the declared grammars' registration
@@ -88,6 +94,13 @@ its path, never handed to the system opener. -/
 def options (root : String) : Options :=
   { root := some ⟨root⟩, fileUrls := .location }
 
+/-- The description an item's document `doc` gives the view: its rich text
+with every URL target guarded (`References.guardUrls`), so following one
+asks before it is opened ("Agent text launches nothing", in the module
+docs). The document itself, the core's, keeps its URLs. -/
+def described (doc : Doc) : RichText :=
+  References.guardUrls doc.richText
+
 /-- Renders `text`, the item at `index`'s, as Markdown with `options`, from
 the document the buffer `id` keeps for it (`step`), and keeps the result;
 answers its description, or none with the item's document dropped when the
@@ -106,7 +119,7 @@ def renderItem (id : BufferId) (root : String) (index : Nat) (text : String) :
   match made with
   | .ok doc =>
     discard <| id.keepDocument key (some doc)
-    return some doc.richText
+    return some (described doc)
   | .error _ =>
     discard <| id.keepDocument key .none
     return .none
@@ -132,7 +145,7 @@ def kept (id : BufferId) (conversation : Conversation) : EditorM Rendered := do
     if let some text := markdownOf? item then
       if let some doc← id.document? (itemKey index) then
         if doc.source == text then
-          found := found.push (index, doc.richText)
+          found := found.push (index, described doc)
   return fun index => (found.find? (·.1 == index)).map (·.2)
 
 end Acp.Conversation.Rendered
