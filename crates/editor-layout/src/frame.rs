@@ -2210,6 +2210,47 @@ mod tests {
     }
 
     #[test]
+    fn a_texts_spans_are_drawn_on_its_own_bytes_on_both_sides_of_a_preedit_and_not_on_it() {
+        // With the cursor at 3: `tab` before it, `face` across it, and
+        // `tab` again from it, over `face`.
+        let spans = FixedSpans::new(&["tab", "face"], vec![(0..2, 0), (2..5, 1), (3..4, 0)]);
+        let laid = composing(
+            &mut preedit_layout(),
+            vec![with_spans(view("abcdefgh", 20, 64, 0, &[(3, 3)]), &spans)],
+            Some(ViewId(1)),
+            Some("xy"),
+        )
+        .remove(0);
+        let red = paint(RED, BASE_BACKGROUND);
+        let green = paint(GREEN, BASE_BACKGROUND);
+        // `abc` `xy` `defgh`: the spans on `abc` and on `defgh` moved on
+        // by the preedit, and only the underline on `xy`.
+        assert_eq!(
+            laid.rows[0].runs,
+            [
+                (0..2, red),
+                (2..3, green),
+                (3..5, UNDERLINED),
+                (5..6, red),
+                (6..7, green),
+                (7..10, PLAIN),
+            ]
+        );
+        // As if `xy` were typed at the cursor, the spans moved by hand.
+        let typed_spans = FixedSpans::new(
+            &["tab", "face"],
+            vec![(0..2, 0), (2..3, 1), (5..7, 1), (5..6, 0)],
+        );
+        let typed = decorated(
+            with_spans(view("abcxydefgh", 20, 64, 0, &[(5, 5)]), &typed_spans),
+            &[(3..5, "preedit")],
+        );
+        let typed = composing(&mut preedit_layout(), vec![typed], None, None).remove(0);
+        assert_eq!(laid.rows[0].line, typed.rows[0].line);
+        assert_eq!(laid.rows[0].runs, typed.rows[0].runs);
+    }
+
+    #[test]
     fn a_preedit_is_drawn_only_in_the_focused_view() {
         let one = view("ab\ncd", 10, 64, 0, &[(1, 1)]);
         let two = View {
