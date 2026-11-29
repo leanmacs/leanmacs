@@ -7180,6 +7180,28 @@ def eventsFed {scheme : InputScheme} (driver : Loop.Driver scheme) (events : Lis
 def toyComposing : InputMethod.Composing :=
   { view := ⟨0⟩, state := .str "\\" }
 
+/-- The input method of the cursor checks, as fixed answers: `<` commits
+`⟨⟩` leaving the cursor 1 character back, `a` does the same and hands `a`
+on, and any other key is handed on. -/
+def bracketing (key : Key) : InputMethod.Outcome :=
+  match key.printed? with
+  | some "<" => { state := none, commit := "⟨⟩", cursorBack := 1 }
+  | some "a" => { state := none, commit := "⟨⟩", cursorBack := 1, handOn := true }
+  | _ => { state := none, handOn := true }
+
+/-- The keys of the cursor checks under the test scheme: `C-c c`
+(`cursors`) types `ab` and leaves two cursors, before `a` and before `b`,
+and `C-c r` (`read-only`) makes the buffer read-only. -/
+def bracketBase : Loop.Keys TestScheme.scheme :=
+  dispatchKeys [("C-c c", invoke "cursors"), ("C-c r", invoke "read-only")]
+    [("cursors", fun call => do
+        Loop.insert call.target "ab"
+        call.target.select { ranges := #[⟨0, 0⟩, ⟨1, 1⟩] }
+        return none),
+      ("read-only", fun call => do
+        discard <| call.target.window.buffer.setReadOnly true
+        return none)]
+
 /-- The checks of the input-method stage in the loop (`Editor/Loop.lean`,
 "Input methods"): which keys go to the method, what the loop does with its
 answer, how the operating system's input method and the reconciler drop a
@@ -7446,6 +7468,35 @@ def inputMethodLoopChecks : List Check :=
               loop.state.echo == s!"input-method-key: {Loop.methodWrites}" &&
               Loop.methodWrites == "writes a store, which the input method's command cannot" &&
               model.texts.contents == #[""]
-          | none => false }]
+          | none => false },
+    { name :=
+        "a commit with cursorBack 1 of ⟨⟩ leaves the buffer ⟨⟩ and each cursor 3 bytes back, between the brackets: with one cursor, and with two"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "<",
+            fed (withMethod bracketBase (some (answering bracketing))) "C-c c <" with
+          | some one, some two =>
+            methodText one == some "⟨⟩" && ((showing one).bind (·.cursors)) == some #[⟨3, 3⟩] &&
+              methodText two == some "⟨⟩a⟨⟩b" &&
+              ((showing two).bind (·.cursors)) == some #[⟨3, 3⟩, ⟨10, 10⟩]
+          | _, _ => false },
+    { name :=
+        "a commit with cursorBack that hands its key on types the key at the moved cursor: ⟨⟩ with back 1, then a handed on, gives ⟨a⟩"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "a" with
+          | none => false
+          | some driver =>
+            methodText driver == some "⟨a⟩" &&
+              ((showing driver).bind (·.cursors)) == some #[⟨4, 4⟩] },
+    { name :=
+        "a dropped commit moves no cursor: in a read-only buffer, < commits nothing and the two cursors stay where they were"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "C-c c C-c r <" with
+          | none => false
+          | some driver =>
+            methodText driver == some "ab" &&
+              ((showing driver).bind (·.cursors)) == some #[⟨0, 0⟩, ⟨1, 1⟩] }]
 
 end ModelTest

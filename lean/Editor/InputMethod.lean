@@ -46,7 +46,9 @@ every key does.
 `compose outcome` is the one state request a method's command makes
 (`StateRequest.compose`): what it answers the key with
 (`InputMethod.Outcome`). The loop carries it out once the command has run
-to its end.
+to its end. An answer whose commit leaves the cursor inside it
+(`Outcome.cursorBack`) has each cursor moved back by `backBytes`, the
+bytes of that many of the commit's last characters.
 
 ## Where an addition goes
 
@@ -91,6 +93,13 @@ def dropped (state : EditorState) : EditorState :=
     { state with
       composing := none, preedit := none, echo := "" }
   else state
+
+/-- The UTF-8 bytes of the last `back` characters of `text`, the whole of it
+when `back` is past its length: how far the loop moves each cursor back
+after a commit of `text` with `Outcome.cursorBack` `back`, since a
+selection's ends are byte offsets. -/
+def backBytes (text : String) (back : Nat) : Nat :=
+  (String.ofList (text.toList.drop (text.length - min back text.length))).utf8ByteSize
 
 /-- Records what the input method's command answers the key it was handed
 with ("The call", in the module docs): the loop carries it out once the

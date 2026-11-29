@@ -32,13 +32,15 @@ open Editor
 open Editor.Test
 
 /-- The method the fixture registers: `test`, shown as `T`, with `\to`,
-`\a`, `\and` and `\v`, which has three translations. -/
+`\a`, `\and`, `\v`, which has three translations, and `\<>`, which leaves
+the cursor between its brackets. -/
 def fixtureMethod : InputMethodsApi.Method :=
   { name := "test", short := "T"
     entries :=
       #[{ keys := "\\to", translations := #["→"] }, { keys := "\\a", translations := #["α"] },
         { keys := "\\and", translations := #["∧"] },
-        { keys := "\\v", translations := #["a", "b", "c"] }] }
+        { keys := "\\v", translations := #["a", "b", "c"] },
+        { keys := "\\<>", translations := #["⟨$CURSOR⟩"] }] }
 
 /-- The fixture: it registers `fixtureMethod` and the test scheme's
 `self-insert`, which replaces what the selection covers with its
@@ -94,6 +96,13 @@ def inputMethodsChecks : List Check :=
               ((showing driver).bind (·.cursors)) == some #[⟨3, 3⟩] &&
               preeditOf driver == none &&
               driver.loop.state.composing.isNone },
+    { name :=
+        "with \\<> → ⟨$CURSOR⟩, typing \\, <, > and then the character key \" \" leaves ⟨⟩ with the cursor at byte 3, between the brackets"
+      run :=
+        pure <|
+          (typedOn "\\ < > SPC").any fun driver =>
+            driverText driver == some "⟨⟩" &&
+              ((showing driver).bind (·.cursors)) == some #[⟨3, 3⟩] },
     { name :=
         "while \\t is pending, the published scene's preedit is \\t and the buffer's text is as it was"
       run :=

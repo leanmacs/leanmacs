@@ -3591,14 +3591,18 @@ def named (line : String) (keyword : Nat) : Option String :=
   let name := (line.drop keyword).trimAscii.toString
   if name.isEmpty then none else some name
 
-/-- The logical key a `key` directive names: one character, or a named key
-in angle brackets (`<Escape>`). -/
+/-- The logical key a `key` directive names: one character, `SPC` for the
+space character `" "`, which is what a window reports for Space and how the
+key notation writes it (`Editor/Key/Notation.lean`), or a named key in angle
+brackets (`<Escape>`; `<Space>` is the named key, not the character). -/
 def logicalKey? (part : String) : Except String LogicalKey :=
   if part.length == 1 then .ok (.character part)
   else
-    if part.length > 2 && part.startsWith "<" && part.endsWith ">" then
-      .ok (.named ⟨((part.drop 1).dropEnd 1).toString⟩)
-    else .error s!"`{part}` is not a key: expected one character or a <Name>"
+    if part == "SPC" then .ok (.character " ")
+    else
+      if part.length > 2 && part.startsWith "<" && part.endsWith ">" then
+        .ok (.named ⟨((part.drop 1).dropEnd 1).toString⟩)
+      else .error s!"`{part}` is not a key: expected one character, SPC or a <Name>"
 
 /-- The physical key a `key` directive names: a W3C UI Events code, or `-`
 for none. -/

@@ -366,3 +366,13 @@ path = "fold-commands"
 [[require]]
 name = "input-methods"
 path = "input-methods"
+
+# Lean's abbreviation table, vendored at a pinned commit, as the input
+# method `lean` with the leader `\` (unicode-input phase 3), registered at
+# input-methods-api's extension point. It registers no command and no
+# segment. It registers last, so no earlier package's order moves, and so
+# `lean` is the latest method registered, the one `toggle-input-method`
+# turns on with no config.
+[[require]]
+name = "lean-input"
+path = "lean-input"

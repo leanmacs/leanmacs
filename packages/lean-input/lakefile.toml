@@ -1,0 +1,66 @@
+# Lean's abbreviation table, as the input method `lean`
+# (docs/design/keymaps-and-modes.md, "Input methods"): the abbreviations
+# file of the Lean 4 VS Code extension, vendored at a pinned commit
+# (upstream/README.md), read at build time and registered at
+# input-methods-api's extension point `InputMethodsApi.Method` with the
+# leader `\`. A default package, a Lake package outside the core that the
+# default package set requires (../lakefile.toml; docs/design/packages.md,
+# "The package set and its build"). The gate's package steps build, test,
+# lint, format-check and run it headless through the fixture set, which
+# requires the default set (tools/package-set.sh), and review holds what it
+# imports of the core to the rule in `.agents/rules/structure.md`.
+#
+# - `LeanInput` is the package's library: `LeanInput.lean`, the method and
+#   how the file is read; `LeanInput/Abbreviations.lean`, the vendored file
+#   read with `include_str` and its commit; `LeanInput/Compiled.lean`, the
+#   `Package` value; and its entry module `LeanInput/EditorPackage.lean`,
+#   which the package-set build reads.
+# - `lean-input-test` is its test driver (`lake test`): the tests that need
+#   no Rust library, rooted at `LeanInputTest/Model.lean`. It is no default
+#   target, as the core's `model-test` is not: `mise run lean` links with
+#   the system compiler, which this executable has no flags for.
+# - `LeanInputTest` holds the test modules.
+# - `tests/headless/` holds its headless fixtures.
+# - `upstream/` holds the vendored file, its licence and the note of its
+#   commit, inside this Lake package so `include_str` never reaches outside
+#   it.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that. It
+# registers a method and nothing else, so it requires `input-methods-api`
+# and not `input-methods`.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/lean-input update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "lean-input"
+testDriver = "«lean-input-test»"
+defaultTargets = ["LeanInput", "LeanInputTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package whose extension point the method is registered at.
+[[require]]
+name = "input-methods-api"
+path = "../input-methods-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "LeanInput"
+globs = ["LeanInput.*"]
+
+[[lean_lib]]
+name = "LeanInputTest"
+globs = ["LeanInputTest.+"]
+
+[[lean_exe]]
+name = "lean-input-test"
+root = "LeanInputTest.Model"

@@ -49,6 +49,18 @@ they print), and shows it as the preedit.
   none are left the composition ends, and nothing is deleted.
 - **Any other key** extends nothing: what is pending is committed as above,
   and the key is handed on.
+- **A translation that leaves the cursor inside it** (one whose text held
+  `$CURSOR`, `InputMethodsApi.Translation`) commits its text, and the
+  answer's `cursorBack` is its `back` when it is the last thing committed
+  (`Committed`); text typed after it in the same commit leaves the cursor
+  at the commit's end, back 0. The guidance shows its text.
+
+## The table
+
+`Table` is the tries of the values the method resolved over, latest first
+(`InputMethodsApi.Method.Resolved`): a complete match is the first layer's
+entry of the keys, and keys extend when any layer has a longer entry. Each
+lookup walks one node per key character in each layer.
 
 ## The state
 
@@ -67,23 +79,29 @@ open Editor
 def pageSize : Nat :=
   9
 
-/-- A method's table, as the engine looks keys up in it. -/
+/-- A method's table, as the engine looks keys up in it: the tries of the
+values the method resolved over, latest first
+(`InputMethodsApi.Method.Resolved`). -/
 structure Table where
-  /-- The entries, as the method resolved them. -/
-  entries : Array InputMethodsApi.Entry
+  /-- The tries, the latest first. -/
+  layers : Array InputMethodsApi.Table
 
-/-- The table of `method`. -/
-def Table.of (method : InputMethodsApi.Method) : Table :=
-  { entries := method.entries }
+/-- The table of `method`, as it resolved. -/
+def Table.of (method : InputMethodsApi.Method.Resolved) : Table :=
+  { layers := method.layers }
 
-/-- The translations of the entry whose keys are `keys`, if one has any. -/
-def Table.complete? (table : Table) (keys : String) : Option (Array String) :=
-  (table.entries.find? fun entry => entry.keys == keys && !entry.translations.isEmpty).map
-    (·.translations)
+/-- The table of `entries` alone, one layer. -/
+def Table.ofEntries (entries : Array InputMethodsApi.Entry) : Table :=
+  { layers := #[InputMethodsApi.Table.ofEntries entries] }
 
-/-- Whether an entry longer than `keys` starts with them. -/
+/-- The translations of the entry whose keys are `keys`, in the first layer
+that has one, if it has any. -/
+def Table.complete? (table : Table) (keys : String) : Option (Array InputMethodsApi.Translation) :=
+  (table.layers.findSome? (·.complete? keys)).filter (!·.isEmpty)
+
+/-- Whether an entry longer than `keys` starts with them, in any layer. -/
 def Table.extends? (table : Table) (keys : String) : Bool :=
-  table.entries.any fun entry => entry.keys.length > keys.length && entry.keys.startsWith keys
+  table.layers.any (·.extends? keys)
 
 /-- Whether `keys` are the start of an entry, or one: what may be pending. -/
 def Table.starts? (table : Table) (keys : String) : Bool :=
@@ -91,9 +109,39 @@ def Table.starts? (table : Table) (keys : String) : Bool :=
 
 /-- The longest prefix of `keys` that is a complete match, as its length
 in characters and its translations; none when no prefix is. -/
-def Table.longestPrefix? (table : Table) (keys : String) : Option (Nat × Array String) :=
+def Table.longestPrefix? (table : Table) (keys : String) :
+    Option (Nat × Array InputMethodsApi.Translation) :=
   (List.range keys.length).reverse.findSome? fun index =>
     (table.complete? (String.ofList (keys.toList.take (index + 1)))).map (index + 1, ·)
+
+/-- What a method has committed so far in one answer: the text, and the
+characters at its end the cursor is left before, the `back` of its last
+translation when nothing was typed after it ("The rules", in the module
+docs). -/
+structure Committed where
+  /-- The text committed. -/
+  text : String := ""
+  /-- The characters at the end of `text` the cursor is left before. -/
+  back : Nat := 0
+  deriving BEq, Repr
+
+/-- `committed` with the text `typed` typed after it: the cursor is left
+after it, unless nothing was typed. -/
+def Committed.typed (committed : Committed) (typed : String) : Committed :=
+  if typed.isEmpty then committed else { text := committed.text ++ typed }
+
+/-- `committed` with `translation` committed after it, the cursor left as
+the translation leaves it. -/
+def Committed.translated (committed : Committed) (translation : InputMethodsApi.Translation) :
+    Committed :=
+  if translation.text.isEmpty then committed
+  else { text := committed.text ++ translation.text, back := translation.back }
+
+/-- `committed` with `next` committed after it, the cursor left as `next`
+leaves it, unless it is empty. -/
+def Committed.append (committed next : Committed) : Committed :=
+  if next.text.isEmpty then committed
+  else { text := committed.text ++ next.text, back := next.back }
 
 /-- What a method composes: its pending keys, as the text they print, and
 the page of candidates shown, counted from 0. Nothing is pending when the
@@ -141,7 +189,7 @@ def pagesOf (count : Nat) : Nat :=
 
 /-- The translations on the page `page` of `translations`, wrapped to the
 pages there are. -/
-def pageOf (translations : Array String) (page : Nat) : Array String :=
+def pageOf {α : Type} (translations : Array α) (page : Nat) : Array α :=
   let page := page % max 1 (pagesOf translations.size)
   translations.extract (page * pageSize) ((page + 1) * pageSize)
 
@@ -154,64 +202,72 @@ def guidance? (table : Table) (state : State) : Option Guidance := do
     let pages := pagesOf translations.size
     some {
           pending := state.pending, page := state.page % pages, pages
-          shown := pageOf translations state.page }
+          shown := (pageOf translations state.page).map (·.text) }
   else
     none
 
-/-- What the method answers when it composes `state` and commits `commit`:
-its preedit is the pending keys, with the guidance they show; composing
-nothing when nothing is pending. -/
-def composing (table : Table) (state : State) (commit : String := "") : InputMethod.Outcome :=
-  if state.pending.isEmpty then { state := none, commit }
+/-- What the method answers when it composes `state` and commits `commit`,
+leaving the cursor as it says: its preedit is the pending keys, with the
+guidance they show; composing nothing when nothing is pending. -/
+def composing (table : Table) (state : State) (commit : Committed := {}) : InputMethod.Outcome :=
+  if state.pending.isEmpty then { state := none, commit := commit.text, cursorBack := commit.back }
   else
-    { state := some state.encode, preedit := state.pending, commit
+    { state := some state.encode, preedit := state.pending, commit := commit.text
+      cursorBack := commit.back
       guidance := ((guidance? table state).map (·.text)).getD "" }
+
+/-- What the method answers when it commits `commit`, leaving the cursor as
+it says, composes nothing after, and hands the key on when `handOn` says. -/
+def committing (commit : Committed) (handOn : Bool := false) : InputMethod.Outcome :=
+  { state := none, commit := commit.text, cursorBack := commit.back, handOn }
 
 /-- What `keys` come to once a key extends nothing ("The rules", in the
 module docs): the text committed, and what is left pending once the rest is
 fed again from nothing. The longest complete match among the prefixes of
 `keys` is committed, as its first translation on the page `page` when it
 is the whole of them; with none, `keys` are committed as typed. -/
-def settle (table : Table) (keys : String) (page : Nat := 0) : String × String :=
+def settle (table : Table) (keys : String) (page : Nat := 0) : Committed × String :=
   go (keys.length + 1) keys page
 where
   /-- `settle` with `fuel` steps left, each on fewer keys than the last. -/
-  go : Nat → String → Nat → String × String
-    | 0, keys, _ => (keys, "")
+  go : Nat → String → Nat → Committed × String
+    | 0, keys, _ => ({ text := keys }, "")
     | fuel + 1, keys, page =>
       match table.longestPrefix? keys with
-      | none => (keys, "")
+      | none => ({ text := keys }, "")
       | some (length, translations) =>
         let shown := if length == keys.length then pageOf translations page else translations
         let rest := String.ofList (keys.toList.drop length)
+        let first : Committed :=
+          (shown[0]?).elim {} fun translation => ({} : Committed).translated translation
         rest.toList.foldl (fun (committed, pending) char => typed fuel committed pending char)
-          ((shown[0]?).getD "", "")
+          (first, "")
   /-- `char`, fed from what is pending, `pending`, after `committed`: added
   to what is pending when that starts an entry, typed when nothing is
   pending, and otherwise fed again once what is pending is settled. -/
-  typed : Nat → String → String → Char → String × String
-    | 0, committed, pending, char => (committed ++ pending.push char, "")
+  typed : Nat → Committed → String → Char → Committed × String
+    | 0, committed, pending, char => (committed.typed (pending.push char), "")
     | fuel + 1, committed, pending, char =>
       if table.starts? (pending.push char) then (committed, pending.push char)
       else
-        if pending.isEmpty then (committed.push char, "")
+        if pending.isEmpty then (committed.typed (String.singleton char), "")
         else
           let (settled, rest) := go fuel pending 0
-          typed fuel (committed ++ settled) rest char
+          typed fuel (committed.append settled) rest char
 
 /-- What `keys` all come to once nothing more is pending: everything
 settled, and settled again, until nothing is left. -/
-def flush (table : Table) (keys : String) : String :=
+def flush (table : Table) (keys : String) : Committed :=
   go (keys.length + 1) keys
 where
   /-- `flush` with `fuel` rounds left. -/
-  go : Nat → String → String
-    | 0, keys => keys
+  go : Nat → String → Committed
+    | 0, keys => { text := keys }
     | fuel + 1, keys =>
-      if keys.isEmpty then ""
+      if keys.isEmpty then {}
       else
         let (committed, rest) := settle table keys
-        committed ++ go fuel rest
+        committed.append (go fuel rest)
 
 /-- Whether `key` is `<Space>`: the character `" "` with no modifier but
 Shift. -/
@@ -234,18 +290,18 @@ def isControl (key : Key) (char : String) : Bool :=
 /-- What is left pending, `rest`, after `committed`, once it is settled
 until the text `text` added to it starts an entry or nothing is left: the
 text committed, and what is left pending. -/
-def settledFor (table : Table) (committed rest text : String) : String × String :=
+def settledFor (table : Table) (committed : Committed) (rest text : String) : Committed × String :=
   go (rest.length + 1) committed rest
 where
   /-- `settledFor` with `fuel` rounds left, each on fewer keys than the
   last. -/
-  go : Nat → String → String → String × String
-    | 0, committed, rest => (committed ++ rest, "")
+  go : Nat → Committed → String → Committed × String
+    | 0, committed, rest => (committed.typed rest, "")
     | fuel + 1, committed, rest =>
       if rest.isEmpty || table.starts? (rest ++ text) then (committed, rest)
       else
         let (settled, left) := settle table rest
-        go fuel (committed ++ settled) left
+        go fuel (committed.append settled) left
 
 /-- What the method answers `key` with once what is pending, `pending`,
 extends nothing with it ("The rules", in the module docs): `pending`
@@ -258,10 +314,10 @@ def afresh (table : Table) (pending : String) (page : Nat) (key : Key) : InputMe
     let (committed, rest) := settle table pending page
     let (committed, rest) := settledFor table committed rest text
     if table.starts? (rest ++ text) then composing table { pending := rest ++ text } committed
-    else { state := none, commit := committed, handOn := true }
+    else committing committed (handOn := true)
   | none =>
     let (committed, rest) := settle table pending page
-    { state := none, commit := committed ++ flush table rest, handOn := true }
+    committing (committed.append (flush table rest)) (handOn := true)
 
 /-- What a method of the table `table` answers `key` with, composing
 `state` ("The rules", in the module docs). -/
@@ -282,7 +338,7 @@ def feed (table : Table) (state : State) (key : Key) : InputMethod.Outcome :=
       else
         if isSpace key || isTab key then
           match candidates.bind fun translations => (pageOf translations state.page)[0]? with
-          | some translation => { state := none, commit := translation }
+          | some translation => committing (({} : Committed).translated translation)
           | none => { state := none, commit := pending, handOn := true }
         else
           -- Paging and picks read the candidates shown: with no guidance
@@ -302,9 +358,12 @@ def feed (table : Table) (state : State) (key : Key) : InputMethod.Outcome :=
                 let picked :=
                   guidance.bind fun guidance =>
                     text.toNat?.bind fun digit =>
-                      if digit == 0 then none else guidance.shown[digit - 1]?
+                      if digit == 0 then none
+                      else
+                        (candidates.map fun translations => pageOf translations guidance.page).bind
+                          (·[digit - 1]?)
                 match picked with
-                | some translation => { state := none, commit := translation }
+                | some translation => committing (({} : Committed).translated translation)
                 | none => afresh table pending state.page key
             | none => afresh table pending state.page key
 

@@ -78,6 +78,16 @@ def inputMethodChecks : List Check :=
         pure
           (!routes elsewhere (key := keyOf "C-n") && routes elsewhere &&
             !routes here (report := { takesText := false }) (key := keyOf "C-n") &&
-            !routes here (registered := false) (key := keyOf "C-n")) }]
+            !routes here (registered := false) (key := keyOf "C-n")) },
+    { name :=
+        "backBytes counts the UTF-8 bytes of the last n characters: ⟨⟩ and 1 give 3, 0 gives 0, and n past the text's length gives the whole text's bytes"
+      run :=
+        pure
+          (InputMethod.backBytes "⟨⟩" 1 == 3 && InputMethod.backBytes "⟨⟩" 0 == 0 &&
+            InputMethod.backBytes "a⟨⟩" 9 == 7 &&
+            InputMethod.backBytes "ab" 1 == 1) },
+    { name :=
+        "a method's answer leaves the cursor at the end of its commit unless it says otherwise"
+      run := pure (({ state := none } : InputMethod.Outcome).cursorBack == 0) }]
 
 end ModelTest

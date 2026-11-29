@@ -19,7 +19,10 @@ Extension.add
 ```
 
 and `toggle-input-method` turns the latest method registered on in the
-buffer, or the buffer's method off. No key is bound to it. Its design record
+buffer, or the buffer's method off. A translation may hold the marker
+`$CURSOR`: it is committed without it, and the cursor is left where it was
+(`"⟨$CURSOR⟩"` commits `⟨⟩` with the cursor between the brackets). The
+package [`lean-input`](../lean-input/) registers Lean's table this way. No key is bound to it. Its design record
 is in [keymaps-and-modes.md](../../docs/design/keymaps-and-modes.md),
 "Input methods".
 

@@ -234,9 +234,15 @@ extension points is:
   `input-methods-api`'s `InputMethodsApi.Method` is a hook merged by name
   (`Method.resolve`): every value of a method's name contributes its
   table, in registration order, a later value's entry for the same keys
-  replacing an earlier one, and the short name is the latest value's, so
-  config extends or overrides a package's method with no mechanism of its
-  own ([keymaps-and-modes.md](keymaps-and-modes.md), "Input methods").
+  replacing an earlier one, so config extends or overrides a package's
+  method with no mechanism of its own
+  ([keymaps-and-modes.md](keymaps-and-modes.md), "Input methods"). Each
+  value carries its own trie, built once when it is made, and resolving
+  layers those tries, latest first, building nothing. A value with an
+  empty short name is entries-only: it names no method, the short name is
+  the latest non-empty one, and the toggle passes over it. Its setup
+  operation is `inputMethodAbbrev`, which registers one such value of one
+  entry and refuses a malformed one.
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value

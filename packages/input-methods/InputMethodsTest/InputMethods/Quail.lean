@@ -3,7 +3,6 @@ import Editor.InputMethod.Composing
 import Editor.Test.Keys
 import Editor.Value
 import InputMethods.Quail
-import InputMethodsApi
 import InputMethodsTest.Check
 
 /-!
@@ -27,11 +26,10 @@ def entryOf (keys : String) (translations : List String) : InputMethodsApi.Entry
 `∧`, `\v` three translations, `\_` two and `\_1` one, and `\p` twelve,
 two pages of them. -/
 def quailTable : Quail.Table :=
-  {
-    entries :=
-      #[entryOf "\\to" ["→"], entryOf "\\a" ["α"], entryOf "\\and" ["∧"],
-        entryOf "\\v" ["a", "b", "c"], entryOf "\\_" ["_", "‗"], entryOf "\\_1" ["₁"],
-        entryOf "\\p" ((List.range 12).map fun index => s!"p{index + 1}")] }
+  Quail.Table.ofEntries
+    #[entryOf "\\to" ["→"], entryOf "\\a" ["α"], entryOf "\\and" ["∧"],
+      entryOf "\\v" ["a", "b", "c"], entryOf "\\_" ["_", "‗"], entryOf "\\_1" ["₁"],
+      entryOf "\\p" ((List.range 12).map fun index => s!"p{index + 1}")]
 
 /-- What the engine answered each key the key string `text` names, fed in
 order from nothing composed, each from the state the last answer composes. -/
@@ -52,13 +50,28 @@ gives `A`, `abc` `X`, `bd` `Z` and `e` `E`, so `ab` is pending with no
 complete match of its own, and what is left of it after `a`, `b`, starts
 `bd` but is no entry. -/
 def leftoverTable : Quail.Table :=
-  { entries := #[entryOf "a" ["A"], entryOf "abc" ["X"], entryOf "bd" ["Z"], entryOf "e" ["E"]] }
+  Quail.Table.ofEntries
+    #[entryOf "a" ["A"], entryOf "abc" ["X"], entryOf "bd" ["Z"], entryOf "e" ["E"]]
 
 /-- The table of the checks of a leftover that is a complete match of its
 own: `a` gives `A`, `b` `B` and `abyz` `W`, so `aby` is pending, and what is
 left of it after `a`, `by`, settles into `b`'s `B` once `y` extends nothing. -/
 def secondMatchTable : Quail.Table :=
-  { entries := #[entryOf "a" ["A"], entryOf "b" ["B"], entryOf "abyz" ["W"]] }
+  Quail.Table.ofEntries #[entryOf "a" ["A"], entryOf "b" ["B"], entryOf "abyz" ["W"]]
+
+/-- The table of the cursor checks: `\\<>` gives `⟨$CURSOR⟩`, `\\<>>` gives
+`⟪⟫` and `\\()` gives `($CURSOR)` and `⦅$CURSOR⦆`, so `\\()` shows
+guidance; `x` gives `X`. -/
+def cursorTable : Quail.Table :=
+  Quail.Table.ofEntries
+    #[entryOf "\\<>" ["⟨$CURSOR⟩"], entryOf "\\<>>" ["⟪⟫"],
+      entryOf "\\()" ["($CURSOR)", "⦅$CURSOR⦆"], entryOf "x" ["X"]]
+
+/-- What the answer to the last key of `text` over `cursorTable` commits,
+with where it leaves the cursor, and whether it hands the key on. -/
+def cursorShape (text : String) : String × Nat × Bool :=
+  let outcome := lastAnswer text cursorTable
+  (outcome.commit, outcome.cursorBack, outcome.handOn)
 
 /-- The answer's fields the checks read: what it commits, its preedit, its
 guidance, whether it hands the key on and whether it composes after. -/
@@ -178,6 +191,33 @@ def quailChecks : List Check :=
       run := pure (shape (lastAnswer "\\ t <Escape>") == ("", "", "", true, false)) },
     { name := "any other key extends nothing: Enter after \\to commits → and is handed on"
       run := pure (shape (lastAnswer "\\ t o RET") == ("→", "", "", true, false)) },
+    { name :=
+        "a translation with a cursor commits its text, and the answer's cursorBack is its back: \\<> then Space commits ⟨⟩ leaving the cursor 1 character back"
+      run := pure (cursorShape "\\ < > SPC" == ("⟨⟩", 1, false)) },
+    { name :=
+        "a key that extends nothing after a cursor translation commits it with its back and hands the key on: \\<> then a commits ⟨⟩, back 1, and hands a on"
+      run := pure (cursorShape "\\ < > a" == ("⟨⟩", 1, true)) },
+    { name :=
+        "a cursor translation followed in the same commit by more text leaves the cursor at the commit's end: \\<>y settles into ⟨⟩y and \\<>x flushes into ⟨⟩X, each with back 0, while \\<> alone keeps back 1, and a translation with no marker leaves back 0"
+      run :=
+        pure
+          (cursorShape "\\ < > x" == ("⟨⟩", 1, false) &&
+            (Quail.settle cursorTable "\\<>y").1 == { text := "⟨⟩y", back := 0 } &&
+            Quail.flush cursorTable "\\<>x" == { text := "⟨⟩X", back := 0 } &&
+            (Quail.settle cursorTable "\\<>").1 == { text := "⟨⟩", back := 1 } &&
+            cursorShape "\\ < > > SPC" == ("⟪⟫", 0, false)) },
+    { name := "the guidance shows a translation's text without the marker"
+      run := pure ((lastAnswer "\\ ( )" cursorTable).guidance == "\\() [1/1] 1.() 2.⦅⦆") },
+    { name :=
+        "over two layers, the later layer's entry wins and the earlier's longer entries still extend"
+      run :=
+        let earlier := InputMethodsApi.Table.ofEntries #[entryOf "\\a" ["α"], entryOf "\\and" ["∧"]]
+        let later := InputMethodsApi.Table.ofEntries #[entryOf "\\a" ["A"]]
+        let table : Quail.Table := { layers := #[later, earlier] }
+        pure
+          (table.complete? "\\a" == some #[{ text := "A" }] && table.extends? "\\a" &&
+            shape (lastAnswer "\\ a n d SPC" table) == ("∧", "", "", false, false) &&
+            shape (lastAnswer "\\ a SPC" table) == ("A", "", "", false, false)) },
     { name :=
         "the engine's state kept as a plain tree is read back as itself, and a tree that is no state reads as none"
       run :=

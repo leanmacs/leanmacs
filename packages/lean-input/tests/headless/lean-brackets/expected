@@ -1,0 +1,15 @@
+reload 1: installed, 1 files, 0 commands
+run toggle-input-method: ok
+key arrived: i KeyI -
+key arrived: \ Backslash -
+key arrived: < Comma shift
+key arrived: > Period shift
+key arrived:   Space -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x464: "⟨⟩", scroll 0, selections 3..3, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "λ" +4, mode-line.secondary "1:2" +4, mode-line.secondary "All" +4
+key arrived: a KeyA -
+key arrived: <Escape> Escape -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x464: "⟨a⟩", scroll 0, selections 3..3, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "λ" +4, mode-line.secondary "1:2" +4, mode-line.secondary "All" +4

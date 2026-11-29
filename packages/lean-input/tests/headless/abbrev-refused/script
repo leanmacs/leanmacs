@@ -1,0 +1,4 @@
+# A config abbreviation with empty keys, on `config/`: the reload is
+# rejected, with a diagnostic naming the entry.
+reload
+settle

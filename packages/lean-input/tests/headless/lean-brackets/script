@@ -1,0 +1,16 @@
+# `\<>` under the Vim scheme, with no config: followed by the character key
+# " " (SPC) it commits `⟨⟩` with the cursor between the brackets, so the
+# next key typed goes inside them.
+reload
+settle
+resize 640 480
+run toggle-input-method
+key i KeyI -
+key \ Backslash -
+key < Comma shift
+key > Period shift
+key SPC Space -
+scene
+key a KeyA -
+key <Escape> Escape -
+scene

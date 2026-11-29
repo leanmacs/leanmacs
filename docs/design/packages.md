@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and thirty default
+(`packages/lakefile.toml`) requires the core and thirty-one default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -85,7 +85,10 @@ packages, in this order, each with the interface packages it requires:
 9. `input-methods` (`input-methods-api`), the input methods the editor
    runs itself, after Emacs's Quail, which fill the core's input-method
    stage (`lean/Editor/InputMethod.lean`) under the name it declares, the
-   unicode-input roadmap's phase 2.
+   unicode-input roadmap's phase 2;
+10. `lean-input` (`input-methods-api`), Lean's abbreviation table,
+    vendored at a pinned commit and registered as the input method `lean`,
+    that roadmap's phase 3.
 
 Each has a directory under `packages/`, as each of the nineteen interface
 packages has. "The module map", below, lists them with what each
@@ -4807,7 +4810,8 @@ points it registers at and reads, and the names it declares or reaches.
 - **A registration** is an `Extension.add` of a value of the point's type,
   or a call of a setup operation that is one: `compileContribution`
   (`Compile.Contribution`) and `projectCommands` (`Compile.ProjectCommands`),
-  both `compile-api`'s.
+  both `compile-api`'s, and `inputMethodAbbrev` (`InputMethodsApi.Method`),
+  `input-methods-api`'s.
 - **A read** is an `Extension.values`, `Extension.named`,
   `Extension.configValues` or `Extension.workJob` over the point, or a
   call of a function that is one:
@@ -4890,8 +4894,9 @@ points it registers at and reads, and the names it declares or reaches.
 | `login-shell` | implementation | none | `EnvironmentApi.BaseSource` (and a default `environmentBase`) | none | declares no name; its setting, `LoginShell.timeLimit`, registers at the same point |
 | `link-commands` | implementation | none | none | `Editor.Links.Resolver` (through `Links.follow`) | registers under names the core declares (`lean/Editor/Links.lean`): `link-follow`, `link-next` and `link-previous`, the job `url-open` and the mode `links` |
 | `fold-commands` | implementation | none | none | none | registers under names the core declares (`lean/Editor/Folds.lean`): `fold-toggle` and the mode `folds` |
-| `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), and `toggle-input-method`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
+| `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), each value's trie (`InputMethodsApi.Table`, of `Translation`s, the cursor marker read once), config's setup operation `inputMethodAbbrev`, and `toggle-input-method`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
 | `input-methods` | implementation | `input-methods-api` | none | `InputMethodsApi.Method` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
+| `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\` |
 
 Two first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

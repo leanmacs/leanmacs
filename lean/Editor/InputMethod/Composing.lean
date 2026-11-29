@@ -89,7 +89,8 @@ structure Composing where
   deriving BEq, Repr
 
 /-- What an input method answers a key with, which the loop carries out in
-this order: it commits `commit`, then composes with `state` showing
+this order: it commits `commit`, leaving each cursor `cursorBack`
+characters before the commit's end, then composes with `state` showing
 `preedit`, then shows `guidance` in the echo area, and then, when `handOn`
 holds, steps the key through the input scheme. -/
 structure Outcome where
@@ -104,6 +105,10 @@ structure Outcome where
   guidance : String := ""
   /-- Whether the key is handed on to the input scheme after the rest. -/
   handOn : Bool := false
+  /-- The characters before the end of the commit the cursor is left at: 0
+  leaves it after the commit, 1 before its last character (`⟨⟩` leaves it
+  between the brackets). Read only when the commit is inserted. -/
+  cursorBack : Nat := 0
   deriving BEq, Repr
 
 end InputMethod

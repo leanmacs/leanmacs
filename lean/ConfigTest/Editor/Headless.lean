@@ -1172,6 +1172,14 @@ def jobChecks (context : Context) : List Check :=
           scriptedIndexed #[.working, .settled] { indexing := true, background := 0 } none
         saw (answer == .working && asked == #["indexed"]) s!"answer={repr answer} asked={asked}" },
     { name :=
+        "key SPC Space - names the character key \" \", as the notation writes Space, and key <Space> Space - still names the named key Space"
+      run :=
+        pure
+          ((Headless.script "key SPC Space -\nkey <Space> Space -\n").toOption ==
+            some
+              #[⟨1, .key { logical := .character " ", physical := .code "Space" }⟩,
+                ⟨2, .key { logical := .named ⟨"Space"⟩, physical := .code "Space" }⟩]) },
+    { name :=
         "spawn, join and installed are directives of a script, join, restarted and indexed with an optional patience in seconds, a spawn with no name, an installed with anything after it and a patience that is no number are refused, the error message of a line that is no directive lists installed, and a join that ran out is described with its line"
       run :=
         let refusal (text : String) : String :=

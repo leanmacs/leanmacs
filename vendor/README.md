@@ -64,3 +64,13 @@ mise run syntax-bench
 
 `mise run syntax-bench` re-measures a round on the largest Lean file; record
 its figures, dated, in `docs/design/rust-library.md`.
+
+## `packages/lean-input/upstream/`: Lean's abbreviation table
+
+The one vendored copy that lives outside this directory: the abbreviations
+file of the Lean 4 VS Code extension, which the package `lean-input` reads
+with `include_str` and registers as the input method `lean`. It stays inside
+its Lake package so that `include_str` never reaches outside it. What it is,
+the upstream commit, its SHA-256, its licence (Apache-2.0) and how to update
+it are in
+[`packages/lean-input/upstream/README.md`](../packages/lean-input/upstream/README.md).

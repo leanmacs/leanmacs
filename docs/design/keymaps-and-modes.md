@@ -1845,7 +1845,8 @@ report says the view takes text** (`InputScheme.Report.takesText`,
 Status: the core's stage built by the unicode-input roadmap's phase 2
 (`lean/Editor/InputMethod.lean`, `lean/Editor/InputMethod/Composing.lean`,
 `lean/Editor/Loop.lean`, "Input methods"; pinned by
-`ModelTest.inputMethodChecks` and `ModelTest.inputMethodLoopChecks`).
+`ModelTest.inputMethodChecks` and `ModelTest.inputMethodLoopChecks`); Lean's
+table, config's additions and the cursor marker by its phase 3.
 
 An input method the editor runs itself, as Emacs runs a Quail package,
 turns a run of typed keys into text (`\to` into `→`). Its keys are seen
@@ -1898,7 +1899,20 @@ under the Vim scheme). A method is a value registered at the extension
 point `InputMethodsApi.Method`: a name, a short name and a table, each
 entry a key sequence, as the text its keys print, with one or more
 translations. It is a hook merged by name (`Method.resolve`), so config
-extends or overrides a package's method. The key command is a thin
+extends or overrides a package's method. Each value carries the trie of
+its entries (`Method.table`, `InputMethodsApi/Table.lean`), built once,
+when the value is made (at a package's registration, or at the config
+reload that runs the `setup`), so a key press walks one node per key
+character and merges nothing. Resolving layers the values' tries, latest
+first (`Method.Resolved`): a lookup is answered by the first layer with an
+entry of the keys, and keys extend when any layer has a longer entry,
+which is exactly the merge (a later entry of the same keys replaces an
+earlier one, new keys join), held to it by a model check. A value with an
+empty short name is entries-only: it adds to a method and names none. The
+resolved short name is the latest non-empty one, and the toggle's method
+(`Method.latest?`) is the latest value's with a non-empty short name, so an
+abbreviation in config neither blanks the mode line nor changes what the
+toggle turns on. The key command is a thin
 adapter: it resolves the method its argument names, decodes what it
 composes in the view, makes one call into the pure engine
 (`InputMethods.Quail.feed`) and hands the answer to the loop. The argument
@@ -1938,13 +1952,57 @@ them open:
   leaves insert state; **`<Backspace>`** drops the last pending key, and
   with none left the composition ends with nothing deleted.
 
+**A translation may leave the cursor inside it.** A translation's text may
+hold the marker `$CURSOR` (`InputMethodsApi.cursorMarker`): committing it
+commits the text without the marker and leaves the cursor where the marker
+was. The trie holds each text parsed once (`Translation.ofText`: `⟨⟩` with
+`back` 1 for `⟨$CURSOR⟩`), so no key press parses a marker; of several
+markers the first is the cursor. A method cannot commit the literal text
+`$CURSOR`. The engine's answer carries `cursorBack`, the `back` of the
+commit's last translation when nothing follows it in the same commit, and
+the loop, once the commit is inserted, moves every cursor of the focused
+window back by that many characters' bytes (`Loop.leaveCursor`), before any
+key handed on is stepped. So `\<>` then `a` types `⟨a⟩`, and `\<>` then
+Space leaves `⟨|⟩`. A dropped commit moves nothing. Evil is told of the
+committed text alone, so `.` repeats `⟨⟩` without the cursor move, as
+Vim's `.` does after a cursor move in insert state; that is recorded here
+and not tested.
+
+**Lean's table is a package's** (`packages/lean-input`; pinned by
+`LeanInputTest.abbreviationsChecks` and the headless fixtures under
+`packages/lean-input/tests/headless`). It vendors the abbreviations file of
+the Lean 4 VS Code extension (`leanprover/vscode-lean4`,
+`lean4-unicode-input/src/abbreviations.json`, Apache-2.0) at a pinned
+commit (`packages/lean-input/upstream/README.md`), reads it at build time
+with `include_str` and the core's `Editor.Json`, and registers it as the
+method `lean`, shown as `λ`, with the leader `\` in front of every key.
+It is data, not a Lean literal, so a bump is a file replacement. The
+default set requires it last, so `lean` is the latest method registered,
+the one `toggle-input-method` turns on with no config. Every vendored entry
+keeps its own translation, so `\l` commits `←` and `λ` is `\la` (or `\lam`,
+`\lambda`, `\fun`), as upstream maps them and as Lean users type them.
+Upstream's key `+ ` holds a space and cannot be typed: Space ends a match
+before it could extend one.
+
+**Config adds and overrides entries** with `inputMethodAbbrev method keys
+translation` (`input-methods-api`'s, `InputMethodsApi.lean`): one
+entries-only value of the method, its keys the full key sequence, leader
+included (`inputMethodAbbrev "lean" "\\N" "ℕ"`). Config's values come
+after every package's, so its entry overrides the shipped one of the same
+keys, and a later call for the same keys replaces an earlier one. It
+refuses the `setup`, and so the reload, with a diagnostic naming the entry
+(`the input method abbreviation lean "" "ℕ" is refused: its keys are
+empty`), for an empty method name, empty keys, a translation empty once its
+marker is removed, and one holding the marker more than once.
+
 **Evil needs no change for `.` and `u`.** A method's commit goes through
 the committed-text path, which tells the scheme of it as typed text, so
 evil records it for `.` ("The last change"); and it is made inside the
 insert session, so it is in the session's one undo step.
 
 **The toggle** (`toggle-input-method`) is Emacs's, with
-`default-input-method` the latest method registered (`Method.latest?`):
+`default-input-method` the latest method registered with a short name
+(`Method.latest?`):
 it turns that method on in the buffer, saying `input method <name> on`,
 or the buffer's method off, saying `input method <name> off`; with none
 registered it gives up with `no input method is registered`. Turning off

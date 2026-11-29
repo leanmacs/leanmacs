@@ -1324,7 +1324,13 @@ table: it routes keys, runs the command a package registers under
   argument and the key's chord as its keys; the scheme is not stepped. When
   the command runs to its end and answers (`InputMethod.compose`), the loop
   commits the answer's text as a committed text is inserted
-  (`Loop.commitText`) and tells both states of the scheme of it, then sets
+  (`Loop.commitText`) and tells both states of the scheme of it. When it
+  was inserted and the answer leaves the cursor inside it
+  (`Outcome.cursorBack`), every cursor of the focused window is moved back
+  by that many of the commit's last characters (`Loop.leaveCursor`), so
+  `⟨⟩` leaves it between the brackets; a dropped commit moves none. The
+  scheme is told of the text alone, so a repeat types it again without
+  the move. The loop then sets
   the composition and the preedit from the answer (after the commit, which
   clears the preedit), then shows the guidance in the echo area, and then,
   when the answer hands the key on, steps the same key through the scheme
@@ -3350,11 +3356,27 @@ def methodGuarded (keys : Keys scheme) : Keys scheme :=
           return none
       else keys.command? name }
 
+/-- Moves every range of the selection of `state`'s focused window back by
+the bytes of the last `back` characters of `text`, a commit just inserted
+there ("Input methods", in the module docs): where the method's answer
+leaves the cursor (`InputMethod.Outcome.cursorBack`, `InputMethod.backBytes`).
+Nothing moves when `back` is 0 or no window is focused. -/
+def leaveCursor (state : EditorState) (text : String) (back : Nat) : EditorM Unit := do
+  if back == 0 then
+    return
+  let some target := state.focusedTarget? | return
+  let bytes := InputMethod.backBytes text back
+  let selection ← target.selection
+  target.select
+      { selection with
+        ranges := selection.ranges.map fun range => ⟨range.anchor - bytes, range.head - bytes⟩ }
+
 /-- `key`, routed to the focused view's input method ("Input methods", in
 the module docs): `input-method-key` is run with the method's name as its
 argument and the key's chord as its keys, and the scheme is not stepped.
 When it runs to its end and answers (`InputMethod.compose`), the answer's
-text is committed (`commitText`) and both states of the scheme are told of
+text is committed (`commitText`), each cursor is left where the answer says
+when it was inserted (`leaveCursor`), both states of the scheme are told of
 what was inserted, the composition and the preedit are set from the answer,
 its guidance is put in the echo area, and, when it hands the key on, the
 key is stepped through the scheme from there (`schemeKey`) and the two
@@ -3380,7 +3402,12 @@ def composeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (
       pure (stepped.loop.state, none)
     else
       try
-        commitText stepped.loop.state report outcome.commit
+        let (state, typed) ← commitText stepped.loop.state report outcome.commit
+        -- Only an inserted commit moves the cursors, before the
+        -- composition is set and any handed-on key is stepped.
+        if let some text := typed then
+          leaveCursor state text outcome.cursorBack
+        pure (state, typed)
       catch refusal =>
         pure (stepped.loop.state.refused refusal, none)
   let told (input : scheme.State) : scheme.State :=
