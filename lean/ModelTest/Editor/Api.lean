@@ -1149,7 +1149,13 @@ def tailPiece : RichText :=
 - `tail-splice` writes its bytes 2 to 100 from `tailPiece`;
 - `tail-clamp` gives it its editable tail from 99, past the text's end, and
   a buffer there is none of one from 1, keeping each answer as `result` and
-  `absent`.
+  `absent`;
+- `tail-end` keeps its generated part's end (`BufferId.generatedEnd`) as
+  `end`, and that of a buffer `plain` with no tail, holding `abc`, as
+  `plain-end`;
+- `tail-shrink`, inside `writing`, cuts its text to `hea`, leaving the
+  boundary, 5, past the text's end, then keeps its generated part's end as
+  `end`.
 
 Each write keeps its answer as `result`. -/
 def tailCommands : List (String × Dispatched) :=
@@ -1178,6 +1184,21 @@ def tailCommands : List (String × Dispatched) :=
       discard <| rich.setValue "result" (.str (richWords (← rich.setEditableFrom (some 99))))
       let absent : BufferId := ⟨99⟩
       discard <| rich.setValue "absent" (.str (richWords (← absent.setEditableFrom (some 1))))
+      return none),
+    ("tail-end", fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      let .ok text ← rich.text | return none
+      discard <| rich.setValue "end" (.nat (← rich.generatedEnd text))
+      let .ok plain ← createBuffer "plain" "abc" | return none
+      let .ok plainText ← plain.text | return none
+      discard <| rich.setValue "plain-end" (.nat (← plain.generatedEnd plainText))
+      return none),
+    ("tail-shrink", fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      let .ok text ← rich.text | return none
+      rich.writing do
+          text.delete 3 (← text.byteLength)
+      discard <| rich.setValue "end" (.nat (← rich.generatedEnd text))
       return none)]
 
 /-- A driver whose window shows the buffer `rich` once `tail-make` has made
@@ -1188,7 +1209,8 @@ def tailDriver : Option TestDriver :=
     dispatchKeys
       [("C-c m", invoke "tail-make"), ("C-c s", invoke "tail-set"),
         ("C-c f", invoke "tail-set-from"), ("C-c a", invoke "tail-append"),
-        ("C-c p", invoke "tail-splice"), ("C-c c", invoke "tail-clamp")]
+        ("C-c p", invoke "tail-splice"), ("C-c c", invoke "tail-clamp"),
+        ("C-c e", invoke "tail-end"), ("C-c x", invoke "tail-shrink")]
       tailCommands
   (Loop.Driver.over keys (fun _ => none) (EditorState.initial ⟨640, 480⟩) editorModel).toOption.map
     fun driver => (fedTo driver (presses "C-c m")).1
@@ -1243,6 +1265,19 @@ def richTextTailChecks : List Check :=
           | some driver =>
             richValue driver "result" == some (.str "ok") &&
               richValue driver "absent" == some (.str "noSuchBuffer") &&
-              (richBuffer driver).bind (·.editableFrom) == some 9 }]
+              (richBuffer driver).bind (·.editableFrom) == some 9 },
+    { name :=
+        "generatedEnd is the boundary on a buffer with a tail, the text's end when the boundary is past it, and the text's end on a buffer with none"
+      run :=
+        pure <|
+          match tailDriver.map (fun driver => (fedTo driver (presses "C-c e")).1),
+            tailDriver.map fun driver => (fedTo driver (presses "C-c x")).1 with
+          | some ended, some shrunk =>
+            richValue ended "end" == some (.nat 5) &&
+              richValue ended "plain-end" == some (.nat 3) &&
+              richValue shrunk "end" == some (.nat 3) &&
+              (richBuffer shrunk).bind (·.editableFrom) == some 5 &&
+              richContents shrunk == some "hea"
+          | _, _ => false }]
 
 end ModelTest

@@ -123,6 +123,11 @@ operation, such as `exBinding`, `runCommand` or `giveUp`, not the request.
   (`EditorState.markWritten`), so an undo whose step reaches back to it is
   refused (`Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt
   sources"). Pinned by `ModelTest.editableTailChecks`.
+- `BufferId.generatedEnd id text` is the end of the generated part, the
+  offset the three writes take as the text's end: the boundary on a buffer
+  with a tail, the text's end when the boundary is past it, and the text's
+  end on any other buffer. A producer plans its writes over it. Pinned by
+  `ModelTest.richTextTailChecks`.
 - `BufferId.text` is the buffer's text. Reading a buffer is the text
   port's reads on it (`TextId.read`, `rowContent`, `slice`, `byteLength`
   and the rest of `Editor/Text.lean`): there is no read request of the
@@ -1612,8 +1617,9 @@ def text (id : BufferId) : EditorM (Except BufferRefusal TextId) := do
 /-- The end of the generated part of the buffer `id`, whose text is `text`:
 its boundary on a buffer with an editable tail, taken as the text's end
 when it is past it, and the text's end on any other (`Editor/State.lean`,
-"Buffers"). -/
-private def generatedEnd (id : BufferId) (text : TextId) : EditorM Nat := do
+"Buffers"). What the three rich-text writes take as the text's end, read
+by a producer that plans its writes over the generated part. -/
+def generatedEnd (id : BufferId) (text : TextId) : EditorM Nat := do
   let length ← text.byteLength
   match ((← editorState).buffer? id).bind (·.editableFrom) with
   | some boundary =>

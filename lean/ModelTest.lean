@@ -716,8 +716,10 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   inserting at the boundary with its parts moved past it, and
   `spliceRichText` stopping at the boundary, each leaving the tail's text
   as it was, the boundary at the generated part's new end and each cursor
-  in the tail as far into it as before; and `BufferId.setEditableFrom`
-  clamping a boundary to the text's end and refusing `noSuchBuffer`;
+  in the tail as far into it as before; `BufferId.setEditableFrom`
+  clamping a boundary to the text's end and refusing `noSuchBuffer`; and
+  `BufferId.generatedEnd` the boundary, the text's end when the boundary is
+  past it, and the text's end on a buffer with no tail;
 - `quitChecks`: the quit rule and its name, the core's (`Editor/Quit.lean`),
   on a driver whose `quit` runs the rule: with nothing unsaved the editor
   leaves, and a refusal is said under the core's name;
