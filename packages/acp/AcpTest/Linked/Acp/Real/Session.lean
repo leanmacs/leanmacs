@@ -43,9 +43,18 @@ through the package runtime.
   ended, the runner's flushes of the service `agents` and of the process
   service complete, so the library and the process service have finished
   what was handed to them.
+- **AC4's waits end on a refusal**: the session job on an agent that reads
+  the client's `initialize` and exits 3 (`refusedAtInitialize`) posts only
+  `refused …`, the open refused as the session ended before it opened; the
+  wait for `permission 1` fails at once with the posts seen, not on the hang
+  guard, the job finishes `false` and both flushes complete.
 
 Each wait is on an event (a job's outcome, a post, a flush's end), the
-kit's patience a hang guard. The ordering properties are the protocol
+kit's patience a hang guard. A wait for a post ends on the post, or on the
+session job's last post (`refused …`, `ended …`, `Posts.terminal`) as a
+failure naming the posts seen (`Posts.cannotCome`): the producer's end
+resolves every wait for what it will no longer post, so a regression fails
+at once. The ordering properties are the protocol
 model's theorems (`agents-api`'s `AgentsApiTest/Protocol/Theorems.lean`),
 forced on the stepped host over the fake (`agents-api`'s
 `AgentsApiTest/Linked/AgentsApi/Session.lean`) and in the crate's own
@@ -84,12 +93,18 @@ def said : AgentsApi.Event → String
 def record (word : String) : JobM Unit :=
   post { command := recordName, arguments := [.str word] }
 
-/-- The session job: opens the session on the scripted agent in
-`directory`, posts its number, prompts it `ask`, and loops on `next`,
-posting each event, until the session's end: whether it ended with the
-agent's exit 0. -/
-def sessionWork (directory : String) : JobM Bool := do
-  match ← AgentsApi.Job.open ScriptedAgent.agent directory with
+/-- An agent that reads the client's first line, its `initialize`, and exits
+3: a session whose open the library cannot finish. -/
+def refusedAtInitialize : AgentsApi.Agent :=
+  { name := "scripted-exits-at-initialize", program := "/bin/sh",
+    arguments := #["-c", "IFS= read -r line; exit 3"] }
+
+/-- The session job: opens the session on `agent` in `directory`, posts its
+number, prompts it `ask`, and loops on `next`, posting each event, until the
+session's end: whether it ended with the agent's exit 0. A refusal of the
+open or of a `next` is posted as `refused …` and ends the job. -/
+def sessionWork (agent : AgentsApi.Agent) (directory : String) : JobM Bool := do
+  match ← AgentsApi.Job.open agent directory with
   | .error refusal =>
     record s!"refused {repr refusal}"
     return false
@@ -109,35 +124,61 @@ def sessionWork (directory : String) : JobM Bool := do
     return false
 
 /-- What the session job posted, oldest first, and the posts a check
-waits for, each resolved once a post holds its word. -/
+waits for, each resolved once a post holds its word, or once the job's last
+post (`Posts.terminal`) has come without it. -/
 structure Posts where
   /-- The words posted, oldest first. -/
   words : IO.Ref (Array String)
   /-- Each word a check waits for, and the promise resolved once it is
-  posted. -/
-  waits : IO.Ref (Array (String × IO.Promise Unit))
+  posted, or with what the wait fails with once it cannot be. -/
+  waits : IO.Ref (Array (String × IO.Promise (Except String Unit)))
+
+/-- Whether the session job's post `word` is its last: a refusal or the
+session's end. -/
+def Posts.terminal (word : String) : Bool :=
+  word.startsWith "refused " || word.startsWith "ended "
+
+/-- What a wait for `word` fails with once the session job's last post has
+come without it, `words` the posts it saw. -/
+def Posts.cannotCome (word : String) (words : Array String) : String :=
+  s!"the session job's post {word} cannot come: it posted {words}"
 
 /-- No post yet. -/
 def Posts.new : IO Posts :=
   return { words := ← IO.mkRef #[], waits := ← IO.mkRef #[] }
 
 /-- Records the invocation `invocation`, the job's post, resolving every
-wait for its word. -/
+wait for its word, and, when it is the job's last post, failing every other
+wait with the posts seen. A promise keeps its first resolution. -/
 def Posts.posted (posts : Posts) (invocation : Invocation) : BaseIO Unit := do
   let [.str word] := invocation.arguments | return
   posts.words.modify (·.push word)
+  let words ← posts.words.get
   for (wanted, promise) in ← posts.waits.get do
     if wanted == word then
-      promise.resolve ()
+      promise.resolve (.ok ())
+    else if Posts.terminal word then
+      promise.resolve (.error (Posts.cannotCome wanted words))
 
 /-- Waits for `word` to be posted, on the post itself, the kit's patience a
-hang guard: at once when it was posted already. -/
+hang guard: at once when it was posted already. Once the job's last post has
+come without it, this fails at once with the posts seen
+(`Posts.cannotCome`), so a session refused or ended early fails the wait
+instead of hanging it. The wait is registered before the posts are read, and
+a post is recorded before the waits are, so one side sees the other. -/
 def Posts.reach (posts : Posts) (word : String) : IO Unit := do
   let promise ← IO.Promise.new
   posts.waits.modify (·.push (word, promise))
-  if (← posts.words.get).contains word then
-    promise.resolve ()
-  discard <| Editor.Test.Linked.hangGuarded s!"the session job's post {word}" promise.result?
+  let words ← posts.words.get
+  if words.contains word then
+    promise.resolve (.ok ())
+  else if words.any Posts.terminal then
+    promise.resolve (.error (Posts.cannotCome word words))
+  match ← Editor.Test.Linked.hangGuarded s!"the session job's post {word}" promise.result? with
+  | some (.error message) =>
+    throw (IO.userError message)
+  | _ =>
+    return
 
 /-- The session number the session job posted. -/
 def Posts.session (posts : Posts) : IO Nat := do
@@ -226,8 +267,8 @@ def sessionChecks (services : Editor.Test.Linked.Services) (packages : Job.Packa
           let runner := runner services packages recorder
           let posts ← Posts.new
           let session ←
-            Job.spawn runner (reporting fun _ => sessionWork directory.toString) (pure ())
-                (posted := posts.posted)
+            Job.spawn runner (reporting fun _ => sessionWork ScriptedAgent.agent directory.toString)
+                (pure ()) (posted := posts.posted)
           posts.reach "permission 1"
           let number ← posts.session
           -- The prompt is still pending: its turn has not ended.
@@ -260,6 +301,36 @@ def sessionChecks (services : Editor.Test.Linked.Services) (packages : Job.Packa
                 jobsReplay &&
                 crate == some .completed &&
                 processes == some .completed)
-              s!"pending {pending}, answered {repr answered}, cancelled {repr cancelSent}, ended {repr ended}, late {repr late}, posts {words}, the runner's trace replays {jobsReplay}, the flushes {repr crate} and {repr processes}" }]
+              s!"pending {pending}, answered {repr answered}, cancelled {repr cancelSent}, ended {repr ended}, late {repr late}, posts {words}, the runner's trace replays {jobsReplay}, the flushes {repr crate} and {repr processes}" },
+    { name :=
+        "AC4's wait for a post ends at once on the session job's refusal: the scripted agent exits 3 at initialize"
+      run :=
+        Editor.Test.Linked.withFiles services.jobs (targets := [.processes]) fun directory => do
+          let recorder ← Job.FakeRecorder.new
+          let runner := runner services packages recorder
+          let posts ← Posts.new
+          let session ←
+            Job.spawn runner (reporting fun _ => sessionWork refusedAtInitialize directory.toString)
+                (pure ()) (posted := posts.posted)
+          -- The library posts `refused …` for this agent. Written first on
+          -- the waits that only a matching post resolved, this failed as the
+          -- hang guard's hang on `permission 1`, after 260 s, every run.
+          let reached ← (posts.reach "permission 1").toBaseIO
+          let ended ← endedOf session
+          let crate ←
+            Job.awaitWithin Editor.Test.Linked.patience
+                (← runner.flushed (.package AgentsApi.serviceName))
+          let processes ← Job.awaitWithin Editor.Test.Linked.patience (← runner.flushed .processes)
+          let words ← posts.words.get
+          let (failedOnPosts, wait) :=
+            match reached with
+            | .ok () => (false, "reached")
+            | .error e => (toString e == Posts.cannotCome "permission 1" words, s!"failed: {e}")
+          saw
+              (words.size == 1 && words.all (·.startsWith "refused ") && failedOnPosts &&
+                ended == .finished false &&
+                crate == some .completed &&
+                processes == some .completed)
+              s!"posts {words}, the wait for permission 1 {wait}, ended {repr ended}, the flushes {repr crate} and {repr processes}" }]
 
 end AcpTest.Linked
