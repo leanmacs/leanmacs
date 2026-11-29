@@ -1705,6 +1705,9 @@ bool editor_ffi_processes_run_head(uint64_t id, const uint8_t *words,
                                    size_t words_len, const uint8_t *strings,
                                    size_t strings_len, const uint8_t *input,
                                    size_t input_len);
+bool editor_ffi_processes_run_ends(uint64_t id, const uint8_t *words,
+                                   size_t words_len, const uint8_t *strings,
+                                   size_t strings_len, uint64_t ends);
 bool editor_ffi_processes_take(uint64_t id, editor_ffi_raw_process_result *out);
 bool editor_ffi_processes_cancel(uint64_t id);
 bool editor_ffi_processes_flush(uint64_t id);
@@ -1750,6 +1753,16 @@ lean_obj_res editor_glue_processes_run_head(uint64_t id, b_lean_obj_arg words,
   return lean_io_result_mk_ok(lean_box(editor_ffi_processes_run_head(
       id, byte_array_bytes(words), byte_array_len(words), string_bytes(strings),
       string_len(strings), byte_array_bytes(input), byte_array_len(input))));
+}
+
+// `Editor.Ffi.processesRunEndsRaw : UInt64 → @& ByteArray → @& String →
+// UInt64 → IO Bool`.
+lean_obj_res editor_glue_processes_run_ends(uint64_t id, b_lean_obj_arg words,
+                                            b_lean_obj_arg strings,
+                                            uint64_t ends) {
+  return lean_io_result_mk_ok(lean_box(editor_ffi_processes_run_ends(
+      id, byte_array_bytes(words), byte_array_len(words), string_bytes(strings),
+      string_len(strings), ends)));
 }
 
 // The Lean `RawProcessResult` of a record the library filled, as

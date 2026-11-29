@@ -10,7 +10,7 @@
 //!
 //! The port's properties are [`RUN`] to [`AFTER_REAP`], and [`INPUT`] to
 //! [`NO_INPUT`] for a child's standard input; the service's, [`CANCEL`] to
-//! [`RUN_INPUT_IGNORED`] for runs and [`STREAM_LINES`] to
+//! [`RUN_ENDS`] for runs and [`STREAM_LINES`] to
 //! [`STREAM_SHUTDOWN`] for streaming children, and [`FLUSH`] and
 //! [`FLUSH_LIVE_STREAM`] for the flush, run [`Service`] over the processes the check is
 //! given, so a real adapter shows them on real processes. A child that
@@ -81,7 +81,7 @@ use editor_wait::{self as wait, HangGuard};
 
 use crate::fake::{Hold, Script, Step, Writer};
 use crate::frame::{Frames, Framing};
-use crate::service::{Delivery, End, RunResult, Service, StreamReply, Streaming};
+use crate::service::{Delivery, End, Kept, RunResult, Service, StreamReply, Streaming};
 use crate::{
     Child, ChildInput, Command, Environment, Exit, Input, Output, Processes, Refusal, RefusalKind,
     Stream,
@@ -196,6 +196,13 @@ pub const RUN_INPUT_IGNORED: &str =
 /// child and grandchild end.
 pub const RUN_HEAD: &str =
     "a run that keeps its head answers the first limit bytes of its output and ends its group";
+/// A run that keeps its ends ([`Service::start_ends`]), of a child that
+/// writes more than a pipe holds to its standard output and a little to
+/// its standard error, answers [`RunResult::Ended`]: the first and last
+/// bytes of its standard output, how many it wrote, its standard error
+/// whole and its exit status, and the child, never killed, made its
+/// marker after its last write.
+pub const RUN_ENDS: &str = "a run that keeps its ends answers the first and last bytes of a stream past its limit, and its child runs to its end";
 
 /// A child's standard input reaches it: `/bin/cat` given a line, a byte
 /// that is not UTF-8 and bytes with no line feed gives them back, and ends
@@ -266,7 +273,7 @@ pub const FLUSH_LIVE_STREAM: &str =
 pub const ESCAPE: &str = "/usr/bin/perl";
 
 /// Every property, by name, in the order [`check`] runs them.
-pub const PROPERTIES: [&str; 31] = [
+pub const PROPERTIES: [&str; 32] = [
     RUN,
     SIGNAL,
     DIRECTORY,
@@ -284,6 +291,7 @@ pub const PROPERTIES: [&str; 31] = [
     RUN_INPUT,
     RUN_INPUT_IGNORED,
     RUN_HEAD,
+    RUN_ENDS,
     INPUT,
     INPUT_CLOSED,
     NO_INPUT,
@@ -367,6 +375,20 @@ fn head_family() -> String {
         "s-head-child",
         "s-head-grandchild",
         "while :; do printf 0123456789; done",
+    )
+}
+/// How many times [`RUN_ENDS`]'s child writes `0123456789`: more bytes
+/// than a pipe holds and a reader's two reads past the limit, so a child
+/// killed at the limit has not made its marker.
+const ENDS_COUNT: usize = 10_000;
+/// [`RUN_ENDS`]'s limit and ends, in bytes.
+const ENDS: (u64, u64) = (4096, 4);
+/// The script of [`RUN_ENDS`]: [`ENDS_COUNT`] times `0123456789` on
+/// standard output, `end` on standard error, the marker `ends-finished`,
+/// and the status 3.
+fn ends_script() -> String {
+    format!(
+        "i=0; while [ $i -lt {ENDS_COUNT} ]; do printf 0123456789; i=$((i+1)); done; printf end >&2; : > ends-finished; exit 3"
     )
 }
 /// How many bytes [`RUN_INPUT_IGNORED`] feeds its child: a mebibyte.
@@ -532,6 +554,14 @@ pub fn scripts(dir: &Path) -> Vec<(Command, Result<Script, Refusal>)> {
             .stdout("0123456789")
             .writes(at("s-head-child"), Writer::Child)
             .writes(at("s-head-grandchild"), Writer::Member(0))),
+    ));
+    scripts.push((
+        sh(dir, &ends_script()),
+        Ok(Script::ends(Exit::Code(3))
+            .stdout(b"0123456789".repeat(ENDS_COUNT))
+            .stderr("end")
+            .pipe_capacity(PIPE)
+            .step(Step::Touch(at("ends-finished")))),
     ));
     for name in ["e1", "e2"] {
         scripts.push((
@@ -708,6 +738,7 @@ pub fn check<P: Processes + Clone + 'static>(
         (RUN_INPUT, check.run_input(processes)),
         (RUN_INPUT_IGNORED, check.run_input_ignored(processes)),
         (RUN_HEAD, check.run_head(processes)),
+        (RUN_ENDS, check.run_ends(processes)),
         (INPUT, check.input(processes)),
         (INPUT_CLOSED, check.input_closed(processes)),
         (NO_INPUT, check.no_input(processes)),
@@ -1241,6 +1272,33 @@ impl<G: Ground> Check<'_, G> {
                 })
             && !self.ground.alive(child)
             && self.ground.ends(grandchild)
+    }
+
+    /// [`RUN_ENDS`]. The marker is read once the run is completed, when the
+    /// child has been reaped: what it shows is settled.
+    fn run_ends<P: Processes + Clone + 'static>(&self, processes: &P) -> bool {
+        let (service, completions) = Self::service(processes);
+        let (limit, ends) = ENDS;
+        if !service.start_ends(1, sh(self.dir, &ends_script()), limit, ends) {
+            return false;
+        }
+        let arrived = completions.arrives(1, self.ground.deadline());
+        if !arrived {
+            self.shut(&service);
+        }
+        arrived
+            && service.take(1)
+                == Some(RunResult::Ended {
+                    exit: Exit::Code(3),
+                    stdout: Kept::Ends {
+                        head: b"0123".to_vec(),
+                        tail: b"6789".to_vec(),
+                        written: 10 * ENDS_COUNT as u64,
+                    },
+                    stderr: Kept::Whole(b"end".to_vec()),
+                })
+            && self.ground.exists(&self.at("ends-finished"))
+            && self.flushed(&service, &completions)
     }
 
     /// Writes every byte of `bytes` to `input`.
@@ -1821,10 +1879,10 @@ mod tests {
     use super::PROPERTIES;
 
     #[test]
-    fn the_properties_are_thirty_one_and_each_is_named_once() {
+    fn the_properties_are_thirty_two_and_each_is_named_once() {
         let mut names = PROPERTIES.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 31);
+        assert_eq!(names.len(), 32);
     }
 }

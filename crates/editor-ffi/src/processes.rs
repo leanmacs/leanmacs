@@ -77,12 +77,15 @@
 //! | Shut down | 6 | |
 //! | Failed | 7 | |
 //! | Cut: a run that keeps its head went past its limit | 9 | |
+//! | Ended: a run that keeps its ends went past its limit | 13 | the exit's kind and number, as Ran's; then for each stream, out then err: what was kept (0 whole, 1 its ends), how many bytes it wrote, and its head's length |
 //!
 //! Every refusal carries its detail, the platform's words naming the
 //! program and the directory. The streams are empty but for a run that
-//! ran or was cut: a cut run's standard output is its first `limit` bytes.
-//! Status 8 is a refusal as input closed, and 10 to 12 are a streaming
-//! child's, so 9 is the first a run's result did not use.
+//! ran, was cut or ended: a cut run's standard output is its first `limit`
+//! bytes, and an ended run's stream is all of it, or its head then its
+//! tail, split at the head's length. Status 8 is a refusal as input
+//! closed, and 10 to 12 are a streaming child's, so 9 was the first a
+//! run's result did not use, and 13 the next after it.
 //!
 //! # How a streaming child crosses
 //!
@@ -132,6 +135,7 @@
 //! | [`editor_ffi_processes_run`] | Starts a run. False, starting nothing, for words that spell no command, an id in use, or when the system refuses the run its thread |
 //! | [`editor_ffi_processes_run_input`] | Starts a run as [`editor_ffi_processes_run`] does, with a copy of the bytes it is lent as the child's standard input, then end of file |
 //! | [`editor_ffi_processes_run_head`] | Starts a run fed its input as [`editor_ffi_processes_run_input`] does, that keeps the first `limit` bytes of its standard output and ends its child there (status 9) |
+//! | [`editor_ffi_processes_run_ends`] | Starts a run as [`editor_ffi_processes_run`] does that keeps the first and last bytes of each stream past `limit`, never kills its child there, and reads both streams to their end (status 13) |
 //! | [`editor_ffi_processes_take`] | Fills a [`RawProcessResult`] and returns true, or returns false when the service keeps no result for the id |
 //! | [`editor_ffi_processes_open`] | Starts a streaming child. False, starting nothing, for words that spell no open, an id in use, or when the system refuses its thread |
 //! | [`editor_ffi_processes_read`] | Asks for a child's next delivery. False for a child a package's crate took over |
@@ -153,7 +157,7 @@ use std::time::Duration;
 use editor_wait::HangGuard;
 
 use editor_process::frame::{Frames, Framing};
-use editor_process::service::{End, RunResult, Service, StreamReply, Streaming};
+use editor_process::service::{End, Kept, RunResult, Service, StreamReply, Streaming};
 use editor_process::{Command, Environment, Exit, Input, RefusalKind, Stream};
 use editor_process_std::StdProcesses;
 
@@ -332,20 +336,13 @@ pub fn encoded(result: RunResult) -> Encoded {
             exit,
             stdout,
             stderr,
-        } => {
-            let (kind, number) = match exit {
-                Exit::Code(code) => (0, code),
-                Exit::Signal(signal) => (1, signal),
-            };
-            Encoded {
-                status: 0,
-                // A number below 0 crosses as its 64-bit two's complement.
-                words: vec![kind, i64::from(number).cast_unsigned()],
-                detail: String::new(),
-                stdout,
-                stderr,
-            }
-        }
+        } => Encoded {
+            status: 0,
+            words: exit_words(exit).to_vec(),
+            detail: String::new(),
+            stdout,
+            stderr,
+        },
         RunResult::Refused(refusal) => {
             bare(refusal_status(refusal.kind), Vec::new(), refusal.detail)
         }
@@ -363,6 +360,57 @@ pub fn encoded(result: RunResult) -> Encoded {
             stdout,
             stderr,
         },
+        RunResult::Ended {
+            exit,
+            stdout,
+            stderr,
+        } => {
+            let mut words = exit_words(exit).to_vec();
+            let stdout = kept_words(stdout, &mut words);
+            let stderr = kept_words(stderr, &mut words);
+            Encoded {
+                status: 13,
+                words,
+                detail: String::new(),
+                stdout,
+                stderr,
+            }
+        }
+    }
+}
+
+/// The words of `exit`: its kind (0 a status, 1 a signal), then its
+/// number, one below 0 as its 64-bit two's complement.
+fn exit_words(exit: Exit) -> [u64; 2] {
+    let (kind, number) = match exit {
+        Exit::Code(code) => (0, code),
+        Exit::Signal(signal) => (1, signal),
+    };
+    [kind, i64::from(number).cast_unsigned()]
+}
+
+/// The words of what a run that keeps its ends kept of a stream, pushed
+/// onto `words`: its kind (0 whole, 1 its ends), how many bytes it wrote,
+/// and its head's length; and its buffer, all of it or its head then its
+/// tail.
+///
+/// The match on `editor-process`'s [`Kept`] is exhaustive on purpose:
+/// each kind crosses the C boundary as a word this function chooses.
+fn kept_words(kept: Kept, words: &mut Vec<u64>) -> Vec<u8> {
+    match kept {
+        Kept::Whole(bytes) => {
+            words.extend([0, bytes.len() as u64, bytes.len() as u64]);
+            bytes
+        }
+        Kept::Ends {
+            mut head,
+            tail,
+            written,
+        } => {
+            words.extend([1, written, head.len() as u64]);
+            head.extend_from_slice(&tail);
+            head
+        }
     }
 }
 
@@ -654,6 +702,42 @@ pub unsafe extern "C" fn editor_ffi_processes_run_head(
         return false;
     };
     PROCESSES.start_head(id, command, Some(input.to_vec()), limit)
+}
+
+/// Starts the command the words and the string spell as the run `id`, its
+/// standard input closed, as [`editor_ffi_processes_run`] does, keeping
+/// the ends of each stream past `limit`: the child is not killed, both
+/// streams are read to their end, and the run comes to each stream's
+/// first and last `min(ends, limit)` bytes and how many it wrote, and how
+/// the child ended (status 13). A run whose streams both stay within the
+/// limit comes to Ran (status 0). It has no time limit: a cancel is what
+/// ends a child that never stops writing.
+///
+/// Returns false, starting nothing, as [`editor_ffi_processes_run`] does.
+///
+/// # Safety
+///
+/// As for [`editor_ffi_processes_run`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn editor_ffi_processes_run_ends(
+    id: u64,
+    words: *const u8,
+    words_len: usize,
+    strings: *const u8,
+    strings_len: usize,
+    ends: u64,
+) -> bool {
+    // SAFETY: the caller guarantees each pointer and its length.
+    let (words, strings) = unsafe {
+        (
+            words::borrow(words, words_len),
+            words::borrow(strings, strings_len),
+        )
+    };
+    let Some((command, limit)) = command_of(words, strings) else {
+        return false;
+    };
+    PROCESSES.start_ends(id, command, limit, ends)
 }
 
 /// The result of a run as it crosses the boundary: one record, filled in
@@ -1149,6 +1233,41 @@ pub(crate) mod tests {
                 stdout: b"0123".to_vec(),
                 stderr: b"\xff".to_vec(),
             }
+        );
+    }
+
+    #[test]
+    fn a_run_past_its_limit_that_keeps_its_ends_crosses_as_status_13() {
+        assert_eq!(
+            encoded(RunResult::Ended {
+                exit: Exit::Signal(15),
+                stdout: Kept::Ends {
+                    head: b"01".to_vec(),
+                    tail: b"\xff9".to_vec(),
+                    written: 10,
+                },
+                stderr: Kept::Whole(b"e".to_vec()),
+            }),
+            Encoded {
+                status: 13,
+                words: vec![1, 15, 1, 10, 2, 0, 1, 1],
+                detail: String::new(),
+                stdout: b"01\xff9".to_vec(),
+                stderr: b"e".to_vec(),
+            }
+        );
+        assert_eq!(
+            encoded(RunResult::Ended {
+                exit: Exit::Code(-1),
+                stdout: Kept::Whole(Vec::new()),
+                stderr: Kept::Ends {
+                    head: b"a".to_vec(),
+                    tail: b"z".to_vec(),
+                    written: 1 << 40,
+                },
+            })
+            .words,
+            [0, u64::MAX, 0, 0, 0, 1, 1 << 40, 1]
         );
     }
 
