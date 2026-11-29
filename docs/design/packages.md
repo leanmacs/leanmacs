@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and twenty-nine default
+(`packages/lakefile.toml`) requires the core and thirty default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -81,9 +81,13 @@ packages, in this order, each with the interface packages it requires:
    rich-text display roadmap's phase 3;
 8. `fold-commands`, which folds and unfolds a buffer's sections under
    names the core declares (`lean/Editor/Folds.lean`), that roadmap's
-   phase 4.
+   phase 4;
+9. `input-methods` (`input-methods-api`), the input methods the editor
+   runs itself, after Emacs's Quail, which fill the core's input-method
+   stage (`lean/Editor/InputMethod.lean`) under the name it declares, the
+   unicode-input roadmap's phase 2.
 
-Each has a directory under `packages/`, as each of the eighteen interface
+Each has a directory under `packages/`, as each of the nineteen interface
 packages has. "The module map", below, lists them with what each
 registers at and reads.
 
@@ -2716,7 +2720,7 @@ each imports the core and, but for `mode-line`, `shipped-themes`,
 two import the core's interface library `EnvironmentApi`), one or more
 interface packages,
 its own or another's ("The module map", below, lists each one's
-`require`s). The eighteen interface packages import the core alone, but
+`require`s). The nineteen interface packages import the core alone, but
 for `ex-api`, whose contract names `shell-api`'s `shell-command`, and
 `project-api`, which names `compile-api`'s listing job.
 
@@ -4797,7 +4801,8 @@ points it registers at and reads, and the names it declares or reaches.
   interface library), `EnvironmentApi.DirectorySource` and
   `EnvironmentApi.BaseSource` (the core's other), `BuffersApi.Closing` and `BuffersApi.Buffers`,
   `ProjectApi.Workspaces`, `VcApi.Backend`, `Compile.Contribution`
-  and `Compile.ProjectCommands` (`compile-api`'s), and `Editor.Links.Resolver`
+  and `Compile.ProjectCommands` (`compile-api`'s), `InputMethodsApi.Method`
+  (`input-methods-api`'s, a hook merged by name), and `Editor.Links.Resolver`
   (the core's, a choice by scheme, `lean/Editor/Links.lean`).
 - **A registration** is an `Extension.add` of a value of the point's type,
   or a call of a setup operation that is one: `compileContribution`
@@ -4885,6 +4890,8 @@ points it registers at and reads, and the names it declares or reaches.
 | `login-shell` | implementation | none | `EnvironmentApi.BaseSource` (and a default `environmentBase`) | none | declares no name; its setting, `LoginShell.timeLimit`, registers at the same point |
 | `link-commands` | implementation | none | none | `Editor.Links.Resolver` (through `Links.follow`) | registers under names the core declares (`lean/Editor/Links.lean`): `link-follow`, `link-next` and `link-previous`, the job `url-open` and the mode `links` |
 | `fold-commands` | implementation | none | none | none | registers under names the core declares (`lean/Editor/Folds.lean`): `fold-toggle` and the mode `folds` |
+| `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), and `toggle-input-method`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
+| `input-methods` | implementation | `input-methods-api` | none | `InputMethodsApi.Method` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
 
 Two first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

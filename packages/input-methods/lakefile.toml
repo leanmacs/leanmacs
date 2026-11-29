@@ -1,0 +1,63 @@
+# The input methods the editor runs itself, after Emacs's Quail
+# (docs/design/keymaps-and-modes.md, "Input methods"): the pure engine,
+# the commands `input-method-key`, which the core's loop runs for a key
+# routed to the buffer's method, and `toggle-input-method`, and the mode
+# line's segment `input-method`. A default package, a Lake package outside
+# the core that the default package set requires (../lakefile.toml;
+# docs/design/packages.md, "The package set and its build"). The gate's
+# package steps build, test, lint, format-check and run it headless through
+# the fixture set, which requires the default set (tools/package-set.sh),
+# and review holds what it imports of the core to the rule in
+# `.agents/rules/structure.md`.
+#
+# - `InputMethods` is the package's library: `InputMethods.lean`, the
+#   commands and the segment; `InputMethods/Quail.lean`, the pure engine;
+#   `InputMethods/Compiled.lean`, the `Package` value; and its entry module
+#   `InputMethods/EditorPackage.lean`, which the package-set build reads.
+# - `input-methods-test` is its test driver (`lake test`): the tests that
+#   need no Rust library, rooted at `InputMethodsTest/Model.lean`. It is no
+#   default target, as the core's `model-test` is not: `mise run lean` links
+#   with the system compiler, which this executable has no flags for.
+# - `InputMethodsTest` holds the test modules.
+# - `tests/headless/` holds its headless fixture.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that. It
+# reaches no name of evil's, so it requires no `evil-api`.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/input-methods update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "input-methods"
+testDriver = "«input-methods-test»"
+defaultTargets = ["InputMethods", "InputMethodsTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one implements: it declares the extension
+# point a method is registered at and the names of the commands, and
+# publishes the contract check this package's tests run.
+[[require]]
+name = "input-methods-api"
+path = "../input-methods-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "InputMethods"
+globs = ["InputMethods.*"]
+
+[[lean_lib]]
+name = "InputMethodsTest"
+globs = ["InputMethodsTest.+"]
+
+[[lean_exe]]
+name = "input-methods-test"
+root = "InputMethodsTest.Model"

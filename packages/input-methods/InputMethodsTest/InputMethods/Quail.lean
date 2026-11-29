@@ -1,0 +1,146 @@
+import Editor.Event
+import Editor.InputMethod.Composing
+import Editor.Test.Keys
+import Editor.Value
+import InputMethods.Quail
+import InputMethodsApi
+import InputMethodsTest.Check
+
+/-!
+# Model tests: `InputMethods/Quail.lean`
+
+The model tests of the pure engine: `quailChecks`, one rule a check, over
+tables built here. The test driver's root, `InputMethodsTest/Model.lean`,
+runs them.
+-/
+
+namespace InputMethodsTest
+
+open Editor
+open InputMethods
+
+/-- An entry of `keys` with `translations`. -/
+def entryOf (keys : String) (translations : List String) : InputMethodsApi.Entry :=
+  { keys, translations := translations.toArray }
+
+/-- The table of the engine's checks: `\to` gives `→`, `\a` `α`, `\and`
+`∧`, `\v` three translations, `\_` two and `\_1` one, and `\p` twelve,
+two pages of them. -/
+def quailTable : Quail.Table :=
+  {
+    entries :=
+      #[entryOf "\\to" ["→"], entryOf "\\a" ["α"], entryOf "\\and" ["∧"],
+        entryOf "\\v" ["a", "b", "c"], entryOf "\\_" ["_", "‗"], entryOf "\\_1" ["₁"],
+        entryOf "\\p" ((List.range 12).map fun index => s!"p{index + 1}")] }
+
+/-- What the engine answered each key the key string `text` names, fed in
+order from nothing composed, each from the state the last answer composes. -/
+def answers (text : String) (table : Quail.Table := quailTable) : Array InputMethod.Outcome :=
+  ((Editor.Test.keys text).foldl
+      (fun (state, answered) key =>
+        let outcome := Quail.feed table state key
+        ((outcome.state.bind Quail.State.decode?).getD {}, answered.push outcome))
+      (({} : Quail.State), #[])).2
+
+/-- The engine's answer to the last key of `text`, fed as `answers` feeds
+it. -/
+def lastAnswer (text : String) : InputMethod.Outcome :=
+  (answers text).back?.getD { state := none }
+
+/-- The answer's fields the checks read: what it commits, its preedit, its
+guidance, whether it hands the key on and whether it composes after. -/
+def shape (outcome : InputMethod.Outcome) : String × String × String × Bool × Bool :=
+  (outcome.commit, outcome.preedit, outcome.guidance, outcome.handOn, outcome.state.isSome)
+
+/-- The checks of the Quail engine (`InputMethods/Quail.lean`). -/
+def quailChecks : List Check :=
+  [{  name :=
+        "a key that starts an entry is consumed and pending, with nothing committed: \\ then t compose \\t, and a key that starts none, with nothing pending, is handed on"
+      run :=
+        pure
+          ((answers "\\ t").map shape ==
+              #[("", "\\", "", false, true), ("", "\\t", "", false, true)] &&
+            shape (lastAnswer "a") == ("", "", "", true, false)) },
+    { name :=
+        "nothing is committed eagerly: a complete match that extends nothing stays pending until a key ends it"
+      run := pure (shape (lastAnswer "\\ t o") == ("", "\\to", "", false, true)) },
+    { name :=
+        "a key that extends nothing commits the longest complete match and is handed on: \\a then x commits α and hands x on"
+      run := pure (shape (lastAnswer "\\ a x") == ("α", "", "", true, false)) },
+    { name := "the new key is handled afresh: after \\to, \\ commits → and is the pending key"
+      run := pure (shape (lastAnswer "\\ t o \\") == ("→", "\\", "", false, true)) },
+    { name :=
+        "pending keys of which no prefix matches are committed as the text they print: \\t then x commits \\t and hands x on"
+      run := pure (shape (lastAnswer "\\ t x") == ("\\t", "", "", true, false)) },
+    { name :=
+        "the rest of the pending keys after the longest match is fed again from nothing: with \\a and \\and, \\an then x commits αn and hands x on"
+      run := pure (shape (lastAnswer "\\ a n x") == ("αn", "", "", true, false)) },
+    { name := "Space ends a complete match by committing it and is not typed, and so does Tab"
+      run :=
+        pure
+          (shape (lastAnswer "\\ t o SPC") == ("→", "", "", false, false) &&
+            shape (lastAnswer "\\ t o TAB") == ("→", "", "", false, false)) },
+    { name :=
+        "Space and Tab with no complete match commit the pending keys as typed and are handed on, so the space is typed"
+      run :=
+        pure
+          (shape (lastAnswer "\\ t SPC") == ("\\t", "", "", true, false) &&
+            shape (lastAnswer "\\ t TAB") == ("\\t", "", "", true, false)) },
+    { name :=
+        "guidance is shown for a complete match with several translations, and for one with one translation that starts a longer entry; not for one with one that starts none, nor for no complete match"
+      run :=
+        pure
+          ((lastAnswer "\\ v").guidance == "\\v [1/1] 1.a 2.b 3.c" &&
+            (lastAnswer "\\ a").guidance == "\\a [1/1] 1.α" &&
+            (lastAnswer "\\ t o").guidance == "" &&
+            (lastAnswer "\\ t").guidance == "") },
+    { name :=
+        "the guidance's text is the pending keys, the page of the pages counted from 1, and the page's translations numbered from 1"
+      run :=
+        pure
+          (({ pending := "\\v", page := 0, pages := 1, shown := #["a", "b", "c"] } :
+                  Quail.Guidance).text ==
+              "\\v [1/1] 1.a 2.b 3.c" &&
+            ({ pending := "\\p", page := 1, pages := 2, shown := #["x"] } : Quail.Guidance).text ==
+              "\\p [2/2] 1.x") },
+    { name :=
+        "a digit that extends nothing picks from the page shown: \\v then 2 commits b, and is not handed on"
+      run := pure (shape (lastAnswer "\\ v 2") == ("b", "", "", false, false)) },
+    { name :=
+        "a digit no candidate of the page has extends nothing: \\v then 5 commits the first, a, and is handed on"
+      run := pure (shape (lastAnswer "\\ v 5") == ("a", "", "", true, false)) },
+    { name :=
+        "a digit that would extend the pending keys extends them, so every entry stays typable: \\_ then 1 composes \\_1"
+      run := pure (shape (lastAnswer "\\ _ 1") == ("", "\\_1", "", false, true)) },
+    { name :=
+        "C-n and C-p move a page of the candidates, nine a page, and wrap; a digit and Space read the page shown"
+      run :=
+        let page1 := "\\p [1/2] 1.p1 2.p2 3.p3 4.p4 5.p5 6.p6 7.p7 8.p8 9.p9"
+        let page2 := "\\p [2/2] 1.p10 2.p11 3.p12"
+        pure
+          ((answers "\\ p C-n C-n C-p C-p").map (·.guidance) ==
+              #["", page1, page2, page1, page2, page1] &&
+            shape (lastAnswer "\\ p C-n 2") == ("p11", "", "", false, false) &&
+            shape (lastAnswer "\\ p C-p SPC") == ("p10", "", "", false, false)) },
+    { name :=
+        "C-n with no complete match extends nothing: \\t then C-n commits \\t and is handed on"
+      run := pure (shape (lastAnswer "\\ t C-n") == ("\\t", "", "", true, false)) },
+    { name :=
+        "Backspace drops the last pending key, and with none left ends the composition, deleting nothing and handing nothing on"
+      run :=
+        pure
+          (shape (lastAnswer "\\ t o <Backspace>") == ("", "\\t", "", false, true) &&
+            shape (lastAnswer "\\ <Backspace>") == ("", "", "", false, false)) },
+    { name := "Escape drops the pending keys, committing nothing, and is handed on"
+      run := pure (shape (lastAnswer "\\ t <Escape>") == ("", "", "", true, false)) },
+    { name := "any other key extends nothing: Enter after \\to commits → and is handed on"
+      run := pure (shape (lastAnswer "\\ t o RET") == ("→", "", "", true, false)) },
+    { name :=
+        "the engine's state kept as a plain tree is read back as itself, and a tree that is no state reads as none"
+      run :=
+        let state : Quail.State := { pending := "\\p", page := 1 }
+        pure
+          (Quail.State.decode? state.encode == some state && (Quail.State.decode? .null).isNone &&
+            (Quail.State.decode? (.record [("pending", .str "\\")])).isNone) }]
+
+end InputMethodsTest

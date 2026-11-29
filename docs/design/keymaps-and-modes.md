@@ -1890,6 +1890,62 @@ before it looks a key up.
   (the method's name and short name) when on, `Value.null` once turned
   off, and nothing when never set.
 
+**The methods are a package's** (`packages/input-methods`, over the
+interface package `packages/input-methods-api`; pinned by
+`InputMethodsTest.quailChecks` and `InputMethodsTest.inputMethodsChecks`,
+and by the headless fixture `packages/input-methods/tests/headless/quail-repeat`
+under the Vim scheme). A method is a value registered at the extension
+point `InputMethodsApi.Method`: a name, a short name and a table, each
+entry a key sequence, as the text its keys print, with one or more
+translations. It is a hook merged by name (`Method.resolve`), so config
+extends or overrides a package's method. The key command is a thin
+adapter: it resolves the buffer's method, decodes what it composes in the
+view, makes one call into the pure engine (`InputMethods.Quail.feed`) and
+hands the answer to the loop.
+
+The engine follows Quail's rules, with these fixed where the phase left
+them open:
+
+- **Nothing is committed eagerly.** A complete match stays pending until a
+  key extends nothing, or `<Space>` or `<Tab>` commits it, so `\to` waits
+  for the space.
+- **A key that extends nothing** commits the longest complete match among
+  the prefixes of the pending keys (its first translation on the page
+  shown), and the rest of the pending keys are fed again from nothing: with
+  `\a` and `\and`, `\an` then `x` commits `αn` and hands `x` on. If no
+  prefix matches, the pending keys are committed as the text they print.
+  The new key is then handled afresh: pending if it starts an entry, and
+  handed on to the scheme otherwise.
+- **`<Space>` and `<Tab>`** end a complete match by committing it, and are
+  not typed; with no complete match they commit the pending keys as typed
+  and are handed on. `<Space>` is the key whose logical key is the
+  character `" "`, what a window reports for Space and what `Key.printed?`
+  prints, written `SPC` in the notation; `<Tab>` is the named key `Tab`.
+- **Candidates** are shown in the echo area when the pending keys' complete
+  match has several translations, or has one and also starts a longer
+  entry: `<pending> [<page>/<pages>] 1.<t> 2.<t> …`, nine a page
+  (`\v [1/1] 1.a 2.b 3.c`). `C-n` and `C-p` move a page and wrap. A digit
+  picks from the page shown only where it extends nothing, so every entry
+  stays typable (`\_1`).
+- **`<Escape>`** drops the pending keys and is handed on, so the scheme
+  leaves insert state; **`<Backspace>`** drops the last pending key, and
+  with none left the composition ends with nothing deleted.
+
+**Evil needs no change for `.` and `u`.** A method's commit goes through
+the committed-text path, which tells the scheme of it as typed text, so
+evil records it for `.` ("The last change"); and it is made inside the
+insert session, so it is in the session's one undo step.
+
+**The toggle** (`toggle-input-method`) is Emacs's, with
+`default-input-method` the latest method registered (`Method.latest?`):
+it turns that method on in the buffer, saying `input method <name> on`,
+or the buffer's method off, saying `input method <name> off`; with none
+registered it gives up with `no input method is registered`. Turning off
+while composing drops the composition, committing nothing. No key is bound
+to it: it is reached by name, from the command prompt or a binding of
+config's. The mode line's `input-method` segment shows the method's short
+name while one is on.
+
 ### Insert state
 
 Status: built, by the command loop's phase 11 (`packages/evil/Evil.lean`;

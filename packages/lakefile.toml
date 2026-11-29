@@ -354,3 +354,15 @@ path = "link-commands"
 [[require]]
 name = "fold-commands"
 path = "fold-commands"
+
+# The input methods the editor runs itself, after Emacs's Quail: the
+# engine, `toggle-input-method` and the mode line's `input-method`
+# segment (unicode-input phase 2), over the interface package
+# input-methods-api, whose extension point a method is registered at. The
+# core declares the name its loop runs a key routed to the buffer's method
+# under (lean/Editor/InputMethod.lean), and this package registers it.
+# Leaving it out leaves no key routed: they reach the input scheme as
+# before. It registers last, so no earlier package's order moves.
+[[require]]
+name = "input-methods"
+path = "input-methods"

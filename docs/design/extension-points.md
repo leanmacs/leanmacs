@@ -231,6 +231,12 @@ extension points is:
   A reader that ranks config's values before the packages' asks for
   config's apart (`configValues`): they are the tail of `values`, so the
   packages' are the values before it.
+  `input-methods-api`'s `InputMethodsApi.Method` is a hook merged by name
+  (`Method.resolve`): every value of a method's name contributes its
+  table, in registration order, a later value's entry for the same keys
+  replacing an earlier one, and the short name is the latest value's, so
+  config extends or overrides a package's method with no mechanism of its
+  own ([keymaps-and-modes.md](keymaps-and-modes.md), "Input methods").
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value
