@@ -25,8 +25,9 @@ next real host would take.
   cancelled (`Running.wind`, the stage's `endCancelled`;
   `ModelTest.activityRunnerChecks`, and `ConfigTest.protocolContractChecks`'
   "a stepped host's loop's end waits for the jobs cancelled before it"), so
-  the job's wake-up is on the queue when the loop has ended; what the
-  bracket does with it is `realBracketChecks`';
+  the job's wake-up is on the queue when the loop has ended, and the check
+  sees the bracket take it; how the bracket judges what it takes is
+  `realBracketChecks`';
 - a real host's bracket started with an event of another source on the
   queue fails at once, naming it, and starts no loop: wiring only, the
   bracket's start before the host's (`realBracketChecks` pins the refusal
@@ -52,16 +53,23 @@ def realHostQueueChecks (context : Context) : List Check :=
         let first ← Stage.new context context.elaborator (memorySource []) { jobs := #[countJob] }
         -- The job sleeps on the stage's fake clock, which nothing moves: the
         -- loop's end cancels it, and its wake-up is posted under the
-        -- stage's `jobs` id before the loop has ended.
-        let firstHeld ←
-          onRealStage first fun host _ => do
-              host.send (.spawn "count")
-              host.settle hangGuard
+        -- stage's `jobs` id, with the job's id, before the loop has ended.
+        -- The bracket hands back what it took, so the check sees that the
+        -- first host did leave its wake-up there for the bracket to take.
+        let (firstHeld, taken) ←
+          leavingLibraryQueueReal (hostSources first.collaborators) <|
+              Headless.withHost first.collaborators (guard := hangGuard) (grace := some hangGuard)
+                fun host => do
+                host.send (.spawn "count")
+                host.settle hangGuard
+        let woke :=
+          (taken.map fun event => (event.source.id, event.code)).contains
+            (first.collaborators.jobs, 1)
         let left ← takeLibraryQueue
         let second ← Stage.new context context.elaborator (memorySource [])
         let secondHeld ← onRealStage second fun _ _ => pure true
-        saw (firstHeld && left.isEmpty && secondHeld)
-            s!"the first host held {firstHeld}; the queue then held {left.map describeQueued} (the first host's job's wake-up is under {first.collaborators.jobs}); the second host held {secondHeld}" },
+        saw (firstHeld && woke && left.isEmpty && secondHeld)
+            s!"the first host held {firstHeld}; its bracket took {taken.map describeQueued} (the first host's job's wake-up is under {first.collaborators.jobs}, code 1: taken {woke}); the queue then held {left.map describeQueued}; the second host held {secondHeld}" },
     { name :=
         "a real host's bracket started with an event of another source on the library's editor queue fails at once, naming it, starts no loop, and leaves the queue empty"
       run := do
