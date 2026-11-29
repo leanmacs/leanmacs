@@ -226,10 +226,9 @@ def treeObjectsEditedCheck (grammars : TestGrammars) (syntaxFixtures : System.Fi
       -- `parsed` notice onto its editor queue, which no loop pulls here:
       -- the bracket takes them off it, so the next real host starts on an
       -- empty queue (`leavingLibraryQueueReal`), and fails this check on
-      -- any other event.
+      -- any other event (`Headless.parsedNotice` says which is the notice).
       Prod.fst <$>
-          leavingLibraryQueueReal
-            (fun event => event.source.kind == .library && event.kind == .parsed) do
+          leavingLibraryQueueReal Headless.parsedNotice do
             let source ← IO.FS.readFile (syntaxFixtures / "rust" / "objects.rs")
             let some held ← SyntaxText.over grammars source "rust" | return false
             let before ← objectRowsWrong held source id objectRows

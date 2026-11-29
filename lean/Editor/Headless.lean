@@ -1483,6 +1483,14 @@ structure Running (β σ : Type) (scheme : InputScheme) where
   /-- The plan of the restart the loop ended for, once it has. -/
   handOver : Option Restart.Plan := none
 
+/-- Whether `event` is the library's report that a parse of a text was
+delivered (`Event.parsed`), which the syntax service posts to the editor
+queue for each delivery: the one rule for it, which the loop reads to take
+it (`Running.takenByLoop`), and a check's bracket over the queue to know it
+as a host's own. -/
+def parsedNotice (event : Ffi.Event) : Bool :=
+  event.source.kind == .library && event.kind == .parsed
+
 namespace Running
 
 variable {β σ : Type} {scheme : InputScheme}
@@ -2471,10 +2479,10 @@ def workspaces (collaborators : Collaborators β σ scheme) (running : Running �
 
 /-- Whether the editor loop takes `event` (`input`): an event from the
 window input, and the library's report that a parse of a highlighted text
-was delivered (`Event.parsed`), which the loop answers with a scene laid
+was delivered (`parsedNotice`), which the loop answers with a scene laid
 out with the new tree. Every other event is `other`'s. -/
 def takenByLoop (event : Ffi.Event) : Bool :=
-  event.source.kind == .window || (event.source.kind == .library && event.kind == .parsed)
+  event.source.kind == .window || parsedNotice event
 
 /-- Does what the driver asked, `request`: a restore starts the job
 `restore` with the state directory, printed `job <id> restore: started`, and

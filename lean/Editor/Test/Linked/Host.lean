@@ -921,15 +921,15 @@ def stepping {β σ : Type} {scheme : InputScheme} (collaborators : Headless.Col
 /-- Whether `event` is one a real host over `collaborators` posts to the
 library's editor queue, or the library posts for it: an event of the Lean
 source under one of the host's six ids (`Stage.new` gives each stage its
-own), and the syntax service's report that a parse was delivered, as the
-loop itself reads it (`Headless.takenByLoop`). -/
+own), and the syntax service's report that a parse was delivered
+(`Headless.parsedNotice`, as the loop itself reads it). -/
 def hostSources {β σ : Type} {scheme : InputScheme}
     (collaborators : Headless.Collaborators β σ scheme) (event : Ffi.Event) : Bool :=
   (event.source.kind == .lean &&
       [collaborators.requests, collaborators.wakeups, collaborators.jobs, collaborators.environment,
             collaborators.posts, collaborators.pauseEvents].contains
         event.source.id) ||
-    (event.source.kind == .library && event.kind == .parsed)
+    Headless.parsedNotice event
 
 /-- Runs `body`, a real host's bracket (`Headless.withHost` or a run over
 it), and leaves the library's editor queue as it found it: empty. The queue
