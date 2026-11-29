@@ -9,8 +9,8 @@ import Editor.Store
 
 The transient float the package `lsp` opens beside the cursor
 (`docs/design/language-servers.md`, "Diagnostics shown, as built"):
-`diagnostic-show` puts every diagnostic at the cursor in it, and phase 8's
-hover reuses it with a hover's text (`open`).
+`diagnostic-show` puts every diagnostic at the cursor in it, and the hover
+(`Lsp/Hover/Shown.lean`) opens it with a hover's text (`open`).
 
 - **The buffer** is `*lsp-float*` (`bufferName`), read-only, its text and
   its spans the caller's.
@@ -34,8 +34,9 @@ hover reuses it with a hover's text (`open`).
 - **Closing** (`close`) closes the view, removes the buffer, removes the
   minor mode and drops what was kept.
 
-Pinned by `LspTest.floatChecks` (the pure rules) and the stepped checks of
-`LspTest/Linked/Lsp/Diagnostics.lean`.
+Pinned by `LspTest.floatChecks` (the pure rules), the stepped checks of
+`LspTest/Linked/Lsp/Diagnostics.lean` and the hover's,
+`LspTest.Linked.hoverShownChecks`.
 -/
 
 namespace Lsp.Float

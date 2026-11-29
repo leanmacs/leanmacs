@@ -20,7 +20,8 @@ jump, and their keys (`] d`, `[ d`, `] e`, `[ e`) bound as motions, which
 the stepped checks cannot type since their stage runs the test scheme
 (evil's checks type such keys, `EvilTest.evilContributedChecks`),
 `diagnostics-list` with its ex name `diagnostics`, `diagnostics-visit`, and
-the list's mode filling `activate` and `refresh`.
+the list's mode filling `activate` and `refresh`; and for the hover:
+`lsp-hover`, and `K` bound to it in normal state.
 The test driver's root, `LspTest/Model.lean`, runs them.
 -/
 
@@ -81,6 +82,21 @@ def setupChecks : List Check :=
             (registry.ex? "diagnostics").map (·.command) == some "diagnostics-list" &&
             (registry.mode? "diagnostics-list").map (·.roles) ==
               some [(Role.activate, "diagnostics-visit"), (Role.refresh, "diagnostics-list")])
-          s!"motions {motions}; keys {keys.map fun (k, m, d) => (k, boundTo k m d)}; ex {(registry.ex? "diagnostics").map (·.command)}" }]
+          s!"motions {motions}; keys {keys.map fun (k, m, d) => (k, boundTo k m d)}; ex {(registry.ex? "diagnostics").map (·.command)}" },
+    { name :=
+        "lsp's setup registers lsp-hover and binds K to it in normal state, described Show hover"
+      run :=
+        let registry := hostedRegistry #[lspSetup]
+        let commands := registry.entries.map (·.registration.name)
+        let bound :=
+          registry.bindings.filter fun entry =>
+            (Key.parseStrokes "K").toOption == some entry.binding.keys
+        saw
+          (commands.contains "lsp-hover" &&
+            bound.any fun entry =>
+              entry.binding.command == "lsp-hover" && entry.binding.states == ["normal"] &&
+                !entry.binding.motion &&
+                entry.binding.desc == some "Show hover")
+          s!"lsp-hover {commands.contains "lsp-hover"}; K {bound.map fun entry => (entry.binding.command, entry.binding.states, entry.binding.desc)}" }]
 
 end LspTest

@@ -21,14 +21,16 @@ import Lsp.Reported
 import Lsp.Session
 import LspApiTest.Fake
 import LspTest.Check
+import LspTest.Support.Hover
 
 /-!
 # Linked tests' support: the stepped stage of language sessions
 
-What the linked checks of `Lsp/Session.lean`, of the diagnostics shown and
-of getting to them stand on (`LspTest/Linked/Lsp/Session.lean`,
-`LspTest/Linked/Lsp/Diagnostics.lean`,
-`LspTest/Linked/Lsp/Navigation.lean`): a host stepped on the check's thread
+What the linked checks of `Lsp/Session.lean`, of the diagnostics shown, of
+getting to them and of the hover stand on
+(`LspTest/Linked/Lsp/Session.lean`, `LspTest/Linked/Lsp/Diagnostics.lean`,
+`LspTest/Linked/Lsp/Navigation.lean`, `LspTest/Linked/Lsp/Hover.lean`): a
+host stepped on the check's thread
 over a stepped stage whose service `lsp` is `lsp-api`'s fake and whose
 servers' children are the stage's process fake, paused for ever
 (`withSessions`); the packages it is handed (`stagePackages`), the check's
@@ -49,9 +51,12 @@ that never finishes a check, and the diagnostics' `quiet`, `severities`
 and `evalShape`, each of whose open of `shownFile` publishes its items and
 whose changes publish nothing; `navigation`, whose opens of `shownFile`,
 `otherFile` and `notesFile` publish out of order and whose changes publish
-nothing; and `crash`, a server's exit 1. So are the helpers the checks of
-the diagnostics shown and of getting to them share: `openShown`, `goto`
-and `exSettled`.
+nothing; `hovering`, the hover's, `quiet` with nothing published, whose
+hover of row 0 of `shownFile` or `arrowsFile` answers `foldlHover`
+(`LspTest/Support/Hover.lean`, a Lean-shaped answer) and every other
+hover nothing; and `crash`, a server's exit 1. So are the helpers the
+checks of the diagnostics shown, of getting to them and of the hover
+share: `openShown`, `goto` and `exSettled`.
 
 The file model holds a Lake project at `/work/example`, among its files
 `Shown.lean`, six rows of eleven bytes for the diagnostics' checks, a file under no
@@ -609,6 +614,15 @@ def severities : Fake.Script :=
 real server does: an information `3` over `#eval` on row 5 (bytes 55..60). -/
 def evalShape : Fake.Script :=
   quiet #[diagnosticOn 5 0 5 .information "3"]
+
+/-- The hover's script: `quiet` with nothing published, whose hover of row 0
+of `shownFile` or `arrowsFile` answers `foldlHover`, and every other hover
+nothing. -/
+def hovering : Fake.Script :=
+  { quiet #[] with
+    onHover := fun path position =>
+      if position.line == 0 && (path == shownFile || path == arrowsFile) then (foldlHover, none)
+      else ("", none) }
 
 /-- The server of the session `number` crashes, exiting 1, and the session
 settles. -/

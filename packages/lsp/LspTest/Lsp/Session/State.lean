@@ -179,7 +179,7 @@ def sessionStateChecks : List Check :=
         pure <|
           let orders : Array Order :=
             #[.notice (.open mainPath 1 "def x := 1\n"), .notice (.change mainPath 2 #[.whole "y"]),
-              .end, .notice (.close mainPath)]
+              .hover 3 "/p" ⟨1, 2⟩, .end, .notice (.close mainPath)]
           Order.list? (Order.listArguments orders) == some orders &&
             Order.list? (Order.listArguments orders).dropLast == none }]
 

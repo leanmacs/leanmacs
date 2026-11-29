@@ -3,6 +3,7 @@ import Editor.Test.Linked.Keys
 import Lsp.Diagnostics.Shown
 import LspApiTest.Fake
 import LspTest.Check
+import LspTest.Linked.Support.Scene
 import LspTest.Linked.Support.Stage
 
 /-!
@@ -14,8 +15,9 @@ The diagnostics a session receives, shown where they are
 check's thread over `lsp-api`'s fake, on the stage of
 `LspTest/Linked/Support/Stage.lean`. Each check sizes the frame, opens
 `shownFile` (`openShown`), whose rows are eleven bytes each, settles, and reads what the
-host prints of the scene: the focused view's decorations, its gutter
-marks, its status line and the echo area.
+host prints of the scene, with the helpers of
+`LspTest/Linked/Support/Scene.lean`: the focused view's decorations, its
+gutter marks, its status line and the echo area.
 
 - **AC1**: an error's range is drawn in `diagnostic-error` and a warning's
   in `diagnostic-warning`.
@@ -47,25 +49,6 @@ open Editor.Test
 open Editor.Test.Linked
 open LspApi
 open LspApiTest
-
-/-- The line of `lines` that starts with `head`, if there is one. -/
-def lineOf (lines : Array String) (head : String) : String :=
-  (lines.find? (·.startsWith head)).getD s!"(no {head}line)"
-
-/-- What the scene prints of view 0: its decorations line, its marks line and
-its status line, each `(no …)` when it has none. -/
-def focusedLines (session : Session) : IO (String × String × String) := do
-  let lines ← session.sceneLines
-  return (lineOf lines "decorations 0: ", lineOf lines "marks 0: ", lineOf lines "status 0 ")
-
-/-- The view lines of the scene. -/
-def viewLines (session : Session) : IO (Array String) := do
-  return (← session.sceneLines).filter (·.startsWith "view ")
-
-/-- The echo area's text after `test-float-probe`. -/
-def floatProbe (session : Session) : IO String := do
-  session.ask [.run floatProbeName]
-  session.echo
 
 /-- The text the float of `severityItems`' error and its overlapping
 warning holds: the error first, every line of each. -/

@@ -29,7 +29,8 @@ side (`Lsp/Session.lean`) calls and the model tests hold
   text then, and each version sent and not yet passed by a report, with
   its revision and a snapshot of the text then (`Sent`), oldest first, at
   most `sentBound`.
-- **Its outbox** (`Order`): the notices and the end not yet handed to the
+- **Its outbox** (`Order`): the notices, the hovers asked (each by the
+  ticket `Lsp/Hover.lean` keeps for it) and the end not yet handed to the
   sender, and whether a send is in flight. One send at a time hands its
   orders over in order (`toSend`, `sent`), so versions reach the service in
   order, and a close goes before the end.
@@ -119,6 +120,10 @@ def Document.snapshots (document : Document) : Array Nat :=
 inductive Order where
   /-- A document's notice. -/
   | notice (notice : Notice)
+  /-- A hover of the document `path` at `position`, by the ticket lsp keeps
+  for it (`Lsp/Hover.lean`): the sender asks it and hands the ticket back
+  with the hover's number. -/
+  | hover (ticket : Nat) (path : String) (position : Position)
   /-- The session's end. -/
   | «end»
   deriving DecidableEq, Repr, Inhabited
@@ -408,10 +413,12 @@ def Document.reported (document : Document) (version : Option Nat) :
   return (chosen, { document with sent := document.sent.extract index document.sent.size },
       (document.sent.extract 0 index).map (·.snapshot))
 
-/-- An order as arguments: `notice` and the notice (`Arguments.notice`), or
-`end`. -/
+/-- An order as arguments: `notice` and the notice (`Arguments.notice`),
+`hover` and its ticket, path, line and character, or `end`. -/
 def Order.toArguments : Order → List Editor.Argument
   | .notice held => .str "notice" :: Arguments.notice held
+  | .hover ticket path position =>
+    [.str "hover", .nat ticket, .str path, .nat position.line, .nat position.character]
   | .end => [.str "end"]
 
 /-- An order off the front of `arguments`, and the rest. -/
@@ -419,6 +426,8 @@ def Order.take? : List Editor.Argument → Option (Order × List Editor.Argument
   | .str "notice" :: rest => do
     let (held, rest) ← Arguments.notice? rest
     return (.notice held, rest)
+  | .str "hover" :: .nat ticket :: .str path :: .nat line :: .nat character :: rest =>
+    some (.hover ticket path { line, character }, rest)
   | .str "end" :: rest => some (.end, rest)
   | _ => none
 

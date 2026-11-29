@@ -7,6 +7,7 @@ import LspTest.Lsp.Diagnostics.Navigate
 import LspTest.Lsp.Diagnostics.Segments
 import LspTest.Lsp.Diagnostics.Show
 import LspTest.Lsp.Float
+import LspTest.Lsp.Hover
 import LspTest.Lsp.Lean
 import LspTest.Lsp.Positions
 import LspTest.Lsp.Reported
@@ -65,8 +66,11 @@ test modules and runs their checks:
   buffers a scope takes and what is kept (`Lsp/Diagnostics/Listing.lean`);
 - `floatChecks`: when the float is stale, its share, and what is kept of it
   (`Lsp/Float.lean`);
-- `setupChecks`: what the setup registers for the diagnostics shown and
-  for getting to them (`Lsp/Session.lean`).
+- `hoverChecks`: a hover's float text, its code fences in
+  `text.code-block`, an answer matched to its hover in either order, what
+  a matched answer comes to, and what is kept (`Lsp/Hover.lean`);
+- `setupChecks`: what the setup registers for the diagnostics shown, for
+  getting to them and for the hover (`Lsp/Session.lean`).
 
 The service over the real crate, with `lsp-api`'s contract, the library on
 the real `lake serve`, and the sessions on the stepped host over `lsp-api`'s
@@ -90,6 +94,7 @@ def LspTest.checks : List LspTest.Check :=
     LspTest.motionsChecks ++
     LspTest.listingChecks ++
     LspTest.floatChecks ++
+    LspTest.hoverChecks ++
     LspTest.setupChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when

@@ -568,8 +568,8 @@ the last sent when the server gave none, and kept as the buffer's value
 in and each item's span, severity, message, source and code, replacing the
 last whole. The versions older than the one reported are released then.
 Phase 6 builds its store on it and carries it to the revision shown
-("Diagnostics shown, as built", below). Hover events are left alone until
-phase 8.
+("Diagnostics shown, as built", below). Hover events are handed to the
+hover's side ("The type under the cursor, as built", below).
 
 ### The state, published as data
 
@@ -713,8 +713,8 @@ message verbatim, a blank line between two (`Show.floatText`). With none
 the echo says `diagnostic-show: no diagnostic here`; without `lsp`, which
 is opt-in, the key says `diagnostic-show: no such command`.
 
-The float (`Lsp/Float.lean`, which phase 8's hover reuses with a hover's
-text) is the read-only buffer `*lsp-float*`, opened beside the cursor's
+The float (`Lsp/Float.lean`, which the hover opens with a hover's text,
+"The type under the cursor, as built") is the read-only buffer `*lsp-float*`, opened beside the cursor's
 offset (`Floating.At.position`), transient and unfocused, so the focus stays
 in the source window. It is 60 percent wide and tall enough for its lines
 and a row more, 5 to 50 percent of the tiled area (`Float.share`); it cannot
@@ -748,7 +748,7 @@ Without `lsp` both are left out of the default order, and nothing is said.
 ### Out of scope
 
 Navigation and the diagnostics list (phase 7, "Getting to diagnostics, as
-built") and hover (phase 8, which
+built") and hover (phase 8, "The type under the cursor, as built", which
 reuses `Lsp.Float`); diagnostics in excerpt and review buffers, since an
 excerpt buffer's sources' spans do not include their layers; related
 information, tags and code actions; a message's markdown; and a float that
@@ -919,3 +919,126 @@ its session. No single check types `]d` under the Vim scheme with lsp's own
 motion, since lsp's tests cannot load evil and evil's cannot load lsp: the
 criterion is shown in the three pieces that meet at the point and the
 binding. `SPC c x` by `ConfigTest.defaultConfigChecks`.
+
+## The type under the cursor, as built (lsp-diagnostics-runner phase 8)
+
+`K` in normal state asks the language server what is at the cursor
+(`textDocument/hover`) and floats its answer beside the cursor, in the
+float phase 6 built. It is Vim's keyword lookup, as in Neovim's LSP
+defaults and Doom's `K`. The phase adds no Rust and no interface change:
+the request, its `Asked` number, the answer event, the withdrawal of
+earlier hovers and the flattening of `MarkupContent` and `MarkedString` to
+markdown were already built ("The port and its requests", "Which requests
+are withdrawn, and when an event reaches Lean", and the crate's `convert.rs`).
+The answer's range and the encoding its event carries are not used: the
+float is anchored at the cursor, and no position of the answer is read.
+
+### The request, after a sync
+
+`lsp-hover` (`Lsp/Session.lean`, `hoverCommand`) takes the focused
+window's buffer and the head of its primary range.
+
+- With no session following the buffer it says `lsp-hover: no language
+  server for this buffer`; before the session started, `lsp-hover: the
+  <language> server is <state>`, the state as the mode line shows it.
+- Otherwise it syncs the document first (`changeDocument`), as a save does,
+  then reads the cursor's position against the snapshot of the version just
+  sent, which is at the buffer's revision, in the session's encoding
+  (`Positions.positionOf`). A document not opened yet says `lsp-hover: the
+  <language> server has not opened this buffer yet`, and a position the
+  text port refuses `lsp-hover: refused: <words>`.
+- It keeps the hover pending with a fresh ticket and queues the order
+  `hover <ticket> <path> <line> <character>` (`Order.hover`,
+  `Lsp/Session/State.lean`), which the store `lsp-sessions` carries through
+  the same codec as every order. `lsp-send` asks it in turn
+  (`LspApi.Job.hover`), so the server has the `didChange` of every edit
+  before it and the position is in the version the server holds; a job of
+  its own could overtake a change in flight. Its end hands each ticket back
+  with the hover's number (`sentCommand`).
+
+`lsp` binds `K` in normal state to `lsp-hover` in its setup. `lsp` is
+opt-in, so without it `K` stays unbound in normal state.
+
+### The stale rule
+
+The protocol's request cannot carry the buffer's revision, so lsp keeps it
+(`Lsp/Hover.lean`): the unscoped store `lsp-hover` holds the next ticket and
+the hover pending, with its session's key and run, the window's view, the
+buffer, the cursor's offset and the revision then. Each `K` replaces it.
+
+`lsp-send`'s end, which tells the number, and `lsp-events`, which brings the
+answer, are two jobs' commands, and either may be delivered first:
+
+- **The number** (`Pending.asked`): one of another ticket changes nothing.
+  Otherwise it is kept, an early answer of that number is taken, and the
+  other early answers are dropped.
+- **The answer** (`Pending.answered`): one of another session's key or run
+  changes nothing. Once the number is known, the answer of that number is
+  taken and any other dropped, a withdrawn hover's; before it, the answer
+  is kept early, at most the last four.
+
+A matched answer (`verdict`) is dropped, saying nothing even when empty,
+when its window no longer shows the same buffer, cursor and revision: the
+cursor moved, the text changed, the window shows another buffer or is gone.
+Otherwise an empty float text says `lsp-hover: no information`, and any
+other is floated (`Lsp/Hover/Shown.lean`, `Float.open`). The pending hover
+is cleared in every case. Both commands are delivered, so the loop does not
+clear the echo, and phase 6's echo keeps a message that is not its own
+until the next move.
+
+### The float's text
+
+The answer's markdown with its code fences drawn in the code face and the
+rest as written (`Hover.floatText`):
+
+- **Fences** are CommonMark's: up to three spaces, then at least three
+  backticks or tildes and an info string, which is ignored; closed by up
+  to three spaces and at least as many of the same character, alone. An
+  unclosed fence runs to the end.
+- **Lines.** The fence lines are dropped. Each line inside is kept and
+  spanned in `text.code-block` from its start to before its line break, in
+  bytes; an empty line has no span. Everything else is kept as written,
+  `***` and `**` included. Blank lines at the start and the end are
+  dropped; a text that is then empty is the empty answer.
+
+Lean's hover is a fenced signature, a `***` rule, the docstring and the
+module it is imported from, so the float shows the signature in the code
+face and the rest as written. `text.code-block` is the core's face for a
+code block, in the monospace family over a raised background, which
+rendered markdown draws fences in too, so the two agree when the hover
+float takes up rendered markdown. That waits: rendered markdown needs a
+parse of the syntax tree port and a rich-text write the float does not
+make.
+
+### The float and what closes it
+
+Phase 6's float, unchanged ("`diagnostic-show` and its float"): opening it
+closes any float already open, so `K` replaces a `diagnostic-show` float
+and a second `K` re-asks. It closes on the next cursor move, an edit, `q`
+and `Esc`.
+
+### Out of scope
+
+Rendered markdown in the hover float; the answer's range; a focusable,
+scrollable hover float, as Neovim's second `K` gives; hover in excerpt and
+review buffers; `textDocument/signatureHelp` and go-to-definition.
+
+### Where it is pinned
+
+The pure rules by `lsp-test`: `LspTest.hoverChecks` (the float's text, the
+two delivery orders, the early answers' bound, the verdict and the store),
+`LspTest.sessionStateChecks` and `LspTest.storeChecks` (the order `hover`
+written and read back), and `LspTest.setupChecks` (`lsp-hover` and `K` in
+normal state). The criteria on the stepped host over `lsp-api`'s fake by
+the linked test's plain group `LspTest/Linked/Lsp/Hover.lean`
+(`LspTest.Linked.hoverShownChecks`): `K` floats a Lean-shaped answer with
+its signature in `text.code-block` beside the cursor, asked at the
+cursor's UTF-16 position; an empty answer says `no information`; a move, an
+edit and the quit role close the float; and an answer after a move opens
+nothing. The real server by the wiring check on `lake serve`
+(`LspTest/Linked/Lsp/Real/LakeServe.lean`, over
+`tests/lake-project/Hover.lean`): a hover on `Array.foldl` is answered, and
+the float's text rule puts its signature in `text.code-block`. The
+criterion's "`K` on the real server shows a float" is met in those two
+pieces, which meet at `floatText`: a wired check cannot press `K`, since
+the stepped stage's service is the fake.

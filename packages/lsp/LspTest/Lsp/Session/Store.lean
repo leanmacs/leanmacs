@@ -34,7 +34,8 @@ def everyFollowed : Followed :=
                       { start := { line := 0, character := 1 },
                         stop := { line := 1, character := 0 } }
                       "b"]),
-              .notice (.save mainPath), .notice (.close mainPath), .end] },
+              .notice (.save mainPath), .hover 3 mainPath { line := 1, character := 2 },
+              .notice (.close mainPath), .end] },
         { key := { language := "toml", root := "/work/toml" }, run := 3, progress := .checking },
         { key := { language := "lean", root := "/a" }, phase := .ending answered,
           progress := .stopped (.exited 1) },

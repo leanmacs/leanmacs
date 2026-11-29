@@ -9,6 +9,7 @@ import Lsp.Diagnostics.Motions
 import Lsp.Diagnostics.Segments
 import Lsp.Diagnostics.Shown
 import Lsp.Float
+import Lsp.Hover.Shown
 import Lsp.Lean
 import Lsp.Positions
 import Lsp.Reported
@@ -59,9 +60,11 @@ one version each.
   command starts.
 - **`lsp-send`** (`sendJob`), not keyed, since a key would cancel a send in
   flight: hands the session the orders it was given, in order, and ends
-  with the command that drops what it sent and starts the next send
-  (`sentCommand`). One runs at a time for a session, so versions reach the
-  service in order, and a close goes before the end.
+  with the command that drops what it sent, starts the next send and hands
+  on each hover it asked with the hover's number (`sentCommand`). One runs
+  at a time for a session, so versions reach the service in order, a
+  hover is asked after every change before it, and a close goes before the
+  end.
 - **`lsp-root`** (`rootJob`), above.
 
 ## The commands
@@ -73,10 +76,12 @@ one version each.
   against the snapshot of the version the server reported against, or the
   last sent when it gave none, and kept as the buffer's value
   `lsp-diagnostics` (`Lsp/Reported.lean`). Versions older than the one
-  reported are released.
+  reported are released. Each hover's answer is handed on ("Hover").
 - **`lsp-sessions`** (an ex name too): says every session in the echo area,
   `lsp-sessions: <language> <root> <state> (<n> buffer[s])`, joined by
   `; `, or `lsp-sessions: none`.
+- **`lsp-hover`** (`K` in normal state): the hover at the cursor ("Hover"
+  below).
 
 Each post and each job's command names its run, and one of an older run is
 ignored. Whenever a session's state changes, and when a buffer joins, each
@@ -110,6 +115,25 @@ Each report regenerates an open list in its own command
 (`Diagnostics.Listed.regenerate`), and so does the reconciler once a
 buffer left its session. `docs/design/language-servers.md`, "Getting to
 diagnostics, as built", says the rules.
+
+## Hover
+
+`lsp-hover` (`hoverCommand`) takes the focused window's buffer and the
+head of its primary range. With no session following the buffer it says
+`lsp-hover: no language server for this buffer`; before its session
+started, `lsp-hover: the <language> server is <state>`. Otherwise it syncs
+the document first, as a save does, reads the cursor's position against
+the snapshot of the version just sent, in the session's encoding, keeps
+the hover pending with a fresh ticket (`Lsp/Hover.lean`) and queues the
+order `hover`, so `lsp-send` asks it after every change before it. A
+document not opened yet says so, and a position the text port refuses
+says `lsp-hover: refused: <words>`. `lsp-send`'s end hands each hover it
+asked, by its ticket and number, to `Hover.Shown.asked`, and `lsp-events`
+hands each hover event to `Hover.Shown.answered`
+(`Lsp/Hover/Shown.lean`), which float the answer beside the cursor
+(`Lsp/Float.lean`), say `lsp-hover: no information`, or drop it when the
+cursor moved. `docs/design/language-servers.md`, "The type under the
+cursor, as built", says the rules.
 
 ## A save
 
@@ -393,33 +417,47 @@ def sessionWork (servers : Array Server) (arguments : List Argument) : Work := f
 
 /-- The command a finished `lsp-send` hands the loop: of the run `run` of
 `key`'s session, the `count` orders sent dropped, or with none, a refusal,
-the whole outbox (`Record.sent`); then the next send started. -/
-def sentCommand (key : Key) (run : Nat) (count : Option Nat) : EditorM Unit := do
+the whole outbox (`Record.sent`); then the next send started; then each
+hover it asked, a ticket and the hover's number of `asked`, handed to the
+hover's side (`Hover.Shown.asked`). -/
+def sentCommand (key : Key) (run : Nat) (count : Option Nat) (asked : Array (Nat × Nat)) :
+    EditorM Unit := do
   let was ← followed
   let some record := was.session? key | return
   if record.run != run then
     return
   keep was (was.put (← flush (record.sent count)))
+  Hover.Shown.asked key run asked
 
 /-- `lsp-send`: hands its session its orders, in order, and finishes with how
-many went, or with none when one was refused. -/
+many went, or with none when one was refused, and the hovers it asked
+before, each by its ticket and the hover's number. -/
 def sendWork (arguments : List Argument) : Work := fun _ => do
   let .str language :: .str root :: .nat run :: .nat session :: rest := arguments
     | throw s!"{sendJob}: its arguments are not a session's key, run and number and its orders"
   let some orders := Order.list? rest | throw s!"{sendJob}: its arguments hold no orders"
   let key : Key := { language, root }
   let mut count := 0
+  let mut asked : Array (Nat × Nat) := #[]
   for order in orders do
-    let sent ←
+    let (sent, hovered) ←
       match order with
       | .notice notice =>
-        pure ((← LspApi.Job.send session notice).toOption.isSome)
+        pure ((← LspApi.Job.send session notice).toOption.isSome, none)
+      | .hover ticket path position =>
+        match ← LspApi.Job.hover session path position with
+        | .ok answer =>
+          pure (true, some (ticket, answer.request))
+        | .error _ =>
+          pure (false, none)
       | .end =>
-        pure ((← LspApi.Job.end session).toOption.isSome)
+        pure ((← LspApi.Job.end session).toOption.isSome, none)
     if !sent then
-      return sentCommand key run none
+      return sentCommand key run none asked
+    if let some pair := hovered then
+      asked := asked.push pair
     count := count + 1
-  return sentCommand key run (some count)
+  return sentCommand key run (some count) asked
 
 /-- `lsp-started`: the session started, each document opened. -/
 def startedCommand (call : Call) : EditorM Unit := do
@@ -447,12 +485,17 @@ def eventsCommand (call : Call) : EditorM Unit := do
   if record.run != run then
     return
   let mut record := record
+  let mut hovers : Array (Nat × String) := #[]
   for event in batch.events do
     record := record.afterEvent event
     if let .diagnostics path version encoding items := event then
       record ← reportDiagnostics record path version encoding items
+    if let .hover request _ contents _ := event then
+      hovers := hovers.push (request, contents)
   keep was (was.put record)
   publishStatus record
+  for (request, contents) in hovers do
+    Hover.Shown.answered { language, root } run request contents
 
 /-! ## Following buffers -/
 
@@ -589,6 +632,49 @@ def saved (id : BufferId) : EditorM Unit := do
   let record ← changeDocument record id.index
   keep was (was.put (← flush (record.saved id.index)))
 
+/-- `record`, synced, with the hover at the cursor of `target`'s window
+queued and kept pending (`Lsp/Hover.lean`), its position read against the
+snapshot of the last version sent, in `started`'s encoding; or as it was,
+with why not said. -/
+def hoverOrder (record : Record) (started : Started) (target : Target) : EditorM Record := do
+  let buffer := target.window.buffer.index
+  let notOpened : EditorM Record := do
+    message s!"{Hover.commandName}: the {record.key.language} server has not opened this buffer yet"
+    return record
+  let some document := record.document? buffer | notOpened
+  let some last := document.sent.back? | notOpened
+  let some source ← Float.sourceOf target.window.id | return record
+  let position ←
+    try
+      (some <$> (Positions.positionOf ⟨last.snapshot⟩ started.encoding source.offset : EditorM _))
+    catch error =>
+      message s!"{Hover.commandName}: refused: {error.describe}"
+      pure none
+  let some position := position | return record
+  let ticket := (← Hover.Shown.kept).next
+  Workspace.setUnscoped Hover.store
+      { next := ticket + 1
+        pending :=
+          some
+            { ticket, key := record.key, run := record.run, view := target.window.id.index, buffer
+              offset := source.offset, revision := source.revision } }
+  return record.queue (.hover ticket document.path position)
+
+/-- `lsp-hover` (the module docs, "Hover"): the hover at the cursor of the
+focused window asked of its buffer's session, after its document is
+synced, and kept pending (`Lsp/Hover.lean`); or why it is not. -/
+def hoverCommand (call : Call) : EditorM Unit := do
+  let target := call.target
+  let buffer := target.window.buffer.index
+  let was ← followed
+  let some record := was.sessions.find? (·.documents.any (·.buffer == buffer))
+    | message s!"{Hover.commandName}: no language server for this buffer"
+  let some started := record.started?
+    | message s!"{Hover.commandName}: the {record.key.language} server is {record.stateName}"
+  let synced ← changeDocument record buffer
+  let record ← hoverOrder synced started target
+  keep was (was.put (← flush record))
+
 /-- One session as `lsp-sessions` says it. -/
 def sessionLine (record : Record) : String :=
   let count := record.documents.size
@@ -617,8 +703,8 @@ jobs, the session job's two commands, `lsp-sessions` with its ex name,
 `<Escape>` in normal state; the four motions to a diagnostic at
 `Editor.Vocabulary.Motion`, with `] d`, `[ d`, `] e` and `[ e` bound to
 them as motions; `diagnostics-list` with its ex
-name `diagnostics`, `diagnostics-visit` and the list's mode; and the mode
-line's two segments. -/
+name `diagnostics`, `diagnostics-visit` and the list's mode; the mode
+line's two segments; and `lsp-hover`, with `K` in normal state. -/
 def setup : SetupM Unit := do
   Extension.add leanServer
   Extension.add ({ name := valueName, reconcile } : Reconciler)
@@ -649,5 +735,7 @@ def setup : SetupM Unit := do
   defineMode Diagnostics.Listed.listMode
   defineSegment Diagnostics.diagnosticsSegment.name Diagnostics.diagnosticsSegment.fields
   defineSegment Diagnostics.serverSegment.name Diagnostics.serverSegment.fields
+  commandWith Hover.commandName hoverCommand
+  bindKey "K" Hover.commandName (states := [{ name := "normal" }]) (desc := "Show hover")
 
 end Lsp
