@@ -1,6 +1,7 @@
 import AcpTest.Acp.ClaudeCode
 import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
+import AcpTest.Acp.Conversation.Navigate
 import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.Rendered
@@ -51,8 +52,12 @@ test modules and runs their checks:
   handed rendered Markdown, the items each plan writes those `renders`
   names, a rendered message's toggled fold kept across a chunk to the next
   and a tool call's across its own rewrite,
-  and which map of rows a command reads, the record's or a fresh render's
-  (`Acp/Conversation/Redraw.lean`);
+  and which map of rows and which item starts a command reads, the
+  record's or a fresh render's (`Acp/Conversation/Redraw.lean`);
+- `navigateChecks`: where a conversation's turns and code blocks are, the
+  moves between them, never wrapping, the code block at the cursor and
+  its copy, line-wise without its fence lines, and a wrapping config
+  view keeping its blocks (`Acp/Conversation/Navigate.lean`);
 - `renderedChecks`: a conversation's prompts and messages rendered as
   Markdown on the stepped loop over the models: which document a step
   keeps, extends or renders, a streamed reply's document after each chunk
@@ -84,6 +89,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++
+    AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
     AcpTest.claudeCodeChecks ++
     AcpTest.permissionPolicyChecks ++

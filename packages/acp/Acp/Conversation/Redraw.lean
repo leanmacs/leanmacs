@@ -54,6 +54,11 @@ tail kept by its document (`Acp/Conversation/Rendered.lean`).
   its number and its count of items (`Shown.describes`), and otherwise,
   with no record or a stale one, whose own map would drop or misplace
   rows, the map of a fresh render by `view`.
+- **`startsFor view rendered conversation shown?`** is, by the same rule,
+  the byte each item starts at, which the conversation's turn and
+  code-block commands read (`Acp/Conversation/Navigate.lean`): the
+  record's `Shown.starts`, or the running total of a fresh render's
+  header and pieces.
 
 Pinned by `AcpTest.redrawChecks`.
 -/
@@ -228,6 +233,21 @@ def rowMapFor (view : ConversationView) (rendered : Rendered) (conversation : Co
     if shown.describes conversation then rowMap conversation shown
     else (render view rendered conversation).2
   | none => (render view rendered conversation).2
+
+/-- The byte each item of the buffer showing `conversation`, whose record
+is `shown?`, starts at: the record's when it describes `conversation`, and a
+fresh render's by `view`, its prompts and messages from `rendered`,
+otherwise, as `rowMapFor` reads (the module docs). -/
+def startsFor (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (shown? : Option Shown) : Array Nat :=
+  let fresh :=
+    (Acp.Conversation.pieces view rendered conversation).foldl
+        (fun (starts, next) piece => (starts.push next, next + piece.text.utf8ByteSize))
+        (#[], (headerPiece view conversation).text.utf8ByteSize)
+      |>.1
+  match shown? with
+  | some shown => if shown.describes conversation then shown.starts else fresh
+  | none => fresh
 
 /-- The id of the tool call the row `row` shows, if it shows one. -/
 def rowAt (conversation : Conversation) (shown : Shown) (row : Nat) : Option String :=

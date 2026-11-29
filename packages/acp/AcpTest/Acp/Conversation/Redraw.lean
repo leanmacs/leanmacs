@@ -330,6 +330,30 @@ def redrawChecks : List Check :=
               fresh talked (some { taller with number := taller.number + 9 }) ==
                 (render defaultView Rendered.none talked).2)
             s!"{fresh next (some stale)}" },
+    { name :=
+        "the starts a command reads are the record's when it describes the conversation, and a fresh render's otherwise"
+      run := do
+        let shown := shownOf defaultView talked
+        let moved := { shown with header := { shown.header with bytes := shown.header.bytes + 3 } }
+        let header := headerPiece defaultView talked
+        let fresh :=
+          (pieces defaultView Rendered.none talked).foldl
+              (fun (starts, next) piece => (starts.push next, next + piece.text.utf8ByteSize))
+              (#[], header.text.utf8ByteSize)
+            |>.1
+        let text := (render defaultView Rendered.none talked).1.text
+        let holds :=
+          (pieces defaultView Rendered.none talked).zip fresh |>.all fun (piece, start) =>
+            RichText.bytes text start (start + piece.text.utf8ByteSize) == piece.text
+        let starts := startsFor defaultView Rendered.none
+        saw
+            (starts talked (some moved) == moved.starts && moved.starts != fresh &&
+              starts talked none == fresh &&
+              starts talked (some { moved with number := moved.number + 9 }) == fresh &&
+              starts (talked.noted "x") (some moved) ==
+                (startsFor defaultView Rendered.none (talked.noted "x") none) &&
+              holds && fresh.size == talked.items.size)
+            s!"{starts talked none}" },
     { name := "the record round-trips through its tree"
       run := do
         let shown := (planFrom defaultView talked (talked.shownWhole "call-edit-1")).shown
