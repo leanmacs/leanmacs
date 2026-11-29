@@ -210,9 +210,13 @@ service alone: its setup (`Acp.setup`) registers what follows.
   `agent-cancel` cancels the turn in flight; `agent-stop` cancels the
   session's job by its key, ending its child; `agent-follow-call`, the
   mode's `activate`, follows the location of the tool call on the cursor's
-  row as its span does; and `agent-show-output <id>`, which a call's
-  hidden-lines span runs, shows that call's output whole. Each but the last
-  two has an ex name. **No command, job or handler sends
+  row as its span does; `agent-show-output <id>`, which a call's
+  hidden-lines span runs, shows that call's output whole; and
+  `agent-next-turn`, `agent-previous-turn`, `agent-next-code`,
+  `agent-previous-code` and `agent-copy-code` move around the
+  conversation and copy a code block ("Moving around a conversation",
+  below). Each but `agent-follow-call`, `agent-show-output` and those five
+  has an ex name. **No command, job or handler sends
   `session/set_mode` or a configuration option**: the session keeps the
   mode the user's Claude settings give it, and the buffer shows the mode
   the session reports, from `session/new` and each `current_mode_update`.
@@ -243,7 +247,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
   answer to it is taken, both final, and a turn's end marks no ticket.
 - **The buffer** is read-only, named `*agent: <agent> <label>*`, in the
   session's workspace and the major mode `agent-conversation` (`activate`,
-  and the localleader's `p`, `c` and `k`; `toggle` is the core's folds
+  `next-item` and `previous-item`, and the localleader's `p`, `c`, `k`,
+  `]`, `[` and `y`; `toggle` is the core's folds
   mode's, since every tool call is a foldable range), and shown where the display
   rules say for the opener `agent-start`. It is ordinary buffer text, so
   evil's motions and search work in it. A view whose cursor is on the last
@@ -355,6 +360,48 @@ service alone: its setup (`Acp.setup`) registers what follows.
     own ticket and the option's id, the same checks, order and origin
     (`user`) as typing it, in the conversation of the buffer that holds
     it; once withdrawn, answered or closed its row has no links.
+- **Moving around a conversation** (agent-chat-interface phase 4;
+  `Acp/Conversation/Navigate.lean`, the commands in
+  `Acp/Conversation.lean`). The keys follow the mode's roles and the
+  localleader, so each input scheme puts them where its own list buffers
+  have them:
+
+  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
+  |---|---|---|---|
+  | `C-n` / `j` | `next-item` | `agent-next-turn` | the cursor to the first byte of the next turn |
+  | `C-p` / `k` | `previous-item` | `agent-previous-turn` | the cursor to the first byte of the previous turn |
+  | `C-c ]` / `SPC m ]` | localleader `]` | `agent-next-code` | the cursor to the first byte of the next code block, revealed |
+  | `C-c [` / `SPC m [` | localleader `[` | `agent-previous-code` | the cursor to the first byte of the previous code block, revealed |
+  | `C-c y` / `SPC m y` | localleader `y` | `agent-copy-code` | the code block at the cursor, without its fence lines, line-wise into the unnamed register, so `p` puts it |
+
+  - **A turn** starts at the first byte of a prompt's item, a prompt or a
+    replayed user's message, and runs to the next; the start's note
+    belongs to none.
+  - **A code block** is a fold that a prompt's or a message's own
+    description keys with the core Markdown's code key
+    (`Markdown.codeKey`, picked by `Markdown.isCodeKey`;
+    [text-and-display.md](text-and-display.md), "Rendered markdown, as
+    built"), over exactly a fence's content rows. An indented block
+    declares no fold, so it is none. A config view that wraps or returns
+    the rendered description keeps its code blocks; one that builds its
+    own text, dropping the rendered Markdown's folds, has none
+    (`AgentsApi/View.lean`).
+  - **Moves never wrap and are no jumps.** Next is the first start strictly
+    after the cursor's head, previous the last strictly before it, so
+    previous from inside a turn or a block goes to its own start. At
+    either end the command says `no turn after the cursor` (or `before`,
+    or `no code block …`) and leaves the cursor; the jump list is not
+    touched, as `link-next` does not touch it. A code-block move reveals
+    its landing (`BufferId.reveal`), so a folded block is shown.
+  - **The copy** is the first block whose rows meet the cursor's row, on
+    its placeholder too when folded; it says `copied <k> lines`, writes no
+    text and no clipboard, and off every block says `no code block at the
+    cursor` and leaves the register. The register is the core's unnamed
+    one (`Register.unnamedName`, `"`), which evil's `p` puts.
+  - **Positions** come from the rule `agent-follow-call` reads rows by:
+    the items' starts from the extents record, or a fresh render's when it
+    is missing or stale (`Redraw.startsFor`), the documents the buffer
+    keeps (`Rendered.kept`) and the view's own folds, so no command renders.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
@@ -400,6 +447,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   hidden-lines row, writing the call alone, and a call's location
   followed, unfolded through its span and folded through `RET`, into
   `notes.txt` on its line with the conversation's place on the jump list;
+  `navigationChecks`: `C-n` and `C-p` walking two turns, `C-c ]` and
+  `C-c [` walking `code.md`'s four fences and revealing a folded one, each
+  landing read as the cursor's byte, and `C-c y` putting the rust block
+  line-wise in the unnamed register and refusing an indented block;
   in `AcpTest/Linked/Acp/Permissions.lean`, `optionSpanChecks`: an
   option's span hands the fake exactly the answer typing `agent-answer`
   does, and answers only its own request; and, in
@@ -408,7 +459,11 @@ service alone: its setup (`Acp.setup`) registers what follows.
   (`AcpTest.redrawChecks`: each kind of change writes what it should, a
   call's fold keeping its key across a rewrite, and
   every plan of a session's steps spliced in turn gives exactly the whole
-  render, parts and map of rows with it, rendered Markdown among them);
+  render, parts and map of rows with it, rendered Markdown among them,
+  and the item starts a command reads); where turns and code blocks are,
+  the moves and the copy (`AcpTest.navigateChecks`), the core's code key
+  (`ModelTest.markdownFoldChecks`) and evil's `p` putting a register set
+  under the core's unnamed name (`EvilTest.evilRegisterChecks`);
   the default view's (`AcpTest.defaultViewChecks`: each header field's and
   a turn's end's face, a message the description it is handed and a
   prompt the same behind `> `, and a tool call's fold, faces, cut output,

@@ -51,6 +51,15 @@ two messages would otherwise declare one key, and the splice rule drops a
 held fold whose key a piece declares; scoped, a toggled fold keeps its
 state across a re-render of its own item (`Fold.merge`).
 
+A code block of a prompt or a message is a fold its description keys with
+the core Markdown's code key (`Markdown.codeKey`, picked by
+`Markdown.isCodeKey`), which the conversation's code-block commands read
+from the field's own description, before the reader scopes it: a view
+keeps its code blocks by keeping the rendered description's folds, as the
+default does and one that wraps the description does, and one that builds
+its own text has none. A view that declares a fold keyed `code <n>` over
+something else has it read as a code block.
+
 **A tool call** is written with all its content, whatever the user has
 folded: the view declares the call's fold range itself, with a placeholder
 (acp's default folds the whole call under its summary row), and the
