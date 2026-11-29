@@ -2328,11 +2328,14 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   `packages/acp/tests/headless/conversation`, in which `:e` opens the
   working directory's marker, `:agent-start` starts a session in its
   workspace, `:agent-prompt Read notes.txt.` and an `advance 50` past the
-  session job's pause show the reply, the tool call folded, the usage, the
+  session job's pause show the reply, the tool call with its final diff
+  (its rows are in the buffer under a fold of the core's, which a scene
+  does not print), the usage, the
   title and the mode the session reports, the header's fields in view in
   their `agent.header` faces on each scene's `decorations` line, the
-  prompt and the reply as their text, `/Edit` and `<Tab>` unfold the
-  call to its final diff, `:agent-cancel` says there is no turn in flight
+  prompt and the reply as their text, `/Edit` finds the call and `<Tab>`
+  (the core's `fold-toggle`) toggles its fold with the text unchanged,
+  `:agent-cancel` says there is no turn in flight
   and `:agent-stop` ends the session. Its service is `agents-api`'s fake
   over the conversation script, from `agents-api`'s fixture support, and
   its agent's child the process fake's, paused for ever, from `acp`'s. It

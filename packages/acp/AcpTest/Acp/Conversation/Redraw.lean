@@ -8,18 +8,21 @@ import AcpTest.Support.View
 `redrawChecks`: the plan of a redraw, item by item. A chunk appended to
 the last message writes that message's extent alone, a tool call replaced
 mid-conversation writes its item alone and moves the later items by the
-length change, a toggle writes the call's item, a usage event the header
+length change, a call asked whole writes the call's item
+(agent-chat-interface phase 3's **criterion 4**, the plan's half), a call
+rewritten keeps its fold's key, so a toggled fold stays toggled once the
+buffer merges it (**criterion 1**, the plan's half), a usage event the header
 alone, a pushed item one insertion at the held text's end, no change no
 write, and the whole text for a record that disagrees with the held
 length, holds another count of items or is another conversation's, and
 for a next with fewer items than the previous.
-Stepping through a session's events, a toggle, a usage event and a
-permission settled, the plan's writes applied with `RichText.splice` give
+Stepping through a session's events, a usage event, a long tool call, two
+calls asked whole and a permission settled, the plan's writes applied with `RichText.splice` give
 exactly the whole render, text and every part, for the default view and
 for a styled one, and the map of rows from the extents is the whole
 render's, the items it wrote those `renders` names, and the same for the
 default view handed rendered Markdown (`markdownish`). `renders` names the
-chunked message alone for a chunk, the call for a toggle, nothing for a
+chunked message alone for a chunk, the call when it is asked whole, nothing for a
 usage event, the pushed item for a push, and every item with no previous,
 no record or one that disagrees. A chunk to the second of two rendered
 messages keeps the first one's toggled fold, its key scoped by its item.
@@ -86,15 +89,17 @@ def stepped : Array Acp.Conversation :=
   let labelled := prompted.sent 1
   let events :=
     conversationEvents ++
-      #[.usage 1300 200000 none, .permission 1 (some 1) Contract.call Contract.options]
+      #[.usage 1300 200000 none, .permission 1 (some 1) Contract.call Contract.options,
+        .toolCall (printed 25)]
   let afterEvents :=
     events.foldl
       (fun (steps : Array Acp.Conversation) event =>
         steps.push ((steps.back?.getD labelled).apply event))
       #[]
-  let toggled := (afterEvents.back?.getD labelled).toggled "call-edit-1"
+  let edit := (afterEvents.back?.getD labelled).shownWhole "call-edit-1"
+  let whole := edit.shownWhole "call-bash-2"
   #[example1, opened, prompted, labelled] ++ afterEvents ++
-    #[toggled, toggled.settle 1 .closed, (toggled.settle 1 .closed).noted "session stopped"]
+    #[edit, whole, whole.settle 1 .closed, (whole.settle 1 .closed).noted "session stopped"]
 
 /-- Whether, stepping through `stepped` from `whole`'s write of its first,
 each plan's writes applied to the description before give exactly the whole
@@ -151,11 +156,35 @@ def redrawChecks : List Check :=
               (made.shown.starts[3]?).getD 0 + was == (shown.starts[3]?).getD 0 + change &&
               change + 3 == was)
             s!"{repr made}; was {repr shown}" },
-    { name := "toggling a tool call plans one write of its item"
+    { name := "asking a tool call whole plans one write of its item"
       run := do
-        let made := planFrom defaultView talked (talked.toggled "call-edit-1")
+        let made := planFrom defaultView talked (talked.shownWhole "call-edit-1")
         saw (made.writes.size == 1 && made.shown.wrote == #[2] && !made.shown.wroteHeader)
             s!"{repr made}" },
+    { name :=
+        "a call's fold toggled in the held description is still toggled after the call's status changes and it is spliced again, its key kept, as the buffer's splice merges the held toggles; and a call written for the first time is folded"
+      run := do
+        let held := wholeText defaultView talked
+        let key := "item 2: tool call"
+        let toggled :=
+          { held with
+            folds :=
+              held.folds.map fun fold =>
+                if fold.key == key then { fold with folded := false } else fold }
+        let failed := talked.apply (.toolCall { Fake.editCompleted with status := "failed" })
+        let made := planFrom defaultView talked failed
+        -- The buffer's splice keeps each surviving key's toggle
+        -- (`Fold.merge`), which the pure splice rule leaves to it.
+        let spliced := applied toggled made.writes
+        let after := { spliced with folds := Editor.Fold.merge toggled.folds spliced.folds }
+        let pushed :=
+          applied held (planFrom defaultView talked (talked.apply (.toolCall (printed 3)))).writes
+        saw
+            (made.shown.wrote == #[2] &&
+              (after.folds.find? (·.key == key)).map (fun fold => (fold.folded, fold.text)) ==
+                some (false, callRow { Fake.editCompleted with status := "failed" } true) &&
+              (pushed.folds.find? (·.key == "item 4: tool call")).map (·.folded) == some true)
+            s!"{repr after.folds}" },
     { name := "a usage event plans the header's write alone"
       run := do
         let shown := shownOf defaultView talked
@@ -218,12 +247,12 @@ def redrawChecks : List Check :=
               shorter.items.size < talked.items.size)
             s!"{repr other}; {repr shrunk}" },
     { name :=
-        "stepping through a session's events, a toggle, a usage event and a permission settled, each plan's writes spliced into the text before give exactly the whole render, every part with it, the map of rows is the whole render's and the items written are those renders names, for the default view, a styled one, and the default handed rendered Markdown with a prose span, a stop, a link and a fold code 1 a prompt and a message"
+        "stepping through a session's events, a usage event, a long tool call, two calls asked whole and a permission settled, each plan's writes spliced into the text before give exactly the whole render, every part with it, the map of rows is the whole render's and the items written are those renders names, for the default view, a styled one, and the default handed rendered Markdown with a prose span, a stop, a link and a fold code 1 a prompt and a message"
       run := do
         saw (incremental defaultView && incremental styled && incremental defaultView markdownish)
             s!"default {incremental defaultView}, styled {incremental styled}, markdownish {incremental defaultView markdownish}" },
     { name :=
-        "renders names the chunked message alone for a chunk, the call alone for a toggle, no item for a usage event, the pushed item for a push, and every item with no previous, no record or one that disagrees"
+        "renders names the chunked message alone for a chunk, the call alone when it is asked whole, no item for a usage event, the pushed item for a push, and every item with no previous, no record or one that disagrees"
       run := do
         let before := promptedExample.apply (.chunk (some "msg-1") "Do")
         let after := before.apply (.chunk (some "msg-1") "ne.")
@@ -234,7 +263,7 @@ def redrawChecks : List Check :=
         let shown := shownOf defaultView talked
         let all := Array.range talked.items.size
         saw
-            (named before after == #[1] && named talked (talked.toggled "call-edit-1") == #[2] &&
+            (named before after == #[1] && named talked (talked.shownWhole "call-edit-1") == #[2] &&
               named talked (talked.apply (.usage 1300 200000 none)) == #[] &&
               named talked (talked.noted "session stopped") == #[4] &&
               renders none (some shown) talked length == all &&
@@ -302,7 +331,7 @@ def redrawChecks : List Check :=
             s!"{fresh next (some stale)}" },
     { name := "the record round-trips through its tree"
       run := do
-        let shown := (planFrom defaultView talked (talked.toggled "call-edit-1")).shown
+        let shown := (planFrom defaultView talked (talked.shownWhole "call-edit-1")).shown
         saw (Shown.decode shown.encode == some shown && Shown.decode (.nat 1) == none)
             s!"{repr shown}" }]
 

@@ -4,7 +4,6 @@ import AcpTest.Check
 import AcpTest.Linked.Support.Stage
 import AcpTest.Support.View
 import AgentsApiTest.Fake
-import Editor.InputScheme.Test
 import Editor.Markdown.Doc
 import Editor.Process.Model
 import Editor.Test.Linked.Host
@@ -24,7 +23,8 @@ stage, its packages and the helpers the checks type and read with are
 `/work/example/lakefile.lean`, starts a session with `agent-start`, and
 types `agent-prompt Read notes.txt.` on the kit's ex line.
 
-- **AC1**: the reply, the tool call and its final diff are shown.
+- **AC1**: the reply, the tool call and its final diff are shown, the
+  call's content in the buffer from the first batch.
 - **AC2**: the default registration sends no `setMode`, starts its child
   with no environment of the editor's, and the buffer shows the mode the
   session reports.
@@ -48,8 +48,11 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
   item alone and no header, and `test-probe-changes` one edit at the
-  message's first byte); `agent-toggle` finds the call on any of its rows
-  after incremental rewrites; a view on the last line follows the end, and
+  message's first byte); the toggle role (the core's `fold-toggle`) folds
+  and unfolds the call from any of its rows and, off every fold, changes
+  nothing, the buffer's text revision and acp's extents record as they
+  were each time (`test-probe-folds`, phase 3's criterion 1 in the
+  buffer); a view on the last line follows the end, and
   one on the title row, on a message above a changed call or on a row after
   a call replaced by one of more rows keeps its row (`test-probe-cursor`);
   and a config view built from the default with the message field replaced
@@ -65,6 +68,17 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   each batch (`test-probe-rendered`) and each batch writing the message
   alone; and on the default stage, where the parse is refused, a message
   is its plain text and keeps no document.
+- **Tool calls** (`toolCallChecks`, agent-chat-interface phase 3): an
+  unfolded call's output is under the tool-output face and its diff's path,
+  removed and added lines under the diff faces (`test-probe-parts`,
+  criteria 2 and 5); a call's long output shows ten lines and the hidden
+  count, and `RET` on that row (`link-follow`) shows all of it in place,
+  writing the call alone, its fold still shown (criteria 3 and 4);
+  following an unfolded call's location span (`M-n`, `RET`), or `RET` on a
+  folded call (`agent-follow-call`), opens `notes.txt` on its line and puts
+  the conversation's place on the jump list (`test-probe-place`,
+  `test-probe-jumps`, criteria 6 and 7); and `RET` off a call, or on one
+  that names no file, says so and visits nothing.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -254,11 +268,6 @@ def closingCheck (context : HostContext) (packages : Array Package) : Check :=
               says store "store: []")
             s!"store before {openBefore}; waiting before {waitingBefore}; killed before {repr killedBefore}; quiescent {quiescent}; killed {repr killed}; store {store}" }
 
-/-- The bytes of `rows`, each with its line feed: where the row after them
-starts. -/
-def bytesOf (rows : Array String) : Nat :=
-  rows.foldl (fun total row => total + row.utf8ByteSize + 1) 0
-
 /-- The natural number the echo area's text `echo` says after `label`, if
 it says one. -/
 def numberAfter (echo label : String) : Option Nat :=
@@ -275,6 +284,29 @@ def revisionOf (session : Session) : IO Nat := do
 def cursorOf (session : Session) : IO String := do
   session.ask [.run cursorProbe]
   session.echo
+
+/-- The focused buffer's foldable ranges, as `test-probe-folds` says them. -/
+def foldsOf (session : Session) : IO String := do
+  session.ask [.run foldsProbe]
+  session.echo
+
+/-- What the focused view shows and its cursor's row, as `test-probe-place`
+says them. -/
+def placeOf (session : Session) : IO String := do
+  session.ask [.run placeProbe]
+  session.echo
+
+/-- The focused window's last jump, as `test-probe-jumps` says it. -/
+def jumpsOf (session : Session) : IO String := do
+  session.ask [.run jumpsProbe]
+  session.echo
+
+/-- Whether the focused buffer's text revision is still `revision` and the
+extents record of conversation 1 still says `shown`: nothing was written. -/
+def unchanged (session : Session) (revision : Nat) (shown : String) : IO Bool := do
+  let now ← revisionOf session
+  let record ← echoAfter session s!"{shownProbe} 1"
+  return now == revision && record == shown
 
 /-- The agent's moves `moves` sent to session 1, the clock moved by the
 session job's pause and the session stepped to rest: one batch applied. -/
@@ -298,7 +330,7 @@ acp's, so the stage shows the conversation with it. -/
 def styledPackage : Package :=
   { name := "acp-styled", setup := Extension.add styled }
 
-/-- `bashRunning` completed, with two rows of output: unfolded, three rows. -/
+/-- `bashRunning` completed, with two rows of output: three rows. -/
 def bashDone : ToolCall :=
   { Fake.bashRunning with
     status := "completed", content := #[.text "one\ntwo"] }
@@ -328,7 +360,7 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
                 after[7]? == some (String.ofList (List.replicate 200 'x')) &&
                 after.extract 0 7 == before.extract 0 7)
               s!"shown {shown}; changes {changes}; before {before}; after {after}" },
-    { name := "agent-toggle finds the call on any of its rows after incremental rewrites"
+    { name := "the toggle role folds a tool call from any of its rows and never rewrites the buffer"
       run :=
         withConversation context packages Fake.conversation fun session _ _ => do
           unless ← started session do
@@ -337,35 +369,44 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
             return false
           session.clock.advance Acp.Conversation.batchPause
           session.step
-          let folded ← conversationLines session
+          let lines ← conversationLines session
+          let revision ← revisionOf session
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let first ← foldsOf session
+          -- The call is item 3, rows 8 to 12, after the header, the start's
+          -- note, the prompt and the reply.
+          let range := s!"{bytesOf (lines.extract 0 8)}-{bytesOf (lines.extract 0 13)}"
           session.ask [.run cursorToCall]
-          session.ask [.run Acp.Conversation.toggleName]
-          session.step
-          let opened ← echoAfter session s!"{shownProbe} 1"
-          let unfolded ← conversationLines session
+          pressRole session Role.toggle
+          let opened ← foldsOf session
+          let afterOpen ← unchanged session revision shown
           -- The diff's third row, `    - beta`.
           unless ← exStepped session s!"{cursorToRow} 11" do
             return false
-          session.ask [.run Acp.Conversation.toggleName]
-          session.step
-          let closed ← echoAfter session s!"{shownProbe} 1"
-          let refolded ← conversationLines session
-          -- The turn's end, folded back under the call.
-          unless ← exStepped session s!"{cursorToRow} 9" do
+          pressRole session Role.toggle
+          let closed ← foldsOf session
+          let afterClose ← unchanged session revision shown
+          -- The turn's end, off every fold.
+          unless ← exStepped session s!"{cursorToRow} 13" do
             return false
-          session.ask [.run Acp.Conversation.toggleName]
-          session.step
-          let refused ← session.echo
+          pressRole session Role.toggle
+          let off ← foldsOf session
+          let afterOff ← unchanged session revision shown
           let after ← conversationLines session
+          unless ← stopped session do
+            return false
           saw
-              (says opened "shown: conversation 1, wrote [3], header false" &&
-                unfolded[11]? == some "    - beta" &&
-                says closed "shown: conversation 1, wrote [3], header false" &&
-                refolded == folded &&
-                refolded[9]? == some "-- turn 1: end_turn" &&
-                says refused "agent-toggle: no tool call on this line" &&
-                after == folded)
-              s!"opened {opened}; unfolded {unfolded}; closed {closed}; refolded {refolded}; refused {refused}; after {after}" },
+              (says first s!"folds: [item 3: tool call {range} folded]" &&
+                says opened s!"folds: [item 3: tool call {range} shown]" &&
+                closed == first &&
+                off == first &&
+                afterOpen &&
+                afterClose &&
+                afterOff &&
+                lines[11]? == some "    - beta" &&
+                lines[13]? == some "-- turn 1: end_turn" &&
+                after == lines)
+              s!"first {first}; opened {opened}; closed {closed}; off {off}; unchanged {afterOpen} {afterClose} {afterOff}; lines {lines}; after {after}" },
     { name :=
         "a view on the last line follows the end after an incremental rewrite: the cursor is on the new last row"
       run :=
@@ -426,7 +467,7 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
           saw
               (says after "cursor: 7" &&
                 says shown "shown: conversation 1, wrote [3], header false" &&
-                lines[8]? == some "[+] execute: Run the tests (completed)")
+                lines.extract 8 11 == #["[-] execute: Run the tests (completed)", "  one", "  two"])
               s!"after {after}; shown {shown}; lines {lines}" },
     { name :=
         "a view on a row after a tool call keeps its row, clamped, when the call is replaced by one of more rows"
@@ -439,14 +480,8 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
                     .event (.chunk (some "msg-2") "after"),
                     .event (.chunk (some "msg-3") "last")] do
             return false
-          -- The call's row, 8: unfold it, one row still, as it has no
-          -- content.
-          unless ← exStepped session s!"{cursorToRow} 8" do
-            return false
-          session.ask [.run Acp.Conversation.toggleName]
-          session.step
-          -- The message after it, row 9, which is not the last row: `last`
-          -- is.
+          -- The call is one row, 8, as it has no content; the message after
+          -- it is row 9, which is not the last row: `last` is.
           unless ← exStepped session s!"{cursorToRow} 9" do
             return false
           let before ← cursorOf session
@@ -477,11 +512,19 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
           session.step
           let lines ← conversationLines session
           let start := bytesOf (lines.extract 0 7)
-          -- The styled spans alone: the header's fields and the turn's end
-          -- have the default view's own.
+          -- The styled spans alone: the header's fields, the tool call and
+          -- the turn's end have the default view's own. The call, row 8 to
+          -- 12, has its location's link and its fold after the message's.
+          let call (lines : Array String) : String :=
+            let first := bytesOf (lines.extract 0 8)
+            let place := first + "[-] edit: Edit notes.txt (completed) ".utf8ByteSize
+            s!"{place}-{place + Fake.notesPath.utf8ByteSize}"
+          let callFold (lines : Array String) : String :=
+            s!"{bytesOf (lines.extract 0 8)}-{bytesOf (lines.extract 0 13)}"
           let parts ← echoAfter session s!"{partsProbe} {AcpTest.styledFace.name}"
           let revision ← revisionOf session
           batched session fake [.event (.chunk (some "msg-1") " Again.")]
+          let later ← conversationLines session
           let again ← echoAfter session s!"{partsProbe} {AcpTest.styledFace.name}"
           let shown ← echoAfter session s!"{shownProbe} 1"
           let changes ← echoAfter session s!"{changesProbe} {revision}"
@@ -489,12 +532,169 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
             return false
           saw
               (says parts
-                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}], folds [{start}-{start + 5}]" &&
+                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}, {call lines}], folds [{start}-{start + 5}, {callFold lines}]" &&
                 says again
-                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}], folds [{start}-{start + 12}]" &&
+                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}, {call later}], folds [{start}-{start + 12}, {callFold later}]" &&
                 says shown "shown: conversation 1, wrote [2], header false" &&
                 says changes s!"changes: [{start}-")
               s!"lines {lines}; parts {parts}; again {again}; shown {shown}; changes {changes}" }]
+
+/-- The fake conversation's edit, completed, at line 3 of `notes`. -/
+def editAtLine3 : ToolCall :=
+  { Fake.editCompleted with locations := #[(notes, some 3)] }
+
+/-- The byte range of the row `row` of `lines`, its line feed left out, as a
+probe says a range. -/
+def rowRange (lines : Array String) (row : Nat) : String :=
+  let start := bytesOf (lines.extract 0 row)
+  s!"{start}-{start + ((lines[row]?.map (·.utf8ByteSize)).getD 0)}"
+
+/-- The checks of a tool call in the buffer (agent-chat-interface phase 3's
+criteria 2 to 7 there). -/
+def toolCallChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "an unfolded tool call's output is drawn in the tool-output face and its diff in the header, removed and added faces"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          session.ask [.run cursorToCall]
+          pressRole session Role.toggle
+          let lines ← conversationLines session
+          let folds ← foldsOf session
+          let output ← echoAfter session s!"{partsProbe} {Acp.Conversation.toolOutputFace.name}"
+          let header ← echoAfter session s!"{partsProbe} {Acp.Conversation.diffHeaderFace.name}"
+          let removed ← echoAfter session s!"{partsProbe} {Acp.Conversation.removedFace.name}"
+          let added ← echoAfter session s!"{partsProbe} {Acp.Conversation.addedFace.name}"
+          unless ← stopped session do
+            return false
+          -- The call is rows 8 to 12: its summary, its diff's path, the
+          -- context `alpha`, `- beta` and `+ gamma`.
+          let path := bytesOf (lines.extract 0 9) + 2
+          let marked (row : Nat) : String :=
+            let start := bytesOf (lines.extract 0 row) + 4
+            s!"{start}-{start + ((lines[row]?.map (·.utf8ByteSize)).getD 4) - 4}"
+          saw
+              (says folds "shown]" &&
+                says output
+                  s!"parts: spans [{bytesOf (lines.extract 0 9)}-{bytesOf (lines.extract 0 13)}]" &&
+                says header s!"parts: spans [{path}-{path + Fake.notesPath.utf8ByteSize}]" &&
+                says removed s!"parts: spans [{marked 11}]" &&
+                says added s!"parts: spans [{marked 12}]" &&
+                lines[11]? == some "    - beta" &&
+                lines[12]? == some "    + gamma")
+              s!"lines {lines}; folds {folds}; output {output}; header {header}; removed {removed}; added {added}" },
+    { name :=
+        "a tool call's long output shows its first lines and a row of the hidden count, and following that row shows the whole output in place, writing that call alone"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall (printed 25))] do
+            return false
+          unless ← exStepped session s!"{cursorToCall} call-bash-2" do
+            return false
+          pressRole session Role.toggle
+          let cut ← conversationLines session
+          -- The call is item 2, row 7, its output rows 8 to 17 and the
+          -- hidden count row 18.
+          unless ← exStepped session s!"{cursorToRow} 18" do
+            return false
+          pressRole session Role.activate
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let whole ← conversationLines session
+          let folds ← foldsOf session
+          unless ← stopped session do
+            return false
+          let numbered (n : Nat) := (List.range n).toArray.map fun index => s!"  line {index + 1}"
+          saw
+              (cut.extract 8 19 == numbered 10 ++ #["  (15 more lines)"] &&
+                !cut.contains "  line 11" &&
+                whole.extract 8 33 == numbered 25 &&
+                !whole.any (·.endsWith "more lines)") &&
+                says shown "shown: conversation 1, wrote [2], header false" &&
+                says folds "item 2: tool call" &&
+                says folds "shown]")
+              s!"cut {cut}; whole {whole}; shown {shown}; folds {folds}" },
+    { name :=
+        "following an unfolded tool call's location opens its file on its line and records the conversation's place in the jump list"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall editAtLine3)] do
+            return false
+          session.ask [.run cursorToCall]
+          pressRole session Role.toggle
+          let before ← placeOf session
+          let conversation :=
+            ((before.splitOn "place: ").getLast!.splitOn " ").dropLast |> " ".intercalate
+          -- The call's row, 7, then onto its location's span.
+          pressRole session Role.nextLink
+          pressRole session Role.activate
+          let place ← placeOf session
+          let jumps ← jumpsOf session
+          unless ← exStepped session s!"{showConversation} 1" do
+            return false
+          unless ← stopped session do
+            return false
+          saw
+              (says before "place: *agent: " && says before " 7" &&
+                says place s!"place: {notes} 2" &&
+                says jumps s!"jumps: {conversation}@7")
+              s!"before {before}; place {place}; jumps {jumps}" },
+    { name := "RET on a folded tool call's placeholder follows its location as its span does"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall editAtLine3)] do
+            return false
+          session.ask [.run cursorToCall]
+          let folds ← foldsOf session
+          let before ← placeOf session
+          let conversation :=
+            ((before.splitOn "place: ").getLast!.splitOn " ").dropLast |> " ".intercalate
+          pressRole session Role.activate
+          let place ← placeOf session
+          let jumps ← jumpsOf session
+          unless ← exStepped session s!"{showConversation} 1" do
+            return false
+          unless ← stopped session do
+            return false
+          saw
+              (says folds "folded]" && says before " 7" && says place s!"place: {notes} 2" &&
+                says jumps s!"jumps: {conversation}@7")
+              s!"folds {folds}; before {before}; place {place}; jumps {jumps}" },
+    { name :=
+        "RET off any tool call or link says there is no tool call on this line, and on a call that names no file says so, and nothing is visited"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall Fake.bashRunning)] do
+            return false
+          let before ← placeOf session
+          -- The prompt's row, 6.
+          unless ← exStepped session s!"{cursorToRow} 6" do
+            return false
+          pressRole session Role.activate
+          let offCall ← session.echo
+          let offPlace ← placeOf session
+          unless ← exStepped session s!"{cursorToCall} call-bash-1" do
+            return false
+          pressRole session Role.activate
+          let noFile ← session.echo
+          let noFilePlace ← placeOf session
+          let jumps ← jumpsOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says offCall s!"{Acp.Conversation.followCallName}: no tool call on this line" &&
+                says noFile s!"{Acp.Conversation.followCallName}: the tool call names no file" &&
+                says before "place: *agent: " &&
+                says offPlace "place: *agent: " &&
+                says offPlace " 6" &&
+                says noFilePlace "place: *agent: " &&
+                says noFilePlace " 7" &&
+                says jumps "jumps: none")
+              s!"before {before}; off call {offCall} at {offPlace}; no file {noFile} at {noFilePlace}; jumps {jumps}" }]
 
 /-- How many block renders the core's own chain over the stream has had
 after its head and after each later chunk: `stream-head.md` rendered from
@@ -584,33 +784,25 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
               return false
             session.clock.advance Acp.Conversation.batchPause
             session.step
-            let folded ← conversationLines session
-            session.ask [.run cursorToCall]
-            for key in (TestScheme.scheme.roleKey Role.toggle).getD [] do
-              session.press key
-            discard <| session.handled
-            let unfolded ← conversationLines session
+            let lines ← conversationLines session
             let readOnly ← probe session
             let thread ← onThread fake
             let replayed ← replays fake
             unless ← stopped session do
               return false
             saw
-                (folded ==
+                (lines ==
                     #["claude-code in /work/example", "title: Example title",
                       "mode: Ask (mode-ask)", "usage: 1200 of 200000, 0.01 USD", "",
                       "-- starting claude-code in /work/example", "> Read notes.txt.", "Done.",
-                      "[+] edit: Edit notes.txt (completed) /work/example/notes.txt",
+                      "[-] edit: Edit notes.txt (completed) /work/example/notes.txt",
+                      "  /work/example/notes.txt", "      alpha", "    - beta", "    + gamma",
                       "-- turn 1: end_turn"] &&
-                  unfolded.extract 8 13 ==
-                    #["[-] edit: Edit notes.txt (completed) /work/example/notes.txt",
-                      "  /work/example/notes.txt", "      alpha", "    - beta", "    + gamma"] &&
-                  (unfolded.filter (· == "    - beta")).size == 1 &&
-                  unfolded[13]? == some "-- turn 1: end_turn" &&
+                  (lines.filter (· == "    - beta")).size == 1 &&
                   (readOnly.splitOn "read-only true").length > 1 &&
                   thread &&
                   replayed)
-                s!"folded {folded}; unfolded {unfolded}; probe {readOnly}; thread {thread}; replayed {replayed}" },
+                s!"lines {lines}; probe {readOnly}; thread {thread}; replayed {replayed}" },
       { name :=
           "AC2: a session started with the default registration sends no setMode, its child gets no CLAUDE_CONFIG_DIR, and the buffer shows the reported mode"
         run :=
@@ -758,6 +950,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ [closingCheck context packages] ++
-    incrementalChecks context packages ++ renderedChecks context packages
+    incrementalChecks context packages ++ renderedChecks context packages ++
+    toolCallChecks context packages
 
 end AcpTest.Linked

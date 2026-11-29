@@ -43,7 +43,7 @@ field as data (`Rendered`, `Acp/Conversation/Render.lean`).
 - **Only what a redraw writes is rendered** (`renderItems`): the items
   `Redraw.renders` names, the same list the plan writes, so an unchanged
   message renders nothing. `kept` reads without rendering, for a map of
-  rows a command reads (`agent-toggle`): an item's kept document's
+  rows a command reads (`agent-follow-call`): an item's kept document's
   description when its source is the item's text, and none otherwise.
 
 Pinned by `AcpTest.renderedChecks`, on the stepped loop over the models,

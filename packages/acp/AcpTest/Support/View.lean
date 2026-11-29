@@ -13,7 +13,10 @@ agent-chat-interface roadmap's phase 1), which the render and redraw
 checks and the linked test of the buffer all use; and `markdownish`, a
 canned lookup of a conversation's rendered Markdown that gives each prompt
 and message a description with a prose span, a stop, a link and a fold
-`code 1` built from its text (phase 2), which the redraw checks use.
+`code 1` built from its text (phase 2), which the redraw checks use; and
+`printed`, a tool call whose output is a given number of numbered lines
+(phase 3), which the view, render and redraw checks and the linked test
+use.
 -/
 
 namespace AcpTest
@@ -67,5 +70,15 @@ prompt's, message's and replayed user's message's description
 `markdownishOf` its text, and none for any other item. -/
 def markdownish (conversation : Acp.Conversation) : Acp.Conversation.Rendered := fun index =>
   (conversation.items[index]?.bind Acp.Conversation.markdownOf?).map markdownishOf
+
+/-- `n` lines of output, `line 1` to `line <n>`, each ended by a line feed. -/
+def numberedLines (n : Nat) : String :=
+  String.join ((List.range n).map fun index => s!"line {index + 1}\n")
+
+/-- A shell command `call-bash-2` that printed `numberedLines n`, with no
+location. -/
+def printed (n : Nat) : ToolCall :=
+  { id := "call-bash-2", title := "Run the tests", kind := "execute", status := "completed"
+    content := #[.text (numberedLines n)] }
 
 end AcpTest

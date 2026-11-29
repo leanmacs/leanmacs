@@ -31,7 +31,10 @@ tail kept by its document (`Acp/Conversation/Rendered.lean`).
 - **`plan view rendered previous shown next heldLength`** renders only what changed
   between the conversation before and after a change. Item `i` changed when
   it is new, when it differs from the one before, or when it is a tool call
-  whose folded state differs; the header changed when the `Header` differs.
+  the user has since asked to see whole (`whole`); the header changed when
+  the `Header` differs. Folding or unfolding a call changes nothing here:
+  its fold is the core's, and a spliced piece keeps each surviving fold
+  key's state (`Fold.merge`).
   It makes one write for the header when it changed, one for each changed
   held item, over that item's extent, and one insertion at the held text's
   end holding every new item's piece. The writes are in descending start,
@@ -47,7 +50,7 @@ tail kept by its document (`Acp/Conversation/Rendered.lean`).
   buffer as written, even after a reload changed the view. `rowAt` and
   `firstRow` are read from it.
 - **`rowMapFor view rendered conversation shown?`** is the map of rows a command
-  reads (`agent-toggle`): `rowMap`'s when the record is of `conversation`,
+  reads (`agent-follow-call`): `rowMap`'s when the record is of `conversation`,
   its number and its count of items (`Shown.describes`), and otherwise,
   with no record or a stale one, whose own map would drop or misplace
   rows, the map of a fresh render by `view`.
@@ -128,13 +131,13 @@ def whole (view : ConversationView) (rendered : Rendered) (conversation : Conver
         wrote := Array.range pieces.size, wroteHeader := true } }
 
 /-- Whether the item `index` changed from `previous` to `next`: it is new,
-it differs, or it is a tool call whose folded state differs. -/
+it differs, or it is a tool call the user has since asked to see whole. -/
 def itemChanged (previous next : Conversation) (index : Nat) : Bool :=
   match previous.items[index]?, next.items[index]? with
   | some before, some after =>
     before != after ||
       match after with
-      | .toolCall call => previous.unfolded.contains call.id != next.unfolded.contains call.id
+      | .toolCall call => previous.whole.contains call.id != next.whole.contains call.id
       | _ => false
   | _, _ => true
 

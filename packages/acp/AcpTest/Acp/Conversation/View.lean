@@ -1,13 +1,16 @@
 import Acp.Conversation.View
 import AcpTest.Check
+import AcpTest.Support.View
 import AgentsApiTest.Contract
+import AgentsApiTest.Fake
 import Editor.Face.Vocabulary
 import Editor.RichText
 
 /-!
 # Model tests: `Acp/Conversation/View.lean`
 
-`defaultViewChecks`: the default view's faces and its Markdown, pure. Each
+`defaultViewChecks`: the default view's faces, its Markdown, its tool calls
+and its permission requests, pure. Each
 header field (the agent, the root, the title, the mode and the usage) has
 one span of its own named face over exactly its value, before any report
 and after, the header's text byte for byte the four rows it was; a turn's
@@ -15,6 +18,24 @@ end is one row under the turn-marker face; every face the view draws is in
 the core's vocabulary; a message is exactly the rendered description it is
 handed (agent-chat-interface phase 2's **criterion 1**, acp's half); and a
 prompt is that same description behind `> ` (**criterion 2**, acp's half).
+
+Phase 3's, acp's halves:
+
+- **criterion 1**: a tool call is all its rows under one fold, keyed
+  `tool call`, folded, its placeholder the folded summary row;
+- **criterion 2**: its content is under one span of the tool-output face,
+  and text that reads as Markdown is shown verbatim, in no markup face;
+- **criterion 3**: a text longer than the limit shows that many lines and a
+  row of the hidden count, and with no limit all of them;
+- **criterion 4**: that row is a link to `agent-show-output` for the call;
+- **criterion 5**: a diff's path, removed and added lines are in the diff
+  faces, drawn over the tool-output span, and a diff is never truncated;
+- **criterion 6**: the call's location is a `.location` link over its place
+  text, on its line, and none for a relative path, never a URL;
+- **criterion 8**: a pending request's option names are links that run
+  `agent-answer` with the request's ticket and the option's id, and an
+  answered, withdrawn or closed one has none.
+
 The test driver's root, `AcpTest/Model.lean`, runs them.
 -/
 
@@ -59,6 +80,23 @@ def cannedRendered : RichText :=
     stops := #[{ offset := 5, x := 40 }]
     links := #[{ start := 0, stop := 4, target := .url "https://example.invalid/x" }]
     folds := #[{ start := 13, stop := 22, key := "code 1", text := "rust, 1 line" }] }
+
+/-- A read whose output reads as Markdown. -/
+def markdownRead : ToolCall :=
+  { id := "call-read-1", title := "Read", kind := "read", status := "completed"
+    content := #[.text "**bold** # x"] }
+
+/-- The edit of the fake's conversation, at line 3 of its file. -/
+def placedEdit : ToolCall :=
+  { Fake.editCompleted with locations := #[(Fake.notesPath, some 3)] }
+
+/-- The edit at line 3 of a relative path. -/
+def relativeEdit : ToolCall :=
+  { Fake.editCompleted with locations := #[("notes.txt", some 3)] }
+
+/-- The rows of `rich`'s text after its first, each without its line feed. -/
+def contentRows (rich : RichText) : List String :=
+  ((rich.text.splitOn "\n").drop 1).dropLast
 
 /-- The checks of the default view's faces and Markdown. -/
 def defaultViewChecks : List Check :=
@@ -106,9 +144,163 @@ def defaultViewChecks : List Check :=
         let drawn :=
           (defaultView.header fullHeader).spans ++
             (defaultView.header { agent := "a", root := "/" }).spans ++
-            (defaultView.turnEnded 2 "cancelled").spans
-        saw (!drawn.isEmpty && drawn.all (Editor.Face.vocabularyNames.contains ·.face))
+            (defaultView.turnEnded 2 "cancelled").spans ++
+            (defaultView.toolCall Fake.editCompleted (some 10)).spans ++
+            (defaultView.toolCall (printed 25) (some 10)).spans
+        let faces := drawn.map (·.face)
+        saw
+            (!drawn.isEmpty && drawn.all (Editor.Face.vocabularyNames.contains ·.face) &&
+              [toolOutputFace, diffHeaderFace, removedFace, addedFace].all faces.contains)
             s!"{repr drawn}" },
+    { name :=
+        "a tool call is all its rows under exactly one fold from its start to its end, keyed tool call and folded, whose placeholder is its folded summary row"
+      run := do
+        let rich := defaultView.toolCall Fake.editCompleted (some 10)
+        saw
+            (rich.text ==
+                "[-] edit: Edit notes.txt (completed) /work/example/notes.txt\n  /work/example/notes.txt\n      alpha\n    - beta\n    + gamma\n" &&
+              rich.folds ==
+                #[{ start := 0, stop := rich.text.utf8ByteSize, key := toolCallKey
+                    text := callRow Fake.editCompleted true, folded := true }] &&
+              toolCallKey == "tool call" &&
+              callRow Fake.editCompleted true ==
+                "[+] edit: Edit notes.txt (completed) /work/example/notes.txt")
+            s!"{repr rich}" },
+    { name :=
+        "an unfolded tool call's content is under one span of the tool-output face from its second row to its end, and output that reads as Markdown is shown verbatim in no markup face"
+      run := do
+        let rich := defaultView.toolCall markdownRead (some 10)
+        let summary := "[-] read: Read (completed)\n"
+        let edit := defaultView.toolCall Fake.editCompleted (some 10)
+        let editSummary := "[-] edit: Edit notes.txt (completed) /work/example/notes.txt\n"
+        saw
+            (rich.text == summary ++ "  **bold** # x\n" &&
+              rangesIn rich toolOutputFace == #[(summary.utf8ByteSize, rich.text.utf8ByteSize)] &&
+              !rich.spans.any (·.face.name.startsWith "text.") &&
+              rangesIn edit toolOutputFace == #[(editSummary.utf8ByteSize, edit.text.utf8ByteSize)])
+            s!"{repr rich}" },
+    { name :=
+        "a text of a tool call's output longer than the limit shows its first lines up to the limit and then a row of the hidden count; with the limit at its length, or no limit, all of it"
+      run := do
+        let rows (n : Nat) (limit : Option Nat) :=
+          contentRows (defaultView.toolCall (printed n) limit)
+        let numbered (n : Nat) := (List.range n).map fun index => s!"  line {index + 1}"
+        saw
+            (rows 25 (some 10) == numbered 10 ++ ["  (15 more lines)"] &&
+              rows 25 (some 25) == numbered 25 &&
+              rows 25 none == numbered 25 &&
+              rows 26 (some 25) == numbered 25 ++ ["  (1 more line)"] &&
+              rows 3 (some 10) == numbered 3)
+            s!"{rows 25 (some 10)}" },
+    { name :=
+        "the hidden-count row is one link over exactly that row's bytes, but for its line feed, to agent-show-output for the call"
+      run := do
+        let rich := defaultView.toolCall (printed 25) (some 10)
+        saw
+            (rich.links ==
+                #[{ start := (rangeOf rich.text "  (15 more lines)").1
+                    stop := (rangeOf rich.text "  (15 more lines)").2
+                    target :=
+                      .command
+                        { command := showOutputName, arguments := [.str "call-bash-2"] } }] &&
+              showOutputName == "agent-show-output" &&
+              (defaultView.toolCall (printed 25) none).links.isEmpty)
+            s!"{repr rich.links}" },
+    { name :=
+        "a diff's path is in the header face, its removed and added lines in their faces from their marks, its context in none, each drawn over the tool-output span, and a diff is shown whole whatever the limit"
+      run := do
+        let rich := defaultView.toolCall Fake.editCompleted (some 10)
+        let header :=
+          "[-] edit: Edit notes.txt (completed) /work/example/notes.txt\n  ".utf8ByteSize
+        let diffFaces := [diffHeaderFace, removedFace, addedFace]
+        let context := rangeOf rich.text "      alpha"
+        let indexOf (face : FaceName) := rich.spans.findIdx? (·.face == face)
+        let old := numberedLines 30
+        let new := String.join ((List.range 30).map fun index => s!"changed {index + 1}\n")
+        let big : ToolCall :=
+          { Fake.editCompleted with content := #[.diff Fake.notesPath (some old) new] }
+        let bigRows := contentRows (defaultView.toolCall big (some 10))
+        saw
+            (rangesIn rich diffHeaderFace == #[(header, header + Fake.notesPath.utf8ByteSize)] &&
+              rangesIn rich removedFace == #[rangeOf rich.text "- beta"] &&
+              rangesIn rich addedFace == #[rangeOf rich.text "+ gamma"] &&
+              !rich.spans.any
+                  (fun span =>
+                    diffFaces.contains span.face && span.start < context.2 &&
+                      context.1 < span.stop) &&
+              diffFaces.all
+                (fun face =>
+                  match indexOf toolOutputFace, indexOf face with
+                  | some output, some drawn => output < drawn
+                  | _, _ => false) &&
+              bigRows.length == 61 &&
+              !bigRows.any (·.endsWith "more lines)"))
+            s!"{repr rich.spans}" },
+    { name :=
+        "a tool call's target is its first location's file on its line, from 1, at row 0 with no line or line 0, and none for a relative path"
+      run := do
+        saw
+            (callTarget placedEdit == some (.location "/work/example/notes.txt" 2 0) &&
+              callTarget Fake.editCompleted == some (.location "/work/example/notes.txt" 0 0) &&
+              callTarget { placedEdit with locations := #[(Fake.notesPath, some 0)] } ==
+                some (.location "/work/example/notes.txt" 0 0) &&
+              callTarget relativeEdit == none &&
+              callTarget (printed 1) == none)
+            s!"{repr (callTarget placedEdit)}" },
+    { name :=
+        "an unfolded tool call's summary row has one link, over exactly its place text, to that target; a call at a relative path has none, and no call's link is a URL"
+      run := do
+        let rich := defaultView.toolCall placedEdit (some 10)
+        let place := rangeOf rich.text "/work/example/notes.txt:3"
+        let calls := [placedEdit, relativeEdit, Fake.editCompleted, printed 25, markdownRead]
+        let urls :=
+          calls.any fun call =>
+            (defaultView.toolCall call (some 10)).links.any fun link =>
+              match link.target with
+              | .url _ => true
+              | _ => false
+        saw
+            (rich.links ==
+                #[{ start := place.1, stop := place.2
+                    target := .location "/work/example/notes.txt" 2 0 }] &&
+              place.1 <
+                "[-] edit: Edit notes.txt (completed) /work/example/notes.txt:3".utf8ByteSize &&
+              (defaultView.toolCall relativeEdit (some 10)).links.isEmpty &&
+              !urls)
+            s!"{repr rich.links}" },
+    { name :=
+        "a pending permission request's option names are each one link over exactly the name, running agent-answer with the request's ticket and the option's id as one argument, in option order"
+      run := do
+        let rich := defaultView.permission 1 Fake.editAsked Fake.adapterOptions .pending
+        let opening := "? permission 1: Edit notes.txt ["
+        let after (before name : String) : Nat × Nat :=
+          (before.utf8ByteSize, before.utf8ByteSize + name.utf8ByteSize)
+        let answer (id : String) : Editor.LinkTarget :=
+          .command { command := answerName, arguments := [.nat 1, .str id] }
+        let expected :=
+          #[(after opening "Yes", answer "allow-once"),
+            (after (opening ++ "Yes, ") "Yes, for this session", answer "allow-session"),
+            (after (opening ++ "Yes, Yes, for this session, ") "No", answer "reject")]
+        let spaced :=
+          defaultView.permission 2 Fake.editAsked
+            #[{ id := "allow once", name := "Allow", kind := "allow_once" }] .pending
+        saw
+            (rich.text == "? permission 1: Edit notes.txt [Yes, Yes, for this session, No]\n" &&
+              rich.links.map (fun link => ((link.start, link.stop), link.target)) == expected &&
+              answerName == "agent-answer" &&
+              spaced.links.map (·.target) ==
+                #[.command { command := answerName, arguments := [.nat 2, .str "allow once"] }])
+            s!"{repr rich.links}" },
+    { name :=
+        "a withdrawn, answered or closed permission request has no links, and its row is as it was"
+      run := do
+        let states : List PermissionState := [.withdrawn, .answered "allow-once", .closed]
+        saw
+            (states.all fun state =>
+              let rich := defaultView.permission 1 Fake.editAsked Fake.adapterOptions state
+              rich.links.isEmpty &&
+                rich.text == permissionRow 1 Fake.editAsked Fake.adapterOptions state ++ "\n")
+            "" },
     { name :=
         "a message is exactly the rendered description it is handed: its prose and code-block spans, its stop, its link and its fold"
       run := do

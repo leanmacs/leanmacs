@@ -7,8 +7,11 @@ import AgentsApiTest.Fake
 # Model tests: `Acp/Conversation/State.lean`
 
 `stateChecks`: a conversation after each kind of event, and after the
-client's own steps; and its tree, read back as it was written. The test
-driver's root, `AcpTest/Model.lean`, runs them.
+client's own steps, a tool call asked whole among them (agent-chat-interface
+phase 3's **criterion 4**, the state half); and its tree, read back as it
+was written, and a tree written before the calls shown whole were kept,
+holding the old fold field, read with none. The test driver's root,
+`AcpTest/Model.lean`, runs them.
 -/
 
 namespace AcpTest
@@ -127,22 +130,24 @@ def stateChecks : List Check :=
               !prompted.replaying)
             s!"{repr loaded.items}; {repr live.items}" },
     { name :=
-        "the session's open gives its number, id, mode and modes; its end is kept and clears the turn; a tool call's fold toggles"
+        "the session's open gives its number, id, mode and modes; its end is kept and clears the turn; a tool call asked whole is kept whole, once, and asking again leaves it so"
       run := do
         let opened :=
           example1.opened
             { session := 4, sessionId := Contract.sessionId, mode := some "mode-auto"
               modes := Contract.modes }
         let ended := ({ opened with turn := some 1 }).apply (.ended (.exited 0))
-        let toggled := opened.toggled "call-edit-1"
+        let whole := opened.shownWhole "call-edit-1"
         saw
             (opened.session == some 4 && opened.sessionId == some Contract.sessionId &&
               opened.mode == some "mode-auto" &&
               opened.modes == Contract.modes &&
               ended.ended == some "the agent exited 0" &&
               ended.turn.isNone &&
-              toggled.unfolded == #["call-edit-1"] &&
-              (toggled.toggled "call-edit-1").unfolded.isEmpty)
+              opened.whole.isEmpty &&
+              whole.whole == #["call-edit-1"] &&
+              (whole.shownWhole "call-edit-1").whole == #["call-edit-1"] &&
+              ((whole.shownWhole "call-bash-1").whole == #["call-edit-1", "call-bash-1"]))
             s!"{repr ended.ended}" },
     { name :=
         "a conversation holding every kind of item is read back from its tree as it was written"
@@ -161,12 +166,26 @@ def stateChecks : List Check :=
                 .permission 4 (some 1) Contract.call Contract.options .closed,
                 .turnEnded 1 "end_turn", .note "session stopped",
                 .userMessage (some "msg-u1") "Read notes.txt.", .userMessage none ""]
-            unfolded := #["call-edit-1"], turn := some 2, awaiting := true
+            whole := #["call-edit-1"], turn := some 2, awaiting := true
             ended := some "stopped", replaying := true }
         let bare : Acp.Conversation := { number := 2, agent := "other", location := .local "/" }
         saw
             (Acp.Conversation.decode full.encode == some full &&
               Acp.Conversation.decode bare.encode == some bare)
-            s!"{repr (Acp.Conversation.decode full.encode)}" }]
+            s!"{repr (Acp.Conversation.decode full.encode)}" },
+    { name :=
+        "a tree written before the whole field, holding unfolded, decodes with no call shown whole and every other field as it was"
+      run := do
+        let held : Acp.Conversation :=
+          { example1 with
+            items := #[.toolCall Fake.editCompleted], whole := #["call-edit-1"] }
+        let older :=
+          match held.encode with
+          | .record fields =>
+            Editor.Value.record
+              ((fields.filter (·.1 != "whole")) ++ [("unfolded", .list [.str "call-edit-1"])])
+          | tree => tree
+        saw (Acp.Conversation.decode older == some { held with whole := #[] })
+            s!"{repr (Acp.Conversation.decode older)}" }]
 
 end AcpTest

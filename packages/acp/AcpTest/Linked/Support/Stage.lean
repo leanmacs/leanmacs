@@ -8,8 +8,12 @@ import AgentsApiTest.Fake
 import BuffersApiTest.Fake
 import Editor.Api
 import Editor.File.Model
+import Editor.Folds
+import Editor.InputScheme.Test
 import Editor.Jumps
+import Editor.Links
 import Editor.Markdown.View
+import Editor.Marks
 import Editor.Process.Model
 import Editor.SyntaxTree.Model
 import Editor.Test.Ex
@@ -37,9 +41,13 @@ attach stand-in (a buffer that takes in a file gets the workspace at
 `/work/example`), `files-api`'s fake, `buffers-api`'s fake (whose
 `close-buffer` runs the hook `BuffersApi.Closing`), then the packages the
 root hands in, `acp`'s, with its crate's service dropped (a stepped
-stage's package services are its fakes), then a check's own extra packages,
-then the check's own package (`probePackage`). It imports no implementation
-package.
+stage's package services are its fakes), then the core's links and folds
+modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
+`link-commands` and `fold-commands` register them), so `TAB`, `RET` and
+`M-n` in a conversation are what the default set binds, then a check's own
+extra packages, then the check's own package (`probePackage`). It imports no
+implementation package. The file fake's model (`files`) holds the
+workspace's marker and `notes.txt`, the file the scripted edit touches.
 -/
 
 namespace AcpTest.Linked
@@ -69,9 +77,37 @@ def agentChild : Process.StreamScript :=
   { command := Acp.claudeCode.command root, steps := #[.pause 1000000000] }
 
 /-- The name of the check's command that puts the focused view's cursor on
-the first row of the tool call `call-edit-1`. -/
+the first row of the tool call its words name, `call-edit-1` with none. -/
 def cursorToCall : String :=
   "test-cursor-to-call"
+
+/-- The name of the check's command that says, in the echo area, the
+focused buffer's foldable ranges: `folds: [<key> <start>-<stop>
+<folded|shown>, …]`. -/
+def foldsProbe : String :=
+  "test-probe-folds"
+
+/-- The name of the check's command that says, in the echo area, what the
+focused view shows and its cursor's row: `place: <file path, or buffer
+name> <row>`. -/
+def placeProbe : String :=
+  "test-probe-place"
+
+/-- The name of the check's command that says, in the echo area, the last
+entry of the focused window's jump list, the name of the buffer it is held
+in and the row its marker is on: `jumps: <buffer name>@<row>`, a file's
+`jumps: <path>@<row>`, or `jumps: none`. -/
+def jumpsProbe : String :=
+  "test-probe-jumps"
+
+/-- The path of the file the scripted edit touches, in the file fake's
+model. -/
+def notes : String :=
+  "/work/example/notes.txt"
+
+/-- The text of `notes` in the file fake's model. -/
+def notesText : String :=
+  "alpha\nbeta\ngamma\ndelta\n"
 
 /-- The name of the check's command that says, in the echo area, what the
 focused buffer's conversation holds. -/
@@ -262,12 +298,18 @@ def itemPartsText (conversation : Acp.Conversation) (id : BufferId) (index : Nat
   let targets := within.links.toList.map (targetText ·.target)
   return s!"item-parts: {within == expected}, links [{", ".intercalate targets}], stops {within.stops.size}"
 
-/-- The check's own package: `test-cursor-to-call`, which reads the
-conversation from acp's store and the call's row from the map of rows
-`agent-toggle` reads (`Acp.Conversation.Redraw.rowMapFor`: the extents
+/-- The check's own package: `test-cursor-to-call [id]`, which reads the
+conversation from acp's store and the row of the call `id`, `call-edit-1`
+with none, from the map of rows `agent-follow-call` reads
+(`Acp.Conversation.Redraw.rowMapFor`: the extents
 record of its buffer, or its render when the record is missing or
 stale), and places the cursor there
-as compile places its followers; `test-probe-shown [n]`, which says the
+as compile places its followers; `test-probe-folds`, which says the
+focused buffer's foldable ranges, each with its key, its range and whether
+it is folded; `test-probe-place`, which says the focused view's file, or
+its buffer's name, and its cursor's row; `test-probe-jumps`, which says
+the focused window's jump list's last entry, its buffer's name and the row
+its marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says the
 extents record of the conversation `n`, or the focused buffer's;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
 focused buffer's text revision and its edits since a revision;
@@ -326,13 +368,44 @@ def probePackage : Package :=
           message s!"read-only {readOnly}"
       commandWith cursorToCall fun call => do
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
+          let id :=
+            match wordsOf call with
+            | [id] => id
+            | _ => "call-edit-1"
           let view ← Acp.Conversation.chosenView
           let map :=
             Acp.Conversation.Redraw.rowMapFor view (← keptOf conversation) conversation
               (← Acp.Conversation.shown? conversation.number)
-          let some row := map.findIdx? (· == some "call-edit-1") | return
+          let some row := map.findIdx? (· == some id) | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
+      exCommand cursorToCall cursorToCall (takes := .text)
+      commandWith foldsProbe fun call => do
+          let some buffer := (← editorState).buffer? call.target.window.buffer
+            | message "folds: none"
+          let folds :=
+            buffer.folds.toList.map fun fold =>
+              s!"{fold.key} {fold.start}-{fold.stop} {if fold.folded then "folded" else "shown"}"
+          message s!"folds: [{", ".intercalate folds}]"
+      commandWith placeProbe fun call => do
+          let some buffer := (← editorState).buffer? call.target.window.buffer
+            | message "place: none"
+          let shown := (buffer.file.map (·.path.toString)).getD buffer.name
+          let row ← Acp.Generated.cursorRow call.target.window.id call.target.buffer.text
+          message s!"place: {shown} {(row.map toString).getD "none"}"
+      commandWith jumpsProbe fun call => do
+          let some window := (← editorState).window? call.target.window.id
+            | message "jumps: none"
+          match window.jumps.list.entries.back? with
+          | some (.held buffer marker) =>
+            let offset ← Marks.offsetOf marker
+            let point ← marker.text.pointOf offset
+            let name := (((← editorState).buffer? buffer).map (·.name)).getD "?"
+            message s!"jumps: {name}@{point.row}"
+          | some (.file path row _) =>
+            message s!"jumps: {path}@{row}"
+          | none =>
+            message "jumps: none"
       commandWith shownProbe fun call => do
           let number? ←
             match (wordsOf call).mapM String.toNat? with
@@ -419,20 +492,32 @@ def probePackage : Package :=
           discard <| Workspace.register reachable "git@example.invalid:o/r.git"
           Workspace.setBufferWorkspace call.target.window.buffer reachable }
 
-/-- The packages a stage's host is handed (the module docs): `extra` after
-`packages`. -/
+/-- The links mode and its commands as a package, its `setup` the core's
+`Links.setup`, as the default set's `link-commands` registers it. -/
+def linksPackage : Package :=
+  { name := "test-links", setup := Links.setup }
+
+/-- The folds mode and its command as a package, its `setup` the core's
+`Folds.setup`, as the default set's `fold-commands` registers it. -/
+def foldsPackage : Package :=
+  { name := "test-folds", setup := Folds.setup }
+
+/-- The packages a stage's host is handed (the module docs): the links and
+folds packages after `packages`, then `extra`. -/
 def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Array Package :=
   #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake,
       attachPackage (Workspace.Found.ofMarker root)] ++
     packages.map (fun package => { package with services := #[] }) ++
+    #[linksPackage, foldsPackage] ++
     extra ++
     #[probePackage]
 
 /-- The file fake's model: `/work/example` holding an empty
-`lakefile.lean`. -/
+`lakefile.lean` and `notes.txt` holding `notesText`. -/
 def files : FileModel :=
-  ((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile opened
-    .empty
+  (((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
+        opened .empty).withFile
+    notes notesText.toUTF8
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
@@ -578,6 +663,32 @@ def echoAfter (session : Session) (line : String) : IO String := do
   unless ← exStepped session line do
     return "the ex line was not handled"
   session.echo
+
+/-- The bytes of `rows`, each with its line feed: where the row after them
+starts. -/
+def bytesOf (rows : Array String) : Nat :=
+  rows.foldl (fun total row => total + row.utf8ByteSize + 1) 0
+
+/-- Presses the keys the test scheme puts `role` on, and steps the session
+to rest. -/
+def pressRole (session : Session) (role : Role) : IO Unit := do
+  for key in (TestScheme.scheme.roleKey role).getD [] do
+    session.press key
+  discard <| session.handled
+  session.step
+
+/-- The ranges `test-probe-parts` says the focused buffer's links cover, as
+it says them in `echo`. -/
+def linkRanges (echo : String) : Array (Nat × Nat) :=
+  match echo.splitOn "links [" with
+  | _ :: rest :: _ =>
+    let inside := (rest.splitOn "]").headD ""
+    ((inside.splitOn ", ").filterMap fun range =>
+        match range.splitOn "-" with
+        | [start, stop] => do
+          return (← start.toNat?, ← stop.toNat?)
+        | _ => none).toArray
+  | _ => #[]
 
 /-- The echo area's text after `test-store`. -/
 def storeProbe (session : Session) : IO String := do

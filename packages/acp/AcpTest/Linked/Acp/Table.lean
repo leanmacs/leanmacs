@@ -317,7 +317,8 @@ def restartChecks (context : HostContext) (packages : Array Package) : List Chec
 replayed history, in order. -/
 def resumedLines : Array String :=
   #["-- resuming claude-code session sess-0001 in /work/example", "> Read notes.txt.", "Done.",
-    "[+] edit: Edit notes.txt (completed) /work/example/notes.txt"]
+    "[-] edit: Edit notes.txt (completed) /work/example/notes.txt", "  /work/example/notes.txt",
+    "      alpha", "    - beta", "    + gamma"]
 
 /-- The checks of resume (AC5) and its refusal. -/
 def resumeChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -355,7 +356,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                     some
                       "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, session sess-0001, not running; ended: the editor restarted" &&
                   quiet &&
-                  lines.extract 5 9 == resumedLines &&
+                  lines.extract 5 13 == resumedLines &&
                   lines[1]? == some "title: Example title" &&
                   says store "store: [1]" &&
                   table == "1|sess-0001|Example title|claude-code|/work/example|idle|nothing|-" &&

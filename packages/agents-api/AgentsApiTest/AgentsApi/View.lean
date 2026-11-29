@@ -7,7 +7,10 @@ import Editor.Config.Packages
 
 `viewChecks`: the extension point `ConversationView` is a choice by name,
 the latest of a name chosen, and none for a name nobody registered, read
-from what packages register (`Package.registered`); and the reader's row
+from what packages register (`Package.registered`); a view that names no
+line count shows ten lines of a tool call's output (`outputLines`,
+agent-chat-interface phase 3's **criterion 3**, the count named on the
+view), and one built with another keeps every other field; and the reader's row
 rule: `lines` builds a plain description a line feed a line, `terminated`
 ends a text that does not end in a line feed with one, keeping every part,
 and `rowCount` counts a terminated text's rows; and the fold-key scope
@@ -55,6 +58,18 @@ def viewChecks : List Check :=
                 some "other\n" &&
               (ConversationView.choose views "nobody").isNone)
             s!"registered {views.size}, chosen {chosen}" },
+    { name :=
+        "a view that names no line count shows ten lines of each text of a tool call's output, and one built from it with another count keeps every other field"
+      run := do
+        let view := lineView "a" "x"
+        let three := { view with outputLines := 3 }
+        let call : ToolCall := { id := "call-1" }
+        saw
+            (view.outputLines == 10 && three.outputLines == 3 && three.name == "a" &&
+              (three.toolCall call (some 3)).text == "x\n" &&
+              (three.toolCall call none).text == "x\n" &&
+              (three.note "").text == "x\n")
+            s!"{view.outputLines}, {three.outputLines}" },
     { name := "lines builds a plain description: each line ended by a line feed, and no parts"
       run := do
         let built := ConversationView.lines #["a", "b"]

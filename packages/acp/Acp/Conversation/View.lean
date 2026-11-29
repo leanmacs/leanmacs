@@ -17,11 +17,14 @@ in faces of their own, the core's vocabulary's (`Editor/Face/Vocabulary.lean`):
 `agent.header.agent` (`agentFace`), `agent.header.root` (`rootFace`),
 `agent.header.title` (`titleFace`), `agent.header.mode` (`modeFace`) and
 `agent.header.usage` (`usageFace`), each over its value alone, and
-`agent.turn-marker` (`turnFace`) over a turn's end's row. Every other field
-is plain text, built from its lines (`ConversationView.lines`), with no
-faces, links or folds, so a field config replaces may add them over its own
-text. Markdown faces stay out of tool output (agent-chat-interface phase
-3) and the input area (phase 7). The lines are:
+`agent.turn-marker` (`turnFace`) over a turn's end's row. A tool call and a
+permission request have the parts their entries below say. Every other
+field is plain text, built from its lines (`ConversationView.lines`), with
+no faces, links or folds, so a field config replaces may add them over its
+own text. Markdown faces stay out of tool output, which is never rendered
+as Markdown (the reader hands only prompts and messages their rendered
+Markdown), and out of the input area (agent-chat-interface phase 7). The
+lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
   before the agent sets one), `mode: <name> (<id>)`, the id alone when no
@@ -31,13 +34,41 @@ text. Markdown faces stay out of tool output (agent-chat-interface phase
 - **A prompt**: `> ` and its rendered Markdown. **A message**: its
   rendered Markdown. A plain one-paragraph text renders to its own bytes,
   and a text whose parse was refused is handed in as its plain text.
-- **A tool call**: `[+] <kind>: <title> (<status>) <first location>`,
-  folded; unfolded, `[-] …` and then each item of its content, indented by
-  two spaces: its text, or a diff as its path and then the change
-  (`Acp/Conversation/Diff.lean`), indented by two more.
-- **A permission request**: `? permission <ticket>: <title> [<option
-  names>]`, followed by ` (withdrawn)`, ` (answered <option name>)` or
-  ` (closed)` once it is.
+- **A tool call** (`toolCallRich`): `[-] <kind>: <title> (<status>)
+  <first location>`, and then each item of its content, indented by two
+  spaces: its text, or a diff as its path and then the change
+  (`Acp/Conversation/Diff.lean`), indented by two more. Its parts:
+  - **a fold** over all its rows, keyed `tool call` (`toolCallKey`, which
+    the reader scopes by its item), declared folded, whose placeholder is
+    the summary row as `[+] …` (`callRow call true`). Folding and unfolding
+    it is the core's `fold-toggle`, which never touches the text;
+  - **the tool-output face** (`agent.tool-output`, `toolOutputFace`, the
+    monospace family) over every row after the summary, to the call's end;
+  - **a text longer than the limit** the reader hands shows its first lines
+    up to it (lines as `linesOf` splits them: a last line feed ends the
+    last line), then the row `  (<k> more lines)` (`(1 more line)` for
+    one), a link over that row to `agent-show-output <id>`
+    (`showOutputName`), which has the reader show the call whole;
+  - **a diff is shown whole**, its path in `diff.header`
+    (`diffHeaderFace`), each removed line from its `- ` in `diff.removed`
+    (`removedFace`) and each added line from its `+ ` in `diff.added`
+    (`addedFace`), drawn over the tool-output span; its context and the
+    no-line-feed row in none;
+  - **its location** (`callTarget`): the summary row's place text is a
+    link to the file of the first location, on its line (read from 1; a
+    location with no line, or line 0, is the file's first row), when its
+    path is absolute, and no link otherwise. The target is a location the
+    editor visits, never a URL, so no path the agent sent reaches the
+    system opener. A folded call's placeholder holds no link (the core
+    hides links under a shown fold), so the mode's `activate` follows the
+    same target (`agent-follow-call`, `followCallName`).
+- **A permission request** (`permissionRich`): `? permission <ticket>:
+  <title> [<option names>]`, followed by ` (withdrawn)`, ` (answered
+  <option name>)` or ` (closed)` once it is. While it is pending each
+  option's name is a link that runs `agent-answer` (`answerName`) with the
+  item's own ticket and the option's id, each one argument: the command
+  the user types, so the span answers only its own request, through the
+  same checks.
 - **The end of a turn**: `-- turn <n>: <stop reason>`. **A note**:
   `-- <text>`.
 - **A listed session**, as a project's agents list shows it, one row:
@@ -51,14 +82,50 @@ text. Markdown faces stay out of tool output (agent-chat-interface phase
 - **A queued request**, as the queue of a project's pending requests lists
   it: `? <agent> in <root>, conversation <n>, ticket <t>: <title>`, then
   `  input: <raw input>` (`(none)` when the agent sent none), each item of
-  the call's content as an unfolded call shows it, so a diff is its path
-  and its change, and `  options: <id> (<name>), …`.
+  the call's content as an unfolded call shows it, a text whole, so a diff
+  is its path and its change, and `  options: <id> (<name>), …`. It is
+  plain text, with no faces or links.
 -/
 
 namespace Acp.Conversation
 
 open AgentsApi
-open Editor (RichText FaceName)
+open Editor (RichText FaceName LinkTarget)
+
+/-- The name of the command that answers a permission request, which a
+pending request's option spans run. -/
+def answerName : String :=
+  "agent-answer"
+
+/-- The name of the command that shows a tool call's output whole, which a
+hidden-lines row's span runs. -/
+def showOutputName : String :=
+  "agent-show-output"
+
+/-- The name of the command that follows the location of the tool call on
+the cursor's row, the conversation mode's `activate`. -/
+def followCallName : String :=
+  "agent-follow-call"
+
+/-- The key of a tool call's fold, before the reader scopes it by its item. -/
+def toolCallKey : String :=
+  "tool call"
+
+/-- The face of an unfolded tool call's content. -/
+def toolOutputFace : FaceName :=
+  ⟨"agent.tool-output"⟩
+
+/-- The face of the path a tool call's diff changes. -/
+def diffHeaderFace : FaceName :=
+  ⟨"diff.header"⟩
+
+/-- The face of a line a tool call's diff adds. -/
+def addedFace : FaceName :=
+  ⟨"diff.added"⟩
+
+/-- The face of a line a tool call's diff removes. -/
+def removedFace : FaceName :=
+  ⟨"diff.removed"⟩
 
 /-- The face of the agent's name in the header. -/
 def agentFace : FaceName :=
@@ -133,26 +200,129 @@ def callRow (call : ToolCall) (folded : Bool) : String :=
     | none => ""
   s!"{mark} {call.kind}: {call.title} ({call.status}){place}"
 
-/-- One content item of an unfolded call, indented by two spaces. -/
+/-- The rows of a text of a tool call's output: its lines as `linesOf`
+splits them, so a last line feed ends the last line and starts no empty
+one. -/
+def outputRows (words : String) : Array String :=
+  (linesOf words).map (·.1)
+
+/-- One content item of an unfolded call, all of it, indented by two
+spaces. -/
 def contentLines : ToolContent → Array String
-  | .text words => (words.splitOn "\n").toArray.map ("  " ++ ·)
+  | .text words => (outputRows words).map ("  " ++ ·)
   | .diff path old new => #[s!"  {path}"] ++ (diffLines old new).map ("    " ++ ·)
+
+/-- `text` under one link to `target` over all of it. -/
+def linked (target : LinkTarget) (text : String) : RichText :=
+  { text, links := #[{ start := 0, stop := text.utf8ByteSize, target }] }
+
+/-- The row that says how many lines of a text of `call`'s output are
+hidden, a link that shows the call whole. -/
+def hiddenRow (call : ToolCall) (hidden : Nat) : RichText :=
+  let words := if hidden == 1 then "1 more line" else s!"{hidden} more lines"
+  row
+    #[linked (.command { command := showOutputName, arguments := [.str call.id] }) s!"  ({words})"]
+
+/-- A text of `call`'s output, its rows indented by two spaces: its first
+`limit` lines and then the hidden-lines row when it has more, or all of
+them with no limit (the module docs). -/
+def textRows (limit : Option Nat) (call : ToolCall) (words : String) : RichText :=
+  let rows := outputRows words
+  let shown := (limit.map rows.take).getD rows
+  let body := ConversationView.lines (shown.map ("  " ++ ·))
+  if shown.size < rows.size then body.append (hiddenRow call (rows.size - shown.size)) else body
+
+/-- A diff of `path` from `old` to `new`, whole: its path indented by two
+spaces in the header face, then each row of the change indented by four,
+a removed or an added line in its face from its mark (the module docs). -/
+def diffRich (path : String) (old : Option String) (new : String) : RichText :=
+  let header := row #[plain "  ", faced diffHeaderFace path]
+  (diffRows old new).foldl
+    (fun rich (diff : DiffRow) =>
+      let marked :=
+        match diff.mark with
+        | .removed => faced removedFace diff.written
+        | .added => faced addedFace diff.written
+        | .context | .noLineFeed => plain diff.written
+      rich.append (row #[plain "    ", marked]))
+    header
+
+/-- One content item of an unfolded call, under `limit` (the module docs). -/
+def contentRich (limit : Option Nat) (call : ToolCall) : ToolContent → RichText
+  | .text words => textRows limit call words
+  | .diff path old new => diffRich path old new
+
+/-- What following a tool call's location visits: the file of its first
+location, on its line (from 1; no line or line 0 is the first row), when
+the path is absolute, and none otherwise (the module docs). -/
+def callTarget (call : ToolCall) : Option LinkTarget :=
+  match call.locations[0]? with
+  | some (path, line) =>
+    let file : System.FilePath := path
+    if file.isAbsolute then some (.location file ((line.getD 1) - 1) 0) else none
+  | none => none
+
+/-- A tool call's unfolded summary row, its place text a link to
+`callTarget` when it has one. -/
+def summaryRich (call : ToolCall) : RichText :=
+  let mark := s!"[-] {call.kind}: {call.title} ({call.status})"
+  match call.locations[0]?, callTarget call with
+  | some place, some target => row #[plain s!"{mark} ", linked target (placeText place)]
+  | some place, none => row #[plain s!"{mark} {placeText place}"]
+  | none, _ => row #[plain mark]
+
+/-- A tool call as the default view shows it, under `limit` (the module
+docs): its summary row, its content under the tool-output face, and one
+fold over all of it whose placeholder is the folded summary row. -/
+def toolCallRich (call : ToolCall) (limit : Option Nat) : RichText :=
+  let content := call.content.foldl (fun rich item => rich.append (contentRich limit call item)) {}
+  let size := content.text.utf8ByteSize
+  let output :=
+    if size == 0 then content
+    else
+      { content with
+        spans := #[{ start := 0, stop := size, face := toolOutputFace }] ++ content.spans }
+  let whole := (summaryRich call).append output
+  { whole with
+    folds :=
+      #[{ start := 0, stop := whole.text.utf8ByteSize, key := toolCallKey
+          text := callRow call true, folded := true }] }
+
+/-- What follows a permission request's options once it is no longer
+pending. -/
+def permissionSuffix (options : Array PermissionOption) : PermissionState → String
+  | .pending => ""
+  | .withdrawn => " (withdrawn)"
+  | .closed => " (closed)"
+  | .answered optionId =>
+    let chosen :=
+      (options.find? fun (option : PermissionOption) => option.id == optionId).map
+        PermissionOption.name
+    s!" (answered {chosen.getD optionId})"
 
 /-- A permission request's row. -/
 def permissionRow (ticket : Nat) (call : ToolCall) (options : Array PermissionOption)
     (state : PermissionState) : String :=
   let names := ", ".intercalate (options.toList.map (·.name))
-  let suffix :=
+  s!"? permission {ticket}: {call.title} [{names}]{permissionSuffix options state}"
+
+/-- A permission request's row, each option's name a link that answers the
+request with it while it is pending (the module docs). -/
+def permissionRich (ticket : Nat) (call : ToolCall) (options : Array PermissionOption)
+    (state : PermissionState) : RichText :=
+  let name (option : PermissionOption) : RichText :=
     match state with
-    | .pending => ""
-    | .withdrawn => " (withdrawn)"
-    | .closed => " (closed)"
-    | .answered optionId =>
-      let chosen :=
-        (options.find? fun (option : PermissionOption) => option.id == optionId).map
-          PermissionOption.name
-      s!" (answered {chosen.getD optionId})"
-  s!"? permission {ticket}: {call.title} [{names}]{suffix}"
+    | .pending =>
+      linked (.command { command := answerName, arguments := [.nat ticket, .str option.id] })
+        option.name
+    | _ => plain option.name
+  let names :=
+    (options.mapIdx fun index option =>
+          (if index == 0 then {} else plain ", ").append (name option)).foldl
+      RichText.append {}
+  row
+    #[plain s!"? permission {ticket}: {call.title} [", names,
+      plain s!"]{permissionSuffix options state}"]
 
 /-- A queued permission request's lines (the module docs). -/
 def queuedLines (conversation : Nat) (request : PermissionRequest) : Array String :=
@@ -198,12 +368,8 @@ def defaultView : ConversationView where
       RichText.append {}
   prompt _ rendered := (plain "> ").append rendered
   message _ rendered := rendered
-  toolCall call folded :=
-    ConversationView.lines <|
-      if folded then #[callRow call true]
-      else #[callRow call false] ++ call.content.flatMap contentLines
-  permission ticket call options state :=
-    ConversationView.lines #[permissionRow ticket call options state]
+  toolCall := toolCallRich
+  permission := permissionRich
   turnEnded turn stopReason := row #[faced turnFace s!"-- turn {turn}: {stopReason}"]
   note text := ConversationView.lines #[s!"-- {text}"]
   queued conversation request := ConversationView.lines (queuedLines conversation request)

@@ -51,6 +51,17 @@ two messages would otherwise declare one key, and the splice rule drops a
 held fold whose key a piece declares; scoped, a toggled fold keeps its
 state across a re-render of its own item (`Fold.merge`).
 
+**A tool call** is written with all its content, whatever the user has
+folded: the view declares the call's fold range itself, with a placeholder
+(acp's default folds the whole call under its summary row), and the
+reader scopes its key, so folding and unfolding it is the core's
+`fold-toggle`, which never touches the text, and a toggled call keeps its
+state when its item is written again. The field is handed `limit`, the
+most lines of each text of the call's output to show: the reader hands
+`some outputLines`, the view's own count (ten unless a view names
+another), or `none` once the user asked to see that call whole. A diff is
+the view's to show whole, whatever the limit.
+
 Besides the conversation's own items, it shows a permission request as the
 queue of a project's pending requests lists it (`queued`), and a session
 of the agent table as a project's agents list shows it (`listed`), so
@@ -113,8 +124,14 @@ structure ConversationView where
   /-- A message of the agent's, its chunks joined, and its rendered Markdown
   (the module docs). -/
   message : (text : String) → (rendered : Editor.RichText) → Editor.RichText
-  /-- A tool call, as it stands, folded or not. -/
-  toolCall : (call : ToolCall) → (folded : Bool) → Editor.RichText
+  /-- A tool call, as it stands, with all its content (the module docs,
+  "A tool call"): `limit` is the most lines of each text of its output it
+  shows, `some outputLines` from the reader, or `none` once the user asked
+  to see the call whole. -/
+  toolCall : (call : ToolCall) → (limit : Option Nat) → Editor.RichText
+  /-- The most lines of each text of a tool call's output shown before the
+  user asks to see the call whole (`toolCall`'s `limit`). -/
+  outputLines : Nat := 10
   /-- A permission request and where it stands. -/
   permission :
     (ticket : Nat) →

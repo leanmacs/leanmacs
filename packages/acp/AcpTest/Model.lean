@@ -26,8 +26,8 @@ test modules and runs their checks:
   (`Acp/Codec.lean`), on the golden lines `rust/src/event.rs`'s tests hold;
 - `serviceChecks`: the service `agents` over a binding written in the test
   (`Acp/Service.lean`);
-- `diffChecks`: a tool call's diff as the conversation shows it
-  (`Acp/Conversation/Diff.lean`);
+- `diffChecks`: a tool call's diff as the conversation shows it, its rows
+  typed by mark (`Acp/Conversation/Diff.lean`);
 - `stateChecks`: a conversation after each event and each of the client's
   steps, and its store's tree (`Acp/Conversation/State.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
@@ -41,13 +41,16 @@ test modules and runs their checks:
 - `defaultViewChecks`: the default view's faces, each header field's and a
   turn's end's, all in the core's vocabulary, and its Markdown: a message
   is the rendered description it is handed, and a prompt that description
-  behind `> ` (`Acp/Conversation/View.lean`);
+  behind `> `; a tool call's fold, its tool-output and diff faces, its
+  truncated output and hidden-lines link, and its location's link; and a
+  pending permission request's option links (`Acp/Conversation/View.lean`);
 - `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
   which items and whether the header each change writes, where, and that
   the writes spliced in turn give exactly the whole render, parts and map
   of rows with it, for the default view, the styled one and the default
   handed rendered Markdown, the items each plan writes those `renders`
-  names, a rendered message's toggled fold kept across a chunk to the next,
+  names, a rendered message's toggled fold kept across a chunk to the next
+  and a tool call's across its own rewrite,
   and which map of rows a command reads, the record's or a fresh render's
   (`Acp/Conversation/Redraw.lean`);
 - `renderedChecks`: a conversation's prompts and messages rendered as

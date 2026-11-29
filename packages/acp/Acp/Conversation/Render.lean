@@ -26,8 +26,15 @@ for an index it has none for, the text as one plain line
 
 With the description comes that map: for each row, the id of the tool call
 it shows, if it shows one, from each piece's row count
-(`ConversationView.rowCount`). `rowOf` gives a call's first row. A tool
-call is folded unless its id is among the conversation's `unfolded`.
+(`ConversationView.rowCount`). `rowOf` gives a call's first row.
+
+**A tool call** is handed `some view.outputLines`, the most lines of each
+text of its output the view shows, or `none` once its id is among the
+conversation's `whole`. Its piece holds all its rows whether it is folded
+or not: the view declares the call's fold, which the scope makes
+`item <i>: tool call`, and the core keeps that fold's state across a
+rewrite of the item by its key (`Fold.merge`), so nothing here knows
+whether a call is folded.
 
 The buffer itself is written item by item from the same pieces (`piece`,
 `headerPiece`; `Acp/Conversation/Redraw.lean`), and its map of rows is read
@@ -71,7 +78,8 @@ def itemLines (view : ConversationView) (rendered : Rendered) (conversation : Co
     (index : Nat) : Item → RichText
   | .prompt text _ => view.prompt text ((rendered index).getD (ConversationView.lines #[text]))
   | .message _ text => view.message text ((rendered index).getD (ConversationView.lines #[text]))
-  | .toolCall call => view.toolCall call (!conversation.unfolded.contains call.id)
+  | .toolCall call =>
+    view.toolCall call (if conversation.whole.contains call.id then none else some view.outputLines)
   | .permission ticket _ call options state => view.permission ticket call options state
   | .turnEnded turn stopReason => view.turnEnded turn stopReason
   | .note text => view.note text

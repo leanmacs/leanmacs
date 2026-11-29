@@ -25,7 +25,11 @@ each thing that happens to it changes it, pure (`docs/design/agent-hosting.md`,
   reply still follow it, and labelled with its turn by the reply
   (`Conversation.sent`); an answer that the service took marks its ticket
   answered (`Conversation.answered`); a note is added for a refusal or the
-  session's end (`Conversation.noted`).
+  session's end (`Conversation.noted`); a tool call the user asked to see
+  whole, from its hidden-lines row, is kept so (`Conversation.shownWhole`,
+  `whole`), for good. Whether a call is folded is not the conversation's:
+  it is the core's fold the view declares over the call, which the buffer
+  keeps across a rewrite by its key.
 - **A ticket's state** changes in exactly three ways: `withdrawn`, from
   the service's `.withdrawn` event; `answered`, once acp's own answer to it
   was taken; and `closed`, once its conversation ended with it pending
@@ -37,7 +41,10 @@ each thing that happens to it changes it, pure (`docs/design/agent-hosting.md`,
 A conversation is kept in an unscoped store (`Acp.Conversation.store`,
 `Acp/Conversation.lean`) as a tree (`Conversation.encode`, `decode`); its
 items' fields are written with `agents-api`'s argument encoding
-(`AgentsApi/Arguments.lean`), each argument a leaf of the tree.
+(`AgentsApi/Arguments.lean`), each argument a leaf of the tree. A tree
+written before a field was added reads as the field's default
+(`replaying` false, `whole` empty), and the `unfolded` field of a tree
+written before folds were the core's is ignored.
 -/
 
 namespace Acp.Conversation
@@ -100,8 +107,10 @@ structure Conversation where
   usage : Option Usage := none
   /-- What it shows, in order. -/
   items : Array Item := #[]
-  /-- The ids of the tool calls the user unfolded: every other is folded. -/
-  unfolded : Array String := #[]
+  /-- The ids of the tool calls the user asked to see whole: every other
+  shows each text of its output up to the view's line count. Whether a call
+  is folded is not kept here: it is its fold's, the core's. -/
+  whole : Array String := #[]
   /-- The turn in flight, once the service said which. -/
   turn : Option Nat := none
   /-- Whether a prompt was handed to the service and its reply has not
@@ -301,13 +310,11 @@ flight. -/
 def busy (conversation : Conversation) : Bool :=
   conversation.awaiting || conversation.turn.isSome
 
-/-- `conversation` with the tool call `id` folded if it was unfolded, and
-unfolded otherwise. -/
-def toggled (conversation : Conversation) (id : String) : Conversation :=
-  { conversation with
-    unfolded :=
-      if conversation.unfolded.contains id then conversation.unfolded.filter (· != id)
-      else conversation.unfolded.push id }
+/-- `conversation` with the tool call `id` shown whole: kept once, and
+never shown cut again. -/
+def shownWhole (conversation : Conversation) (id : String) : Conversation :=
+  if conversation.whole.contains id then conversation
+  else { conversation with whole := conversation.whole.push id }
 
 /-! ## As a tree -/
 
@@ -417,7 +424,7 @@ def encode (conversation : Conversation) : Value :=
       ("title", optional .str conversation.title),
       ("usage", optional (fun usage => leaves usage.toArguments) conversation.usage),
       ("items", .list (conversation.items.toList.map fun item => leaves (itemArguments item))),
-      ("unfolded", .list (conversation.unfolded.toList.map .str)),
+      ("whole", .list (conversation.whole.toList.map .str)),
       ("turn", optional .nat conversation.turn), ("awaiting", .bool conversation.awaiting),
       ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying)]
 
@@ -455,8 +462,17 @@ def decode : Value → Option Conversation
     let items ←
       items.toArray.mapM fun tree => do
           item? (← ofLeaves? tree)
-    let .list unfolded := field fields "unfolded" | none
-    let unfolded ← unfolded.toArray.mapM str?
+    -- A tree written before the field was added holds none, and may hold
+    -- `unfolded`, the fold state the conversation kept then, which is the
+    -- core's now and is ignored: no call shown whole.
+    let whole ←
+      match field fields "whole" with
+      | .null =>
+        some #[]
+      | .list ids =>
+        ids.toArray.mapM str?
+      | _ =>
+        none
     let turn ← optional? nat? (field fields "turn")
     let .bool awaiting := field fields "awaiting" | none
     let ended ← optional? str? (field fields "ended")
@@ -471,7 +487,7 @@ def decode : Value → Option Conversation
         none
     return {
         number, agent, location, buffer, session, sessionId, mode, modes, title, usage, items,
-        unfolded, turn, awaiting, ended, replaying }
+        whole, turn, awaiting, ended, replaying }
   | _ => none
 
 end Conversation

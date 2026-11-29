@@ -11,6 +11,7 @@ import Acp.Table.Visit
 import BuffersApi
 import Editor.Api
 import Editor.Command.Call
+import Editor.Links
 import Editor.Mode
 
 /-!
@@ -41,11 +42,27 @@ its name, so this module imports nothing of the crate's binding
   request with one of the options it offered, and refuses anything else
   without sending; once the service took the answer the ticket is shown
   answered. It shares one path with the queue's answer (`answerTicket`).
+  A pending request's option spans run it with two arguments, the ticket
+  as a number and the option's id as one string, so an id with spaces is
+  not split; typed, its one text is split at spaces.
 - **`agent-cancel`**: cancels the turn in flight, or says there is none.
 - **`agent-stop`**: cancels the session's job by its key, which ends its
   child, and notes `session stopped`.
-- **`agent-toggle`**, the mode's `toggle`: folds or unfolds the tool call
-  on the cursor's row.
+- **`agent-follow-call`**, the mode's `activate`: follows the location of
+  the tool call on the cursor's row as its span does (`callTarget`,
+  through `Links.followTarget`), so the place it leaves goes on the jump
+  list and the file is visited in the editor. It is how `RET` follows a
+  folded call, whose placeholder holds no link. Off a call it says there
+  is no tool call on the line; on a call with no absolute location, that
+  it names no file.
+- **`agent-show-output <id>`**, run by a tool call's hidden-lines span:
+  shows the call `id` of the buffer's conversation whole, for good
+  (`Conversation.shownWhole`), rewriting that call's item alone; it
+  refuses an id that is no tool call of the conversation.
+
+A tool call is folded and unfolded by the core's folds mode
+(`fold-toggle`, the `toggle` role), over the fold the view declares: that
+changes no text and writes nothing.
 
 No command, job or handler ever sends a mode or a configuration option:
 the session keeps the mode the user's Claude settings give it, and the
@@ -75,11 +92,13 @@ rich-text description in turn. It is written whole once, when the buffer
 is made or a session is resumed into it, and after that spliced item by
 item (`Acp/Conversation/Redraw.lean`, `Acp.Generated.splice`): each change
 rewrites only what changed between the conversation before and after it,
-so a chunk rewrites its message, a tool call or a toggle its item, a usage,
-title or mode event the header, and a new item is appended at the end.
+so a chunk rewrites its message, a tool call or a request for its full
+output its item, a usage, title or mode event the header, and a new item
+is appended at the end; folding a call writes nothing, and a rewritten
+call keeps its fold's state by its key.
 What the buffer shows is recorded as extents, the bytes and rows of the
 header and of each item (`shownStore`), which the next redraw plans from
-and `agent-toggle` reads its map of rows from (`Redraw.rowMapFor`, a fresh
+and `agent-follow-call` reads its map of rows from (`Redraw.rowMapFor`, a fresh
 render's when the record is missing or stale); a record that disagrees with
 the buffer is written whole again. Its prompts and messages are their
 rendered Markdown (`Acp/Conversation/Rendered.lean`): before each write the
@@ -158,10 +177,6 @@ def startName : String :=
 def promptName : String :=
   "agent-prompt"
 
-/-- The name of the command that answers a permission request. -/
-def answerName : String :=
-  "agent-answer"
-
 /-- The name of the command that cancels the turn in flight. -/
 def cancelName : String :=
   "agent-cancel"
@@ -169,11 +184,6 @@ def cancelName : String :=
 /-- The name of the command that stops the session. -/
 def stopName : String :=
   "agent-stop"
-
-/-- The name of the command that folds or unfolds the tool call on the
-cursor's row. -/
-def toggleName : String :=
-  "agent-toggle"
 
 /-- The name of the command the session job posts its opened session to. -/
 def openedName : String :=
@@ -555,17 +565,23 @@ def answerTicket (name : String) (conversation : Conversation) (ticket : Nat) (o
   | _ =>
     message s!"{name}: no permission request {ticket} is pending"
 
-/-- `agent-answer <ticket> <option-id>` (the module docs). -/
+/-- `agent-answer <ticket> <option-id>` (the module docs): typed, its one
+text argument split at spaces; run by a permission option's span, the
+ticket and the option's id as two arguments, the id kept whole. -/
 def answerCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? answerName call | return
-  let words :=
-    match call.arguments with
-    | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
-    | _ => []
-  let [ticketText, optionId] := words
-    | message s!"{answerName}: give a ticket and an option's id"
-  let some ticket := ticketText.toNat? | message s!"{answerName}: {ticketText} is no ticket"
-  answerTicket answerName conversation ticket optionId
+  match call.arguments with
+  | .nat ticket :: .str optionId :: _ =>
+    answerTicket answerName conversation ticket optionId
+  | arguments =>
+    let words :=
+      match arguments with
+      | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
+      | _ => []
+    let [ticketText, optionId] := words
+      | message s!"{answerName}: give a ticket and an option's id"
+    let some ticket := ticketText.toNat? | message s!"{answerName}: {ticketText} is no ticket"
+    answerTicket answerName conversation ticket optionId
 
 /-- `agent-queue` (the module docs). -/
 def queueCommand (call : Call) : EditorM Unit := do
@@ -730,10 +746,19 @@ def stopCommand (call : Call) : EditorM Unit := do
             awaiting := false }.noted
         "session stopped"
 
-/-- `agent-toggle` (the module docs). -/
-def toggleCommand (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? toggleName call | return
-  let some row ← Generated.cursorRow call.target.window.id call.target.buffer.text | return
+/-- The tool call `id` of `conversation`, as it stands, if it has one. -/
+def callNamed? (conversation : Conversation) (id : String) : Option ToolCall :=
+  conversation.items.findSome? fun item =>
+    match item with
+    | .toolCall held => if held.id == id then some held else none
+    | _ => none
+
+/-- The conversation of `call`'s buffer and the tool call on its cursor's
+row, read from the map of rows of what the buffer shows
+(`Redraw.rowMapFor`); or none, and what `name` says, off a call. -/
+def callAtCursor (name : String) (call : Call) : EditorM (Option (Conversation × ToolCall)) := do
+  let some conversation ← ofCall? name call | return none
+  let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
   -- A fresh render's rows are the buffer's: its prompts and messages as
   -- the documents its buffer keeps describe them.
   let kept ←
@@ -743,11 +768,37 @@ def toggleCommand (call : Call) : EditorM Unit := do
     | none =>
       pure Rendered.none
   let map := Redraw.rowMapFor (← chosenView) kept conversation (← shown? conversation.number)
-  match map[row]? with
-  | some (some id) =>
-    update conversation.number (·.toggled id)
-  | _ =>
-    message s!"{toggleName}: no tool call on this line"
+  match (row.bind (map[·]?)).join.bind (callNamed? conversation) with
+  | some held =>
+    return some (conversation, held)
+  | none =>
+    message s!"{name}: no tool call on this line"
+    return none
+
+/-- `agent-follow-call` (the module docs): follows the location of the tool
+call on the cursor's row as its span does (`callTarget`,
+`Links.followTarget`), so the jump is recorded and the file visited in
+the editor, never handed to the system opener. -/
+def followCallCommand (call : Call) : EditorM Unit := do
+  let some (_, held) ← callAtCursor followCallName call | return
+  match callTarget held with
+  | some target =>
+    Links.followTarget call target
+  | none =>
+    message s!"{followCallName}: the tool call names no file"
+
+/-- `agent-show-output <id>` (the module docs): shows the tool call `id` of
+the conversation of the call's buffer whole. -/
+def showOutputCommand (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? showOutputName call | return
+  let id :=
+    match call.arguments with
+    | .str id :: _ => id
+    | _ => ""
+  if (callNamed? conversation id).isSome then
+    update conversation.number (·.shownWhole id)
+  else
+    message s!"{showOutputName}: no tool call {id}"
 
 /-- What closing a buffer does: a queue buffer is dropped from the queue
 store; a conversation buffer's session's job is cancelled, which ends its
@@ -763,12 +814,15 @@ def closing (id : BufferId) : EditorM Unit := do
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
 
-/-- The conversation buffer's major mode: `toggle` folds a tool call, and the
-localleader's `p`, `c` and `k` prompt, cancel and stop. -/
+/-- The conversation buffer's major mode: `activate` follows the location of
+the tool call on the cursor's row, and the localleader's `p`, `c` and `k`
+prompt, cancel and stop. Its tool calls are folded and unfolded by the
+core's folds mode, whose `toggle` goes before this mode's keymaps in a
+buffer with foldable ranges. -/
 def conversationMode : Editor.Mode :=
-  { name := modeName, roles := [(Role.toggle, toggleName)]
+  { name := modeName, roles := [(Role.activate, followCallName)]
     locals := [("p", promptName), ("c", cancelName), ("k", stopName)]
-    roleDescs := [(Role.toggle, "fold or unfold the tool call")]
+    roleDescs := [(Role.activate, "follow the tool call's location")]
     localDescs := [("p", "prompt the agent"), ("c", "cancel the turn"), ("k", "stop the session")] }
 
 /-- The agents list's major mode: the localleader's `o` visits the agent on
@@ -803,7 +857,8 @@ def setup : SetupM Unit := do
   commandWith answerName answerCommand
   commandWith cancelName cancelCommand
   commandWith stopName stopCommand
-  commandWith toggleName toggleCommand
+  commandWith followCallName followCallCommand
+  commandWith showOutputName showOutputCommand
   commandWith openedName openedCommand
   commandWith eventsName eventsCommand
   commandWith queueName queueCommand

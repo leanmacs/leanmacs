@@ -8,7 +8,10 @@ import AcpTest.Support.View
 
 `renderChecks`: a conversation's text as the default view shows it, its
 header's mode line from the session's open and a mode event, a tool call
-folded by default and unfolded through `unfolded`, the map of rows and
+with all its rows under one fold the view declares, scoped by its item
+(agent-chat-interface phase 3's **criterion 1**, the reader's half), the
+view's line count handed to a call and none once it is asked whole
+(**criterion 3**, through the reader), the map of rows and
 `rowOf`, a field's text with no final line feed terminated with the map
 keeping one entry a row, a permission request as the queue lists it
 (`queued`), and a config view built from the default with its message
@@ -50,14 +53,15 @@ def messageStart (conversation : Acp.Conversation) : Nat :=
 /-- The checks of the conversation's text. -/
 def renderChecks : List Check :=
   [{  name :=
-        "the default view shows the header, the prompt, the reply joined, the tool call folded, and the turn's end"
+        "the default view shows the header, the prompt, the reply joined, the tool call with its final diff alone, with its context, and the turn's end"
       run := do
         let lines := textRows (render defaultView Rendered.none talked).1
         saw
             (lines ==
               #["claude-code in /work/example", "title: Example title", "mode: Ask (mode-ask)",
                 "usage: 1200 of 200000, 0.01 USD", "", "> Read notes.txt.", "Done.",
-                "[+] edit: Edit notes.txt (completed) /work/example/notes.txt",
+                "[-] edit: Edit notes.txt (completed) /work/example/notes.txt",
+                "  /work/example/notes.txt", "      alpha", "    - beta", "    + gamma",
                 "-- turn 1: end_turn"])
             s!"{lines}" },
     { name :=
@@ -79,23 +83,58 @@ def renderChecks : List Check :=
               unnamed[2]? == some "mode: mode-other")
             s!"before {before}, opened {opened}, unnamed {unnamed}" },
     { name :=
-        "an unfolded tool call shows its final diff alone, with its context, and the map of rows names the call on each of its rows; rowOf finds its first"
+        "the tool call's piece is one fold over all its rows, keyed item <i>: tool call, folded, with the folded summary row as its placeholder, and the map of rows names the call on each of its rows; rowOf finds its first"
       run := do
-        let unfolded := talked.toggled "call-edit-1"
-        let (rich, map) := render defaultView Rendered.none unfolded
+        let (rich, map) := render defaultView Rendered.none talked
         let lines := textRows rich
-        let first := rowOf defaultView Rendered.none unfolded "call-edit-1"
+        let first := rowOf defaultView Rendered.none talked "call-edit-1"
         let rows := (List.range map.size).filter fun row => map[row]? == some (some "call-edit-1")
+        let start :=
+          (headerPiece defaultView talked).text.utf8ByteSize +
+            ((talked.items.extract 0 2).zipIdx.foldl
+              (fun total (item, index) =>
+                total + (piece defaultView Rendered.none talked index item).text.utf8ByteSize)
+              0)
+        let stop :=
+          start +
+            ((talked.items[2]?.map fun item =>
+                  (piece defaultView Rendered.none talked 2 item).text.utf8ByteSize).getD
+              0)
         saw
-            (lines.extract 7 12 ==
-                #["[-] edit: Edit notes.txt (completed) /work/example/notes.txt",
-                  "  /work/example/notes.txt", "      alpha", "    - beta", "    + gamma"] &&
+            (rich.folds ==
+                #[{ start, stop, key := "item 2: tool call"
+                    text := callRow Fake.editCompleted true, folded := true }] &&
+              RichText.bytes rich.text start stop ==
+                "[-] edit: Edit notes.txt (completed) /work/example/notes.txt\n  /work/example/notes.txt\n      alpha\n    - beta\n    + gamma\n" &&
               (lines.filter (· == "    - beta")).size == 1 &&
               first == some 7 &&
               rows == [7, 8, 9, 10, 11] &&
               map.size == lines.size &&
-              rowOf defaultView Rendered.none unfolded "nobody" == none)
-            s!"{lines}, first {first}, rows {rows}" },
+              rowOf defaultView Rendered.none talked "nobody" == none)
+            s!"{repr rich.folds}, first {first}, rows {rows}" },
+    { name :=
+        "the reader hands a tool call the view's line count, so a long output shows its first lines and a row of the hidden count, and once the call is asked whole all of it"
+      run := do
+        let long := { example1 with items := #[.toolCall (printed 25)] }
+        let cut := textRows (render defaultView Rendered.none long).1
+        let whole := textRows (render defaultView Rendered.none (long.shownWhole "call-bash-2")).1
+        let numbered (n : Nat) := (List.range n).toArray.map fun index => s!"  line {index + 1}"
+        saw
+            (cut.extract 6 cut.size == numbered 10 ++ #["  (15 more lines)"] &&
+              whole.extract 6 whole.size == numbered 25)
+            s!"cut {cut}; whole {whole}" },
+    { name :=
+        "a config view with another line count is handed that count for a tool call, and none once the call is asked whole"
+      run := do
+        let counting : ConversationView :=
+          { defaultView with
+            outputLines := 3
+            toolCall := fun _ limit => ConversationView.lines #[s!"limit {limit}"] }
+        let long := { example1 with items := #[.toolCall (printed 25)] }
+        let cut := textRows (render counting Rendered.none long).1
+        let whole := textRows (render counting Rendered.none (long.shownWhole "call-bash-2")).1
+        saw (cut[5]? == some "limit (some 3)" && whole[5]? == some "limit none")
+            s!"cut {cut}; whole {whole}" },
     { name :=
         "a permission request shows its options and where it stands, answered by its option's name, withdrawn or closed"
       run := do
@@ -133,7 +172,7 @@ def renderChecks : List Check :=
         let lines := textRows rich
         saw
             (lines.extract 6 9 ==
-                #["one", "Done.", "[+] edit: Edit notes.txt (completed) /work/example/notes.txt"] &&
+                #["one", "Done.", "[-] edit: Edit notes.txt (completed) /work/example/notes.txt"] &&
               map.size == lines.size)
             s!"{lines}" },
     { name :=
@@ -171,20 +210,29 @@ def renderChecks : List Check :=
             | _ =>
               piece styled Rendered.none talked index item ==
                 piece defaultView Rendered.none talked index item
-        let defaultFaces := #[agentFace, rootFace, titleFace, modeFace, usageFace, turnFace]
+        let defaultFaces :=
+          #[agentFace, rootFace, titleFace, modeFace, usageFace, turnFace, toolOutputFace,
+            diffHeaderFace, removedFace, addedFace]
+        let styledLink (link : Editor.Link) : Bool := link.target == .url styledUrl
+        let messageFold (fold : Editor.Foldable) : Bool := fold.key == "item 1: message"
         saw
             (rich.text == plain.text && map == plainMap && others &&
               headerPiece styled talked == headerPiece defaultView talked &&
               rich.spans.filter (·.face == styledFace) ==
                 #[{ start, stop := start + 4, face := styledFace }] &&
               rich.spans.filter (·.face != styledFace) == plain.spans &&
-              rich.links == #[{ start, stop := start + 4, target := .url styledUrl }] &&
-              rich.folds ==
+              rich.links.filter styledLink ==
+                #[{ start, stop := start + 4, target := .url styledUrl }] &&
+              rich.links.filter (!styledLink ·) == plain.links &&
+              rich.folds.filter messageFold ==
                 #[{ start, stop := start + 5, key := "item 1: message", text := "…" }] &&
+              rich.folds.filter (!messageFold ·) == plain.folds &&
               rich.stops.isEmpty &&
               rich.indents.isEmpty &&
               plain.spans.all (defaultFaces.contains ·.face) &&
-              plain == { text := plain.text, spans := plain.spans })
+              plain ==
+                { text := plain.text, spans := plain.spans, links := plain.links
+                  folds := plain.folds })
             s!"{repr rich}" },
     { name :=
         "with a lookup of rendered Markdown, a prompt, a message and a replayed user's message show the description it gives for their index, and an item it has none for is shown as its plain text"
@@ -220,7 +268,7 @@ def renderChecks : List Check :=
         let start := messageStart talked
         saw
             (rich.stops == #[{ offset := start + 2, x := 17 }, { offset := start + 6, x := 17 }] &&
-              rich.links ==
+              rich.links.filter (·.target == .url "https://example.invalid/x") ==
                 #[{ start, stop := start + 1, target := .url "https://example.invalid/x" }] &&
               (RichText.bytes rich.text start (start + 7)) == "a b\n1 2")
             s!"{repr rich}" },

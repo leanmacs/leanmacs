@@ -45,6 +45,13 @@ are told apart.
   request above it, and the answer still goes to session 2 alone; or
   withdraws the asked request itself, and the answer is refused as not
   pending, none sent.
+- **The option spans** (`optionSpanChecks`, agent-chat-interface phase 3's
+  criterion 8): following a pending request's option (`M-n` onto it, then
+  `RET`) hands the fake exactly the answer typing `agent-answer` with that
+  option does, and the row shows it answered; and over the canonical
+  agent, which parks ticket 2 once ticket 1 is answered, ticket 1's span
+  answers ticket 1 alone, its row then holds no link, and ticket 2's span
+  answers ticket 2 (`ordersOf`, `AcpTest/Linked/Support/Stage.lean`).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -698,6 +705,92 @@ def supportingChecks (context : HostContext) (packages : Array Package) : List C
                 text.contains pendingRow)
               s!"before {before}; held {held}; dropped {dropped}; closed {closed}; after {after}; text {text}" }]
 
+/-- The row of `lines` that starts `start`, if one does. -/
+def rowStarting (lines : Array String) (start : String) : Option Nat :=
+  lines.findIdx? (·.startsWith start)
+
+/-- Puts the cursor on the row of the conversation buffer that starts
+`start`, presses the next-link role `links` times and then the activate
+role, and steps until the answer's batch is applied: following the option
+span that many links along the row. -/
+def followOption (session : Session) (start : String) (links : Nat) : IO Bool := do
+  let some row := rowStarting (← conversationLines session) start | return false
+  unless ← exStepped session s!"{cursorToRow} {row}" do
+    return false
+  for _ in [0:links] do
+    pressRole session Role.nextLink
+  pressRole session Role.activate
+  settledAfter session
+  return true
+
+/-- The checks that a pending request's option spans answer it
+(agent-chat-interface phase 3's criterion 8 in the buffer). -/
+def optionSpanChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "following a pending request's option answers it with that option, the same answer agent-answer sends"
+      run := do
+        -- One run types the answer, the other follows the option's span;
+        -- each gives the answers the fake was handed and the request's row.
+        let run (typed : Bool) : IO (Option (Array (Nat × Order) × Option String)) := do
+          let result ← IO.mkRef none
+          let ran ←
+            withConversation context packages Fake.permissionRequest fun session fake _ => do
+                unless ← started session do
+                  return false
+                unless ← prompted session do
+                  return false
+                if typed then
+                  unless ← exStepped session s!"{Acp.Conversation.answerName} 1 allow-session" do
+                    return false
+                  settledAfter session
+                else
+                  -- The row's links: `Yes`, then `Yes, for this session`.
+                  unless ← followOption session "? permission 1" 2 do
+                    return false
+                let lines ← conversationLines session
+                let row := (rowStarting lines "? permission 1").bind (lines[·]?)
+                result.set (some (← answersOf fake, row))
+                stopped session
+          if ran then
+            result.get
+          else
+            return none
+        let typed ← run true
+        let followed ← run false
+        let expected := #[(1, Order.answer 1 "allow-session")]
+        saw
+            (typed.map (·.1) == some expected && followed.map (·.1) == some expected &&
+              typed == followed &&
+              ((followed.bind (·.2)).map (·.endsWith "(answered Yes, for this session)")) ==
+                some true)
+            s!"typed {repr typed}; followed {repr followed}" },
+    { name := "an option's span answers only its own request"
+      run :=
+        withConversation context packages Fake.canonical fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← prompted session do
+            return false
+          -- Ticket 1's `Allow`, its first link.
+          unless ← followOption session "? permission 1" 1 do
+            return false
+          let lines ← conversationLines session
+          let parts ← echoAfter session partsProbe
+          let some first := rowStarting lines "? permission 1" | return false
+          let start := bytesOf (lines.extract 0 first)
+          let stop := start + ((lines[first]?.map (·.utf8ByteSize)).getD 0)
+          let within := (linkRanges parts).filter fun (from_, _) => start ≤ from_ && from_ < stop
+          -- Ticket 2's `Reject`, its second link.
+          unless ← followOption session "? permission 2" 2 do
+            return false
+          let answers := (← ordersOf fake).filter (· matches .answer ..)
+          unless ← stopped session do
+            return false
+          saw
+              (within.isEmpty && (lines.any (·.startsWith "? permission 2")) &&
+                answers == #[.answer 1 Contract.allow, .answer 2 "reject"])
+              s!"lines {lines}; parts {parts}; within {within}; answers {repr answers}" }]
+
 /-- The checks of the queue, the policy and the audit log through the
 stepped host, over `packages`, the packages the root hands in
 (`Acp.packages`). -/
@@ -805,6 +898,6 @@ def permissionChecks (context : HostContext) (packages : Array Package) : List C
                 s!"before {before}; installed {installed}; waiting {waiting}; shown {shown}; again {again}; answers {repr answers}; text {text}; after {after}" }] ++
     auditChecks context packages ++ closedOnceChecks context packages ++
     writerChecks context packages ++ supportingChecks context packages ++
-    promptChangedChecks context packages
+    promptChangedChecks context packages ++ optionSpanChecks context packages
 
 end AcpTest.Linked
