@@ -22,7 +22,8 @@ prompt is that same description behind `> ` (**criterion 2**, acp's half).
 Phase 3's, acp's halves:
 
 - **criterion 1**: a tool call is all its rows under one fold, keyed
-  `tool call`, folded, its placeholder the folded summary row;
+  `tool call`, folded, its placeholder the folded summary row, which is
+  the unfolded summary row with `[+]` for `[-]`, wherever the call is;
 - **criterion 2**: its content is under one span of the tool-output face,
   and text that reads as Markdown is shown verbatim, in no markup face;
 - **criterion 3**: a text longer than the limit shows that many lines and a
@@ -166,6 +167,19 @@ def defaultViewChecks : List Check :=
               callRow Fake.editCompleted true ==
                 "[+] edit: Edit notes.txt (completed) /work/example/notes.txt")
             s!"{repr rich}" },
+    { name :=
+        "a tool call's folded placeholder is its unfolded summary row with [+] for [-], with no location, at an absolute path, on a line and at a relative path"
+      run := do
+        let calls := [Fake.editCompleted, placedEdit, relativeEdit, printed 25, markdownRead]
+        let rows :=
+          calls.map fun call =>
+            let rich := defaultView.toolCall call (some 10)
+            (((rich.text.splitOn "\n").head?).getD "", ((rich.folds[0]?).map (·.text)).getD "")
+        saw
+            (rows.all fun (summary, placeholder) =>
+              let rest := toString (summary.drop 4)
+              summary == "[-] " ++ rest && placeholder == "[+] " ++ rest)
+            s!"{rows}" },
     { name :=
         "an unfolded tool call's content is under one span of the tool-output face from its second row to its end, and output that reads as Markdown is shown verbatim in no markup face"
       run := do

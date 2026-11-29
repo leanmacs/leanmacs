@@ -191,7 +191,9 @@ def placeText (place : String × Option Nat) : String :=
   | some line => s!"{place.1}:{line}"
   | none => place.1
 
-/-- A tool call's first row. -/
+/-- A tool call's summary row, folded or not: the one source of both, so
+folding a call changes only its mark. It ends with the place text of the
+call's first location, when it has one. -/
 def callRow (call : ToolCall) (folded : Bool) : String :=
   let mark := if folded then "[+]" else "[-]"
   let place :=
@@ -262,14 +264,15 @@ def callTarget (call : ToolCall) : Option LinkTarget :=
     if file.isAbsolute then some (.location file ((line.getD 1) - 1) 0) else none
   | none => none
 
-/-- A tool call's unfolded summary row, its place text a link to
-`callTarget` when it has one. -/
+/-- A tool call's unfolded summary row, `callRow call false`, its place
+text, which ends it, a link to `callTarget` when it has one. -/
 def summaryRich (call : ToolCall) : RichText :=
-  let mark := s!"[-] {call.kind}: {call.title} ({call.status})"
+  let text := callRow call false
   match call.locations[0]?, callTarget call with
-  | some place, some target => row #[plain s!"{mark} ", linked target (placeText place)]
-  | some place, none => row #[plain s!"{mark} {placeText place}"]
-  | none, _ => row #[plain mark]
+  | some place, some target =>
+    let stop := text.utf8ByteSize
+    row #[{ text, links := #[{ start := stop - (placeText place).utf8ByteSize, stop, target }] }]
+  | _, _ => row #[plain text]
 
 /-- A tool call as the default view shows it, under `limit` (the module
 docs): its summary row, its content under the tool-output face, and one
