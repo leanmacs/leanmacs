@@ -527,13 +527,21 @@ phase 4 meets an edit. Each step posts the library's report that a parse
 was delivered (`Event.parsed`, from the library's source) to the stage's
 memory queue, so on a stepped host the delivery reaches the loop as it
 would from the library. On a stepped stage (`Stage.stepped`) the fake is
-recorded with the stage's fakes, so the session's steps step it too. -/
-def Stage.fakeSyntaxService {β σ : Type} (stage : Stage β σ) : IO (Stage β σ × FakeSyntaxService) :=
-  do
+recorded with the stage's fakes, so the session's steps step it too.
+
+The fake answers from `model`, by default the model with the test grammars
+registered. A check that renders Markdown hands it one whose canned
+answers of a text parsed once (`SyntaxTreeModel.once`) are the Markdown
+fixtures' (`Editor.Test.Markdown.canned`), as acp's conversation checks
+do (`AcpTest/Linked/Support/Stage.lean`, `withConversation`'s
+`markdown`). -/
+def Stage.fakeSyntaxService {β σ : Type} (stage : Stage β σ)
+    (model : SyntaxTreeModel := SyntaxTreeModel.withTestGrammars) :
+    IO (Stage β σ × FakeSyntaxService) := do
   let parsed : Ffi.Event :=
     { source := { kind := .library, id := 0 }, kind := .parsed, code := 0, text := "", stamp := 0 }
   let fake ←
-    FakeSyntaxService.new (post := discard <| stage.memory.push parsed) (learn :=
+    FakeSyntaxService.new model (post := discard <| stage.memory.push parsed) (learn :=
         Job.realSnapshots stage.collaborators.published.reader)
   let collaborators := { stage.collaborators with syntaxTree := fun _ => pure fake.handle }
   if let some fakes := stage.fakes then
