@@ -26,10 +26,6 @@ use editor_release::{build_id, commit};
 use editor_release_std::{StdFiles, StdProcess};
 use tempfile::TempDir;
 
-/// The variables that would point git elsewhere than `-C`'s directory,
-/// which a git hook exports: the setup removes them on each child.
-const GIT_LOCATION: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
-
 /// Runs git in `repo` with a config and identity of the test's own, and
 /// returns its standard output.
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -43,6 +39,10 @@ fn git(repo: &Path, args: &[&str]) -> String {
     reason = "the adapter's test runs real git in a temporary repository it owns"
 )]
 fn git_inheriting(repo: &Path, args: &[&str], inherited: &[(&str, &OsStr)]) -> String {
+    // The variables a git hook exports that would point git elsewhere than
+    // `-C`'s directory: the same list the adapter's invocations unset.
+    use editor_release::ports::GIT_LOCATION;
+
     let mut command = Command::new("git");
     command.envs(inherited.iter().copied());
     for name in GIT_LOCATION {
