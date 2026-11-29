@@ -3591,7 +3591,10 @@ as one transaction; `C-t u` undoes in the window's buffer; `C-t o`
 appends `W` to the generated part (`BufferId.appendRichText`); `C-t p`
 and `C-t q` place the cursor at 4 and at 1; and `C-t x` (`make-excerpt`)
 makes an excerpt buffer `tail-ex` of the bytes 2 to 5 of `tail`, `cde`, and
-shows it in the window, so its offsets 0 and 1 are `tail`'s 2 and 3. -/
+shows it in the window, so its offsets 0 and 1 are `tail`'s 2 and 3. `C-t z`
+(`forget-log`) forgets the log of the window's text up to its revision
+(`TextId.forget`), so what changed since an earlier one is refused, and
+`C-t 0` (`tail-from-0`) moves the window's buffer's boundary to 0. -/
 def editableTailKeys : Loop.Keys TestScheme.scheme :=
   dispatchKeys
     [("C-t m", invoke "make-tail"), ("C-t a", invoke "insert-1"), ("C-t b", invoke "insert-3"),
@@ -3599,7 +3602,8 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
       ("C-t e", invoke "delete-across"), ("C-t f", invoke "delete-tail"),
       ("C-t g", invoke "apply-two"), ("C-t u", invoke "undo"), ("C-t o", invoke "owner-write"),
       ("C-t w", invoke "append-w"), ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1"),
-      ("C-t x", invoke "make-excerpt")]
+      ("C-t x", invoke "make-excerpt"), ("C-t z", invoke "forget-log"),
+      ("C-t 0", invoke "tail-from-0")]
     [("make-tail", fun call => do
         if let .ok made← createBuffer "tail" "abcde" then
           discard <| made.setReadOnly true
@@ -3630,6 +3634,11 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
             createExcerptBuffer "tail-ex"
               #[{ buffer := tail, start := 2, stop := 5, header := "" }] then
           discard <| call.target.window.id.show excerpt
+        return none),
+      tailEdit "forget-log" fun text => do
+        text.forget (← text.revision),
+      ("tail-from-0", fun call => do
+        discard <| call.target.window.buffer.setEditableFrom (some 0)
         return none)]
 
 /-- The driver of the editable-tail checks once `C-t m` has made the buffer
@@ -3729,6 +3738,31 @@ def editableTailChecks : List Check :=
             tailShown appended == some ("abcWde", true, some 4) &&
               tailShown undone == some ("abcWde", true, some 4) &&
               echoOf undone == some "undo: tail is read-only" },
+    { name :=
+        "with the text's log forgotten, an undo of an insert in the tail gives up with the read-only reason, the text and the boundary as the insert left them: nothing shows the inverse stays in the tail"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let forgotten := settledAfter (settledAfter made "C-t b") "C-t z"
+            let undone := settledAfter forgotten "C-t u"
+            tailShown forgotten == some ("abcxde", true, some 3) &&
+              tailShown undone == some ("abcxde", true, some 3) &&
+              echoOf undone == some "undo: tail is read-only" },
+    { name :=
+        "with the tail from 0, an undo of an insert is made though the text's log is forgotten: the log is not asked"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let fromZero := settledAfter made "C-t 0"
+            let forgotten := settledAfter (settledAfter fromZero "C-t a") "C-t z"
+            let undone := settledAfter forgotten "C-t u"
+            tailShown forgotten == some ("axbcde", true, some 0) &&
+              tailShown undone == some ("abcde", true, some 0) &&
+              echoOf undone != some "undo: tail is read-only" },
     { name :=
         "the owner's own insert in the generated part inside writing is made, and the buffer is read-only again afterwards, its boundary where it was"
       run :=
