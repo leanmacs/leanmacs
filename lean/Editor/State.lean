@@ -528,9 +528,10 @@ A register is a text a command set aside, to put back later
 - **Registers are kept by name** (`EditorState.Remembered.registers`),
   for the whole editor and not for a buffer or a view. `register?` reads
   one, and `setRegister` sets one in place of the register the name had.
-  A name is any string: which names mean something, the unnamed register
-  among them, is the rule of the commands that set and read them, so one
-  more register is one more name and nothing here changes.
+  A name is any string: which names mean something is the rule of the
+  commands that set and read them, save the unnamed register's, which the
+  core names (below), so one more register is one more name and nothing
+  here changes.
 - **The core names the unnamed register** (`Register.unnamedName`, `"`):
   every command that sets a text for a put sets it (evil's yanks and
   deletions, acp's `agent-copy-code`), and evil's `p` puts it, so a
