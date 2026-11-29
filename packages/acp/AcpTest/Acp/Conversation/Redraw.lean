@@ -10,7 +10,9 @@ the last message writes that message's extent alone, a tool call replaced
 mid-conversation writes its item alone and moves the later items by the
 length change, a toggle writes the call's item, a usage event the header
 alone, a pushed item one insertion at the held text's end, no change no
-write, and a record that disagrees with the held length the whole text.
+write, and the whole text for a record that disagrees with the held
+length, holds another count of items or is another conversation's, and
+for a next with fewer items than the previous.
 Stepping through a session's events, a toggle, a usage event and a
 permission settled, the plan's writes applied with `RichText.splice` give
 exactly the whole render, text and every part, for the default view and
@@ -176,6 +178,23 @@ def redrawChecks : List Check :=
               fewer.shown == whole2.shown &&
               (whole2.writes.map fun write => (write.start, write.stop)) == #[(0, length)])
             s!"{repr longer}" },
+    { name :=
+        "a record of another conversation, or a next with fewer items than the previous, plans the whole text of next"
+      run := do
+        let length := (wholeText defaultView talked).text.utf8ByteSize
+        let shown := shownOf defaultView talked
+        let next := talked.noted "x"
+        let other := plan defaultView talked { shown with number := shown.number + 9 } next length
+        let shorter := { talked with items := talked.items.pop }
+        let shrunk := plan defaultView talked shown shorter length
+        let whole1 := whole defaultView next length
+        let whole2 := whole defaultView shorter length
+        saw
+            (other.writes == whole1.writes && other.shown == whole1.shown &&
+              shrunk.writes == whole2.writes &&
+              shrunk.shown == whole2.shown &&
+              shorter.items.size < talked.items.size)
+            s!"{repr other}; {repr shrunk}" },
     { name :=
         "stepping through a session's events, a toggle, a usage event and a permission settled, each plan's writes spliced into the text before give exactly the whole render, every part with it, and the map of rows is the whole render's, for the default view and a styled one"
       run := do
