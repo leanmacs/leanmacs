@@ -41,7 +41,9 @@ they print), and shows it as the preedit.
   area (`Guidance.text`): `<pending> [<page>/<pages>] 1.<t> 2.<t> …`, at most
   `pageSize` a page. `C-n` and `C-p` move a page, and wrap. A digit picks
   from the page shown, but only where it extends nothing, so every entry
-  stays typable (`\_1`).
+  stays typable (`\_1`). Both read the candidates shown: with no guidance
+  shown, `C-n`, `C-p` and a digit extend nothing, so `\to` then `1`
+  commits `→` and hands `1` on.
 - **`<Escape>`** drops the pending keys and is handed on, so the scheme
   leaves insert state. **`<Backspace>`** drops the last pending key; when
   none are left the composition ends, and nothing is deleted.
@@ -283,12 +285,14 @@ def feed (table : Table) (state : State) (key : Key) : InputMethod.Outcome :=
           | some translation => { state := none, commit := translation }
           | none => { state := none, commit := pending, handOn := true }
         else
-          match candidates, isControl key "n" || isControl key "p" with
-          | some translations, true =>
-            let pages := max 1 (pagesOf translations.size)
+          -- Paging and picks read the candidates shown: with no guidance
+          -- shown, `C-n`, `C-p` and a digit extend nothing.
+          let guidance := guidance? table state
+          match guidance, isControl key "n" || isControl key "p" with
+          | some guidance, true =>
             let page :=
-              if isControl key "n" then (state.page + 1) % pages
-              else (state.page + pages - 1) % pages
+              if isControl key "n" then (guidance.page + 1) % guidance.pages
+              else (guidance.page + guidance.pages - 1) % guidance.pages
             composing table { state with page }
           | _, _ =>
             match key.printed? with
@@ -296,9 +300,9 @@ def feed (table : Table) (state : State) (key : Key) : InputMethod.Outcome :=
               if table.starts? (pending ++ text) then composing table { pending := pending ++ text }
               else
                 let picked :=
-                  candidates.bind fun translations =>
+                  guidance.bind fun guidance =>
                     text.toNat?.bind fun digit =>
-                      if digit == 0 then none else (pageOf translations state.page)[digit - 1]?
+                      if digit == 0 then none else guidance.shown[digit - 1]?
                 match picked with
                 | some translation => { state := none, commit := translation }
                 | none => afresh table pending state.page key

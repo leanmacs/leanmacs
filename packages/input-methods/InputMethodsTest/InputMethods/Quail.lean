@@ -144,6 +144,9 @@ def quailChecks : List Check :=
         "a digit no candidate of the page has extends nothing: \\v then 5 commits the first, a, and is handed on"
       run := pure (shape (lastAnswer "\\ v 5") == ("a", "", "", true, false)) },
     { name :=
+        "a digit after a complete match that shows no guidance picks nothing and extends nothing: with \\to → → alone, \\to then 1 commits → and hands 1 on"
+      run := pure (shape (lastAnswer "\\ t o 1") == ("→", "", "", true, false)) },
+    { name :=
         "a digit that would extend the pending keys extends them, so every entry stays typable: \\_ then 1 composes \\_1"
       run := pure (shape (lastAnswer "\\ _ 1") == ("", "\\_1", "", false, true)) },
     { name :=
@@ -156,6 +159,12 @@ def quailChecks : List Check :=
               #["", page1, page2, page1, page2, page1] &&
             shape (lastAnswer "\\ p C-n 2") == ("p11", "", "", false, false) &&
             shape (lastAnswer "\\ p C-p SPC") == ("p10", "", "", false, false)) },
+    { name :=
+        "C-n and C-p after a complete match that shows no guidance page nothing and extend nothing: \\to then C-n commits → and is handed on, and so does C-p"
+      run :=
+        pure
+          (shape (lastAnswer "\\ t o C-n") == ("→", "", "", true, false) &&
+            shape (lastAnswer "\\ t o C-p") == ("→", "", "", true, false)) },
     { name :=
         "C-n with no complete match extends nothing: \\t then C-n commits \\t and is handed on"
       run := pure (shape (lastAnswer "\\ t C-n") == ("\\t", "", "", true, false)) },

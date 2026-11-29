@@ -1928,7 +1928,9 @@ them open:
   entry: `<pending> [<page>/<pages>] 1.<t> 2.<t> …`, nine a page
   (`\v [1/1] 1.a 2.b 3.c`). `C-n` and `C-p` move a page and wrap. A digit
   picks from the page shown only where it extends nothing, so every entry
-  stays typable (`\_1`).
+  stays typable (`\_1`). Both act only while candidates are shown: with
+  none shown, `C-n`, `C-p` and a digit extend nothing, so with `\to` alone
+  `\to` then `1` types `→1`, and `C-n` commits `→` and reaches the scheme.
 - **`<Escape>`** drops the pending keys and is handed on, so the scheme
   leaves insert state; **`<Backspace>`** drops the last pending key, and
   with none left the composition ends with nothing deleted.

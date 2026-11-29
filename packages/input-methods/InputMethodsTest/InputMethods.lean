@@ -101,6 +101,9 @@ def inputMethodsChecks : List Check :=
           | some driver =>
             echoOf driver == some "\\v [1/1] 1.a 2.b 3.c" &&
               driverText (keysFed driver "2") == some "b" },
+    { name :=
+        "a digit after \\to, which shows no candidates, is typed: \\, t, o, 1 leave →1 in the buffer"
+      run := pure <| (typedOn "\\ t o 1").any fun driver => driverText driver == some "→1" },
     { name := "<Backspace> while \\to is pending leaves the preedit \\t and the buffer unchanged"
       run :=
         pure <|
