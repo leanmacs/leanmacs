@@ -15,7 +15,8 @@ Stepping through a session's events, a toggle, a usage event and a
 permission settled, the plan's writes applied with `RichText.splice` give
 exactly the whole render, text and every part, for the default view and
 for a styled one, and the map of rows from the extents is the whole
-render's. The record round-trips through its tree. The test driver's root,
+render's. A whole batch in one step plans the header's write and one
+insertion, which give the whole render too. The record round-trips through its tree. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -177,6 +178,20 @@ def redrawChecks : List Check :=
       run := do
         saw (incremental defaultView && incremental styled)
             s!"default {incremental defaultView}, styled {incremental styled}" },
+    { name :=
+        "a whole batch in one step, its mode, chunks, calls, usage, title and turn's end, plans the header's write and one insertion, which spliced in turn give exactly the whole render, for the default view and a styled one"
+      run := do
+        let next := promptedExample.applyBatch { events := conversationEvents }
+        let holds (view : ConversationView) : Bool :=
+          let made := planFrom view promptedExample next
+          let (rendered, map) := render view next
+          applied (wholeText view promptedExample) made.writes == rendered &&
+            rowMap next made.shown == map &&
+            made.writes.size == 2 &&
+            made.shown.wrote == #[1, 2, 3] &&
+            made.shown.wroteHeader
+        saw (holds defaultView && holds styled)
+            s!"default {holds defaultView}, styled {holds styled}" },
     { name := "the record round-trips through its tree"
       run := do
         let shown := (planFrom defaultView talked (talked.toggled "call-edit-1")).shown
