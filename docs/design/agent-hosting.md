@@ -266,6 +266,35 @@ service alone: its setup (`Acp.setup`) registers what follows.
   and recorded afresh. The cursor rule holds around every write, whole or
   spliced (`Acp.Generated.keepingCursors`). The queue and the agents list
   are still written whole, from their own descriptions.
+- **Messages and prompts render as Markdown** (agent-chat-interface phase
+  2). The view's `prompt` and `message` are handed the core's
+  rendered-markdown description of their text (`Doc.richText`, through
+  `Markdown.renderDocument` and `Markdown.appendDocument`;
+  [text-and-display.md](text-and-display.md), "Rendered markdown, as
+  built"): prose in the prose face, a fence in the monospace face with its
+  language's highlighting, a table aligned by align-to stops and a link a
+  followable span to its destination. The default returns it, a prompt's
+  behind `> `, and a replayed user's message is shown as a prompt is.
+  `acp` keeps one document an item on the buffer, under `item <i>`
+  (`Buffer.documents`, which no rich-text write drops), and extends it on
+  a chunk (`Acp/Conversation/Rendered.lean`, `step`), so a streamed reply
+  renders only its tail's blocks (`Doc.rendered`); it renders only the
+  items a redraw writes (`Redraw.renders`, the list the plan writes from).
+  A refused parse, as before the declared grammars' registration has
+  answered, drops the item's document and shows its text as one plain
+  line, as before. Each piece's fold keys are scoped by its item
+  (`ConversationView.scope`: `item <i>: code 1`, the header's `header:
+  …`), so the folds of two messages never share a key and a toggled one
+  keeps its state across a re-render of its own message. A changed
+  message is still spliced over its whole extent: the render is
+  incremental, the buffer edit is not. The header's five fields and a
+  turn's end are drawn in faces of the core's vocabulary of their own
+  (`agent.header.agent`, `.root`, `.title`, `.mode`, `.usage`,
+  `agent.turn-marker`), none setting a family, so the header stays
+  monospace. Markdown faces stay out of tool output, which phase 3 draws
+  in monospace with markdown faces stripped, and out of the input area
+  (phase 7). Following a `path:line` reference or a link through the jump
+  list is phase 6's.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
@@ -274,14 +303,16 @@ service alone: its setup (`Acp.setup`) registers what follows.
   item's place), chosen by the name `default`; `acp` registers its default view
   (`Acp.Conversation.defaultView`) and config replaces it by registering
   one of that name, built from it with a field changed if it likes. The
-  default prints the header (agent and root, title, mode, usage), `> ` and
-  the prompt, the message's text, a tool call folded as `[+] <kind>:
+  default prints the header (agent and root, title, mode, usage), each
+  field's value in its `agent.header` face, `> ` and the prompt's rendered
+  Markdown, the message's rendered Markdown, a tool call folded as `[+] <kind>:
   <title> (<status>) <location>`, unfolded with its content, a diff as its
   path and its middle with two lines of context
   (`Acp/Conversation/Diff.lean`: the shared head and tail dropped, linear,
   right for the adapter's diffs; a hunked review is the review interface's
   later work), a permission request with its options and where it stands,
-  and a turn's end, each plain text built from its lines
+  and a turn's end under `agent.turn-marker`; the tool call and the
+  permission request are plain text built from their lines
   (`ConversationView.lines`), with no parts. The reader terminates each
   field's text (`ConversationView.terminated`): a non-empty text with no
   final line feed is ended with one, and an empty text shows no rows, so a
@@ -296,12 +327,23 @@ service alone: its setup (`Acp.setup`) registers what follows.
   rewrites only that message's rows, `agent-toggle` after incremental
   rewrites, the cursor rule in four runs, and a config view built from the
   default with the message field replaced, whose span, link and fold reach
-  the buffer at the message's offsets; and, in
+  the buffer at the message's offsets; `renderedChecks`, on a stage whose
+  syntax tree answers the core's Markdown fixtures: a reply recorded from
+  a Claude Code session (`tests/markdown/agent-reply.md`) drawn as the
+  core renders it at the message's place with its table's stops and its
+  link, a streamed reply rendering only its tail by its document's count
+  of block renders, and a refused parse showing the plain text; and, in
   `AcpTest/Linked/Acp/Table.lean`, `agent-visit` on a two-row listed
   session's second row); the plan's own checks
   (`AcpTest.redrawChecks`: each kind of change writes what it should, and
   every plan of a session's steps spliced in turn gives exactly the whole
-  render, parts and map of rows with it); and the headless fixture
+  render, parts and map of rows with it, rendered Markdown among them);
+  the default view's (`AcpTest.defaultViewChecks`: each header field's and
+  a turn's end's face, a message the description it is handed and a
+  prompt the same behind `> `); the rendering's (`AcpTest.renderedChecks`,
+  on the stepped loop over the models: a streamed reply's document after
+  each chunk the core's own chain's); the core's rendering of the recorded
+  reply (`ModelTest.markdownReplyChecks`); and the headless fixture
   `packages/acp/tests/headless/conversation/`, run stepped only, since
   through the CLI it would start the user's real adapter. It gets its
   service fake and its setup from the packages' fixture supports
@@ -972,9 +1014,10 @@ pins that with the mode off no watch is open; the phase is
   event under a long streamed reply, which the spike's one-sentence
   replies (12 messages a second at most) did not reach. The redraw now
   costs the changed items, not the whole conversation ("The buffer,
-  written item by item"). Still open: a long message is rendered again
-  whole on every chunk (agent-chat-interface phase 2's markdown tail), and
-  the conversation store is encoded on every save.
+  written item by item"), and a chunk renders only its message's tail
+  ("Messages and prompts render as Markdown"). Still open: a changed
+  message's bytes are spliced whole each batch, and the conversation store
+  is encoded on every save.
 - **How edits are attributed** when the agent writes files itself, as
   Claude Code's adapter does: from the tool call's final diff and its
   `_meta` patch, reconciled with the buffer as an external change. Whether

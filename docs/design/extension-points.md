@@ -245,7 +245,9 @@ extension points is:
   (`ConversationView.named`, the pure choice `ConversationView.choose`):
   how each item of a conversation is shown, each field returning the
   core's rich-text description (`Editor.RichText`), so a view may draw
-  faces, links and folds over an item's text, chosen by the name `default`,
+  faces, links and folds over an item's text, its `prompt` and `message`
+  handed the core's rendered Markdown of their text as well, which the
+  default returns (a prompt's behind `> `), chosen by the name `default`,
   which `acp` registers and config replaces with a view of that name, and
   whose output `acp` writes into the buffer item by item
   ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation,
