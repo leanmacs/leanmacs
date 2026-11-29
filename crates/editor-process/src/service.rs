@@ -611,7 +611,10 @@ struct Inner<P: Processes> {
     #[cfg(test)]
     before_write_wait: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Called by a streaming child's waiter once it has recorded the exit
-    /// and told `changed`. Set once, by a test.
+    /// and told `changed`, with no lock held: after the child's `wait`
+    /// (where the fake records its reap) and before the waiter removes a
+    /// cancelled child's run and ends its ticket, so a test may hold the
+    /// waiter in it. Set once, by a test.
     #[cfg(test)]
     exit_recorded: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -4062,6 +4065,78 @@ mod streaming {
                 == [true, true])
         );
         assert!(completed.try_recv().is_err());
+    }
+
+    /// Holds `service`'s streaming waiters in `exit_recorded`, after the
+    /// fake's reap and before the run's removal: the receiver is told as
+    /// each one enters, and each waits there until the sender is told or
+    /// dropped.
+    fn holding_exit(service: &Service<FakeProcesses>) -> (Receiver<()>, mpsc::Sender<()>) {
+        let (began, entered) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let began = Mutex::new(began);
+        let gate = Mutex::new(gate);
+        let hook: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+            began
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .send(())
+                .ok();
+            gate.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv()
+                .ok();
+        });
+        assert!(service.inner.exit_recorded.set(hook).is_ok(), "set once");
+        (entered, release)
+    }
+
+    #[test]
+    fn a_cancelled_streaming_child_is_held_until_its_waiter_removes_it_and_a_flush_waits_for_the_removal()
+     {
+        let fake = FakeProcesses::scripted([(
+            command("x"),
+            Ok(Script::ends(Exit::Code(0))
+                .stdout("Content-Length: 2\r\n\r\nhi")
+                .hold(Hold::UntilKilled)),
+        )]);
+        let (service, completed) = service(&fake);
+        let (entered, release) = holding_exit(&service);
+        opened(
+            &service,
+            &completed,
+            5,
+            command("x"),
+            lines_with(Input::Closed, ROOMY),
+        );
+        let child = fake.record().spawned[0].0;
+
+        assert!(service.cancel(5));
+        // The waiter is in the hook, past the fake's reap and before the
+        // run's removal, every run.
+        assert_eq!(editor_wait::recv(&entered, DEADLINE), Ok(()));
+        // Read while held, asserting only after the release, so a failure
+        // cannot leave the service's drop waiting on the held waiter.
+        let reaped = fake.record().reaped;
+        let during = service.held(5);
+        let asked = service.flush(FLUSH);
+        let early = completed.try_recv().ok();
+        drop(release);
+
+        // The fake has reaped the child, but the service still holds its
+        // run: a wait on the reap is a wait on a step inside the service's
+        // work. Written first with the wait on the fake's reap
+        // (`fake.until(.. reaped == [child])`) and `held(5) == None` after
+        // it, this failed every run with `Some(false)`.
+        assert_eq!(reaped, [child]);
+        assert!(during.is_some(), "held while its waiter is held");
+        // The flush, the service's own completion, comes only once the
+        // waiter has removed the run.
+        assert!(asked, "the flush's id is free");
+        assert_eq!(early, None, "not completed while the waiter is held");
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(FLUSH));
+        assert_eq!(service.held(5), None);
+        assert_eq!(service.pending(), 0);
     }
 
     #[test]

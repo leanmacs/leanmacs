@@ -926,6 +926,9 @@ pub(crate) mod tests {
         Duration::from_secs(5),
     );
 
+    /// The id of a flush: one no test names otherwise.
+    const FLUSH: u64 = u64::MAX;
+
     /// The words and the string of `command` with `limit`, as Lean lays
     /// them out.
     pub(crate) fn laid_out(command: &Command, limit: u64) -> (Vec<u8>, String) {
@@ -1521,6 +1524,11 @@ pub(crate) mod tests {
     // Seen to bite once by hand, on 2026-11-28: with the cancel in
     // `taken_stream` taken out, the child held until it is killed is never
     // killed, and the test fails waiting for its reap.
+    //
+    // It waits on the service's flush, its own completion, which comes only
+    // once the cancelled child's run has been removed. The fake's reap comes
+    // before that removal (editor-process pins the order), so a wait on the
+    // reap could still find the run held.
     #[test]
     fn a_jobs_read_of_a_content_length_child_still_running_kills_its_group_and_forgets_it() {
         let command = full();
@@ -1554,7 +1562,9 @@ pub(crate) mod tests {
             encoded.detail,
             unread("1 Content-Length messages of 2 bytes on its standard output")
         );
-        assert!(fake.until(DEADLINE, |record| record.reaped == [child]));
+        assert!(service.flush(FLUSH), "the flush's id is free");
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(FLUSH));
+        assert_eq!(fake.record().reaped, [child]);
         assert_eq!(fake.record().killed, [child]);
         assert!(!service.read(5, 7), "the service holds it no more");
         assert_eq!(service.held(5), None);
