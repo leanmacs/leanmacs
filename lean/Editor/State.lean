@@ -2930,6 +2930,19 @@ minibuffer's view have none. -/
 def dividers (state : EditorState) : Array Rect :=
   state.carved.2
 
+/-- The window under the point `(x, y)` of the frame, in the frame's
+physical pixels: the last view of `rects` whose rectangle holds it, so in
+drawing order a float over a tile wins, leaving out the minibuffer's view,
+which is no window. A point on a divider is held by no rectangle, since the
+dividers are carved out of the tiles (`Layout.carve`), and the tab bar's and
+the candidate list's views are not among `rects`, so a point in any of them
+answers none. A pointer's position comes as a `Float`; flooring it to whole
+pixels is the caller's. -/
+def windowAt? (state : EditorState) (x y : Nat) : Option ViewId :=
+  let minibuffer := state.minibufferView?
+  (state.rects.reverse.find? fun (view, rect) => some view != minibuffer && rect.holds x y).map
+    (·.1)
+
 /-- How far the frame's bottom row, where the echo and a prompt are drawn,
 is inset from the frame's left and right edges, in points: the frame
 padding, and at least the window's corner clearance outside fullscreen, so

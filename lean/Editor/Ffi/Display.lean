@@ -224,6 +224,38 @@ def Display.spot (display : Display) (snapshot : Snapshot) (width height : UInt6
   | _ =>
     throw (IO.userError "the library's words do not spell a spot")
 
+/-- `Display.hit` as it crosses: the view's blocks and folds as words and a
+string each, and the answer as words, and its status. -/
+@[extern "editor_glue_display_hit"]
+private opaque Display.hitRaw (display : @& Display) (snapshot : @& Snapshot)
+    (width height across down top gutter : UInt64) (anchor : USize) (x y : UInt64)
+    (blockWords : @& ByteArray) (blockText : @& String) (foldWords : @& ByteArray)
+    (foldText : @& String) : IO RawWords
+
+/-- The position of `snapshot` at the point `x`, `y` of a view `width`
+pixels wide and `height` tall, padded as for `Display.rows`, that shows from
+the visual row that holds `anchor`: the point in whole pixels from the
+view's top left, its padding included, as a spot is. `none` when `anchor` is
+not a position of the text, or the blocks' or the folds' words spell none.
+Words that do not spell one position are an error. The blocks and the folds
+are as for `Display.spot`: a point on a block's row answers on the text row
+below it, and one on a placeholder the fold's start. -/
+def Display.hit (display : Display) (snapshot : Snapshot) (width height : UInt64) (anchor : USize)
+    (x y : UInt64) (across down top : UInt64 := 0) (blockWords : Array UInt64 := #[0])
+    (blockText : String := "") (gutter : UInt64 := 0) (foldWords : Array UInt64 := #[0])
+    (foldText : String := "") : IO (Option USize) := do
+  let raw ←
+    display.hitRaw snapshot width height across down top gutter anchor x y
+        (blockWords.foldl pushWord ByteArray.empty) blockText
+        (foldWords.foldl pushWord ByteArray.empty) foldText
+  if raw.status != 0 then
+    return none
+  match wordsOf? raw.words with
+  | some #[position] =>
+    return some position.toUSize
+  | _ =>
+    throw (IO.userError "the library's words do not spell a position")
+
 /-- `Display.measure` as it crosses: the run as one block's words and
 string, and the answer as words, and its status. -/
 @[extern "editor_glue_display_measure"]

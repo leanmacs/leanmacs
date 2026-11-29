@@ -293,6 +293,11 @@ structure Rect where
   height : Nat
   deriving DecidableEq, Repr
 
+/-- Whether the point `(x, y)` is in `rect`: from its left edge up to, not
+including, its right edge, and the same down. -/
+def Rect.holds (rect : Rect) (x y : Nat) : Bool :=
+  rect.x ≤ x && x < rect.x + rect.width && rect.y ≤ y && y < rect.y + rect.height
+
 /-- How far a view's content is inset from its edges, in whole points
 (logical pixels), which layout multiplies by the window's scale. All 0 by
 default, which lays out as a view with no padding. -/

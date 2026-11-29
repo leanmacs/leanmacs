@@ -259,6 +259,23 @@ def spot (real : RealDisplay) (query : Display.SpotQuery) :
   | none =>
     return .error .badPosition
 
+/-- The position at a point of a view: `Display.positionAt`'s answer. -/
+def hit (real : RealDisplay) (query : Display.HitQuery) : IO (Except DisplayError Nat) := do
+  let some snapshot ← real.snapshots.find? query.snapshot | return .error .noSuchSnapshot
+  let (words, strings) := blockWords query.blocks
+  let (folded, foldText) := foldWords query.folds
+  let answer ←
+    real.display.hit snapshot (RealTexts.word query.width) (RealTexts.word query.height)
+        (offset query.anchor) (RealTexts.word query.x) (RealTexts.word query.y)
+        (paddingWord query.padding.across) (paddingWord query.padding.down)
+        (paddingWord query.padding.top) words strings (paddingWord query.padding.gutter) folded
+        foldText
+  match answer with
+  | some position =>
+    return .ok position.toNat
+  | none =>
+    return .error .badPosition
+
 /-- The library's tag of a cursor shape. -/
 def shapeTag : CursorShape → UInt64
   | .block => 0
@@ -556,6 +573,7 @@ def handle (real : RealDisplay) : (request : DisplayRequest) → IO request.Repl
   | .rows query => real.rows query
   | .move query => real.move query
   | .spot query => real.spot query
+  | .hit query => real.hit query
   | .heights => real.heights
   | .measure query => real.measure query
   | .frame request => do

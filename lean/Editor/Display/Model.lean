@@ -10,7 +10,8 @@ for tests, not a copy of layout kept at run time: an editor with a window
 asks the real display every time. The one exception is a host with no
 window, which has no layout to ask: there the recorder
 (`Editor/Display/Recorder.lean`) answers each query with this module's rule
-(`DisplayModel.rows`, `DisplayModel.move`, `DisplayModel.spot`), over a
+(`DisplayModel.rows`, `DisplayModel.move`, `DisplayModel.spot`,
+`DisplayModel.hit`), over a
 model that holds the one snapshot the query names.
 
 It sees a snapshot's text through `texts`, which a test fills, and which the
@@ -87,6 +88,14 @@ command loop fills from the text model when it runs both ports together.
   added back, and a row's height. A move aims for the cell `(goal - x) /
   advance` of a row that starts at `x`, its first cell for a goal left of
   `x`, and goes to the character that cell is in.
+- The position at a point `(x, y)` of a view is on the first row shown
+  whose bottom, `(k + 1) * lineHeight` for the `k` rows shown above it and
+  the block rows above it, is below `y` less the padding's `down` and `top`
+  (so a point on a block's rows falls to the row below them), or the last
+  row shown when none is; there it is what a move that aims for `x` less
+  the padding's `across` and `gutter` lands on (`atCell`), so a fold's
+  placeholder answers the fold's start. With no row shown it is the
+  anchor.
 
 This is arithmetic of tab stops and widths, and it is here because this is
 the fake of layout. The editor above the port has none of it: it passes an
@@ -486,6 +495,16 @@ def rows (model : DisplayModel) (query : Display.RowsQuery) :
     model.shownRows query.snapshot width height query.anchor query.blocks query.folds
   return shown.map fun (index, _) => laid[index]!.row
 
+/-- The position at the cell `aimed` of `row`, counted from its first cell:
+the character that cell is in; past its last character the row's end on a
+line's last row and the row's last character on any other; on a fold's
+placeholder the fold's start. -/
+def atCell (row : Laid) (aimed : Nat) : Nat :=
+  if row.placeholder then row.row.start
+  else
+    if aimed < row.reach then row.chars[(row.firsts.filter (· ≤ aimed)).size - 1]?.getD row.row.stop
+    else if row.lastOfLine then row.row.stop else row.chars.back?.getD row.row.stop
+
 /-- Where a position goes: to the row `query.lines` from the one that holds
 it, kept within the first and the last row, at the cell the goal aims for
 (`(goal - x) / advance` of a row whose first cell is at `x`, its first cell
@@ -507,14 +526,7 @@ def move (model : DisplayModel) (query : Display.MoveQuery) : Except DisplayErro
   let target := (max 0 (min (here + query.lines) (laid.size - 1 : Int))).toNat
   let row := laid[target]!
   -- A goal left of the row's start aims at its first cell.
-  let aimed := (goal - row.x) / model.cells.advance
-  let position :=
-    if row.placeholder then row.row.start
-    else
-      if aimed < row.reach then
-        row.chars[(row.firsts.filter (· ≤ aimed)).size - 1]?.getD row.row.stop
-      else if row.lastOfLine then row.row.stop else row.chars.back?.getD row.row.stop
-  return { position, goal }
+  return { position := atCell row ((goal - row.x) / model.cells.advance), goal }
 
 /-- Where a position is drawn in a view: on its row, when that is among the
 rows `rows` shows, at `y = down + top + k * lineHeight`, where `k` is the
@@ -540,6 +552,32 @@ def spot (model : DisplayModel) (query : Display.SpotQuery) :
         y := query.padding.down + query.padding.top + rowsDown * model.cells.lineHeight
         height := model.cells.lineHeight }
 
+/-- The position at the point `(query.x, query.y)` of a view, the view less
+its padding as for `spot`: on the first row shown whose bottom, `(k + 1) *
+lineHeight` below the first row's top for the `k` rows above it and itself,
+block rows included, is below `y - down - top`, or the last row shown when
+none is; there, `atCell` of the cell `(x - across - gutter - rowX) /
+advance`, each subtraction stopping at 0. The anchor when no row is
+shown. -/
+def hit (model : DisplayModel) (query : Display.HitQuery) : Except DisplayError Nat := do
+  let width := query.width - 2 * query.padding.across - query.padding.gutter
+  let height := query.height - 2 * query.padding.down - query.padding.top
+  let (laid, shown) ←
+    model.shownRows query.snapshot width height query.anchor query.blocks query.folds
+  let some last := shown.back? | return query.anchor
+  let down := query.y - query.padding.down - query.padding.top
+  let (_, under) :=
+    shown.foldl
+      (fun (above, found) (index, blocks) =>
+        let rows := above + blocks + 1
+        match found with
+        | some _ => (rows, found)
+        | none => (rows, if down < rows * model.cells.lineHeight then some index else none))
+      (0, none)
+  let row := laid[under.getD last.1]!
+  let across := query.x - query.padding.across - query.padding.gutter
+  return atCell row ((across - row.x) / model.cells.advance)
+
 /-- How wide a run is ("The layout rule"): the cells of its first line
 times `advance`. -/
 def measure (cells : Display.Cells) (query : Display.MeasureQuery) : Nat :=
@@ -554,6 +592,7 @@ def handle : (request : DisplayRequest) → DisplayModel → request.Reply × Di
   | .rows query, model => (model.rows query, model)
   | .move query, model => (model.move query, model)
   | .spot query, model => (model.spot query, model)
+  | .hit query, model => (model.hit query, model)
   | .heights, model => (model.cells.heights, model)
   | .measure query, model => (measure model.cells query, model)
   | .frame request, model => ((), { model with asked := model.asked.push request })

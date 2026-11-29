@@ -1,7 +1,8 @@
-//! The three layout queries the editor asks in the same call: the rows a
+//! The four layout queries the editor asks in the same call: the rows a
 //! view shows from its scroll anchor, the position some visual lines away
-//! from a position, and where a position is drawn in a view (its spot).
-//! Each lays out on demand whatever it reaches.
+//! from a position, where a position is drawn in a view (its spot), and
+//! the position at a point of a view, the spot's inverse. Each lays out on
+//! demand whatever it reaches.
 //!
 //! They answer by layout's rules ([`line`](mod@crate::line)): a position at
 //! a wrap is the start of the later visual line, only a row's last visual
@@ -61,7 +62,8 @@
 //!   least one line tall always shows its anchor's line. An anchor on a
 //!   wrapped continuation line has no blocks above it.
 //! - The rows query answers text rows only, and a spot below a block is
-//!   lower by the block's lines, each at the height it is drawn at.
+//!   lower by the block's lines, each at the height it is drawn at. A
+//!   point on a block line answers on the text line below it.
 //! - **A block holds no position.** A position is located, and a move
 //!   goes, as without blocks: the move query takes none, and counts the
 //!   visual lines of the text alone.
@@ -84,8 +86,37 @@
 //!   at the fold's start and passes its goal back unchanged.
 //! - **A spot** of any position it holds is its row at x 0, and a spot
 //!   below it is lower by its height alone.
+//! - **A point** on it answers the fold's start.
 //! - **Blocks** before its first covered row are drawn above it; blocks
 //!   before a later covered row are not drawn.
+//!
+//! # The position at a point
+//!
+//! The position at a [`Point`] of a view is what a click lands on. The
+//! point is in pixels from the view's own top left, its padding included,
+//! the frame a [`Spot`] is in, so the two compose: the position at a
+//! position's spot is that position, for every position the view shows.
+//! It walks the lines the rows query walks for the same view:
+//!
+//! - **The row** under the point is the first text line shown whose bottom
+//!   is below the point's y less the padding above the rows, each line
+//!   above it, a block's included, counted at the height it is drawn at. A
+//!   point on a block line falls to the text line the block is drawn
+//!   above, one above the first line (in the padding) answers on the first,
+//!   and one below the last on the last.
+//! - **The character** on that row is the one whose drawn box holds the
+//!   point's x less the padding and the gutter, its right half included:
+//!   the glyph a move's x is in ([`LineEntry::offset_at`]). Left of the
+//!   row's first cell (the padding, the gutter or a wrap indent) it is the
+//!   row's first character. Past its last cell it is the line's end on the
+//!   row that holds it and the row's last character on any other, since a
+//!   position at a wrap is the later row's.
+//! - **A fold's placeholder** answers the fold's start, as a move that
+//!   lands on it does.
+//! - **A view shorter than a line** shows none, and answers its anchor.
+//!
+//! What is inside a block, and what the gutter shows, hold no position: a
+//! point there answers as the rule above says.
 //!
 //! A refusal is [`QueryError::BadPosition`] for an offset that is not a
 //! position of the text. An unknown snapshot is the binding's refusal:
@@ -149,6 +180,16 @@ pub struct Spot {
     pub y: f32,
     /// How tall that row is.
     pub height: f32,
+}
+
+/// A point of a view, in pixels from the view's own top left, its padding
+/// included, as a [`Spot`] is ([`Layout::position_at`](crate::Layout::position_at)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    /// From the view's left edge.
+    pub x: f32,
+    /// From the view's top edge.
+    pub y: f32,
 }
 
 /// Why a query was refused.
@@ -490,6 +531,50 @@ impl<S: Shaper> Walker<'_, S> {
             y += tall;
         }
         Ok(None)
+    }
+
+    /// The position at `point` among the visual lines from the one that
+    /// holds `anchor` that fit `height` pixels whole, with what `beside`
+    /// gives ([`Walker::shown`]), `point` being from the left of the text
+    /// rows and the top of the first line shown (module docs, "The
+    /// position at a point"): on the first text line whose bottom is below
+    /// the point's y, each line above it, a block's included, counted at
+    /// the height it is drawn at, or on the last text line shown when none
+    /// is; there, the character the point's x is in, as a move aims
+    /// ([`LineEntry::offset_at`]), and a placeholder's fold's start. The
+    /// anchor when no line is shown.
+    pub fn position_at(
+        &mut self,
+        height: f32,
+        anchor: usize,
+        point: Point,
+        beside: &mut dyn Beside,
+    ) -> Result<usize, QueryError> {
+        let mut top = 0.0;
+        let mut under = None;
+        for shown in self.shown(height, anchor, beside)? {
+            match shown {
+                Shown::Text(visual) => {
+                    let tall = self.height(visual, beside);
+                    under = Some(visual);
+                    if point.y < top + tall {
+                        break;
+                    }
+                    top += tall;
+                }
+                Shown::Block { height, .. } => top += height,
+            }
+        }
+        let Some(visual) = under else {
+            return Ok(anchor);
+        };
+        if let Some(fold) = self.placeholder(visual) {
+            return Ok(fold.start);
+        }
+        let entry = self
+            .entry(visual.row, visual.segment)
+            .ok_or(QueryError::BadPosition)?;
+        Ok(self.row_start(visual.row) + entry.offset_at(visual.line, point.x))
     }
 
     /// The position `lines` visual lines from `position`, aiming for

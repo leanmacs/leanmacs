@@ -2883,6 +2883,13 @@ echo area, the preedit, and the prompt that is open, if one is.
   `EditorState.rects` is the layout's rectangles in the tiled area with the
   dividers taken out, then the floats' in stacking order, then the
   minibuffer's view in the lower part of the strip while a prompt is open.
+- **The window under a frame point** is `EditorState.windowAt?` (mouse
+  support's phase 1), plain Lean over `rects` with no display round trip:
+  the topmost of `rects` whose rectangle holds the point, so a float over a
+  tile wins. A point on a divider is in no window, since the dividers are
+  carved out of the tiles, and nor is one in the minibuffer's view, the tab
+  bar's or the candidate list's. The point is in the frame's physical
+  pixels; flooring a pointer's position to whole pixels is the caller's.
 - **A divider separates two tiled windows** (decided 2026-11-17, task
   `window-divider-and-selected-window`). It is 2 physical pixels wide
   (`EditorState.dividerWidth`), one point on the owner's display of scale
@@ -3338,14 +3345,35 @@ definitions again as no change. `ConfigTest.faceChecks` checks it: after
 a reload that makes `mode-line` taller, `agree`, with no event between,
 finds the rows query and the frame agree.
 
-Lean publishes the scene and asks layout's three questions through the
+Lean publishes the scene and asks layout's four questions through the
 display interface (`lean/Editor/Display.lean`): the rows a view shows from
 its scroll anchor, the position some visual lines above or below a
-position, with the x it aimed for passed back for the next move, and
+position, with the x it aimed for passed back for the next move,
 where a position is drawn in a view (the spot query, `Display.spotOf`:
 the x of its left edge and the top of its row from the view's top left,
 padding included, and the row's height, or none when the view does not
-show it; window management's phase 4). Its model
+show it; window management's phase 4), and the position at a point of a
+view (`Display.positionAt`, `DisplayRequest.hit`; mouse support's phase
+1), which is what a click lands on.
+
+The position at a point is the spot's inverse, in the same pixels from the
+view's top left, padding included. The row under the point is the first of
+the rows the rows query shows whose bottom is below it, each row and each
+block line counted at the height it is drawn at, so a point on a block
+falls to the text row the block is drawn above, one above the first row
+answers on the first and one below the last on the last. On that row it is
+the character whose drawn box holds the point's x, its right half
+included, so the cursor lands on what was clicked: the row's start left of
+its first character (the padding, the gutter or a wrap indent), and past
+its last character the end of its line on the row that holds it and the
+row's last character on an earlier wrapped row, the boundary at a wrap
+being the next row's (Rust's `LineEntry::offset_at`, the move's rule). A
+fold's placeholder answers the fold's start, and a view shorter than a row
+its anchor. The contract ties it to the spot: at every position a view
+shows, the position at its spot is the position (`hitAgrees`), and
+`crates/editor-layout/tests/hit.rs` pins the same at scale 2 and with a
+taller row. Hit-testing inside a block and the gutter's own content are
+not built. Its model
 (`lean/Editor/Display/Model.lean`) lays text out in fixed-size cells, for
 tests. Its contract (`lean/Editor/Display/Contract.lean`) holds the
 model and the real binding to the same properties, the real binding over a

@@ -72,6 +72,7 @@ def handle (recorder : DisplayRecorder) : DisplayHandler
     return (← recorder.modelOf query.snapshot).move query
   | .spot query => do
     return (← recorder.modelOf query.snapshot).spot query
+  | .hit query => return (← recorder.modelOf query.snapshot).hit query
   | .heights => return recorder.cells.heights
   | .measure query => return DisplayModel.measure recorder.cells query
   -- There is no window to ask.

@@ -1564,6 +1564,27 @@ def floatingWindowChecks : List Check :=
               asking.dividers == #[rect 318 0 2 asking.tiled.height]
           | _, _ => false },
     { name :=
+        "the window under a frame point is the topmost view whose rectangle holds it: in a split of two the left or the right window, none on the divider or outside the frame, a float over the tiles where it is, and none in the minibuffer's view"
+      run :=
+        pure <|
+          match onTextModel (windowsUnder 2 Layout.default), floating 2 [(.frame, true)] with
+          | some two, some floated =>
+            let (_, asking) := prompted two
+            let minibuffer := asking.cutFrame.2
+            two.windowAt? 100 100 == some ⟨0⟩ && two.windowAt? 400 100 == some ⟨1⟩ &&
+              two.windowAt? 317 100 == some ⟨0⟩ &&
+              two.windowAt? 318 100 == none &&
+              two.windowAt? 319 100 == none &&
+              two.windowAt? 320 100 == some ⟨1⟩ &&
+              two.windowAt? 640 0 == none &&
+              floated.windowAt? 200 200 == some ⟨2⟩ &&
+              floated.windowAt? 100 100 == some ⟨0⟩ &&
+              (asking.minibufferView?.bind asking.rect?) == some minibuffer &&
+              minibuffer.width > 1 &&
+              minibuffer.height > 1 &&
+              asking.windowAt? (minibuffer.x + 1) (minibuffer.y + 1) == none
+          | _, _ => false },
+    { name :=
         "a float is refused a split, a demote, a rotate and an exchange with floating, the state as it was; promote makes it main, the edge command docks it, refused with noSuchEdge where the layout has no edge, and resize steps its share by 5 percent on the axis; zoom from a float anchored to the frame shows the window focused before it under it"
       run :=
         pure <|

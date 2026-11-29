@@ -61,6 +61,11 @@
 //! - where a position is drawn in a view ([`editor_ffi_display_spot`]):
 //!   whether the view shows it, then its x, its y and its row's height,
 //!   in whole pixels;
+//! - the position at a point of a view ([`editor_ffi_display_hit`]), the
+//!   spot's inverse, which a click lands on: one word, the position, the
+//!   point in whole pixels from the view's top left, its padding included,
+//!   with the same view, blocks and folds as a spot
+//!   ([`Layout::position_at`]);
 //! - how wide a run is in its faces ([`editor_ffi_display_measure`]): one
 //!   word, its width in whole points rounded up ([`Layout::measure`]),
 //!   which is what Lean computes a view's align-to stops from. The run
@@ -109,7 +114,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use editor_layout::Layout;
 use editor_layout::face::FaceDef;
 use editor_layout::frame::{Frame, Heights};
-use editor_layout::query::{Around, Moved, QueryError, RowRange, Spot};
+use editor_layout::query::{Around, Moved, Point, QueryError, RowRange, Spot};
 use editor_layout::scene::{
     Block, Changes, Decoration, Fold, Padding, Scene, TextKey, TextRef, TextSpans,
 };
@@ -260,6 +265,21 @@ trait Lays: Send {
         position: usize,
         around: Around<'_>,
     ) -> Result<Option<Spot>, QueryError>;
+    /// [`Layout::position_at_with_blocks`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "it stands for `Layout::position_at_with_blocks`, whose arguments it takes one for one"
+    )]
+    fn position_at(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError>;
     /// [`Layout::heights`].
     fn heights(&mut self) -> Heights;
     /// [`Layout::define`].
@@ -316,6 +336,19 @@ where
         around: Around<'_>,
     ) -> Result<Option<Spot>, QueryError> {
         Layout::spot_with_blocks(self, text, width, height, padding, anchor, position, around)
+    }
+
+    fn position_at(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError> {
+        Layout::position_at_with_blocks(self, text, width, height, padding, anchor, point, around)
     }
 
     fn heights(&mut self) -> Heights {
@@ -598,6 +631,40 @@ impl Display {
             padding,
             anchor,
             position,
+            around,
+        )
+    }
+
+    /// The position of `snapshot` at the point `x`, `y` (whole pixels from
+    /// the view's top left, its padding included) of a view `width` pixels
+    /// wide and `height` tall, padded `padding` points, with `around`'s
+    /// blocks between its rows and its folds each one row, that shows from
+    /// `anchor` ([`Layout::position_at_with_blocks`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the view's geometry and the point, each as the C function is handed it"
+    )]
+    pub fn position_at(
+        &self,
+        snapshot: &Snapshot,
+        width: u64,
+        height: u64,
+        padding: Padding,
+        anchor: usize,
+        x: u64,
+        y: u64,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError> {
+        self.layout().position_at(
+            &text_ref(snapshot),
+            width as f32,
+            height as f32,
+            padding,
+            anchor,
+            Point {
+                x: x as f32,
+                y: y as f32,
+            },
             around,
         )
     }
@@ -1136,6 +1203,65 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
                 }
             }
         },
+    );
+    // SAFETY: the caller guarantees `out` is writable.
+    unsafe { out.write(raw) };
+}
+
+/// Fills `out` with the position of `snapshot` at the point `x`, `y`, in
+/// whole pixels from the view's top left, its padding included, of a view
+/// `width` pixels wide and `height` tall, padded as for
+/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
+/// and the folds as for [`editor_ffi_display_spot`]
+/// ([`Display::position_at`]): one word, the position; or with
+/// [`DisplayStatus::BadPosition`], which also refuses block or fold words
+/// that spell none.
+///
+/// # Safety
+///
+/// As [`editor_ffi_display_rows`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn editor_ffi_display_hit(
+    display: *const Display,
+    snapshot: *const Snapshot,
+    width: u64,
+    height: u64,
+    across: u64,
+    down: u64,
+    top: u64,
+    gutter: u64,
+    anchor: usize,
+    x: u64,
+    y: u64,
+    block_words: *const u8,
+    block_words_len: usize,
+    block_text: *const u8,
+    block_text_len: usize,
+    fold_words: *const u8,
+    fold_words_len: usize,
+    fold_text: *const u8,
+    fold_text_len: usize,
+    out: *mut RawWords,
+) {
+    // SAFETY: the caller guarantees both handles are live.
+    let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    let padding = Padding {
+        gutter: points(gutter),
+        ..Padding::new(points(across), points(down), points(top))
+    };
+    // SAFETY: the caller guarantees the blocks' and the folds' buffers.
+    let blocks = unsafe { blocks_of(block_words, block_words_len, block_text, block_text_len) };
+    let folds = unsafe { folds_of(fold_words, fold_words_len, fold_text, fold_text_len) };
+    let raw = answered(
+        blocks.and_then(|blocks| {
+            let folds = folds?;
+            let around = Around {
+                blocks: &blocks,
+                folds: &folds,
+            };
+            display.position_at(snapshot, width, height, padding, anchor, x, y, around)
+        }),
+        |position, writer| writer.size(position),
     );
     // SAFETY: the caller guarantees `out` is writable.
     unsafe { out.write(raw) };

@@ -6,7 +6,7 @@ import Editor.Scene
 # The display interface
 
 The port through which Lean publishes a scene (`Editor/Scene.lean`) and asks
-layout the three questions commands need of it, answered in the same call:
+layout the questions commands need of it, answered in the same call:
 
 - **the rows a view shows** from its scroll anchor (`Display.rowsShown`): the
   byte range of each visual row, from the one that holds the anchor, as many
@@ -28,6 +28,11 @@ unpadded question of the smaller area" (`Display/Contract.lean`).
   the view's top left with its padding included, and that row's height;
   none when the view does not show it. A float anchored at a position is
   placed against it (`Editor/Floating.lean`);
+- **the position at a point** of a view (`Display.positionAt`), the inverse
+  of a spot, in the same pixels: the character whose drawn box holds the
+  point, on the row under it, which is what a click lands on. A point past a
+  row's end answers its line's end, and one above or below the rows shown
+  the first or the last row;
 - **how wide a run is** in its faces (`Display.measure`, `Display.widthIn`):
   its width laid out unbroken, in whole points rounded up, which a
   generator computes a view's align-to stops from (`AlignStop`,
@@ -46,9 +51,10 @@ is the padding plus the goal a move of no lines passes back.
 ## Blocks
 
 A view's blocks (`Block`, `View.blocks`) are rows of text of their own
-between the rows of its text. They ride on the two questions that count
-heights, the rows a view shows and a spot (`RowsQuery.blocks`,
-`SpotQuery.blocks`), and on the scene; the move query takes none. Every
+between the rows of its text. They ride on the questions that count
+heights, the rows a view shows, a spot and the position at a point
+(`RowsQuery.blocks`, `SpotQuery.blocks`, `HitQuery.blocks`), and on the
+scene; the move query takes none. Every
 binding answers by one rule:
 
 - A block is drawn above the first visual row of the line that holds its
@@ -64,7 +70,9 @@ binding answers by one rule:
   anchor's row. An anchor on a wrapped row after a line's first has no
   blocks above it.
 - The rows answered are text rows only, and a spot below a block is lower
-  by its rows.
+  by its rows. A point on a block's row answers on the text row the block
+  is drawn above (`HitQuery.blocks`): what is inside a block holds no
+  position.
 - **A block holds no position.** A move goes over it as if it were not
   there, and a position converts to a row and back as without blocks.
 
@@ -72,8 +80,9 @@ binding answers by one rule:
 
 A view's folds (`Fold`, `View.folds`) are ranges of its text each drawn as
 one placeholder row. Unlike a block, a fold changes which rows exist, so the
-folds ride on all three questions (`RowsQuery.folds`, `MoveQuery.folds`,
-`SpotQuery.folds`) as well as on the scene. Every binding answers by one
+folds ride on every question of a view (`RowsQuery.folds`,
+`MoveQuery.folds`, `SpotQuery.folds`, `HitQuery.folds`) as well as on the
+scene. Every binding answers by one
 rule:
 
 - A fold covers the lines that hold a byte of its range `[start, stop)`, a
@@ -90,7 +99,8 @@ rule:
   an anchor in them shows from the placeholder, a spot of any of them is the
   placeholder's row at the padding's x, and a move counts the placeholder as
   one row and, landing on it, goes to the fold's start, passing its goal
-  back unchanged.
+  back unchanged. A point on the placeholder answers the fold's start
+  (`HitQuery.folds`).
 - A block before the first covered line is drawn above the placeholder, and
   one before a later covered line is not drawn.
 
@@ -140,7 +150,7 @@ binding:
 
 | Addition | Where | Owner |
 |---|---|---|
-| Another question of layout (the position at a point) | A constructor of `DisplayRequest`, its reply in `DisplayRequest.Reply`, its operation here, its answer in the model, the recorder and the real binding, and a property in the contract | The display pipeline adds it when something needs it; `heights` came so, for sizing a view's text area and the minibuffer's place, `spot` for placing a float beside a position (window management, phase 4), and `measure` for computing align-to stops (rich text display, phase 2) |
+| Another question of layout | A constructor of `DisplayRequest`, its reply in `DisplayRequest.Reply`, its operation here, its answer in the model, the recorder and the real binding, and a property in the contract | The display pipeline adds it when something needs it; `heights` came so, for sizing a view's text area and the minibuffer's place, `spot` for placing a float beside a position (window management, phase 4), `measure` for computing align-to stops (rich text display, phase 2), and `hit` for the position a click lands on (mouse support, phase 1) |
 | A field of what is published | A field of `Scene` (`Editor/Scene.lean`) | The command loop |
 | A request a command makes of the display | Nothing new: a command reaches this port through the editor's composite port (`Editor/Command.lean`), which lifts every operation here | The command loop |
 | A new thing to ask of the window | A constructor of `FrameRequest`, its case in the model, the recorder, the real binding, `Ffi.WindowRequest` and `editor-ffi`'s request tags, and a variant of `editor-platform`'s `Request` | The macOS app roadmap added the first three |
@@ -307,6 +317,34 @@ structure Spot where
   height : Nat
   deriving DecidableEq, Repr, Inhabited
 
+/-- Which position is at a point of a view (`Display.positionAt`): the view
+as a `SpotQuery` describes it, and the point. -/
+structure HitQuery where
+  /-- The text the view shows, as `SpotQuery.snapshot`. -/
+  snapshot : SnapshotId
+  /-- The view's width, in pixels, as `SpotQuery.width`. -/
+  width : Nat
+  /-- The view's height less its bottom row, in pixels, as
+  `SpotQuery.height`. -/
+  height : Nat
+  /-- The scroll anchor's byte offset, as `SpotQuery.anchor`. -/
+  anchor : Nat
+  /-- The view's padding, in points, as `SpotQuery.padding`. -/
+  padding : Padding := {}
+  /-- The point's x, in whole pixels from the view's left edge, its padding
+  included, as `Spot.x`. -/
+  x : Nat
+  /-- The point's y, in whole pixels from the view's top edge, its padding
+  included, as `Spot.y`. -/
+  y : Nat
+  /-- The view's blocks, as `SpotQuery.blocks`: a point on a block's row
+  answers on the text row below it. -/
+  blocks : Array Block := #[]
+  /-- The view's folds, as `SpotQuery.folds`: a point on a placeholder
+  answers its fold's start. -/
+  folds : Array Fold := #[]
+  deriving DecidableEq, Repr
+
 /-- How wide a run is (`Display.measure`). -/
 structure MeasureQuery where
   /-- The run: up to its first line feed, its tabs reaching to the next
@@ -351,6 +389,8 @@ inductive DisplayRequest where
   | move (query : Display.MoveQuery)
   /-- Where a position is drawn in a view. -/
   | spot (query : Display.SpotQuery)
+  /-- Which position is at a point of a view. -/
+  | hit (query : Display.HitQuery)
   /-- How tall a text row, a window's status row and the frame's bottom row
   are. -/
   | heights
@@ -365,6 +405,7 @@ def DisplayRequest.Reply : DisplayRequest → Type
   | .rows _ => Except DisplayError (Array Display.Row)
   | .move _ => Except DisplayError Display.Moved
   | .spot _ => Except DisplayError (Option Display.Spot)
+  | .hit _ => Except DisplayError Nat
   | .heights => Display.Heights
   | .measure _ => Nat
   | .frame _ => Unit
@@ -420,6 +461,24 @@ which includes a position before the anchor. Refused as `rowsShown` is,
 for the anchor or the position. -/
 def spotOf (query : SpotQuery) : DisplayM (Option Spot) :=
   ExceptT.mk (Program.request (port := displayPort) (.spot query))
+
+/-- The position at the point `(query.x, query.y)` of a view that shows from
+`query.anchor`, the point in whole pixels from the view's top left with its
+padding included, as a `Spot` is: what a click lands on. The row under the
+point is the first of the rows `rowsShown` answers for the same view whose
+bottom is below it, each counted at its drawn height and a block's rows
+above it included, so a point on a block's row answers on the text row
+below it; a point above the first row answers on the first, and one below
+the last on the last. On that row it is the character whose drawn box holds
+the point's x, its right half included; left of the row's first character
+(the padding, the gutter or a wrap indent) the row's start; past its last,
+the line's end on the row that holds it and the row's last character on any
+other. A point on a fold's placeholder answers the fold's start, and a view
+that shows no row its anchor. At every position the view shows, the
+position at its spot is that position. Refused as `spotOf` is, for the
+anchor. -/
+def positionAt (query : HitQuery) : DisplayM Nat :=
+  ExceptT.mk (Program.request (port := displayPort) (.hit query))
 
 /-- The heights of the rows a frame is built of, in whole pixels at the
 display's scale: a text row in the default face, a window's status row, and

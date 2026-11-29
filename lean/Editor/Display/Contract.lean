@@ -3,7 +3,7 @@ import Editor.Display
 /-!
 # The contract of the display interface
 
-What every implementation of the display interface's three queries
+What every implementation of the display interface's queries
 (`Editor/Display.lean`) answers, as one list of properties. The model
 (`Editor/Display/Model.lean`) is held to it by `model-test`, under
 `lake test`. The display pipeline's real binding (its phase 1) is to be held
@@ -61,6 +61,22 @@ Which row holds a position is asked of `rowsShown` too, from an anchor at
 the position itself. That a row's height is a text row's is so in cells;
 at a scale, and where a face sets another height, it is
 `editor-layout`'s tests that pin the spot.
+
+## What the hit query is held to
+
+The position at a point (`Display.positionAt`) is tied to the spot
+(`hitAgrees`): for every position a view shows, padded or not and from
+each anchor, the position at its spot is the position. Beside that, in
+cells: a point on a wrapped row answers the character drawn there, a point
+in a character's right half that character and the first pixel past its
+box the next one, a point past a row's end the end of its line and one
+below the rows shown the last row, a point on the first row after a fold
+the character there and one on the placeholder the fold's start, a point
+in the padding or the gutter left of a row its start, one on a block's row
+the text row below it, and a view shorter than a row its anchor. It is
+refused as the spot is. At cells of 1 by 1 a character's right half is its
+left edge, so the right-half property bites at 8 by 16. A row taller than
+a text row, at a scale, is `editor-layout`'s to pin (`tests/hit.rs`).
 
 ## What blocks are held to
 
@@ -215,6 +231,23 @@ def spotAgrees (cells : Display.Cells) (snapshot : SnapshotId) (columns rows anc
             y := padding.down + padding.top + k * heights.text
             height := heights.text }
 
+/-- Whether the position at the spot of `position`, in a view of `snapshot`
+whose text area is `columns` cells by `rows` rows, padded `padding` around
+it, that shows from `anchor`, is `position` itself, when the view shows it
+(the module docs, "What the hit query is held to"). -/
+def hitAgrees (cells : Display.Cells) (snapshot : SnapshotId) (columns rows anchor : Nat)
+    (padding : Padding) (position : Nat) : DisplayM Bool := do
+  let width := columns * cells.advance + 2 * padding.across + padding.gutter
+  let height := rows * cells.lineHeight + 2 * padding.down + padding.top
+  match ← Display.spotOf { snapshot, width, height, anchor, padding, position } with
+  | none =>
+    return true
+  | some spot =>
+    return (←
+          Display.positionAt
+              { snapshot, width, height, anchor, padding, x := spot.x, y := spot.y }) ==
+        position
+
 /-- Publishes a scene of one view of `snapshot`, `columns` cells wide and
 eight rows tall, from its start, under `indents`: what a property of indents
 asks under (the module docs, "What indents are held to"). Its scroll marker
@@ -247,6 +280,10 @@ def properties (cells : Display.Cells) : List Property :=
     Display.spotOf
       { snapshot, width := columns * cells.advance, height := rows * cells.lineHeight, anchor
         position, blocks }
+  let hit (snapshot : SnapshotId) (columns rows anchor x y : Nat) : DisplayM Nat :=
+    Display.positionAt
+      { snapshot, width := columns * cells.advance, height := rows * cells.lineHeight, anchor, x
+        y }
   let block (before : Nat) (text : String) : Block := { before, text }
   let fold (start stop : Nat) : Fold := { start, stop, text := "…" }
   let folded (snapshot : SnapshotId) (columns rows anchor : Nat) (folds : Array Fold)
@@ -452,6 +489,78 @@ qr"]
               some
                 { x := 4 * cells.advance, y := 3 * cells.lineHeight + 1
                   height := cells.lineHeight } },
+    { name := "a point on a wrapped row answers the character drawn there"
+      texts := #["abcdefgh\nij"]
+      holds := fun snapshots => do
+        let at_ ←
+          hit (nth snapshots 0) 4 3 0 (cells.advance + cells.advance / 2)
+              (cells.lineHeight + cells.lineHeight / 2)
+        return at_ == 5 },
+    { name :=
+        "a point in the right half of a character's box answers that character, and the first pixel past the box the next one"
+      texts := #["abcdefgh\nij"]
+      holds := fun snapshots => do
+        return (← hit (nth snapshots 0) 4 3 0 (3 * cells.advance - 1) 0) == 2 &&
+            (← hit (nth snapshots 0) 4 3 0 (3 * cells.advance) 0) == 3 },
+    { name :=
+        "a point past a row's end answers the end of its line, and a point below the last row shown answers on that row"
+      texts := #["abcdefgh\nij"]
+      holds := fun snapshots => do
+        return (← hit (nth snapshots 0) 4 3 0 (3 * cells.advance) (2 * cells.lineHeight)) == 11 &&
+            (← hit (nth snapshots 0) 4 3 0 (3 * cells.advance) (10 * cells.lineHeight)) == 11 },
+    { name :=
+        "a point on the first row after a fold answers the character drawn there, and one on the placeholder the fold's start"
+      texts := #["ab\ncd\nef\ngh"]
+      holds := fun snapshots => do
+        let folds := #[fold 3 8]
+        let at_ (x y : Nat) : DisplayM Nat :=
+          Display.positionAt
+            { snapshot := nth snapshots 0, width := 4 * cells.advance
+              height := 4 * cells.lineHeight, anchor := 0, x, y, folds }
+        return (←
+                at_ (cells.advance + cells.advance / 2)
+                    (2 * cells.lineHeight + cells.lineHeight / 2)) ==
+              10 &&
+            (← at_ 0 cells.lineHeight) == 3 &&
+            (← at_ (3 * cells.advance) (cells.lineHeight + cells.lineHeight / 2)) == 3 },
+    { name :=
+        "the position at a position's spot is that position, at every position shown, from every anchor, padded or not"
+      texts := #["abcdefgh\nij\n\nklmnopqrst\nu"]
+      holds := fun snapshots => do
+        let snapshot := nth snapshots 0
+        let paddings : List Padding :=
+          [{}, { across := cells.advance, down := cells.lineHeight, top := cells.lineHeight },
+            { across := cells.advance, gutter := 2 * cells.advance }]
+        let mut holds := true
+        for padding in paddings do
+          for anchor in [0, 4, 13] do
+            for position in List.range 26 do
+              holds := holds && (← hitAgrees cells snapshot 4 3 anchor padding position)
+        return holds },
+    { name :=
+        "a point left of a row's text, in the padding or the gutter, answers the row's start; a point on a block's row answers on the text row below it; a view shorter than a row answers its anchor"
+      texts := #["ab\ncd", "a\nb\nc\nd"]
+      holds := fun snapshots => do
+        let padding : Padding := { across := cells.advance, gutter := 2 * cells.advance }
+        let left (x : Nat) : DisplayM Nat :=
+          Display.positionAt
+            { snapshot := nth snapshots 0, width := 7 * cells.advance
+              height := 2 * cells.lineHeight, anchor := 0, padding, x, y := cells.lineHeight }
+        let blocked (y : Nat) : DisplayM Nat :=
+          Display.positionAt
+            { snapshot := nth snapshots 1, width := 4 * cells.advance
+              height := 4 * cells.lineHeight, anchor := 0, x := 0, y
+              blocks := #[block 2 "H"] }
+        let short ←
+          Display.positionAt
+              { snapshot := nth snapshots 1, width := 4 * cells.advance
+                height := cells.lineHeight - 1, anchor := 4, x := 0, y := 0 }
+        return (← left 0) == 3 && (← left (2 * cells.advance)) == 3 &&
+            (← left (3 * cells.advance + cells.advance / 2)) == 3 &&
+            (← blocked cells.lineHeight) == 2 &&
+            (← blocked (2 * cells.lineHeight)) == 2 &&
+            (← blocked (3 * cells.lineHeight)) == 4 &&
+            short == 4 },
     { name := "a block of one row before a row takes a row of the view's height"
       texts := #["a\nb\nc\nd"]
       holds := fun snapshots => do
@@ -791,7 +900,8 @@ qr"]
               refusedWith .noSuchSnapshot
                   (Display.spotOf
                     { snapshot := unknown snapshots, width := 4 * cells.advance
-                      height := cells.lineHeight, anchor := 0, position := 0 })) },
+                      height := cells.lineHeight, anchor := 0, position := 0 })) &&
+            (← refusedWith .noSuchSnapshot (hit (unknown snapshots) 4 1 0 0 0)) },
     { name := "a position inside a character, or past the end of the text, is refused"
       texts := #["é\nab"]
       holds := fun snapshots => do
@@ -811,7 +921,8 @@ qr"]
               refusedWith .badPosition
                   (Display.spotOf
                     { snapshot := nth snapshots 0, width := 4 * cells.advance
-                      height := cells.lineHeight, anchor := 1, position := 0 })) }]
+                      height := cells.lineHeight, anchor := 1, position := 0 })) &&
+            (← refusedWith .badPosition (hit (nth snapshots 0) 4 1 1 0 0)) }]
 
 /-- The names of `properties` that do not hold, with the refusal of each
 that was refused. `run` runs one property against an implementation, made

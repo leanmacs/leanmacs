@@ -19,11 +19,12 @@ use editor_ffi::display::{
     DisplayStatus, RawPicture, WireBlock, WireContinuation, WireFace, WireField, WireFold,
     WireIndent, WireMark, WireScene, WireView, editor_ffi_display_define,
     editor_ffi_display_frame_rows, editor_ffi_display_frame_text, editor_ffi_display_free,
-    editor_ffi_display_heights, editor_ffi_display_live, editor_ffi_display_measure,
-    editor_ffi_display_move, editor_ffi_display_new_cells, editor_ffi_display_new_font,
-    editor_ffi_display_picture, editor_ffi_display_publish, editor_ffi_display_rows,
-    editor_ffi_display_scene, editor_ffi_display_spot, editor_ffi_picture_from_png,
-    editor_ffi_picture_to_png, encode_blocks, encode_definitions, encode_folds,
+    editor_ffi_display_heights, editor_ffi_display_hit, editor_ffi_display_live,
+    editor_ffi_display_measure, editor_ffi_display_move, editor_ffi_display_new_cells,
+    editor_ffi_display_new_font, editor_ffi_display_picture, editor_ffi_display_publish,
+    editor_ffi_display_rows, editor_ffi_display_scene, editor_ffi_display_spot,
+    editor_ffi_picture_from_png, editor_ffi_picture_to_png, encode_blocks, encode_definitions,
+    encode_folds,
 };
 use editor_ffi::document::{
     Document, RawText, ReplaceStatus, editor_ffi_document_free, editor_ffi_document_new,
@@ -37,7 +38,7 @@ use editor_ffi::snapshot::{
 use editor_ffi::text::editor_ffi_text_free;
 use editor_layout::Layout;
 use editor_layout::face::{Color, Face, FaceDef, Underline, UnderlineStyle};
-use editor_layout::query::Around;
+use editor_layout::query::{Around, Point};
 use editor_layout::scene::{
     AlignStop, Block, Continuation, Cursor, CursorShape, Decoration, Fold, Padding, Rect, Scene,
     Size, StatusField, TextKey, TextRef, View, ViewId, WrapIndent,
@@ -413,6 +414,58 @@ fn spot_around(
     }
     assert_eq!(words.len(), 4);
     Ok((words[0] != 0).then_some((words[1], words[2], words[3])))
+}
+
+/// The position at `point` of a view through C, padded across, down, top
+/// and a gutter's width, with the blocks and the folds `around` spells; or
+/// the status of its refusal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per argument of the C function it calls, as Lean passes them"
+)]
+fn hit(
+    display: *const editor_ffi::display::Display,
+    snapshot: *const Snapshot,
+    width: u64,
+    height: u64,
+    padding: (u64, u64, u64, u64),
+    anchor: usize,
+    (x, y): (u64, u64),
+    (blocks, folds): (&Crossed, &Crossed),
+) -> Result<usize, u64> {
+    let mut raw = MaybeUninit::<RawWords>::uninit();
+    // SAFETY: both handles are live, the blocks' and the folds' buffers
+    // are alive for the call, and `raw` is writable.
+    let (status, words) = unsafe {
+        editor_ffi_display_hit(
+            display,
+            snapshot,
+            width,
+            height,
+            padding.0,
+            padding.1,
+            padding.2,
+            padding.3,
+            anchor,
+            x,
+            y,
+            blocks.0.as_ptr(),
+            blocks.0.len(),
+            blocks.1.as_ptr(),
+            blocks.1.len(),
+            folds.0.as_ptr(),
+            folds.0.len(),
+            folds.1.as_ptr(),
+            folds.1.len(),
+            raw.as_mut_ptr(),
+        );
+        take(raw.assume_init())
+    };
+    if status != DisplayStatus::Done as u64 {
+        return Err(status);
+    }
+    assert_eq!(words.len(), 1);
+    Ok(words[0] as usize)
 }
 
 /// The rows `Layout` itself shows of `text`, as pairs.
@@ -894,6 +947,111 @@ fn the_rows_a_spot_and_a_move_take_a_views_gutter_off_through_c() {
         moved_guttered(display, snapshot, 64, (4, 16), 1, 1, None),
         Ok((moved.position, moved.goal as u64))
     );
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn a_hit_answers_as_layout_does_through_c() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let text = "abcdefgh\nij\nkl\nmn\nop";
+    let document = document_new(text);
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    let direct = TextRef::fixed(TextKey(0), Text::from(text).snapshot());
+    // A block above `ij`, and `kl` and `mn` folded.
+    let wire_blocks = vec![WireBlock {
+        before: 9,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let blocks = vec![Block {
+        before: 9,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let wire_folds = vec![WireFold {
+        start: 12,
+        stop: 17,
+        text: "…".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let folds = vec![Fold {
+        start: 12,
+        stop: 17,
+        text: "…".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let crossed = (encode_blocks(&wire_blocks), encode_folds(&wire_folds));
+    let around = Around {
+        blocks: &blocks,
+        folds: &folds,
+    };
+    let padding = Padding {
+        gutter: 8,
+        ..Padding::new(4, 2, 6)
+    };
+    let mut layout = Layout::new(CellShaper::new(8.0, 16.0));
+    // A view 4 cells wide past its padding and seven rows tall.
+    let (width, height) = (52, 122);
+    for y in (0..height).step_by(5) {
+        for x in (0..width).step_by(3) {
+            let point = Point {
+                x: x as f32,
+                y: y as f32,
+            };
+            let expected = layout
+                .position_at_with_blocks(
+                    &direct,
+                    width as f32,
+                    height as f32,
+                    padding,
+                    0,
+                    point,
+                    around,
+                )
+                .unwrap();
+            assert_eq!(
+                hit(
+                    display,
+                    snapshot,
+                    width,
+                    height,
+                    (4, 2, 6, 8),
+                    0,
+                    (x, y),
+                    (&crossed.0, &crossed.1)
+                ),
+                Ok(expected),
+                "at ({x}, {y})"
+            );
+        }
+    }
+    // A bad anchor, and block or fold words that spell none, are refused.
+    let refused = |anchor, around: (&Crossed, &Crossed)| {
+        hit(
+            display,
+            snapshot,
+            width,
+            height,
+            (4, 2, 6, 8),
+            anchor,
+            (0, 0),
+            around,
+        )
+    };
+    let bad = Err(DisplayStatus::BadPosition as u64);
+    assert_eq!(refused(99, (&crossed.0, &crossed.1)), bad);
+    // Strings shorter than the texts the words count.
+    let broken_blocks = (crossed.0.0.clone(), String::new());
+    let broken_folds = (crossed.1.0.clone(), String::from("x"));
+    assert_eq!(refused(0, (&broken_blocks, &crossed.1)), bad);
+    assert_eq!(refused(0, (&crossed.0, &broken_folds)), bad);
     // SAFETY: each handle is live and freed once.
     unsafe {
         editor_ffi_snapshot_free(snapshot);

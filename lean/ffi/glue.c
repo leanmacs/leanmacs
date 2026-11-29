@@ -2206,6 +2206,15 @@ void editor_ffi_display_spot(const editor_ffi_display *display,
                              const uint8_t *fold_words, size_t fold_words_len,
                              const uint8_t *fold_text, size_t fold_text_len,
                              editor_ffi_raw_words *out);
+void editor_ffi_display_hit(const editor_ffi_display *display,
+                            const editor_ffi_snapshot *snapshot, uint64_t width,
+                            uint64_t height, uint64_t across, uint64_t down,
+                            uint64_t top, uint64_t gutter, size_t anchor,
+                            uint64_t x, uint64_t y, const uint8_t *block_words,
+                            size_t block_words_len, const uint8_t *block_text,
+                            size_t block_text_len, const uint8_t *fold_words,
+                            size_t fold_words_len, const uint8_t *fold_text,
+                            size_t fold_text_len, editor_ffi_raw_words *out);
 void editor_ffi_display_measure(const editor_ffi_display *display,
                                 const uint8_t *run_words, size_t run_words_len,
                                 const uint8_t *run_text, size_t run_text_len,
@@ -2318,6 +2327,28 @@ editor_glue_display_spot(b_lean_obj_arg display, b_lean_obj_arg snapshot,
   editor_ffi_display_spot(
       lean_get_external_data(display), lean_get_external_data(snapshot), width,
       height, across, down, top, gutter, anchor, position,
+      byte_array_bytes(block_words), byte_array_len(block_words),
+      string_bytes(block_text), string_len(block_text),
+      byte_array_bytes(fold_words), byte_array_len(fold_words),
+      string_bytes(fold_text), string_len(fold_text), &raw);
+  return lean_io_result_mk_ok(raw_words_take(raw));
+}
+
+// `Editor.Ffi.Display.hitRaw : @& Display → @& Snapshot → UInt64 → UInt64 →
+// UInt64 → UInt64 → UInt64 → UInt64 → USize → UInt64 → UInt64 → @&
+// ByteArray → @& String → @& ByteArray → @& String → IO RawWords`. The
+// last four are the view's blocks and its folds, borrowed for the call.
+lean_obj_res
+editor_glue_display_hit(b_lean_obj_arg display, b_lean_obj_arg snapshot,
+                        uint64_t width, uint64_t height, uint64_t across,
+                        uint64_t down, uint64_t top, uint64_t gutter,
+                        size_t anchor, uint64_t x, uint64_t y,
+                        b_lean_obj_arg block_words, b_lean_obj_arg block_text,
+                        b_lean_obj_arg fold_words, b_lean_obj_arg fold_text) {
+  editor_ffi_raw_words raw;
+  editor_ffi_display_hit(
+      lean_get_external_data(display), lean_get_external_data(snapshot), width,
+      height, across, down, top, gutter, anchor, x, y,
       byte_array_bytes(block_words), byte_array_len(block_words),
       string_bytes(block_text), string_len(block_text),
       byte_array_bytes(fold_words), byte_array_len(fold_words),

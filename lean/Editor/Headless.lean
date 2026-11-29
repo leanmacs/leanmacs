@@ -955,6 +955,7 @@ def over (answer : DisplayHandler) (setTheme : Theme → BaseIO Unit := fun _ =>
       return reply
     | .move query => answer (.move query)
     | .spot query => answer (.spot query)
+    | .hit query => answer (.hit query)
     | .heights => answer .heights
     | .measure query => answer (.measure query)
     | .frame request => answer (.frame request)
