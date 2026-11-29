@@ -7,6 +7,7 @@ import Editor.File
 import Editor.Floating
 import Editor.Fold
 import Editor.GeneratedView
+import Editor.InputMethod.Composing
 import Editor.Invocation
 import Editor.JumpList
 import Editor.Language.Grammar.Answer
@@ -1097,7 +1098,20 @@ generation it is told, to resolve the tree of the buffer's language
   title (`EditorState.title`) is its buffer's name, so it does not become
   the minibuffer's while a prompt is typed into.
 - The preedit is the text an input method is composing in the focused
-  window; `none` when it is composing nothing.
+  window; `none` when it is composing nothing. Two sources write it: an
+  input method of the operating system (`Event.preedit`) and one the
+  editor runs itself (`composing`, `Editor/InputMethod.lean`). While
+  `composing` is `some` the preedit is the editor's method's: an event of
+  the system's method drops the composition first, and the system turning
+  composition off leaves it (`Editor/Loop.lean`, "Input methods"). Each
+  composes only from keys the other did not see, so at most one composes
+  at a time, and the later writer wins.
+- `composing` is the composition of the input method the editor runs, if
+  one is in progress (`InputMethod.Composing`): the view and the method's
+  own state, which the core never reads. `composed` is a one-shot, as
+  `retyped` is: what the method's command answered the key with
+  (`InputMethod.compose`), which the loop carries out once the command has
+  run to its end.
 - No ambient context: a handler is given the window it acts on and its
   buffer, as a `Target`, never "the current buffer".
 - `EditorState.none` is an editor with no buffer and no window. It is not
@@ -2215,8 +2229,17 @@ structure EditorState where
   frame : Frame
   /-- The echo area's text. -/
   echo : String := ""
-  /-- The text an input method is composing in the focused window, if any. -/
+  /-- The text an input method is composing in the focused window, if any:
+  the editor's own method's while `composing` is `some`, and otherwise the
+  operating system's. -/
   preedit : Option String := none
+  /-- The composition of the input method the editor runs, if one is in
+  progress (`Editor/InputMethod.lean`). -/
+  composing : Option InputMethod.Composing := none
+  /-- What the input method's command answered the key it was handed with
+  (`InputMethod.compose`), which the loop has not yet carried out: a
+  one-shot, as `retyped` is. -/
+  composed : Option InputMethod.Outcome := none
   /-- The id the next new window gets, unless a window already has one as
   great: an id is never used again. -/
   nextView : Nat := 1
@@ -5249,6 +5272,12 @@ def retakeAtPoint (text : String) (state : EditorState) :
 (`retyped`). -/
 def retype (view : ViewId) (text : String) (state : EditorState) : EditorState :=
   { state with retyped := state.retyped.push (view, text) }
+
+/-- Records what the input method's command answered the key it was handed
+with (`composed`), in place of what it answered before, for the loop to
+carry out. -/
+def compose (outcome : InputMethod.Outcome) (state : EditorState) : EditorState :=
+  { state with composed := some outcome }
 
 end EditorState
 

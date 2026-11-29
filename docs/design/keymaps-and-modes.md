@@ -439,7 +439,7 @@ report : State → ViewId → InputScheme.Report   -- defaults to the default re
 | `shape : Shape` | `exclusive` | The first window's selection, and a command that places one |
 | `selecting : Bool` | `false` | A command: a motion moves the head and keeps the anchor |
 | `session : Bool` | `false` | The loop: the view is in an insert session ("Insert sessions") |
-| `takesText : Bool` | `true` | The loop: a committed text is inserted in the view |
+| `takesText : Bool` | `true` | The loop: a committed text is inserted in the view, and a key may go to the buffer's input method ("Input methods") |
 
 - **The defaults are what the loop does with no report**, so a scheme that
   says nothing of a view, as the test scheme does, changes nothing.
@@ -1839,6 +1839,56 @@ report says the view takes text** (`InputScheme.Report.takesText`,
   (`InputScheme.committed`), in both states of it the loop keeps, and not
   of one that is dropped: it is typed text that no key printed ("The last
   change").
+
+### Input methods
+
+Status: the core's stage built by the unicode-input roadmap's phase 2
+(`lean/Editor/InputMethod.lean`, `lean/Editor/InputMethod/Composing.lean`,
+`lean/Editor/Loop.lean`, "Input methods"; pinned by
+`ModelTest.inputMethodChecks` and `ModelTest.inputMethodLoopChecks`).
+
+An input method the editor runs itself, as Emacs runs a Quail package,
+turns a run of typed keys into text (`\to` into `→`). Its keys are seen
+before the scheme's, as Emacs's command loop calls `input-method-function`
+before it looks a key up.
+
+- **The routing is the core's, and the method is a package's command.** A
+  package cannot see a key before the scheme, and a scheme's `step` is pure
+  and cannot read an extension point. So the core holds the stage, and a
+  package fills it by registering a command under the name the core
+  declares, `InputMethod.keyCommand` (`input-method-key`), as completion at
+  point's `at-point-triggered` is filled. The command is handed each routed
+  key, with the method's name as its argument, and answers with an
+  `InputMethod.Outcome` (`InputMethod.compose`): a text to commit, a
+  preedit, guidance for the echo area, the method's state to compose with
+  next, and whether the key is handed on to the scheme.
+- **Which keys go to the method** (`InputMethod.routes?`): a key for the
+  focused view whose buffer has a method on, where the scheme reports the
+  view takes text (`takesText`: under the Vim scheme, insert state and the
+  minibuffer) and has nothing pending, a command is registered under
+  `input-method-key`, and the key prints, or the method is composing in the
+  view, when every key goes to it. It sits in front of insert state's
+  printable keys only: `C-n` with nothing composing still reaches evil and
+  completion at point, and with no package that registers the command keys
+  reach the scheme as they always have.
+- **The loop carries the answer out through the paths it already has**: the
+  commit is a committed text (`Loop.commitText`), told to the scheme
+  (`InputScheme.committed`), so `.` replays it and an insert session holds
+  it in its one undo step with no change to evil; the preedit is the
+  state's (`EditorState.preedit`); a key handed on is stepped through the
+  scheme in the same step, with one scene.
+- **The composition is in the editor state** (`EditorState.composing`,
+  opaque to the core), so a rollback, a restart's dropped input and the
+  publish's reconciler cover it with no code of their own.
+- **The method and the system's input method share the preedit.** A
+  system's preedit or commit drops the method's composition first, with
+  nothing of it committed; the system turning its composition off leaves
+  it; the publish drops it when its view loses the focus, stops taking text
+  or is closed, or the buffer's method is turned off.
+- **On and off is a buffer-local value** the core names,
+  `InputMethod.bufferLocal` (`input-method`): an `InputMethod.Active`
+  (the method's name and short name) when on, `Value.null` once turned
+  off, and nothing when never set.
 
 ### Insert state
 

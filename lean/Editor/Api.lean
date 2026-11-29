@@ -1,5 +1,6 @@
 import Editor.Completion
 import Editor.ExcerptView
+import Editor.InputMethod
 import Editor.Marks.Follow
 import Editor.Scroll
 import Editor.Store

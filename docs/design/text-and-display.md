@@ -1416,7 +1416,16 @@ over the view's own decorations and under the selection. So it wraps,
 breaks and pushes the rest of its row on as typed text would, with the
 cursor after it. The frame's rows' bytes are mapped back to the view's
 snapshot, the queries are never given it and answer for the buffer, and
-the buffer's text is never touched. General inline virtual text (type
+the buffer's text is never touched. **Two input methods write it**: the
+operating system's (`Event.preedit`) and the one the editor runs itself
+(`EditorState.composing`, `lean/Editor/InputMethod.lean`;
+[keymaps-and-modes.md](keymaps-and-modes.md), "Input methods"). While the
+editor's method is composing the preedit is its: a preedit or a commit of
+the system's drops the composition first, the system turning composition
+off leaves it, and the publish drops it when its view loses the focus or
+stops taking text, or the buffer's method is turned off. Each composes only
+from keys the other did not see, so at most one composes at a time, and
+the later writer wins. General inline virtual text (type
 hints, a pending-operator hint) is not built: it would be a display layer
 between the buffer and the tab layer (`crates/editor-layout/src/layer.rs`,
 "Adding a layer").

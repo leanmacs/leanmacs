@@ -31,6 +31,8 @@ import Editor.Floating
 import Editor.Fuzzy
 import Editor.Fuzzy.Model
 import Editor.GeneratedView
+import Editor.InputMethod
+import Editor.InputMethod.Composing
 import Editor.InputScheme
 import Editor.InputScheme.Test
 import Editor.Invocation
@@ -85,6 +87,7 @@ import ModelTest.Check
 import ModelTest.Support.AtPoint
 import ModelTest.Support.Candidates
 import ModelTest.Support.Display
+import ModelTest.Support.InputMethod
 import ModelTest.Support.Modes
 import ModelTest.Support.Switching
 
@@ -103,7 +106,7 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchQuitChecks`, `systemQuitChecks`,
 `searchDecorationChecks`, `viewChecks`, `floatViewChecks`,
 `atPointLoopChecks`, `atPointAskChecks`,
-`atPointByItselfChecks` and `pressedChecks`. `searchDecorationChecks` are of the loop's
+`atPointByItselfChecks`, `pressedChecks` and `inputMethodLoopChecks`. `searchDecorationChecks` are of the loop's
 decorations under the test scheme, and `modeDispatchChecks` of modes in the
 loop. `directoryChecks` also cover the reasking of a source
 (`Editor/Completion/Candidate.lean`) and what the state lists while it is
@@ -7081,5 +7084,368 @@ def pressedChecks : List Check :=
               report pressedMark == markedReport &&
               shownOf pressedX == "x|x foo" &&
               shownOf pressedX == shownOf typedX }]
+
+/-- The chord a command of the input-method checks was handed: the one key
+its call carries. -/
+def handedKey (call : Call) : Key :=
+  call.keys.headD { logical := .unidentified }
+
+/-- `toy`, the input method of the loop's input-method checks, as fixed
+answers to each key, whatever it is composing: `\` composes `\`, `t`
+composes `\t` with guidance, `b` commits `β` and composes `b`, `x` commits
+`α` and hands `x` on, `y` hands `y` on, `C-n` composes with the preedit
+`\ 2`, any other printable key commits what it prints, and any other key is
+handed on. -/
+def toy (key : Key) : InputMethod.Outcome :=
+  match key.printed? with
+  | some "\\" => { state := some (.str "\\"), preedit := "\\" }
+  | some "t" => { state := some (.str "\\t"), preedit := "\\t", guidance := "\\t [1/1] 1.τ" }
+  | some "b" => { state := some (.str "b"), preedit := "b", commit := "β" }
+  | some "x" => { state := none, commit := "α", handOn := true }
+  | some "y" => { state := none, handOn := true }
+  | some text => { state := none, commit := text }
+  | none =>
+    if key.chord == keyOf "C-n" then { state := some (.str "page"), preedit := "\\ 2" }
+    else { state := none, handOn := true }
+
+/-- A command under `input-method-key` of the input-method checks: it
+answers the key it is handed with `answer` (`InputMethod.compose`). -/
+def answering (answer : Key → InputMethod.Outcome) : Dispatched := fun call => do
+  InputMethod.compose (answer (handedKey call))
+  return none
+
+/-- The command `self-insert` of the input-method checks: it replaces what
+the selection covers with its argument. -/
+def typing : Dispatched := fun call => do
+  if let .str text :: _ := call.arguments then
+    Loop.insert call.target text
+  return none
+
+/-- `keys` with `typing` under `self-insert`, and `method` under
+`input-method-key` when there is one. -/
+def withMethod {scheme : InputScheme} (keys : Loop.Keys scheme)
+    (method : Option Dispatched := some (answering toy)) : Loop.Keys scheme :=
+  { keys with
+    command? := fun name =>
+      if name == InputMethod.keyCommand then method
+      else if name == "self-insert" then some typing else keys.command? name }
+
+/-- The keys of the input-method checks under the test scheme: `\`, `C-n`
+and `C-x C-f` bound to `stamp`, `y` to `second`, and the commands `other`
+(split and focus the new window), `off` (turn the method off in the
+buffer), `noop` and `second` (six text requests, a job `second` started,
+then broken off). -/
+def methodBase : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("\\", invoke "stamp"), ("C-n", invoke "stamp"), ("C-x C-f", invoke "stamp"),
+      ("y", invoke "second")]
+    [("stamp", stamp),
+      ("other", fun call => do
+        discard <| (← splitting call).focus
+        return none),
+      ("off", fun call => do
+        discard <| call.target.window.buffer.setValue InputMethod.bufferLocal .null
+        return none),
+      ("noop", fun _ => pure none),
+      ("second", fun call => do
+        discard <| asking 6 false call
+        discard <| startJob "second"
+        breakOff "halted")]
+
+/-- A driver of the input-method checks over the initial state, handed
+`keys`, with the method `test` on in its buffer when `on` says. -/
+def methodDriver {scheme : InputScheme} (keys : Loop.Keys scheme) (on : Bool := true) :
+    Option (Loop.Driver scheme) :=
+  (Loop.Driver.over keys (fun _ => none)
+      (do
+        let state ← EditorState.initial ⟨640, 480⟩
+        return if on then methodOn state else state)
+      editorModel).toOption
+
+/-- What the buffer of view 0 of `driver` holds in its text model. -/
+def methodText {scheme : InputScheme} (driver : Loop.Driver scheme) : Option String := do
+  let buffer ← driver.loop.state.buffer? ⟨0⟩
+  (driver.model.texts.texts[buffer.text.index]?).join.map (·.contents)
+
+/-- The last scene `driver` published. -/
+def lastShown {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Scene :=
+  driver.model.display.scenes.back?
+
+/-- `driver` fed `events`, in order. -/
+def eventsFed {scheme : InputScheme} (driver : Loop.Driver scheme) (events : List Event) :
+    Loop.Driver scheme :=
+  events.foldl (fun driver event => (driver.feed { event, stamp := 0 }).1) driver
+
+/-- The composition of `toy` after `\`, in view 0. -/
+def toyComposing : InputMethod.Composing :=
+  { view := ⟨0⟩, state := .str "\\" }
+
+/-- The checks of the input-method stage in the loop (`Editor/Loop.lean`,
+"Input methods"): which keys go to the method, what the loop does with its
+answer, how the operating system's input method and the reconciler drop a
+composition, and what the step hands back. The method is `toy`, a command
+written here, so nothing of the package that ships is run. -/
+def inputMethodLoopChecks : List Check :=
+  let fed (keys : Loop.Keys TestScheme.scheme) (text : String) (on : Bool := true) :
+    Option TestDriver := (methodDriver keys on).map (keysFed · text)
+  [{  name :=
+        "a key routed to the input method steps no scheme and edits no buffer: with \\ bound to a command, typing \\ runs the method, the scene's preedit is the method's \\, the buffer holds nothing and the method composes in the focused view"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\" with
+          | none => false
+          | some driver =>
+            methodText driver == some "" &&
+              (lastShown driver).map (·.preedit) == some (some "\\") &&
+              driver.loop.state.composing == some toyComposing &&
+              driver.loop.state.composed.isNone &&
+              driver.model.display.scenes.size == 1 },
+    { name :=
+        "the method's command is called with the method's name as its argument and the key as its keys"
+      run :=
+        pure <|
+          let saying : Dispatched := fun call => do
+            InputMethod.compose { state := none, guidance := calledWith call }
+            return none
+          match fed (withMethod methodBase (some saying)) "a" with
+          | none => false
+          | some driver => (lastShown driver).map (·.echo) == some "test a" },
+    { name :=
+        "a method's commit is inserted and told to the scheme in both its states, and the preedit is set after it: b commits β and composes b, and the scene shows β with the preedit b"
+      run :=
+        pure <|
+          match
+            (methodDriver (withMethod ({} : Loop.Keys (telling true)))).map (keysFed · "\\ b") with
+          | none => false
+          | some driver =>
+            let input : TestScheme.State × List (ViewId × String) := driver.loop.input
+            let atRest : TestScheme.State × List (ViewId × String) := driver.loop.atRest
+            methodText driver == some "β" && input.2 == [(⟨0⟩, "β")] && atRest.2 == [(⟨0⟩, "β")] &&
+              driver.model.display.scenes.map (·.preedit) == #[some "\\", some "b"] &&
+              driver.loop.state.composing == some { view := ⟨0⟩, state := .str "b" } },
+    { name :=
+        "a method's guidance is in the echo area of the step's scene, and the next key's step clears it"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ t \\" with
+          | none => false
+          | some driver => driver.model.display.scenes.map (·.echo) == #["", "\\t [1/1] 1.τ", ""] },
+    { name :=
+        "a key the method hands on is stepped through the scheme in the same step, with one scene: C-x while composing ends the composition and leaves C-x pending"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ C-x" with
+          | none => false
+          | some driver =>
+            driver.model.display.scenes.size == 2 &&
+              (lastShown driver).map (fun scene => (scene.pending, scene.preedit)) ==
+                some ("C-x", none) &&
+              driver.loop.state.composing.isNone &&
+              methodText driver == some "" },
+    { name :=
+        "no key goes to the method when the buffer has none on: \\ runs the command it is bound to, and a turns off typed a"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\" (on := false),
+            (methodDriver (withMethod methodBase)).map fun driver =>
+              keysFed
+                { driver with
+                  loop := { driver.loop with state := methodOn driver.loop.state .null } }
+                "a" with
+          | some unset, some off =>
+            methodText unset == some "\\" && unset.loop.state.composing.isNone &&
+              methodText off == some "a" &&
+              off.loop.state.composing.isNone
+          | _, _ => false },
+    { name :=
+        "no key goes to the method where the scheme reports the view takes no text, nor while the scheme has keys pending, nor with no command registered under input-method-key"
+      run :=
+        pure <|
+          let deaf := (methodDriver (withMethod (switchingKeys []))).map (keysFed · "C-d \\")
+          match deaf, fed (withMethod methodBase) "C-x \\",
+            fed (withMethod methodBase none) "\\" with
+          | some deaf, some pending, some unregistered =>
+            methodText deaf == some "\\" && deaf.loop.state.composing.isNone &&
+              pending.loop.state.composing.isNone &&
+              (lastShown pending).map (·.preedit) == some none &&
+              methodText unregistered == some "\\" &&
+              unregistered.loop.state.composing.isNone
+          | _, _, _ => false },
+    { name :=
+        "a key that prints nothing goes to the scheme while the method composes nothing, and to the method while it composes: C-n runs its command at rest, and pages after \\"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "C-n", fed (withMethod methodBase) "\\ C-n" with
+          | some atRest, some composing =>
+            methodText atRest == some "C-n" && atRest.loop.state.composing.isNone &&
+              methodText composing == some "" &&
+              (lastShown composing).map (·.preedit) == some (some "\\ 2")
+          | _, _ => false },
+    { name :=
+        "a method's command that gives up drops the key: the composition is as it was, the scheme is not stepped, and the echo area says why"
+      run :=
+        pure <|
+          let quitting : Dispatched := fun call => do
+            InputMethod.compose (toy (handedKey call))
+            if handedKey call == keyOf "t" then
+              giveUp "no table"
+            return none
+          match fed (withMethod methodBase (some quitting)) "\\ t" with
+          | none => false
+          | some driver =>
+            driver.loop.state.composing == some toyComposing &&
+              driver.loop.state.preedit == some "\\" &&
+              driver.loop.state.echo == "input-method-key: no table" &&
+              methodText driver == some "" },
+    { name :=
+        "an event of the system's input method drops the method's composition first: a preedit replaces the method's and clears its guidance, and a commit is inserted with nothing of the composition"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ t", fed (withMethod methodBase) "\\" with
+          | some guided, some composing =>
+            let preedited := eventsFed guided [.preedit "k"]
+            let committed := eventsFed composing [.commit "か"]
+            preedited.loop.state.composing.isNone && preedited.loop.state.preedit == some "k" &&
+              (lastShown preedited).map (·.echo) == some "" &&
+              committed.loop.state.composing.isNone &&
+              committed.loop.state.preedit == none &&
+              methodText committed == some "か"
+          | _, _ => false },
+    { name :=
+        "the system turning composition off leaves the method's composition and its preedit, and still clears a preedit of the system's own"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\", methodDriver (withMethod methodBase) with
+          | some composing, some driver =>
+            let disabled := eventsFed composing [.compositionDisabled]
+            let system := eventsFed driver [.preedit "k", .compositionDisabled]
+            disabled.loop.state.composing == some toyComposing &&
+              (lastShown disabled).map (·.preedit) == some (some "\\") &&
+              system.loop.state.preedit == none
+          | _, _ => false },
+    { name :=
+        "the publish drops the method's composition and the preedit it owns when its view is no longer focused, when the view stops taking text and when the buffer's method is turned off; a command that changes none of them keeps both"
+      run :=
+        pure <|
+          let gone {scheme : InputScheme} (driver : Loop.Driver scheme) : Bool :=
+            driver.loop.state.composing.isNone && driver.loop.state.preedit == none &&
+              (lastShown driver).map (·.preedit) == some none
+          match fed (withMethod methodBase) "\\",
+            (methodDriver (withMethod (switchingKeys []))).map (keysFed · "\\") with
+          | some composing, some switched =>
+            let noop := eventsFed composing [.menu "noop"]
+            gone (eventsFed composing [.menu "other"]) &&
+              gone (eventsFed composing [.menu "off"]) &&
+              gone (eventsFed switched [.menu "deafen"]) &&
+              noop.loop.state.composing == some toyComposing &&
+              (lastShown noop).map (·.preedit) == some (some "\\")
+          | _, _ => false },
+    { name :=
+        "under a scheme that reports an insert session, the method's commits in the session are in its one undo step: one undo after C-b a \\ x C-e leaves the buffer empty, where with no session it leaves the first commit"
+      run :=
+        pure <|
+          let typed (text : String) :=
+            (methodDriver (withMethod (switchingKeys []))).map (keysFed · text)
+          match typed "C-b a \\ x C-e", typed "a \\ x" with
+          | some session, some plain =>
+            methodText session == some "aαx" && methodText (atPointUndone session) == some "" &&
+              methodText plain == some "aαx" &&
+              methodText (atPointUndone plain) == some "a"
+          | _, _ => false },
+    { name :=
+        "keys the reserved keys invocation presses are fed to the scheme and never to the method: pressing \\ runs the command it is bound to while the method is on"
+      run :=
+        pure <|
+          match methodDriver (withMethod methodBase) with
+          | none => false
+          | some driver =>
+            let pressed := pressing driver "\\"
+            methodText pressed == some "\\" && pressed.loop.state.composing.isNone },
+    { name :=
+        "a method's commit that ends in a trigger character of the buffer's at-point chain runs at-point-triggered next, as a system's commit of that text does: the routed step hands back the triggered invocation, and the session of dots opens"
+      run :=
+        pure <|
+          match atPointDriverUnder (withMethod atPointKeys) "|" #["dots"] [dotsAtPoint] with
+          | none => false
+          | some driver =>
+            let driver :=
+              { driver with loop := { driver.loop with state := methodOn driver.loop.state } }
+            let typed := keysFed driver "C-b a"
+            let (dotted, steps) := atPointSteps typed "."
+            typed.loop.state.atPoint.isNone &&
+              (steps[0]?).any
+                (·.answered.contains
+                  { command := Completion.AtPoint.triggeredCommand, arguments := [.str "."] }) &&
+              dotted.loop.state.atPoint.map (·.source) == some "dots" &&
+              atPointText dotted == some "a." },
+    { name :=
+        "a key the method takes and commits nothing for withdraws the pause a typed key armed: after the method's a armed it, \\ hands back a disarm and the driver holds no pause"
+      run :=
+        pure <|
+          match atPointDriverUnder (withMethod atPointKeys) "alpha |" #["later"] [] with
+          | none => false
+          | some driver =>
+            let driver :=
+              { driver with loop := { driver.loop with state := methodOn driver.loop.state } }
+            let typed := keysFed driver "C-b a"
+            let (composing, steps) := atPointSteps typed "\\"
+            typed.armed.size == 1 && (steps[0]?).map (·.pause) == some .disarm &&
+              composing.armed.isEmpty &&
+              composing.loop.state.composing.isSome },
+    { name :=
+        "a routed step reports what a key or a commit reports: a key the method takes with nothing committed typed nothing, a commit typed its text, and a key it hands on typed what the scheme's step typed, so after \\, x commits α, hands x on, reports x, and the buffer holds αx"
+      run :=
+        pure <|
+          match methodDriver (withMethod methodBase) with
+          | none => false
+          | some driver =>
+            let (composing, took) := atPointSteps driver "\\"
+            let (_, committed) := atPointSteps driver "a"
+            let (after, handed) := atPointSteps composing "x"
+            (took[0]?).map (·.key) == some (some (⟨0⟩, none)) &&
+              (committed[0]?).map (·.key) == some (some (⟨0⟩, some "a")) &&
+              (handed[0]?).map (·.key) == some (some (⟨0⟩, some "x")) &&
+              methodText after == some "αx" },
+    { name :=
+        "a step whose method hands its key on keeps both commands' outputs: the method's job start and slow log before the scheme command's, and the scheme command's ending"
+      run :=
+        pure <|
+          let first : Dispatched := fun call => do
+            discard <| asking 6 false call
+            discard <| startJob "first"
+            InputMethod.compose (toy (handedKey call))
+            return none
+          let keys :=
+            { withMethod methodBase (some first) with
+              slowAfter := 50
+              registered := { methodBase.registered with jobs := fun _ => true } }
+          match
+            dispatched keys (presses "y") (start := do
+              return methodOn (← EditorState.initial ⟨640, 480⟩)) (model :=
+              { editorModel with watch := { clock := 1000, pace := 10 } }) with
+          | some ((_, steps), _, _) =>
+            (steps[0]?).any fun step =>
+              step.starts.map (·.name) == #["first", "second"] &&
+                step.log ==
+                  #["slow command: input-method-key took 60 ms",
+                    "slow command: second took 60 ms"] &&
+                step.ended == some (.brokeOff "halted")
+          | none => false },
+    { name :=
+        "a method's command that asks for a store to be written is given up: nothing is written or committed, the key is not handed on, and the echo area says the method's command cannot write"
+      run :=
+        pure <|
+          let writing : Dispatched := fun call => do
+            InputMethod.compose (toy (handedKey call))
+            return some { owner := .config, store := "s", value := .null }
+          match
+            dispatched (withMethod methodBase (some writing)) (presses "x") (start := do
+              return methodOn (← EditorState.initial ⟨640, 480⟩)) with
+          | some ((loop, steps), _, model) =>
+            (steps[0]?).any (fun step => step.write.isNone) &&
+              loop.state.echo == s!"input-method-key: {Loop.methodWrites}" &&
+              Loop.methodWrites == "writes a store, which the input method's command cannot" &&
+              model.texts.contents == #[""]
+          | none => false }]
 
 end ModelTest

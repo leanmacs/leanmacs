@@ -69,6 +69,8 @@ import ModelTest.Editor.Headless.Queue
 import ModelTest.Editor.Headless.Wait
 import ModelTest.Editor.Highlight
 import ModelTest.Editor.Indent
+import ModelTest.Editor.InputMethod
+import ModelTest.Editor.InputMethod.Composing
 import ModelTest.Editor.InputScheme
 import ModelTest.Editor.InputScheme.Contract
 import ModelTest.Editor.Invocation
@@ -516,6 +518,21 @@ view that an invocation it yields switches. So the checks of the scene's
 cursor and status field (`loopChecks`), of the report a command is told,
 of insert sessions and of where a committed text is inserted
 (`commitChecks`) name no Vim state and no Vim key.
+
+The core's input-method stage (`Editor/InputMethod.lean`, `Editor/Loop.lean`,
+"Input methods") is checked with a method written in the checks, so nothing
+of the package that ships is run:
+
+- `inputMethodComposingChecks`: an active method kept as a buffer-local
+  value and read back, and what reads as no method;
+- `inputMethodChecks`: which method a buffer has on, and which keys go to
+  it, each condition false alone;
+- `inputMethodLoopChecks`: a routed key steps no scheme, the method's
+  commit, preedit and guidance, a key handed on in the same step with both
+  commands' outputs kept, a command that gives up or asks for a write, the
+  system's input method and the reconciler dropping a composition, a
+  session's one undo step, the pressed keys bypassing the method, and what
+  completion at point sees of the step.
 
 Jobs started from commands are checked on the loop's driver over the
 editor's models and the job model (`Editor/Loop/Driver.lean`):
@@ -1789,6 +1806,8 @@ def checks : List Check :=
     fileRefusalChecks ++
     sceneChecks ++
     modeLineChecks ++
+    inputMethodComposingChecks ++
+    inputMethodChecks ++
     paddingChecks ++
     faceChecks ++
     displayChecks ++
@@ -1824,6 +1843,7 @@ def checks : List Check :=
     stateRequestChecks ++
     loopChecks ++
     commitChecks ++
+    inputMethodLoopChecks ++
     keymapChecks ++
     keyNotationChecks ++
     invocationChecks ++

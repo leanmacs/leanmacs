@@ -139,7 +139,7 @@ type, which the core does not know
 | `shape` | `exclusive` | Whoever places the view's selection: the shape it has |
 | `selecting` | `false` | A command: a motion moves the head and keeps the anchor |
 | `session` | `false` | Whoever sets the boundaries of the history: the view is in an insert session |
-| `takesText` | `true` | Whoever handles a committed text: it is inserted in the view |
+| `takesText` | `true` | Whoever handles a committed text: it is inserted in the view; and the loop's input-method stage, which routes a key to the buffer's method only where the view takes text (`Editor/InputMethod.lean`) |
 
 The defaults are what a scheme that says nothing of a view reports, so a
 scheme with no states of its own, as the test scheme is, leaves the field

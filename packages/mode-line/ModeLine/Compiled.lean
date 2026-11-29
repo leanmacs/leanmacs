@@ -17,7 +17,8 @@ name, and config's segment of a shipped name is drawn in its place.
 
 A host that is not handed it has no segment to list, and draws an empty
 mode line. `review`, which the default listing names too, is version
-control's (the core's `lean/Editor/VersionControl/Compiled.lean`).
+control's (the core's `lean/Editor/VersionControl/Compiled.lean`), and
+`input-method` is the input-method package's (`packages/input-methods`).
 
 The data stays in the core's `lean/Editor/ModeLine.lean`, which names no
 package: the core's loop lists it by default and its picture draws it.

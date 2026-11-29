@@ -112,7 +112,10 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   (`ControlRequest.askAtPoint`, `Editor/Command/Control.lean`). `retype`
   records what a command typed in
   place of typed text (`EditorState.retyped`), which the loop tells the
-  input scheme once the command has run to its end.
+  input scheme once the command has run to its end. `compose` records
+  what the input method's command answers a key with
+  (`EditorState.composed`), which the loop carries out once the command
+  has run to its end (`Editor/Loop.lean`, "Input methods").
 - **The editor is asked to quit by one request**, `quit`, which sets the
   state's flag and nothing else (`Editor/State.lean`, "Quit"). The handler
   does not judge whether the editor may quit: the command that asks
@@ -402,6 +405,9 @@ inductive StateRequest where
   /-- Record that this command typed `text` in `view` in place of typed
   text, for the input scheme. -/
   | retype (view : ViewId) (text : String)
+  /-- Record what the input method's command answers the key it was handed
+  with (`InputMethod.compose`, `Editor/InputMethod.lean`). -/
+  | compose (outcome : InputMethod.Outcome)
   /-- Have the window `view` keep `wanted` as its wanted column, or none. -/
   | setWanted (view : ViewId) (wanted : Option Window.Wanted)
   /-- Have the window `view` keep `jumps` as its jump list and
@@ -524,6 +530,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .retypeAtPoint .. => Except AtPointRefusal Unit
   | .retakeAtPoint _ => Except AtPointRefusal Unit
   | .retype .. => Unit
+  | .compose _ => Unit
   | .setWanted .. => Except LayoutRefusal Unit
   | .setJumps .. => Except LayoutRefusal Unit
   | .setLocalMark .. => Except BufferRefusal Unit
@@ -653,6 +660,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .retypeAtPoint shown previewed, state => state.retypeAtPoint shown previewed
   | .retakeAtPoint text, state => state.retakeAtPoint text
   | .retype view text, state => ((), state.retype view text)
+  | .compose outcome, state => ((), state.compose outcome)
   | .setWanted view wanted, state => state.setWanted view wanted
   | .setJumps view jumps, state => state.setJumps view jumps
   | .setLocalMark id char marker, state => state.setLocalMark id char marker
