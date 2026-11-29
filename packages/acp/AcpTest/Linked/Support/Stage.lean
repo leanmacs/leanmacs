@@ -47,7 +47,8 @@ modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
 `M-n` in a conversation are what the default set binds, then a check's own
 extra packages, then the check's own package (`probePackage`). It imports no
 implementation package. The file fake's model (`files`) holds the
-workspace's marker and `notes.txt`, the file the scripted edit touches.
+workspace's marker, `notes.txt`, the file the scripted edit touches, and
+`src/v.rs`, which the reference checks' message and output name.
 -/
 
 namespace AcpTest.Linked
@@ -221,6 +222,27 @@ or `rendered: none` when its buffer keeps none. -/
 def renderedProbe : String :=
   "test-probe-rendered"
 
+/-- The name of the check's command that moves the focused view one step
+back through its window's jump list (`Jumps.move view (-1)`), the core
+call the Vim scheme's `C-o` (`jump-backward`) makes; the test scheme binds
+no jump key. -/
+def jumpBackName : String :=
+  "test-jump-back"
+
+/-- The name of the check's command that says, in the echo area, the label
+of the open prompt: `prompt: <label>`, or `prompt: none`. -/
+def promptProbe : String :=
+  "test-probe-prompt"
+
+/-- The path of the file a conversation's references name besides `notes`,
+in the file fake's model. -/
+def sourcePath : String :=
+  "/work/example/src/v.rs"
+
+/-- The text of `sourcePath` in the file fake's model: five lines. -/
+def sourceText : String :=
+  "one\ntwo\nthree\nfour\nfive\n"
+
 /-- The name of the check's command that says, in the echo area, whether
 the buffer's parts over the extent of the item its second word names, of
 the conversation its first names, are exactly the document its buffer
@@ -360,7 +382,11 @@ store and the id of every agent whose stall watchdog is armed; `test-table`, whi
 table (`recordLine`); `test-cursor-to-agent <id>`, which places the cursor on the
 agent's first row of the focused agents list (`Acp.Table.rowOf`); and
 `test-to-reachable`, which gives the focused buffer a workspace
-where commands cannot run. -/
+where commands cannot run; `test-jump-back`, which moves the focused view
+one step back through its jump list (`Jumps.move view (-1)`), the core
+call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
+scheme binds no jump key; and `test-probe-prompt`, which says the open
+prompt's label. -/
 def probePackage : Package :=
   { name := "acp-test"
     setup := do
@@ -526,7 +552,11 @@ def probePackage : Package :=
       exCommand cursorToAgent cursorToAgent (takes := .text)
       commandWith toReachable fun call => do
           discard <| Workspace.register reachable "git@example.invalid:o/r.git"
-          Workspace.setBufferWorkspace call.target.window.buffer reachable }
+          Workspace.setBufferWorkspace call.target.window.buffer reachable
+      commandWith jumpBackName fun call => discard <| Jumps.move call.target.window.id (-1)
+      commandWith promptProbe fun _ => do
+          let label := ((← editorState).prompt.map (·.label)).getD "none"
+          message s!"prompt: {label}" }
 
 /-- The links mode and its commands as a package, its `setup` the core's
 `Links.setup`, as the default set's `link-commands` registers it. -/
@@ -549,11 +579,14 @@ def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Ar
     #[probePackage]
 
 /-- The file fake's model: `/work/example` holding an empty
-`lakefile.lean` and `notes.txt` holding `notesText`. -/
+`lakefile.lean`, `notes.txt` holding `notesText` and `src/v.rs` holding
+`sourceText`. -/
 def files : FileModel :=
-  (((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
-        opened .empty).withFile
-    notes notesText.toUTF8
+  ((((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
+              opened .empty).withFile
+          notes notesText.toUTF8 |>.withDirectory
+        "/work/example/src").withFile
+    sourcePath sourceText.toUTF8
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages

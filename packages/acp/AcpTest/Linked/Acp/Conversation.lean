@@ -93,6 +93,22 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   unnamed register (`test-probe-register`) and refuses the indented
   block. Every landing is the cursor's byte (`test-probe-head`), and the
   text revision is unchanged throughout (criteria 1 to 5).
+- **Following references and links** (`followChecks`,
+  agent-chat-interface phase 6), on the Markdown stage, with `view.md` as
+  the reply and a call whose output names `notes.txt:3` by its absolute
+  path and `src/v.rs:2` by a grep line: the next and previous link roles
+  (`M-n`, `M-p`) land on each followable span's first byte in buffer
+  order, both ways, pass over the folded call's output, and leave the head
+  where it is at either end, the text revision unchanged (criterion 1; the
+  core's end-of-list echo is the core's, `ModelTest.linkMoveChecks`);
+  `RET` on the message's `src/v.rs:4` and on each output reference opens
+  that file on that line (`test-probe-place`, criteria 2 and 3), and the
+  jump back (`test-jump-back`, the core call `C-o` makes) returns the
+  cursor to the reference's byte in the conversation (criterion 5); `RET`
+  on the markdown link shows `Open https://example.com? (y or n) `
+  (`test-probe-prompt`), and `y` closes it with no location visited and no
+  jump recorded (criterion 4; the URL reaching `url-open` is
+  `AcpTest.openUrlChecks`').
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -1014,6 +1030,193 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
                 after == revision)
               s!"lines {lines}; copied {copied}; register {register}; refused {refused}; kept {kept}; other {other}; folded {folded}; from fold {fromFold}; fold register {foldRegister}; revision {revision} {after}" }]
 
+/-- A finished tool call whose output names two places: `notes.txt`'s line 3
+by its absolute path, as a compiler's `path:line:` does, and `src/v.rs`'s
+line 2 by a relative grep line (agent-chat-interface phase 6). -/
+def outputCall : ToolCall :=
+  { id := "call-out-1", title := "Search", kind := "execute", status := "completed"
+    content := #[.text "/work/example/notes.txt:3: gamma\nsrc/v.rs:2:fn view() {}\n"] }
+
+/-- A session started with `Fake.burst 0` and prompted, its first batch the
+reply `view.md` in one chunk, a link to `https://example.com` and the
+reference `src/v.rs:4` in its prose, and then `outputCall`: whether each
+step was handled. -/
+def referencesStarted (session : Session) (fake : Fake) : IO Bool :=
+  burstStarted session fake
+    [.event (.chunk (some "msg-1") Editor.Test.Markdown.view.source), .event (.toolCall outputCall)]
+
+/-- The starts of the focused buffer's links, as `test-probe-parts` says
+their ranges. -/
+def linkStarts (session : Session) : IO (Array Nat) := do
+  return (linkRanges (← echoAfter session partsProbe)).map (·.1)
+
+/-- The buffer `test-probe-place` names in `place`, without its row. -/
+def placeName (place : String) : String :=
+  " ".intercalate ((place.splitOn "place: ").getLast!.splitOn " ").dropLast
+
+/-- The open prompt's label, as `test-probe-prompt` says it. -/
+def promptOf (session : Session) : IO String := do
+  session.ask [.run promptProbe]
+  session.echo
+
+/-- Moves the focused view back through its jump list (`test-jump-back`, the
+core call `C-o` makes) and steps to rest. -/
+def jumpedBack (session : Session) : IO Bool := do
+  session.ask [.run jumpBackName]
+  session.step
+  return true
+
+/-- The rows of the conversation the reference checks read, from the scene
+with the call unfolded: the message's prose, the output's absolute
+reference and its grep line. -/
+def referenceRows (lines : Array String) : Option (Nat × Nat × Nat) := do
+  let prose ← rowWhere lines (·.startsWith "Some text")
+  let absolute ← rowWhere lines (· == "  /work/example/notes.txt:3: gamma")
+  let grep ← rowWhere lines (· == "  src/v.rs:2:fn view() {}")
+  return (prose, absolute, grep)
+
+/-- The checks of following references and links in a conversation
+(agent-chat-interface phase 6's criteria 1 to 5), on a stage whose syntax
+tree answers the core's Markdown fixtures, over `referencesStarted`'s
+message and call. Every landing is the cursor's byte (`test-probe-head`),
+each expected byte read from the rows the scene shows. -/
+def followChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "criterion 1: the next and previous link roles move the cursor to the first byte of each followable span of the conversation in order, both ways, passing over a folded call's output, the head unchanged at either end, writing nothing"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          unless ← referencesStarted session fake do
+            return false
+          let revision ← revisionOf session
+          let starts ← linkStarts session
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          let folded ← (List.range 3).mapM fun _ => walked session (pressRole session Role.nextLink)
+          unless ← exStepped session s!"{cursorToCall} {outputCall.id}" do
+            return false
+          pressRole session Role.toggle
+          let lines ← conversationLines session
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          let forward ←
+            (List.range 5).mapM fun _ => walked session (pressRole session Role.nextLink)
+          let back ←
+            (List.range 4).mapM fun _ => walked session (pressRole session Role.previousLink)
+          let after ← revisionOf session
+          unless ← stopped session do
+            return false
+          let some (prose, absolute, grep) := referenceRows lines | return false
+          let expected :=
+            #[startIn lines prose "link", startIn lines prose "src/v.rs:4",
+              startIn lines absolute "/work/example/notes.txt:3", startIn lines grep "src/v.rs:2"]
+          let heads := starts.toList.map some
+          saw
+              (starts == expected && folded.map (·.1) == heads.take 2 ++ [heads[1]!] &&
+                forward.map (·.1) == heads ++ [heads[3]!] &&
+                back.map (·.1) == (heads.take 3).reverse ++ [heads[0]!] &&
+                after == revision)
+              s!"lines {lines}; starts {starts}; expected {expected}; folded {folded}; forward {forward}; back {back}; revision {revision} {after}" },
+    { name :=
+        "criteria 2 and 5: following a path:line reference in a message opens its file on its line, and the jump back returns the cursor to the reference in the conversation"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          unless ← referencesStarted session fake do
+            return false
+          let lines ← conversationLines session
+          let some prose := rowWhere lines (·.startsWith "Some text") | return false
+          unless ← exStepped session s!"{cursorToRow} {prose}" do
+            return false
+          let conversation := placeName (← placeOf session)
+          -- Past the link to the URL, onto `src/v.rs:4`.
+          pressRole session Role.nextLink
+          pressRole session Role.nextLink
+          let onReference ← headOf session
+          pressRole session Role.activate
+          let place ← placeOf session
+          let jumps ← jumpsOf session
+          unless ← jumpedBack session do
+            return false
+          let back ← placeOf session
+          let head ← headOf session
+          unless ← stopped session do
+            return false
+          let start := startIn lines prose "src/v.rs:4"
+          saw
+              (onReference == some start && says place s!"place: {sourcePath} 3" &&
+                says jumps s!"jumps: {conversation}@{prose}" &&
+                says back s!"place: {conversation} {prose}" &&
+                head == some start)
+              s!"lines {lines}; on {onReference}; place {place}; jumps {jumps}; back {back}; head {head}" },
+    { name :=
+        "criteria 3 and 5: following a path:line reference in a tool call's unfolded output, absolute or a relative grep line, opens its file on its line, and each jump back returns the cursor to that reference"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          unless ← referencesStarted session fake do
+            return false
+          unless ← exStepped session s!"{cursorToCall} {outputCall.id}" do
+            return false
+          let conversation := placeName (← placeOf session)
+          pressRole session Role.toggle
+          let lines ← conversationLines session
+          let some (_, absolute, grep) := referenceRows lines | return false
+          -- From the call's summary row, the next link is the output's first.
+          pressRole session Role.nextLink
+          pressRole session Role.activate
+          let first ← placeOf session
+          unless ← jumpedBack session do
+            return false
+          let firstBack ← placeOf session
+          let firstHead ← headOf session
+          pressRole session Role.nextLink
+          pressRole session Role.activate
+          let second ← placeOf session
+          unless ← jumpedBack session do
+            return false
+          let secondBack ← placeOf session
+          let secondHead ← headOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says first s!"place: {notes} 2" &&
+                says firstBack s!"place: {conversation} {absolute}" &&
+                firstHead == some (startIn lines absolute "/work/example/notes.txt:3") &&
+                says second s!"place: {sourcePath} 1" &&
+                says secondBack s!"place: {conversation} {grep}" &&
+                secondHead == some (startIn lines grep "src/v.rs:2"))
+              s!"lines {lines}; first {first}; back {firstBack} {firstHead}; second {second}; back {secondBack} {secondHead}" },
+    { name :=
+        "criterion 4: following a markdown link in a message shows its whole destination in acp's prompt, and y closes it, visiting no location and recording no jump"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          unless ← referencesStarted session fake do
+            return false
+          let lines ← conversationLines session
+          let some prose := rowWhere lines (·.startsWith "Some text") | return false
+          unless ← exStepped session s!"{cursorToRow} {prose}" do
+            return false
+          let before ← placeOf session
+          let jumpsBefore ← jumpsOf session
+          pressRole session Role.nextLink
+          pressRole session Role.activate
+          let asked ← promptOf session
+          session.commit "y"
+          for key in acceptKeys do
+            session.press key
+          discard <| session.handled
+          session.step
+          let answered ← promptOf session
+          let after ← placeOf session
+          let jumpsAfter ← jumpsOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says asked
+                  s!"prompt: {Acp.Conversation.References.openLabel "https://example.com"}" &&
+                says answered "prompt: none" &&
+                after == before &&
+                jumpsAfter == jumpsBefore)
+              s!"asked {asked}; answered {answered}; before {before}; after {after}; jumps {jumpsBefore} {jumpsAfter}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1194,6 +1397,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
-    toolCallChecks context packages ++ navigationChecks context packages
+    toolCallChecks context packages ++ navigationChecks context packages ++
+    followChecks context packages
 
 end AcpTest.Linked
