@@ -1374,6 +1374,97 @@ Pinned by `WorkingSetTest.workingSetChecks` (the stored form, pure),
 `WorkingSetTest.Linked.workingSetChecks` (over the real bindings and real git,
 through a restart).
 
+### As built: read-only buffers and an editable tail
+
+The agent chat interface roadmap's phase 5 let one part of a buffer be
+read-only while the rest is edited, for a prompt under generated output
+(`lean/Editor/State.lean`, "Buffers"). It is core support, not `acp`'s: any
+package that writes output above a place to type can use it.
+
+- **A read-only buffer** (`Buffer.readOnly`, `BufferId.setReadOnly`)
+  refuses every edit a command makes of its text, where commands are
+  dispatched (`lean/Editor/Command/Dispatch.lean`, "Read-only buffers and
+  excerpt sources"): the command gives up with `<command>: <name> is
+  read-only` and the loop rolls it back. Its owner writes it inside
+  `BufferId.writing`, which clears the flag for its action and sets it
+  again, as Emacs's `inhibit-read-only`.
+- **An editable tail** (`Buffer.editableFrom`, `BufferId.setEditableFrom`)
+  is a byte offset, the boundary, on a read-only buffer. The text before it
+  is the generated part, which its owner writes; the text from it on is
+  the tail, which is edited as any buffer's is. `none`, the default, is a
+  buffer read-only whole, as before. The setter takes an offset past the
+  text's end as its end, and `none` takes the tail away. The boundary is a
+  plain offset in the editor state, not a store marker: a marker's bias
+  cannot tell a generated insert at the boundary, which is the generated
+  part's, from a typed one, which is the tail's, and an offset is rolled
+  back with the state for free.
+- **The rule** (`EditorState.readOnlyAt?`): an edit is refused when one of
+  the ranges it changes, in the text before it, starts before the
+  boundary (`TextRequest.reach?`, `Change.ranges`). A range that starts at
+  or after the boundary lies wholly in the tail, so its start is enough.
+  - **An insert at the boundary is the tail's**: it is made, the boundary
+    stays, and the inserted text is the tail's first bytes.
+  - **An edit spanning the boundary is refused whole**: a delete across
+    it, a backspace at the tail's start, `dd` on a row whose start is
+    generated, or a transaction with one range in the generated part. The
+    command gives up with the read-only reason. Clamping it to the tail
+    would do something other than what the command asked; refusing matches
+    the read-only rule and Emacs's read-only text.
+- **Undo is checked through the log.** An applied inverse on a buffer with
+  a tail asks the text's log what changed since the revision before the
+  inverse's first (`TextId.changesSince`). The store applies an inverse
+  only to a text at its last revision, so that patch is exactly what the
+  inverse changes, and the start of each of its edits' new spans is looked
+  at as an edit's ranges are. An undo of tail edits is made; one whose step
+  holds a generated write is refused with the read-only reason; a log that
+  does not answer, one forgotten for instance, refuses it too. A buffer
+  read-only whole refuses every inverse without asking the log.
+  - **The gap it leaves**: history is linear, so a tail edit made before
+    the last generated write cannot be undone, the generated step being on
+    top of it, and neither can an insert session's typing when a generated
+    write landed in its open group. Undo that skips the generated steps is
+    not built.
+- **Committed text and excerpt sources** are looked at the same way: the
+  loop's commit checks the starts of the selection's ranges
+  (`lean/Editor/Loop.lean`, "What each event does"), so text committed at a
+  cursor in the tail is inserted and at one in the generated part dropped,
+  saying `<name> is read-only`; an edit through an excerpt buffer checks
+  each range's start in its source (`Located.offset`).
+- **Where the boundary moves.** Only the three generated writes and the
+  setter move it. Each write treats the boundary as the end of the text it
+  writes, so the tail's text is never edited, and its state half then
+  moves the boundary to the generated part's new end
+  ("The rich-text description, as built"):
+  - `setRichText` cuts at the boundary in place of the text's end and moves
+    it to the description's text's length;
+  - `appendRichText` inserts at the boundary and moves it to the boundary
+    plus the appended text's length;
+  - `spliceRichText` takes a `stop` past the boundary as the boundary and
+    moves it by the length change, to `boundary + length - (stop - start)`,
+    which never truncates since `stop` is at the boundary or before.
+  A cursor in the tail keeps its offset within the tail across each: every
+  edit ends at the boundary or before, and a selection's ends move past
+  text inserted at them, so one at the tail's start stays at it. A tail
+  edit never moves the boundary, since it starts at it or after; the
+  loop's rollback restores the state, the boundary with it; and a raw
+  write the owner makes inside `writing` does not move it, so an owner that
+  edits the generated part by hand moves it with the setter.
+- **Parts are the generated part's.** Spans, stops, links, folds and
+  indents describe the generated part. Nothing places them in the tail and
+  no write moves one put there, as nothing moves them on an edit anywhere.
+  Styling the tail is not built.
+- **Not looked at**: an edit script (`TextId.applyScript`), so a reload is
+  never refused, and the loop's own rollback, which is not dispatched.
+
+Pinned by `ModelTest.editableTailStateChecks` (the setter, the rule and the
+state halves' boundary, pure), `ModelTest.editReachChecks` (what the rule
+looks at of a request, pure), `ModelTest.editableTailChecks` (edits, undo,
+committed text and the owner's write, on the loop's driver over the
+models), `ModelTest.richTextTailChecks` (the three writes and the setter,
+on the stepped loop over the models) and `ApiCases.editableTailCases` (a
+generated write and an undo of a tail edit, on the models and on the real
+text binding).
+
 ## Decorations
 
 Lean describes how text should look; the library merges and draws it.
@@ -1946,7 +2037,12 @@ instead.
     as one edit and none when the bytes are already equal, and its parts by
     the splice rule. Nothing outside the range is edited, so a producer
     whose items change in the middle of its buffer (`acp`'s conversation,
-    whose header is at the top) rewrites only the item that changed.
+    whose header is at the top) rewrites only the item that changed;
+  - on a buffer with an editable tail each of the three writes only the
+    generated part: the boundary stands for the text's end, the tail's text
+    and a cursor in it stay where they were, and the boundary moves to the
+    generated part's new end
+    ([read-only buffers and an editable tail](#as-built-read-only-buffers-and-an-editable-tail)).
 - **The prefix rule** (`RichText.replaceFrom`) is applied a part at a
   time. A range lies before `start` when it starts before it and stops at
   it or before; an empty range at `start` belongs to the tail; a stop lies
