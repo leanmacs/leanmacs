@@ -38,7 +38,7 @@ as cell ranges, since only the display can measure them.
     `heading <n>`, n its ordinal in the document from 1, and its
     placeholder its text in its heading face and ` …`;
   - each fenced code block is a range over its rows. Its key is
-    `code <n>`, and its placeholder `<language or code>, <k> lines` (`1
+    `code <n>` (`codeKey`; `isCodeKey` says whether a key is one), and its placeholder `<language or code>, <k> lines` (`1
     line` for one) in `text.code-block`. A fence with no rows renders as
     an empty row, and its range is the empty one at that row's start,
     which covers that row (`Fold.coveredRows`), `0 lines`;
@@ -222,6 +222,19 @@ def offsetsOf (pieces : Array Piece) : Array Nat :=
         (offsets.push offset, offset + piece.text.utf8ByteSize + blockSeparator.utf8ByteSize))
       (#[], 0)).1
 
+/-- The key of the fold over a document's `ordinal`th fenced code block,
+from 1 ("Folds", in the module docs). A reader that wants a description's
+code blocks picks its folds by `isCodeKey`. -/
+def codeKey (ordinal : Nat) : String :=
+  s!"code {ordinal}"
+
+/-- Whether `key` is a code block's fold key, `codeKey` of some ordinal. It
+reads a description's own key, not one a reader has scoped. -/
+def isCodeKey (key : String) : Bool :=
+  match key.dropPrefix? "code " with
+  | some rest => !rest.isEmpty && rest.all Char.isDigit
+  | none => false
+
 /-- The foldable ranges of `piece`, a whole document's ("Folds", in the
 module docs): each heading's, then each fence's, in order of
 start, every one unfolded. -/
@@ -243,7 +256,7 @@ def foldsOf (piece : Piece) : Array Foldable :=
         let text :=
         s!"{if language.isEmpty then "code" else language}, {rows} {if rows == 1 then "line" else "lines"}"
         ({
-          start, stop, key := s!"code {index + 1}", text
+          start, stop, key := codeKey (index + 1), text
           decorations := #[span 0 text.utf8ByteSize "text.code-block"] } : Foldable)
   (headings ++ codes).insertionSort fun a b => a.start < b.start
 

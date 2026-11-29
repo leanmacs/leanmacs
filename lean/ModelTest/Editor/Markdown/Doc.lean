@@ -352,7 +352,17 @@ def markdownFoldChecks : List Check :=
           let code := described Test.Markdown.code
           (code.folds.map (·.text)) ==
               #["rust, 3 lines", "json, 1 line", "nosuch, 1 line", "rust, 1 line"] &&
-            (code.folds.map (·.key)) == #["code 1", "code 2", "code 3", "code 4"] }]
+            (code.folds.map (·.key)) == #["code 1", "code 2", "code 3", "code 4"] },
+    { name :=
+        "a fence's fold is keyed by the code key of its ordinal, and the code key names no heading's fold"
+      run :=
+        pure <|
+          let codes := folds.folds.filter (Markdown.isCodeKey ·.key)
+          (codes.map (·.key)) == #[Markdown.codeKey 1, Markdown.codeKey 2, Markdown.codeKey 3] &&
+            (codes.map (·.start)) == #[(over text "fn one() {}").1, (over text "{\"b\": 2}").1, empty] &&
+            folds.folds.all (fun fold => !fold.key.startsWith "heading " || !Markdown.isCodeKey fold.key) &&
+            !Markdown.isCodeKey "item 2: code 1" && !Markdown.isCodeKey "code x" &&
+            !Markdown.isCodeKey "code" && !Markdown.isCodeKey "code " }]
 
 /-- The checks of lists, block quotes and a thematic break rendered with
 their markup left out (**criterion 2**), over `lists.md`. -/

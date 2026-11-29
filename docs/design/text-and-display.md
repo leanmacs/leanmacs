@@ -2117,7 +2117,11 @@ core calls (`lean/Editor/Markdown/`).
   for one) in `text.code-block`; a fence with no rows renders as an empty
   row, and its range is the empty one at that row, which covers it
   (`0 lines`). All are declared unfolded; the write merges by key, so a
-  toggle survives an append.
+  toggle survives an append. The code key is the core's
+  (`Markdown.codeKey`, and `Markdown.isCodeKey` says whether a
+  description's own key is one), so a reader that wants a description's
+  code blocks, the conversation's code-block commands among them, picks
+  them by it rather than parsing the key.
 - **Tables are measured when applied.** A table in the description is rows
   of cell ranges, layout-free. The call measures each cell with the spans
   over it (`Columns.measureCells`, `Display.measure`), lays the columns out
