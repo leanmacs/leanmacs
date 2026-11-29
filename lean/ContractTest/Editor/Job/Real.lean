@@ -177,7 +177,15 @@ that run starts: the check's wrapper of the real service's `start` runs a
 child of its own under the id first, then hands the run on, so the library
 refuses it. The id is taken from the run itself, never guessed from the
 table of waits, which every check of the process shares. `beforeSpawn` runs
-on the check's thread just before the job is spawned. -/
+on the check's thread just before the job is spawned.
+
+The occupying child is spawned on the library's thread for its run while
+the job goes on to its second run, whose spawn may come at the same time.
+On macOS a child made while another spawn's pipes are not yet
+close-on-exec inherits them, and the sleep then held the second run's
+output open for ten minutes: the job's end did not come. The process
+adapter's spawn gate (`editor-process-std`, `src/gate.rs`) makes one spawn
+at a time, and its test forces that interleaving. -/
 def runLibraryTakeIdCheck (services : Job.Services) (beforeSpawn : IO Unit := pure ()) : Check :=
   { name :=
       "a run the library does not take, its id being in use there, is refused at once as failed, and the job goes on to a run that ends; the refusal is gone once taken"
