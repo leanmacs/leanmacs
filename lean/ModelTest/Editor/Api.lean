@@ -684,6 +684,12 @@ def richPiece : RichText :=
   { text := "TWO!\nmore\n", spans := #[{ start := 0, stop := 4, face := ⟨"rich.piece"⟩ }]
     folds := #[{ start := 0, stop := 10, key := "piece", text := "[piece]" }] }
 
+/-- The piece `rich-splice-same` writes over `richRows`'s second row: its
+text is the row's, `two\n`, and its span and fold are its own. -/
+def richSamePiece : RichText :=
+  { text := "two\n", spans := #[{ start := 0, stop := 3, face := ⟨"rich.same.piece"⟩ }]
+    folds := #[{ start := 0, stop := 4, key := "same", text := "[same]" }] }
+
 /-- What a rich-text call answered, as words: `ok`, or its refusal. -/
 def richWords : Except BufferRefusal Unit → String
   | .ok () => "ok"
@@ -733,6 +739,12 @@ def richSet (call : Call) (rich : RichText) : EditorM (Option BufferId) := do
 - `rich-splice` writes `rich`'s bytes 4 to 8, the second row, from
   `richPiece`, keeping the answer as `result` and the smallest start of an
   edit since `revision` as `spliced`;
+- `rich-splice-same` writes `rich`'s bytes 4 to 8 from `richSamePiece`,
+  whose text the buffer already holds there, keeping the answer as `result`
+  and the smallest start of an edit since `revision` as `spliced`;
+- `rich-splice-clamped` writes `rich` from `richPiece` with a start of 50
+  and a stop of 100, both past the text's end, keeping the answer as
+  `result` and the smallest start of an edit since `revision` as `spliced`;
 - `rich-splice-absent` splices a buffer there is none of, keeping the
   answer on `rich` as `absent-splice`. -/
 def richTextCommands : List (String × Dispatched) :=
@@ -797,6 +809,16 @@ def richTextCommands : List (String × Dispatched) :=
       discard <| rich.setValue "result" (.str (richWords (← rich.spliceRichText 4 8 richPiece)))
       keepEdited rich "spliced"
       return none),
+    ("rich-splice-same", fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      discard <| rich.setValue "result" (.str (richWords (← rich.spliceRichText 4 8 richSamePiece)))
+      keepEdited rich "spliced"
+      return none),
+    ("rich-splice-clamped", fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      discard <| rich.setValue "result" (.str (richWords (← rich.spliceRichText 50 100 richPiece)))
+      keepEdited rich "spliced"
+      return none),
     ("rich-splice-absent", fun _ => do
       let some rich ← findBuffer "rich" | return none
       let absent : BufferId := ⟨99⟩
@@ -814,6 +836,7 @@ def richDriver : Option TestDriver :=
         ("C-c x", invoke "rich-absent"), ("C-c h", invoke "rich-head"),
         ("C-c t", invoke "rich-tail"), ("C-c r", invoke "rich-redo"), ("C-c m", invoke "rich-same"),
         ("C-c w", invoke "rich-rows"), ("C-c p", invoke "rich-splice"),
+        ("C-c e", invoke "rich-splice-same"), ("C-c c", invoke "rich-splice-clamped"),
         ("C-c a", invoke "rich-splice-absent")]
       richTextCommands
   (Loop.Driver.over keys (fun _ => none) (EditorState.initial ⟨640, 480⟩) editorModel).toOption
@@ -997,7 +1020,9 @@ def richTextAppendChecks : List Check :=
 /-- The checks that a splice rewrites one byte range of a generated buffer
 and leaves the bytes around it unedited: its parts by the splice rule, a
 fold toggled after the range still folded, the scene drawing the moved
-parts, and a buffer there is none of refused. -/
+parts, a splice whose text the buffer already holds making no edit, a
+start and a stop past the text's end taken as its end, and a buffer there
+is none of refused. -/
 def richTextSpliceChecks : List Check :=
   let spliced := richFed "C-c w C-c p"
   let expected := RichText.splice richRows 4 8 richPiece
@@ -1032,6 +1057,53 @@ def richTextSpliceChecks : List Check :=
           match spliced.bind richView with
           | none => false
           | some view => drawsRich view expected && view.folds.map (·.text) == #["[last]"] },
+    { name :=
+        "a splice of the second row whose text the buffer already holds there makes no edit and leaves the text's revision as it was, while its parts are RichText.splice's with the piece's"
+      run :=
+        pure <|
+          let same := RichText.splice richRows 4 8 richSamePiece
+          match richFed "C-c w", richFed "C-c w C-c e" with
+          | some rows, some driver =>
+            match richBuffer driver with
+            | none => false
+            | some buffer =>
+              richValue driver "result" == some (.str "ok") &&
+                richContents driver == some richRows.text &&
+                richValue driver "spliced" == some (.nat 1000000) &&
+                (richValue rows "revision").isSome &&
+                richValue driver "revision" == richValue rows "revision" &&
+                buffer.spans == same.spans &&
+                buffer.stops == same.stops &&
+                buffer.links == same.links &&
+                buffer.indents == same.indents &&
+                buffer.spans.any (·.face == ⟨"rich.same.piece"⟩) &&
+                buffer.folds ==
+                  same.folds.map (fun fold => { fold with folded := fold.key == "last" }) &&
+                buffer.folds.map (·.key) == #["first", "same", "last"]
+          | _, _ => false },
+    { name :=
+        "a splice with a stop past the text's end and a start past it too is taken from the end to the end: the piece is inserted after the held text, with no edit before it, and the parts are RichText.splice's at the end"
+      run :=
+        pure <|
+          let size := richRows.text.utf8ByteSize
+          let clamped := RichText.splice richRows size size richPiece
+          match richFed "C-c w C-c c" with
+          | none => false
+          | some driver =>
+            match richBuffer driver with
+            | none => false
+            | some buffer =>
+              richValue driver "result" == some (.str "ok") &&
+                richContents driver == some (richRows.text ++ richPiece.text) &&
+                richValue driver "spliced" == some (.nat size) &&
+                buffer.spans == clamped.spans &&
+                buffer.stops == clamped.stops &&
+                buffer.links == clamped.links &&
+                buffer.indents == clamped.indents &&
+                clamped.spans.back? ==
+                  some { start := size, stop := size + 4, face := ⟨"rich.piece"⟩ } &&
+                buffer.folds ==
+                  clamped.folds.map (fun fold => { fold with folded := fold.key == "last" }) },
     { name := "a splice of a buffer there is none of answers noSuchBuffer and changes nothing"
       run :=
         pure <|

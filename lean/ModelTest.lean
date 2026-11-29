@@ -674,8 +674,11 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   (`BufferId.spliceRichText`): a splice of a read-only buffer's middle row
   answering ok with no edit before the range, the text model holding the
   spliced text, the buffer's parts `RichText.splice`'s, a fold toggled after
-  the range still folded, the next scene drawing the moved parts, and a
-  buffer there is none of refused `noSuchBuffer` with nothing changed;
+  the range still folded, the next scene drawing the moved parts, a splice
+  whose text the buffer already holds there making no edit and leaving the
+  text's revision as it was while it writes the piece's parts, a start and
+  a stop past the text's end taken as its end, and a buffer there is none
+  of refused `noSuchBuffer` with nothing changed;
 - `quitChecks`: the quit rule and its name, the core's (`Editor/Quit.lean`),
   on a driver whose `quit` runs the rule: with nothing unsaved the editor
   leaves, and a refusal is said under the core's name;
