@@ -14,7 +14,8 @@ view's line count handed to a call and none once it is asked whole
 (**criterion 3**, through the reader), the map of rows and
 `rowOf`, a field's text with no final line feed terminated with the map
 keeping one entry a row, a permission request as the queue lists it
-(`queued`), and a config view built from the default with its message
+(`queued`), a text of its call's content in the rows an unfolded call shows
+it in, with no empty row after a last line feed, and a config view built from the default with its message
 field replaced (`styled`, `AcpTest/Support/View.lean`), whose span, link
 and fold land at the message's place, its fold's key scoped by the item,
 while every other item is the default's; and, with a lookup of rendered
@@ -176,7 +177,7 @@ def renderChecks : List Check :=
               map.size == lines.size)
             s!"{lines}" },
     { name :=
-        "the default view lists a queued request by its agent, root, conversation, ticket and title, then its input, its diff and its options"
+        "the default view lists a queued request by its agent, root, conversation, ticket and title, then its input, its diff and its options, and a text of its call's content as an unfolded call shows it, a last line feed starting no empty row"
       run := do
         let request : PermissionRequest :=
           { agent := "claude-code", root := "/work/example", sessionId := Contract.sessionId
@@ -185,6 +186,11 @@ def renderChecks : List Check :=
         let bare :=
           textRows
             (defaultView.queued 2 { request with call := { id := "call-2", title := "Run" } })
+        let ran : ToolCall :=
+          { id := "call-3", title := "Run", kind := "execute", status := "pending"
+            content := #[.text "one\ntwo\n"] }
+        let texted := textRows (defaultView.queued 2 { request with call := ran })
+        let unfolded := (textRows (defaultView.toolCall ran none)).extract 1
         saw
             (lines ==
                 #["? claude-code in /work/example, conversation 2, ticket 1: Edit notes.txt",
@@ -195,8 +201,13 @@ def renderChecks : List Check :=
               bare ==
                 #["? claude-code in /work/example, conversation 2, ticket 1: Run",
                   "  input: (none)",
-                  "  options: allow-once (Yes), allow-session (Yes, for this session), reject (No)"])
-            s!"{lines}; bare {bare}" },
+                  "  options: allow-once (Yes), allow-session (Yes, for this session), reject (No)"] &&
+              texted ==
+                #["? claude-code in /work/example, conversation 2, ticket 1: Run",
+                  "  input: (none)", "  one", "  two",
+                  "  options: allow-once (Yes), allow-session (Yes, for this session), reject (No)"] &&
+              texted.extract 2 4 == unfolded)
+            s!"{lines}; bare {bare}; texted {texted}; unfolded {unfolded}" },
     { name :=
         "a config view built from the default with the message field replaced carries its span, link and fold at the message's place, and every other item and the header are exactly the default's"
       run := do
