@@ -146,11 +146,8 @@ def leavingLibraryQueue {α : Type} (body : IO α) : IO α := do
   let after ← Ffi.queued .editor
   if after > before then
     -- Taken off the queue, so the failure says what they were and no later
-    -- host takes them; `takeQueued` never parks.
-    let mut held := #[]
-    for _ in [0:after.toNat] do
-      let some event ← Ffi.takeQueued .editor | break
-      held := held.push (describeQueued event)
+    -- host takes them; `takeLibraryQueue` never parks.
+    let held := (← takeLibraryQueue).map describeQueued
     throw <|
         IO.userError
           s!"a stepped host's check posted to the library's editor queue: it held {before} events and then {after}: {held}"
