@@ -3588,15 +3588,18 @@ insert `x` at 1, 3 and 5; `C-t d`, `C-t e` and `C-t f` delete the bytes 0
 to 1, 2 to 4 and 3 to 4; `C-t g` (`apply-two`) inserts `y` at 1 and at 4
 as one transaction; `C-t u` undoes in the window's buffer; `C-t o`
 (`owner-write`) inserts `w` at 0 inside `writing`; `C-t w` (`append-w`)
-appends `W` to the generated part (`BufferId.appendRichText`); and `C-t p`
-and `C-t q` place the cursor at 4 and at 1. -/
+appends `W` to the generated part (`BufferId.appendRichText`); `C-t p`
+and `C-t q` place the cursor at 4 and at 1; and `C-t x` (`make-excerpt`)
+makes an excerpt buffer `tail-ex` of the bytes 2 to 5 of `tail`, `cde`, and
+shows it in the window, so its offsets 0 and 1 are `tail`'s 2 and 3. -/
 def editableTailKeys : Loop.Keys TestScheme.scheme :=
   dispatchKeys
     [("C-t m", invoke "make-tail"), ("C-t a", invoke "insert-1"), ("C-t b", invoke "insert-3"),
       ("C-t c", invoke "insert-5"), ("C-t d", invoke "delete-first"),
       ("C-t e", invoke "delete-across"), ("C-t f", invoke "delete-tail"),
       ("C-t g", invoke "apply-two"), ("C-t u", invoke "undo"), ("C-t o", invoke "owner-write"),
-      ("C-t w", invoke "append-w"), ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1")]
+      ("C-t w", invoke "append-w"), ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1"),
+      ("C-t x", invoke "make-excerpt")]
     [("make-tail", fun call => do
         if let .ok made← createBuffer "tail" "abcde" then
           discard <| made.setReadOnly true
@@ -3620,7 +3623,14 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
       ("append-w", fun call => do
         discard <| call.target.window.buffer.appendRichText { text := "W" }
         return none),
-      tailCursor "cursor-4" 4, tailCursor "cursor-1" 1]
+      tailCursor "cursor-4" 4, tailCursor "cursor-1" 1,
+      ("make-excerpt", fun call => do
+        let some tail ← findBuffer "tail" | return none
+        if let .ok excerpt←
+            createExcerptBuffer "tail-ex"
+              #[{ buffer := tail, start := 2, stop := 5, header := "" }] then
+          discard <| call.target.window.id.show excerpt
+        return none)]
 
 /-- The driver of the editable-tail checks once `C-t m` has made the buffer
 `tail`, with their keys and no job; `none` if making the state was
@@ -3640,10 +3650,11 @@ def tailShown (driver : TestDriver) : Option (String × Bool × Option Nat) := d
 (`Editor/State.lean`, "Buffers"; `Editor/Command/Dispatch.lean`, "Read-only
 buffers and excerpt sources"; `Editor/Loop.lean`, "What each event does"),
 on the loop's driver over the editor's models: an edit whose range starts in
-the generated part is refused, one in the tail is made, committed text is
-looked at the same way, an undo of a tail edit takes it back and one of a
-generated write is refused, and the owner writes the generated part inside
-`writing`. -/
+the generated part is refused, one in the tail is made, an edit through an
+excerpt of the buffer is looked at by its offset in the buffer, committed
+text is looked at the same way, an undo of a tail edit takes it back and
+one of a generated write is refused, and the owner writes the generated part
+inside `writing`. -/
 def editableTailChecks : List Check :=
   [{  name :=
         "an insert at 1, a delete of the first byte, a delete across the boundary and a transaction with one range in the generated part each end the command as giving up: the text is as it was, the echo area says the buffer is read-only, and the buffer stays read-only with its tail from 3"
@@ -3670,6 +3681,21 @@ def editableTailChecks : List Check :=
             tailShown (settledAfter made "C-t b") == some ("abcxde", true, some 3) &&
               tailShown (settledAfter made "C-t c") == some ("abcdex", true, some 3) &&
               tailShown (settledAfter made "C-t f") == some ("abce", true, some 3) },
+    { name :=
+        "through an excerpt of the bytes 2 to 5, an insert at the excerpt's 1, the boundary in the source, is made in the source's tail, and a delete of the excerpt's first byte, the source's 2, gives up saying the source is read-only, the source as it was"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let excerpted := settledAfter made "C-t x"
+            let inserted := settledAfter excerpted "C-t a"
+            let deleted := settledAfter excerpted "C-t d"
+            excerptRead excerpted "tail-ex" == some "cde" &&
+              excerptRead inserted "tail" == some "abcxde" &&
+              excerptRead inserted "tail-ex" == some "cxde" &&
+              excerptRead deleted "tail" == some "abcde" &&
+              echoOf deleted == some "delete-first: tail is read-only" },
     { name :=
         "a committed text with the cursor in the tail is inserted; with the cursor in the generated part it is dropped, and the echo area says the buffer is read-only"
       run :=

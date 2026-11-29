@@ -592,9 +592,10 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   delete across the boundary and a transaction with one range in the
   generated part each giving up with `<command>: <buffer> is read-only`
   and changing nothing, an insert at the boundary, one at the end and a
-  delete in the tail each made with the boundary where it was, committed
-  text inserted at a cursor in the tail and dropped at one in the
-  generated part, an undo of a tail edit taking it back, an undo of a
+  delete in the tail each made with the boundary where it was, an edit
+  through an excerpt of the buffer made at the boundary and refused before
+  it, by the offsets in the source, committed text inserted at a cursor in
+  the tail and dropped at one in the generated part, an undo of a tail edit taking it back, an undo of a
   generated write refused, and the owner's raw write inside `writing`
   made;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
