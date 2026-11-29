@@ -101,8 +101,8 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
 `dispatchCommandGivesUpChecks`, `dispatchCommandBreaksOffChecks`,
-`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `dispatchChecks`,
-`modeDispatchChecks`,
+`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `wheelChecks`,
+`dispatchChecks`, `modeDispatchChecks`,
 `candidateChecks`, `completionJobChecks`, `directoryChecks`,
 `laterLoopChecks`, `loopFileJobChecks`, `openFilesChecks`,
 `dispatchQuitChecks`, `systemQuitChecks`,
@@ -3738,11 +3738,12 @@ def lastEcho
   run.bind fun (_, scenes, _) => scenes.back?.map (·.echo)
 
 /-- Whether the last event of `events`, fed after the others from `start`
-under `pointerKeys`, ran nothing: the loop's state and the scheme's state
-are as the events before it left them, the echo area says what it said, and
-it published one scene. -/
-def pointerRanNothing (start : TextM EditorState) (events : List Event) : Bool :=
-  match dispatched pointerKeys events.dropLast start, dispatched pointerKeys events start with
+under `keys`, `pointerKeys` unless others are given, ran nothing: the
+loop's state and the scheme's state are as the events before it left them,
+the echo area says what it said, and it published one scene. -/
+def pointerRanNothing (start : TextM EditorState) (events : List Event)
+    (keys : Loop.Keys TestScheme.scheme := pointerKeys) : Bool :=
+  match dispatched keys events.dropLast start, dispatched keys events start with
   | some ((before, _), scenes, _), some ((after, _), more, _) =>
     let input (loop : TestLoop) : TestScheme.State × TestScheme.State := (loop.input, loop.atRest)
     after.state == before.state && decide (input after = input before) &&
@@ -3850,6 +3851,142 @@ def pointerPressChecks : List Check :=
           (pointerRanNothing (capturedStart ⟨0⟩ [("x", invoke "run")])
             [pressF5, pointerEvent 322.0 0.0]) }]
 
+/-- A wheel at `(x, y)` of the frame that turned `delta`, with `modifiers`
+held. -/
+def wheelEvent (x y : Float) (delta : WheelDelta) (modifiers : Modifiers := {}) : Event :=
+  .pointer { action := .wheel delta, x, y, button := none, modifiers }
+
+/-- The command `where` of the wheel checks: it says in the echo area the
+view of its target, the rows a wheel turned or `-` for none, the position
+under the pointer or `-` for none, and its keys as a key string. -/
+def saysWheeled : Dispatched := fun call => do
+  let rows := (call.wheelRows.map toString).getD "-"
+  let at_ := (call.pressedAt.map toString).getD "-"
+  message s!"wheel {call.target.window.id.index} {rows} {at_} {Key.notations call.keys}"
+  return none
+
+/-- The keys of the wheel checks: `<WheelDown>`, `<WheelUp>` and
+`C-<WheelDown>` bound to `where` (`saysWheeled`). -/
+def wheelKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("<WheelDown>", invoke "where"), ("<WheelUp>", invoke "where"),
+      ("C-<WheelDown>", invoke "where")]
+    [("where", saysWheeled)]
+
+/-- The pixel remainders the loop keeps after a run of the wheel checks, by
+view index. -/
+def wheelKept
+    (run :
+      Option ((TestLoop × Array (Loop.Stepped TestScheme.scheme)) × Array Scene × EditorModel)) :
+    Option (List (Nat × Float)) :=
+  run.map fun ((loop, _), _, _) => loop.wheel.toList.map fun (view, pixels) => (view.index, pixels)
+
+/-- The checks of a wheel in the loop (`Editor/Loop.lean`, "A wheel"), on
+the editor's models and the test scheme, whose keymap binds the wheel's
+keys, over `pointedStart`, whose views are at `x` 0 and 320 on the display
+model's cells of one pixel, so a text row is one pixel tall once a scene is
+published (`pressF5`): which key a wheel is stepped as, for which view, with
+how many rows, the remainder a trackpad's pixels keep and what clears it,
+and every wheel that is dropped. -/
+def wheelChecks : List Check :=
+  [{  name :=
+        "a notch down over the focused view runs the binding of <WheelDown> with that view's window as its target and three rows, and no position"
+      run :=
+        pure <|
+          match
+            dispatched wheelKeys [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 (-1.0))]
+              pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "wheel 1 3 - <WheelDown>" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name := "a notch up runs <WheelUp>, and with Keys.wheelRows of 5 a notch is five rows"
+      run :=
+        pure
+          (lastEcho
+                (dispatched wheelKeys [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 1.0)]
+                  pointedStart) ==
+              some "wheel 1 3 - <WheelUp>" &&
+            lastEcho
+                (dispatched { wheelKeys with wheelRows := 5 }
+                  [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 (-1.0))] pointedStart) ==
+              some "wheel 1 5 - <WheelDown>") },
+    { name :=
+        "a wheel over the unfocused view 0 runs with view 0 as its target and the focus left on view 1, and so does one over view 0's status row"
+      run :=
+        pure <|
+          match
+            dispatched wheelKeys [pressF5, wheelEvent 2.0 3.0 (.lines 0.0 (-1.0))] pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "wheel 0 3 - <WheelDown>" &&
+              loop.state.frame.focused == ⟨1⟩ &&
+              lastEcho
+                  (dispatched wheelKeys [pressF5, wheelEvent 2.0 478.0 (.lines 0.0 (-1.0))]
+                    pointedStart) ==
+                some "wheel 0 3 - <WheelDown>"
+          | none => false },
+    { name := "a wheel with control held is stepped as C-<WheelDown>"
+      run :=
+        pure
+          (lastEcho
+              (dispatched wheelKeys
+                [pressF5, wheelEvent 2.0 3.0 (.lines 0.0 (-1.0)) { control := true }]
+                pointedStart) ==
+            some "wheel 0 3 - C-<WheelDown>") },
+    { name :=
+        "pixels under a row run nothing and are kept for their view; one more that passes a row runs with one row and keeps what is left"
+      run :=
+        pure <|
+          let under :=
+            [pressF5, wheelEvent 2.0 3.0 (.pixels 0.0 (-0.25)),
+              wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))]
+          let past := under ++ [wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))]
+          pointerRanNothing pointedStart under.dropLast wheelKeys &&
+            pointerRanNothing pointedStart under wheelKeys &&
+            wheelKept (dispatched wheelKeys under pointedStart) == some [(0, 0.75)] &&
+            lastEcho (dispatched wheelKeys past pointedStart) == some "wheel 0 1 - <WheelDown>" &&
+            wheelKept (dispatched wheelKeys past pointedStart) == some [(0, 0.25)] },
+    { name :=
+        "a key clears every remainder, and so does a line wheel; the remainders of two views are kept apart"
+      run :=
+        pure <|
+          let part := wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))
+          wheelKept (dispatched wheelKeys [pressF5, part, pressF5] pointedStart) == some [] &&
+            wheelKept
+                (dispatched wheelKeys [pressF5, part, wheelEvent 322.0 3.0 (.lines 0.0 1.0)]
+                  pointedStart) ==
+              some [] &&
+            wheelKept
+                (dispatched wheelKeys [pressF5, part, wheelEvent 322.0 3.0 (.pixels 0.0 0.25)]
+                  pointedStart) ==
+              some [(0, 0.5), (1, -0.25)] },
+    { name := "a wheel that turns only across runs nothing"
+      run :=
+        pure
+          ([wheelEvent 2.0 3.0 (.pixels 20.0 0.0), wheelEvent 2.0 3.0 (.lines 1.0 0.0)].all
+            fun event => pointerRanNothing pointedStart [pressF5, event] wheelKeys) },
+    { name :=
+        "a wheel on the divider, outside the frame, inside the tab bar's view, while a prompt is open and while a key capture holds runs nothing"
+      run :=
+        pure <|
+          let down := WheelDelta.lines 0.0 (-1.0)
+          ([wheelEvent 318.0 3.0 down, wheelEvent 700.0 3.0 down, wheelEvent (-1.0) 3.0 down].all
+              fun event => pointerRanNothing pointedStart [pressF5, event] wheelKeys) &&
+            (match dispatched wheelKeys [pressF5] threeTabs with
+            | some ((loop, _), _, _) =>
+              match loop.state.tabBarRect? with
+              | some bar =>
+                pointerRanNothing threeTabs
+                  [pressF5,
+                    wheelEvent (Float.ofNat (bar.x + 2)) (Float.ofNat (bar.y + bar.height / 2))
+                      down]
+                  wheelKeys
+              | none => false
+            | none => false) &&
+            pointerRanNothing (promptedOver "x") [pressF5, wheelEvent 0.0 0.0 down] wheelKeys &&
+            pointerRanNothing (capturedStart ⟨0⟩ [("x", invoke "run")])
+              [pressF5, wheelEvent 322.0 0.0 down] wheelKeys }]
+
 /-- The checks of key dispatch in the loop (`Editor/Loop.lean`), on the
 editor's models: keys through the scheme and the commands they run,
 rollback, the interrupt, the slow-command log, a command's state requests,
@@ -3857,7 +3994,7 @@ what the loop gives up after a command, a command that gives up, a command
 that breaks off, a command that has another run inside it, the scheme's
 notice of a closed view, undo from a command, what a command is told of
 its view, the key hints: what they list, when and where they are
-shown, and the pending keys' segment, and a pointer press. -/
+shown, and the pending keys' segment, a pointer press and a wheel. -/
 def dispatchChecks : List Check :=
   dispatchKeyChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++ dispatchSlowChecks ++
     dispatchStateChecks ++
@@ -3873,7 +4010,8 @@ def dispatchChecks : List Check :=
     dispatchHintChecks ++
     keyHintLoopChecks ++
     keyCaptureLoopChecks ++
-    pointerPressChecks
+    pointerPressChecks ++
+    wheelChecks
 
 /-- What a step of the mode dispatch checks is handed: the active keymaps
 `registry` makes for the test scheme from the loop's state, and, for every

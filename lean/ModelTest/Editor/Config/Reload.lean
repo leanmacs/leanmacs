@@ -316,6 +316,15 @@ def reloadChecks : List Check :=
             dropped.keyHintDelay == none &&
             kept.keyHintDelay == some .never) },
     { name :=
+        "an install sets the wheel's rows per notch config sets, a later install that sets none goes back to none, the editor's own, and a rejected one changes nothing"
+      run :=
+        let (state, _) := reduceFrom themed [.requested, .finished (accepted ["a"] (wheelRows 1))]
+        let (dropped, _) := reduceFrom state [.requested, .finished (accepted ["a"] (pure ()))]
+        let (kept, _) := reduceFrom state [.requested, .finished (rejected "a")]
+        pure
+          (themed.wheelRows == none && state.wheelRows == some 1 && dropped.wheelRows == none &&
+            kept.wheelRows == some 1) },
+    { name :=
         "an install sets when the tab bar is shown as config chooses, a later install that chooses none goes back to none, the editor's own, and a rejected one changes nothing"
       run :=
         let (state, _) := reduceFrom themed [.requested, .finished (accepted ["a"] (tabBar .never))]

@@ -17,12 +17,6 @@ namespace EvilTest
 open Editor
 open Editor.Test
 
-/-- `driver` with a scene published, so that the last scene names the text
-its views show: a parse delivered, which changes no state and steps no
-scheme. -/
-def evilPublished (driver : EvilDriver) : EvilDriver :=
-  (driver.feed { event := .parsed, stamp := 0 }).1
-
 /-- `driver` fed a press of the primary button over the cell at `row` and
 `column` of the text of view `view`, as the last scene drew it: the pixel
 of that cell's top left, from the view's rectangle, its padding and the

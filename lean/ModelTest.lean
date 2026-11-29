@@ -231,8 +231,9 @@ The policy by which a view follows its cursor (`Editor/Scroll.lean`) is
 programs over the display port, and is checked on the display model alone
 (`scrollChecks`), with a view's scroll anchor and its cursor as offsets:
 which anchors are kept, how far one moves, the margin, what the policy
-costs in requests, and the anchors a scroll by rows and a scroll to the
-cursor's row place. Each row a check names is one the model answered, so no
+costs in requests, the anchors a scroll by rows and a scroll to the
+cursor's row place, and where a scroll pulls the cursor (`Scroll.pull`) so
+that the follow keeps the anchor. Each row a check names is one the model answered, so no
 check says where a text wraps.
 
 A command is tested the same way: as a property, a command that returns
@@ -533,7 +534,17 @@ registered command:
   a command refused after it edits is rolled back; and a secondary press,
   a release, a drag, a wheel, a press outside the frame, on a status row,
   on the divider, on the tab bar's view, while a prompt is open and while
-  a key capture holds run nothing.
+  a key capture holds run nothing;
+- `wheelChecks`: a wheel in the loop (`Loop.wheeled`): a notch over a view
+  runs the binding of `<WheelDown>` or `<WheelUp>` with that view's window
+  as its target and the rows (`Call.wheelRows`), three a notch or
+  `Keys.wheelRows`, the focus left where it was, over its status row too;
+  control held is `C-<WheelDown>`; a trackpad's pixels under a row run
+  nothing and are kept for their view (`Loop.wheel`) until one more passes
+  a row, a key and a line wheel clear them, and two views keep theirs
+  apart; and a wheel only across, on the divider, outside the frame, on
+  the tab bar's view, while a prompt is open and while a key capture holds
+  runs nothing.
 
 What the loop does with a scheme's report of a view is checked with a
 scheme written here, `switching`: the test scheme, with a report of each
@@ -1251,7 +1262,9 @@ need no model and no fake of a collaborator:
   primary press is the key `<PrimaryPress>` with its modifiers and no other
   pointer event is a key, a position's pixel is its floor and a negative or
   NaN one is none, the key's notation, and how a pointer event is
-  described;
+  described, a wheel's delta with it; the rows a wheel's line and pixel
+  deltas turn and the remainder they keep (`WheelDelta.rows`), and the
+  wheel's keys' notation;
 - `invocationChecks`: an invocation (`Editor/Invocation.lean`): two are
   compared by their command names and their arguments;
 - `keyCaptureChecks`: a key capture's walk (`Editor/KeyCapture.lean`): a

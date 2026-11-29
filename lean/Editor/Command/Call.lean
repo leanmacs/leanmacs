@@ -45,6 +45,12 @@ arguments, the keys that yielded it, and what the command acts on.
   focuses nothing for a press, so a command that should focus it does so
   itself (`ViewId.focus`). It is no argument, since a scheme's layout of
   the arguments is its own.
+- **The rows a wheel turned** (`Call.wheelRows`): for a command a wheel key
+  ran (`<WheelDown>`, `<WheelUp>`), how many rows the wheel turned, which
+  the loop converted from the wheel's delta (`Editor/Loop.lean`, "A
+  wheel"); none for every other call. Its direction is the key's. The
+  target is then the window under the pointer, and the loop scrolls,
+  focuses and moves nothing for a wheel: the command does what it is to.
 
 ## Where an addition goes
 
@@ -66,7 +72,7 @@ view it acts on. -/
 structure Call where
   /-- The window the command acts on and its buffer: the focused window's,
   when a key ran the command, and the window under the pointer when a
-  pointer press did. -/
+  pointer press or a wheel did. -/
   target : Target
   /-- The invocation's arguments, in order. -/
   arguments : List Argument := []
@@ -80,6 +86,9 @@ structure Call where
   /-- The byte offset in the target's buffer under the pointer, for a
   command a pointer press ran; none otherwise. -/
   pressedAt : Option Nat := none
+  /-- The rows a wheel turned, for a command a wheel key ran, in the key's
+  direction; none otherwise. -/
+  wheelRows : Option Nat := none
   deriving BEq, Repr
 
 /-- The count the call carries: its first argument when that is a natural

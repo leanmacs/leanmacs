@@ -1,0 +1,64 @@
+reload 1: installed, 1 files, 1 commands
+key arrived: <F5> F5 -
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: g KeyG -
+key arrived: g KeyG -
+scene 640x208, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+pointer arrived: wheel lines 0.000000,-1.000000 - 100.000000,50.000000 -
+scene 640x208, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 9, selections 15..15, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "6:1" +4, mode-line.secondary "30%" +4
+key arrived: g KeyG -
+key arrived: g KeyG -
+scene 640x208, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: j KeyJ -
+key arrived: w KeyW control
+key arrived: v KeyV -
+scene 640x208, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 15..15, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "6:1" +4, mode-line.inactive "30%" +4
+view 1 320,0 320x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 15..15, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "6:1" +4, mode-line.secondary "30%" +4
+divider 318,0 2x192 in window-divider
+pointer arrived: wheel lines 0.000000,-1.000000 - 100.000000,50.000000 -
+scene 640x208, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 9, selections 15..15, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "6:1" +4, mode-line.inactive "30%" +4
+view 1 320,0 320x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 15..15, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "6:1" +4, mode-line.secondary "30%" +4
+divider 318,0 2x192 in window-divider
+pointer arrived: wheel lines 0.000000,-1.000000 - 100.000000,50.000000 -
+scene 640x208, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 18, selections 24..24, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "9:1" +4, mode-line.inactive "45%" +4
+view 1 320,0 320x192: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19", scroll 0, selections 15..15, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "6:1" +4, mode-line.secondary "30%" +4
+divider 318,0 2x192 in window-divider

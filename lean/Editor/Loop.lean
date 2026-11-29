@@ -600,11 +600,58 @@ key"), and the loop runs it as it runs a key (`Loop.pointed`):
   a restart hands the session over, a pointer event is dropped with the
   rest of the input (`droppedWhileHanding`).
 
-Every other pointer event, and a press that is dropped, changes nothing
-and publishes a scene, as any event that does nothing.
+Every other pointer event but a wheel ("A wheel"), and a press that is
+dropped, changes nothing and publishes a scene, as any event that does
+nothing.
 
 Pinned by `ModelTest.pointerPressChecks`, on the test scheme, and on the
 headless host by the fixture `tests/headless/click/`.
+
+## A wheel
+
+A wheel is stepped as a key too, as Emacs binds `wheel-down` and
+`wheel-up` to `mwheel-scroll` (`Loop.wheeled`):
+
+- **The rows.** A line delta, a mouse's notches, turns its notches times
+  the rows per notch, `Keys.wheelRows`, which the host hands from config
+  (`wheelRows`, `Editor/Setup.lean`) or as the editor's 3
+  (`Loop.wheelRows`). A pixel delta, a trackpad's, is added to the
+  window's remainder (`Loop.wheel`), and turns the whole rows of the
+  default face's line height in it, as the last publish had the display
+  answer it (`EditorState.heights`, `Display.heights`); the pixels left are
+  kept. The conversion, its sign and its rounding are `WheelDelta.rows`'s
+  (`Editor/Event.lean`, "The pointer as a key"). Only `y` is read, so a
+  wheel that turns only across turns nothing.
+- **The remainder** is the loop's own, one entry per window with a part row
+  pending, and no field of the editor state: a command never reads it and
+  rollback does not restore it. Every key event clears it (`step`), and so
+  does every line delta. An entry for a view since closed is under a row,
+  and the next key clears it.
+- **The window** is the one under the pointer's pixel
+  (`EditorState.windowAt?`), its status row included: a wheel is no chrome
+  click, and the mode line is the window's, as Emacs scrolls a window
+  wheeled over its mode line. No position is resolved.
+- **The key** is `<WheelDown>` for rows down, later rows coming into view,
+  and `<WheelUp>` for rows up, with the pointer's modifiers held, stepped
+  for that window (`Loop.schemeKey`), never through the input method. The
+  invocation it yields runs with that window as its target and the rows, a
+  whole number, in `Call.wheelRows`, guarded and rolled back as every
+  command is.
+- **The core scrolls nothing, focuses nothing and moves no cursor for a
+  wheel.** The command the scheme binds does. Evil's pulls the cursor
+  inside the scroll margin as it scrolls (`Scroll.pull`), so the follow
+  before the next scene keeps the anchor it placed ("Following the
+  cursor").
+- **Dropped**, with nothing changed but a line delta's clearing of the
+  remainders, and a scene published: a wheel in no pixel of the frame, over
+  no window (a divider, the tab bar's view, the candidate list's or the
+  minibuffer's), while a prompt is open, while a key capture holds for the
+  focused view, and one that turns no whole row. While a restart hands the
+  session over it is dropped with the rest of the input
+  (`droppedWhileHanding`).
+
+Pinned by `ModelTest.wheelChecks`, on the test scheme, and on the headless
+host by the fixture `tests/headless/wheel/`.
 
 ## Reload from a command
 
@@ -932,7 +979,7 @@ is queued, and marks that event. What the loop does with the flag is here
 | `quitRequested` | Remembers that the system asked to quit (`EditorState.systemQuit`) and runs `quit` (`Quit.name`) with no arguments, as an invocation no key yielded (`Loop.invoke`), in the focused window: guarded, rolled back and published as every command is, and config's command of that name runs in its place. The step says stop when the editor leaves; otherwise the publish asks the frame `keepRunning` once ("Quit") |
 | `menu name` | Tells the scheme that a menu item named the command `name`, with no arguments, for the focused view (`InputScheme.invoked`), and runs the invocation it hands back as one no key yielded, in the focused window, with the report of the scheme's state it hands back: guarded, rolled back and published as every command is, and config's command of the name runs in its place. A name no command is registered under says so, as an invocation does. The scheme's states are then as after a key: a command that runs to its end keeps the state handed back, which is the state at rest when nothing is pending, and one that does not puts the scheme back at rest. A scheme that treats no menu item apart hands back the invocation and the state as they were, so the command `name` runs |
 | a key press | It goes to the buffer's input method when the method takes it ("Input methods"); otherwise, or once the method hands it on, it is stepped through the scheme, whose state the loop keeps ("The scheme"), and the invocation it yields, if it yields one, is run ("Running an invocation") |
-| `pointer` | A primary press over a window's text is stepped through the scheme as the key `<PrimaryPress>` for that window, and the invocation it yields is run with that window as its target and the position under the pointer (`Call.pressedAt`), guarded and rolled back as every command is ("A pointer press"). Every release, drag and wheel, a press of any other button, and a press outside the frame, over no window (the tab bar's view, the candidate list's, the minibuffer's or a divider), on a window's status row, while a prompt is open, while a key capture holds for the focused view, or over a window whose text the last scene named no snapshot of or whose hit the display refuses, changes nothing |
+| `pointer` | A primary press over a window's text is stepped through the scheme as the key `<PrimaryPress>` for that window, and the invocation it yields is run with that window as its target and the position under the pointer (`Call.pressedAt`), guarded and rolled back as every command is ("A pointer press"). A wheel over a window, its status row included, that turns a whole row is stepped as `<WheelDown>` or `<WheelUp>` for that window and run with the rows (`Call.wheelRows`); a pixel delta's part row is kept for the window, and a key or a line delta clears every one ("A wheel"); a wheel outside the frame, over no window, while a prompt is open or a key capture holds, or that turns no whole row, changes nothing else. Every release and drag, a press of any other button, and a press outside the frame, over no window (the tab bar's view, the candidate list's, the minibuffer's or a divider), on a window's status row, while a prompt is open, while a key capture holds for the focused view, or over a window whose text the last scene named no snapshot of or whose hit the display refuses, changes nothing |
 | a key release, the press of a modifier by itself, `windowOpened`, `compositionEnabled`, a message, a completion | Nothing |
 | `parsed` | Nothing; the scene is published, laid out with the tree the library delivered, so a highlighted text is drawn with its new highlights, which replace the old ones only then (`Editor/Highlight.lean`) |
 
@@ -1695,6 +1742,12 @@ structure Loop (scheme : InputScheme) where
   /-- The host clock's milliseconds at the last publish, once there was
   one. -/
   publishedAt : Option Nat := none
+  /-- The pixels each window's trackpad turned short of a row, signed,
+  positive downwards: one entry a window with a part row pending ("A
+  wheel", in the module docs). Every key and every line wheel clears it. It
+  is input state and no editor state, so a command never reads it and
+  rollback does not restore it. -/
+  wheel : Array (ViewId × Float) := #[]
 
 /-- What the loop does after a step. -/
 inductive Loop.Next where
@@ -1733,6 +1786,13 @@ benchmark (`mise run prompt-bench`, `docs/design/concurrency.md`,
 measured whose key's 99th percentile, listed inline, was under 1 ms. -/
 def Loop.inlineMatches : Nat :=
   250
+
+/-- The editor's rows per notch of a mouse wheel when config sets none
+(`wheelRows`, `Editor/Setup.lean`): how many rows one notch scrolls ("A
+wheel", in the module docs). A loop handed none (`Loop.Keys.wheelRows`)
+scrolls this many too. -/
+def Loop.wheelRows : Nat :=
+  3
 
 /-- What a step is handed beside the loop and the event: what the keys are
 looked up in, and what an invocation runs. It is rebuilt by the caller for
@@ -1793,6 +1853,11 @@ structure Loop.Keys (scheme : InputScheme) where
   made in the publish, on the editor thread; more are matched by a job of
   the loop's own ("Prompts", in the module docs). -/
   inlineMatches : Nat := Loop.inlineMatches
+  /-- How many rows a notch of a mouse wheel scrolls ("A wheel", in the
+  module docs). The host hands config's setting (`wheelRows`,
+  `Editor/Setup.lean`) or the editor's own, `Loop.wheelRows`
+  (`Headless.Running.keys`), which a loop handed none has too. -/
+  wheelRows : Nat := Loop.wheelRows
   /-- The displays a prompt's listing is shown with, chosen by its category
   (`Editor/Completion/Display.lean`): the host hands the registry's,
   config's choices or the display registered first for every category
@@ -3389,12 +3454,14 @@ command up, and runs it (`dispatch`) with the focused window, the
 invocation's arguments, the keys, and `report`, what the scheme says of the
 focused view. With `view?` given, the window of that view is the target in
 place of the focused one, as for a pointer press, whose position under the
-pointer is `pressedAt` (`Call.pressedAt`). It is not refused: a name with
+pointer is `pressedAt` (`Call.pressedAt`), and a wheel, whose rows are
+`wheelRows` (`Call.wheelRows`). It is not refused: a name with
 no command and a state with no such window are each said in the echo area,
 as what became of a command that did not run to its end is. -/
 def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (typed : List Key)
     (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[])
-    (view? : Option ViewId := none) (pressedAt : Option Nat := none) : EditorM Ran := do
+    (view? : Option ViewId := none) (pressedAt : Option Nat := none)
+    (wheelRows : Option Nat := none) : EditorM Ran := do
   let state := { state with echo := "" }
   let name := invocation.command
   let some command :=
@@ -3407,7 +3474,8 @@ def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (ty
   let some target :=
     target? | return { state := said state name "no window is focused", ending := .noWindow }
   dispatch keys state name
-      (command { target, arguments := invocation.arguments, keys := typed, report, pressedAt })
+      (command
+        { target, arguments := invocation.arguments, keys := typed, report, pressedAt, wheelRows })
       keyBindings
 
 /-- What a step that ran a command hands back, before its scene is
@@ -3463,14 +3531,15 @@ def captured (keys : Keys scheme) (loop : Loop scheme) (capture : KeyCapture) (k
 
 /-- One key through the scheme, for `view`, the focused view unless another
 is given, and the invocation it yields, if it yields one, run (`run`) with
-`view`'s window as its target and `pressedAt` as the position under the
-pointer (`Call.pressedAt`): what the step hands back, with the loop after
+`view`'s window as its target, `pressedAt` as the position under the
+pointer (`Call.pressedAt`) and `wheelRows` as the rows a wheel turned
+(`Call.wheelRows`): what the step hands back, with the loop after
 them, whose scene is not yet published. The keys the command is told of
 are what the scheme reported as pending before the key, then the key's
 chord, and the report it is told of is the scheme's of `view` in its state
 after the key: the key that enters a state of the scheme's runs its command
-in that state. A pointer press is stepped so, for the view under the
-pointer ("A pointer press", in the module docs).
+in that state. A pointer press and a wheel are stepped so, for the view
+under the pointer ("A pointer press" and "A wheel", in the module docs).
 
 The scheme's state after the key is kept, and it is the state at rest from
 then on, when the invocation ran to its end, or when the key yielded
@@ -3478,8 +3547,8 @@ nothing and left nothing pending. When the invocation did not run to its
 end the scheme goes back to its state at rest: it is as it was before the
 first key of the sequence. -/
 def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key)
-    (view : ViewId := loop.state.frame.focused) (pressedAt : Option Nat := none) :
-    EditorM (Stepped scheme) := do
+    (view : ViewId := loop.state.frame.focused) (pressedAt : Option Nat := none)
+    (wheelRows : Option Nat := none) : EditorM (Stepped scheme) := do
   let before := scheme.pending loop.input
   let (input, yielded) := scheme.step (keys.maps loop.state) view loop.input key
   let some invocation := yielded |
@@ -3490,7 +3559,7 @@ def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key)
         next := .continue, key := some (view, none) }
   let ran ←
     run keys loop.state invocation (before ++ [key.chord]) (scheme.report input view)
-        (keyBindingsIn keys loop.state input) (some view) pressedAt
+        (keyBindingsIn keys loop.state input) (some view) pressedAt wheelRows
   -- The key typed its text where typing was text before it and after it,
   -- outside the minibuffer, and its command ran to its end.
   let typed :=
@@ -4192,17 +4261,53 @@ def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) : EditorM (Option Nat
         area.positionAt anchor.offset (x - rect.x) (y - rect.y)
   return (answer : Except TextError Nat).toOption
 
-/-- A pointer event, stepped and published ("A pointer press", in the module
-docs): a primary press over a window's text is the key it is
-(`Pointer.key?`), stepped through the scheme for the window under the
-pointer (`EditorState.windowAt?`), and the invocation it yields is run with
-that window as its target and the position under the pointer (`hitAt`), as
-`schemeKey` runs a key's: the buffer's input method never sees it. Every other pointer event, and a press that is in no
-pixel of the frame, over no window's text, made while a prompt is open or
-while a key capture holds for the focused view, publishes with nothing
-changed. -/
+/-- A wheel that turned `delta`, stepped and published ("A wheel", in the
+module docs): a line delta first clears every pixel remainder; the rows it
+turns for the window under the pointer (`EditorState.windowAt?`), whatever
+its row, are `WheelDelta.rows` with `keys.wheelRows` per notch, the text
+row's height the last publish measured and that window's remainder, and the
+remainder left is kept for it. Turned rows step `<WheelDown>` or
+`<WheelUp>`, with the pointer's modifiers, through the scheme for that
+window, and the invocation it yields runs with that window as its target
+and the rows (`Call.wheelRows`), as `schemeKey` runs a key's: the buffer's
+input method never sees it. A wheel in no pixel of the frame, over no window, while a prompt is open or a key capture holds
+for the focused view, and one that turns no whole row, publishes with
+nothing else changed. -/
+def wheeled (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) (delta : WheelDelta) :
+    EditorM (Stepped scheme) := do
+  -- A line delta is a row-delta event: every part row pending is dropped.
+  let loop := if delta matches .lines .. then { loop with wheel := #[] } else loop
+  let unchanged (loop : Loop scheme) : EditorM (Stepped scheme) :=
+    ({ loop, next := .continue } : Stepped scheme).published keys
+  let some (x, y) := pointer.pixels? | unchanged loop
+  if
+      loop.state.minibufferView?.isSome ||
+        (loop.state.captureFor? loop.state.frame.focused).isSome then
+    return ← unchanged loop
+  let some view := loop.state.windowAt? x y | unchanged loop
+  let kept := ((loop.wheel.find? (·.1 == view)).map (·.2)).getD 0.0
+  let (rows, remainder) := delta.rows keys.wheelRows loop.state.heights.text kept
+  let others := loop.wheel.filter (·.1 != view)
+  let loop :=
+    { loop with wheel := if remainder == 0.0 then others else others.push (view, remainder) }
+  if rows == 0 then
+    return ← unchanged loop
+  let key := if rows > 0 then Key.wheelDown pointer.modifiers else Key.wheelUp pointer.modifiers
+  (← loop.schemeKey keys key view (wheelRows := some rows.natAbs)).published keys
+
+/-- A pointer event, stepped and published ("A pointer press" and "A wheel",
+in the module docs): a wheel is handed to `wheeled`; a primary press over a
+window's text is the key it is (`Pointer.key?`), stepped through the scheme
+for the window under the pointer (`EditorState.windowAt?`), and the
+invocation it yields is run with that window as its target and the position
+under the pointer (`hitAt`), as `schemeKey` runs a key's: the buffer's input
+method never sees either. Every other pointer event, and a press that is in no pixel of the frame, over no window's text,
+made while a prompt is open or while a key capture holds for the focused
+view, publishes with nothing changed. -/
 def pointed (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) :
     EditorM (Stepped scheme) := do
+  if let .wheel delta := pointer.action then
+    return ← loop.wheeled keys pointer delta
   let unchanged : EditorM (Stepped scheme) :=
     ({ loop, next := .continue } : Stepped scheme).published keys
   let some key := pointer.key? | unchanged
@@ -4220,13 +4325,16 @@ whether to go on: stop, once the editor leaves ("Quit", in the module
 docs). A queue's quit stops the loop and publishes nothing; a window's
 close request is a quit by `q`'s rule (`Quit.closeRequested`), run as a
 delivered command is (`deliver`). A key press is stepped through the scheme, and the invocation it
-yields is run (`stepped?`, `key`), and so is a primary press, as its key,
-for the window under the pointer (`pointed`). A handler that is refused leaves the
-state as it was, with the refusal in the echo area. The step itself is not
-refused: the publish puts a refusal of its own in the echo area too ("When
-publishing is refused", in the module docs). -/
+yields is run (`stepped?`, `key`), and so are a primary press and a wheel,
+as their keys, for the window under the pointer (`pointed`). Every key
+event clears the wheel's pixel remainders ("A wheel"). A handler that is
+refused leaves the state as it was, with the refusal in the echo area. The
+step itself is not refused: the publish puts a refusal of its own in the
+echo area too ("When publishing is refused", in the module docs). -/
 def step (keys : Keys scheme) (loop : Loop scheme) (event : Event) : EditorM (Stepped scheme) := do
   let loop := loop.keyedBy keys
+  -- A key is a row-delta event: every part row a trackpad left is dropped.
+  let loop := if event matches .key .. then { loop with wheel := #[] } else loop
   -- While a restart hands the session over, the user's input is dropped and
   -- the hand-over is said again: no edit follows the index it writes.
   if loop.state.restore.handing.isSome && droppedWhileHanding event then

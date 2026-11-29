@@ -484,7 +484,8 @@ event <source id> <code>  (an event from the library's scripted source)
 key arrived: <logical> <physical> <modifiers>
                           (a key press from the window, `Key.describe`)
 pointer arrived: <action> <button> <x>,<y> <modifiers>
-                          (a pointer event from the window, `Pointer.describe`)
+                          (a pointer event from the window, `Pointer.describe`;
+                          a wheel's action is `wheel <lines|pixels> <dx>,<dy>`)
 commands: <names>
 text <index>: <quoted text>
 store <name> v<version>: <value>
@@ -635,14 +636,21 @@ echo area (`Running.said`). No script directive sends them.
 `settle`, `settle <milliseconds>`, `join [<seconds>]`, `idle`,
 `journal`, `journalled`, `indexed [<seconds>]`, `installed`,
 `highlights`, `restarted [<seconds>]`, `key <logical> <physical> <modifiers>`,
-`pointer <action> <button> <x> <y> <modifiers>`, `commit <text>` and
+`pointer <action> <button> <x> <y> <modifiers>`,
+`wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>`, `commit <text>` and
 `resize <width> <height>` are the driver's own. A `pointer` sends a pointer
 event as the window would (`Driven.point`): its action is `press`, `drag`
-or `release` (the wheel is no directive's), its button `primary`,
+or `release` (a wheel is the `wheel` directive's), its button `primary`,
 `secondary`, `middle`, `back`, `forward` or a number, its position two
 whole numbers of physical pixels, and its modifiers as `key` takes them;
 the host prints `pointer arrived: ` and the event (`Pointer.describe`) as
-it takes it. A
+it takes it. A `wheel` sends a wheel the same way, with no button: in
+`lines`, a mouse's notches, or `pixels`, a trackpad's, by two signed
+decimals across and down (`signedDecimal?`: an optional `-`, digits, and an
+optional `.` and digits), a negative `dy` bringing later rows into view
+(`Editor/Event.lean`, "The pointer as a key"), at two whole numbers of
+physical pixels, with the modifiers; it prints as a pointer does, such as
+`pointer arrived: wheel lines 0.000000,-1.000000 - 100.000000,50.000000 -`. A
 `highlights` settles, waits for the library to deliver the tree of the
 snapshot the focused view of the last scene shows (`Progress.focused`,
 `Collaborators.treeDelivery`, whose real one, `TreeDelivery.real`, is
@@ -1860,7 +1868,8 @@ the fuzzy style (`Config.Registry.matching`); and the completion displays
 config chose by category over the registry's displays, or the minibuffer
 display (`Config.Registry.displaying`); the registry's prefix names, for
 the key hints (`Config.Registry.prefixName?`), and the key hint delay
-config set, or the editor's 500 milliseconds (`Loop.keyHintDelay`); and
+config set, or the editor's 500 milliseconds (`Loop.keyHintDelay`); the
+wheel's rows per notch config set, or the editor's 3 (`Loop.wheelRows`); and
 `now`, the job clock's milliseconds (`Job.Timers.now`), which times what is
 viewed of a tracked excerpt (`Loop.Keys.now`). It is made for each window
 event, so a reload changes it between two events. -/
@@ -1877,6 +1886,7 @@ def keys (collaborators : Collaborators β σ scheme) (running : Running β σ s
     displaying := running.config.registry.displaying
     prefixNames := running.config.registry.prefixName? scheme
     keyHintDelay := running.config.keyHintDelay.getD (.after Loop.keyHintDelay), now
+    wheelRows := running.config.wheelRows.getD Loop.wheelRows
     stores :=
       { revision := running.config.cellsRevision
         cells := Thunk.mk fun _ => running.config.keptCells }
@@ -3662,13 +3672,15 @@ def keyDirective? (line : String) : Except String Directive :=
   | _ => .error s!"`{line}` is not a key: expected key <logical> <physical> <modifiers>"
 
 /-- The pointer action a `pointer` directive names: `press`, `drag` or
-`release`. The wheel is not a directive's. -/
+`release`. A wheel is the `wheel` directive's (`wheelDirective?`). -/
 def pointerAction? (part : String) : Except String PointerAction :=
   match part with
   | "press" => .ok .press
   | "drag" => .ok .drag
   | "release" => .ok .release
-  | _ => .error s!"`{part}` is not a pointer action: expected press, drag or release"
+  | _ =>
+    .error
+      s!"`{part}` is not a pointer action: expected press, drag or release; a wheel is the wheel directive's, wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>"
 
 /-- The button a `pointer` directive names: `primary`, `secondary`,
 `middle`, `back`, `forward`, or the platform's number for another. -/
@@ -3707,6 +3719,56 @@ def pointerDirective? (line : String) : Except String Directive :=
     return .pointer { action, x, y, button := some button, modifiers }
   | _ =>
     .error s!"`{line}` is not a pointer: expected pointer <action> <button> <x> <y> <modifiers>"
+
+/-- A delta a `wheel` directive names: a signed decimal, an optional `-`,
+digits, and an optional `.` followed by digits, as a `Float`. -/
+def signedDecimal? (part : String) : Except String Float :=
+  let problem := s!"`{part}` is not a delta: expected a signed decimal, such as -1 or 2.5"
+  let negative := part.startsWith "-"
+  let rest := if negative then (part.drop 1).toString else part
+  let digits (text : String) : Bool := !text.isEmpty && text.all Char.isDigit
+  let magnitude? : Option Float :=
+    match rest.splitOn "." with
+    | [whole] => if digits whole then some (Float.ofNat whole.toNat!) else none
+    | [whole, fraction] =>
+      if digits whole && digits fraction then
+        some (Float.ofScientific (whole ++ fraction).toNat! true fraction.length)
+      else none
+    | _ => none
+  match magnitude? with
+  | some magnitude => .ok (if negative then -magnitude else magnitude)
+  | none => .error problem
+
+/-- The unit a `wheel` directive names its delta in: `lines`, a mouse's
+notches, or `pixels`, a trackpad's. -/
+def wheelUnit? (part : String) : Except String (Float → Float → WheelDelta) :=
+  match part with
+  | "lines" => .ok .lines
+  | "pixels" => .ok .pixels
+  | _ => .error s!"`{part}` is not a wheel's unit: expected lines or pixels"
+
+/-- The pointer event a `wheel` directive's line names after its keyword: a
+wheel that turned in `lines` or `pixels`, by two signed decimals across and
+down (`signedDecimal?`), at the position as two whole numbers of physical
+pixels, with the modifiers, as `key` takes them, and no button. -/
+def wheelDirective? (line : String) : Except String Directive :=
+  match ((line.drop 6).trimAscii.toString.splitOn " ").filter (!·.isEmpty) with
+  | [unit, dx, dy, x, y, held] => do
+    let unit ← wheelUnit? unit
+    let dx ← signedDecimal? dx
+    let dy ← signedDecimal? dy
+    let x ← pixel? x
+    let y ← pixel? y
+    let modifiers ← modifiers? held
+    return .pointer { action := .wheel (unit dx dy), x, y, button := none, modifiers }
+  | _ =>
+    .error s!"`{line}` is not a wheel: expected wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>"
+
+/-- The pointer directive `line` is, a `pointer` or a `wheel`, or what is
+wrong with it; none for a line that is neither. -/
+def pointerLine? (line : String) : Option (Except String Directive) :=
+  if line == "pointer" || line.startsWith "pointer " then some (pointerDirective? line)
+  else if line == "wheel" || line.startsWith "wheel " then some (wheelDirective? line) else none
 
 /-- The resize a `resize` directive's line names after its keyword: a width
 and a height, two numbers of physical pixels. -/
@@ -3763,8 +3825,7 @@ def directive? (line : String) : Except String (Option Directive) :=
               else
                 if line.startsWith "key " then some <$> keyDirective? line
                 else
-                  if line == "pointer" || line.startsWith "pointer " then
-                    some <$> pointerDirective? line
+                  if let some read := pointerLine? line then some <$> read
                   else
                     if line == "scene" then .ok (some (.request .scene))
                     else
@@ -3832,7 +3893,7 @@ def directive? (line : String) : Except String (Option Directive) :=
                                                         s!"`{line}` is not an advance: expected advance <milliseconds>, one number"
                                                   else
                                                     .error
-                                                      s!"`{line}` is not a directive: expected reload, run <name>, spawn <name>, show, workspaces, scene, published, agree, settle, settle <milliseconds>, join [<seconds>], idle, advance <milliseconds>, journal, journalled, indexed [<seconds>], installed, highlights, abort, restarted [<seconds>], key <logical> <physical> <modifiers>, pointer <action> <button> <x> <y> <modifiers>, commit <text> or resize <width> <height>"
+                                                      s!"`{line}` is not a directive: expected reload, run <name>, spawn <name>, show, workspaces, scene, published, agree, settle, settle <milliseconds>, join [<seconds>], idle, advance <milliseconds>, journal, journalled, indexed [<seconds>], installed, highlights, abort, restarted [<seconds>], key <logical> <physical> <modifiers>, pointer <action> <button> <x> <y> <modifiers>, wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>, commit <text> or resize <width> <height>"
 
 /-- A directive of a script, and the line it is on. -/
 structure Line where

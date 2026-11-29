@@ -933,6 +933,21 @@ def setupChecks : List Check :=
             refusal twice == some Config.Registrations.keyHintDelayTwice &&
             Config.Registrations.keyHintDelayTwice == "the key hint delay is set twice") },
     { name :=
+        "a setup's rows per notch of the wheel are collected; a setup that sets none has none; 0 is refused with wheelRowsZero, and setting it twice is refused with a message that says so"
+      run :=
+        let twice : SetupM Unit := do
+          wheelRows 1
+          wheelRows 5
+        pure
+          ((Config.Registrations.ofSetup (wheelRows 1)).toOption.map (·.wheelRows) ==
+              some (some 1) &&
+            (Config.Registrations.ofSetup (command "x" (makes "1"))).toOption.map (·.wheelRows) ==
+              some none &&
+            refusal (wheelRows 0) == some wheelRowsZero &&
+            wheelRowsZero == "the wheel's rows per notch must be at least 1" &&
+            refusal twice == some Config.Registrations.wheelRowsTwice &&
+            Config.Registrations.wheelRowsTwice == "the wheel's rows per notch are set twice") },
+    { name :=
         "a setup's title bar is collected, a setup that chooses none has none, and one that chooses it twice is refused with a message that says so"
       run :=
         let twice : SetupM Unit := do

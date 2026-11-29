@@ -93,6 +93,16 @@ def schemeChecks : List Check :=
             Key.primaryPress.printed? == none &&
             !(keys "a <Escape> C-x <ArrowLeft>").any (·.isPrimaryPress)) },
     { name :=
+        "a key is a wheel when its logical key is <WheelDown> or <WheelUp>, whatever modifiers are held, and prints nothing; no keyboard key and no press is one"
+      run :=
+        pure
+          (Key.wheelDown.isWheel && Key.wheelUp.isWheel &&
+            (Key.wheelDown { control := true }).isWheel &&
+            Key.wheelDown.printed? == none &&
+            Key.wheelUp.printed? == none &&
+            !Key.primaryPress.isWheel &&
+            !(keys "a <Escape> C-x <ArrowDown>").any (·.isWheel)) },
+    { name :=
         "a scheme that holds no binding to states of its own binds a key given states as it binds one to the command name"
       run := pure (schemeStateBinding == schemeCommandBinding) },
     { name :=

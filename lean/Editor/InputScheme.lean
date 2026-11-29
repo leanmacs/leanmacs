@@ -68,7 +68,11 @@ by `step` as any key is (`Editor/Event.lean`, "The pointer as a key";
 `Editor/Loop.lean`, "A pointer press"), and a scheme that treats it apart,
 as the Vim scheme begins afresh at one, reads it here. A scheme that binds
 it reads the position under the pointer from the command's call
-(`Call.pressedAt`), never from the key.
+(`Call.pressedAt`), never from the key. So is whether a key is a wheel
+(`Key.isWheel`): the loop steps a wheel as `<WheelDown>` or `<WheelUp>`
+for the view under the pointer (`Editor/Loop.lean`, "A wheel"), and a
+scheme that binds one reads the rows it turned from the command's call
+(`Call.wheelRows`), never from the key.
 
 A scheme also says what a key bound to a command name is (`command`): the
 binding, of its own type, that runs the command of that name. So whoever
@@ -475,6 +479,13 @@ held with it. It is the key's own, so every scheme that treats a press apart
 reads it here. -/
 def Key.isPrimaryPress (key : Key) : Bool :=
   key.logical == .named .primaryPress
+
+/-- Whether `key` is a wheel's: its logical key is `<WheelDown>` or
+`<WheelUp>` (`NamedKey.wheelDown`, `NamedKey.wheelUp`), whatever modifiers
+are held with it. It is the key's own, so every scheme that treats a wheel
+apart reads it here. -/
+def Key.isWheel (key : Key) : Bool :=
+  key.logical == .named .wheelDown || key.logical == .named .wheelUp
 
 /-- Steps `scheme` from `state` through `keys`, each a key for `view`: the
 state it is left in, and what each key yielded, one entry a key, in order. -/

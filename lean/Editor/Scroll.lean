@@ -82,6 +82,35 @@ A command that scrolls asks here where its anchor goes, in the same way:
 Each answers none in a view that shows no row. None of them reads the
 margin: the follow that comes before the next scene holds it.
 
+## Pulling the cursor after a scroll
+
+A scroll that moves the anchor alone, as the wheel's does, would be undone
+by that follow wherever the cursor is left outside the margin: the follow
+brings the cursor's row back into view. So such a command asks where the
+cursor goes (`Scroll.pull`) and moves it there, and the follow then keeps
+the anchor it placed, as Vim's `C-e` and `C-y` pull the cursor with
+`scrolloff`.
+
+- **The row** is the one nearest the cursor's own that holds the margin in
+  force: row `m` of the rows shown for a cursor too high, or above them,
+  and row `size - 1 - m` of the `size` rows shown for one too low, or below
+  them. `m` is the follow's margin in force: at most half the rows the view
+  fits, as set in a view that shows its whole text, and giving way at the
+  text's start and end ("The margin").
+- **The x** is the cursor's own: a move of no lines with no goal answers it,
+  and a move of no lines from the target row's start with that goal answers
+  the position (`Editor/Display/Contract.lean`: a move of no lines given a
+  goal goes to that x of its row). The caller rests it.
+- **None** where the margin holds, in a view that shows no row, and for a
+  cursor too high when the first row shown is the text's first, where the
+  follow keeps the anchor too.
+
+It shares the follow's reading of where the cursor is and of the margin in
+force (`Scroll.held`), so the two cannot drift: the follow after a pull
+keeps the anchor, which `ModelTest.scrollChecks` holds from every anchor
+that shows a full view and every cursor, with a fold and with blocks.
+`Scroll.down` and `Scroll.up` still read no margin.
+
 ## A view that shows its whole text
 
 How many rows a view has room for is not asked of the display: it answers
@@ -183,7 +212,10 @@ A scroll by rows is one move going up and two going down, after the rows
 the view fits, which its caller asks. A scroll to the cursor's row is one
 request to the top, and two to the middle and to the bottom; to the
 middle it is two more where the anchor would leave the text's first row,
-which ask whether the view shows its whole text.
+which ask whether the view shows its whole text. A pull asks what the
+follow asks up to the margin in force (the table's first five rows, less
+the move that places an anchor), and two moves more where it moves the
+cursor.
 
 Not done: answering "is the cursor shown" from the rows shown alone, which
 would write the display's wrap rule here for one request a view; and
@@ -335,13 +367,41 @@ def whole (area : Area) (fitted : Array Display.Row) : DisplayM Bool := do
 
 end Area
 
-/-- The follow policy (the module docs): where to place the scroll anchor of
-a view that shows `shown` from its anchor, so that the row of the cursor at
-`head` is among the rows shown with `margin` rows kept each side of it; none
-to keep the anchor. `shown` is `area.rows` from the anchor, which the caller
-asks. -/
-def follow (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
-    DisplayM (Option Nat) := do
+/-- Where the cursor's row is in a view whose margin in force it does not
+hold, as the follow and the pull read it (`held`): the first row shown, the
+cursor's row, its index among the rows shown, the rows of the text below
+it, the rows the view fits, the margin in force, and whether it is too high
+or above the rows shown. -/
+structure Held where
+  /-- The first row shown. -/
+  first : Display.Row
+  /-- The cursor's row: the first row the display answers from the cursor. -/
+  row : Display.Row
+  /-- Where the cursor's row is among the rows shown, if it is one of them. -/
+  index : Option Nat
+  /-- How many rows of the text are below the cursor's row, as far as the view
+  is tall. -/
+  below : Nat
+  /-- How many rows the view fits: the rows it shows from the text's start,
+  or, with no margin, the rows it shows. -/
+  size : Nat
+  /-- The margin in force: at most half the rows the view fits, or as set in
+  a view that shows its whole text (the module docs, "The margin"). -/
+  margin : Nat
+  /-- Whether the cursor's row is nearer the top than the margin, or above
+  the rows shown; otherwise it is too near the bottom, or below them. -/
+  high : Bool
+  deriving DecidableEq, Repr
+
+/-- Where the cursor at `head` is in a view that shows `shown` from its
+anchor, kept `margin` rows from each edge: none where the view shows no row,
+and where the cursor's row holds the margin in force, so that nothing is to
+move; otherwise where it is (`Held`). It is the one computation of the
+margin in force, so the follow and the pull (`follow`, `pull`) cannot drift
+apart. Where the margin as set holds, it asks only the rows from the
+cursor. -/
+def held (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
+    DisplayM (Option Held) := do
   -- A view that shows no row has none to show the cursor in.
   let some first := shown[0]? | return none
   -- The rows from the cursor: the first is the cursor's row, and the rest
@@ -386,6 +446,17 @@ def follow (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat)
     match index with
     | some index => index < margin
     | none => row.start < first.start
+  return some { first, row, index, below, size, margin, high }
+
+/-- The follow policy (the module docs): where to place the scroll anchor of
+a view that shows `shown` from its anchor, so that the row of the cursor at
+`head` is among the rows shown with `margin` rows kept each side of it; none
+to keep the anchor. `shown` is `area.rows` from the anchor, which the caller
+asks. -/
+def follow (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
+    DisplayM (Option Nat) := do
+  let some held ← held area margin shown head | return none
+  let { first, row, below, size, margin, high, .. } := held
   -- At the text's start there is no row above to show.
   if high && first.start == 0 then
     return none
@@ -432,6 +503,35 @@ where
       if next == anchor then
         return anchor
       settle area after cursor fuel next
+
+/-- Where to move the cursor at `head` of a view that shows `shown` from its
+anchor so that the follow with the same `margin` keeps that anchor (the
+module docs, "Pulling the cursor after a scroll"): the position at the
+cursor's x of the row nearest its own that holds the margin in force, row
+`margin` of the rows shown for a cursor too high, and row `shown.size - 1 -
+margin` for one too low; none to leave it. None in a view that shows no
+row, where the margin holds, and for a cursor too high when the first row
+shown is the text's first, where the follow keeps the anchor too. The
+position is the one before resting: the caller rests it. `shown` is
+`area.rows` from the anchor, which the caller asks. -/
+def pull (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
+    DisplayM (Option Nat) := do
+  let some held ← held area margin shown head | return none
+  -- At the text's start the margin gives way, and the follow keeps the
+  -- anchor.
+  if held.high && held.first.start == 0 then
+    return none
+  let index := if held.high then held.margin else shown.size - 1 - held.margin
+  let some target := shown[min index (shown.size - 1)]? | return none
+  -- Two moves of no lines: the first answers the cursor's x, the second the
+  -- position at that x of the target row.
+  let move (position : Nat) (goal : Option Nat) : DisplayM Display.Moved :=
+    Display.linesFrom
+      { snapshot := area.snapshot, width := area.width, across := area.padding.across,
+        gutter := area.padding.gutter
+        position, lines := 0, goal, folds := area.folds }
+  let x ← move head none
+  return some (← move target.start (some x.goal)).position
 
 /-- How far a scroll by rows goes. -/
 inductive Amount where

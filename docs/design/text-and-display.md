@@ -3358,7 +3358,11 @@ view (`Display.positionAt`, `DisplayRequest.hit`; mouse support's phase
 1), which is what a click lands on. A primary press is resolved with it
 (`Loop.hitAt`, mouse support's phase 2): in the window under the pointer,
 from its scroll anchor, with the snapshot of its text the last scene named,
-so the position is the one the user clicked on.
+so the position is the one the user clicked on. A trackpad's wheel is
+measured in the text row of the display's heights (`Display.heights`, which
+`EditorState.heights` keeps from the last publish): its pixels scroll one
+row each time they add up to that row's height (`WheelDelta.rows`; mouse
+support's phase 3).
 
 The position at a point is the spot's inverse, in the same pixels from the
 view's top left, padding included. The row under the point is the first of

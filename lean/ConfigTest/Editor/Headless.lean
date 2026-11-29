@@ -1602,6 +1602,36 @@ wait 2" with
               2 &&
             ((refusal "wait 2").splitOn "pointer <action> <button> <x> <y> <modifiers>").length ==
               2 },
+    { name :=
+        "a wheel directive is lines or pixels, two signed decimals, two whole numbers of pixels and the modifiers, read as a pointer event with no button; a unit that is neither, a delta that is no number and a modifier that is none are refused with what each expects, a pointer wheel names the wheel directive, and the error message of a line that is no directive lists it"
+      run :=
+        let refusal (line : String) : String :=
+          match Headless.script ("scene\n" ++ line) with
+          | .error message => message
+          | .ok _ => ""
+        let wheel (delta : WheelDelta) (x y : Float) (modifiers : Modifiers := {}) :
+          Headless.Directive := .pointer { action := .wheel delta, x, y, button := none, modifiers }
+        pure <|
+          (Headless.script
+                  "wheel lines 0 -1 100 50 -\nwheel pixels 0 -2.5 100 50 control\nwheel lines 1.25 3 0 0 -\n").toOption ==
+              some
+                #[⟨1, wheel (.lines 0.0 (-1.0)) 100.0 50.0⟩,
+                  ⟨2, wheel (.pixels 0.0 (-2.5)) 100.0 50.0 { control := true }⟩,
+                  ⟨3, wheel (.lines 1.25 3.0) 0.0 0.0⟩] &&
+            (refusal "wheel inches 0 -1 100 50 -").startsWith "line 2: " &&
+            ((refusal "wheel inches 0 -1 100 50 -").splitOn "expected lines or pixels").length ==
+              2 &&
+            ((refusal "wheel lines 0 down 100 50 -").splitOn "signed decimal").length == 2 &&
+            ((refusal "wheel lines 0 1. 100 50 -").splitOn "signed decimal").length == 2 &&
+            ((refusal "wheel lines 0 -1 100 50 meta").splitOn "not a modifier").length == 2 &&
+            ((refusal "wheel lines 0 -1 100 -5 -").splitOn "whole number").length == 2 &&
+            ((refusal "wheel lines 0 -1").splitOn
+                  "expected wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>").length ==
+              2 &&
+            ((refusal "pointer wheel primary 1 2 -").splitOn "the wheel directive").length == 2 &&
+            ((refusal "wait 2").splitOn
+                  "wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>").length ==
+              2 },
     {
       name :=
         "a script is one directive a line, each with its line number, and blank lines and comments are skipped",

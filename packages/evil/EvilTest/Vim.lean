@@ -354,6 +354,22 @@ def vimGrammarChecks : List Check :=
             vimPending "d C-<PrimaryPress>" active == [] &&
             decide ((vimFed "d C-<PrimaryPress>" active).1 = vimInit)) },
     { name :=
+        "a wheel begins afresh: after an operator, a count, a register, a count around an operator, a motion that waits for its character and the prefixes g and z, <WheelDown> and <WheelUp> yield their commands with no count and no register and leave nothing pending; an unbound wheel with control held resets and yields nothing"
+      run :=
+        let active (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [vimKeymap
+              [("<WheelDown>", .command { name := "down" }),
+                ("<WheelUp>", .command { name := "up" }), ("f", .charMotion "find")]]
+        let ran (name : String) : Invocation := { command := name, arguments := [.nat 0, .str ""] }
+        pure
+          ((["", "d ", "2 ", "\" a ", "2 d 3 ", "f ", "g ", "z "].all fun before =>
+              (vimFed s!"{before}<WheelDown>" active).2.getLast? == some (some (ran "down")) &&
+                (vimFed s!"{before}<WheelUp>" active).2.getLast? == some (some (ran "up")) &&
+                vimPending s!"{before}<WheelDown>" active == []) &&
+            (vimFed "d C-<WheelDown>" active).2 == [none, none] &&
+            vimPending "d C-<WheelDown>" active == [] &&
+            decide ((vimFed "d C-<WheelDown>" active).1 = vimInit)) },
+    { name :=
         "a key bound to a motion that takes a character is pending alone; the key after it names the character, a digit and TAB included, and completes the move, or the operator waiting over the motion with that argument, with the counts multiplied; any other key resets"
       run :=
         let active (_ : ViewId) : List (Keymap Vim.Bound) := [vimKeymap [("f", .charMotion "find")]]

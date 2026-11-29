@@ -1505,6 +1505,10 @@ accepted names at most one (`theme`). -/
   one is refused, so a `setup` that is accepted sets at most one
   (`keyHintDelay`). -/
   keyHintDelays : Array Completion.Keys.Delay := #[]
+  /-- The wheel's rows per notch `setup` set (`wheelRows`), in order: more
+  than one is refused, so a `setup` that is accepted sets at most one
+  (`wheelRows`). -/
+  wheelRowsSet : Array Nat := #[]
   /-- The layouts `setup` chose (`layout`), in order: more than one is
   refused, so a `setup` that is accepted chooses at most one (`layout`). -/
   layouts : Array Layout := #[]
@@ -1593,6 +1597,15 @@ def keyHintDelay (collected : Registrations) : Option Completion.Keys.Delay :=
 /-- What a `setup` that sets the key hint delay twice is refused with. -/
 def keyHintDelayTwice : String :=
   "the key hint delay is set twice"
+
+/-- The wheel's rows per notch a `setup` set, if it set them. -/
+def wheelRows (collected : Registrations) : Option Nat :=
+  collected.wheelRowsSet[0]?
+
+/-- What a `setup` that sets the wheel's rows per notch twice is refused
+with. -/
+def wheelRowsTwice : String :=
+  "the wheel's rows per notch are set twice"
 
 /-- The layout a `setup` chose, if it chose one. -/
 def layout (collected : Registrations) : Option Layout :=
@@ -1700,6 +1713,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with framePaddings := collected.framePaddings.push points })
   | .keyHintDelay delay, collected =>
     ((), { collected with keyHintDelays := collected.keyHintDelays.push delay })
+  | .wheelRows rows, collected =>
+    ((), { collected with wheelRowsSet := collected.wheelRowsSet.push rows })
   | .layout chosen, collected => ((), { collected with layouts := collected.layouts.push chosen })
   | .tabBar shown, collected => ((), { collected with tabBars := collected.tabBars.push shown })
   | .titleBar style, collected =>
@@ -1872,6 +1887,8 @@ def problem? (collected : Registrations) : Option String := do
     return "the frame padding is set twice"
   if collected.keyHintDelays.size > 1 then
     return keyHintDelayTwice
+  if collected.wheelRowsSet.size > 1 then
+    return wheelRowsTwice
   if collected.layouts.size > 1 then
     return "the layout is chosen twice"
   if collected.tabBars.size > 1 then

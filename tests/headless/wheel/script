@@ -1,0 +1,127 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `config/`, which keeps the default layout, a scroll margin of
+# 0, three rows a notch and the Vim scheme that ships. It shows the mouse
+# wheel and the trackpad scrolling the view under the pointer by rows, the
+# cursor pulled along only where the scroll leaves it out of view. What it
+# prints must be exactly `expected`. It touches no file.
+
+reload
+settle
+
+# A frame of 640 by 208, in the recorder's cells of 8 by 16, with a padding
+# of 8: the one view is 0,0 640x192, above the bottom row, and shows ten rows
+# of text above its status row (192, less the status row's 16 and the
+# padding's 8 above and below, over 16).
+resize 640 208
+
+# Twenty lines, `l0` to `l19`, typed in insert state with no final line
+# feed, `<Escape>`, and `g g`: the cursor and the scroll anchor are at 0. Row
+# k of the text starts at 3k for k under 10.
+key i KeyI -
+commit l0
+key <Enter> Enter -
+commit l1
+key <Enter> Enter -
+commit l2
+key <Enter> Enter -
+commit l3
+key <Enter> Enter -
+commit l4
+key <Enter> Enter -
+commit l5
+key <Enter> Enter -
+commit l6
+key <Enter> Enter -
+commit l7
+key <Enter> Enter -
+commit l8
+key <Enter> Enter -
+commit l9
+key <Enter> Enter -
+commit l10
+key <Enter> Enter -
+commit l11
+key <Enter> Enter -
+commit l12
+key <Enter> Enter -
+commit l13
+key <Enter> Enter -
+commit l14
+key <Enter> Enter -
+commit l15
+key <Enter> Enter -
+commit l16
+key <Enter> Enter -
+commit l17
+key <Enter> Enter -
+commit l18
+key <Enter> Enter -
+commit l19
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+scene
+
+# A notch up over the view (positive y: earlier rows) at the text's start:
+# the anchor stays at the first row, the selection is unchanged, and nothing
+# is said.
+wheel lines 0 1 100 50 -
+scene
+
+# A trackpad's 16 pixels down are one row of 16: the anchor moves to `l1`,
+# at 3, and the cursor, above it, is pulled to it. Then a notch up is three
+# rows up from row 1: the anchor stops at the first row, and the cursor, on
+# the second row shown, stays.
+wheel pixels 0 -16 100 50 -
+scene
+wheel lines 0 1 100 50 -
+scene
+
+# From `g g`, a notch down over the focused view: the anchor moves three
+# rows, to `l3` at 9, and the cursor, at 0 above the rows shown, is pulled
+# to the first of them, at 9.
+key g KeyG -
+key g KeyG -
+wheel lines 0 -1 100 50 -
+scene
+
+# `g g` again: the follow brings the anchor back to 0.
+key g KeyG -
+key g KeyG -
+scene
+
+# A trackpad's pixels: 10 and then 5 add up to 15, under a row of 16, and
+# nothing scrolls; 2 more pass a row, and the view scrolls one, to `l1` at
+# 3, the cursor pulled to it, with 1 pixel left. A key clears what is left,
+# so 15 more after `<Escape>` scroll nothing, where 16 would have.
+wheel pixels 0 -10 100 50 -
+scene
+wheel pixels 0 -5 100 50 -
+scene
+wheel pixels 0 -2 100 50 -
+scene
+key <Escape> Escape -
+wheel pixels 0 -15 100 50 -
+scene
+
+# From `g g`, five lines down, the cursor on `l5` at 15, and `C-w v`: view
+# 0 is at 0,0 318x192 and view 1, focused, at 320,0 320x192. A notch down
+# over view 0 scrolls it to `l3` at 9; its cursor is on the third row shown,
+# so it stays; the focus stays on view 1, which is unchanged.
+key g KeyG -
+key g KeyG -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key w KeyW control
+key v KeyV -
+scene
+wheel lines 0 -1 100 50 -
+scene
+
+# A notch up over view 1, which shows the text's start: nothing changes.
+wheel lines 0 1 400 50 -
+scene

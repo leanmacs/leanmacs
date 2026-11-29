@@ -421,6 +421,7 @@ edits, undoes, repeats and scrolls with no config.
 | `scroll-down`, `scroll-up` | `C-d`, `C-u`, in normal state and the visual states | Scrolls the view and moves the cursor by half the rows the view fits, or by a count of rows. The cursor keeps its column. At the text's end the last row stays the last row shown and the cursor goes on to the last line. |
 | `scroll-page-down`, `scroll-page-up` | `C-f`, `C-b` | The same, by the rows the view fits, or a count of that many. |
 | `pointer-set-cursor` | `<PrimaryPress>`, a click of the primary button (`pointer press primary …`) | Focuses the window clicked and puts its cursor at the click: on the line's last character past its end in normal state, after it in insert state, which it keeps, and ending a visual selection in normal state. It cancels a count or an operator typed before it, records no jump, keeps no wanted column and is no change `.` repeats. Run by its name, with no click, it gives up. |
+| `wheel-scroll-down`, `wheel-scroll-up` | `<WheelDown>` and `<WheelUp>`, a turn of the mouse wheel or a trackpad's scroll (`wheel lines …`, `wheel pixels …`) | Scrolls the window under the pointer, which keeps the focus where it was, by the rows the wheel turned: three a notch, or config's `wheelRows`, and a trackpad's pixels in rows of the default face's line height. Its cursor stays unless the scroll leaves it outside the scroll margin; then it is pulled to the nearest row that holds the margin, at its own x, and rested by the state's rule. At the text's start going up, or where its last row is shown going down, nothing changes. It cancels a count or an operator typed before it, and is no change `.` repeats; in insert state it restarts the change. Run by its name, with no wheel, it gives up. |
 | `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | `z t`, `z z`, `z b` | Scrolls the view so that the cursor's row is the first row shown, the middle one or the last. The cursor does not move. |
 
 **Scrolling needs a frame with a height.** The headless frame is made 0 by
@@ -593,7 +594,8 @@ timers.
 | `abort` | Ends the process at once with the status 134 and no shutdown, as an abort would, once what was printed is flushed: no job is cancelled and no file request waited for. It is not the signal SIGABRT, which on a macOS desktop raises the crash reporter. |
 | `restarted [<seconds>]` | Waits, for up to 30 seconds, or for up to the seconds given, until the loop has ended with the session handed over (a `:restart` the script asked for): the script stops in this process, which prints `restart: the session is handed over`, shuts down and execs the plan. The next process, started with `--resume`, runs the script from the line after. With no hand-over within the wait, the run fails, naming the line, and with seconds, them, in milliseconds. |
 | `key <logical> <physical> <modifiers>` | Sends a press of a key, with no text, as the window would report it: through the library's window input, in order with what was asked before. `<logical>` is one character (`a`), `SPC` for the space character `" "` (what a window reports for Space, as the key notation writes it), or a named key in angle brackets (`<Escape>`, a W3C UI Events `key` name; `<Space>` is the named key, not the character); `<physical>` is a W3C UI Events `code` (`KeyA`) or `-`; `<modifiers>` is `shift`, `control`, `alt` and `super` joined with `+`, or `-`. The editor prints `key arrived:` with the three. The editor loop steps the key through its input scheme, and runs the command a completed sequence is bound to. |
-| `pointer <action> <button> <x> <y> <modifiers>` | Sends a pointer event as the window would report it, the same way as `key`. `<action>` is `press`, `drag` or `release` (a wheel is refused, naming the three); `<button>` is `primary`, `secondary`, `middle`, `back`, `forward` or a number; `<x>` and `<y>` are whole numbers of the frame's physical pixels; `<modifiers>` are as `key` takes them. The editor prints `pointer arrived:` with the event. A primary press over a window's text is stepped through the input scheme as the key `<PrimaryPress>` for that window, and the command it is bound to runs there with the position under the pointer; every other pointer event changes nothing (`lean/Editor/Loop.lean`, "A pointer press"). |
+| `pointer <action> <button> <x> <y> <modifiers>` | Sends a pointer event as the window would report it, the same way as `key`. `<action>` is `press`, `drag` or `release` (a wheel is refused, naming the three and the `wheel` directive); `<button>` is `primary`, `secondary`, `middle`, `back`, `forward` or a number; `<x>` and `<y>` are whole numbers of the frame's physical pixels; `<modifiers>` are as `key` takes them. The editor prints `pointer arrived:` with the event. A primary press over a window's text is stepped through the input scheme as the key `<PrimaryPress>` for that window, and the command it is bound to runs there with the position under the pointer; every other pointer event changes nothing (`lean/Editor/Loop.lean`, "A pointer press"). |
+| `wheel <lines\|pixels> <dx> <dy> <x> <y> <modifiers>` | Sends a wheel as the window would report it, with no button, the same way as `key`: in `lines`, a mouse's notches, or `pixels`, a trackpad's, by `<dx>` across and `<dy>` down, each a signed decimal (an optional `-`, digits, and an optional `.` and digits), a negative `<dy>` bringing later rows into view; at `<x>` and `<y>`, whole numbers of the frame's physical pixels; with `<modifiers>` as `key` takes them. A unit that is neither, a delta that is no signed decimal and a bad modifier are refused, each naming what it expects. The editor prints `pointer arrived: wheel <lines\|pixels> <dx>,<dy> - <x>,<y> <modifiers>`. A wheel over a window that turns a whole row is stepped as `<WheelDown>` or `<WheelUp>` for that window, and the command it is bound to runs there with the rows (`lean/Editor/Loop.lean`, "A wheel"). |
 | `commit <text>` | Sends the rest of the line, trimmed, as an input method's composition would end with it, the same way as `key`. The editor loop inserts it at the focused window's cursors where the view takes typed text: under the Vim scheme, in insert state and in the minibuffer. In normal state it is dropped. A `commit` with no text is refused. |
 | `resize <width> <height>` | Sends a resize of the frame to that many physical pixels across and down, at a scale of 1, the same way as `key`. The next scene's frame has that size and its views are laid out in it. Anything but two numbers is refused. Until a script resizes, the frame is 0 by 0, no view shows a row, and nothing scrolls (above). |
 | `scene` | Prints the last scene the editor loop published: the frame, then each view and the text its snapshot holds, then, for a view that has any, a line `decorations <view>: <face> <start>..<stop> ...` (the matches of the last search, in `search-match`), and after each view its status line: the mode line's left fields, then ` \| ` and its right ones, each with its face, its text and its padding. Under the default order that is the view's Vim state as a badge, its buffer's name, a modified mark while the buffer is modified, a changed mark while a check has found its file changed on disk, and the directory its file was opened in, then its line:col and its position. While a prompt is open the minibuffer's view is printed after the windows', with the prompt text as its status line. |
@@ -619,8 +621,8 @@ text 2: "counted 42"
 ```
 
 Text 0 is the scratch buffer's: the editor loop makes its frame, and that
-buffer, for the first command it runs. Evil's forty-two, from `move` to
-`pointer-set-cursor`, the ex line's four, from `ex` to `reload-config`, the frame's
+buffer, for the first command it runs. Evil's forty-four, from `move` to
+`wheel-scroll-up`, the ex line's four, from `ex` to `reload-config`, the frame's
 two, `toggle-fullscreen` and `minimise-window`, the window and tab
 commands, `load-theme`, and the rest to `package-build-output` are the
 core's commands; the default packages' follow, in the order they
@@ -1834,6 +1836,24 @@ over the unfocused view, which closes it: the press runs what it is bound
 to, on the window under the pointer. Each output must be exactly its
 expected file (`expected`, `tab-bar-expected`, `scrolled-expected`,
 `rebind-expected`).
+
+A twenty-sixth, `tests/headless/wheel/`, shows the mouse wheel and the
+trackpad (mouse support's phase 3) under the Vim scheme that ships. Each
+of its scripts types twenty lines, `l0` to `l19`, in a frame of 640 by 208,
+whose view, `0,0 640x192`, shows ten rows, and sends `wheel` lines at
+`(100, 50)` over view 0 and `(400, 50)` over view 1 of a split. Its
+`script`, on `config`, which sets nothing: a notch up at the text's start
+changes nothing; 16 pixels scroll one row; a notch down moves the anchor
+three rows and pulls the cursor from above to the first row shown; pixels
+of 10 and 5 scroll nothing and 2 more scroll one row, and after a key 15
+more scroll nothing; and a notch over the unfocused view of a split
+scrolls it, the focus staying. Its `margin-script`, on `margin-config`,
+whose `<F5>` sets the scroll margin to two: a notch from the text's start
+pulls the cursor to the third row shown, and in a split two notches over
+the unfocused view scroll it, the second pulling its cursor, the focus
+staying. Its `notch-script`, on `notch-config`, which sets `wheelRows 1`:
+one notch scrolls one row. Each output must be exactly its expected file
+(`expected`, `margin-expected`, `notch-expected`).
 
 Two more fixtures are on a file, and so on a script that cannot be checked
 in whole: the file port takes absolute paths only. Each is a template in

@@ -58,8 +58,8 @@ scheme, with no model:
   character (`m`) among them, and what the scheme binds a key bound to a
   vocabulary motion to, which a registry's keymap gives the grammar as a
   move, a counted move, an operator's target, a move in visual state, and
-  typed text in insert state; and that a pointer press begins afresh,
-  whatever edit was begun;
+  typed text in insert state; and that a pointer press and a wheel begin
+  afresh, whatever edit was begun;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
@@ -86,7 +86,9 @@ scheme, with no model:
   face of the face vocabulary, which every shipped theme is held to, and
   every face it reports, with each state's badge, is in that vocabulary.
   A primary press runs the command evil registers for it in each state but
-  the minibuffer's, and an active binding of it runs in its place;
+  the minibuffer's, and an active binding of it runs in its place; the
+  wheel's keys run evil's wheel commands in the same states, keeping each,
+  and insert state's restart the last change;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -229,8 +231,12 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   frames a few rows tall, and the scroll margin after every motion of the
   vocabulary: keys are pressed, and what the next scene shows of a view is
   asked of the driver's models (the core kit's `viewSeen`,
-  `Editor/Test/Views.lean`); and the scroll commands over the header blocks
-  of an excerpt buffer;
+  `Editor/Test/Views.lean`); the scroll commands over the header blocks
+  of an excerpt buffer; and the wheel's commands, fed as a window reports
+  a wheel (`evilWheeled`): the anchor by three rows a notch, the cursor
+  pulled inside the margin and rested by the state's rule, nothing at the
+  text's start and end, giving up when run by name, the restart in insert
+  state, the wanted column, and the interrupt's rollback;
 - `treeObjectRuleChecks`: the syntax tree's text-object rule
   (`Evil.TreeObjects.choose`, `Evil/TreeObjects.lean`), pure, over
   hand-built rows;

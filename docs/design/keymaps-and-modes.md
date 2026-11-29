@@ -947,8 +947,9 @@ pointer as a key"; `lean/Editor/Loop.lean`, "A pointer press").
   of its own. It is no W3C UI Events name, so no keyboard key is it, and it
   is no new kind of logical key: it never travels on the queue as a key.
   Key strings write and read it, so config binds it as any key
-  (`bindKey "<PrimaryPress>" "<name>"`). Only the primary button's press is
-  a key; releases, drags, wheels and the other buttons are none.
+  (`bindKey "<PrimaryPress>" "<name>"`). Of the presses only the primary
+  button's is a key; releases, drags and the other buttons are none. A
+  wheel is two keys of its own ("The wheel (built)", below).
 - **It is stepped for the window under the pointer**, not the focused one:
   that window's keymaps, the scheme's state of it, and its report. The
   invocation it yields runs with that window as its target (`Call.target`)
@@ -971,6 +972,49 @@ pointer as a key"; `lean/Editor/Loop.lean`, "A pointer press").
 - **Whether a key is a press is the same for every scheme**
   (`Key.isPrimaryPress`, `lean/Editor/InputScheme.lean`), as whether it
   prints is.
+
+### The wheel (built)
+
+Status: built by mouse support's phase 3 (`lean/Editor/Event.lean`, "The
+pointer as a key"; `lean/Editor/Loop.lean`, "A wheel").
+
+- **A wheel is a key**, `<WheelDown>` when later rows come into view and
+  `<WheelUp>` when earlier ones do (`NamedKey.wheelDown`,
+  `NamedKey.wheelUp`), with the pointer's modifiers held, so
+  `C-<WheelDown>` is a chord of its own, unbound by default. Neither is a
+  W3C name nor a new kind of logical key. Config binds each direction on
+  its own, as Emacs binds `wheel-down` and `wheel-up`.
+- **The sign.** A delta is positive when the content moves right and down
+  (`crates/editor-platform/src/lib.rs`), so a positive `y` is `<WheelUp>`
+  and a negative one `<WheelDown>`. The OS has applied natural scrolling;
+  nothing flips it. Only `y` is read: a horizontal delta turns nothing.
+- **The rows.** A mouse's line delta is `round(|y| × rows per notch)` rows,
+  at least one. A trackpad's pixel delta is added to a signed remainder
+  the loop keeps per window (`Loop.wheel`), and the whole rows of the
+  default face's line height (`EditorState.heights.text`, as the last
+  publish had the display answer it) are turned; the pixels left are
+  kept, and a reversal cancels against them (`WheelDelta.rows`).
+- **The remainder** is input state, not editor state: no command reads it
+  and rollback does not restore it. Every key event clears it, and so does
+  every line delta.
+- **Rows per notch** are config's (`wheelRows 1`, `lean/Editor/Setup.lean`),
+  3 with none (`Loop.wheelRows`); a package may not set them, 0 and
+  setting them twice are refused, and a reload changes them.
+- **It is stepped for the window under the pointer**, its status row
+  included (the mode line is the window's, as Emacs scrolls a window
+  wheeled over its mode line); no position is resolved. The invocation
+  runs with that window as its target and the rows in `Call.wheelRows`,
+  guarded and rolled back.
+- **The core scrolls nothing, focuses nothing and moves no cursor for a
+  wheel**: the command bound to it does. Evil's pulls the cursor inside the
+  scroll margin (`Scroll.pull`), so the follow before the next scene keeps
+  the anchor it placed ("Scrolling as built", "The wheel").
+- **Dropped**, as a press is: over no window, while a prompt is open, while
+  a key capture holds for the focused view, while a restart hands the
+  session over, and a wheel that turns no whole row.
+- **Whether a key is a wheel's is the same for every scheme**
+  (`Key.isWheel`), and a scheme that binds one reads its rows from the
+  call, never from the key.
 
 ## The Vim scheme
 
@@ -3161,8 +3205,46 @@ it was not read again for this, and no check runs Vim.
 | A count before `z t`, `z z`, `z b` | A line number | Ignored |
 | After a far jump | Centres the cursor's line | The least movement: the cursor is at the edge it came in by |
 
+**The wheel.** Built by mouse support's phase 3
+(`packages/evil/Evil/Scroll.lean`, "Scrolling by the wheel"; pinned by
+`EvilTest.evilScrollChecks`, `ModelTest.scrollChecks` and
+`tests/headless/wheel/`). `<WheelDown>` and `<WheelUp>` run
+`wheel-scroll-down` and `wheel-scroll-up` (`Evil.wheelScroll`) on the
+window under the pointer, by the rows the wheel turned (`Call.wheelRows`),
+which need not be the focused window, and the focus stays.
+
+- **The anchor alone moves**, by the scroll-by-rows rule (`Scroll.down`,
+  `Scroll.up`): no further than where the text's last row is the last row
+  shown going down, nor than its first row going up. Where it stays,
+  nothing changes and nothing is said.
+- **The cursor is pulled only where the scroll leaves it outside the scroll
+  margin**: to the nearest row that holds the margin in force, row `m` of
+  the rows shown for a cursor too high and row `size - 1 - m` for one too
+  low, at its own x (`Scroll.pull`, `lean/Editor/Scroll.lean`, "Pulling the
+  cursor after a scroll"). The pull shares the follow's reading of the
+  margin in force (`Scroll.held`), so the follow before the next scene
+  keeps the anchor the wheel placed. The pulled position is rested by the
+  report's rule; in a visual state the selection extends, as `C-d` does
+  there; the window then keeps no wanted column. A cursor not pulled keeps
+  its selection and wanted column.
+- **Its rows are the call's**: a count and a register are ignored, and the
+  grammar resets the edit begun before a wheel, so `d` then a wheel
+  cancels the `d`. Run by name, with no wheel, it gives up (`wheel-scroll-down:
+  no wheel turn to scroll by`).
+- **Insert state restarts the last change** at a wheel, as at an arrow key.
+
+| | Vim | Here |
+|---|---|---|
+| The unit | Lines of the buffer, three a notch (`'mousescroll'`) | Visual rows, three a notch unless config sets `wheelRows` |
+| The pulled cursor's column | `curswant` | Its own x; no wanted column kept after a pull |
+| Insert state | Restarts the change only when the cursor moved | Restarts it always: a binding cannot depend on whether the cursor moved |
+| A trackpad | Its pixel deltas, as the GUI reports them | Whole rows of the default face's line height, the part row kept until a key or a line wheel |
+
+`C-e` and `C-y` would be the same command with the count for its rows.
+
 Not built: `C-e` and `C-y`; `z<CR>`, `z.` and `z-`; `H`, `M` and `L`; `gj`
-and `gk`; the mouse wheel; smooth scrolling; `scrolljump` and `sidescroll`.
+and `gk`; horizontal wheel scrolling; smooth scrolling, which would need an
+anchor finer than a row; `scrolljump` and `sidescroll`.
 
 ### Window commands as built
 
@@ -3689,6 +3771,7 @@ Which names have something behind them:
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
 | `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
+| `wheel-scroll-down`, `wheel-scroll-up`, bound to `<WheelDown>` and `<WheelUp>` | Built and registered (the `evil` package, `packages/evil/Evil/Scroll.lean`; "Scrolling as built", "The wheel") |
 | The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
 | `lsp-hover`, which no table names | Built and registered by the opt-in package `lsp` (`packages/lsp/Lsp/Session.lean`, `Lsp/Hover.lean`). `lsp` binds `K` in normal state to it itself, Vim's keyword lookup, so with `lsp` `K` floats the language server's hover beside the cursor; without it `K` stays unbound in normal state, since no table names it ([language-servers.md](language-servers.md), "The type under the cursor, as built") |
 | `clipboard-cut`, `clipboard-copy`, `clipboard-paste`, `select-all`, which the run tables name and the Edit menu's items and `s-x`, `s-c`, `s-v`, `s-a` run | Built and registered (the `evil` package, `packages/evil/Evil/Clipboard.lean`), under the names the core gives the Edit menu's clipboard items (`Clipboard.cutName` and the other three, `lean/Editor/Clipboard.lean`), which the menu names; the operator `replace`, which `visualRuns` names, is an entry of `Evil.operators` that no key binds |
@@ -3699,11 +3782,11 @@ Which names have something behind them:
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
-| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
-| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom (each changes no text and enters no state) |
+| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |
 | `tabCommands` | `tabKeys` as normal state's table, tmux's tab keys under `C-w`, each running its tab command, which changes no text and enters no state: the table under "Tab commands as built" (window management's phase 5) |
 

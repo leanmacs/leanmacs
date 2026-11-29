@@ -391,6 +391,12 @@ is not a delay (`keyHintDelay 0.5`, `keyHintDelay "fast"`) does not
 elaborate, a delay over a minute is refused
 (`Completion.Keys.keyHintDelayTooLong`), and so is setting it twice.
 
+Config sets how many rows a notch of the mouse wheel scrolls with
+`wheelRows 1`; with none it is 3 (`Loop.wheelRows`), and a reload changes
+it with no restart. A trackpad's pixels are not counted in notches, so it
+does not change them (`Editor/Loop.lean`, "A wheel"). 0 is refused
+(`wheelRowsZero`), and so is setting it twice.
+
 Config chooses the window layout (`layout`, `Editor/Layout.lean`), as a
 value with its parameters, the way it sets the frame padding:
 `layout (.masterStack { share := 60, side := .right })`, with main's count
@@ -582,8 +588,8 @@ for the same reasons. Two things differ, both said in
 `Editor/Config/Packages.lean`:
 
 - **A package may not set what only config chooses**: `useTheme`,
-  `modeLine`, `framePadding`, `keyHintDelay`, `layout`, `tabBar`,
-  `titleBar`, `autoReload`, `workspace`,
+  `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
+  `tabBar`, `titleBar`, `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. A package that calls one is
@@ -686,6 +692,9 @@ inductive SetupRequest where
   /-- Set how long a prefix is pending before its key hints are shown, once
   the config is installed (`Editor/Completion/Keys.lean`). -/
   | keyHintDelay (delay : Completion.Keys.Delay)
+  /-- Set how many rows a notch of the mouse wheel scrolls, once the config
+  is installed (`Editor/Loop.lean`, "A wheel"). -/
+  | wheelRows (rows : Nat)
   /-- Choose the layout the frame's windows are arranged by, once the config
   is installed (`Editor/Layout.lean`). -/
   | layout (chosen : Layout)
@@ -787,6 +796,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .modeLine _ => Unit
   | .framePadding _ => Unit
   | .keyHintDelay _ => Unit
+  | .wheelRows _ => Unit
   | .layout _ => Unit
   | .tabBar _ => Unit
   | .titleBar _ => Unit
@@ -1253,6 +1263,22 @@ def keyHintDelay (delay : Completion.Keys.Delay) : SetupM Unit := do
     if ms > Completion.Keys.longest then
       throw (Completion.Keys.keyHintDelayTooLong ms)
   ExceptT.lift (Program.request (port := setupPort) (.keyHintDelay delay))
+
+/-- What a `setup` that sets the wheel's rows per notch to 0 is refused
+with. -/
+def wheelRowsZero : String :=
+  "the wheel's rows per notch must be at least 1"
+
+/-- Sets how many rows a notch of the mouse wheel scrolls, once the config
+is installed: `wheelRows 1` scrolls one row a notch. A config that sets none
+has the editor's 3 (`Loop.wheelRows`). A reload changes it with no restart.
+A trackpad's pixels are not counted in notches, so it does not change them
+(`Editor/Loop.lean`, "A wheel"). The editor refuses the `setup` for 0
+(`wheelRowsZero`) and for setting it twice. -/
+def wheelRows (rows : Nat) : SetupM Unit := do
+  if rows == 0 then
+    throw wheelRowsZero
+  ExceptT.lift (Program.request (port := setupPort) (.wheelRows rows))
 
 /-- Chooses the layout the frame's windows are arranged by once the config
 is installed: master-and-stack with main's share, in percent, its side and

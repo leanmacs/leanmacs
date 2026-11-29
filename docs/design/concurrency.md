@@ -330,7 +330,10 @@ time, in order, on the editor thread.
     cursor the rollback put back. A scroll command is a command: it is
     guarded, and one that is interrupted leaves its view's scroll anchor
     and its selection as they were, since the loop keeps and restores
-    both markers.
+    both markers. The wheel's commands (mouse support's phase 3) are
+    commands too, guarded and rolled back so; the pixels a trackpad turned
+    short of a row are the loop's (`Loop.wheel`), no editor state, and a
+    rollback does not restore them.
   - **Consequences.** A command for a key queued ahead of the interrupt key
     finds the flag up at its first check and makes no request. An
     interrupt key that arrives while nothing runs interrupts nothing: the

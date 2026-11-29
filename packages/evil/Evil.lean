@@ -27,7 +27,7 @@ registers is moved in by the same commands.
 | `Evil/Motions.lean` | The motions, as vocabulary entries, and their table (`Evil.motions`) |
 | `Evil/Operators.lean` | The operators, as vocabulary entries, their table (`Evil.operators`), and the operate command |
 | `Evil/Registers.lean` | The registers a yank and a deletion set |
-| `Evil/Scroll.lean` | The commands that scroll a view, over the scroll policy of `Editor/Scroll.lean` |
+| `Evil/Scroll.lean` | The commands that scroll a view, the wheel's among them, over the scroll policy of `Editor/Scroll.lean` |
 | `Evil/Jumps.lean` | `C-o` and `C-i`, steps through the window's jump list (`Editor/Jumps.lean`) |
 | `Evil/Marks.lean` | Marks: `m`, which sets one, and the motions `` ` `` and `'`, which go to one |
 | `Evil/Pointer.lean` | A click: `pointer-set-cursor`, which focuses the window under the pointer and rests its cursor at the position under it |

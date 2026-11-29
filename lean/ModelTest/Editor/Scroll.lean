@@ -287,6 +287,33 @@ def blockedScrollChecks : List Check :=
             blockedFollowCost sixteenBlocks 0 1 == some (false, 1) &&
             blockedFollowCost #[] 0 1 == some (false, 1) }]
 
+/-- Where the pull moves the cursor at `head` of a view of `text`, `width` by
+`height`, that shows from `anchor`, with `margin`: none inside to keep it,
+none outside where the display refused. -/
+def pulledFrom (text : String) (width height margin anchor head : Nat) : Option (Option Nat) :=
+  onDisplay text do
+    let area := areaOf width height
+    Scroll.pull area margin (← area.rows anchor) head
+
+/-- Whether, from every row of `text` as the anchor of `area` that shows as
+many rows as the view fits (as a scroll by rows leaves it), and every
+offset of it as the cursor (the text is ASCII), the follow with `margin`
+keeps the anchor once the pull has moved the cursor, or left it. -/
+def pullSweep (text : String) (area : Scroll.Area) (margin : Nat) : Bool :=
+  match onDisplay text area.fits with
+  | some fits =>
+    (allRows text area.width).all fun top =>
+      (List.range (text.utf8ByteSize + 1)).all fun head =>
+        onDisplay text
+            (do
+              let shown ← area.rows top.start
+              if shown.size < fits then
+                return true
+              let cursor := (← Scroll.pull area margin shown head).getD head
+              return (← Scroll.follow area margin shown cursor).isNone) ==
+          some true
+  | none => false
+
 /-- The checks of the policy by which a view follows its cursor and of the
 anchors a scroll places (`Editor/Scroll.lean`), on the display model alone,
 with the scroll anchor and the cursor as offsets. A row is one the display model answers
@@ -513,6 +540,45 @@ def scrollChecks : List Check :=
           scrolledDown sixteen 10 0 (startOf rows 3) 2 == some none &&
             scrolledUp sixteen 10 0 (startOf rows 3) 2 == some none &&
             [Scroll.Place.top, .middle, .bottom].all fun place =>
-              onDisplay sixteen (Scroll.lineTo place area (startOf rows 8)) == some none }]
+              onDisplay sixteen (Scroll.lineTo place area (startOf rows 8)) == some none },
+    { name :=
+        "with a margin of two in a view of five rows, the pull moves a cursor above the rows shown, or on the first two of them, to the third row shown, and keeps one on the third; one on the last two rows, or below them, as after a scroll up, goes to the third row too, the rows the view fits less three"
+      run :=
+        pure <|
+          let rows := allRows sixteen 10
+          let pulled (cursor : Nat) : Option (Option Nat) :=
+            pulledFrom sixteen 10 5 2 (startOf rows 6) (startOf rows cursor)
+          [2, 6, 7].all (pulled · == some (some (startOf rows 8))) &&
+            -- The third row shown holds the margin.
+            [8].all (pulled · == some none) &&
+            [9, 10, 14].all (pulled · == some (some (startOf rows 8))) },
+    { name :=
+        "the pull moves nothing at the text's first row, where the follow keeps the anchor too, nor in a view that shows no row, nor with no margin for a cursor shown"
+      run :=
+        pure <|
+          let rows := allRows sixteen 10
+          pulledFrom sixteen 10 5 2 0 0 == some none &&
+            pulledFrom sixteen 10 5 2 0 (startOf rows 1) == some none &&
+            pulledFrom sixteen 10 0 2 (startOf rows 3) 0 == some none &&
+            pulledFrom sixteen 10 5 0 (startOf rows 3) (startOf rows 3) == some none &&
+            pulledFrom sixteen 10 5 0 (startOf rows 3) 0 == some (some (startOf rows 3)) },
+    { name :=
+        "the pull keeps the cursor's x on wrapped rows: from x 1 and x 3 of a line's first row to the same x of the second row shown"
+      run :=
+        pure <|
+          let rows := allRows wrapping 4
+          pulledFrom wrapping 4 3 1 (startOf rows 3) 1 == some (some (startOf rows 4 + 1)) &&
+            pulledFrom wrapping 4 3 1 (startOf rows 3) 3 == some (some (startOf rows 4 + 3)) },
+    { name :=
+        "after the pull the follow keeps the anchor: from every anchor that shows a full view and every position as the cursor, with margins of 0, 1, 2 and 99, of short lines and of wrapped ones, with a fold, and with blocks"
+      run :=
+        pure <|
+          let folds : Array Fold := #[{ start := 2, stop := 17, text := "…" }]
+          [0, 1, 2, 99].all fun margin =>
+            pullSweep sixteen (areaOf 10 5) margin && pullSweep sixteen (areaOf 10 7) margin &&
+              pullSweep ragged (areaOf 4 5) margin &&
+              pullSweep sixteen { areaOf 10 5 with folds } margin &&
+              pullSweep sixteen (blockedArea 5) margin &&
+              pullSweep sixteen (blockedArea 7) margin }]
 
 end ModelTest
