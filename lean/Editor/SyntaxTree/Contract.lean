@@ -26,7 +26,11 @@ snapshots of them, in that order:
 ## What it asks
 
 Every property is over the grammar `json`, which the model reproduces and
-the library has:
+the library has. Each runner hands an implementation on which `json` is
+registered, as the core's tests register it from the directory of grammars
+cargo builds for them (`editor-syntax-fixture-grammars`): the library
+compiles in no grammar, and the model runs with the test grammars
+registered (`SyntaxTreeModel.withTestGrammars`).
 
 - the grammars listed, and a grammar that is not listed refused;
 - a question of a text that is not attached, or no longer, refused;
@@ -42,12 +46,12 @@ the library has:
 - the range rule: of each case's text, several ranges, each answering the
   whole text's rows that are in it;
 - a range that is not two positions in order refused;
-- a grammar's shipped highlights query, which compiles (its source is each
-  implementation's own and is not compared), and an unlisted grammar's
-  refused;
+- a registered grammar's shipped queries refused, of every kind, as
+  neither ships one for any grammar (the library compiles in none, and the
+  model none), and an unlisted grammar's refused as unknown: no caller in
+  the core asks one (the task `syntax-port-drop-shipped-query`);
 - a highlighter set, and refused for a text not attached, a face table of
   the wrong size, and a released query;
-- json's shipped queries of the other kinds refused, as neither ships one;
 - an injection and a keep refused for a text not attached, and a language
   with faces of the wrong size;
 - a refresh delay accepted, and no answer changed by it;
@@ -57,6 +61,24 @@ the library has:
 
 A runner waits for a snapshot's tree before it forwards a `captures` or a
 `capturesOf`.
+
+## What a text parsed once answers
+
+`parseOnce` is asked of `json` alone, handed in with a query the contract
+writes (`onceQuery`) and no injections, so its answer is its host layer:
+
+- (O1) a text parsed once with `json` and `onceQuery` answers one layer, at
+  depth 0 over the whole text, whose names and captures are what
+  `captureNames` and the whole text's `captures` answer for the same source
+  compiled and asked of an attached snapshot of the text;
+- (O2) a host grammar that is not listed is refused `unknownGrammar`;
+- (O3) languages that do not name the host, or give it a query that does
+  not compile, are refused `noQuery`;
+- (O4) a language of a grammar that is not listed changes nothing of O1's
+  answer.
+
+What a Markdown text parsed once answers is the library's, held to the
+checked-in fixtures by `ContractTest.markdownCaseChecks`.
 
 The cases are the library's own answers, read from the library when the
 cases were written; the model is written to the rule, and the contract
@@ -146,6 +168,15 @@ def cases : List (String × String × String × Array (Nat × Nat × Nat × Nat)
     ("a node captured by itself and as a child, outer first", "{\"a\": {\"b\": 2}}",
       "(object (pair) @p) @o", #[(0, 1, 0, 15), (0, 0, 1, 14), (0, 1, 6, 14), (0, 0, 7, 13)])]
 
+/-- The text the properties of a text parsed once parse. -/
+def onceText : String :=
+  "{\"a\": [1, true, null], \"b\": \"s\"}"
+
+/-- The query the properties of a text parsed once hand `json` in with: one
+both the model's subset and the library compile. -/
+def onceQuery : String :=
+  "(number) @n\n(string) @s\n"
+
 /-- The ranges of a text `length` bytes long that the range rule is asked
 of: empty at each end and in the middle, the whole text, its first and last
 byte, and each third. -/
@@ -221,14 +252,15 @@ def properties : List Property :=
           let query ← SyntaxTree.compile json "(number) @n"
           return (← refusedWith .badRange (SyntaxTree.captures snapshot query 0 7)) &&
               (← refusedWith .badRange (SyntaxTree.captures snapshot query 4 2)) },
-      { name := "json ships a highlights query that compiles, and an unlisted grammar ships none"
+      { name :=
+          "json, registered, ships no query of any kind, and an unlisted grammar's shipped query is refused as unknown"
         texts := #[]
         holds := fun _ => do
-          let source ← SyntaxTree.shippedQuery json .highlights
-          let query ← SyntaxTree.compile json source
-          let named := !(← SyntaxTree.captureNames query).isEmpty
-          SyntaxTree.release query
-          return named &&
+          let shipsNone ←
+            [QueryKind.highlights, .injections, .textObjects, .indents, .rendered,
+                    .renderedInjections].allM
+                fun kind => refusedWith .noShippedQuery (SyntaxTree.shippedQuery json kind)
+          return shipsNone &&
               (← refusedWith .unknownGrammar (SyntaxTree.shippedQuery "no-such" .highlights)) },
       { name := "a well-formed highlight is answered, and one of a text not attached is refused"
         texts := #["{\"a\": [1, true]}"]
@@ -251,12 +283,6 @@ def properties : List Property :=
               (←
                 refusedWith .badFaces
                     (SyntaxTree.highlight snapshot query #[none, none, some ⟨"x"⟩])) },
-      { name := "json ships no injections, text objects or indents query"
-        texts := #[]
-        holds := fun _ => do
-          return (← refusedWith .noShippedQuery (SyntaxTree.shippedQuery json .injections)) &&
-              (← refusedWith .noShippedQuery (SyntaxTree.shippedQuery json .textObjects)) &&
-              (← refusedWith .noShippedQuery (SyntaxTree.shippedQuery json .indents)) },
       { name :=
           "an injection and a keep of a text not attached are refused, and a language with faces not one for each capture name"
         texts := #["[1]"]
@@ -318,6 +344,44 @@ def properties : List Property :=
           SyntaxTree.refreshAfter 500
           return before == #[(0, 0, 1, 2), (0, 0, 4, 5)] &&
               (← rows snapshot "(number) @n" 0 6) == before },
+      { name :=
+          "(O1) a text parsed once with json and a query handed in answers its host layer alone, over the whole text, with the names and the captures the same source answers of an attached snapshot of it"
+        texts := #[onceText]
+        holds := fun snapshots => do
+          let snapshot := nth snapshots 0
+          let layers ← SyntaxTree.parseOnce onceText json #[{ grammar := json, query := onceQuery }]
+          SyntaxTree.attach snapshot json
+          let compiled ← SyntaxTree.compile json onceQuery
+          let names ← SyntaxTree.captureNames compiled
+          let captures ← SyntaxTree.captures snapshot compiled 0 onceText.utf8ByteSize
+          SyntaxTree.release compiled
+          return layers ==
+                #[{ language := json, depth := 0, ranges := #[(0, onceText.utf8ByteSize)], names
+                    captures }] &&
+              !captures.isEmpty },
+      { name := "(O2) a text parsed once with a host grammar that is not listed is refused"
+        texts := #[]
+        holds := fun _ =>
+          refusedWith .unknownGrammar
+            (SyntaxTree.parseOnce onceText "no-such" #[{ grammar := json, query := onceQuery }]) },
+      { name :=
+          "(O3) a text parsed once with languages that do not name the host, or give it a query that does not compile, is refused"
+        texts := #[]
+        holds := fun _ => do
+          return (← refusedWith .noQuery (SyntaxTree.parseOnce onceText json #[])) &&
+              (←
+                refusedWith .noQuery
+                    (SyntaxTree.parseOnce onceText json #[{ grammar := json, query := "((" }])) },
+      { name :=
+          "(O4) a language of a grammar that is not listed changes nothing a text parsed once answers"
+        texts := #[]
+        holds := fun _ => do
+          return (←
+                SyntaxTree.parseOnce onceText json #[{ grammar := json, query := onceQuery }]) ==
+              (←
+                SyntaxTree.parseOnce onceText json
+                    #[{ grammar := "no-such", query := onceQuery },
+                      { grammar := json, query := onceQuery }]) },
       { name := "a highlight with a released query is refused"
         texts := #["[1]"]
         holds := fun snapshots => do

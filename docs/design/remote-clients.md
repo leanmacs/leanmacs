@@ -159,8 +159,9 @@ own syntax spans.
 The crates the phone would run depend on nothing of Lean's:
 `editor-text` (ropey), `editor-layout`, `editor-shape-parley` (Parley,
 fontique), `editor-render` and `editor-render-wgpu` (wgpu, swash,
-etagere), `editor-raster`, and `editor-syntax-treesitter`, whose grammars
-are compiled in.
+etagere), `editor-raster`, and `editor-syntax-treesitter`, which compiles
+in no grammar: a client would load the grammars the packages ship as
+native libraries, as the editor does.
 
 What is new:
 
@@ -232,7 +233,11 @@ never code.
   diff, an image, a metric with its baseline, and links to a hunk, a file
   or a plan item. Each value carries several representations down to
   plain text, and a client draws the richest it knows, as Jupyter's MIME
-  bundles do, so an old client never breaks on new content.
+  bundles do, so an old client never breaks on new content. The core's
+  rich-text description (`RichText`, [text-and-display.md](text-and-display.md),
+  "The rich-text description, as built") is not this vocabulary: it is an
+  in-process value a producer writes a generated buffer from, and nothing
+  serialises it.
 - **Interaction as commands**: a button in content ("rerun on main",
   "open hunk") carries a command that goes back to the host. The client
   runs no agent code.

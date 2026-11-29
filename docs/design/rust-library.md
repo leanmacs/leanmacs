@@ -366,6 +366,8 @@ Rust still never calls Lean: the crate reports through its own service's
 completions, which Lean pulls.
 
 **The pieces.** A package's crate may depend only on `editor-service`
+(until `package-native-libraries` phase 5; since then a package's library
+reaches this port through the package runtime's `take_over`)
 ([packages.md](packages.md), "The service conventions as a crate of their
 own"), so the hand-off is a port there, in the editor's terms, and the crate
 that holds the process's one process service provides it:
@@ -430,8 +432,10 @@ that holds the process's one process service provides it:
   attach cancelled while its consumer is held in a pull.
 - **Threads.** Each child keeps its waiter, two readers and its writer,
   and the consumer adds its own. For ACP, as built (acp-agents phase 4),
-  `acp-service`'s real connector (`Threads`, `packages/acp/rust/src/lib.rs`)
-  starts two a session: `acp-session`, which runs the protocol's connection
+  `acp-service`'s real connector (`Threads<S>`, `packages/acp/rust/src/lib.rs`),
+  which since `package-native-libraries` phase 5 takes the child over
+  through the stream source it holds, the package runtime
+  (`Threads<Runtime>`), starts two a session: `acp-session`, which runs the protocol's connection
   (the SDK's future under a plain `futures::executor::block_on`, no
   runtime) and writes every line the SDK sends straight through
   `ChildStreams::write`, so the child has one writer; and `acp-pull`, which
@@ -528,18 +532,22 @@ that holds the process's one process service provides it:
   the linked test's wiring module `EchoTest/Linked/Echo/Real/Attach.lean`
   opens a streaming child through the linked kit's real process port, with
   a bound of four mebibytes, hands its number to `Echo.Real.attach`, and
-  the crate (`rust/src/attach.rs`, depending on `editor-service` alone)
-  takes it over, reads `one`, `ping-me`, `got pong` (writing `pong` back)
-  and `three` and sees the exit 2; a second child, blocked in a pull, is
-  cancelled through the job port and the crate sees `<cancelled>`; and a
-  child whose last delivery was pulled is not taken over again. So one
-  archive does give one copy of `editor-service`'s static, and the source
-  `editor-ffi` provided is the one the package's crate finds. That the
-  crate reaches the child through `editor-service` alone is its manifest's
-  one dependency on the editor (`cargo tree -p echo-service --edges
-  normal` lists `editor-service` and `editor-wait` and nothing else of the
-  editor's), a reviewer's check: the generated crate's bans refuse
-  `editor-ffi` and peer package crates, not `editor-process`.
+  echo's library (`rust/src/attach.rs`), a library of its own loaded when
+  the editor starts ([packages.md](packages.md), "A library loaded when the
+  editor runs, as built"), takes it over through the package runtime
+  (`take_over`, then `child_pull`, `child_write` and `child_release`, each
+  the core's over `editor_service::stream`), reads `one`, `ping-me`,
+  `got pong` (writing `pong` back) and `three` and sees the exit 2; a
+  second child, blocked in a pull, is cancelled through the job port and
+  the library sees `<cancelled>`; and a child whose last delivery was
+  pulled is not taken over again. So the runtime reaches the source
+  `editor-ffi` provided, from a library that carries no copy of
+  `editor-service`'s statics. That echo's crate depends on nothing of the
+  editor's is held by `deny.toml`'s entry for `editor-service`, which
+  leaves it out of its wrappers (`mise run deny`; cargo-deny counts its
+  dev-dependencies too). acp's library takes a child over the same way,
+  through the runtime (`Threads<Runtime>`); since `package-native-libraries`
+  phase 5 no package crate is linked into the archive.
 
 **The bound for ACP.** Claude Code's adapter sent a 27,490-byte line on its
 first prompt (its list of commands), and a tool call's update carries the
@@ -1511,6 +1519,44 @@ interface in Lean:
 - **Not built**: binding the adapter to the clipboard interface, and any
   C function or Lean for it (the display pipeline's phase 6).
 
+The URL opener is a port of its own beside the clipboard, which hands a URL
+to the desktop's handler for it (the rich-text display's phase 3, for a
+link's URL target; `docs/design/text-and-display.md`, "Followable spans, as
+built"):
+
+- **The port** is `editor_platform::url_opener::UrlOpener`: `open` hands a
+  URL to the system and says whether the system took it, which says
+  nothing of whether a program then opened it. Which URLs are opened, and
+  the check a URL passes first (a scheme, no control character), is Lean's
+  (`lean/Editor/Link.lean`, `lean/Editor/Links.lean`).
+- **It is reached from a job, never a command.** An open may block: on
+  macOS `/usr/bin/open` returns once LaunchServices has the request, and on
+  Linux each launcher is watched for up to 250 ms for an early failure. A
+  command may not wait and a job may (`lean/Editor/Process.lean`), so
+  `link-follow` starts the job `url-open`, which asks the job service
+  `JobRequest.urlOpener` (`lean/Editor/UrlOpener.lean`).
+- **The fakes** are `RecordingOpener`, which keeps each URL it takes in
+  order, and `FailingOpener`, which refuses every one with its reason.
+  `RecordingOpener` refuses a URL holding a NUL byte, as the system does,
+  so the fake takes nothing the system refuses.
+- **The contract** (`url_opener::contract`) holds only what an opener can
+  be held to without launching anything: a URL holding a NUL byte is
+  refused, with a reason that is not empty.
+- **The adapter** is `editor-platform-open`, over the `open` crate, pinned
+  exactly, with its default features off: `SystemOpener` hands the URL to
+  `open::that_detached`, which starts the platform's launcher detached and
+  reaps it. Only `editor-ffi` links it (`deny.toml`), and only Lean's window
+  mode makes it (`editor_ffi_url_opener_system`); the headless mode's jobs
+  have no opener.
+- **Where it is checked.** The adapter runs the contract in its own tests:
+  the NUL byte is refused at the launcher's spawn, before any program
+  starts. That a well-formed URL reaches the desktop's handler is the
+  adapter's one call into `open`, held by review: any other run would open
+  a browser on the machine running the gate. The C functions are tested over
+  the two fakes (`crates/editor-ffi/tests/url_opener.rs`), and Lean's
+  binding over them through the glue (`ContractTest.urlOpenerChecks`,
+  `ContractTest.urlOpenerJobFailures`).
+
 ## Text utilities
 
 | Service | Notes |
@@ -2133,42 +2179,151 @@ phase 1 (2026-11-16) made each edit deliver its incremental reparse and an
 idle refresh restore exactness, gave each grammar a reparse policy, and
 restated the contract to match.
 
-**How grammars are loaded.** Two ways, both through the one adapter.
-
-*Compiled in.* Each grammar is a crates.io
-grammar crate, pinned exactly (`tree-sitter-rust` 0.24.2,
-`tree-sitter-json` 0.24.8, `tree-sitter-md` 0.5.4 and
-`tree-sitter-toml-ng` 0.7.0, over `tree-sitter` 0.27.2), or, for Lean,
-upstream's own crate vendored unmodified under `vendor/`
-(`tree-sitter-lean` 0.2.0, from `Julian/tree-sitter-lean` at `0d28e5d`,
-MIT; `vendor/README.md`), whose build compiles
-the generated `parser.c` (and the grammar's scanner, if it has one) with
-`cc` when Cargo builds the library; the objects end up in
-the editor's one Rust archive, the crate the package-set build generates
-from `editor-ffi` and the set's package crates (`libeditor_rust.a` for a
-set with none), which Lake links. Lean is vendored because no crates.io crate builds
-against the pinned library: the one Lean grammar crate, `tree-sitter-lean4`,
-has a normal dependency on tree-sitter 0.25, which cannot coexist with
-0.27.2. The workspace excludes `vendor/`, so the copy is a path dependency
-whose dev-dependencies never enter the lock, and `mise run c-fmt` leaves its
-generated C alone.
+**How grammars are loaded.** One way, through the one adapter: native
+libraries, loaded at run time. The adapter compiles in no grammar.
 
 *Native libraries, at run time* (the syntax-runtime-grammars roadmap's
 phase 2, 2026-11-26). A grammar is registered ("Registering a grammar",
 below) from a shared library (`.dylib` on macOS, `.so` on Linux) exporting
-`tree_sitter_<name>`: the same generated C, linked as a library rather than
-statically. This is how Emacs, Helix and Neovim load grammars. The
-adapter's module `native` opens it with `libloading` (pinned `=0.8.9`, the
-copy the graph already builds for `ash`, `dlib`, `khronos-egl`, `wgpu-hal`
-and `x11rb`), wraps its language function with `tree-sitter-language`'s
-`LanguageFn`, and checks the language's ABI version against the pinned
-library's `MIN_COMPATIBLE_LANGUAGE_VERSION..=LANGUAGE_VERSION` before any
-parser is made. A loaded library is never unloaded: a language, and every
-parser and tree of it, points into its code. The editor never finds,
-fetches or compiles a grammar: the library's path is named by the user's
-config or a package (the roadmap's later phases) and handed in. `unsafe`
-is denied across the adapter crate and allowed only at `native`'s three
-sites, each with its reason.
+`tree_sitter_<name>`: a grammar's generated C, linked as a library. This is
+how Emacs, Helix and Neovim load grammars. The adapter's module `native`
+opens it with `libloading` (pinned `=0.8.9`, the copy the graph already
+builds for `ash`, `dlib`, `khronos-egl`, `wgpu-hal` and `x11rb`), wraps its
+language function with `tree-sitter-language`'s `LanguageFn`, and checks
+the language's ABI version against the pinned library's
+`MIN_COMPATIBLE_LANGUAGE_VERSION..=LANGUAGE_VERSION` before any parser is
+made. A loaded library is never unloaded: a language, and every parser and
+tree of it, points into its code. The editor never finds, fetches or
+compiles a grammar: the library's path is named by the user's config or a
+package and handed in. `unsafe` is denied across the adapter crate and
+allowed only at `native`'s three sites, each with its reason.
+
+*Every shipped grammar is a package's* (the shipped-grammars-package
+roadmap's phase 4, 2026-11-27). Until then six grammars were compiled into
+the adapter as a private table (`rust`, `json`, `markdown`,
+`markdown_inline`, `toml`, `lean`), each a crates.io grammar crate or, for
+Lean, upstream's crate vendored under `vendor/`, whose builds compiled
+their C into the editor's one Rust archive (`libeditor_rust.a`); phase 3
+hid the table from every test but its own, and the editor's startup
+turned it on. Phase 4 moved them into the default package `languages`, as
+the package value `languages-grammars` (`packages/languages/Languages/Grammars.lean`),
+beside `yaml`:
+
+- their pins and the rationale for each (the reparse findings, the
+  alternatives set aside, why Lean is vendored) moved to the package's
+  grammar-source crate, `packages/languages/rust/Cargo.toml`, where the four
+  crates.io crates are build-dependencies (`tree-sitter-rust` 0.24.2,
+  `tree-sitter-json` 0.24.8, `tree-sitter-md` 0.5.4 with its default
+  features off, `tree-sitter-toml-ng` 0.7.0), and the vendored
+  `tree-sitter-lean` 0.2.0 is a directory source of `editor-grammar-build`,
+  no dependency at all, so it left `Cargo.lock`;
+- their queries, the crates' own and the repository's two for Rust, moved
+  byte for byte into the package's `grammars/queries/<name>/`, its notices
+  into `grammars/licenses/`, and the table of which grammar ships which
+  into its README;
+- the table, its shipped queries, the switch
+  (`TreeSitter::use_compiled_grammars`, its FFI extern and glue binding,
+  `Editor.Main.run`'s call and the clippy ban) and the adapter's grammar
+  dependencies went. `shipped_query` stays on the port, for its fake, and
+  the adapter answers none (the task `syntax-port-drop-shipped-query`).
+
+*The moment before the grammars register.* Every editor registers its
+grammars at startup, through the core's `register-grammars` job: that of
+its first install, or, when there is no config to load (no config
+directory, no toolchain, no `.olean` record: the window mode's
+`ConfigPlan.skip`, a headless run whose config directory does not exist)
+or the first reload is rejected, the job of the packages' grammars alone,
+which the reload reducer asks for (`Config.Event.withoutConfig`,
+`State.packageGrammars`; `lean/Editor/Config/Reload.lean`, "The
+packages' grammars with no config"). A start that loads config and
+installs registers once, the install's. A file opened before the job's
+command runs is drawn plain for that moment, then highlighted when the
+command records the answers, its Markdown fences of a declared grammar
+included. This is accepted
+([keymaps-and-modes.md](keymaps-and-modes.md), "Declared grammars").
+
+*The double compile of the crates.io grammars.* A build-dependency's own
+build compiles its C into an archive nothing links. The test fixture
+`crates/editor-syntax-fixture-grammars` takes the same four crates as
+build-dependencies, with the same features, so in the dev profile Cargo
+builds one unit of each for both build scripts; each grammar's shared
+library is then compiled twice at `OPT_LEVEL` 0, once by each build
+script. In release, the package's `cargo run --release` compiles each
+crates.io grammar's archive once at the build-override's opt-level 0,
+wasted, and each shared library at `OPT_LEVEL` 3. Lean's 49 MB parser,
+against about 11 MB of C for the four crates.io grammars together, is a
+directory source, so no build compiles its archive
+([packages.md](packages.md), "A package's grammars", "From source").
+
+*Measured* (by hand, as "The syntax round, measured on demand" is; numbers
+for the record, not a gate), on 2026-11-27, on an Apple M5 Max (18 cores,
+128 GB, macOS 27.2), with rustc 1.98.1 and Apple clang 21.0.0. The
+library's clean build is `buildRust`'s own command, `cargo rustc --release
+--offline --lib --manifest-path target/editor-rust/core/Cargo.toml`, after
+`cargo fetch --locked` and one `lake -d lean build rustlib`, into a fresh
+`--target-dir` of its own, timed with `/usr/bin/time -p`; "before" is the
+phase-3 head (`e693358b`), built from a copy of its tree, and "after" this
+phase's head. The two were run back to back, on a machine with other work
+running (load average 5 to 9):
+
+| | Before | After |
+|---|---|---|
+| `libeditor_rust.a`, bytes (`stat -f %z`) | 86,752,080 | 76,503,968 (10.2 MB, 11.8% less) |
+| Clean build, wall | 26.98 s | 26.89 s |
+| Clean build, user CPU | 248.2 s | 250.3 s |
+
+The archive no longer holds any grammar's code. The clean build's time
+did not measurably change: the grammars' C compiled in parallel with the
+Rust crates, so the wall time is the Rust build's, and the CPU time moved
+within the noise of a loaded machine. Taken alone earlier that evening,
+before took 31.58 s (load 8) and after 25.08 s (load 2), which is the
+machine's load, not the change.
+
+What the set's build now does instead, also measured that evening: the
+grammar step, `cargo run --release --locked --quiet --manifest-path
+packages/languages/rust/Cargo.toml` with `CARGO_TARGET_DIR` a fresh
+directory, took 6.75 s wall (`cargo build --release` of the same, 6.69 s
+wall, 8.0 s user, 3.6 s system), and the seven libraries it staged under
+`packages/.lake/build/grammars/languages/darwin-aarch64/` total 10,605,072
+bytes (`du -sk`: 10,372 KiB), of which lean's is 8,309,016 and rust's
+1,158,872.
+
+The popular languages (the shipped-grammars-package roadmap's phase 5,
+measured on 2026-11-27 on the same machine and toolchain, with other work
+running at a load average of about 3) add ten grammars to that step. It
+took 6.55 s wall at the phase-4 head (`715ba969`, built from a copy of its
+tree) and 14.72 s and 14.91 s with the ten, about 8 s more, the libraries
+compiled one after another; the seventeen staged libraries total
+25,611,888 bytes (`du -sk`: 25,048 KiB), 15.0 MB more, swift's 4,251,016
+and cpp's 3,488,792 the largest of the new ones. Each grammar's queries
+compiled on the staged library, timed with a throwaway probe
+(`tree_sitter::Query::new`, the median of seven, release): the seven
+former highlights queries take 21 ms together and the ten new ones 153 ms,
+of which swift's is 104 ms, cpp's 12 ms, tsx's 10 ms, ruby's 9 ms and
+typescript's 9 ms, the rest under 5 ms; the new injections queries take
+2 to 4 ms each. `Highlight.enter`'s step 7 compiles every registered
+grammar's highlights query when a mode with injections is entered (a
+Markdown, Rust, Swift, JavaScript, TypeScript, TSX or C++ buffer) and again
+at each re-injection, so such an entry now compiles about 175 ms of
+queries on the editor thread where it compiled about 21 ms, under a
+quarter second; a Swift buffer compiles its own 104 ms query besides.
+Caching the compiled queries is the rdm task
+`syntax-injected-highlights-compiled-once`.
+
+Every test, Rust or Lean, registers the grammars it uses from
+`crates/editor-syntax-fixture-grammars`, a test-only crate whose build
+script compiles the six from the package's pins as shared libraries with
+`editor-grammar-build`, and stages the package's queries beside them under
+`queries/<name>/`, the layout of a package's staged `grammars/` (phase 3,
+2026-11-27). Rust tests reach it by a dev-dependency (`DIRECTORY` and a
+`Grammar` constant each); `mise run ffi-test` hands its directory, printed
+by its binary, to `ffi-test`, `contract-test`, `config-test` and every
+linked test, whose kit wraps it as `Editor.Test.Linked.TestGrammars`: a
+host's check declares the six (`TestGrammars.package`) and waits for its
+`register-grammars` job's command, and a check with no host registers them
+(`registerTestGrammars`) and draws with trees whose queries are read from
+the directory. The Lean model compiles nothing in either; its kits hold
+the six registered (`SyntaxTreeModel.withTestGrammars`).
 
 Set aside, and why:
 
@@ -2181,11 +2336,14 @@ Set aside, and why:
   their C with the machine's compiler, which the editor never does; and a
   parser of our own.
 
-`deny.toml` bans `wasmtime` and `tree-sitter-loader` outright, and lets only
-the adapter depend on tree-sitter, the grammars and `libloading`. The grammars are Rust,
-for the editor's own language, JSON, which the Lean model reproduces, and
-Markdown's two grammars, the inline one as an injected layer ("Injections,
-indentation and text objects, as built", below).
+`deny.toml` bans `wasmtime` and `tree-sitter-loader` outright, lets only
+the adapter depend on tree-sitter and `libloading`, and lets the grammar
+crates be depended on only by the `languages` package's grammar-source
+crate and the test fixture, as build-dependencies. The grammars the
+package ships are Rust, for the editor's own language, JSON, which the
+Lean model reproduces, Markdown's two grammars, the inline one as an
+injected layer ("Injections, indentation and text objects, as built",
+below), TOML, Lean and YAML.
 
 **The port** (`crates/editor-syntax`, over `editor-text` alone) is
 `Syntax`: the grammars it has, a parser for one, a parse of a snapshot
@@ -2398,10 +2556,11 @@ field.
   one, else `Whole`, since a loaded grammar cannot be swept for grammar
   quality when it loads; a later registration of a name replaces the
   earlier one, and a registered grammar replaces a compiled-in one of the
-  same name, for parsers opened afterwards, while a parser opened before
-  keeps its grammar; a refusal changes nothing; the listing is the
-  compiled-in names, then the registered ones in the order first
-  registered; each entry keeps its source, so the queries declared beside
+  same name (the fake's `parens`; the real adapter compiles in none), for
+  parsers opened afterwards, while a parser opened before keeps its
+  grammar; a refusal changes nothing; the listing is the compiled-in names
+  it is handed (none, for the real adapter), then the registered ones in
+  the order first registered; each entry keeps its source, so the queries declared beside
   its library can be found. A registered grammar ships no query: its
   queries are read in Lean and handed in as a mode's override.
 - **The worker orders it.** The registry is the syntax service's state, so
@@ -2431,12 +2590,15 @@ field.
 - **The fake and the contract.** `fake::Libraries` is the fake with a
   table: it "loads" grammars of the fake's shape, each with its own list
   delimiters, from an in-memory table keyed by path, and nothing touches
-  the disk. The registration properties (success; the override of a
-  compiled-in name, after which the name ships no query and takes the
-  source's policy, not the compiled-in grammar's; the default policy; each
-  refusal) are a contract of their own, `contract::registration::check`,
+  the disk. The registration properties (success; the override of a name
+  already listed, compiled in or registered before from the corpus's
+  `before`, after which the name ships no query and takes the source's
+  policy, not the listed grammar's; the default policy; each refusal) are a
+  contract of their own, `contract::registration::check`,
   separate from `contract::check`, held against the fake with its table
-  and against the real adapter on its fixture library; a syntax that loads
+  and against the real adapter on its fixture library, whose corpus
+  registers the fixture grammars' `json` first, since the adapter compiles
+  in no grammar (phase 4 of the shipped-grammars roadmap); a syntax that loads
   no grammar runs `contract::registration::check_unsupported`, as the fake
   with no table does. Each property is seen to bite on a broken
   registering syntax.
@@ -2452,11 +2614,13 @@ field.
   `register` loads before it takes the registry's lock, so nothing that
   reads the grammars waits for a `dlopen`; in the process the load runs on
   the syntax worker's thread. The library is never unloaded. The fixture
-  is `crates/editor-syntax-fixture-ini`, a test-only crate whose build
+  for a registration's refusals and overrides is
+  `crates/editor-syntax-fixture-ini`, a test-only crate whose build
   script compiles a small INI grammar of ours (generated by the tree-sitter
   CLI 0.27.2, checked in) and its fixture exports into a shared library:
-  `tree_sitter_ini`, the grammar, whose name is not compiled in;
-  `tree_sitter_json`, the same grammar under a compiled-in name; and
+  `tree_sitter_ini`, the grammar, whose name no test registers before;
+  `tree_sitter_json`, the same grammar under the name `json`, which the
+  registration contract registers over the real `json`; and
   `tree_sitter_abi_0`, a language of ABI 0. It is a build-script product,
   not a Cargo `cdylib`, because a `cdylib`'s path cannot reach another
   crate's tests on stable Cargo and a Rust `cdylib` does not export a
@@ -2499,14 +2663,16 @@ task `packages-load-native-libraries-at-run-time`).
 
 Built by the syntax roadmap's phase 2 (2026-11-16).
 
-**The queries ship with the grammar crates.** The port answers
-`Syntax::shipped_query(grammar, QueryKind::Highlights)`: the adapter's
-table holds each grammar crate's `HIGHLIGHTS_QUERY` (its
-`queries/highlights.scm`), so a query is pinned with the grammar it was
-written for by the same exact version, under the crate's licence, and an
-update is one version bump. A vendored copy could drift from the grammar's
-node types. A mode's config may give a query source of its own in place of
-the shipped one. Richer third-party query sets (nvim-treesitter's,
+**The queries are the grammar crates'.** Each grammar's highlights query
+is its crate's `queries/highlights.scm`, so a query is pinned with the
+grammar it was written for by the same exact version, under the crate's
+licence. Until the shipped-grammars roadmap's phase 4 the adapter's table
+held each crate's `HIGHLIGHTS_QUERY` and the port answered it as
+`Syntax::shipped_query`; since then the `languages` package keeps each
+query byte for byte in its `grammars/queries/<name>/`, read in Lean beside
+the library at registration, and the adapter ships none. An update bumps
+the pin and copies the new version's files (`packages/languages/README.md`).
+A language entry or a mode's config may give a query source of its own. Richer third-party query sets (nvim-treesitter's,
 Helix's) are set aside: their captures and predicates are written for
 those editors. The fake ships `PARENS_HIGHLIGHTS`; the Lean model ships a
 JSON query of its own in its query subset, since the library's uses an
@@ -2551,6 +2717,29 @@ identifier draws in no face, in the default ink: as the built-in theme
 draws `syntax.variable`, though not the blue the Solarized themes give it. Keywords, literals and comments are unaffected. Lean's query is vendored
 with its grammar, from the same upstream commit, so it cannot drift from the
 grammar's node types.
+
+**The popular languages' queries meet the same rule** (the
+shipped-grammars-package roadmap's phase 5, 2026-11-27). Every query the
+tree-sitter org publishes for its grammars (java, ruby, python,
+javascript, c; typescript and tsx through JavaScript's file, cpp through
+C's) puts a catch-all `(identifier) @variable` among its first patterns,
+and swift's has `(simple_identifier) @variable` at its line 41: they are
+written for today's tree-sitter-highlight, where a node's later pattern
+wins. Under the earliest-pattern rule a mapped `variable` would win every
+identifier, so in `def f(x):` Python's `f`, captured `variable` by pattern
+0 and `function` by pattern 8, would never draw as a function. So each of
+those languages' entries (`packages/languages/Languages/Grammars.lean`)
+maps `variable` to nothing, as `lean`'s does, and its dotted `variable.*`
+captures fall back to that nothing: plain identifiers, parameters and
+`self` or `this` draw in the default ink, and the closer captures draw.
+The package's `pythonDrawnCheck` draws `f` in the function face over the
+real library, and fails with the mapping dropped. Other broad-first
+patterns stay as upstream wrote them (Python's capitalised
+`@constructor` before `@function` on a call), and no query is edited.
+An injected language is drawn with the host mode's mapping
+(`Highlight.injections`), so a Python fence in Markdown still draws its
+identifiers in `syntax.variable` (the rdm task
+`injected-language-own-captures`).
 
 **Which tree draws a snapshot** (`Session::highlights`), resolved once a
 frame and fixed for it, with the tree delivered last of revision M and a
@@ -2638,21 +2827,61 @@ its buffer's text (`lean/Editor/Highlight.lean`).
 Built by the syntax roadmap's phase 3 (2026-11-16).
 
 **Where each query comes from.** The port's `QueryKind` is `Highlights`,
-`Injections`, `TextObjects` and `Indents`, and the adapter's table lists,
-for each grammar, the queries it ships by kind. A grammar crate's own query
-is used wherever it ships one, as phase 2 decided for highlights:
+`Injections`, `TextObjects`, `Indents`, `Rendered` and
+`RenderedInjections`. Until the shipped-grammars roadmap's phase 4 the
+adapter's table listed, for each grammar, the queries it shipped by kind;
+since then the `languages` package keeps the same files in its
+`grammars/queries/<name>/`, as the table below lists, and each query
+below is the package's, read in Lean through the grammar's declaration and
+handed to the port as a source. A grammar crate's own query is used
+wherever it ships one, as phase 2 decided for highlights:
 
-| Grammar | Highlights | Injections | Text objects | Indents |
-|---|---|---|---|---|
-| `rust` | the crate's | the crate's (a macro's or a macro rule's token tree, as Rust, its children included) | ours | ours |
-| `json` | the crate's | none | none | none |
-| `markdown` | the crate's, of the block grammar | the crate's, of the block grammar (a fence's code in the language its info string names, and each `(inline)` node as `markdown_inline`) | none | none |
-| `markdown_inline` | the crate's, of the inline grammar | the crate's, of the inline grammar (`html` and `latex`, which the service has not, so nothing) | none | none |
-| `toml` | the crate's | none | none | none |
-| `lean` | upstream's, vendored with the grammar | none | none | none |
+| Grammar | Highlights | Injections | Text objects | Indents | Rendered |
+|---|---|---|---|---|---|
+| `rust` | the crate's | the crate's (a macro's or a macro rule's token tree, as Rust, its children included) | ours | ours | none |
+| `json` | the crate's | none | none | none | none |
+| `markdown` | ours, the crate's block query changed (below) | the crate's, of the block grammar (a fence's code in the language its info string names, and each `(inline)` node as `markdown_inline`) | none | none | ours, with its rendered injections |
+| `markdown_inline` | ours, the crate's inline query changed (below) | the crate's, of the inline grammar (`html` and `latex`, which the service has not, so nothing) | none | none | ours |
+| `toml` | the crate's | none | none | none | none |
+| `lean` | upstream's, vendored with the grammar | none | none | none | none |
+
+The rendered queries (`grammars/queries/markdown/rendered.scm`,
+`grammars/queries/markdown_inline/rendered.scm`) are a kind of our own, as
+Rust's indents and text objects are: which nodes a rendered view of
+Markdown reads, its blocks, its spans and the markup it leaves out, each
+opening with a comment naming the Lean module that reads it
+(`lean/Editor/Markdown/Parsed.lean`). The highlights captures cannot carry
+that structure: top-level blocks, table cells and rows, every delimiter to
+leave out, a link's destination apart from its text. A declared grammar
+reads them as two more query files, `rendered.scm` (`.rendered`) and
+`rendered-injections.scm` (`.renderedInjections`), beside the other
+kinds' (`lean/Editor/Language/Grammar.lean`, `queryFiles`).
+
+**A text parsed once** (the rich text display roadmap's phase 5, moved
+onto handed-in sources by the shipped-grammars roadmap's phase 6).
+`editor_syntax::once::parse` parses a text whole with a host grammar, finds
+its layers by the injection rule over a table of languages (each a grammar,
+the query its layers are answered with and its own injections query,
+through `inject::Languages`), and answers each layer, the host first at
+depth 0, with its query's captures over the hull of its ranges, uncut. It
+keeps nothing. `editor_ffi_syntax_parse_once` is its C function: each
+language it is handed is three strings, a registered grammar's name, the
+source of the query its layers are answered with and the source of its
+injections (the empty string none). The rendered host's injections are
+composed in Lean (`Markdown.languagesOf`, `lean/Editor/Markdown/Parse.lean`):
+the block grammar's injections, then `rendered-injections.scm`, which makes
+each table cell an inline layer. The queries it compiles are kept
+process-wide, keyed by the grammar's name, the source it was registered
+from and the query's source, so a grammar registered again from another
+library never meets a query compiled for the old one. It runs on the
+calling thread, the editor thread, and touches no session and no worker:
+what the rendered-markdown view asks (`text-and-display.md`, "Rendered
+markdown, as built").
 
 `tree-sitter-rust` 0.24.2 ships no `indents.scm` or `textobjects.scm`, so
-Rust's are this repository's (`crates/editor-syntax-treesitter/queries/rust/`,
+Rust's are this repository's (`packages/languages/grammars/queries/rust/`
+since phase 4 of the shipped-grammars roadmap, under the adapter's
+`queries/rust/` before,
 GPL-3.0-or-later), each opening with a comment naming the Lean rule that
 reads it, with nvim-treesitter's capture names so a config author can read
 them. Third-party query sets are set aside for the reason phase 2 gave:
@@ -2719,9 +2948,34 @@ captures (emphasis, code spans, links). It is of policy `Whole`: in sweeps
 of random incremental reparses on 2026-11-16, 598 of 4,000, and 136 of
 6,400 in a second, gave a tree other than a fresh parse's with no error in
 it, so it fails `GRAMMAR_QUALITY`. A layer is parsed whole each round
-anyway, so the policy changes nothing for it as a layer. The default face
-mapping has no entry for its `text.*` captures, so they draw nothing until
-config maps them; `punctuation.delimiter` draws in `syntax.punctuation`. A
+anyway, so the policy changes nothing for it as a layer. The block
+grammar's highlights query is the repository's,
+`crates/editor-syntax-treesitter/queries/markdown/highlights.scm` when it
+was written (rich-text-display phase 1, 2026-11-27), the `languages`
+package's `grammars/queries/markdown/highlights.scm` since the
+shipped-grammars roadmap's phase 6: the crate's block query copied
+with its provenance (tree-sitter-md 0.5.4, from nvim-treesitter) and
+changed, because the crate's captures every heading as `@text.title`, with
+no level, and gives a code block `@text.literal`, the name the inline
+grammar gives a code span, so neither a heading's level nor a block apart
+from a span could be styled. Ours captures a heading's text by its level
+(`@text.heading.1` … `@text.heading.6`, a setext heading 1 or 2), a fenced
+or indented code block as `@text.code-block`, a list marker as
+`@text.list-marker`, a block quote as `@text.quote` and a pipe table's
+header row as `@text.table-header`, and keeps the crate's other captures;
+a link reference definition's title is `@text.reference`, a link, where
+the crate's gives it `@text.literal`; `tests/highlights.rs` pins them. The
+inline grammar's highlights query is the repository's too,
+`grammars/queries/markdown_inline/highlights.scm` in the package (under
+the adapter's `queries/` when the phase's code review wrote it): the crate's inline query copied with its
+provenance and changed only so a link's title is `@text.reference` beside
+the link's text and label, where the crate's gives it `@text.literal`, the
+name of a code span, which would draw a title in the code-span face; ours
+keeps `@text.literal` for a code span alone, and the crate's other
+captures. The default face mapping (`Highlight.defaultFaces`, from
+`Face.markupCaptures`) draws these and the inline grammar's captures in the
+`text.` faces ([text-and-display.md](text-and-display.md), "The markup
+faces"); `punctuation.delimiter` draws in `syntax.punctuation`. A
 Markdown tree may say it has an error with no error node the walk shows (a
 heading marker that ends the text); its round keeps it as it keeps any
 incremental tree.
@@ -2767,8 +3021,10 @@ the ranges of its `injection.content` captures, each node's named children
 taken out unless the pattern sets `injection.include-children` (so a
 fence's code keeps its punctuation and leaves out a block quote's `> `),
 cut to the parent's ranges and made one where they touch. A match injects
-nothing with no language, no range left, ranges that are the parent's own,
-or a language not known: nothing aliases a name. Each match is a layer of
+nothing with no language, no range left, or a language not known: nothing
+aliases a name. A layer's injection over the layer's own ranges makes no
+progress and is dropped; the host's over the whole text is a layer, as the
+inline text of a Markdown document that is one paragraph is. Each match is a layer of
 its own; `injection.combined` is not built.
 
 **Layers in a round.** A session's round finds the new tree's layers, and
@@ -2887,6 +3143,11 @@ better generic primitive, not a feature-specific service.
 
 ## Open questions
 
+- **A long document parsed once off the editor thread.** A text parsed once
+  (`editor_ffi_syntax_parse_once`) is answered on the thread that asks: a
+  rendered-markdown view parses the whole document on its first render and
+  then only each append's tail. A long document's first render would be
+  better parsed in a job, its answer applied when it arrives.
 - **Threads or an async runtime inside the library.** Lean pulls events, so
   the library needs no scheduler of its own. Plain threads and channels are
   the starting point; an async runtime (tokio) would only be justified by

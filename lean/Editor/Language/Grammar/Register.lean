@@ -5,8 +5,10 @@ import Editor.Language.Grammar
 /-!
 # Registering config's grammars: the core's `register-grammars` job
 
-What an install's `registerGrammars` effect (`Editor/Config/Reload.lean`)
-starts: the core's own job (`Language.Grammar.work`), owned by `config`,
+What a `registerGrammars` effect (`Editor/Config/Reload.lean`) starts, an
+install's, or that of the packages' grammars alone at a start with no
+config or after a first reload that is rejected ("The packages' grammars
+with no config", there): the core's own job (`Language.Grammar.work`), owned by `config`,
 that registers each grammar of the registry's table and reads its query
 files, and the command it finishes with (`installed`), which records the
 answers, has the open buffers of those grammars' languages highlighted
@@ -42,8 +44,8 @@ port's error gains no constructor.
    into the text store, read and released), a missing file is no query of
    its kind, and any other refusal of a load is no query too and a
    sentence (`Language.Grammar.unread`). `SyntaxTree.grammars` is asked
-   once, so a refused name is known to be still listed (compiled in, or
-   registered before) or not; the refusal's sentence says which
+   once, so a refused name is known to be still listed (registered before:
+   the library compiles in no grammar) or not; the refusal's sentence says which
    (`Language.Grammar.said`). Every name registered is recorded among the
    names this process has registered, with the queries just read in place
    of any read at an earlier registration (`Answers.registered`), so a
@@ -52,7 +54,9 @@ port's error gains no constructor.
    install set (`setGrammarAnswers`).
 3. **Highlighted again**: every open buffer whose language names a declared
    grammar (`rehighlightGrammars`, `Editor/Command/Dispatch.lean`), so a
-   buffer opened while the job ran, drawn plain then, gets its tree now.
+   buffer opened while the job ran, drawn plain then, gets its tree now;
+   every other highlighted buffer is injected into again, so its fences of
+   a declared grammar take the answered queries.
 4. **Said** last, joined by `; ` into one echo text, so no message from a
    highlight hides them.
 
@@ -140,7 +144,7 @@ def answersOf (previous : Answers) (generation : Nat) (replies : Array Reply) :
     | .error error =>
       let kept := known.contains name
       answers := answers.push (name, .refused error kept)
-      sentences := sentences.push (said name error kept (previous.registeredQueries? name).isSome)
+      sentences := sentences.push (said name error kept)
     | .ok loads =>
       let (queries, unreadSentences) ← queriesOf reply.grammar loads
       answers := answers.push (name, .registered queries)

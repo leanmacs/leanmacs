@@ -27,11 +27,23 @@
 //!   a package's crate bounds its tests' waits with a [`wait::HangGuard`]
 //!   while depending on this crate alone.
 //!
-//! A package's crate depends on this crate and on nothing else of the
-//! editor's. All of the editor is linked from one Rust archive, generated
-//! from the package set, so the process holds one copy of this crate and
-//! of everything process-wide in it: one editor queue, one completion
-//! queue and one counter of service ids.
+//! A package's crate linked into the editor's archive depends on this crate
+//! and on nothing else of the editor's. That archive is generated from the
+//! package set, so the process holds one copy of this crate and of
+//! everything process-wide in it: one editor queue, one completion queue
+//! and one counter of service ids. A package whose Rust is a library of its
+//! own, loaded at run time, carries its own copy of nothing here: it
+//! depends on none of it, and reaches the queues, the counter
+//! ([`service::register`]), the stream source and the buffers through the
+//! package runtime the core hands it. That runtime, not this crate, is the
+//! contract between the core and a package's library: its C definitions
+//! are `editor-package-runtime`'s and its implementation over this crate
+//! `editor-package-library`'s. Such a library is written against the
+//! package wrapper, `editor-package`, which mirrors this crate's names over
+//! the runtime (`Completer`, `RecordingCompleter`, `completer_contract`,
+//! `frame`, `stream`), so a crate's logic ports from one to the other by
+//! its imports. This crate stays the convention only for the package crates
+//! still linked into the archive.
 //!
 //! # Where an addition goes
 //!
@@ -52,7 +64,8 @@ pub mod stream;
 pub mod worker;
 
 pub use service::{
-    Completer, FIRST_PACKAGE_ID, RecordingCompleter, Service, completer_contract, registered,
+    Completer, FIRST_PACKAGE_ID, RecordingCompleter, Service, completer_contract, register,
+    registered,
 };
 pub use worker::Worker;
 

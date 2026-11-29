@@ -14,18 +14,23 @@ processes.
 ## Limitations
 
 - No mouse support.
-- Highlighting covers Rust, JSON, Markdown, TOML and Lean only. Grammars
-  are compiled in, so adding one means rebuilding the editor.
+- Highlighting covers the languages the default package `languages`
+  ships: Rust, JSON, Markdown, TOML, Lean, YAML, Java, Swift, Ruby,
+  Python, JavaScript, TypeScript (with TSX), C, C++ and Clojure. A grammar comes from a
+  package, built from pinned source by the package set's build, with no
+  change to the editor's library: adding one means adding a package (or a
+  grammar to one) and rebuilding the set.
 - A pending key prefix and input-method composition are not shown on
   screen.
 - A config that fails to reload shows only its first error in the window;
   the rest go to stderr.
 - Installing or removing a package rebuilds the editor and restarts it;
   packages are not loaded or unloaded while it runs.
-- The app ships only the Lean toolchain. A package with native code needs
-  your own tooling (the Xcode command line tools, or rustup's Cargo for Rust,
-  from a checkout only) or a prebuilt binary. A Rust crate from outside this
-  repository is not supported yet.
+- The app ships only the Lean toolchain. A package's native code is a
+  library loaded when the editor starts: one the package ships already
+  built needs no Cargo or compiler at `:reload`, and one its lakefile
+  builds needs your own tooling (Cargo, zig, a C compiler), as its
+  documentation says ([installing-packages.md](docs/packages/installing-packages.md)).
 
 ## Download
 

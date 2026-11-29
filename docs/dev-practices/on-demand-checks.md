@@ -303,7 +303,125 @@ staging test (`the_binary_stages_a_packages_grammar_library_and_queries`)
 and the model checks of the declaration, its resolution and its
 registration. Run it after a change to the install (`editorInstall`), the
 records (`editor.grammars`, `Editor/ModuleLookup.lean`), the staging
-(`stageGrammars`, `editorShipped`) or the install's signing.
+(`editorGrammars`, `editorShipped`) or the install's signing.
+
+## The default set's grammars, installed, on demand
+
+```sh
+mise run languages-install-check
+```
+
+The library compiles in no grammar (`crates/editor-syntax-treesitter`,
+"How grammars are loaded"): every grammar an editor highlights with is a
+package's, the shipped languages' among them, which the default package
+`languages` ships from pinned source ([packages.md](../design/packages.md),
+"A package's grammars"). The task builds what `mise run lean` builds, then
+runs the ignored test `packages/languages/rust/tests/default_install.rs`
+with `LEANMACS_SYSROOT` naming the toolchain's directory (the test panics
+when that is unset). In a temporary directory it owns, it:
+
+- generates a config directory with the default set's editor's
+  `headless --generate`, from `packages/languages/tests/install/config/init.lean`,
+  a root whose `setup` registers nothing, which is "no config" (the editor
+  needs a root module in its config directory to write the directory's
+  lakefile and to install), and resolves it with the toolchain's `lake
+  update --keep-toolchain`;
+- installs it with `lake -d <config> build :editorInstall`, with
+  `EDITOR_INSTALL_DIR` in the temporary directory and the default set's
+  `editor.build`, and reads back that the install copied the package's
+  `grammars/languages/<platform>/libtree-sitter-rust.<ext>` and wrote the
+  line naming `languages` at `grammars/languages` in its `editor.grammars`;
+- runs the installed editor headless, in a directory holding copies of
+  `tests/syntax/rust/hello.rs` and `tests/syntax/python/hello.py`, three
+  times. First over that config, on
+  `packages/languages/tests/install/script`, whose `reload` and `settle`
+  stand in for the window mode's first install, which starts the core's
+  `register-grammars` job. Then with no config directory at all, a path
+  never made, on `packages/languages/tests/install/without-config`, which
+  asks for no reload: the run starts with no config, as the window mode
+  does with no config directory, and the packages' grammars register
+  alone (`Config.Event.withoutConfig`). Each opens the file with the Vim
+  scheme's keys (`:e hello.rs`) and asks `highlights`; each run's
+  `highlights` line is held to `packages/languages/tests/install/expected`
+  and its output to no refusal of any grammar. Then, the same way with no
+  config directory, on `without-config-python`, which opens `hello.py`,
+  a file of the package's own language `python` (shipped-grammars-package
+  phase 5), its `highlights` line held to `expected-python`. The
+  `highlights` directive prints only the host's captures, so a Markdown
+  fence's injected language is not covered here; the gate's
+  `pythonFenceDrawnCheck` covers it.
+
+It writes nothing outside its temporary directory but what the default
+set's and the core's builds would write in place, which `mise run lean`
+has already built; it takes about 8 s after that build (2026-11-27, macOS
+arm64, with the third run). It ends `languages-install-check: the default
+set, installed, highlights hello.rs with the languages package's grammar
+with an empty config and with no config directory, and hello.py with no
+config directory`.
+
+It is not part of the gate (the operator's decision, 2026-11-26): an
+install is about 420 MB, and no gate step installs a set
+([packages.md](../design/packages.md), "The install"). The gate covers the
+path through the languages package's wiring checks over the default set's
+build (`LanguagesTest.Linked.realChecks`, in `mise run ffi-test`: every
+grammar staged, every grammar registered with queries that compile, and a
+`.rs` file, a Markdown paragraph's inline markup, a `.py` file and a
+Markdown fence of Python drawn with the package's grammars), and the model checks of the
+declarations and of a shipped language's file drawn plain until the job's
+command. Run it after a change to the grammars `languages` ships, to its
+grammar-source crate, or to anything the check above names.
+
+## A package's library, installed, on demand
+
+```sh
+mise run library-install-check
+```
+
+The roadmap `package-native-libraries`' phase 4 asks that each package's
+library be copied into the editor's install directory and that the
+installed editor load it from there after the package's source directory is
+removed ([packages.md](../design/packages.md), "A package's library, staged
+and loaded, as built"). The task builds what `mise run lean` builds, then
+runs the ignored test `crates/editor-package-check/tests/package_install.rs`
+with `LEANMACS_SYSROOT` naming the toolchain's directory (the test panics
+when that is unset). In a temporary directory it owns, it:
+
+- copies the fixture package `tests/packages/echo`, puts the library the
+  fixture set's build staged for it at the copy's `lib/`, so its
+  `editorLibrary` target answers that and runs no process, and points the
+  copy's `editor-core` require at the core's absolute directory;
+- writes a user's set requiring the default set, the copy and the core
+  last, and resolves it with the toolchain's `lake update
+  --keep-toolchain`;
+- installs it with `lake build :editorInstall`, with `EDITOR_INSTALL_DIR`
+  in the temporary directory, the fixture set's `editor.build`,
+  `PATH=/usr/bin:/bin` (no `cargo`) and a `HOME` of its own, the user's
+  Lean, Lake and compiler variables removed, as the build job runs it, and
+  reads back the library the install copied to `libraries/echo/` and its
+  relative `editor.libraries`;
+- removes the copy of echo and the set's `.lake`, and runs the installed
+  editor's `--probe`, which prints `probe: ok` only once echo's initialiser
+  loaded its library from the install.
+
+It writes nothing outside its temporary directory but what the default
+set's and the core's builds would write in place, which `mise run lean`
+has already built. It ends `library-install-check: an install of a set with
+echo loads echo's library from the install, with echo's source and the
+set's build removed: probe: ok`.
+
+It is not part of the gate, for the grammar check's reason (the operator's
+decision, 2026-11-26): an install is about 420 MB, and no gate step
+installs a set. The gate shows the same load on the set build's staged
+copy, with the package's source removed (`EchoTest.Linked.echoUserSetChecks`,
+in `mise run ffi-test`), and the install's places and relative lines by the
+guards on `installLibrariesRecord` and `stagedLibraryPlace` and
+`ModelTest.moduleLookupChecks`. Run it after a change to the install
+(`editorInstall`), the libraries record (`editor.libraries`,
+`Editor/ModuleLookup.lean`, `Editor.PackageLibrary.stagedIn` and its edge
+`staged`) or the staging
+(`editorLibraries`). Running the same test un-ignored in `ffi-test` would
+put it in the gate, at the install's disk and time; that is the owner's to
+decide.
 
 ## The nightly's preparation, on demand
 
@@ -354,16 +472,56 @@ earlier install script left. It opens, registers or runs nothing.
 mise run install -- --agents
 ```
 
-also adds the opt-in agent packages, `agents-api` and `acp`
+first builds `acp`'s library from this checkout with your own Cargo
+(`cargo build --release --locked --lib -p acp-service`, the command the
+`.cargo` form of acp's `editorLibrary` target runs) and places it in
+`packages/acp/lib/libacp_service.dylib` (gitignored), before the app is
+replaced, so a missing or failing Cargo exits 1 and changes nothing. It
+then adds the opt-in agent packages, `agents-api` and `acp`
 ([agent-hosting.md](../design/agent-hosting.md)), to
-`~/.config/leanmacs/lakefile.toml` by this checkout's
-`packages/` paths, ahead of its `editor-core` require, skipping any already
-required. With no lakefile it writes the one the editor would generate
+`~/.config/leanmacs/lakefile.toml` by this checkout's `packages/` paths,
+ahead of its `editor-core` require, skipping any already required. With no
+lakefile it writes the one the editor would generate
 (`lean/Editor/Config/LakePackage.lean`) with the two added; a
-`lakefile.lean` it refuses, as the package commands do. They stay out of
-the default set because `acp`'s crate needs Cargo, which the app does not
-ship (`packages/lakefile.toml`), so the editor's next `:reload` builds the
-set with your own Cargo.
+`lakefile.lean` it refuses, as the package commands do. `default-set` and
+`editor-core` stay at the bundle. The editor's next `:reload` builds the
+set with acp's library from its `lib/` and runs no Cargo: for a set
+outside the repository acp's `editorLibrary` takes the library already
+built ([packages.md](../design/packages.md), "acp, ported, as built").
+After updating the checkout, run the install again, so the core, acp's
+Lean and its library agree. `LEANMACS_APPLICATIONS` and
+`LEANMACS_CONFIG_DIR` point the script at a scratch prefix and config
+directory instead of `/Applications` and `~/.config/leanmacs`, for testing
+only.
+
+## The agents packages, installed, on demand
+
+On macOS on arm64, once on a head that changes the install or acp's
+library, in a scratch prefix, so nothing outside the checkout is touched:
+
+```sh
+mise run app
+tmp=$(mktemp -d)
+LEANMACS_APPLICATIONS=$tmp/apps LEANMACS_CONFIG_DIR=$tmp/config tools/install-app.sh packages --agents
+lake=$tmp/apps/Leanmacs.app/Contents/Resources/lean/toolchain/bin/lake
+mkdir -p "$tmp/home"
+env -i HOME=$tmp/home PATH=/usr/bin:/bin "$lake" -d "$tmp/config" update --keep-toolchain
+env -i HOME=$tmp/home PATH=/usr/bin:/bin "$lake" -d "$tmp/config" build :editor
+"$tmp/config/.lake/build/bin/editor" --probe
+```
+
+The install exits 0 and leaves `packages/acp/lib/libacp_service.dylib`;
+both `lake` runs exit 0, with the bundle's own `lake`, `clang` and link
+stubs, as the app's build job runs them, and no cargo on the `PATH`; and
+the probe prints `probe: ok`. It covers what the gate does not: the app's
+own `clang` and link stubs compiling acp's glue, and the script's real
+build, placement and edit of the config. The gate's
+`AcpTest.Linked.acpInstalledSetChecks` holds the config the install
+leaves, built with the checkout's toolchain.
+
+The owner's check follows landing: `mise run install -- --agents`,
+`:reload` in the installed app (the `*package-build*` buffer shows no
+Cargo), then `:agent-start`, which talks to Claude Code.
 
 ## The job benchmark, on demand
 

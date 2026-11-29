@@ -17,7 +17,7 @@ open Editor
 /-- The checks of a grammar declaration and its pure rules
 (`Editor/Language/Grammar.lean`): the defaults, the problems, a later
 owner's declaration over an earlier's, which tree a buffer's language
-resolves to, and the sentences a refusal is said in. -/
+and an injected language resolve to, and the sentences a refusal is said in. -/
 def grammarDeclarationChecks : List Check :=
   [{  name :=
         "a declaration given a name and a library alone has the symbol tree_sitter_<name>, no policy and the query directory queries/ in the library's directory"
@@ -90,16 +90,73 @@ def grammarDeclarationChecks : List Check :=
             resolve (answered (.refused (.refused .notFound) false)) == none &&
             resolve (answered (.registered read)) (generation := 3) == none) },
     { name :=
-        "a refusal's sentence names the grammar, the error and what stays: the compiled-in grammar, the grammar registered before, or no syntax tree for its languages; a query file's refusal names the grammar, the file and the error"
+        "an injected language's tree is that of the first language entry naming its grammar, resolved as a buffer's: undeclared with no entry it is the bare tree, undeclared it is the entry's own; declared and registered it takes the read queries, the entry's own source winning; declared with no answer of this generation, or refused and unknown, it has none"
+      run :=
+        let declared := [Language.Grammar.declare "ini" "/g/libini.so"]
+        let read : Language.Grammar.Queries :=
+          { highlights := some "(number) @number", injections := some "(file) @injection" }
+        let answered (answer : Language.Grammar.Answer) : Language.Grammar.Answers :=
+          { generation := 2, answers := #[("ini", answer)] }
+        let entry (grammar : String) (highlights : Option String) : Language :=
+          { name := grammar, patterns := [], syntaxTree := { grammar, highlights } }
+        let languages :=
+          [entry "toml" (some "(own) @toml"), entry "ini" (some "(string) @string"),
+            entry "ini" (some "(later) @later")]
+        let injected (answers : Language.Grammar.Answers) (languages : List Language)
+          (grammar : String) := Language.Grammar.injectedTreeOf declared answers 2 languages grammar
+        pure
+          (injected {} [] "json" == some { grammar := "json" } &&
+            injected {} languages "toml" ==
+              some { grammar := "toml", highlights := some "(own) @toml" } &&
+            injected (answered (.registered read)) [] "ini" ==
+              some
+                { grammar := "ini", highlights := some "(number) @number"
+                  injections := some "(file) @injection" } &&
+            injected (answered (.registered read)) languages "ini" ==
+              some
+                { grammar := "ini", highlights := some "(string) @string"
+                  injections := some "(file) @injection" } &&
+            injected {} languages "ini" == none &&
+            injected (answered (.refused (.refused .notFound) false)) languages "ini" == none) },
+    { name :=
+        "a declared grammar's rendered.scm and rendered-injections.scm are query files of the rendered kinds, read into the tree a buffer and an injected language get, a tree's own source winning"
+      run :=
+        let declared := [Language.Grammar.declare "markdown" "/g/libmarkdown.so"]
+        let read : Language.Grammar.Queries :=
+          { highlights := some "(document) @d", rendered := some "(section) @block"
+            renderedInjections := some "(pipe_table_cell) @injection.content" }
+        let answers : Language.Grammar.Answers :=
+          { generation := 2, answers := #[("markdown", .registered read)] }
+        let own : Language :=
+          { name := "markdown", patterns := []
+            syntaxTree := { grammar := "markdown", rendered := some "(own) @own" } }
+        pure
+          (Language.Grammar.queryFiles.contains ("rendered.scm", .rendered) &&
+            Language.Grammar.queryFiles.contains ("rendered-injections.scm", .renderedInjections) &&
+            Language.Grammar.treeOf declared answers 2 { grammar := "markdown" } ==
+              some
+                { grammar := "markdown", highlights := some "(document) @d"
+                  rendered := some "(section) @block"
+                  renderedInjections := some "(pipe_table_cell) @injection.content" } &&
+            Language.Grammar.injectedTreeOf declared answers 2 [own] "markdown" ==
+              some
+                { grammar := "markdown", highlights := some "(document) @d"
+                  rendered := some "(own) @own"
+                  renderedInjections := some "(pipe_table_cell) @injection.content" } &&
+            (Language.Grammar.Queries.set {} .renderedInjections
+                  (some "(x) @x")).renderedInjections ==
+              some "(x) @x" &&
+            (Language.Grammar.Queries.set {} .rendered (some "(x) @x")).rendered ==
+              some "(x) @x") },
+    { name :=
+        "a refusal's sentence names the grammar, the error and what stays: the grammar registered before, when the service still lists the name, or no syntax tree for its languages; a query file's refusal names the grammar, the file and the error"
       run :=
         let error : GrammarError := .refused .notFound
         let ini := Language.Grammar.declare "ini" "/g/libini.so"
         pure
-          (Language.Grammar.said "lean" error (kept := true) (registeredBefore := false) ==
-              s!"grammar `lean`: {error.describe}, so the compiled-in grammar stays" &&
-            Language.Grammar.said "ini" error (kept := true) (registeredBefore := true) ==
+          (Language.Grammar.said "ini" error (kept := true) ==
               s!"grammar `ini`: {error.describe}, so the grammar registered before stays" &&
-            Language.Grammar.said "ini" error (kept := false) (registeredBefore := false) ==
+            Language.Grammar.said "ini" error (kept := false) ==
               s!"grammar `ini`: {error.describe}, so its languages have no syntax tree" &&
             Language.Grammar.unread ini "indents.scm" .denied ==
               s!"grammar `ini`: /g/queries/indents.scm: {FileError.denied.describe}") },

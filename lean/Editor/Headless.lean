@@ -819,6 +819,10 @@ namespace Editor.Headless
 inductive Request where
   /-- Reload the config from its source. -/
   | reload
+  /-- Start with no config to load: the packages' grammars register alone
+  (`Config.Event.withoutConfig`), as the window mode's start with no config
+  does, and a headless run whose config directory does not exist. -/
+  | withoutConfig
   /-- Run the command called `name`. -/
   | run (name : String)
   /-- Print the commands, the texts and the stores. -/
@@ -952,6 +956,7 @@ def over (answer : DisplayHandler) (setTheme : Theme → BaseIO Unit := fun _ =>
     | .move query => answer (.move query)
     | .spot query => answer (.spot query)
     | .heights => answer .heights
+    | .measure query => answer (.measure query)
     | .frame request => answer (.frame request)
   let setNamed (name : String) (theme : Theme) : BaseIO Unit := do
     named.set name
@@ -1283,6 +1288,7 @@ def Signal.encode : Signal → UInt64 × String
   | .probe => (12, "")
   | .request .published => (13, "")
   | .request .highlights => (14, "")
+  | .request .withoutConfig => (15, "")
 
 /-- The signal an event's code and text stand for, if they stand for one. -/
 def Signal.decode? (code : UInt64) (text : String) : Option Signal :=
@@ -1302,6 +1308,7 @@ def Signal.decode? (code : UInt64) (text : String) : Option Signal :=
   | 12 => some .probe
   | 13 => some (.request .published)
   | 14 => some (.request .highlights)
+  | 15 => some (.request .withoutConfig)
   | _ => none
 
 mutual
@@ -2452,6 +2459,7 @@ does nothing. -/
 def request (collaborators : Collaborators β σ scheme) (running : Running β σ scheme) :
     Request → IO (Running β σ scheme)
   | .reload => running.reduce collaborators .requested
+  | .withoutConfig => running.reduce collaborators .withoutConfig
   | .run name => running.run collaborators { command := name }
   | .open path =>
     running.run collaborators { command := FileJobs.openFileCommand, arguments := [.str path] }
@@ -3756,17 +3764,27 @@ structure Line where
 
 /-- `script` as a run started with `--resume <resume>` runs it: from the line
 after its `resume`-th `restarted`, or whole for 0 ("Restarting", in the
-module docs). -/
+module docs). A line the run put before the script's own, numbered 0 (the
+start with no config, `startedFrom`), is no line of the script and is kept,
+so a restarted run with no config directory still starts with no config. -/
 def resumed (script : Array Line) (resume : Nat) : Array Line :=
   if resume == 0 then script
   else
     let (_, kept) :=
       script.foldl
         (fun (passed, kept) line =>
-          if passed ≥ resume then (passed, kept.push line)
+          if passed ≥ resume || line.number == 0 then (passed, kept.push line)
           else if line.directive matches .restarted _ then (passed + 1, kept) else (passed, kept))
         (0, #[])
     kept
+
+/-- `script` as a run whose config directory exists (`configExists`) or not
+runs it: as it is, or after a start with no config at line 0, so the
+packages' grammars register alone (`Request.withoutConfig`), as the window
+mode starts with no config directory. Line 0 is no line of the script, so
+`resumed` keeps it for a run a restart started. -/
+def startedFrom (configExists : Bool) (script : Array Line) : Array Line :=
+  if configExists then script else #[⟨0, .request .withoutConfig⟩] ++ script
 
 /-- The directives of a script: one a line, with blank lines and lines that
 start with `#` skipped. Or what is wrong with the first line that is not a
@@ -4504,7 +4522,10 @@ registers: `shippedOver` the library's timer service,
 file service, process service, watch service and diff service for the
 jobs, the library's matcher (`Fuzzy.real`), which the loop's match jobs ask,
 the environments they share for the mode `host` (`reportedEnvironments`),
-and the services the packages bring (`packageServices`). Config is elaborated on `base`, which every caller names (`shippedOver`).
+the system's URL opener `urlOpener`, which the window mode hands the
+desktop's (`UrlOpener.Real.system`) and every other caller leaves
+`UrlOpener.absent`, so the headless mode launches nothing, and the services
+the packages bring (`packageServices`). Config is elaborated on `base`, which every caller names (`shippedOver`).
 
 Making them warms the pool, so the first burst of jobs finds every thread
 made, and starts the completion pump on a dedicated task, which quitting the
@@ -4512,7 +4533,8 @@ queues ends. -/
 def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean.Name)
     (sysroot : String) (oleans : List String) (configDir : String) (emit : String → IO Unit)
     (host : Process.Host) (fakeClock : Bool := false)
-    (stateDirectory : Option System.FilePath := none) :
+    (stateDirectory : Option System.FilePath := none)
+    (urlOpener : UrlOpenerHandler := UrlOpener.absent) :
     IO (Collaborators Config.Elaborate.Base Config.Elaborate.Handle scheme) := do
   discard <| Job.Pool.warm Job.Pool.size warmPatience
   let completions ← Job.Completions.new
@@ -4548,7 +4570,7 @@ def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean
         greps := Job.realGreps completions published.reader held greps
         grammars := Job.realGrammars completions refusedGrammars
         environments := reportedEnvironments environments 4 Queue.library, fuzzy := Fuzzy.real
-        snapshots := Job.realSnapshots published.reader
+        urlOpener, snapshots := Job.realSnapshots published.reader
         packages := packageServices packages } published held files stateDirectory
   return { collaborators with clock }
 
@@ -4620,7 +4642,10 @@ registers, the base config is elaborated on (`Editor/Main.lean`, "The
 base") and the command line after
 `headless`: `editor headless [--render] [--generate] [<sysroot> <olean dir>]
 <config dir> <script file>`, read by `Headless.read` (`Editor/Headless/CommandLine.lean`).
-Registers `packages`, in order, loads the config in `configDir` with the real elaborator,
+Registers `packages`, in order, loads the config in `configDir` with the real elaborator
+(or, when `configDir` does not exist, starts with no config, so the
+packages' grammars register alone, before the script's first line:
+`startedFrom`),
 runs the script as `run` does, with the output on stdout, then shuts the
 library's process service down, which kills and reaps every child it
 started, quits the queues and exits explicitly: with status 0 when the script ran to its end or
@@ -4706,6 +4731,9 @@ def main (scheme : InputScheme) (packages : Array Package) (base : Array Lean.Na
     catch error =>
       IO.eprintln s!"editor: cannot run the script {scriptPath}: {error}"
       return 1
+  -- With no config directory, the run starts with no config, as the window
+  -- mode does: the packages' grammars register alone (`startedFrom`).
+  let directives := startedFrom (← System.FilePath.isDir configDir) directives
   if drawn then
     if let .error reason← Ffi.renderHeadless then
       IO.eprintln s!"editor: the headless render session could not be started: {reason}"

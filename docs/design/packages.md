@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and twenty-seven default
+(`packages/lakefile.toml`) requires the core and twenty-nine default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -75,7 +75,13 @@ packages, in this order, each with the interface packages it requires:
    roadmap's phase 2 ("The core interface library `environment-api`",
    below);
 6. `login-shell`, the base of a child's environment in the window mode,
-   over the same library, that roadmap's phase 3.
+   over the same library, that roadmap's phase 3;
+7. `link-commands`, which follows a buffer's links and moves between them
+   under names the core declares (`lean/Editor/Links.lean`), the
+   rich-text display roadmap's phase 3;
+8. `fold-commands`, which folds and unfolds a buffer's sections under
+   names the core declares (`lean/Editor/Folds.lean`), that roadmap's
+   phase 4.
 
 Each has a directory under `packages/`, as each of the eighteen interface
 packages has. "The module map", below, lists them with what each
@@ -179,15 +185,13 @@ could move later.
 | `editorBase` | a package, the set | For `lake query`: the set's config base, one module a line: `Editor`, then the entry module of each package of the set outside the core |
 | `editorShipped` | a package, the set | For `lake query`: what an app bundle ships of the set, built: one line `file<TAB><source><TAB><place>` a file (the core's `Editor` library, its interface libraries `FilesApi` and `EnvironmentApi`, with their test libraries, and each other package's libraries but its tests, with their sources and every file Lake wrote; the lakefiles; the core's glue; the Rust archive), and one `oleans<TAB><place>` a `.olean` directory, for the `stage-bundle` binary (`editor_release::bundle`; [lean-runtime.md](lean-runtime.md), "The app ships the toolchain") |
 | `editorPackages` | a package, the set | For `lake query`: the set's packages a gate step runs over, one a line |
-| `editorRustCrates` | a package, the set | For `lake query`: the set's package crates, one a line ("Rust in a package", below) |
-| `editorRustCrate` | a package, the set | For `lake query`: writes the crate generated from the set's package crates and prints its directory; builds nothing |
-| `editorRust` | a package, the set | The set's one Rust archive: the generated crate, built, or the core's (`rustlib`) for a set with no package crate |
 
 `linkAsEditor` is the one link: a root module's object and those of every
 module it imports, with their symbols exported (`-rdynamic`), the glue of
-every package library among them, then the core's glue and the set's one
-Rust archive (`editorRust`), then the link arguments and the system
-libraries that archive needs. `editor` and `editorLinked` both call it, the
+every package library among them, then the core's glue and the core's
+Rust archive (`coreArchive`: `rustlib`, or its prebuilt copy for a user's
+set), the one Rust archive of every set's editor, then the link arguments
+and the system libraries that archive needs. `editor` and `editorLinked` both call it, the
 latter for the set of the module's package, and the core's test
 executables are `lean_exe`s configured to the same line. The editor built this way has the same size, minimum
 macOS and link line as the `lean_exe` it replaced, but for its root's
@@ -290,8 +294,14 @@ end Greeting.EditorPackage
 
 A package can bring the grammars of languages the editor lacks: their
 native libraries and their queries, which the editor reads when it runs.
-No grammar is compiled or fetched by any build; the package ships the
-prebuilt library as it is.
+A package ships a grammar in one of two ways: prebuilt, a library per
+platform under its `grammars/`, as it is; or as pinned source (a crates.io
+grammar crate where one builds against the pinned tree-sitter, its own
+crate vendored unmodified under `vendor/` otherwise) that the set's build
+compiles with Cargo for the platform it builds on ("From source", below).
+Nothing is fetched beyond what cargo fetches for the root lock, and no
+binary is checked in. The editor itself never finds, fetches or compiles a
+grammar at run time.
 
 **The keyword and the layout.** A Lake package that ships grammars keeps
 their files under a `grammars/` directory and carries the keyword
@@ -309,7 +319,8 @@ build with a message naming it.
   linux-aarch64/libtree-sitter-<name>.so
   linux-x86_64/libtree-sitter-<name>.so
   queries/highlights.scm      and injections.scm, indents.scm,
-                              textobjects.scm, each optional
+                              textobjects.scm, rendered.scm,
+                              rendered-injections.scm, each optional
 ```
 
 **The declaration.** The package declares its grammars on its
@@ -374,15 +385,185 @@ for) each platform the declaration lists, and copy each library to
 regular files, the names nvim-treesitter and Helix use; a link would
 dangle in a staged or bundled copy.
 
+**From source.** A package may instead ship a grammar as pinned source,
+which the set's build compiles: the `languages` package ships all
+seventeen of its grammars so (`packages/languages/`, the package
+`languages-grammars`). The former built-ins, `rust`, `json`, `markdown`,
+`markdown_inline`, `toml` and `lean`, were compiled into the library until
+the shipped-grammars roadmap's phase 4, which moved them, their pins and
+their queries here; the library compiles in no grammar since, so every
+editor's grammars are packages'. `yaml` came in phase 1. The popular
+languages, `java`, `swift`, `ruby`, `python`, `javascript`, `typescript`,
+`tsx`, `c`, `cpp` and `clojure_orchard`, came in phase 5, each from its
+crates.io crate as published, none vendored, each with no reparse policy
+(so reparsed whole) and with the language the package defines for it.
+The Clojure grammar is `clojure_orchard`, not `clojure`: its library
+exports `tree_sitter_clojure_orchard`, and a declaration's symbol must
+register its declared name, so the language `clojure` names that grammar.
+Its lakefile
+declares a Lake input file named `editorGrammarSources`
+(`grammarSourcesTargetName` in `lean/lakefile.lean`; a TOML lakefile holds
+it as `[[input_file]] name = "editorGrammarSources"`), whose path is the
+`Cargo.toml` of a crate of the package's own (`rust/`, the crate
+`languages-grammar-sources`). That crate's build script calls the
+workspace crate `editor-grammar-build` with the grammars it declares, each
+a build-dependency it names (`Grammar::package("yaml",
+"tree-sitter-yaml")`), a subdirectory of one (`Grammar::package_in`, for
+`tree-sitter-md`'s two grammars, `markdown` and `markdown_inline`, and
+`tree-sitter-typescript`'s, `typescript` and `tsx`), or a
+directory (`Grammar::directory`, for `lean`, the vendored
+`vendor/tree-sitter-lean`, taken from the crate's directory). `editor-grammar-build`
+finds each grammar crate's directory with `cargo metadata` (the version
+the root lock pins, through the calling crate's own node of the resolve),
+compiles its `src/parser.c` and `src/scanner.c` with the C compiler `cc`
+finds, and links them straight into `libtree-sitter-<name>.dylib` (`.so`
+off macOS), exporting `tree_sitter_<name>`. A Rust `cdylib` cannot wrap
+the grammar crate instead: a forwarder named `tree_sitter_<name>` collides
+with the C symbol of that name in the grammar's archive. The crate's
+binary prints one line a grammar: `built<TAB><name><TAB><library>` or
+`failed<TAB><name><TAB><reason>`, and the compiler's output on standard
+error. A grammar that fails to compile is recorded, not panicked on, so the
+workspace still builds and the set's build is what fails.
+
+The set's build (the core's `editorGrammars` facet, which `editor`,
+`editorInstall` and `editorShipped` fetch) copies each grammars package's
+`grammars/` to its staged place as before, then takes the package's
+libraries from one of three places (`grammarSourceForm`, the counterpart of
+the core archive's `rustSource` and acp's `acpLibraryForm`):
+
+- **shipped**: the package declares no `editorGrammarSources`, or its own
+  `grammars/<platform>/` exists. A prebuilt package, and the bundle's copy
+  of `languages`, which holds the staged libraries. The copy is all there
+  is, and no Cargo runs.
+- **cargo**, in the repository: the set is in the repository (the rule
+  `coreArchive` uses). It runs `cargo run --release --locked --quiet
+  --manifest-path <that Cargo.toml>` every build, so a change to a pin or a
+  source is built; Cargo's own up-to-date check keeps a run with nothing
+  changed cheap. Each built library is also written to the package's own
+  build directory, `<package>/.lake/build/grammars/<platform>/`, when the
+  package is in the repository too (`compiledGrammarPlaces`).
+- **built**: the set is outside the repository, the package is in it, and
+  the package's build directory already holds `grammars/<platform>/` from
+  an in-repository build. Those libraries are taken and no Cargo runs, as a user's set
+  reuses the core's archive (`prebuiltRust`). So a user's set over the
+  checkout's default set runs no Cargo once `mise run lean` has built the
+  default set: acp's installed-set check and echo's user-set check build
+  such a set with no `cargo` on the `PATH`.
+- **cargo**, otherwise: a third party's source package outside the
+  repository, with the user's own tooling. Its libraries are staged and
+  never kept in its build directory, so every build of it runs Cargo, whose
+  own up-to-date check keeps a run with nothing changed cheap, and a change
+  to its pin or source is built.
+
+Each built library is staged at `<staged>/<platform>/libtree-sitter-<name>.<ext>`
+(`stagedGrammarLibraryPlace`), the prebuilt layout, so registration, the
+record, the install's copy and the bundle are unchanged in shape. A
+`failed` line fails the build with ``the package `<lake>`'s grammar
+`<name>` did not compile from its source: <reason>`` (`grammarDidNotCompile`),
+and a Cargo that exits non-zero with ``the package `<lake>`'s grammar
+sources (its `editorGrammarSources` target, `<manifest>`) did not build``
+(`grammarSourcesDidNotBuild`), after Cargo's own log. The bundle lists each
+package's own `grammars/` and, beside it, each library the set's build
+compiled into the staged directory (`shippedGrammarsLines`, `filesNotIn`;
+`stage-bundle` refuses a `file` line that renames its source, so the
+staged directory, named after its Lake package, is not listed whole). So
+the bundled `languages` holds its compiled libraries under
+`grammars/<platform>/`, and a user's set built from the bundle takes the
+shipped branch, with no crate to build.
+
+**What compiling from source costs, and what was set aside.** A
+build-dependency's own build compiles its C once more, into an archive
+nothing links. The former built-ins' crates.io parsers together are about
+11 MB of C (rust 6.5 MB, markdown's two 2.1 MB and 2.3 MB, toml 0.13 MB,
+json 0.03 MB), against lean's 49 MB, which is why `lean` is a directory
+source and no dependency: no build compiles its archive. The popular
+languages add about 87 MB of C (swift 23 MB, typescript's two 18 MB, cpp
+17 MB, ruby 15 MB, c 3.9 MB, python 3.5 MB, javascript 2.9 MB, java
+2.6 MB, clojure 0.8 MB), though a parser is mostly tables: each compiles
+in 0.2 to 1.9 s, at `-O0` and `-O3` alike (swift the slowest, cpp 0.65 s,
+ruby 0.5 s), about 5 s of CPU for one compile of all ten (each parser compiled
+alone while the phase was planned: an Apple M5 Max, Apple clang 21,
+2026-11-27). The test fixture
+`editor-syntax-fixture-grammars` takes the four crates.io grammars as
+build-dependencies too, with the same features (`tree-sitter-md` with its
+default features off in both), so in the dev profile Cargo builds one unit
+of each for both build scripts, and compiles the vendored directory as the
+package does. What remains: in dev, each grammar's shared library is
+compiled twice at `OPT_LEVEL` 0, once by each build script; in release,
+`cargo run --release` of the package's crate compiles each crates.io
+grammar's archive once at the build-override's opt-level 0, wasted, and
+each shared library at `OPT_LEVEL` 3. In return the release archive Lean
+links compiles no grammar at all, lean's 49 MB included
+([rust-library.md](rust-library.md), "Syntax, as built", "Measured").
+Set aside:
+
+- **A `cfg(any())`-gated dependency**, which no build would compile:
+  `cargo metadata --filter-platform` drops it, so `editor-grammar-build`
+  does not find it, and dropping the filter makes a build fetch every
+  platform's packages.
+- **The core's tests depending on `languages-grammar-sources` for its
+  libraries**, instead of the fixture crate: the core would then depend on
+  a package.
+- **Skipping the wasted archives** of the popular languages' crates (phase
+  5): an unactivated optional dependency is not in the calling crate's
+  node of the resolve, through which `CargoMetadata` locates a grammar,
+  and the `cfg(any())` gate is refused above. Cargo builds those archives
+  in parallel, at the build-override's opt-level 0.
+- **Compiling the libraries in parallel inside `editor-grammar-build`**,
+  which builds one grammar after another: a change to that crate for about
+  5 s of the set's build on this machine.
+
+**What phase 5 measured** (2026-11-27, an Apple M5 Max of 18 cores, macOS
+on arm64, rustc 1.98.1, Apple clang 21.0.0, a machine with other work
+running at a load average of about 3): the grammar step, `cargo run
+--release --locked --quiet --manifest-path
+packages/languages/rust/Cargo.toml` into a fresh `CARGO_TARGET_DIR`, took
+6.55 s wall at the phase-4 head (`715ba969`, from a copy of its tree;
+7.09 s at a load of 4 to 5) and 14.72 s and 14.91 s with the ten, so about
+8 s more, each library compiled once at `OPT_LEVEL` 3, one after another.
+The staged directory `packages/.lake/build/grammars/languages/darwin-aarch64/`
+grew from 10,605,072 bytes (`du -sk`: 10,372 KiB, seven libraries) to
+25,611,888 (25,048 KiB, seventeen): swift's library is 4,251,016 bytes,
+cpp's 3,488,792, ruby's 2,150,568, tsx's 1,504,824 and typescript's
+1,455,328, the other five under 0.7 MB each. The install and the app
+bundle grow by the same 15 MB. In the dev and test profiles the crate is
+a workspace member, so `cargo build` and `cargo test --workspace` compile
+all seventeen libraries at opt-level 0 and the ten new archives, in
+parallel with the Rust crates.
+
+A user's set outside the repository can go stale: the built branch takes
+what the checkout last compiled, as `prebuiltRust` takes the last-built
+archive, so after a pull that changes a grammar it uses the old library
+until the checkout's build runs again (`mise run lean`, or the install).
+
+**Why `languages`' grammars are a package value of their own.** A package
+that declares grammars is refused whole where its Lake package's grammars
+directory is not staged (`Package.noGrammarsDirectory`), and the headless
+fixture harness (`editorFixtures`) stages none and tags no package with
+its Lake package. Were `yaml` declared on `Editor.Language.package`,
+every headless fixture would lose the `code` mode and every shipped
+language. So it sits in a second `Editor.Package` of the Lake package
+`languages`, `languages-grammars` (`Languages/Grammars.lean`): where
+nothing is staged only that package is refused, silently, and no fixture's
+job ids move. The shipped languages' grammars sit there too, since phase 4
+of the shipped-grammars roadmap, and the harness loses nothing it could
+show by refusing them: a fixture runs on the stepped host's fakes, whose
+syntax model already holds the core's six test grammars registered, and a
+fixture cannot ask for highlights (the `highlights` directive is refused
+stepped, [headless-mode.md](../dev-practices/headless-mode.md)). A
+fixture that opens a file of a shipped language (acp's `conversation`
+opens a `lakefile.lean`) gets the tree the model's test grammar gives it,
+as before. So the harness keeps refusing `languages-grammars`, silently.
+
 **Where the files go.** Each place an editor runs from gets a copy, and a
 record that names it (`editor.grammars`, lines `<lake><TAB><directory>`,
 read like `editor.oleans`: `Editor/ModuleLookup.lean`, "The grammars"):
 
 | Where the editor runs | Where the grammars are | The record |
 |---|---|---|
-| A set's build (`lake -d <set> build :editor`) | `<set>/.lake/build/grammars/<lake>/`, a fresh copy each build (`stageGrammars`) | `<set>/.lake/build/bin/editor.grammars`, absolute lines |
+| A set's build (`lake -d <set> build :editor`) | `<set>/.lake/build/grammars/<lake>/`, a fresh copy each build of the package's `grammars/`, with the libraries compiled from source, or taken from the package's build directory, staged under `<platform>/` (`editorGrammars`) | `<set>/.lake/build/bin/editor.grammars`, absolute lines |
 | A per-user install (`:editorInstall`) | `<install>/grammars/<lake>/`, copied from the set's staged copy | `<install>/editor.grammars`, relative lines `<lake><TAB>grammars/<lake>`, so the directory still renames into place |
-| The app bundle | `Contents/Resources/lean/set/<rel>/grammars/`, the package's own copy in the bundle's staged set (`editorShipped`'s `file` line), so a user's set built from the bundle stages and installs it in turn | `Contents/Resources/editor.grammars`, `<lake><TAB>lean/set/<rel>/grammars` (`editorShipped`'s `grammars` line, which `stage-bundle` writes) |
+| The app bundle | `Contents/Resources/lean/set/<rel>/grammars/`, the package's own copy in the bundle's staged set, with the libraries the set's build compiled beside it (`editorShipped`'s `file` lines), so a user's set built from the bundle stages and installs it in turn, with no Cargo | `Contents/Resources/editor.grammars`, `<lake><TAB>lean/set/<rel>/grammars` (`editorShipped`'s `grammars` line, which `stage-bundle` writes) |
 
 The install copies rather than references for the reason it copies the
 `.olean` files: a later build of the set must not change what an installed
@@ -544,11 +725,14 @@ order; the set's name and the pin as given), the config base (`setBase`),
 the order packages register in (`requireOrderOf`, the walk
 `setPackages` makes), the `.olean` directories (`moduleDirectoriesOf`), the
 core's identity (`coreIdentityOf`), the build record (`buildRecordOf`),
-whether a set or a crate is
-in the repository (`isUnderRoot`, `outsideCrateRefusal?`, beside
-`rustSource`), the records of where the set and the core are
+whether a set is in the repository (`isUnderRoot`, beside `rustSource`),
+the refusal of a package still declaring `editorRustCrate`
+(`rustCrateRefusal`), the records of where the set and the core are
 (`setRecordText`, `coreDirRecordText`); the grammars' records and staged
-place (`grammarsRecordText`, `stagedGrammarsPlace`); what a bundle ships
+place (`grammarsRecordText`, `stagedGrammarsPlace`); a grammar compiled
+from source (`grammarPlatformOf`, `stagedGrammarLibraryPlace`,
+`builtGrammarsPlace`, `grammarSourceForm`, `grammarSourceLinesOf`,
+`grammarDidNotCompile`, `grammarSourcesDidNotBuild`); what a bundle ships
 (`shipsLibraryNamed`, `builtOf`, `prebuiltRustFiles`, `shippedFileLine`,
 `listsResolved`, `shippedOleansLines`, `shippedGrammarsLines`); the install
 (`installOleansRecord`, `installGrammarsRecord`, `installRefusal?`,
@@ -994,7 +1178,7 @@ over the process service, a major mode, ex names and contributions.
 | `lakefile.toml` | The package: it requires the core by path and, since the minibuffer moved out (features-as-packages phase 4), the interface package `minibuffer-api`, whose names and fake its tests use; declares the library `Compile` with `globs = ["Compile.*"]`, the test library `CompileTest` and the test driver `compile-test`, and turns every linter on |
 | `Compile.lean` | The commands and the run: `compile`, `compile-command`, `recompile`, `kill-compilation`, the output's commands, the locations and the steps over them, the mode `compilation` (from `lean/Editor/Compile.lean`) |
 | `Compile/Errors.lean`, `Compile/Contribution.lean`, `Compile/Shipped.lean` | The matcher and the sites it yields; the offers and the formats in use; `cargo-mode`, `lake-mode` and `mise-mode` with rustc's and Lean's formats |
-| `Compile/Compiled.lean` | The `Package` value `Editor.Compile.package`, still named `compile`: nine commands, the job `compile-run`, the mode, the three contributions and six ex names |
+| `Compile/Compiled.lean` | The `Package` value `Editor.Compile.package`, still named `compile`: ten commands, the job `compile-run`, the mode, the three contributions and six ex names |
 | `Compile/EditorPackage.lean` | The entry module: `packages := #[Editor.Compile.package]`. It imports `Compile.Compiled`, and so the whole library, which is what config sees of the package |
 | `CompileTest/Model.lean` | The test driver's root, which runs the ten model lists, 98 checks, in the test modules that mirror the library's (`CompileTest/Compile.lean`, `CompileTest/Compile/…`), over the support in `CompileTest/Support/Compile.lean` |
 | `CompileTest/Linked.lean` | The linked test's root: it makes the hosts' context (`HostContext.run`) and starts the real services, and runs `compileHostChecks`, a compile through a host on a stepped stage, the compile over the real process service (`CompileTest/Linked/Compile.lean`) and the shipped modes on a stepped rig (`CompileTest/Linked/Compile/Shipped.lean`); 8 checks |
@@ -1146,9 +1330,15 @@ declaration stays in its namespace (`Editor.ModeLine.package` in module
 `ModeLine.Compiled`), as the compile mode's did, so config and tests under
 `open Editor` changed import lines only. Each lakefile is shaped as
 `compile`'s: the core by path, a library whose `globs` hold every module,
-a test library, a test driver, every linter on. The minibuffer, planned
-for the same phase, stayed in the core then, and moved in phase 4 ("The
-default packages of the features-as-packages roadmap's phase 4", below).
+a test library, a test driver, every linter on, and no keyword. Since the
+shipped-grammars-package roadmap's phase 1, `languages`' lakefile declares
+the keyword `editor-grammars` and the input file `editorGrammarSources`,
+holds a grammar-source crate (`rust/`) and a linked test
+(`LanguagesTest/Linked.lean`), and its entry module lists a second
+package, `languages-grammars` ("A package's grammars", above). The
+minibuffer, planned for the same phase, stayed in the core then, and moved
+in phase 4 ("The default packages of the features-as-packages roadmap's
+phase 4", below).
 
 | Package | Library (from) | Entry module | Test driver | Fixtures |
 |---|---|---|---|---|
@@ -2094,7 +2284,7 @@ guide quotes.
 | `tests/packages/greeting-api/` | The interface package `greeting-api` (`keywords = ["editor-interface"]`): the name `greeting-reply` (`GreetingApi.replyName`) and every name it declares (`GreetingApi.names`); in its test library, the fake `GreetingApiTest.fake` and the contract check `GreetingApiTest.contractChecks`, and its test driver, which holds the fake to the contract and shows the contract refuse a package that lacks or misspells the name. It has no entry module and registers nothing |
 | `tests/packages/greeting/` | The Lake package `greeting`, an implementation of `greeting-api`: the commands `greeting-hello` and `greeting-reply` (`Greeting.lean`), the second under `GreetingApi.replyName`, its entry module, its test driver (`GreetingTest/Model.lean`, which runs `GreetingTest/Greeting.lean` and greeting-api's contract check), its linked test (`GreetingTest/Linked.lean`, with the config it loads in `tests/linked/config`) and the fixture `tests/headless/hello` |
 | `tests/packages/greeting-loud/` | The Lake package `greeting-loud`, which requires `greeting`, to register after it, and `greeting-api`, and registers `greeting-reply` again with another text, by the name `greeting-api` declares. It imports nothing of `greeting`; its tests use greeting-api's fake. Its test driver and the fixture `tests/headless/reply` |
-| `tests/packages/echo/` | The Lake package `echo`, which holds Rust ("Rust in a package", below): its crate `echo-service` (`rust/`), its glue (`ffi/glue.c`), the port of its service with a pure model, a contract and the Rust-backed binding, its test driver (`EchoTest/Model.lean`) and its linked test (`EchoTest/Linked.lean`). Its crate also takes over a streaming child a job opened, through `editor-service`'s stream source alone (`rust/src/attach.rs`, bound as `Echo.Real.attach` and `attachTake`), which the linked test's wiring module `EchoTest/Linked/Echo/Real/Attach.lean` runs. It registers the package `echo`: the jobs and commands `echo-say` and `echo-attach`, `echo-attach-cancel`, and its service, which a running job reaches through the runner's package port (`Package.services`; "Behind a port, so it stays replaceable", below) |
+| `tests/packages/echo/` | The Lake package `echo`, which holds Rust ("Rust in a package", below): its crate `echo-service` (`rust/`), built as a library of its own that the core loads when the editor starts ("A library loaded when the editor runs, as built", below), its glue (`ffi/glue.c`), which asks the core to load it and forwards through its table, the port of its service with a pure model, a contract and the Rust-backed binding, its test driver (`EchoTest/Model.lean`) and its linked test (`EchoTest/Linked.lean`), which also loads the library through the glue (`EchoTest/Linked/Echo/Real/Load.lean`) and probes the fixture set's editor (`EchoTest/Linked/Echo/Real/Probe.lean`). Its library also takes over a streaming child a job opened, through the package runtime alone (`rust/src/attach.rs`, bound as `Echo.Real.attach` and `attachTake`), which the linked test's wiring module `EchoTest/Linked/Echo/Real/Attach.lean` runs. It registers the package `echo`: the jobs and commands `echo-say` and `echo-attach`, `echo-attach-cancel`, and its service, which a running job reaches through the runner's package port (`Package.services`; "Behind a port, so it stays replaceable", below) |
 | `packages/agents-api/` | The interface package of agents (`keywords = ["editor-interface"]`), opt-in and outside the default set: the plain events and orders of a session, the agent registration point `AgentsApi.Agent`, the conversation's view point `AgentsApi.ConversationView`, the permission policy point `AgentsApi.PermissionPolicy`, the package service `agents` with its request vocabulary, its replies and the job wrappers (`AgentsApi/Job.lean`), a session's values as command arguments (`AgentsApi/Arguments.lean`), and the agent table, its records, its pure reducer and its project store `agents-table` (`AgentsApi/Table.lean`). Its test library publishes the protocol's pure model with three theorems (`AgentsApiTest/Protocol.lean`, `Protocol/Theorems.lean`), the policy's theorem (`AgentsApiTest/AgentsApi/Policy/Theorems.lean`), the agent table's two theorems (`AgentsApiTest/AgentsApi/Table/Theorems.lean`), the service's fake built on that model (`AgentsApiTest/Fake.lean`, handed a stepped stage as a package's own fake, `Job.PackageFake`), the contract (`AgentsApiTest/Contract.lean`) and its fixture support (`AgentsApiTest/FixtureSupport.lean`); its linked test runs a session over the fake on the stepped host (`AgentsApiTest/Linked.lean`). It registers nothing ([agent-hosting.md](agent-hosting.md), "The ACP client, as built") |
 | `packages/acp/` | The implementation of `agents-api`'s service over the Agent Client Protocol's Rust SDK, opt-in and outside the default set, which holds Rust ("Rust in a package", below): its crate `acp-service` (`rust/`), which pins the SDK and keeps its types inside, its glue (`ffi/glue.c`), the codec of the crate's text (`Acp/Codec.lean`), the service over the binding (`Acp/Service.lean`, `Acp/Real.lean`), Claude Code's adapter (`Acp/ClaudeCode.lean`), the sessions and the conversation buffer (`Acp/Conversation.lean` and `Acp/Conversation/`), the queue of permission requests, the policy's application and the audit log (`Acp/Permissions.lean` and `Acp/Permissions/`), the agent table's feeds, its agents lists, the stall watchdog and resume (`Acp/Table.lean` and `Acp/Table/`), its test driver (`AcpTest/Model.lean`), its fixture support (`AcpTest/FixtureSupport.lean`), its headless fixture (`tests/headless/conversation/`) and its linked test (`AcpTest/Linked.lean`), which runs the conversation on the stepped host over `agents-api`'s fake, and `agents-api`'s contract and a whole session on the real crate over a scripted agent executable. It registers the package `acp`, which brings the service `agents` (`Package.services`) and registers the conversation, the permissions and the agent table's codec, list and resume ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation, as built", "Permissions, as built", "The agent table and resume, as built"). No package imports it |
 | `docs/packages/word-count/` | The Lake package `word-count`, the example the guide to writing a package ([writing-a-package.md](../packages/writing-a-package.md)) quotes: the command `word-count` (`WordCount.lean`), its entry module, its test driver (`WordCountTest/Model.lean`, which runs `WordCountTest/WordCount.lean`) and three fixtures: `count`, the command compiled in; `as-config`, the same code as a config file; and `from-config`, a config that imports the package's module. It has no linked test |
@@ -2114,7 +2304,7 @@ guide quotes.
 - **Every fixture lakefile is TOML but `echo`'s**, turns every Lean linter
   on with `warningAsError`, as the core does, and names default targets.
   `echo`'s is Lean, because a TOML lakefile cannot declare a target that
-  compiles C, `moreLinkObjs`, or the crate's target. A package's test
+  compiles C, `moreLinkObjs`, or the target that builds its library. A package's test
   driver is not a default target, as the core's
   `model-test` is not: `mise run lean` links with the system compiler,
   which a TOML lakefile has no flags for.
@@ -2212,7 +2402,7 @@ read-only, with `PATH=/usr/bin:/bin`.
 
 ### The records beside a set's editor
 
-The package-set build (the facet `editor`) writes five records beside the
+The package-set build (the facet `editor`) writes six records beside the
 executable it links, besides `editor.oleans` and `editor.set`:
 
 - **`editor.core`**: the core's identity, one line, 16 hex digits
@@ -2251,9 +2441,18 @@ executable it links, besides `editor.oleans` and `editor.set`:
   was built against.
 - **`editor.grammars`**: where the build staged the `grammars/` directory
   of each Lake package of the set that ships grammars, one line
-  `<lake><TAB><directory>` each, absolute (`stageGrammars`); empty for a
+  `<lake><TAB><directory>` each, absolute (`editorGrammars`); empty for a
   set that ships none. The editor resolves those packages' grammar
   declarations against it ("A package's grammars", above).
+- **`editor.libraries`**: where the build staged the library of each Lake
+  package of the set that declares one (an `editorLibrary` target), one
+  line `<lake><TAB><library>` each, absolute, naming
+  `<set>/.lake/build/libraries/<lake>/<file>`; empty for a set with none.
+  Every executable linked as the editor writes its own
+  (`<executable>.libraries`, through `linkAsEditor`): the set's editor, its
+  fixture harness and a package's linked test. A package's initialiser
+  loads its library from the line of its Lake package ("A package's
+  library, staged and loaded, as built", below).
 
 ### The install: a set's editor in one directory
 
@@ -2270,9 +2469,12 @@ exist yet:
   editor.oleans    one relative line: lib/lean
   editor.grammars  one relative line per package that ships grammars:
                    <lake><TAB>grammars/<lake>
+  editor.libraries one relative line per package that declares a library:
+                   <lake><TAB>libraries/<lake>/<file>
   lib/lean/...     .olean, .olean.server and .olean.private of every module
                    of the workspace the set's root imports
   grammars/<lake>/ a copy of each grammars directory the set's build staged
+  libraries/<lake>/<file>  a copy of each library the set's build staged
 ```
 
 - **The modules are copied, not referenced.** A later build that fails
@@ -2459,31 +2661,41 @@ is pinned on the models (`ModelTest.packageSetBuildChecks`):
    package, or requires it before a package, while that package names the
    core from git: Lake takes the git require, and would build a core from source that is not the one the
    editor links. The refusal comes after the resolve, which may already
-   have fetched that core; the manifest is authoritative only then. Step 5
+   have fetched that core; the manifest is authoritative only then. Step 4
    reuses the manifest this step read. `ModelTest.packageSetBuildChecks`
    holds the refusal (`lean/ModelTest/Editor/PackageSet/Build.lean`).
-3. **Rust**: `lake query :editorRustCrates`; a set that holds a package
-   declaring a Rust crate stops here, refused ("Who can build it"). No
-   Cargo is ever run.
-4. **Build and install**: `lake build :editorInstall` with
+3. **Build and install**: `lake build :editorInstall` with
    `EDITOR_INSTALL_DIR=<data>/editors/staging-<k>` and the environment of
    `editor.build`, its output streamed into the buffer `*package-build*`.
-5. **Record**: the new editor's `editor.core` is read, and
+   The install stages and copies each package's library; a library target
+   that must build and finds its tool missing stops it with `<tool> is
+   required to build <package>'s library, and none works here (<how>):
+   …`, which the job reads off Lake's `error:` line (`missingTooling?`) into
+   its failure line ("A package's library, staged and loaded, as built").
+   A package that still declares an `editorRustCrate` target stops it the
+   same way, with `<package> declares an `editorRustCrate` target, but the
+   editor no longer compiles a package's Rust into its own archive: …`
+   (`rustCrateRefused?`; "acp, ported, as built"). No Cargo of the set's
+   own is ever run: every set's editor links the core's archive, which a
+   user's set reuses as it is built (until phase 5 of
+   `package-native-libraries` a step before this one queried the set's
+   package crates).
+4. **Record**: the new editor's `editor.core` is read, and
    `editor.packages` written beside it: the requires as the reload read
    them, the pins read again after the resolve, and the set's name.
-6. **Probe**: `<staging>/editor --probe` must print `probe: ok` within
+5. **Probe**: `<staging>/editor --probe` must print `probe: ok` within
    10 s, which catches a bad link, a bad signature or an `initialize` that
    throws before anything is published.
-7. **Publish**: `/bin/mv <staging> <data>/editors/<core>/<n>`, atomic
+6. **Publish**: `/bin/mv <staging> <data>/editors/<core>/<n>`, atomic
    within one file system.
-8. **Prune**: this core's versions older than `n-1`, every other core's
+7. **Prune**: this core's versions older than `n-1`, every other core's
    directory, and leftover `staging-*`; the directory that holds the
    running executable is always kept, whichever core or version it is. An
    older version of this core can be the running one: a publish whose
    restart did not happen (refused, or the session not written), or whose
    new editor crashed so the launcher started the one before, leaves it
    running when the next build publishes.
-9. **Restart** into the new editor through the restore's restart
+8. **Restart** into the new editor through the restore's restart
    (`Editor.restart`), with the session handed over; with no state
    directory, "built `<exe>`; it starts at the next launch".
 
@@ -2863,6 +3075,7 @@ The linked kit:
 | `Editor.Test.Linked.Frames` | Added in phase 7: a host that draws on the display's real binding over the library's layout, handed to a check with the frames it compares (`withFramedHost`): the host's frame of the last scene it published, and the frame a second display over the same snapshots lays out of that scene in a theme the check writes. The themes' linked check of a theme switched by its command is written on it: a module under a linked root may import neither the real bindings nor the raw ones |
 | `Editor.Test.Linked.Rig` | The loop over the real services, as a check drives it: its jobs, commands and keys, runs settled until every job has run, and a child's `PATH` |
 | `Editor.Test.Linked.Services` | New: the library's real job services over one table of waits, that table with the completion pump started, the shutdown, and how many children are not yet reaped. `contract-test`'s `main` held the first three inline, and the compile checks read the last from the raw binding |
+| `Editor.Test.Linked.UserSet` | Added in package-native-libraries phase 5, moved from echo's user-set check: what a check needs to build a user's set with the toolchain's `lake` and no `cargo` on the child's `PATH`: that `PATH` and the check that no `cargo` is on it, a copy of a package with its requires pointed at absolute directories (`repointRequires`), a set's lakefile, the build job's environment, and a run to its end on the real process port under a hang guard; and a config's lakefile as `install --agents` leaves it (`installedConfigLakefile`, the editor's generated lakefile with packages added by `:package-install`'s core-last edit) with its requires' names (`requireNames`, `lastRequireName?`), so no package module imports the config session |
 
 - **The rig names no feature outside the core.** Its default keys and jobs
   are the file commands' and the workspace's, with no contribution told to
@@ -3284,23 +3497,74 @@ package may import it. Its module docs say where an addition goes.
 
 ## Rust in a package
 
-Status: **built** (`phase/packages/phase-11-rust-in-packages`). Third-party
-packages that hold Rust, built on a user's machine, are still packages
-phases 8 and 9's ("Who can build it", below).
+Status: the archive design was **built** by
+`phase/packages/phase-11-rust-in-packages`, and **replaced** by
+`package-native-libraries` (phases 1 to 5): a package ships native code,
+Rust or any language with a C ABI, as a dynamic library of its own with a
+C interface, which the editor loads at run time. The core's own Rust stays
+statically linked, one archive (`libeditor_rust.a`) every set's editor
+links.
 
 A package may need code that exists as a Rust crate, as the agent client
 protocol does: the ACP client runs on the protocol's Rust SDK instead of
 writing JSON-RPC and the protocol's types again in Lean (the package
 `acp`'s crate `acp-service`, [agent-hosting.md](agent-hosting.md), "The
-ACP client, as built"). A package brings
-Rust as a crate of its own, a C file of glue and Lean bindings, and the
-package-set build links all of it into the one executable. A Lean binding is
-an `@[extern]` declaration of a glue function, which turns Lean objects into
-plain data and calls a Rust function of the C ABI, as the core's are
-(`editor_glue_…` over `editor_ffi_…`). The fixture package `echo`
-(`tests/packages/echo/`) is the proof.
+ACP client, as built").
+
+A package with native code has three parts:
+
+- **Its library**: a `cdylib` written in Rust against `editor-package`, or
+  a shared library built from C, C++ or Zig against the generated header
+  (`crates/editor-package-runtime/include/editor_package_runtime.h`). It
+  exports `editor_package_init` and `editor_package_declaration`.
+- **Its glue**: a C file compiled by the toolchain's `clang` against
+  `lean.h` and linked through its library's `moreLinkObjs`. It keeps the
+  `@[extern]` binding, as the core's glue does (`editor_glue_…` over
+  `editor_ffi_…`), and forwards each call through the table the library's
+  init writes.
+- **A Lean `builtin_initialize`**, which loads the staged library through
+  `Editor.PackageLibrary.staged` and the core's `editor_ffi_package_load`
+  before `main`.
+
+The fixtures `echo` (`tests/packages/echo/`) and `acp` (`packages/acp/`)
+are the proof. The subsections below record it as built, in reading
+order: "A library loaded when the editor runs, as built (the spike)", "The
+package runtime, as built", "The package crate wrapper, as built
+(`editor-package`)", "A package's library, staged and loaded, as built"
+and "acp, ported, as built". The author's side is the guide,
+[writing-a-package.md](../packages/writing-a-package.md), "A native
+library".
+
+What follows of a package's crate, that it depends on `editor-package`
+alone, holds of a package **library's** crate. A package may hold a second
+kind: a **grammar-source** crate (`packages/languages/rust`, the crate
+`languages-grammar-sources`), which is no library and is loaded by
+nothing. It is a build-time crate whose build script compiles the
+package's grammars from pinned source with `editor-grammar-build`, the one
+crate of the editor's it reaches, as a build-dependency, and whose binary
+the set's build runs ("A package's grammars", "From source"). Its own
+allow list (`packages/languages/rust/deny.toml`, run by `mise run deny`)
+holds that it reaches nothing else of the editor's, as echo's and acp's
+hold theirs.
+
+Decision history: the archive generated from the set's package crates was
+2026-11-19's design (a proposal, built in packages phase 11; "One Rust
+archive per editor, generated from the set", below, keeps how it was). The
+owner decisions of 2026-11-20 and 2026-11-26 are in "Who can build it".
+`package-native-libraries` took up the dynamic library because the
+installed app could not do the Rust half at all: it refused a crate
+outside its bundle (`outsideCrateRefusal?`) and a set whose `editor-core`
+is not its own (`coreRefusal?`).
 
 ### One Rust archive per editor, generated from the set
+
+**Retired in `package-native-libraries` phase 5.** The facets below, the
+per-set crate, `setRustCrates` and `outsideCrateRefusal?` are gone from
+`lean/lakefile.lean`: the generated crate is the core's alone
+(`target/editor-rust/core/`, crate `editor-rust`, archive
+`target/release/libeditor_rust.a`, `rustlib`), and `linkAsEditor` links it
+(`coreArchive`) in every set. A package still declaring `editorRustCrate`
+is refused (`rustCrateRefusal`). What follows is how it was.
 
 The package-set build writes the executable's root module from the set's
 Lake packages ("The generated root", above). It writes a Rust crate the same
@@ -3321,10 +3585,12 @@ way (`lean/lakefile.lean`):
   set: `target/editor-rust/core/` (crate `editor-rust`, archive
   `target/release/libeditor_rust.a`) for a set with none, and
   `target/editor-rust/<packages>/` (`editor-rust-<packages>`) otherwise,
-  `echo`'s alone being `editor-rust-echo`, archive `libeditor_rust_echo.a`,
-  and the fixture set's, `echo`'s and `acp`'s, `editor-rust-echo-acp`. So
-  the core's executables, the default set, `tests/empty-set` and every
-  linked test of a package without Rust share one archive, the core's
+  the fixture set's, `acp`'s alone, being `editor-rust-acp`, archive
+  `libeditor_rust_acp.a`. `echo` declares no crate: its Rust is a library
+  of its own, loaded when the editor starts ("A library loaded when the
+  editor runs, as built", below). So the core's executables, the default
+  set, `tests/empty-set` and every linked test of a package with no crate
+  in the archive, `echo`'s among them, share one archive, the core's
   (`rustlib`). Its `Cargo.toml` is a `staticlib` whose dependencies are
   `editor-ffi` and each package crate, by absolute path; its `lib.rs`
   re-exports each, so each is linked; its `Cargo.lock` is seeded from the
@@ -3341,8 +3607,8 @@ way (`lean/lakefile.lean`):
   that needs a system library links with no edit to the core's
   `linkArgs`, which keeps only the toolchain's library directory and the
   entry point. The core's `lean_exe`s read the core's line as a response
-  file (`@…/native-static-libs`). `echo`'s crate links the system's zlib
-  this way.
+  file (`@…/native-static-libs`). `echo`'s library, linked by Cargo as a
+  `cdylib`, links its own system libraries itself.
 - **A package's glue** is a C file of its own, compiled by a target of its
   own lakefile against the toolchain's `lean.h`, and the `moreLinkObjs` of
   the library that holds its binding alone, so Lake links it into exactly
@@ -3360,11 +3626,870 @@ Not chosen:
 - **An archive per set, generated into the set's `.lake`.** Sets with the
   same crates would each bundle an 80 MB archive, and Cargo's target
   directory must be shared anyway to reuse dependency builds.
-- **A library loaded when the editor runs** (`dlopen`). It needs no relink
-  and no Cargo, which suits a third party's prebuilt binary, but
-  `@[extern]` binds at link time, so every call would go through a table of
-  pointers, and the signed app would have to relax library validation. It
-  stays an option for third-party packages only.
+- **A library loaded when the editor runs** (`dlopen`), set aside when
+  the archive was built, because `@[extern]` binds at link time, so every
+  call would go through a table of pointers. It needs no relink and no
+  Cargo, which suits a third party's prebuilt binary.
+  `package-native-libraries` answered the objection by keeping the
+  `@[extern]` binding in each package's glue, linked as before, which
+  forwards through the table the library's init answers; the
+  ad-hoc-signed app has no library validation to relax. It is now the
+  design ("A library loaded when the editor runs, as built", below).
+
+#### Why the archive could not simply be split
+
+`acp-service`, while it was compiled into the archive, linked
+`editor-service` and shared process-wide Rust statics with the core:
+
+- the completion queue (`crates/editor-service/src/queue.rs`, `pub static
+  COMPLETION`);
+- the service-id counter (`crates/editor-service/src/service.rs`, `static
+  NEXT`, which starts at `FIRST_PACKAGE_ID`);
+- the stream source, handed over as a Rust trait object
+  (`crates/editor-service/src/stream.rs`, `static SOURCE`);
+- buffers lent and reclaimed as Rust allocations.
+
+They were one copy only because everything was one archive. A package
+crate built as its own dynamic library would carry its own copy of each:
+its completions would go to a queue no one reads, `take_over` would answer
+`NoService`, and a buffer would be freed by the wrong allocator. That is
+why the shipped design hands each library a runtime of C function pointers
+("The package runtime, as built"), with no Rust type crossing, instead of
+linking `editor-service` into the library.
+
+### A library loaded when the editor runs, as built (the spike)
+
+This is the design that shipped. Each piece has a subsection that records
+it as built:
+
+- **The library and its two symbols**, `editor_package_init` and
+  `editor_package_declaration` ("The package runtime, as built", "The
+  declaration").
+- **The declaration, read before the init**, and the load's eight
+  refusals ("A package's library, staged and loaded, as built", "The
+  declaration and the refusals").
+- **The versioned runtime**, append-only, its `size` first ("The package
+  runtime, as built").
+- **The Rust wrapper and its fake** ("The package crate wrapper, as built
+  (`editor-package`)").
+- **Staging** beside every editor a set's build links and into the
+  install, with the record `<executable>.libraries` ("A package's library,
+  staged and loaded, as built").
+- **The glue's load** through `editor_ffi_package_load` (the same).
+- **acp, the second user** ("acp, ported, as built").
+
+What follows is the spike's record (phase 1), and what later phases
+changed.
+
+Status: **built** for the fixture `echo`
+(`phase/package-native-libraries/phase-1-packages-load-native-libraries-at-run-time`).
+The design basis is the roadmap's: a package's library with a C interface,
+in the shape of Emacs's dynamic modules, handed a runtime of the core's
+capabilities at its init.
+
+- **What loads.** `echo`'s crate, built by Cargo as a `cdylib`
+  (`echoLibrary` in `tests/packages/echo/lakefile.lean`, into the
+  repository's `target/release/`), whose one exported symbol is its init,
+  `editor_package_init`. The core's loader (`editor_ffi_package_load`,
+  `crates/editor-ffi/src/package_library.rs`, over
+  `editor_package_library::load` and the `libloading` adapter
+  `editor-package-library-libloading`) opens it, finds the init, calls it
+  with the core's runtime and gives the glue the table it wrote. It runs at
+  `echo`'s `builtin_initialize` (`Echo.Real`), before `main`, in every
+  executable that links `Echo.Real` natively: the set's editor, its
+  fixture harness and `echo`'s linked test. The path is the one the build
+  compiled into the glue (`-DECHO_LIBRARY`, `Echo.Real.library`). Phase 4
+  replaced both: the target is `editorLibrary`, the library is staged
+  beside each editor, and the initialiser reads its path from the record
+  there ("A package's library, staged and loaded, as built").
+- **What the glue forwards.** The six `@[extern]` functions of
+  `Echo.Real` (`start`, `cancel`, `takeRaw`, `flush`, `attach`,
+  `attachTakeRaw`), each through the library's table (its size, then
+  `start`, `cancel`, `take`, `flush`, `attach`, `attach_take`, `free`;
+  since phase 3 the wrapper's `Table` of echo's `EchoFunctions`, declared
+  with `package!`), mirrored by the glue's `echo_table` and held in one
+  atomic pointer. Before a load each answers false or `none`. A reply's text is
+  handed back through the table's `free`, so the library's allocator frees
+  what it made.
+- **The runtime** (`editor_package_library::runtime::PackageRuntime`,
+  `#[repr(C)]`, one static `RUNTIME`): `size`, then `register_service`
+  (`editor_service::register`, an id from the counter every service takes
+  its id from), `complete` (`editor_service::queue::complete`, refused for
+  an id below `FIRST_PACKAGE_ID`, so a library cannot post as a core
+  service), `take_over` (the process's stream source; the child crosses as
+  a handle the core owns), `child_pull` (one record of words and bytes),
+  `child_write`, `child_release` and `buffer_free`. Echo's crate mirrored it
+  by hand and depended on nothing of the editor's; `deny.toml`'s entry for
+  `editor-service` leaves it out. Phase 2 replaced this runtime with the
+  versioned one below ("The package runtime, as built"), and phase 3 moved
+  echo onto the safe wrapper over it ("The package crate wrapper, as
+  built").
+- **Who owns what.** The runtime is the core's static for the life of the
+  process, and a library may keep its pointer. A child handle is the
+  core's: the library may pull from one thread while it writes from
+  another, one writer at a time, and releases it once, after its last
+  call. Every buffer the core lends is handed back once through
+  `buffer_free`, and every buffer the library lends through its own table's
+  `free`. Bytes handed in are borrowed for the call. A library's table is
+  a static of the library, which is never unloaded.
+- **The refusals, in order** (`editor_package_library::load`): a path that
+  is not absolute, or nothing at it, is missing (1); a file that will not
+  open is not a library (2); a library without `editor_package_init` has no
+  init (3); an init answering 1, the runtime smaller than the library
+  requires, is runtime too small (4); any other answer, or 0 with no table,
+  is a failed init (5). Phase 4 put the library's declaration before the
+  init, with three more refusals (6 to 8), and moved the reading of the
+  tags into the core ("A package's library, staged and loaded, as built",
+  below). `Echo.LoadRefusal` read the tag back and said each
+  as a sentence naming the path (since phase 4, the core's
+  `Editor.PackageLibrary.LoadRefusal`, naming the package too); the initialiser throws it, Lean's
+  generated `main` prints it as `uncaught exception: <text>` and exits 1,
+  and the package-set build's probe carries it to its failure line
+  (`PackageSet.probeFailed`, over `Restore.probeFailure`), so a refused
+  load is a value, never an abort. Pinned, for each of the five refusals:
+  - its distinct value by the load's tests on the port's fake
+    (`editor-package-library`'s `src/load/tests.rs`), and its tag through
+    C on a real file by `editor-ffi`'s `tests/package_load.rs`: missing,
+    on a path nothing is at and a relative one; not a library, on a
+    source file; no init, on the fixture grammar library; runtime too
+    small and a failed init, on the fixture package libraries
+    (`editor-package-library-fixture`), whose inits answer 1 and 7 to the
+    process's real runtime. The adapter's contract holds the first three
+    on the fixture grammar library, and `editor-package`'s
+    `tests/declare.rs` pins that an init declared with the package wrapper
+    (echo's is one) answers 1, with no table, to no runtime and to one
+    smaller than it requires.
+  - its sentence and its reading from the tag by
+    `ModelTest.packageLibraryChecks` (until phase 4,
+    `EchoTest.echoLibraryChecks`), which also pins, refusal by refusal,
+    that a probe whose standard error is the initialiser's
+    `uncaught exception: <sentence>` fails the build with
+    `the new editor did not start: it exited with status 1; uncaught
+    exception: <sentence>` (`PackageSet.probeFailed`). That the build's
+    failure line is that text, with the staging directory removed and
+    nothing published, is `ModelTest.packageSetBuildChecks`'s, on the
+    build's driver.
+  - that the initialiser's body (`Echo.Real.load`) throws that sentence,
+    over the real glue and loader, by `EchoTest.Linked.echoLoadChecks`
+    for missing and not a library; it reaches no file without
+    `editor_package_init` and no library whose init refuses, which the C
+    test covers.
+
+  What no committed test runs is an editor whose library is refused: that
+  an initialiser's error makes Lean's generated `main` print
+  `uncaught exception: <text>` and exit 1 is Lean's own (it was seen by
+  hand: the set's editor, its library moved away, printed the refusal and
+  exited 1).
+- **Shown end to end** by `EchoTest.Linked.echoProbeChecks`: the fixture
+  set's editor, run with `--probe`, passes the build's own judgement only
+  once echo's initialiser loaded the library.
+
+What the later phases must change in the design basis:
+
+- **The child crosses as an opaque handle with pull and write, not file
+  descriptors** (adopted by phase 2, "The package runtime, as built"). Handing raw
+  descriptors would take the child's reading away from the core's process
+  service, which frames each stream, holds it at its bound, keeps one
+  reader, reaches a consumer blocked in a pull on a cancel or a shutdown,
+  and reaps the child; acp's connection runs over a pull and write stream
+  too.
+- **The size check is the library's** (its init answers 1). Phase 4 moved
+  the refusal to the editor, from the library's declaration (the runtime
+  it needs and its interface version), read before the init; the init's
+  own check stays as a guard behind the core's. Phase 2 had kept it the
+  library's. Done by phase 4 ("A package's library, staged and loaded, as
+  built").
+- **The path is absolute into the checkout's `target/`.** Phase 4 stages
+  each package's library beside every editor linked and into the install,
+  and the package's initialiser reads its path from the record there;
+  nothing is compiled into the glue. Done by phase 4.
+- **The load must be a `builtin_initialize`.** A plain `initialize` runs
+  when a module that imports it is compiled or imported (the config
+  elaborator imports `Echo.EditorPackage` at run time), where the glue's
+  symbols do not exist.
+- **Any library at the path that exports `editor_package_init` is taken
+  as echo's**: there was no interface version until phase 4 (phase 2 left
+  it so). Phase 4 refuses a library that declares nothing or another
+  interface than its glue's. Done by phase 4.
+- **The core refuses completions for core ids**, so the runtime's
+  `complete` is safe to hand a third party's library. Phase 2 extends the
+  refusal to `post_event`.
+
+### The package runtime, as built (the contract between the core and every package library)
+
+Status: **built**
+(`phase/package-native-libraries/phase-2-package-runtime-abi`). This
+runtime, not `editor-service`'s conventions, is the contract a package's
+library builds against. `editor-service` is the convention of the core's
+own crates only: since phase 5 no package crate is linked into the
+editor's archive ("The service conventions as a crate of their own",
+below).
+
+The runtime is a `#[repr(C)]` struct of `extern "C"` function pointers,
+defined in Rust in `crates/editor-package-runtime` (no dependency, no build
+script, no static, so a library built against it carries nothing of the
+core's). Its C header, `crates/editor-package-runtime/include/editor_package_runtime.h`,
+is generated from that one source file by cbindgen (pinned `=0.29.4`, a
+build dependency of `crates/editor-package-runtime-header` alone, which
+nothing depends on). That crate's test
+`the_checked_in_header_is_the_one_cbindgen_generates` fails when the
+checked-in header differs; to regenerate it, copy the file the failure
+names over it. C names are namespaced (`EditorPackageRuntime`,
+`EDITOR_PACKAGE_…`). The core implements it in
+`editor_package_library::runtime` (one static, `RUNTIME`), forwarding each
+member to the queues, the service counter and the process service it
+already runs, so the core's own services are unchanged.
+
+| Member | What it does | The core's implementation | Threads | Blocks |
+|---|---|---|---|---|
+| `size` | The runtime's size in bytes: its version | `size_of` the struct | Read by any | No |
+| `private_members` | The core's state behind the runtime; a library never reads it | Null: the real runtime's state is the process's statics | — | — |
+| `register_service` | Registers a service by name, answers its id | `editor_service::register`, from the counter every service takes its id from, 1024 up | Any | No |
+| `complete` | Posts a completion from the library's service | The completion queue; refused (false, nothing posted) for an id below 1024, a core service's | Any | No |
+| `post_event` | Posts a message, a code and a text, from the library's service | A `Message` event on the editor queue; refused for a core service's id | Any | No |
+| `take_over` | Takes over a streaming child a job opened, as a handle | The process's stream source; 0, or a refusal's tag 1 to 4 | Any, once per child | No |
+| `child_pull` | The child's next delivery, as words and bytes, both lent | `ChildStreams::pull`, encoded | One at a time per handle | Yes |
+| `child_write` | Writes bytes to the child's input; a refusal lends the platform's words | `ChildStreams::write` | One writer at a time, beside a pull | Yes |
+| `child_release` | Releases a handle, after its last pull and write have returned | Drops the streams | Any, once | No |
+| `buffer_lend` | Copies bytes into a buffer of the core's and lends it | Lent through the ledger | Any | No |
+| `buffer_free` | Hands back a buffer the core lent: true once, false for a second hand-back or a pointer never lent, freeing nothing | The ledger's `reclaim` | Any | No |
+
+Every member takes the runtime as its first argument, as Emacs's
+`emacs_env` members do, so independent runtimes can live in one process
+(the pure model below is one) and a later phase can hand each library its
+own instance with no change to the ABI.
+
+**The append-only rule.** A new capability is a new trailing member; no
+member is ever removed, reordered or retyped. A library checks the runtime
+it is handed has every member it calls before it calls any
+(`runtime_has!(runtime, member)` in Rust, `EDITOR_PACKAGE_RUNTIME_HAS` in
+C, or `size` against the end of the last member it needs), and its init
+answers 1 when it does not. It is held three ways: the definitions crate's
+layout table pins each member's slot and the struct's length, so a member
+inserted, moved, widened or added without a row fails; the header's drift
+test shows every layout change as a header diff in review; and three tests
+run a library built for a smaller runtime on a larger one (below). No tool
+sees "append-only" across history, so review holds the rest.
+
+**Who owns what.**
+
+- The runtime is the core's, for the life of the process; a library may
+  keep the pointer.
+- `private_members` is the core's: opaque, never read or written by a
+  library.
+- A child handle is made by the core in `take_over` and owned by it until
+  the library releases it, once. No file descriptor crosses: the core's
+  process service keeps framing each stream, holding it at its bound,
+  keeping one reader, reaching a consumer blocked in a pull on a cancel or
+  shutdown, and reaping the child. A package that truly needs a descriptor
+  (a terminal's PTY) gets a trailing member with its own ownership rule.
+- A buffer the core lends (a pull's words and bytes, a refused write's
+  words, `buffer_lend`'s) is the library's to read until it hands it back,
+  exactly once, through `buffer_free`; the core frees it with its own
+  allocator. The core records every buffer it lends on a ledger (a
+  multiset of address and length, under a mutex), so a second hand-back,
+  or a pointer never lent, is refused rather than corrupting the heap. Its
+  limit: once freed, an address may be lent again at the same length, and
+  the ledger cannot tell a stale hand-back of the first from the second's;
+  the library's rule stays "exactly once".
+- A buffer the library lends (echo's replies) stays the library's, freed
+  through its own table's `free`.
+- Bytes handed in (a name, a text, a write's bytes) are borrowed for the
+  call and copied.
+- A library's table, written at its init, is the library's for the life of
+  the process: a library is never unloaded.
+
+**How a pull crosses.** Whether it delivered, then two lent buffers. The
+words are little-endian `u64`s: standard output's framing (0 lines, 1
+bytes, 2 messages), its frame count and each frame's length; the same for
+standard error; the end (0 none, 1 exited, 2 signalled, 3 line too long, 4
+message too long, 5 failed); two values (the status or signal, or the
+stream and its bound); and the failed words' length. The bytes are the
+frames and the failed words, end to end. Each tag is a constant of the
+definitions and the header.
+
+**`post_event`'s limits.** It posts a `Message` event from the library's
+own service; the editor queue's other kinds are the core's, and an id
+below 1024 is refused, so a library cannot pose as the core. Lean decodes
+it as `.message`; what the editor loop does with a package's message is
+not decided, since no package needs it yet. An event with words would be a
+later trailing member.
+
+**The declaration** (phase 4). The init stays
+`editor_package_init(runtime, table) -> u32`, 0 loaded and 1 runtime too
+small. Beside it a library exports a second symbol, the static
+`editor_package_declaration` (`PackageDeclaration`, `#[repr(C)]`): its own
+`size`, the `runtime` size it needs, and the package's `interface`
+version, append-only like the runtime (`DECLARATION_REQUIRED` is the end of
+`interface`). The core reads it before it calls anything of the library
+and refuses, naming the package and both versions, a library built for a
+newer runtime or another interface ("A package's library, staged and
+loaded, as built"). It was chosen over the init's protocol because a
+static is read before the core calls anything of the library: a refused
+library's init is never called, so it is handed no runtime and registers
+no service. That is not a guarantee that none of its code runs: the
+library is opened before its declaration is read, and opening it with
+`dlopen` runs its load-time initialisers (ELF `.init_array`, Mach-O
+`__mod_init_func`: C constructors, Rust static initialisers), which may do
+anything, a thread started among it. A check that runs no code of the
+library would have to read the declaration without `dlopen`, by parsing
+the object file, or verify a hash or signature before the open. Until phase 4 any library
+exporting `editor_package_init` was taken as the package's.
+
+**The model and the contract.** `editor_package_library::runtime::model::ModelRuntime`
+is the runtime's pure model: its own id counter, completion and editor
+queues, ledger, and the stream port's `FakeSource`, behind its
+`private_members`; it holds no process-wide state and starts no thread.
+`runtime::contract::check` drives a runtime through its C members, as a
+library does, and holds it to: a completion read once
+(`COMPLETION_READ_ONCE`), core ids refused (`CORE_ID_REFUSED`), unique
+service ids from four threads (`SERVICE_IDS_UNIQUE`), an event posted
+whole (`EVENT_POSTED`), the whole stream contract through the members,
+every pull decoded and every buffer handed back (`CHILD_FRAMED`), a lent
+buffer reclaimed exactly once (`BUFFER_RECLAIMED_ONCE`), and a library
+built for the prefix through `complete` running on it
+(`OLDER_LIBRARY_RUNS`). It runs on the model, as the current runtime and
+as a later, larger one (`src/runtime/model/tests.rs`), and on `RUNTIME`
+over the process's queues and ledger (`tests/contract.rs`), whose stream
+source is the stream port's `FakeSource`; that fake is held to the same
+stream contract as the real process service, and echo's linked attach
+checks run this runtime over real processes.
+
+**A library built for a smaller runtime runs on a larger one**, pinned
+three ways: `OLDER_LIBRARY_RUNS`, on the model, the later model and the
+real runtime; `editor-ffi`'s `tests/package_runtime.rs`, which loads two C
+libraries through the real loader (`editor-package-library-fixture`'s
+`older_runtime.c`, declaring its own struct as it ended at `complete`, and
+`current_runtime.c`, the one place the generated header is compiled by a C
+compiler and run against the Rust runtime); and echo's
+`tests/later_runtime.rs`, echo's real init on a runtime embedded in a
+larger struct (since phase 3 the package wrapper's fake,
+`FakeRuntime::later`, whose run of this contract is
+`editor-package-check`'s).
+
+**A Rust library** is written against the package wrapper,
+`editor-package`, which re-exports these definitions and wraps them in safe
+types ("The package crate wrapper, as built", below). A library in C, C++
+or Zig builds against the generated header.
+
+### The package crate wrapper, as built (`editor-package`)
+
+Status: **built**
+(`phase/package-native-libraries/phase-3-package-crate-wrapper`). A
+package's library written in Rust depends on `editor-package` and on
+nothing else of the editor's, as `emacs-module-rs` wraps `emacs_env`: the
+runtime in safe types, one macro for the init and the table, all of the
+`unsafe`, and a fake that runs on the test's thread.
+
+**How a third party depends on it: a git source, pinned by revision.**
+
+```toml
+editor-package = { git = "https://github.com/leanmacs/leanmacs", rev = "<sha>" }
+```
+
+Cargo finds the package by name in the repository; its path dependencies
+(`editor-package-runtime`, `editor-wait`) and its workspace keys resolve
+inside the same checkout. It is not published to crates.io, and keeps
+`publish = false`: its dependencies would have to be published too, each
+with a semver kept in step with the runtime's own version (its `size`, and
+phase 4's interface version); the `editor-*` names are generic, and
+claiming them on a global registry is the owner's step, not a phase's; and
+no crate-publishing process exists (`docs/dev-practices/publishing.md`
+covers making the repository public). The cost: a dependent fetches the
+whole repository. Publishing later is additive: drop the flag and version
+the three crates. No test exercises the git source (it needs the network
+and the public repository); the author's guide gives the line.
+
+**The boundary.** Its dependencies are `editor-package-runtime`,
+re-exported as `editor_package::raw` (for the macro's paths and the tags),
+and `editor-wait`, re-exported as `editor_package::wait`, so a package
+names neither. It has no dev-dependency on an editor crate and no
+third-party dependency. `deny.toml`'s entries for `editor-service` and
+`editor-package-library` do not name it, so it has no edge to the core's
+statics, not even for its tests: that boundary is held by cargo-deny, not
+review. Running the core's contract on its fake is therefore the work of a
+crate of its own, `editor-package-check` (below).
+
+**The init and the table: `package!`, over `Package<S, F>`.** A package
+writes a `#[repr(C)]` struct `F` of `extern "C"` function pointers, its own
+and opaque to the core, and an init, `fn(Runtime) -> S`, that makes its
+state.
+
+```rust
+package! {
+    pub static PACKAGE: Package<Loaded, EchoFunctions> =
+        Package::new(Loaded::new, EchoFunctions { start, /* … */ free: buffer::free });
+}
+```
+
+The macro declares the `static` and exports `editor_package_init` over
+`Package::export`, whose signature is checked against the definitions'
+`PackageInit` at compile time; a second invocation in one library fails to
+link. `export` answers 1 for a null runtime and for one whose `size` ends
+before `buffer_free` (`editor_package::REQUIRED`, `runtime_has!`), the
+table unwritten and no state made; otherwise it makes the state once, from
+the first runtime loaded (`Package::load`), writes the table and answers
+0, the same table to a second init. The table is `Table<F>`, `{ size,
+functions }` with the size computed, so its layout is a flat `{ size_t
+size; fns… }`. A table's function reaches the state with
+`PACKAGE.state()`, none before a load. A member appended to the runtime
+later is called only after `runtime_has!` in the wrapper's method that
+calls it, which answers that method's absent outcome on an older runtime:
+Emacs's per-member `size` check. It is a declarative macro, not a
+procedural attribute: the table's functions are ordinary `extern "C" fn`s
+over the FFI-safe types below, declared with a second declarative macro,
+`functions!`, whose per-parameter code is one line each (below), and a
+procedural macro would compile `syn` and `quote` into every package's
+build. rustc's `unsafe_code` lint does not fire on an external macro's
+expansion, so the export's `unsafe` is written once, in the wrapper, and a
+package keeps `#![deny(unsafe_code)]`.
+
+**What crosses a package's own table (`editor_package::buffer`).** Each
+type's fields are private, made in Rust only soundly; its C shape is what
+the glue declares.
+
+What a C caller lends, a `Bytes`'s bytes and an `Out`'s place, lives only
+for the call, but the lifetime in a package's `extern "C" fn` signature is
+the package's to write: `Bytes<'static>` is a type like any other, and a
+value of it can be kept in a thread-local or leaked, so no lifetime on the
+type can stop it outliving the call. So neither reads or writes in safe
+code. A package declares its table functions with `functions!`, written
+with the signatures its table names, and the expansion *enters* each
+parameter (`buffer::Param::enter`, `unsafe`) from a local of the function
+before the body runs: a `Bytes` as the `&[u8]` it lends, an `Out` as a
+`Place`, written once, each borrowed from that local, so whatever the
+signature names, nothing the body sees outlives the call; a plain value
+(an integer, a float, a `bool`) as itself. Outside the macro, entering is
+`unsafe`, which a package's `#![deny(unsafe_code)]` refuses. The buffer
+module's docs hold three `compile_fail` examples: a `Bytes<'static>` has
+no reader, entering one needs `unsafe`, and a declared function whose
+signature names `'static` cannot keep its slice.
+
+| Type | What | C shape |
+|---|---|---|
+| `Bytes<'a>` | Bytes lent for a call: `Bytes::of`; inside a declared function, the `&[u8]` it lends (no bytes, whatever the pointer, at length 0) | `{ const uint8_t *bytes; size_t len; }`, by value |
+| `Lent` | A buffer the library lends and owns: `Lent::of`, `Lent::empty`, `as_bytes`; freed by the library's allocator when dropped, neither `Copy` nor `Clone`; `buffer::free(lent)` is the `free` a table names | `{ uint8_t *bytes; size_t len; }`, handed back by value |
+| `Out<'a, T>` | A place for one result: `Out::of(&mut T)`; inside a declared function, a `Place` whose `put` writes once without dropping what was there, and nothing to a null place | `T *` |
+| `CoreBuffer` | A buffer the core lent (a pull's words and bytes, a refused write's words, `Runtime::lend`'s): `as_bytes`; handed back through `buffer_free` exactly once, when dropped | the runtime's own |
+
+So a package's table functions need no `unsafe`, and its tests call them as
+plain Rust.
+
+**The safe API mirrors `editor-service`'s**, so a crate's logic ports by
+its imports; its C edge is the part rewritten around `package!`.
+
+- `frame::{Stream, Framing, Frames}`, plain data. No `Framer`: framing is
+  the core's rule.
+- `stream`: `ChildStreams`, `StreamSource`, `Delivery`, `Ended`, `Pulled`,
+  `Refused`, `InputClosed`, the same names, variants and fields; `Child`,
+  the runtime's child, pulled through `child_pull` and decoded, written
+  through `child_write`, released on drop.
+- `wire::{encode, decode}`: how a pull crosses. A pull whose words cannot
+  be read delivers `Ended::Failed` with `wire::UNREADABLE`.
+- `Runtime`, a `Copy` handle made only by the export (after the size
+  check) and by the fake: `register(name) -> Service`, `take_over(child)`
+  (an unknown tag reads as `NoService`), `impl StreamSource`, `lend`,
+  `size`.
+- `Service`, `Copy`: `id`, `complete`, `post` (`post_event`), and the
+  `Completer` port. Unlike `editor_service::Service` it is not a `static`:
+  a package holds it in its state, made from the runtime its init is
+  handed. The wrapper keeps no process-wide state of its own.
+- `Completer`, `RecordingCompleter` (`new`, `take`, `wait_reported`) and
+  `completer_contract`. `editor-service`'s count wait is not mirrored.
+- `Worker` is not mirrored: no package crate uses it. When one does, it
+  moves into a dependency-free crate both re-export, rather than being
+  copied.
+
+**The fake and the contract.** `editor_package::fake::FakeRuntime` is a
+real `PackageRuntime` whose members act on state of its own behind
+`private_members`: ids from 1024, core ids refused; its registrations
+(`services`); completions and events queued once (`next_completion`,
+`next_event`, and `wait_completed`, a wait on one completion); its own
+ledger of what it lent (`outstanding`); and a source of children, a
+`ScriptedSource` by default (`over`). It starts no thread. `later()` embeds
+it in a larger struct with one more member, `sized(bytes)` makes its
+`size` say less (and panics on a size larger than that struct, so safe
+code cannot hand an init a runtime whose size covers memory it lacks),
+`leak()` keeps it for the process, and `init(init)` calls
+a library's init on it, so a package's test needs no `unsafe`. The
+runtime's contract stays `editor-package-library`'s and runs on the fake
+from `editor-package-check` (`tests/contract.rs`, current and later), its
+children `editor-service`'s `FakeSource` through a test-local adapter that
+converts every variant to the wrapper's mirror: the crate that owns the
+runtime publishes its contract, and the core's model, `RUNTIME` and the
+wrapper's fake are each held to it. A change to the fake fails that crate's
+test, not the core's. Two pure runtimes exist, the core's model and the
+wrapper's fake, written apart because a package may depend on neither the
+core nor `editor-service`; the one contract keeps both, and `RUNTIME`, in
+step. `editor-package-check`'s `tests/wire.rs` pins the wire in both
+directions against the core's, and `tests/load.rs` loads a package
+declared with the macro through the core's load on `RUNTIME`.
+
+**The stream port's own contract** (`stream::contract::check`) holds the
+scripted fake and the real adapter to the same rules: frames in order,
+one end in the last delivery, then cancelled; a pull with nothing to
+deliver parks until something is deliverable; a cancel reaches a parked
+pull; a second take-over is taken; an unknown or ended child is no such
+child; a write without input, and after the end, is refused with words.
+It runs on `ScriptedSource`, on `Runtime` over `FakeRuntime` (every pull
+and write through the fake's members and the wire), and on `Runtime` over
+the process's `RUNTIME` (`editor-package-check`'s `tests/load.rs`, behind a
+test-local gate that parks a pull in front of `FakeSource`, which never
+blocks). Framing, the bound and a job's pending read are not its
+properties: they are the process service's, pinned by `editor-service`'s
+stream contract and, through the members, by the runtime's `CHILD_FRAMED`.
+A scripted child parks when nothing is scripted, as the core's does,
+because the contract forces the parked interleavings
+(`ScriptedChild::wait_pulling`, banned outside its own tests and the
+contract's grounds); a test whose child must end without an end scripted
+cancels it, as the job's cancel does.
+
+**echo, ported.** echo's crate depends on `editor-package` alone, which
+cargo-deny holds twice under `mise run deny`: the root `deny.toml` refuses
+it every crate of the editor's that has an entry but the wrapper, and a
+second run over echo's graph alone, with echo's own
+`tests/packages/echo/rust/deny.toml`, allows only the crates that config
+names (echo, the wrapper and what the wrapper is built from, and
+`crc32fast` with its dependency), so an edge to
+`editor-ffi`, which nothing in the root graph depends on, or to another
+package's crate fails too, a dev-dependency's included. Its
+`src/lib.rs` and each of its tests carry `#![deny(unsafe_code)]`, which
+the compiler holds with no site allowed: its reply's CRC-32 is
+`crc32fast`'s, behind its own seam (`src/crc32.rs`), where it was a binding
+of the system's zlib, echo's last `unsafe`. Its tests run on
+`FakeRuntime`, `ScriptedSource` and `RecordingCompleter`; its `cdylib`,
+built with the macro, is what its glue loads through
+`editor_ffi_package_load` in `ffi-test` (`EchoTest.Linked.echoLoadChecks`,
+`echoRealChecks`, `attachChecks`, `echoProbeChecks`).
+
+**Where the `unsafe` lives.** In the wrapper, each site marked with its
+reason: `runtime` (`Runtime::from_raw`, the one `Calls` impl through which
+every member is called), `buffer` (`Param::enter`, declared and
+implemented for `Bytes` and `Out`, `Place::put`, `Lent`'s parts, its
+drop, `Send` and `Sync`, `CoreBuffer::as_bytes`, and `functions!`'
+expansion), `stream` (`Child`'s `Send` and `Sync`), `package`
+(`Package::export` and the macro's expansion) and `fake` (its C members, its ledger's free and its
+`init`).
+
+**Left to later phases.** Phase 4 is done: `package!` takes `interface N;`
+and exports the declaration beside the init (`editor_package::declaration`,
+whose runtime is `REQUIRED`), and the editor refuses a library declaring
+another interface or a newer runtime. Phase 5 is done and needed nothing
+new of the wrapper: acp's port maps onto it as it stands ("acp, ported, as
+built"), joins `editor-package`'s wrappers and leaves `editor-service`'s,
+its `Service` static replaced by one held in its state. Phase 6 is done:
+the author's guide (`docs/packages/writing-a-package.md`, 'A native
+library') gives the dependency line.
+
+### A package's library, staged and loaded, as built
+
+Status: **built**
+(`phase/package-native-libraries/phase-4-stage-and-load-package-libraries`).
+A package's library is found by the package-set build in every package of
+any set, staged beside every editor it links and into the install, and
+loaded from there by the package's glue, never from the package's source
+directory; the editor refuses, before calling anything of it, a library
+declaring another interface or a newer runtime.
+
+**The target.** A package declares its library with one Lake target,
+`editorLibrary`, whose value is the library's absolute path
+(`libraryTargetName`). The core finds it by name in each
+package of the set (`setLibraries`, over `setPackages`), fetches it through
+the build's store, and reads its value through its own declaration's query
+format, so no type of the package's is named and no list is kept. The body
+is the author's, in one of two forms or both:
+
+- **Already built**, or checked in: a path inside the package, its content
+  the trace. No process runs, so a user's set builds with no compiler of
+  the user's.
+- **Built with the user's tooling** (Cargo, zig, cc), run through Lake's
+  `proc`.
+
+echo's target does both: `lib/libecho_service.<ext>` when the package holds
+it, else `cargo build -p echo-service` in the repository
+(`tests/packages/echo/lakefile.lean`). The guide's "A native library"
+(`docs/packages/writing-a-package.md`) is the author's side.
+
+**Where it is staged.**
+
+| Build | Library | Record |
+|---|---|---|
+| A set's build (`editor`, `editorFixtures`, a package's `editorLinked`) | `<set>/.lake/build/libraries/<lake>/<file>` (`editorLibraries`, `stagedLibraryPlace`); for a linked test the set is the package, under its own build directory | `<executable>.libraries` beside each executable linked as the editor (`linkAsEditor`, `librariesRecordText`), absolute lines `<lake><TAB><library>` |
+| A per-user install (`editorInstall`) | `<install>/libraries/<lake>/<file>`, copied from the set's staged copy | `<install>/editor.libraries`, relative lines `<lake><TAB>libraries/<lake>/<file>` (`installLibrariesRecord`), so the directory still renames into place |
+| The app bundle | none yet: no default package declares a library, so `stage-bundle` writes none. When one does, `editorShipped` must stage it, a gap | `Contents/Resources/editor.libraries`, read by the grammars' rule when it is there |
+
+- **The copy** is written beside its place and renamed over it, only when
+  its bytes differ (`stageLibrary`): a rename gives a new inode, so an
+  editor that has the old library mapped keeps running (on macOS, a signed
+  library rewritten in place kills the process that maps it). Bytes only:
+  a quarantine attribute is not carried, and the library's signature, in
+  its bytes, is.
+- **The staging is part of every link's job**, so `lake build :editor`
+  fails with a library that fails, and a library that changes is restaged
+  with no relink.
+
+**How the glue finds it.** `Editor.ModuleLookup`'s "The libraries" reads the
+record, `<executable>.libraries` or the bundle's, a relative line resolved
+against the executable's directory (`recordedLibraries`). The core's API
+module `Editor.PackageLibrary` gives the edge `staged package lake : IO
+String`, which reads `IO.appPath` and the record with the real file read
+and answers the line of the Lake package, or throws `notStaged`'s sentence
+("`<package>`: no library is staged for its Lake package `<lake>` beside
+this editor (`<record>`); rebuild the package set (:reload)"). What it
+decides is `stagedIn appPath readFile package lake`, which takes the
+reader as a port and is pinned on a fake. The edge is in the core, in an
+API module, so no package rebuilds it, and a package's library modules may
+import only the core's API. echo's initialiser is
+`load (← Editor.PackageLibrary.staged "echo" "echo")` (`Echo/Real.lean`),
+and its glue compiles in no path.
+
+**The declaration and the refusals.** Beside its init a library exports
+`editor_package_declaration` ("The package runtime, as built", "The
+declaration"): in Rust through `package! { interface N; … }`, in C, C++ or
+Zig through the header's `EDITOR_PACKAGE_DECLARE(interface, last_member)`.
+The interface version is the package's own, the shape of its table, which
+only its glue and library share; the glue passes the version it was
+compiled for (echo's `ECHO_INTERFACE`, 1). The load
+(`editor_package_library::load::load(libraries, path, interface,
+runtime)`) refuses in this order, each refusal a tag:
+
+| Tag | Refusal | When |
+|---|---|---|
+| 1 | missing | the path is not absolute, or nothing is at it |
+| 2 | not a library | the file will not open |
+| 3 | no init | no `editor_package_init` |
+| 6 | no declaration | no `editor_package_declaration`, or one whose `size` ends before `interface` |
+| 8 | another interface (declared, expected) | the declaration's interface is not the glue's: asked first, since such a library is not the one this glue was built for at all |
+| 7 | newer runtime (needs, has) | the declaration needs more runtime than the core's `size` |
+| 4 | runtime too small | only then the init is called, and answers 1: its own guard behind the core's |
+| 5 | failed init | the init answers anything else, or 0 with no table |
+
+The new tags were appended (6, 7, 8), so 1 to 5 keep their meaning. The
+core never calls the init or the table of a library refused by its
+declaration, but the library was opened first, and `dlopen` has already
+run its load-time initialisers (C constructors, Rust static
+initialisers): the declaration is no gate that keeps a mismatched or
+untrusted library's code from running. The adapter
+reads the declaration's `size` alone first, then only the members it
+covers, so an older, shorter declaration is never read past its end. The C
+function a glue calls is
+
+```c
+uint32_t editor_ffi_package_load(const uint8_t *path, size_t len,
+                                 uint32_t interface, const void **table,
+                                 uint64_t *versions /* [2] */);
+```
+
+which writes `versions` for 7 and 8 alone; it changed in place, since no
+glue outside this repository exists yet (the append-only rule binds the
+runtime and the declaration). The Lean reading is the core's
+(`Editor.PackageLibrary.LoadRefusal.of?` and `describe package library`),
+so every package with a library reads the core's tags, naming itself:
+another interface says "`<p>`: the library `<l>` has interface version
+`<declared>`, and this editor's `<p>` expects `<expected>`; rebuild the
+package set so the library and its package match", and a newer runtime
+"… was built for a newer package runtime than this editor's: it needs
+`<needs>` bytes of runtime, and this editor's is `<has>`; update the
+editor, or use a build of `<p>` for this one". Each sentence, and what a
+user does about it, is listed in the guide ('A native library', 'When a
+library is refused').
+
+**A missing tool.** The build cannot ask beforehand which tool a target
+needs, so the report is taken from what failed. The staging
+(`stageLibraries`) reads each target's result, not its value: a target
+declared with Lake's DSL registers its job with the build monitor and hands
+back a renewed copy whose log went there, so the staging reads the
+registered job, by its caption. A log entry saying the tool could not be
+run (`libraryToolMissing?`: Lean's `could not execute external process
+'<cmd>'`, which Lake 4.35's `proc` logs under `stderr:`, or Lake's own
+`failed to execute '<cmd>': <error>`) fails the staging with
+`libraryToolRequired`, whose `#guard` pins it for cargo as "cargo is
+required to build echo's library, and none works here (could not execute
+external process 'cargo'): install it with rustup from https://rustup.rs,
+or use the package's prebuilt library, as its documentation says, then
+:reload" (any other tool reads "install it" where cargo's names rustup).
+The build job's
+`missingTooling?` answers that sentence from Lake's `error:` line, so its
+failure line is `lake build exited with status 1: <sentence>`. Any other
+failure of the target is its own log, which the monitor prints, then "the
+package `<p>`'s library (its `editorLibrary` target) did not build". A tool
+that is there but broken exits non-zero, which is indistinguishable from a
+compile error, so it is reported that way. A tool run outside Lake's
+`proc` is reported only as the target's own failure; the guide says to use
+`proc`.
+
+**`editorRustCrate` until phase 5: done.** Phase 5 ported acp and retired
+the per-set crate, so no package's crate is compiled into an archive, and a
+package still declaring `editorRustCrate` is refused ("acp, ported, as
+built"). A user's set is `prebuilt` (`rustSource false`) and no Cargo runs
+at `:reload`; from the installed app a prebuilt library is copied into
+`<data>/editors/staging-<k>/libraries/` and published with its relative
+record.
+
+**What pins it.**
+
+- The declaration's layout: `editor-package-runtime`'s tests; the header,
+  its drift test; the macro, `editor-package`'s `tests/declare.rs`.
+- The port: `contract::check`'s `DECLARED`, `UNDECLARED` and `SHORT` (a
+  declaration's members past its size read as 0, though the library wrote
+  them), on the fake and, in the adapter's `tests/contract.rs`, on the
+  fixture package libraries (`current_runtime.c`, and
+  `short_declaration.c`, whose `size` ends before its `interface`) and the
+  fixture grammar library.
+- The order and the values: `editor-package-library`'s `src/load/tests.rs`
+  on the fake; each tag through C on real files, `editor-ffi`'s
+  `tests/package_load.rs` (`no_declaration.c`, `short_declaration.c`,
+  `newer_runtime.c`, and `current_runtime.c` loaded for interface 2).
+- The reading and the sentences, the probe's failure line among them, and
+  where a staged library is found: `ModelTest.packageLibraryChecks`,
+  `ModelTest.packageLibraryStagedChecks` (`stagedIn` on a fake reader),
+  `ModelTest.moduleLookupChecks`; the edge `staged` over a real record,
+  found and not found, `EchoTest.Linked.echoLoadChecks`.
+- The staging's places, records and the missing tool's words: the
+  `#guard`s beside `stagedLibraryPlace`, `librariesRecordText`,
+  `installLibrariesRecord`, `libraryToolMissing?` (over Lake 4.35's entry,
+  verbatim) and `libraryToolRequired` in `lean/lakefile.lean`; the build
+  job's reading, `ModelTest.packageSetBuildChecks`.
+- Over the real glue and loader: `EchoTest.Linked.echoLoadChecks` (the
+  staged library loads; loaded for another interface, it is refused naming
+  echo and both versions) and `echoProbeChecks` (the fixture set's editor
+  loads its staged library).
+- End to end, with no `cargo` on the child's `PATH`:
+  `EchoTest.Linked.echoUserSetChecks`, a user's set outside the repository
+  with a copy of echo holding its library already built, built with the
+  toolchain's `lake`, whose editor's probe passes once the copy is
+  removed; and a copy with no library, which stops naming echo and cargo.
+  The first build covers a package's grammars too: the set requires the
+  checkout's default set, whose `languages` takes its grammar libraries
+  from its build directory with no Cargo (the built branch,
+  `grammarSourceForm`, "A package's grammars").
+- The literal install, on demand: `mise run library-install-check`
+  (`docs/dev-practices/on-demand-checks.md`).
+
+### acp, ported, as built
+
+Status: **built** (`phase/package-native-libraries/phase-5-port-acp-to-library`).
+acp's Rust, the Agent Client Protocol client over the SDK
+([agent-hosting.md](agent-hosting.md)), ships as a library of its own, as
+echo's does, and the per-set Rust crate is retired: every set's editor
+links the core's archive alone.
+
+**The mapping.** Everything acp used of `editor-service` has a mirror in
+`editor-package` with the same names, variants and fields (`Completer`,
+`Service`, `stream::{ChildStreams, StreamSource, Ended, Pulled}`,
+`frame::Frames`, `RecordingCompleter`), so the port was a change of imports
+and four changes of shape; the wrapper gained nothing. `Worker`, the one
+thing phase 3 left unmirrored, was not needed: acp's threads are its own
+connector's.
+
+- **`Threads<S: StreamSource>`** takes the child over through the source it
+  holds: `Threads<Runtime>` in the library, so a child crosses as the
+  runtime's handle, pulled and written through the runtime's members. The
+  rest (a session thread and a pull thread a session, reaped at the next
+  start) is unchanged.
+- **No statics.** `rust/src/ffi.rs` is echo's shape: `Loaded { acp:
+  Acp<Service, Threads<Runtime>> }`, made by the init (`Loaded::new`, which
+  registers `acp` through the runtime), and `package! { interface 1; … }`
+  over `AcpFunctions` (`open`, `load`, `next`, `prompt`, `cancel_turn`,
+  `set_mode`, `answer`, `take`, `withdraw`, `flush`, `free`), each declared
+  with `functions!` and answering false or none before the init. The crate
+  has no `unsafe` (`#![deny(unsafe_code)]`).
+- **The glue** (`ffi/glue.c`) mirrors the table (`acp_table`,
+  `ACP_INTERFACE`), loads the library through the core
+  (`acp_glue_load_library`), and forwards every `acp_glue_*` through the
+  table; `Acp.Real`'s `builtin_initialize` loads it from the record beside
+  the executable (`Editor.PackageLibrary.staged "acp" "acp"`). The
+  session's load keeps its name (`acp_glue_load`, `Acp.Real.load`, through
+  the table's `load`); the library's load takes names of its own
+  (`loadLibrary…`).
+- **The tests** run on the wrapper's fakes: `src/tests.rs` on its
+  `RecordingCompleter`; `stream.rs`'s on `ScriptedChild`, each delivery
+  scripted as the core frames it (framing and the bound are the core's
+  stream contract); `tests/init.rs` on `FakeRuntime`; `tests/not_loaded.rs`
+  before any init. `src/session/tests.rs` and `tests/replay.rs` were
+  untouched.
+
+**The SDK inside the library.** acp stays a member of the root workspace,
+so the root lock pins its tree and the gate's Rust tasks cover it, but its
+dependencies are no longer in the core's archive. The root `deny.toml`
+names `acp-service` a wrapper of `editor-package` and not of
+`editor-service`, and the SDK's one wrapper; acp's own
+`packages/acp/rust/deny.toml`, run by `mise run deny` over its graph alone,
+allows the wrapper, the SDK, `futures`, `serde`, `serde_json` and their
+tree, and refuses every other crate, `editor-service`, `editor-ffi` and
+another package's crate among them. A bump of the SDK that changes its
+tree changes that list in the same commit.
+
+**The target's two forms, and the repository rule.** acp's `editorLibrary`
+answers the library already built in `lib/` for a set outside the
+repository, and builds the crate's `cdylib` with Cargo otherwise, the
+checkout's own sets among them even with `lib/` present
+(`acpLibraryForm`). A set is inside the repository when the directory two
+above acp holds a `Cargo.toml` and the workspace's root package is in it
+(`acpInRepository`): a config that requires acp from the checkout's own
+`packages/acp` has the `Cargo.toml`, so only the workspace's root says it
+is a user's. echo's target has no such rule, since echo's `lib/` exists
+only in copies outside the repository; acp's `lib/` is put inside the
+checkout by the install, and without the rule the gate would load a stale
+library after an edit to acp's Rust.
+
+**The install.** `mise run install -- --agents` builds acp's library with
+the developer's Cargo (the same command as the target's Cargo form) and
+places it in `packages/acp/lib/` (gitignored), copied beside it and renamed
+over it, before the app is replaced; then it adds `agents-api` and `acp` to
+the config's lakefile ahead of `editor-core`, which stays at the bundle, as
+`coreRefusal?` requires. The installed app's `:reload` copies the library
+into `<data>/editors/staging-<k>/libraries/acp/`, so the editor never loads
+it from the checkout, and runs no Cargo. Each install rebuilds the library
+and installs the app from the same checkout, so the core, acp's Lean, read
+from the checkout at `:reload`, and its library agree; after a `git pull`
+with no reinstall, a changed table is refused at load by the interface
+check, naming acp, and a Rust-only change waits for the next install, which
+the install's output and the docs say to run.
+
+**`editorRustCrate` is refused.** `setLibraries` refuses a package that
+still declares an `editorRustCrate` target, before any library is fetched,
+with `rustCrateRefusal`: "`<package>` declares an `editorRustCrate`
+target, but the editor no longer compiles a package's Rust into its own
+archive: ship it as a package library of its own, declared with an
+`editorLibrary` target and written against `editor-package`
+(docs/packages/writing-a-package.md, 'A native library')". The build job
+reads it off Lake's `error:` line (`rustCrateRefused?`, through
+`failureReason?`), so its failure line is `lake build exited with status 1:
+<sentence>`. With it went the build job's Rust step (`lake query
+:editorRustCrates`, `cargo --version`, `cargoRequired`), and from the
+lakefile `RustCrate`, `setRustCrates`, `outsideCrateRefusal?` and the facets
+`editorRustCrates`, `editorRustCrate`, `editorRust` and
+`editorRustSource`; `rustSource` now takes whether the set is in the
+repository alone, and `coreArchive` matches on it.
+
+**What pins it.**
+
+- The crate: `cargo test -p acp-service` (its unit tests, `tests/replay.rs`,
+  `tests/init.rs`, `tests/not_loaded.rs`); the bans, `mise run deny`.
+- The library reached only through the glue's table:
+  `AcpTest.Linked.contractChecks` (agents-api's contract, the session load
+  among its properties), `sessionChecks` (AC4 on a real child) and
+  `acpLoadChecks` (the load again, and another interface refused naming
+  acp), in acp's linked test, whose executable links no acp symbol;
+  echo's `echoProbeChecks` and acp's headless fixture, over the fixture
+  set's editor, which loads acp's library.
+- The forms: the `#guard`s on `acpLibraryForm` and `acpInRepository`.
+- The installed config: `AcpTest.Linked.acpInstalledSetChecks`, a config
+  laid out as the install leaves it (the editor's generated lakefile with
+  the two packages added by `:package-install`'s core-last edit, acp's
+  library in a copy's `lib/`, a stub `Cargo.toml` two above it), built with
+  the toolchain's `lake` and no cargo on `PATH`, its editor's probe passing
+  once acp's source is removed. Its no-Cargo build covers a package's
+  grammars too: the config requires the checkout's default set, whose
+  `languages` takes the built branch (`grammarSourceForm`, "A package's
+  grammars"). On demand, the install itself:
+  "The agents packages, installed, on demand"
+  (`docs/dev-practices/on-demand-checks.md`).
+- The retirement: `ModelTest.packageSetBuildChecks` ("a set's build runs
+  no lake query and no cargo"); the refusal: its guard,
+  `packageSetBuildChecks`' refused-crate case, and echo's
+  `echoUserSetChecks` on real Lake.
 
 ### The service conventions as a crate of their own
 
@@ -3372,30 +4497,46 @@ A package's crate runs work the way the core's services do
 ([rust-library.md](rust-library.md)): `start` with the caller's id, which
 never blocks; one completion event for each request, on the completion
 queue; `cancel`; and plain data only, never a call into Lean. Those
-conventions are the crate `editor-service`, which `editor-ffi` and every
-package's crate depend on:
+conventions are the crate `editor-service`, which `editor-ffi` and the
+core's crates linked into the editor's archive depend on. Since
+`package-native-libraries` phase 5 no package's crate is linked into the
+archive: each package's Rust is a library of its own (echo's, acp's), which
+reaches these conventions through the package runtime, the package-facing
+contract ("The package runtime, as built", above), written against
+`editor-package`, which mirrors them over the runtime ("The package crate
+wrapper, as built"). `editor-service` has no package crate left; it stays
+the convention for the core's crates:
 
 - `queue`: the two event queues, their events and the fake source, moved
   out of `editor-ffi`, which re-exports them. The editor holds one archive,
   so one copy of the crate and one of each queue.
-- `service`: `Service::named("echo")`, made in a `static`, takes an id from
-  a process-wide counter that starts at 1024 on first use (the core's
+- `service`: `Service::named("<name>")`, made in a `static`, takes an id
+  from a process-wide counter that starts at 1024 on first use (the core's
   services keep their fixed ids, 1 to 7), and `Service::complete` posts a
-  completion from the library's source with that id. A service reports
+  completion from the library's source with that id; `register(name)`
+  takes one from the same counter at run time, for a package's library. A service reports
   through the port `Completer`, whose published fake is
   `RecordingCompleter` and whose contract, `completer_contract`, runs on the
   fake and on the real queue (`crates/editor-service/tests/queue.rs`).
 - `buffer`: the plain-data buffers that cross the boundary, lent, borrowed
   and reclaimed; a package's crate exports its own `<pkg>_ffi_free`.
 
-It is the Rust counterpart of an interface package
-([extension-points.md](extension-points.md)): a package's crate depends on
-it, never on `editor-ffi` or on another package's crate.
+It was the Rust counterpart of an interface package
+([extension-points.md](extension-points.md)) while package crates were
+linked into the archive; `editor-package` is now.
 
-**The rule is held by cargo-deny over the generated crate.** The package
+**The rule was held by cargo-deny over the generated crate**, until phase
+5; now each package library's own allow list holds it, and the generated
+crate is the core's alone, whose `deny.toml` keeps `editor-ffi`'s one
+parent and the ban of `editor-release-std` (`docs/dev-practices/the-gate.md`,
+"The Rust bans check"). How it was: The package
 crates are members of the root workspace, so the root `deny.toml` already
 refuses an edge from one to any editor crate it has an entry for, and
-`editor-service` has none. But nothing in the root graph depends on
+`editor-service`'s entry names the package crates linked into the
+archive (acp's) and leaves out echo's, whose library reaches the core
+through the runtime alone, and `editor-package`'s entry names echo's,
+whose own graph a second run holds to an allow list ("echo, ported",
+above). But nothing in the root graph depends on
 `editor-ffi` or on a package crate, and cargo-deny bans a crate with no
 parents under `wrappers = []` and fails a wrapper it never meets under
 `-D unused-wrapper`, so the root cannot say "only the generated crate". The
@@ -3411,11 +4552,11 @@ A package's Rust is an adapter. Its Lean side is a binding behind a port,
 with a pure model and a contract check run against both, as every port is
 (`AGENTS.md`). The port is to be declared by an interface package, so an
 implementation backed by Rust and one written in Lean are both
-implementation packages, and either can replace the other. Interface
-packages are not built yet, so the fixture `echo` holds its port
-(`Echo.lean`), pure model (`Echo/Model.lean`), contract
-(`Echo/Contract.lean`) and binding (`Echo/Real.lean`) in one package: its
-test driver runs the contract against the model, and its linked test
+implementation packages, and either can replace the other. `echo`, a
+fixture, keeps its port (`Echo.lean`), pure model (`Echo/Model.lean`),
+contract (`Echo/Contract.lean`) and binding (`Echo/Real.lean`) in one
+package; `agents-api` is the interface package of a package service
+(below). Echo's test driver runs the contract against the model, and its linked test
 against the binding over the linked test kit's table of waits and
 completion pump, where each request completes through the completion
 queue. Its port holds no Rust, so splitting it out later is a move of
@@ -3494,11 +4635,12 @@ future the crate polls on a plain thread), runs over any stream, and lets
 a request be parked and answered later from another thread, so an answer
 from Lean is a call into the crate, never a callback. The connection's
 transport is the agent child the core's process service opened, whose
-streams the crate takes over through `editor-service`
-([rust-library.md](rust-library.md), "Handing a streaming child to a
-package's crate, as built"); `echo`'s crate does it in the fixture set's
-linked test, which shows that a package's crate reaches the core's one
-process service that way. The SDK changes
+streams the crate takes over through the package runtime's `take_over`
+(`Threads<Runtime>`, "acp, ported, as built"; before phase 5, through
+`editor-service`, [rust-library.md](rust-library.md), "Handing a streaming
+child to a package's crate, as built"); `echo`'s library does it through the package
+runtime's `take_over` in its linked test, which shows that a library of
+its own reaches the core's one process service that way. The SDK changes
 major version every month or two, which the exact pin in the root lock
 absorbs, and the port keeps its types out of Lean. Built so in
 acp-agents phase 4: the package `acp`'s crate `acp-service`
@@ -3507,81 +4649,113 @@ the root `deny.toml` lets no other crate depend on the SDK.
 
 ### Who can build it
 
+**A package ships native code as a dynamic library of its own with a C
+interface, which the editor loads at run time (`package-native-libraries`).**
+The package-set build stages the library beside the editor, and the
+package's glue loads it before `main` ("A package's library, staged and
+loaded, as built").
+
+- **A library the package ships already built** needs no Cargo or other
+  compiler of the user's at `:reload`.
+- **A package whose `editorLibrary` target builds its library** runs the
+  user's own tooling through Lake's `proc` at `:reload`. This is the
+  supported fallback, and a missing tool is reported naming the package
+  and the tool (`libraryToolRequired`).
+- **The core's own Rust stays one static archive** (`libeditor_rust.a`),
+  which a user's set links as it is already built and never rebuilds (the
+  bullet "A user's set never runs Cargo for the core", below).
+
 **Decided by the owner, 2026-11-20 (packages phase 8): the app never ships
 Cargo. And (phase 9): the app ships the Lean toolchain only, with no macOS
 SDK and no C library headers.** A set of pure-Lean packages builds from the
 app alone ([lean-runtime.md](lean-runtime.md), "The app ships the
 toolchain"). A package with native code needs the user's own tooling (the
 Xcode command line tools for C headers or the SDK, rustup's Cargo for
-Rust) or a prebuilt binary its lakefile fetches with the system's `git` or
-`curl`, and says so in its own documentation, the way an Emacs package with
-a native module either compiles it or fetches a prebuilt one.
+Rust) or a library it ships already built, and says so in its own
+documentation, the way an Emacs package with a native module either
+compiles it or fetches a prebuilt one.
 
-- **A C FFI is the preferred way for a package to bring native code**: C or
-  C++ sources the toolchain's compiler builds, as Lake builds the core's
-  own glue (`buildLeanO`), or a system C library it links. It needs
-  nothing beyond the bundled toolchain. A package's object reaches the
-  editor's link through its library's `moreLinkObjs`, its C bound by an
-  `@[extern]` declaration. From the app, the bundled `clang` compiles C
-  that includes `lean/lean.h` alone, and its linker links what the
-  link stubs hold, the system's functions the shipped editor itself
-  imports. C that includes a header of the system's C library
-  (`<stdio.h>`), or calls a system function the stubs lack, needs the
-  user's own Xcode command line tools, which the package's own build must
-  use. When such a build fails, the build buffer's failure line and the
-  echo area say which header, framework or library is missing, and to
-  install the Xcode command line tools (`xcode-select --install`) or use
-  the package's prebuilt binary (`missingTooling?`,
-  `lean/Editor/PackageSet/Build.lean`).
-- **A user's set with no Rust crate never runs Cargo.** It links the core's
+**Decided by the owner, 2026-11-26 (rdm:roadmap/acp-agents, "Decisions
+(owner, 2026-11-26)"): acp ships opt-in, built with the user's own Cargo,
+for now.** `acp` and `agents-api` stayed out of the default set, and a user
+built acp's crate with rustup's Cargo (`cargoRequired`), with loading a
+library at run time named as the later capability. `package-native-libraries`
+phase 5 superseded it: acp's library is built ahead, at install time, with
+the developer's Cargo (`mise run install -- --agents`), and never at
+`:reload`. The agents packages stay opt-in because the app's bundle stages
+no default package's library yet (`stage-bundle`; the gap in "Where it is
+staged", "A package's library, staged and loaded, as built").
+
+- **C compiled into the glue.** A package's glue, and any small C bound
+  directly by an `@[extern]` declaration, is C the bundled toolchain's
+  compiler builds against `lean.h`, as Lake builds the core's own glue
+  (`buildLeanO`), and links through its library's `moreLinkObjs`. From the
+  app, the bundled `clang` compiles C that includes `lean/lean.h` alone,
+  and its linker links what the link stubs hold, the system's functions
+  the shipped editor itself imports. C that includes a header of the
+  system's C library (`<stdio.h>`), or calls a system function the stubs
+  lack, needs the user's own Xcode command line tools, which the package's
+  own build must use. When such a build fails, the build buffer's failure
+  line and the echo area say which header, framework or library is
+  missing, and to install the Xcode command line tools (`xcode-select
+  --install`) or use the package's prebuilt binary (`missingTooling?`,
+  `lean/Editor/PackageSet/Build.lean`). Native code of any size belongs in
+  the package's library, which needs nothing of the toolchain at `:reload`
+  when it ships built.
+- **A user's set never runs Cargo for the core.** It links the core's
   Rust archive as it is already built (`libeditor_rust.a`, with its record
   of system libraries `target/editor-rust/core/native-static-libs`): no
   `cargo fetch`, no `cargo rustc`, nothing written into a Cargo `target/`
-  (`rustSource` and `prebuiltRust` in `lean/lakefile.lean`; the facet
-  `:editorRustSource` says `prebuilt`). A set is a user's when it is
-  outside the repository; the checkout's own sets are built by Cargo, so a
-  change to the core's Rust is built.
-- **A Rust crate is supported, and needs the user's own Cargo**, installed
-  with rustup. The package-set build checks `cargo --version` only when the
-  set holds a package with a crate; when Cargo is missing or broken it
-  stops before building: "Cargo is required to build `<package>`'s Rust
-  crate `<crate>`, and none works here (`<how>`): install it from
-  https://rustup.rs, then :reload; this editor keeps running"
-  (`cargoRequired`, `lean/Editor/PackageSet/Build.lean`). This is git's
-  stance too: require the system tool, say so when it is needed, never
-  ship it.
-- **Why not archives built ahead for each platform.** An editor links one
-  Rust archive, so it holds one copy of Rust's standard library ("One Rust
-  archive per editor"), so a package's crate cannot arrive as a prebuilt
-  static library of its own. An archive built ahead would have to be the
-  whole editor's archive for that exact combination of crates, core and
-  platform, which no package author can build; a dynamic library loaded at
-  run time was refused earlier (`@[extern]` binds at link time). So a
-  package's Rust reaches an editor only by compiling the generated crate
-  on the user's machine, with Cargo.
+  (`rustSource false` and `prebuiltRust` in `lean/lakefile.lean`). A set
+  is a user's when it is outside the repository; the checkout's own sets
+  are built by Cargo, so a change to the core's Rust is built.
+- **A package's Rust is a library of its own** (since
+  `package-native-libraries` phase 5): no package's crate is compiled into
+  the editor's archive. A library already built runs no tool; one its
+  target builds needs the user's own Cargo, and its absence is said naming
+  the package and the tool ("A package's library, staged and loaded, as
+  built"). This is git's stance too: require the system tool, say so when
+  it is needed, never ship it. A package still declaring an
+  `editorRustCrate` target is refused: "`<package>` declares an
+  `editorRustCrate` target, but the editor no longer compiles a package's
+  Rust into its own archive: ship it as a package library of its own,
+  declared with an `editorLibrary` target and written against
+  `editor-package` (docs/packages/writing-a-package.md, 'A native
+  library')" (`rustCrateRefusal`; until phase 5, Cargo was required for a
+  set holding a crate, `cargoRequired`, and a crate outside the
+  repository was refused, `outsideCrateRefusal?`).
+- **Why not archives built ahead for each platform** (decision history).
+  While an editor linked one Rust archive, it held one copy of Rust's
+  standard library ("One Rust archive per editor"), so a package's crate
+  could not arrive as a prebuilt static library of its own: an archive
+  built ahead would have had to be the whole editor's archive for that
+  exact combination of crates, core and platform, which no package author
+  can build. A dynamic library per package carries its own standard
+  library, which is sound across a C boundary, and that is what shipped
+  ("Why the archive could not simply be split").
+- **Signing.** The app is signed ad hoc without the hardened runtime, so
+  library validation does not apply and a package's library loads
+  unsigned by the app ([rust-library.md](rust-library.md), "Code signing
+  and a loaded grammar"). The app is not notarized.
 
-**From the app, no Rust package builds.** A package crate is outside the
-bundle's "repository", `Contents/Resources/lean`, so the refusal below
-applies: a Rust package builds only from a checkout, with the user's own
-Cargo.
+**From the app, a package's Rust reaches the editor as its library.** The
+installed app's `:reload` stages each package's library, already built or
+built by the package's own target with the user's tooling, beside the new
+editor. `mise run install -- --agents` builds acp's library from the
+checkout into the package's `lib/`, so the config it leaves builds with no
+Cargo ("acp, ported, as built").
 
-**Built, and refused.** A user's set builds the package crates the editor's
-own Cargo workspace holds: every package crate under the repository, such
-as the fixture `echo`, whose dependencies the core's `Cargo.lock` pins. A
-crate whose manifest is outside the repository is refused by
-`setRustCrates`, so `:editorRustCrates` and the build stop early with:
-"`<package>`'s Rust crate `<crate>` is outside the editor's Cargo workspace
-(`<repo>`): building a third party's Rust is not supported yet; see
-docs/design/packages.md, 'Who can build it'". Two pieces are missing for
-such a crate: its dependencies are not in the core's lock (the build is
-`cargo fetch --locked` then `--offline`), and `editor-service` has no
-published name for it to depend on.
+**Built, and refused, until phase 5.** A user's set built the package
+crates the editor's own Cargo workspace held (acp's), and refused one whose
+manifest was outside the repository (`outsideCrateRefusal?`), pointing at a
+library of its own. Both are gone with the per-set crate; a package
+declaring `editorRustCrate` is refused instead (`rustCrateRefusal`, pinned
+by the `#guard` beside it, by `ModelTest.packageSetBuildChecks` and by
+echo's `EchoTest.Linked.echoUserSetChecks` on real Lake).
 
-The refusal is `outsideCrateRefusal?` in `lean/lakefile.lean`, pinned by
-the `#guard`s beside it, and what a failed build says of missing tooling
-is `missingTooling?`, pinned by `ModelTest.packageSetBuildChecks`. That a
-set holding a C package links with no Cargo, and that its C answers, is
-not checked in the gate: a gap.
+What a failed build says of missing tooling is `missingTooling?`, pinned
+by `ModelTest.packageSetBuildChecks`. That a set holding a C package links
+with no Cargo, and that its C answers, is not checked in the gate: a gap.
 
 ## The module map
 
@@ -3615,26 +4789,30 @@ and the core's Lake package registers no `Package`.
 | The core's root: `Editor.Core` | 1 | core | no |
 | The hosts and the executable's modules, with what a host is made of and driven by: the editor queue as a port, the session journal as a port, a host stepped on its caller's thread, a driver's wait judged, and a host's activity count, which the tests' event waits are written on (`docs/design/concurrency.md`, "Stepped hosts in tests", "The idle signal"): `Editor.Executable`, `Editor.Executable.Refusal`, `Editor.Headless`, `Editor.Headless.CommandLine`, `Editor.Headless.Journal`, `Editor.Headless.Queue`, `Editor.Headless.Stepped`, `Editor.Headless.Wait`, `Editor.Job.Activity`, `Editor.Main`, `Editor.ModuleLookup`, `Editor.Version`, `Editor.Window`, `Editor.Window.Real`, `Editor.WindowCheck`, `Editor.WindowCheck.Real` | 16 | core | no |
 | The loop and its dispatch: `Editor.Command.Dispatch`, `Editor.Event.Queue`, `Editor.Loop`, `Editor.State.Outbox` | 4 | core | no |
-| The models of the ports: `Editor.Clipboard.Model`, `Editor.Command.Model`, `Editor.Config.Elaborator.Model`, `Editor.Diff.Model`, `Editor.Display.Model`, `Editor.File.Model`, `Editor.FileWatch.Model`, `Editor.Fuzzy.Model`, `Editor.Grep.Model`, `Editor.Job.Model`, `Editor.Process.Model`, `Editor.SyntaxTree.Model`, `Editor.SyntaxTree.Model.Json`, `Editor.SyntaxTree.Model.Query`, `Editor.SyntaxTree.Registration.Model`, `Editor.Text.Model`, `Editor.Watch.Model` | 17 | core | in tests |
-| The contracts and cases: `Editor.Api.Cases`, `Editor.Clipboard.Contract`, `Editor.Completion.AtPointContract`, `Editor.Completion.Contract`, `Editor.Completion.DisplayContract`, `Editor.Completion.StyleContract`, `Editor.Config.Elaborator.Contract`, `Editor.Display.Contract`, `Editor.File.Cases`, `Editor.Fuzzy.Contract`, `Editor.Headless.Journal.Contract`, `Editor.Headless.Queue.Contract`, `Editor.InputScheme.Contract`, `Editor.Job.Contract`, `Editor.Job.FlushContract`, `Editor.Job.HandleContract`, `Editor.Job.ProtocolContract`, `Editor.Job.PumpContract`, `Editor.Job.SchedulerContract`, `Editor.SyntaxTree.Contract`, `Editor.SyntaxTree.DeliveryContract`, `Editor.Text.Contract`, `Editor.UndoTree.Cases`, `Editor.Watch.Contract` | 24 | core | in tests |
+| The models of the ports: `Editor.Clipboard.Model`, `Editor.Command.Model`, `Editor.Config.Elaborator.Model`, `Editor.Diff.Model`, `Editor.Display.Model`, `Editor.File.Model`, `Editor.FileWatch.Model`, `Editor.Fuzzy.Model`, `Editor.Grep.Model`, `Editor.Job.Model`, `Editor.Process.Model`, `Editor.SyntaxTree.Model`, `Editor.SyntaxTree.Model.Json`, `Editor.SyntaxTree.Model.Query`, `Editor.SyntaxTree.Registration.Model`, `Editor.Text.Model`, `Editor.UrlOpener.Model`, `Editor.Watch.Model` | 18 | core | in tests |
+| The contracts and cases: `Editor.Api.Cases`, `Editor.Clipboard.Contract`, `Editor.Completion.AtPointContract`, `Editor.Completion.Contract`, `Editor.Completion.DisplayContract`, `Editor.Completion.StyleContract`, `Editor.Config.Elaborator.Contract`, `Editor.Display.Contract`, `Editor.File.Cases`, `Editor.Fuzzy.Contract`, `Editor.Headless.Journal.Contract`, `Editor.Headless.Queue.Contract`, `Editor.InputScheme.Contract`, `Editor.Job.Contract`, `Editor.Job.FlushContract`, `Editor.Job.HandleContract`, `Editor.Job.ProtocolContract`, `Editor.Job.PumpContract`, `Editor.Job.SchedulerContract`, `Editor.Markdown.Cases`, `Editor.SyntaxTree.Contract`, `Editor.SyntaxTree.DeliveryContract`, `Editor.Text.Contract`, `Editor.UndoTree.Cases`, `Editor.Watch.Contract` | 25 | core | in tests |
 | The fakes, the test scheme, the loop's driver, the reading of what a package registers and the theme picture check: `Editor.Completion.Fake`, `Editor.Config.Packages`, `Editor.Headless.Journal.Fake`, `Editor.InputScheme.Test`, `Editor.Job.Fake`, `Editor.Loop.Driver`, `Editor.SyntaxTree.Fake`, `Editor.Theme.Picture` | 8 | core | in tests |
-| The linked test kit: `Editor.Test.Linked.Bench`, `Editor.Test.Linked.Frames`, `Editor.Test.Linked.Grammar`, `Editor.Test.Linked.Host`, `Editor.Test.Linked.Jobs`, `Editor.Test.Linked.Keys`, `Editor.Test.Linked.Lines`, `Editor.Test.Linked.Listings`, `Editor.Test.Linked.Rig`, `Editor.Test.Linked.Services`, `Editor.Test.Linked.Shipped`, `Editor.Test.Linked.Stepping`, `Editor.Test.Linked.Syntax`, `Editor.Test.Linked.Trees` | 14 | core | in a linked test |
+| The linked test kit: `Editor.Test.Linked.Bench`, `Editor.Test.Linked.Frames`, `Editor.Test.Linked.Grammar`, `Editor.Test.Linked.Host`, `Editor.Test.Linked.Jobs`, `Editor.Test.Linked.Keys`, `Editor.Test.Linked.Lines`, `Editor.Test.Linked.Listings`, `Editor.Test.Linked.Rig`, `Editor.Test.Linked.Services`, `Editor.Test.Linked.Shipped`, `Editor.Test.Linked.Stepping`, `Editor.Test.Linked.Syntax`, `Editor.Test.Linked.Trees`, `Editor.Test.Linked.UserSet` | 15 | core | in a linked test |
 | The headless fixture harness, which a package set's `fixture-test` runs (`docs/dev-practices/headless-mode.md`, "How the gate runs a fixture"): a fixture's parts, its discovery, its setups, a package's fixture support (the setups and the service fakes a package brings to the stepped harness), its command line, its stepped run and its edge: `Editor.Test.Fixture.CommandLine`, `Editor.Test.Fixture.Discover`, `Editor.Test.Fixture.Fixture`, `Editor.Test.Fixture.Main`, `Editor.Test.Fixture.Setup`, `Editor.Test.Fixture.Stepped`, `Editor.Test.Fixture.Support` | 7 | core | no |
 | The model test kit: `Editor.Test.AtPoint`, `Editor.Test.Completion`, `Editor.Test.Config`, `Editor.Test.Driver`, `Editor.Test.Editing`, `Editor.Test.Ex`, `Editor.Test.Excerpt`, `Editor.Test.Files`, `Editor.Test.Frame`, `Editor.Test.Geometry`, `Editor.Test.Hosted`, `Editor.Test.Jobs`, `Editor.Test.Keys`, `Editor.Test.Listings`, `Editor.Test.Loop`, `Editor.Test.Minibuffer`, `Editor.Test.Models`, `Editor.Test.Modes`, `Editor.Test.Opener`, `Editor.Test.PackageSet`, `Editor.Test.Prompts`, `Editor.Test.Restore`, `Editor.Test.Shell`, `Editor.Test.Shipped`, `Editor.Test.Sources`, `Editor.Test.States`, `Editor.Test.Views`, `Editor.Test.Windows`, `Editor.Test.Workspace` | 29 | core | in tests |
 | The config session: `Editor.Config.Diagnostic`, `Editor.Config.Directory`, `Editor.Config.Display`, `Editor.Config.Elaborate`, `Editor.Config.ExactPath`, `Editor.Config.LakePackage`, `Editor.Config.Lakefile`, `Editor.Config.Lakefile.Toml`, `Editor.Config.Owner`, `Editor.Config.Registry`, `Editor.Config.Reload`, `Editor.Config.Session`, `Editor.Config.Stores` | 13 | core | no |
-| The raw bindings: `Editor.Ffi`, `Editor.Ffi.Clipboard`, `Editor.Ffi.Counter`, `Editor.Ffi.Diffs`, `Editor.Ffi.Display`, `Editor.Ffi.Document`, `Editor.Ffi.Events`, `Editor.Ffi.Excerpts`, `Editor.Ffi.Files`, `Editor.Ffi.Fuzzy`, `Editor.Ffi.Grep`, `Editor.Ffi.Interrupt`, `Editor.Ffi.Inverse`, `Editor.Ffi.Launch`, `Editor.Ffi.Log`, `Editor.Ffi.MainThread`, `Editor.Ffi.Marker`, `Editor.Ffi.Pair`, `Editor.Ffi.Processes`, `Editor.Ffi.Render`, `Editor.Ffi.Search`, `Editor.Ffi.Snapshot`, `Editor.Ffi.Syntax`, `Editor.Ffi.Text`, `Editor.Ffi.Timers`, `Editor.Ffi.Transaction`, `Editor.Ffi.Watches`, `Editor.Ffi.Window`, `Editor.Ffi.Words` | 29 | core | no |
-| The real bindings of the ports and what runs them: `Editor.Clipboard.InProcess`, `Editor.Clipboard.Real`, `Editor.Command.Real`, `Editor.Display.Real`, `Editor.Display.Recorder`, `Editor.Fuzzy.Real`, `Editor.Headless.Journal.Real`, `Editor.Headless.Queue.Real`, `Editor.Job.Jobs`, `Editor.Job.Pool`, `Editor.Job.Real`, `Editor.Job.Runner`, `Editor.Job.Table`, `Editor.Restart.Real`, `Editor.SyntaxTree.Real`, `Editor.Text.Real`, `Editor.Watch.Real` | 17 | core | no |
+| The raw bindings: `Editor.Ffi`, `Editor.Ffi.Clipboard`, `Editor.Ffi.Counter`, `Editor.Ffi.Diffs`, `Editor.Ffi.Display`, `Editor.Ffi.Document`, `Editor.Ffi.Events`, `Editor.Ffi.Excerpts`, `Editor.Ffi.Files`, `Editor.Ffi.Fuzzy`, `Editor.Ffi.Grep`, `Editor.Ffi.Interrupt`, `Editor.Ffi.Inverse`, `Editor.Ffi.Launch`, `Editor.Ffi.Log`, `Editor.Ffi.MainThread`, `Editor.Ffi.Marker`, `Editor.Ffi.Pair`, `Editor.Ffi.Processes`, `Editor.Ffi.Render`, `Editor.Ffi.Search`, `Editor.Ffi.Snapshot`, `Editor.Ffi.Syntax`, `Editor.Ffi.Text`, `Editor.Ffi.Timers`, `Editor.Ffi.Transaction`, `Editor.Ffi.UrlOpener`, `Editor.Ffi.Watches`, `Editor.Ffi.Window`, `Editor.Ffi.Words` | 30 | core | no |
+| The real bindings of the ports and what runs them: `Editor.Clipboard.InProcess`, `Editor.Clipboard.Real`, `Editor.Command.Real`, `Editor.Display.Real`, `Editor.Display.Recorder`, `Editor.Fuzzy.Real`, `Editor.Headless.Journal.Real`, `Editor.Headless.Queue.Real`, `Editor.Job.Jobs`, `Editor.Job.Pool`, `Editor.Job.Real`, `Editor.Job.Runner`, `Editor.Job.Table`, `Editor.Restart.Real`, `Editor.SyntaxTree.Real`, `Editor.Text.Real`, `Editor.UrlOpener.Real`, `Editor.Watch.Real` | 18 | core | no |
 | The editor API and what is proved of it: `Editor.Api`, `Editor.Api.Theorems`, `Editor.UndoTree`, `Editor.UndoTree.Theorems` | 4 | core | yes |
 | The job runner's protocol, a pure transition system the runner decides its steps with (`docs/design/concurrency.md`, "The runner's protocol, modelled"), and what is proved of it: `Editor.Job.Protocol`, `Editor.Job.Protocol.Theorems` | 2 | core | no |
 | The composite port and a command: `Editor.Command`, `Editor.Command.Append`, `Editor.Command.Call`, `Editor.Command.Control`, `Editor.Command.Registry`, `Editor.Program` | 6 | core | yes |
-| The ports: `Editor.Clipboard`, `Editor.Diff`, `Editor.Diff.Script`, `Editor.Display`, `Editor.File`, `Editor.FileWatch`, `Editor.Fuzzy`, `Editor.Grep`, `Editor.Job`, `Editor.Job.Pump`, `Editor.PackageService`, `Editor.Process`, `Editor.Process.Environment`, `Editor.SyntaxTree`, `Editor.SyntaxTree.Registration`, `Editor.Text`, `Editor.Watch` | 17 | core | yes |
+| The ports: `Editor.Clipboard`, `Editor.Diff`, `Editor.Diff.Script`, `Editor.Display`, `Editor.File`, `Editor.FileWatch`, `Editor.Fuzzy`, `Editor.Grep`, `Editor.Job`, `Editor.Job.Pump`, `Editor.PackageService`, `Editor.Process`, `Editor.Process.Environment`, `Editor.SyntaxTree`, `Editor.SyntaxTree.Registration`, `Editor.Text`, `Editor.UrlOpener`, `Editor.Watch` | 18 | core | yes |
 | The word under the cursor, over the text port: `Editor.Text.Word` | 1 | core | yes |
+| Rendered markdown: a Markdown text parsed once through the syntax tree port, the pure renderer of its blocks into a layout-free description, and the one core call that writes it into a generated buffer (`docs/design/text-and-display.md`, "Rendered markdown, as built"): `Editor.Markdown.Block`, `Editor.Markdown.Description`, `Editor.Markdown.Doc`, `Editor.Markdown.Inline`, `Editor.Markdown.Parse`, `Editor.Markdown.Parsed`, `Editor.Markdown.Target`, `Editor.Markdown.View` | 8 | core | yes |
 | The typed time bounds every bounded wait takes, a hang guard or real time under test, the marks of the inferred waits, which the wait linters read to refuse one outside its modules (`docs/design/concurrency.md`, "What a test may still wait on time for"; `docs/dev-practices/inferred-waits.md`), the marks of the real hosts and services with the declaration of a module of the wiring set, which the real-host linter reads to refuse one outside it, and a root's check set (`CheckGroup`) and window scenarios (`Scenario`), from which the gate and the stress loop select the wiring set and which the wiring-set linter holds complete (`docs/dev-practices/real-thread-checks.md`). The linters themselves are the library `Lint` (`lean/Lint/Wait.lean`, `lean/Lint/RealHost.lean`, `lean/Lint/Wiring.lean`), outside the core: they import `Lean`, so the build loads them as a plugin and no module imports them: `Editor.Bound`, `Editor.InferredWait`, `Editor.RealHost` | 3 | core | yes |
 | The setup port, packages, extension points and stores: `Editor.Extension`, `Editor.Json`, `Editor.Package`, `Editor.Setup`, `Editor.Store`, `Editor.Store.Codec`, `Editor.Value` | 7 | core | yes |
 | The state, what a search of a workspace's files covers, and the names of the jobs the loop's reconcilers run: `Editor.DisplayRules`, `Editor.Event`, `Editor.ExcerptView`, `Editor.FileJobs`, `Editor.Floating`, `Editor.GeneratedView`, `Editor.Gutter`, `Editor.Gutter.Track`, `Editor.Layout`, `Editor.SearchRoot`, `Editor.State`, `Editor.State.Request`, `Editor.Workspace` | 13 | core | yes |
 | Places, jump lists and marks, and going to a place: `Editor.JumpList`, `Editor.Jumps`, `Editor.Jumps.Go`, `Editor.Marks`, `Editor.Marks.Follow` | 5 | core | yes |
-| The scene and display types: `Editor.Appearance`, `Editor.Face`, `Editor.Face.Vocabulary`, `Editor.Highlight`, `Editor.Menu`, `Editor.ModeLine`, `Editor.Scene`, `Editor.Scroll`, `Editor.TabBar` | 9 | core | yes |
-| Keys and modes: `Editor.InputScheme`, `Editor.Invocation`, `Editor.Key.Notation`, `Editor.KeyCapture`, `Editor.Keymap`, `Editor.Mode`, `Editor.Role`, `Editor.Vocabulary` | 8 | core | yes |
+| A buffer's links, the targets its owner names on its text, and following and moving between them, which the package `link-commands` registers under the names the core declares: `Editor.Link`, `Editor.Links` | 2 | core | yes |
+| A buffer's foldable ranges, the sections its owner declares on its text by key, the pure functions over them (the shown folds, a step of rows over them, the range a toggle acts on), and folding and unfolding the one under the cursor, which the package `fold-commands` registers under the names the core declares: `Editor.Fold`, `Editor.Folds` | 2 | core | yes |
+| The rich-text description a generated buffer is written from in one call, its text with face spans, align-to stops, span targets, fold ranges and wrap indents, and its prefix rule (`docs/design/text-and-display.md`, "The rich-text description, as built"): `Editor.RichText` | 1 | core | yes |
+| The scene and display types: `Editor.Appearance`, `Editor.Columns`, `Editor.Face`, `Editor.Face.Vocabulary`, `Editor.Highlight`, `Editor.Menu`, `Editor.ModeLine`, `Editor.Scene`, `Editor.Scroll`, `Editor.TabBar` | 10 | core | yes |
+| Keys and modes: `Editor.InputScheme`, `Editor.Invocation`, `Editor.Key.Notation`, `Editor.KeyCapture`, `Editor.Keymap`, `Editor.Mode`, `Editor.Mode.SyntaxTree`, `Editor.Role`, `Editor.Vocabulary` | 9 | core | yes |
 | Completion: `Editor.Completion`, `Editor.Completion.AtPoint`, `Editor.Completion.Candidate`, `Editor.Completion.Display`, `Editor.Completion.Filtering`, `Editor.Completion.Keys`, `Editor.Completion.Later`, `Editor.Completion.Style` | 8 | core | yes |
 | Languages, the grammars config declares, and indentation: `Editor.Indent`, `Editor.Language`, `Editor.Language.Grammar`, `Editor.Language.Grammar.Answer`, `Editor.Language.Grammar.Register`, `Editor.Language.IndentUnit` | 6 | core | yes |
 | What an ex line and a typed path are as data: `Editor.Ex.Line`, `Editor.TypedPath` | 2 | core | yes |
@@ -3642,6 +4820,7 @@ and the core's Lake package registers no `Package`.
 | Session restore: the journal reconciler the loop runs after each publish, and the data and formats it keeps: `Editor.Restore`, `Editor.Restore.Document`, `Editor.Restore.Frame`, `Editor.Restore.Indexed`, `Editor.Restore.Journal`, `Editor.Restore.Kept`, `Editor.Restore.Records`, `Editor.Restore.Value`, `Editor.Restore.Workspaces` | 9 | core | yes |
 | Session restore's run and restart, which the package `restore` registers: `Editor.Restore.Restart`, `Editor.Restore.Run` | 2 | core | yes |
 | The package set's data, edit and build, which the reload, the hosts and the package `package-set` use: `Editor.PackageSet.Build`, `Editor.PackageSet.Edit`, `Editor.PackageSet.Fingerprint`, `Editor.PackageSet.Layout`, `Editor.PackageSet.Running` | 5 | core | yes |
+| A package's native library as the core reads it, which every package with a library reads its load through: what a refused load says, and where the build staged the library: `Editor.PackageLibrary` | 1 | core | yes |
 | The restart's hand-over: `Editor.Restart.Handover`, `Editor.Restart.Launch` | 2 | core | yes |
 | The theme completeness check: `Editor.Theme.Check` | 1 | core | yes |
 
@@ -3672,8 +4851,9 @@ points it registers at and reads, and the names it declares or reaches.
   interface library), `EnvironmentApi.DirectorySource` and
   `EnvironmentApi.BaseSource` (the core's other), `BuffersApi.Closing` and `BuffersApi.Buffers`,
   `ProjectApi.Workspaces`, `VcApi.Backend`, `Compile.Contribution`
-  and `Compile.ProjectCommands` (`compile-api`'s), and
-  `TransientApi.Transient` (`transient-api`'s).
+  and `Compile.ProjectCommands` (`compile-api`'s), `TransientApi.Transient`
+  (`transient-api`'s), and `Editor.Links.Resolver` (the core's, a choice by
+  scheme, `lean/Editor/Links.lean`).
 - **A registration** is an `Extension.add` of a value of the point's type,
   or a call of a setup operation that is one: `compileContribution`
   (`Compile.Contribution`) and `projectCommands` (`Compile.ProjectCommands`),
@@ -3693,6 +4873,7 @@ points it registers at and reads, and the names it declares or reaches.
   | `BuffersApi.buffers?` | `BuffersApi.Buffers` | `packages/buffers-api/BuffersApi.lean` |
   | `ProjectApi.workspaces?` | `ProjectApi.Workspaces` | `packages/project-api/ProjectApi.lean` |
   | `VcApi.connect?`, which chooses among the backends a job over the point is handed | `VcApi.Backend` | `packages/vc-api/VcApi.lean` |
+  | `Links.follow`, through `Links.followTarget` | `Editor.Links.Resolver` | `lean/Editor/Links.lean` |
   | `Compile.hook` | `Compile.Contribution`, `Compile.ProjectCommands` | `packages/compile-api/CompileApi.lean` |
   | `Workspace.markerSettings`, `Compile.refreshListings`, `Compile.listWork`, each through `Compile.hook` | `Compile.Contribution`, `Compile.ProjectCommands` | `packages/compile-api/CompileApi/Listing.lean` |
   | `Extension.named TransientApi.Transient (·.name)`, called by the implementation's `transient-open` itself (`TransientMenu.openCommand`), the choice whose pure form is `TransientApi.Transient.choose` | `TransientApi.Transient` | `packages/transient-api/TransientApi.lean` |
@@ -3707,6 +4888,10 @@ points it registers at and reads, and the names it declares or reaches.
   `EnvironmentApi.DirectorySource` and `EnvironmentApi.BaseSource`** in the
   host (`lean/Editor/Headless.lean`) and the reload reducer
   (`lean/Editor/Config/Reload.lean`), through `EnvironmentApi.ofRegistry`.
+  **The core declares `Editor.Links.Resolver`** and its reader
+  (`Links.follow`), which the package `link-commands` registers as the
+  command `link-follow`, so that package is the row that reads it; a
+  package that resolves a scheme of its own registers at it.
 
 | Package | Layer | Requires, beside the core | Extension points it registers at | Extension points it reads | Names it declares, or reaches |
 |---|---|---|---|---|---|
@@ -3754,24 +4939,26 @@ points it registers at and reads, and the names it declares or reaches.
 | `binding-search` | implementation | `binding-search-api`, `minibuffer-api` | none | none | registers `binding-search-api`'s name; reaches `minibuffer-api`'s names |
 | `compile` | implementation | `minibuffer-api`, `compile-api`, `shell-api` | `Compile.Contribution` | `Compile.Contribution`, `Compile.ProjectCommands`, `FilesApi.Files` | registers the compile mode's commands and its six ex names; reaches `minibuffer-api`'s names and `shell-api`'s history |
 | `at-point` | implementation | `at-point-api`, `evil-api` | none | none | registers `at-point-api`'s names; reaches `insert-newline` and `insert-tab` by `evil-api`'s constants |
-| `languages` | implementation | none | none | none | registers the `code` mode and the languages that ship |
+| `languages` | implementation | none | `defineLanguage` of `yaml`, `java`, `swift`, `ruby`, `python`, `javascript`, `typescript`, `tsx`, `c`, `cpp` and `clojure`, and the grammars `rust`, `json`, `markdown`, `markdown_inline`, `toml`, `lean`, `yaml`, `java`, `swift`, `ruby`, `python`, `javascript`, `typescript`, `tsx`, `c`, `cpp` and `clojure_orchard` (package `languages-grammars`) | none | registers the `code` mode and the languages that ship |
 | `mise` | implementation | none | `EnvironmentApi.DirectorySource` | none | declares no name; its setting, `Mise.executable`, registers at the same point |
 | `login-shell` | implementation | none | `EnvironmentApi.BaseSource` (and a default `environmentBase`) | none | declares no name; its setting, `LoginShell.timeLimit`, registers at the same point |
+| `link-commands` | implementation | none | none | `Editor.Links.Resolver` (through `Links.follow`) | registers under names the core declares (`lean/Editor/Links.lean`): `link-follow`, `link-next` and `link-previous`, the job `url-open` and the mode `links` |
+| `fold-commands` | implementation | none | none | none | registers under names the core declares (`lean/Editor/Folds.lean`): `fold-toggle` and the mode `folds` |
 
 Two first-party packages live under `packages/` and have no row, as they
-are not of the default set: the agents packages, opt-in and built with
-the user's own Cargo (owner decision, 2026-11-26; `packages/lakefile.toml`'s
-header). A user adds both to their own set, whose build asks for rustup's
-Cargo (`cargoRequired`, "Who can build it", below); loading a package's
-native library at run time instead is later work
-(rdm:task/packages-load-native-libraries-at-run-time), and `dlopen` stays
-set aside ("One Rust archive per editor, generated from the set"). The
-fixture set requires both, so the gate covers them.
+are not of the default set: the agents packages, opt-in (owner decision,
+2026-11-26; `packages/lakefile.toml`'s header), since the app's bundle
+stages no package's library yet. acp ships its Rust as a package library
+loaded at run time ("acp, ported, as built"), built at install time by
+`mise run install -- --agents`, which builds it from the checkout with the
+developer's Cargo into the package's `lib/` and adds both packages to a
+user's config, whose `:reload` then runs no Cargo. The fixture set requires
+both, so the gate covers them.
 
 | Package | Layer | Requires, beside the core | Extension points it registers at | Extension points it reads | Names it declares, or reaches |
 |---|---|---|---|---|---|
 | `agents-api` | interface | none | none | none | declares the project store `agents-table` (`AgentsApi.Table.store`) with the agent table's types and pure reducer, and the points `AgentsApi.Agent`, `AgentsApi.ConversationView` and `AgentsApi.PermissionPolicy`, each a choice by name (`AgentsApi.Agent.named`, `AgentsApi.ConversationView.named`, `AgentsApi.PermissionPolicy.named`, each an `Extension.named`; the policy's type admits only an offered option or "ask", and a theorem says so), the package service `agents` (`AgentsApi.serviceName`) with its vocabulary, its replies and their argument encoding (`AgentsApi/Arguments.lean`), the protocol's model and theorems, the service's fake, its contract and its fixture support |
-| `acp` | implementation | `agents-api`, `buffers-api` | `AgentsApi.Agent` (`claude-code`), `AgentsApi.ConversationView` (`default`), `AgentsApi.PermissionPolicy` (`default`, which asks), `BuffersApi.Closing` | `AgentsApi.Agent` (the session job, an `Extension.workJob`, and `agent-start`), `AgentsApi.ConversationView`, `AgentsApi.PermissionPolicy` (`agent-events`) | brings the service `agents` (`Package.services`) over its crate `acp-service`; registers the session commands `agent-start`, `agent-prompt`, `agent-answer`, `agent-cancel`, `agent-stop` and `agent-toggle`, the queue's `agent-queue` and `agent-queue-answer` and the agents list's `agent-list` and `agent-visit`, with nine ex names, the jobs `agent-session`, `agent-send`, `agent-audit` and `agent-stall`, the modes `agent-conversation`, `agent-permissions` and `agent-list`, and the codec of the project store `agents-table`; no package imports it |
+| `acp` | implementation | `agents-api`, `buffers-api` | `AgentsApi.Agent` (`claude-code`), `AgentsApi.ConversationView` (`default`), `AgentsApi.PermissionPolicy` (`default`, which asks), `BuffersApi.Closing` | `AgentsApi.Agent` (the session job, an `Extension.workJob`, and `agent-start`), `AgentsApi.ConversationView`, `AgentsApi.PermissionPolicy` (`agent-events`) | brings the service `agents` (`Package.services`) over its library `acp-service`, loaded when the editor starts; registers the session commands `agent-start`, `agent-prompt`, `agent-answer`, `agent-cancel`, `agent-stop` and `agent-toggle`, the queue's `agent-queue` and `agent-queue-answer` and the agents list's `agent-list` and `agent-visit`, with nine ex names, the jobs `agent-session`, `agent-send`, `agent-audit` and `agent-stall`, the modes `agent-conversation`, `agent-permissions` and `agent-list`, and the codec of the project store `agents-table`; no package imports it |
 
 This table and the one above are held to the tree
 ([structure.md](../../.agents/rules/structure.md), "Module map"): a change

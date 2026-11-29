@@ -6,6 +6,7 @@ import Editor.Display.Model
 import Editor.DisplayRules
 import Editor.Event
 import Editor.File
+import Editor.Fold
 import Editor.Highlight
 import Editor.InputScheme
 import Editor.Invocation
@@ -13,11 +14,11 @@ import Editor.Job
 import Editor.Language
 import Editor.Language.IndentUnit
 import Editor.Loop.Driver
-import Editor.Mode
 import Editor.ModeLine
 import Editor.Program
 import Editor.Scene
 import Editor.State
+import Editor.SyntaxTree.Model
 import Editor.Test.Excerpt
 import Editor.Test.Keys
 import Editor.Test.Loop
@@ -38,7 +39,8 @@ import EvilTest.Support.Vim
 
 The fixtures of evil's checks: texts with the cursor written into them as a bar,
 the driver under the Vim scheme that ships (evil's kit, `EvilTest/Kit.lean`),
-and what a check reads of its state, scene, history and registers. Shared by several test modules under
+and what a check reads of its state, scene, history and registers, a
+buffer's folds among them (`foldedEvilDriver`). Shared by several test modules under
 `EvilTest/`; it holds no checks of its own.
 -/
 
@@ -268,8 +270,8 @@ def jsonTextObjects : String :=
 /-- A driver of the evil checks over the state the fixture `fixture` says,
 with the unnamed register holding `evilSentinel`, whose buffer's text is
 entered in a test mode of the model's JSON grammar that keeps the text
-objects source `textObjects`, `jsonTextObjects` unless another is given, on
-the editor's models. -/
+objects source `textObjects`, `jsonTextObjects` unless another is given, and
+draws with the model's own highlights query, on the editor's models. -/
 def treeRegistered (fixture : String) (textObjects : String := jsonTextObjects) :
     Option EvilDriver :=
   let (contents, head) := barred fixture
@@ -277,18 +279,23 @@ def treeRegistered (fixture : String) (textObjects : String := jsonTextObjects) 
     let state ← evilState contents head
     if let some (some buffer) := state.buffers[0]? then
       Highlight.enter "json-objects" buffer.text
-          { grammar := "json", textObjects := some textObjects }
+          { grammar := "json", highlights := some SyntaxTreeModel.highlights
+            textObjects := some textObjects }
     return state.setRegister Evil.unnamed evilSentinel
   match prepared.runModel editorModel with
   | (.ok state, model) => (Loop.Driver.over evilHanded (fun _ => none) (pure state) model).toOption
   | (.error _, _) => none
 
 /-- The test language of the indent checks: the model's JSON grammar with
-`jsonIndents` and `jsonTextObjects`, indented by two spaces. -/
+`jsonIndents` and `jsonTextObjects`, indented by two spaces, and drawn with
+the model's own highlights query (`SyntaxTreeModel.highlights`): `json` is a
+registered test grammar, which ships no query, so the language hands its
+own. -/
 def modelJsonIndented : Language :=
   { name := "model-json", patterns := [.extension "json"]
     syntaxTree :=
-      { grammar := "json", indents := some jsonIndents, textObjects := some jsonTextObjects }
+      { grammar := "json", highlights := some SyntaxTreeModel.highlights
+        indents := some jsonIndents, textObjects := some jsonTextObjects }
     indentUnit := .spaces 2 }
 
 /-- What a step of the indent checks is handed: evil's commands
@@ -368,5 +375,27 @@ so the window shows `ex` with its cursor at its start; `none` if making
 the state was refused. -/
 def evilExcerptDriver : Option EvilDriver :=
   (evilDriver "|" (evilHanded excerptRegistrations)).map (excerptInvoked · "make-ex")
+
+/-- A driver of the evil checks over `fixture` whose buffer's owner has
+declared the foldable ranges `folds`, by a command handed to the driver
+(`declare-folds`), run once before any key. -/
+def foldedEvilDriver (fixture : String) (folds : Array Foldable) : Option EvilDriver := do
+  let declare : Dispatched := fun call => do
+    discard <| call.target.window.buffer.setFolds folds
+    return none
+  let driver ← evilDriver fixture (evilHanded #[] [("declare-folds", declare)])
+  return (driver.stepped (driver.loop.invoke driver.handed { command := "declare-folds" })).1
+
+/-- Whether each foldable range of the buffer of view 0 of `driver` is
+folded, in order. -/
+def evilFolded (driver : EvilDriver) : Option (List Bool) := do
+  let target ← driver.loop.state.target? ⟨0⟩
+  return target.buffer.folds.toList.map (·.folded)
+
+/-- The placeholder texts of the folds of view 0 in the last scene `driver`
+published. -/
+def evilSceneFolds (driver : EvilDriver) : Option (List String) :=
+  driver.model.display.scenes.back?.bind fun scene =>
+    (scene.views.find? (·.id == ⟨0⟩)).map (·.folds.toList.map (·.text))
 
 end EvilTest

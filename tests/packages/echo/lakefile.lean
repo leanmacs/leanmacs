@@ -3,20 +3,26 @@ import Lake
 open Lake DSL System
 
 /-! A fixture package outside the core that holds Rust (docs/design/packages.md,
-"Rust in a package"), used by tests alone: it shows a package bringing a
-crate of its own and the glue that binds it, which the package-set build
-links into the set's editor through the one Rust archive it generates from
-the set (the core's facet `editorRust`).
+"Rust in a package"), used by tests alone: it shows a package shipping its
+Rust as a library of its own, loaded by the core when the editor starts,
+and the glue that binds it (docs/design/packages.md, "A package's library,
+staged and loaded, as built"). An editor of a set that holds echo links
+the core's Rust archive, as every set's does.
 
 Its lakefile is Lean and not TOML, as every other fixture's is: a TOML
 lakefile cannot declare a target that compiles C, a library's
-`moreLinkObjs`, or the target that declares the crate.
+`moreLinkObjs`, or the target that builds the library.
 
-- `editorRustCrate` declares the crate: its manifest, `rust/Cargo.toml`.
-  The core's build finds it by this target's name, in every package of a set
-  (`editorRustCrates`), with no list kept by hand.
+- `editorLibrary` is the package's library: the one already built in its
+  `lib/`, or else the crate's `cdylib` built by Cargo. The core's
+  package-set build stages it beside every editor it links, and writes
+  where in `<executable>.libraries` (`docs/design/packages.md`, "A
+  package's library, staged and loaded, as built").
 - `echoGlue.o` is the package's glue, `ffi/glue.c`, compiled against the
-  toolchain's `lean.h`.
+  toolchain's `lean.h`, with no path compiled in: `Echo.Real`'s
+  initialiser reads the library's staged path from the record beside the
+  running executable and hands it to the glue's load. The library is not
+  linked, so a rebuilt library needs no relink.
 - `Echo` is the package's library: the port, its pure model, its contract,
   the pure checksum its replies carry, the service as a running job
   reaches it (`Echo.Job`), its list of packages and its entry module. `EchoReal` is the Rust-backed binding alone, whose
@@ -46,12 +52,52 @@ plugins, and the plugin is not for this file. -/
 def lintPlugin : TargetArray Dynlib :=
   #[`@«editor-core»/lintShared]
 
-/-- The package's crate: the path of its manifest. -/
-target editorRustCrate pkg : FilePath :=
-  return Job.pure (pkg.dir / "rust" / "Cargo.toml")
+/-- The package's library (`docs/packages/writing-a-package.md`, "A native
+library"), the target the package-set build stages beside every editor it
+links (`editorLibrary`, found by name by the core's `setLibraries`): its
+value is the library's absolute path, in one of the two forms a package
+may give.
+
+- **Already built.** When the package holds `lib/libecho_service.dylib`
+  (`.so` off macOS), a library built ahead, that is the library, and no
+  process runs: so a copy of echo outside the repository with its library
+  in `lib/` is a third party's package with a prebuilt library, which a
+  user's set builds with no compiler of the user's.
+- **Built with the user's tooling.** Otherwise the crate's `cdylib`, built
+  by Cargo through Lake's `proc` with its own up-to-date check
+  (`cargo build --release --locked --lib -p echo-service`) over the
+  repository's manifest, into its target directory, which the core's Rust
+  builds share. `cargo` is the bare command name, as the core's `buildRust`
+  keeps it, so a missing Cargo fails with Lake's own spawn line, which the
+  core's staging reports naming echo and cargo. Only the package-set build
+  reaches this target, never the package's test driver, so `mise run
+  lean-test`'s failing `cargo` never runs it.
+
+Its content is the trace. -/
+target editorLibrary pkg : FilePath :=
+  Job.async do
+    let extension := if Platform.isOSX then "dylib" else "so"
+    let name := s!"libecho_service.{extension}"
+    let prebuilt := pkg.dir / "lib" / name
+    if ← prebuilt.pathExists then
+      let library ← IO.FS.realPath prebuilt
+      setTrace (← computeTrace library)
+      return library
+    let root ← IO.FS.realPath (pkg.dir / ".." / ".." / "..")
+    let targetDir := root / "target"
+    proc (quiet := true)
+        { cmd := "cargo"
+          args :=
+            #["build", "--release", "--locked", "--lib", "-p", "echo-service", "--manifest-path",
+              (root / "Cargo.toml").toString, "--target-dir", targetDir.toString] }
+    let library := targetDir / "release" / name
+    setTrace (← computeTrace library)
+    return library
 
 /-- The package's glue (`ffi/glue.c`), compiled against the toolchain's own
-`lean.h`. Nothing lints C for us, so every warning is an error. -/
+`lean.h`. No path is compiled in: the library is the one the package-set
+build staged beside the executable, which `Echo.Real`'s initialiser finds
+when it runs. Nothing lints C for us, so every warning is an error. -/
 target echoGlue.o pkg : FilePath := do
   let srcJob ← inputTextFile <| pkg.dir / "ffi" / "glue.c"
   buildLeanO (pkg.buildDir / "ffi" / "glue.o") srcJob #[] #["-O2", "-Wall", "-Wextra", "-Werror"]

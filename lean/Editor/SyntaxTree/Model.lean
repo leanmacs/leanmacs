@@ -6,8 +6,8 @@ import Editor.SyntaxTree.Registration.Model
 
 A pure model of the syntax tree interface (`Editor/SyntaxTree.lean`). It
 knows one grammar of its own, `json` (`Editor/SyntaxTree/Model/Json.lean`),
-under each name it is told is compiled in (`compiled`), beside any
-registered at run time (`registry`), and the
+under each name registered at run time (`registry`), and compiles in
+none, as the library compiles in none; and the
 subset of the query language that `Editor/SyntaxTree/Model/Query.lean`
 states, and it parses at once: a question of captures is answered of the
 snapshot's own text, so the model answers `notParsed` only when a test
@@ -39,21 +39,28 @@ Its state has three parts:
 - `refreshAfter`: the refresh delay it was handed last. It parses at once,
   so every tree is exact and the delay changes no answer; it is what the
   editor's checks read.
-- `compiled`: the names of its compiled-in grammars, `#[json]` by default.
-  Each is parsed as JSON, ships the model's highlights (`highlights`) and
-  nothing else, and is overridden by a registration of its name. A test of
-  the editor that needs a second compiled-in grammar (`lean`, the grammar a
-  declaration may override) names it here; the contract runs on the
-  default.
 - `registry`: the grammars registered at run time
   (`Editor/SyntaxTree/Registration/Model.lean`), empty by default. The model
-  lists each registered name after the compiled ones, attaches and compiles for it,
-  and parses its texts as JSON, the one grammar it has; it ships no query
-  for a registered name, `json` included once a registration overrides it,
-  as the library ships none for a registered grammar. A test sets it; in a
+  kits (`withTestGrammars`) hold `GrammarRegistry.testGrammars`, the six
+  names the core's tests register from the cargo-built directory. The model
+  lists the registered names alone, attaches and compiles for each, and
+  parses its texts as JSON, the one grammar it has; it ships no query for
+  any (`shippedQuery` answers `noShippedQuery` for a listed name and
+  `unknownGrammar` otherwise), as the library ships none: every grammar it
+  lists was registered from a library. A test sets it; in a
   driven run, the registry the job model's registrations end with is
   handed to it (the job's model answers a registration,
   `JobModel.grammars`).
+- `once`: canned answers of `parseOnce`, by host grammar and source, for
+  a grammar the model cannot parse (Markdown): each is answered as stored,
+  whatever the languages hold. A test of a rendered view sets them from the
+  checked-in fixtures (`tests/markdown/`), which the contract holds to the
+  library's answers (`ContractTest.markdownCaseChecks`). For a grammar it
+  lists the model computes `parseOnce`: the host layer alone, answered with
+  the query of the first language handed in that names the host, compiled
+  in its subset. It parses JSON only and follows no injections, so a
+  language's injections are never read and no layer below the host is
+  found.
 - `delivered`: whether the tree of each text's last edit is delivered. It
   starts `true`. A test sets it `false` to see what a command does when
   keys come faster than a reparse: `captures` and `capturesOf` are then
@@ -61,11 +68,11 @@ Its state has three parts:
   before it, as the clipboard model is taken away
   (`ClipboardModel.available`).
 
-Its shipped highlights query (`highlights`) is its own, in its query subset:
+Its highlights query (`highlights`) is a query of JSON in its own subset:
 the library's JSON one uses an alternation, which the model refuses as
-unsupported. Each implementation's source is its own, and the contract
-compares only that it compiles. It ships no query of another kind, as the
-library ships none for `json`.
+unsupported. It ships it for no grammar; a check of a registered `json`
+that draws hands its language this query as the tree's `highlights`, as a
+grammar's own query would be handed.
 
 A request is checked in the order the real binding checks it: the
 snapshot and the query ids first, then whether the text is attached, the
@@ -106,32 +113,37 @@ structure SyntaxTreeModel where
   /-- The refresh delay `refreshAfter` handed it last, if any. The model
   parses at once, so it changes nothing it answers. -/
   refreshAfter : Option Nat := none
-  /-- The names of its compiled-in grammars, each parsed as JSON and
-  shipping the model's highlights. -/
-  compiled : Array String := #["json"]
-  /-- The grammars registered at run time: listed after `compiled`, attached and
-  compiled for, parsed as JSON, and shipping no query. -/
+  /-- The grammars registered at run time: listed, attached and compiled
+  for, parsed as JSON, and shipping no query. -/
   registry : GrammarRegistry := {}
   /-- Whether the tree of each text's last edit is delivered: when `false`,
   a question of captures is refused with `notParsed` after its other
   checks. -/
   delivered : Bool := true
+  /-- The canned answers of `parseOnce`, by host grammar and source, each
+  answered as stored. -/
+  once : Array (String × String × Array SyntaxTree.Layer) := #[]
 
 namespace SyntaxTreeModel
 
-/-- The one grammar the model knows, compiled in by default. -/
+/-- The one grammar the model knows. -/
 def grammar : String :=
   "json"
 
-/-- The highlights query the model ships for each compiled-in name, in its
-own query subset. -/
+/-- The model the kits hold by default: the test grammars registered
+(`GrammarRegistry.testGrammars`). -/
+def withTestGrammars : SyntaxTreeModel :=
+  { registry := GrammarRegistry.testGrammars }
+
+/-- A highlights query of JSON in the model's own query subset, which a
+check hands a tree as its own; the model ships it for no grammar. -/
 def highlights : String :=
   "(pair key: (_) @string.special.key)\n(string) @string\n(number) @number\n(null) @constant.builtin\n(true) @constant.builtin\n(false) @constant.builtin\n"
 
-/-- The grammars the model lists: the compiled-in names, then each
-registered name that is not among them. -/
+/-- The grammars the model lists: each registered name, as it compiles in
+none. -/
 def grammars (model : SyntaxTreeModel) : Array String :=
-  model.registry.grammars model.compiled
+  model.registry.grammars #[]
 
 /-- Whether the model lists `named`. -/
 def knows (model : SyntaxTreeModel) (named : String) : Bool :=
@@ -186,14 +198,11 @@ def detach (model : SyntaxTreeModel) (snapshot : SnapshotId) :
         languages := model.languages.filter (!model.sameText ·.1 snapshot)
         kept := model.kept.filter (!model.sameText ·.1 snapshot) })
 
-/-- `shippedQuery`: highlights alone, of a compiled-in name while no
-registration overrides it; a registered grammar ships none. -/
-def shippedQuery (model : SyntaxTreeModel) (named : String) (kind : QueryKind) :
+/-- `shippedQuery`: no query of any kind for a listed name, every one of
+which is registered, and `unknownGrammar` for any other. -/
+def shippedQuery (model : SyntaxTreeModel) (named : String) (_kind : QueryKind) :
     Except SyntaxTreeError String :=
-  if !model.knows named then .error .unknownGrammar
-  else
-    if model.registry.isRegistered named then .error .noShippedQuery
-    else if kind == .highlights then .ok highlights else .error .noShippedQuery
+  if model.knows named then .error .noShippedQuery else .error .unknownGrammar
 
 /-- The query `query` names, of the grammar `snapshot`'s text is parsed
 with: checked in the order the real binding checks it, the snapshot and
@@ -321,6 +330,30 @@ def captures (model : SyntaxTreeModel) (snapshot : SnapshotId) (query : QueryId)
     throw .notParsed
   return compiled.captures (Json.parse text) first last
 
+/-- `parseOnce`: a canned answer as stored; else, for a grammar the model
+lists, the host layer over the whole text answered with the query of the
+first of `languages` that names the host, compiled in the model's subset,
+checked in the order the real binding checks: the host grammar first
+(`unknownGrammar`), then its language and its query (`noQuery`). The model
+follows no injections, so the host layer is the answer. -/
+def parseOnce (model : SyntaxTreeModel) (source named : String)
+    (languages : Array SyntaxTree.OnceLanguage) : Except SyntaxTreeError (Array SyntaxTree.Layer) :=
+  do
+  if let some (_, _, layers) :=
+      model.once.find? fun (grammar, text, _) => grammar == named && text == source then
+    return layers
+  if !model.knows named then
+    throw .unknownGrammar
+  let some language := languages.find? (·.grammar == named) | throw .noQuery
+  match Query.compile language.query with
+  | .error _ =>
+    throw .noQuery
+  | .ok compiled =>
+    let stop := source.utf8ByteSize
+    return #[{
+          language := named, depth := 0, ranges := #[(0, stop)], names := compiled.names
+          captures := compiled.captures (Json.parse source) 0 stop }]
+
 /-- Answers `request` from the model as it is. -/
 def handle : (request : SyntaxTreeRequest) → SyntaxTreeModel → request.Reply × SyntaxTreeModel
   | .grammars, model => (model.grammars, model)
@@ -344,6 +377,7 @@ def handle : (request : SyntaxTreeRequest) → SyntaxTreeModel → request.Reply
   | .capturesOf snapshot kind first last, model =>
     (model.capturesOf snapshot kind first last, model)
   | .refreshAfter milliseconds, model => ((), { model with refreshAfter := some milliseconds })
+  | .parseOnce source named languages, model => (model.parseOnce source named languages, model)
 
 end SyntaxTreeModel
 

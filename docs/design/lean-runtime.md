@@ -116,6 +116,7 @@ headers and no Cargo). Under `Contents/Resources`:
 ```
 editor.core, editor.oleans, editor.build   the records (below)
 editor.grammars                            the staged grammars directories, when the set ships any
+editor.libraries                           the staged package libraries, when the set declares any (none yet)
 lean/toolchain/                            the Lean toolchain, whole, but mise's exposed/
 lean/lean/                                 the core: lakefile.lean, lean-toolchain, lake-manifest.json,
                                            ffi/glue.c, the sources of the Editor library and FilesApi,
@@ -156,7 +157,12 @@ lean/link-stubs/                           macOS: the system libraries' link stu
   staged under `lean/set/`, relative to `Contents/Resources`
   (`lean/Editor/ModuleLookup.lean`, "The grammars"; [packages.md](packages.md),
   "A package's grammars"); the default set ships none, so the bundle has
-  none.
+  none. `editor.libraries` would name each package's staged library the
+  same way (`lean/Editor/ModuleLookup.lean`, "The libraries";
+  [packages.md](packages.md), "A package's library, staged and loaded, as
+  built"); no default package declares one, so `stage-bundle` writes none.
+  A per-user install has its own `editor.libraries` and `libraries/<lake>/`
+  beside its editor, as it has `editor.grammars`.
   `editor.build` is the executable's `.build` record without `LEAN_CC`, so
   a build the app runs keeps `MACOSX_DEPLOYMENT_TARGET` and compiles with
   the bundled `clang` (`lean/Editor/PackageSet/Running.lean`).
@@ -1883,7 +1889,9 @@ editor state's buffers and windows through one port, whose shape is:
 - **The syntax tree port** (`lean/Editor/SyntaxTree.lean`, made a sub-port
   by the syntax roadmap's phase 2) is what a command and a major mode ask
   of the library's syntax service: grammars, attaching and detaching a
-  text, queries, a grammar's shipped query, drawing a text with a query's
+  text, queries, a grammar's shipped query (which the library answers
+  with none, since it compiles in no grammar, and the core no longer asks),
+  drawing a text with a query's
   captures in faces, its injections and the languages they may name, and
   keeping a query of a structural kind (text objects, indents) whose
   captures are asked by kind (made by the syntax roadmap's phase 3). **Its refusal is a value**: `SyntaxTree.lift`
@@ -2071,7 +2079,7 @@ editor state's buffers and windows through one port, whose shape is:
 | Its pure model, with no state: a subsequence test, and the candidates that are the pattern first | `lean/Editor/Fuzzy/Model.lean` |
 | Its contract, imported from the port alone, run against the model by `lake test` and against the real binding by `contract-test` | `lean/Editor/Fuzzy/Contract.lean` |
 | Its real binding: one call into the library | `lean/Editor/Fuzzy/Real.lean` |
-| The syntax tree port, a sub-port of the editor's: the grammars, attaching a text to a grammar, a query compiled, its capture names and its captures in a range, a grammar's shipped query, and a text highlighted with a query in faces, each refusal a value; `SyntaxTreeHandler`; `SyntaxTree.none`. Named `SyntaxTree`, since `Syntax` is `Lean.Syntax` wherever `Lean` is open and `Grammar` an input scheme's | `lean/Editor/SyntaxTree.lean` |
+| The syntax tree port, a sub-port of the editor's: the grammars, attaching a text to a grammar, a query compiled, its capture names and its captures in a range, a grammar's shipped query (none, from the library, which compiles in no grammar), and a text highlighted with a query in faces, each refusal a value; `SyntaxTreeHandler`; `SyntaxTree.none`. Named `SyntaxTree`, since `Syntax` is `Lean.Syntax` wherever `Lean` is open and `Grammar` an input scheme's | `lean/Editor/SyntaxTree.lean` |
 | The capture-to-face rule and what setting a major mode with a syntax tree asks of the port | `lean/Editor/Highlight.lean` |
 | The language table, the rule that chooses a path's language, and the `code` mode, whose tree is its buffer's language's | `lean/Editor/Language.lean` |
 | Its pure model: one grammar, a parser of a subset of JSON that builds the tree `tree-sitter-json` builds, a subset of the query language, and the Rust core's rule for a range; it parses at once, so it answers `notParsed` only when a test says its trees are not delivered (`delivered`) | `lean/Editor/SyntaxTree/Model.lean`, `Model/Json.lean`, `Model/Query.lean` |

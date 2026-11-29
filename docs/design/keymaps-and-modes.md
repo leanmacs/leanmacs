@@ -2054,7 +2054,7 @@ whole way, is Vim's:
 | Key | Motion | Composed from | Count |
 |---|---|---|---|
 | `h`, `l` | `left`, `right` | `previousCell`, `nextCell`, stopped at the line's start and at where its content ends | Repeats. Goes as far as the line allows |
-| `j`, `k` | `down`, `up` | `rowsDown`, `rowsUp` to the line's start, then the display's position at the wanted column of that line ("The wanted column") | Rows. Stops at the last line and at the first |
+| `j`, `k` | `down`, `up` | `rowsDown`, `rowsUp` to the line's start, then the display's position at the wanted column of that line ("The wanted column"); in a buffer with shown folds a folded range is one line, and a line that starts a fold is rested on at the fold's start, its placeholder ([text-and-display.md](text-and-display.md), "Folds, as built") | Rows, a folded range one row. Stops at the last line and at the first; a fold that reaches the last line stops `j` |
 | `w`, `b`, `e`, `W`, `B`, `E` | `word-forward`, `word-backward`, `word-end` and the three `bigword` names | `nextWordStart`, `previousWordStart`, `nextWordEnd` of a word or a WORD | Repeats. Stops when the position no longer changes |
 | `0` | `line-start` | `lineStart` | None is ever given: a `0` after a digit is part of the count. A count is ignored |
 | `^` | `line-first-non-blank` | `lineFirstNonBlank` | Ignored, as Vim documents |
@@ -2117,6 +2117,12 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
 - **Under an operator every search is exclusive**, so the two rules for an
   exclusive motion that ends in column 1 apply: `d*` from a line's start to
   the next line's start deletes the line, line-wise.
+- **A search that lands inside a folded range unfolds it**, as every jump
+  motion that does not fail does (`BufferId.reveal`), and the cursor rests
+  on the match's first byte; one that fails unfolds nothing. Matches drawn
+  as the last search's never unfold, and an incremental search's preview,
+  once built, must not either ([text-and-display.md](text-and-display.md),
+  "Folds, as built").
 - **Every search is a jump** (`Vocabulary.Motion.jumps`): `/`, `?`, `n`,
   `N`, `*` and `#` record where they start from in the window's jump list
   when they find a match ("The jump list and marks").
@@ -2397,7 +2403,7 @@ the Vim scheme).
 Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the sixteen
 above, and these) take their ranges from the syntax tree of a buffer's
 text: the captures of the text objects query its major mode keeps
-(`Mode.SyntaxTree.textObjects`, or the grammar's shipped one), asked of the
+(`Mode.SyntaxTree.textObjects`, the tree's own or its declared grammar's), asked of the
 library as plain rows (`SyntaxTree.capturesOf`), the rule Lean's:
 
 | Keys | Objects | Captures read | Rule |
@@ -3413,20 +3419,23 @@ structure Mode where
 
 structure Mode.SyntaxTree where
   grammar     : String                               -- the library's grammar: rust, json, markdown, toml, lean
-  highlights  : Option String := none                -- query source; none: the grammar's shipped one
+  highlights  : Option String := none                -- query source; none: drawn plain
   captures    : List (String × Option FaceName) := [] -- config's capture faces, over the shipped default
-  injections  : Option String := none                -- injections query source; none: the shipped one
-  textObjects : Option String := none                -- text objects query source; none: the shipped one
-  indents     : Option String := none                -- indents query source; none: the shipped one
+  injections  : Option String := none                -- injections query source; none: no injections
+  textObjects : Option String := none                -- text objects query source; none: none
+  indents     : Option String := none                -- indents query source; none: none
 ```
 
 - **`syntaxTree` says how the mode's text is parsed and drawn**: a grammar
-  of the library's syntax service, the highlights query's source (none for
-  the one the grammar ships), config's mapping of capture names to faces
-  over the shipped default (`lean/Editor/Highlight.lean`), and the sources
-  of the injections, text objects and indents queries, each none for the
-  grammar's shipped one; an empty source captures nothing, which turns that
-  part off. It is not
+  of the library's syntax service, the highlights query's source, config's
+  mapping of capture names to faces over the shipped default
+  (`lean/Editor/Highlight.lean`), and the sources of the injections, text
+  objects and indents queries. A language's tree gets the sources its
+  declared grammar's directory holds (`Language.Grammar.treeOf`, "Declared
+  grammars" below); a source still none is no query of its kind, since the
+  library compiles in no grammar and ships no query (a tree with no
+  highlights is drawn plain, `Highlight.noHighlights` said); an empty
+  source captures nothing, which turns that part off too. It is not
   called `syntax`, which is a keyword of Lean's. A derived mode with none
   takes the nearest of its lineage (`Mode.syntaxTreeOf`). Config writes it
   in `defineMode`; there is no other registry API.
@@ -3475,11 +3484,18 @@ of, and it does not need to.
 Built (`Role.registered`; the tables are `TestScheme.roles` and
 `Vim.Default.roles`, with the leaders beside them).
 
-**The starting set** is seven roles, the ones the table above names:
-`next-item`, `previous-item`, `activate`, `quit`, `refresh`, `toggle` and
-`mark`. They are the actions list-like special buffers share (what
-evil-collection rebinds most), and no other action has two unrelated users
-yet.
+**The set** is nine roles, the ones the table below names. The first
+seven, `next-item`, `previous-item`, `activate`, `quit`, `refresh`,
+`toggle` and `mark`, are the actions list-like special buffers share (what
+evil-collection rebinds most). The last two, `next-link` and
+`previous-link`, move between a buffer's links (`Editor/Link.lean`): they
+recur in every generated buffer with links, whatever its mode, filled by
+the links mode, whose keymaps go first where a buffer has links ("Active
+keymaps", "The links mode"). No other action has two unrelated users yet.
+`toggle` is also taken by the folds mode (`lean/Editor/Folds.lean`), whose
+keymaps go after the links mode's where a buffer has foldable ranges: there
+it folds or unfolds the section under the cursor, and off every range runs
+the buffer's own `toggle` ("Active keymaps", "The folds mode").
 
 **The rule for adding a role.** A role is a standard action that recurs,
 with one meaning, in modes that have nothing else in common. An action of
@@ -3514,6 +3530,8 @@ changes every mode that fills it.
 | `refresh` | `<F5>` | `g r` |
 | `toggle` | `TAB` | `TAB` |
 | `mark` | `C-SPC` | `m` |
+| `next-link` | `M-n` | `] l` |
+| `previous-link` | `M-p` | `[ l` |
 | **leader** | `C-c` | `SPC` |
 | **localleader** | `C-c` (`<leader>`) | `SPC m` (`<leader> m`) |
 
@@ -3523,6 +3541,10 @@ changes every mode that fills it.
 - **The Vim scheme's are evil-collection's usual keys for list buffers.**
   `j` and `k` replace the motions only in buffers whose modes fill those
   roles, which is the design's intent; `g r` merges with the `g g` prefix.
+  The link roles are on `] l` and `[ l`, vim-unimpaired's keys for the
+  location list; no default state binds `]` or `[`, and `TAB` stays
+  `toggle`'s, which folds take: the folds mode fills it with `fold-toggle`
+  in a buffer with foldable ranges.
 - **The Vim scheme's leader is `SPC` and its localleader `SPC m`**, Doom
   Emacs's. `SPC` begins no binding of any default state, so a sequence
   under it reaches nothing of the scheme's; neither leader holds where
@@ -3618,8 +3640,7 @@ contributes nothing.
   became the major mode, or the nearest of its lineage, has a syntax tree,
   the loop runs `Highlight.enter` before the on-enter actions, inside the
   command: with a snapshot of the buffer's text it attaches the text with
-  the grammar, compiles the query (the mode's own or the grammar's shipped
-  highlights), and has the library draw the text with each capture in the
+  the grammar, compiles the tree's highlights query, and has the library draw the text with each capture in the
   face `Highlight.faceOf` gives (the capture's own entry, else its first
   component's, else none; config's mapping over the shipped
   `syntax.<capture>` default), then releases the query, which the library's
@@ -3630,10 +3651,11 @@ contributes nothing.
   first, so it is drawn plain, as the echo area says: a refused attach
   replaces nothing, and an attach with the grammar the text already has
   keeps its highlighter, so without it the mode before would still be
-  drawn. After highlights
-  that succeeded, four more steps, each from the mode's own source or the
-  grammar's shipped query, a grammar that ships none of a kind skipping its
-  step: the text's injections (compiled, `inject`ed, released); a language
+  drawn. A tree that names no highlights query runs none of these steps:
+  the text is detached and ``highlights: `<mode>`: <Highlight.noHighlights>``
+  said. After highlights
+  that succeeded, four more steps, each from the tree's own source, a tree
+  that names none of a kind skipping its step: the text's injections (compiled, `inject`ed, released); a language
   for each grammar the library has (its highlights, the mode's own for its
   grammar, in the faces of the mode's mapping, so config's capture faces
   reach embedded code, and its injections; names are grammar names, an
@@ -3712,6 +3734,18 @@ otherwise be a cycle).
   (`uv.lock`) is one line of config. `lean` draws its booleans as
   constants, its characters as strings and its namespaces as modules, three
   captures the vocabulary has no face for.
+- **The languages beyond the core's table** are the default package
+  `languages`' (`packages/languages/Languages/Grammars.lean`, its package
+  `languages-grammars`), which no core test reads: `yaml`, and since the
+  shipped-grammars-package roadmap's phase 5 `java`, `swift`, `ruby`
+  (with `Gemfile` and `Rakefile`), `python`, `javascript` (with `.jsx`),
+  `typescript`, `tsx`, `c` (with `.h`), `cpp` and `clojure` (whose grammar
+  is `clojure_orchard`, the name its library exports). Each maps its
+  query's captures as the core's entries do, `variable` to no face where
+  the query starts with a catch-all identifier pattern, so the earliest
+  pattern's rule lets the closer captures draw
+  ([rust-library.md](rust-library.md), "Highlights, as built"); the
+  package's README lists each language's files and grammar.
 - **The rule is pure and the core's** (`Language.forPath`). The table is in
   precedence order: config's entries, in the order config defined them,
   then the shipped ones config did not replace by name
@@ -3752,9 +3786,10 @@ otherwise be a cycle).
   language's.
 - **A grammar config declares** (`defineGrammar`,
   `lean/Editor/Language/Grammar.lean`, roadmap `syntax-runtime-grammars`
-  phase 4) is loaded from a native library at run time, and a language
-  names it by name as it names a compiled-in one: entries need no new
-  field.
+  phase 4) is loaded from a native library at run time, as every grammar
+  is (the library compiles in none; the default package `languages` ships
+  the shipped languages' grammars the same way), and a language names it
+  by name: entries need no new field.
 
   ```lean
   def setup : SetupM Unit := do
@@ -3776,10 +3811,24 @@ otherwise be a cycle).
     the registry (`Registry.grammars`), config's over a package's by name.
   - *The query files* are `highlights.scm`, `injections.scm`,
     `indents.scm` and `textobjects.scm`, the names nvim-treesitter and
-    Helix use, read from the query directory and filled into the
-    language's tree where the entry gives no source of its own: the
+    Helix use, and `rendered.scm` and `rendered-injections.scm`, this
+    repository's, which a rendered Markdown view parses with
+    (`Markdown.languagesOf`), read from the query directory and filled into
+    the language's tree where the entry gives no source of its own: the
     entry's own override wins over a file. A missing file ships no query of
-    its kind, as a compiled-in grammar that ships none.
+    its kind.
+  - *Injected languages.* The declared queries also fill an injected
+    language's tree, by grammar name (`Language.Grammar.injectedTreeOf`):
+    the tree of the first language entry naming the grammar, or the bare
+    grammar when none does, resolved as a buffer's is, the entry's own
+    source winning over a file. So a Markdown fence of a config-declared
+    or package-shipped grammar is drawn with the queries read from its
+    directory; one of a grammar still awaiting its answer, or refused and no
+    longer listed, gives no language. A language whose entry gives its own
+    highlights uses them for its injections too. A Markdown buffer
+    highlighted before the answers arrive is injected into again by the
+    job's command (`Highlight.reinject`), its own parse and highlights
+    kept, so its fences then take the answered queries.
   - *The order.* Each install whose grammar table is not empty starts the
     core's job `register-grammars` for its config generation, owned by
     `config`, after cancelling the old config's jobs
@@ -3787,18 +3836,34 @@ otherwise be a cycle).
     declaration and reads its query files; its command records the answers
     in the editor state, stamped with the generation, highlights every
     open buffer of a declared grammar's language again (detaching first,
-    so an overridden grammar's buffer gets the new parser), and says the
-    refusals last. A buffer whose mode is set while the job runs is drawn
+    so an overridden grammar's buffer gets the new parser), injects into
+    every other highlighted buffer again so that its fences take the
+    answers, and says the refusals last. A buffer whose mode is set while the job runs is drawn
     plain, with nothing attached and nothing said, until the command
     highlights it; answers of an older generation are never read
     (`Language.Grammar.treeOf`), and an older generation's command, should
     one run, does nothing over a later generation's answers. The editor
     thread waits for none of it.
-  - *Overrides and refusals.* A declaration named as a compiled-in grammar
-    replaces it for buffers highlighted after the registration. A refusal
-    is said in the echo area, ``grammar `<name>`: <why>, so <what stays>``:
-    "the compiled-in grammar stays" (a `.lean` buffer keeps the compiled-in
-    `lean`), "the grammar registered before stays" (its buffers keep the
+  - *The startup moment.* Every grammar is a declared one, the shipped
+    languages' too (`languages-grammars`), so every editor registers its
+    grammars at startup, through the job of its first install, or, with
+    no config to load or a first reload that is rejected, the job of the
+    packages' grammars alone (`Config.Event.withoutConfig`,
+    `lean/Editor/Config/Reload.lean`): a file
+    opened before the job's command runs (the window mode's file on its
+    command line, say) is drawn plain for that moment, then highlighted by
+    the command; a Markdown buffer's fences of a declared grammar are
+    highlighted then too. This is accepted (the shipped-grammars-package
+    roadmap's phase 4), and pinned by
+    `ModelTest.grammarRegisterChecks`: the Markdown buffer opened before the
+    command, and a `.rs` buffer of an editor started with no config, and of
+    one whose first reload is rejected.
+  - *Overrides and refusals.* A declaration named as a grammar registered
+    before (a package's, say) replaces it for buffers highlighted after the
+    registration. A refusal is said in the echo area,
+    ``grammar `<name>`: <why>, so <what stays>``: "the grammar registered
+    before stays", when the library still lists the name, which it does
+    only once something registered it (its buffers keep the
     queries read at that registration, which the answers keep for each
     name this process registered), or "its languages have no syntax tree"
     (the buffer stays open as plain text). A query file
@@ -3807,9 +3872,8 @@ otherwise be a cycle).
   - *Limits.* A declaration a later reload drops stays registered in the
     library until the editor restarts (the library has no unregister); its
     languages fall back as `treeOf` says. The declared queries fill only
-    the language's tree, not a mode's own tree that names the grammar,
-    and are not used for an injected language: the injections step asks
-    each grammar's shipped highlights, and a registered grammar ships none.
+    the language's tree and an injected language's, not a mode's own tree
+    that names the grammar.
 - **The indent unit is read by `=` and by the commands that open a
   line** (`Target.indentUnit`): the unit of the buffer's language's entry,
   which a command asks the loop for by name (`indentUnitOf`, answered from
@@ -3866,7 +3930,9 @@ One pure function resolves what is active for a view, in precedence order:
 ```lean
 def Config.Registry.activeMaps (registry : Registry) (scheme : InputScheme)
     (state : EditorState) (view : ViewId) : List (Keymap scheme.Binding)
--- the open prompt's category, then minor modes, then the major mode, then global
+-- the open prompt's category, then the links mode where the buffer has links,
+-- then the folds mode where it has foldable ranges, then minor modes, then the
+-- major mode, then global
 ```
 
 As built. The global keymap is every owner's key bindings
@@ -3889,6 +3955,32 @@ walked after the active ones ("Which keymaps a key is looked up in").
   first, then the major mode's, then the global keymap (every owner's key
   bindings in no prompt category). A view with no window has the global
   keymap alone.
+- **The links mode** comes before the minor modes in a view whose buffer
+  has links (`Buffer.links`; `text-and-display.md`, "Followable spans, as
+  built"): the keymaps of the mode registered as `Links.modeName`
+  (`links`), after a prompt's category keymap. It fills `activate`,
+  `next-link` and `previous-link` (`lean/Editor/Links.lean`), so on a link
+  following takes precedence over a mode's own `activate`. Off a link
+  `link-follow` falls back to the buffer's own: it asks the registry which
+  command the buffer's modes fill `activate` with
+  (`RegistryRequest.roleCommand`, answered by `Registry.roleCommand` in
+  the same order, minor modes first, each lineage nearest first, never
+  the links mode) and runs it inside itself. With no mode of that name
+  registered, the package `link-commands` left out, it contributes
+  nothing and every mode behaves as before. Built by the rich text
+  display roadmap's phase 3.
+- **The folds mode** comes after the links mode and before the minor modes
+  in a view whose buffer has foldable ranges (`Buffer.folds`;
+  `text-and-display.md`, "Folds, as built"): the keymaps of the mode
+  registered as `Folds.modeName` (`folds`). It fills `toggle` with
+  `fold-toggle` (`lean/Editor/Folds.lean`), which folds or unfolds the
+  section under the cursor and, off every foldable range, runs the command
+  the buffer's own modes fill `toggle` with (`RegistryRequest.roleCommand`,
+  which never asks the folds mode either), guarded against calling itself.
+  A buffer with no foldable range, such as `version-control`'s status
+  buffer or acp's conversation, keeps its own `toggle`. With the package
+  `fold-commands` left out it contributes nothing. Built by the rich text
+  display roadmap's phase 4.
 - **A prompt category's keymap comes first** for the open prompt's
   minibuffer view, when the prompt has a category
   (`Prompt.candidates.category`): `Registry.categoryKeymap`, every owner's
@@ -4400,7 +4492,10 @@ asked and what accepting gives).
   does not exist (`open-file-new-file`). Of phase 4's display:
   - **Align-to stops in pixels.** Annotations are aligned in characters,
     exact under the monospace default face; a proportional default face
-    would misalign them (rdm task `align-to-stops`).
+    would misalign them. Align-to stops are built in layout now
+    (`docs/design/text-and-display.md`, "Display layers"); moving the
+    annotation column onto them is rdm task
+    `move-tabs-and-annotations-to-align-stops`.
   - **A view that does not wrap.** A candidate row wider than the strip
     wraps and pushes the last rows below the strip's edge; the fix is a
     view field the scene and layout would carry, which is Rust work.
@@ -4911,16 +5006,38 @@ buffer while editing goes on.
   file through the line or column, is a span of the compilation buffer in
   a face by severity: `compilation.error`, `compilation.warning`,
   `compilation.note`, drawn under the last search's matches
-  ([text-and-display.md](text-and-display.md), "Decorations"). A rerun in
-  a workspace resets that workspace's list only.
+  ([text-and-display.md](text-and-display.md), "Decorations"), and a link
+  over the same bytes, drawn in `text.link`, whose target is the command
+  `compile-visit` with the workspace's place and the location's index. The
+  buffer is built from rich-text descriptions
+  ([text-and-display.md](text-and-display.md), "The rich-text description,
+  as built"): the header line written alone, and each batch of lines
+  appended with its spans and links. A rerun in a workspace resets that
+  workspace's list only, and the buffer's spans and links with its text.
 - **Stepping.** Each workspace's list has a current location, none at
   first. `next-error` and `previous-error` step through the focused
   buffer's workspace's list, so a buffer of another worktree or project
   steps through its own, and stop with a message at either end; in a
-  compilation buffer, `activate` (`compile-goto-error`, `RET`) visits the
-  location on the cursor's line. Each sets the current location and puts
-  the compilation buffer's cursor on its first line; moving that cursor by
-  hand changes nothing.
+  compilation buffer, `activate` (`compile-goto-error`, `RET`) follows the
+  link at the cursor, a location's, to `compile-visit`, which visits it:
+  the link's target, not the cursor's row, decides. Off a link, on a
+  location's message or a joined continuation row among it, it says
+  `compile-goto-error: no location at the cursor` (visiting the nearest
+  location before the cursor, as Emacs does, is rdm task
+  `compile-goto-error-nearest-location`). Each sets the current location
+  and puts the compilation buffer's cursor on the location's first byte,
+  its link's start, so `RET` after a step is on the link; for a lead
+  format, rustc's, that is the path on the ` -->` line, not the lead's
+  row. Moving that cursor by hand changes nothing.
+- **Through the links mode.** Where the package `link-commands` is in the
+  set, the links mode's keymaps go first in a compilation buffer, which
+  has links: `RET` is `link-follow`, which on a location follows the same
+  link to `compile-visit`, and off one runs the mode's own `activate`,
+  `compile-goto-error`, which says there is no location. `] l` and `[ l`
+  (the roles `next-link` and `previous-link`) move between the locations.
+  The target is a command, not a file location, because a location target
+  would be visited in the compilation buffer's own window and never made
+  current.
 - **Visiting** opens the location's file (`Files.visit`) and puts the
   cursor on its line and column, the column in characters less the
   format's column base (1 for `general`). From a compilation buffer the
@@ -5976,9 +6093,9 @@ names a scheme's key:
 | `modeRegistryChecks` | A mode's lineage, a cycle and a missing parent; the order of the active keymaps; a mode name no mode is registered under; a view with no window |
 | `modeDispatchChecks` | On the editor's models, through the loop: a major mode's role runs its command in a view of its buffer and the global binding elsewhere; a minor mode's wins; a derived mode falls to its parent; the localleader then a suffix |
 | `modeEnterChecks` | On the editor's models: the on-enter action runs once, with the view, when the mode becomes the major mode; a derived mode's lineage root first; a refusal runs nothing |
-| `highlightFaceChecks`, `highlightEnterChecks` | The capture-to-face rule, pure; and, on the editor's models through the loop, a mode with a syntax tree attaching and highlighting its text in the faces the rule gives, its own query, a refusal in the echo area with the mode set and the text detached, a mode before drawn no more, a parent's syntax tree, and the text detached when a mode with none replaces it; then its injections and a language for the model's grammar, its text objects and indents queries kept, and a refusal of one of those steps said and stopping it alone |
+| `highlightFaceChecks`, `highlightEnterChecks` | The capture-to-face rule, pure; and, on the editor's models through the loop, a tree that names no highlights query asking for nothing but a detach and said, a mode with a syntax tree attaching and highlighting its text in the faces the rule gives, its own query, a refusal in the echo area with the mode set and the text detached, a mode before drawn no more, a parent's syntax tree, and the text detached when a mode with none replaces it; then its injections and a language for the model's grammar, its text objects and indents queries kept, and a refusal of one of those steps said and stopping it alone |
 | `languageMatchChecks`, `languageOpenChecks` | The language rule, pure: by extension, an exact base name over an extension, config's entry over a shipped one and the earlier over the later, no match, `Language.over` and the registry's table, and the shipped table; and, on the loop's driver over the editor's models, a `.json` and a `.rs` file opened into `code` with their language and highlighted, a file of no language opened as before, one already open asking nothing more, a config mode with its own tree winning, and config's entry of a language's name used |
-| `FilesTest.Linked.languageChecks` | Through the headless host, the real elaborator and the real syntax binding: a `.rs`, a `.json` and a `.md` file opened into `code` and highlighted with their grammar's shipped query, a file of no language asking the syntax tree port nothing, and config's `rust` with its own highlights query used in place of the shipped one |
+| `FilesTest.Linked.languageChecks` | Through the headless host, the real elaborator and the real syntax binding: a `.rs`, a `.json` and a `.md` file opened into `code` and highlighted with the queries read from their grammar's directory (the test grammars, which the host declares), a file of no language asking the syntax tree port nothing, and config's `rust` with its own highlights query used in place of the directory's |
 | `treeObjectRuleChecks` | The syntax tree's text-object rule (`Evil.TreeObjects.choose`), pure, over hand-built rows: the smallest node first, a count, a node no bigger than a wider selection passed over, the inside as the longest inner row within, no inside, and no node round the cursor |
 | `indentRuleChecks`, `indentLevelChecks` | The indent rule (`Indent.rule`), pure, over hand-built rows; and the indent primitive (`TextId.indentLevels`) on the editor's models, under a test mode of the model's JSON grammar with an indents query of its own, refused for a text with no syntax tree or no indents query |
 | `indentOpeningChecks`, `indentEditChecks` | The opening rule (`Indent.openingCounts`, `Indent.levelOf`) and the widening (`Indent.widenedStart`), pure, over hand-built nodes; and levels as edits, pure: a level's whitespace in spaces or tabs, the re-indent's edits (a row already right left, a blank row emptied, a kept row untouched), what a new line gets for each answer, and `RET`'s edit (`Indent.breakAt`) |

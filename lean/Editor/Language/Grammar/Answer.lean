@@ -43,6 +43,10 @@ structure Language.Grammar.Queries where
   textObjects : Option String := none
   /-- `indents.scm`. -/
   indents : Option String := none
+  /-- `rendered.scm`. -/
+  rendered : Option String := none
+  /-- `rendered-injections.scm`. -/
+  renderedInjections : Option String := none
   deriving DecidableEq, Repr
 
 /-- What the registration of one declared grammar answered. -/
@@ -50,7 +54,7 @@ inductive Language.Grammar.Answer where
   /-- It registered, and these are the queries read from its directory. -/
   | registered (queries : Language.Grammar.Queries)
   /-- It was refused with `error`; `kept` says whether the syntax service
-  still lists its name (compiled in, or registered before). -/
+  still lists its name (registered before). -/
   | refused (error : GrammarError) (kept : Bool)
   deriving DecidableEq, Repr
 

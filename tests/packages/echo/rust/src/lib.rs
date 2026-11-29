@@ -1,7 +1,7 @@
 //! The service of the fixture package `echo`: it answers each request with
-//! the request's text and the text's CRC-32, which it takes from the
-//! system's zlib ([`zlib`]), worked on a thread of its own, and reports that the
-//! request has finished through the [`Completer`] port.
+//! the request's text and the text's CRC-32 ([`crc32`]), worked on a thread
+//! of its own, and reports that the request has finished through the
+//! [`Completer`] port.
 //!
 //! It keeps the rules every service keeps (`editor-ffi`'s crate docs,
 //! "Services and completions"):
@@ -20,37 +20,54 @@
 //! - **Plain data only.** The reply is taken by the request's id once the
 //!   completion has arrived ([`Echo::take`]).
 //!
-//! The logic is here, over the port, and tested on `editor-service`'s
-//! fake, [`editor_service::RecordingCompleter`]. The process's instance,
-//! over the real completer, the service [`SERVICE`], and the C functions
-//! Lean's glue calls are in [`ffi`], and `tests/wiring.rs` runs them over
-//! the process's completion queue.
+//! The logic is here, over the package wrapper's ports
+//! ([`editor_package::Completer`], [`editor_package::stream::ChildStreams`],
+//! which mirror `editor-service`'s), and tested on the wrapper's published
+//! fakes of them ([`editor_package::RecordingCompleter`],
+//! [`editor_package::stream::fake::ScriptedChild`]). The crate is a library
+//! of its own, loaded by the core when the editor starts
+//! (docs/design/packages.md, "A library loaded when the editor runs, as
+//! built"): its one export is its init, [`ffi::editor_package_init`],
+//! declared with the wrapper's macro, which is handed the core's package
+//! runtime, registers the service `echo` through it, and answers the table
+//! of C functions the glue forwards echo's `@[extern]` calls through
+//! ([`ffi::EchoFunctions`]). `tests/init.rs` runs the init and the table on
+//! the wrapper's fake runtime, and `tests/later_runtime.rs` on one from a
+//! newer core, larger than the one echo was built for.
 //!
 //! A request may also read a streaming child the core's process service
-//! opened, taken over through `editor-service` alone ([`attach`],
-//! [`Echo::attach`]): its answer is what it read ([`Echo::take_read`]).
+//! opened, taken over through the runtime ([`attach`], [`Echo::attach`]):
+//! its answer is what it read ([`Echo::take_read`]).
+//!
+//! The crate depends on nothing of the editor's but the wrapper
+//! (`editor-package`, over the runtime's definitions, with no static): it
+//! reaches the core only through the runtime, so it holds no copy of the
+//! core's statics. It has no `unsafe` of its own, over the runtime, its
+//! init, its table, its buffers or anything else, which the compiler holds
+//! (`#![deny(unsafe_code)]`, with no site allowed).
+
+#![deny(unsafe_code)]
 
 pub mod attach;
+pub mod crc32;
 pub mod ffi;
-pub mod zlib;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use editor_service::stream::ChildStreams;
-use editor_service::{Completer, Service};
+use editor_package::Completer;
+use editor_package::stream::ChildStreams;
 
-/// The service, as the completion queue names it.
-pub static SERVICE: Service = Service::named("echo");
+/// The name echo's service registers under, through the runtime.
+pub const SERVICE_NAME: &str = "echo";
 
 /// What a request answers: its text, back, and the text's checksum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     /// The request's text.
     pub text: String,
-    /// The CRC-32 of the text's UTF-8 bytes, from the system's zlib
-    /// ([`zlib::checksum`]).
+    /// The CRC-32 of the text's UTF-8 bytes ([`crc32::checksum`]).
     pub checksum: u32,
 }
 
@@ -59,7 +76,7 @@ impl Reply {
     pub fn to(text: &str) -> Self {
         Self {
             text: text.to_owned(),
-            checksum: zlib::checksum(text.as_bytes()),
+            checksum: crc32::checksum(text.as_bytes()),
         }
     }
 }
@@ -351,8 +368,10 @@ impl<C: Completer> Shared<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor_service::RecordingCompleter;
-    use editor_service::wait::HangGuard;
+    use editor_package::RecordingCompleter;
+    use editor_package::stream::Ended;
+    use editor_package::stream::fake::ScriptedChild;
+    use editor_package::wait::HangGuard;
     use std::time::Duration;
 
     /// hang guard: the reports each wait ends on; only a hang reaches the
@@ -466,17 +485,10 @@ mod tests {
 
     #[test]
     fn an_attached_request_reads_its_child_on_a_worker_and_is_taken_once_as_a_read() {
-        use editor_service::frame::Framing;
-        use editor_service::stream::StreamSource;
-        use editor_service::stream::fake::FakeSource;
-
         let echo = echo();
-        let fake = FakeSource::new();
-        let child = fake.child(Framing::Lines, Framing::Lines, 64, false);
-        child.out(b"one\n").exit(0);
-        let streams = fake.take_over(child.id()).expect("taken over");
+        let child = ScriptedChild::new(false).delivers(&["one"], Some(Ended::Exited { code: 0 }));
 
-        assert!(echo.attach(6, streams));
+        assert!(echo.attach(6, Box::new(child)));
         assert_eq!(reported(&echo, &[6]), [6]);
 
         assert_eq!(echo.take(6), None, "not a reply");
@@ -537,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_flush_made_while_a_request_s_report_is_held_is_reported_behind_it() {
-        use editor_service::wait::recv;
+        use editor_package::wait::recv;
         use std::sync::mpsc::{Receiver, Sender, channel};
 
         /// A recording completer whose first report of `held` is held: it
@@ -610,10 +622,8 @@ mod tests {
     #[test]
     fn an_attached_request_cancelled_while_its_consumer_is_blocked_in_a_pull_gets_no_completion_once_its_child_is_cancelled()
      {
-        use editor_service::frame::Framing;
-        use editor_service::stream::fake::FakeSource;
-        use editor_service::stream::{InputClosed, Pulled, StreamSource};
-        use editor_service::wait::recv;
+        use editor_package::stream::{InputClosed, Pulled};
+        use editor_package::wait::recv;
         use std::sync::mpsc::{Receiver, Sender, channel};
 
         /// The fake's streams, with the consumer's first pull held: it says
@@ -641,9 +651,11 @@ mod tests {
         }
 
         let echo = echo();
-        let fake = FakeSource::new();
-        let child = fake.child(Framing::Lines, Framing::Lines, 64, false);
-        let streams = fake.take_over(child.id()).expect("taken over");
+        // A child with nothing scripted, a handle of which the test keeps:
+        // its pull parks, as the process service's does, until the job's
+        // cancel ends the child, and then answers cancelled.
+        let child = ScriptedChild::new(false);
+        let streams: Box<dyn ChildStreams> = Box::new(child.clone());
         let (pulling, pulled) = channel();
         let (release, released) = channel();
         let held = Held {

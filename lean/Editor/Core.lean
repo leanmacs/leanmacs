@@ -9,6 +9,7 @@ import Editor.Completion.StyleContract
 import Editor.Config.Elaborator.Contract
 import Editor.Config.Elaborator.Model
 import Editor.Display.Contract
+import Editor.Folds
 import Editor.Headless.Journal.Contract
 import Editor.Headless.Queue.Contract
 import Editor.Indent
@@ -19,8 +20,11 @@ import Editor.Job.Protocol.Theorems
 import Editor.Job.ProtocolContract
 import Editor.Job.PumpContract
 import Editor.Job.SchedulerContract
-import Editor.Jumps.Go
+import Editor.Links
 import Editor.Main
+import Editor.Markdown.Cases
+import Editor.Markdown.View
+import Editor.PackageLibrary
 import Editor.SearchRoot
 import Editor.SyntaxTree.DeliveryContract
 import Editor.Test.AtPoint
@@ -36,6 +40,7 @@ import Editor.Test.Linked.Lines
 import Editor.Test.Linked.Rig
 import Editor.Test.Linked.Shipped
 import Editor.Test.Linked.Trees
+import Editor.Test.Linked.UserSet
 import Editor.Test.Listings
 import Editor.Test.Modes
 import Editor.Test.PackageSet

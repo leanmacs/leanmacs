@@ -1,7 +1,6 @@
 //! The syntax port's real adapter: [`TreeSitter`], a [`Syntax`] over
-//! tree-sitter, with the Rust, JSON, Markdown, TOML and Lean grammars
-//! compiled in, and Markdown's inline grammar; and the grammars registered
-//! on it at run time, each loaded from a native library.
+//! tree-sitter, with the grammars registered on it at run time, each loaded
+//! from a native library. It compiles in no grammar.
 //!
 //! The port, its fake, its contract, the rule for what a range answers, the
 //! worker that reparses and the decisions about a registration are
@@ -13,29 +12,45 @@
 //!
 //! # How grammars are loaded
 //!
-//! **Compiled in.** Each grammar is a crates.io grammar crate, pinned
-//! exactly, or, for Lean, which has no usable crates.io crate, upstream's
-//! own crate vendored unmodified under the repository's `vendor/`, and
-//! built the same way: its build compiles the generated parser's C with
-//! `cc` when Cargo builds this crate; the objects end up in the static
-//! library Lean links. These grammars are the private table `GRAMMARS`: a
-//! name, the language of the grammar's crate, its reparse policy, and the
-//! queries it ships, each with its kind.
+//! **Native libraries, at run time, and no other way.** Every grammar is
+//! registered ([`Syntax::register`]) from a shared library (`.dylib` on
+//! macOS, `.so` on Linux) exporting `tree_sitter_<name>`: a grammar's
+//! generated C, linked as a library. This is how Emacs, Helix and Neovim
+//! load grammars. The module `native` opens it with `libloading`, whose
+//! types stay there, checks the language's ABI version against the range
+//! the pinned library accepts before any parser is made, and refuses as
+//! values a library that is not there, a file that will not open as one, a
+//! missing symbol and an ABI outside the range. A loaded library is never
+//! unloaded: a language, and every parser and tree of it, points into its
+//! code. The editor never finds, fetches or compiles a grammar: the
+//! library's path is named by the user's config or a package, and handed
+//! in. A registered grammar ships no query; its queries are read in Lean
+//! from beside its library.
 //!
-//! **Native libraries, at run time.** A grammar the table lacks, or one
-//! that takes a compiled-in grammar's place, is registered
-//! ([`Syntax::register`]) from a shared library (`.dylib` on macOS, `.so`
-//! on Linux) exporting `tree_sitter_<name>`: the same generated C, linked
-//! as a library. This is how Emacs, Helix and Neovim load grammars. The
-//! module `native` opens it with `libloading`, whose types stay there,
-//! checks the language's ABI version against the range the pinned library
-//! accepts before any parser is made, and refuses as values a library that
-//! is not there, a file that will not open as one, a missing symbol and an
-//! ABI outside the range. A loaded library is never unloaded: a language,
-//! and every parser and tree of it, points into its code. The editor never
-//! finds, fetches or compiles a grammar: the library's path is named by the
-//! user's config or a package, and handed in. A registered grammar ships
-//! no query; its queries are read in Lean from beside its library.
+//! **Where the editor's grammars come from.** The default package
+//! `languages` ships every grammar the editor's shipped languages use
+//! (`rust`, `json`, `markdown`, `markdown_inline`, `toml`, `lean`) and
+//! `yaml`, each built from pinned source by the set's build
+//! (`packages/languages/README.md`). They were compiled into this crate
+//! until phase 4 of the roadmap `shipped-grammars-package`, which moved
+//! them, their pins and their queries into the package. So a fresh adapter
+//! ([`TreeSitter::default`], and so the process's syntax service in
+//! `editor-ffi`) lists no grammar, opens no parser and compiles no query
+//! until one is registered.
+//!
+//! **Measured.** With no grammar compiled in, the release archive Lean
+//! links (`libeditor_rust.a`) is 76.5 MB against 86.8 MB before, and its
+//! clean build about 27 s wall either way (2026-11-27;
+//! `docs/design/rust-library.md`, "Syntax, as built", "Measured").
+//!
+//! **The moment before.** Every editor registers its grammars at startup,
+//! through the core's `register-grammars` job: its first install of
+//! config's, or, with no config to load or a first reload that is
+//! rejected, that of the packages' grammars alone (`lean/Editor/Config/Reload.lean`,
+//! "The packages' grammars with no config"). A file opened before the job's command runs is drawn
+//! plain for that moment, then highlighted when the command records the
+//! answers (`docs/design/keymaps-and-modes.md`, "Declared grammars"). This
+//! is accepted.
 //!
 //! Set aside (the decision is in `docs/design/README.md`'s table and
 //! `docs/design/rust-library.md`, "Syntax, as built"):
@@ -55,82 +70,41 @@
 //!
 //! # Where each query comes from
 //!
-//! A grammar crate's own query is used wherever the crate is published with
-//! one, pinned by the same exact version as the grammar it was written for.
-//! Rust's crate ships no `indents.scm` or `textobjects.scm`, so those two
-//! are this repository's, under `queries/rust/`, each opening with a comment
-//! naming the Lean rule that reads it; their capture names follow
-//! nvim-treesitter's, and no third-party query set is used, since each is
-//! written for its own editor's rules (`docs/design/rust-library.md`,
-//! "Injections, indentation and text objects, as built").
-//!
-//! | Grammar | Reparse | Highlights | Injections | Text objects | Indents |
-//! |---|---|---|---|---|---|
-//! | `json` | incremental | the crate's | none | none | none |
-//! | `rust` | incremental | the crate's | the crate's | `queries/rust/textobjects.scm` | `queries/rust/indents.scm` |
-//! | `markdown` | incremental | the crate's, of its block grammar | the crate's, of its block grammar | none | none |
-//! | `markdown_inline` | whole | the crate's, of its inline grammar | the crate's, of its inline grammar | none | none |
-//! | `toml` | incremental | the crate's | none | none | none |
-//! | `lean` | incremental | upstream's, vendored with the grammar | none | none | none |
-//!
-//! **The reparse policy** (`editor_syntax::ReparsePolicy`) is declared in
-//! the table and pinned by each grammar's corpus in `tests/contract.rs`.
-//! A grammar is `incremental` when its incremental reparses of texts
-//! without errors equal a fresh parse (the contract's `GRAMMAR_QUALITY`),
-//! and `whole` otherwise: it still ships, and each round parses it from
-//! scratch.
-//!
-//! Markdown is `tree-sitter-md`'s two grammars. The block grammar,
-//! `markdown`, parses a document; its injections query hands each
-//! `(inline)` node, a paragraph's or a heading's text, to the grammar named
-//! `markdown_inline`, which is the inline grammar. The inline grammar is
-//! `whole`: its incremental reparses of texts without errors were seen to
-//! differ from a fresh parse (the crate's `Cargo.toml`). An injected layer
-//! is parsed whole each round anyway. Its injections name `html` and
-//! `latex`, which this adapter does not have, so they inject nothing.
-//!
-//! TOML is `tree-sitter-toml-ng`'s grammar, `toml`, with its crate's
-//! highlights query and no other. It is `incremental`: its incremental
-//! reparses of texts without errors were seen to equal a fresh parse (the
-//! crate's `Cargo.toml`). Since every grammar here is a language a layer
-//! can be injected in, a Markdown fence whose info string is `toml` is a
-//! TOML layer.
-//!
-//! Lean is upstream's grammar, `lean`, vendored with its highlights query
-//! of the same commit, the one query used. It is `incremental`: its
-//! incremental reparses of texts without errors were seen to equal a fresh
-//! parse (the crate's `Cargo.toml`). A Markdown fence whose info string is
-//! `lean` is a Lean layer.
+//! No query is this crate's. A grammar's queries are read in Lean from the
+//! directory its declaration names, and handed to the port as sources. The
+//! `languages` package keeps its grammars' queries in its
+//! `grammars/queries/<name>/`, with the table of which grammar ships which
+//! in its README; the reparse policy each declares is in
+//! `packages/languages/Languages/Grammars.lean`, and how each was found is
+//! in `packages/languages/rust/Cargo.toml`.
 //!
 //! # What each method forwards to
 //!
 //! A grammar registered under a name is the one that name means from then
-//! on, a compiled-in grammar of the same name included; a parser opened
-//! before keeps the language it was opened with.
+//! on; a parser opened before keeps the language it was opened with.
 //!
-//! - [`Syntax::grammars`]: the compiled-in names in the table's order, then
-//!   each registered name the table lacks (`editor_syntax::registry`).
-//! - [`Syntax::reparse_policy`]: the registered entry's policy, else the
-//!   grammar's policy in the table; none when the grammar is neither.
+//! - [`Syntax::grammars`]: each registered name, in the order first
+//!   registered (`editor_syntax::registry`).
+//! - [`Syntax::reparse_policy`]: the registered entry's policy; none for a
+//!   grammar not registered.
 //! - [`Syntax::register`]: the source's library loaded by `native`, off the
 //!   registry's lock, then the core's registry, which names it, keeps its
 //!   policy (whole when the source declares none) and replaces any entry of
 //!   the name; a refusal changes nothing.
-//! - [`Syntax::parser`]: a new parser with the grammar's language set, the
-//!   registered entry's or the table's; none when the grammar is neither,
-//!   or the library refuses its language (an ABI it does not speak).
+//! - [`Syntax::parser`]: a new parser with the registered entry's language
+//!   set; none when the grammar is not registered, or the library refuses
+//!   its language (an ABI it does not speak).
 //! - [`Syntax::parse`]: the library's parse with a callback that hands it
 //!   the snapshot's chunks ([`Snapshot::chunk_at`]): the text is never
 //!   copied into one string.
 //! - [`Syntax::edit`]: the library's edit of a tree, with the edit's
 //!   fields and points carried over one for one.
-//! - [`Syntax::compile`]: the library's query over the grammar's language,
-//!   the registered entry's or the table's, its refusal carried over with
-//!   its kind and offset.
-//! - [`Syntax::shipped_query`]: none for a registered name, a compiled-in
-//!   name it replaces included; else the query of that kind in the table,
-//!   the grammar crate's export (`HIGHLIGHTS_QUERY`, `INJECTIONS_QUERY`) or
-//!   one of `queries/`.
+//! - [`Syntax::compile`]: the library's query over the registered entry's
+//!   language, its refusal carried over with its kind and offset.
+//! - [`Syntax::shipped_query`]: none, for every grammar and kind: that is
+//!   the adapter's whole answer, since every grammar it has was registered
+//!   from a library, whose queries Lean reads beside it. The port keeps the
+//!   method for its fake (the task `syntax-port-drop-shipped-query`).
 //! - [`Syntax::captures`]: a query cursor set to the range, whose
 //!   predicates (`#eq?`, `#match?`) read the snapshot's chunks of a node.
 //!   The library answers every match that meets the range, captures
@@ -147,21 +121,32 @@
 //!
 //! # Tests
 //!
-//! `tests/contract.rs` holds the adapter to the port's contract, once for
-//! each grammar compiled in, over the fixtures checked in under the
-//! repository's `tests/syntax/` and a few texts written there, and once for
-//! the fixture INI grammar (`editor-syntax-fixture-ini`) registered from
-//! its native library and drawn with the highlights query beside it.
-//! `tests/registration.rs` holds it to the registration contract on that
-//! fixture library: a new grammar, one that overrides `json` (after which
-//! `json` ships none of the compiled-in queries and is reparsed by the
-//! source's policy), and one source for each refusal; and pins that a
-//! loaded grammar outlives the syntax it was registered on. `native`'s unit
-//! tests pin the ABI range with version numbers and the refusal of a
-//! relative path. The unit tests here pin what the contract does not ask:
-//! a Rust function's name captured by a field, a predicate that reads text
-//! across two of the rope's chunks, and a query of a grammar that is not
-//! compiled in.
+//! `tests/contract.rs` holds the adapter to the port's contract once for
+//! each of the six grammars loaded from the native library
+//! `editor-syntax-fixture-grammars` builds from the `languages` package's
+//! pins, each drawn with the package's highlights staged beside it, and
+//! once for the fixture INI grammar (`editor-syntax-fixture-ini`), over the
+//! fixtures checked in under the repository's `tests/syntax/` and a few
+//! texts written there (`tests/corpora/mod.rs`). Each corpus's reparse
+//! policy is the one the package declares, pinned by the contract's
+//! `GRAMMAR_QUALITY`. `tests/injections.rs` and `tests/refresh.rs` register
+//! the grammars they use from the same crate and draw with its queries.
+//! `tests/registration.rs` holds the adapter to the registration contract
+//! on the INI fixture library, its `OVERRIDES` registering over a `json`
+//! registered before from the fixture grammars, with one source for each
+//! refusal, and pins that a loaded grammar outlives the syntax it was
+//! registered on. `native`'s unit tests pin the ABI range with version
+//! numbers and the refusal of a relative path. `tests/highlights.rs` and
+//! `tests/rendered.rs` register `markdown`, `markdown_inline` and `rust`
+//! from the fixture crate: they hold the package's Markdown highlights and
+//! rendered queries, and `editor_syntax::once::parse`, on those grammars.
+//! The unit tests here pin what the contracts do not ask: that a fresh
+//! adapter lists no grammar, a Rust function's name captured by a field and
+//! a predicate that reads text across two of the rope's chunks (each over
+//! the fixture's rust), a query of a grammar the adapter has not, and the
+//! source a registered grammar answers, which a compile answers beside its
+//! query ([`TreeSitter::registered_source`],
+//! [`TreeSitter::compile_registered`]).
 
 #![deny(unsafe_code)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -180,13 +165,11 @@ use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator, Tree}
 
 mod native;
 
-/// The adapter: tree-sitter, with the grammars compiled in (`json`,
-/// `rust`, `markdown`, `markdown_inline`, `toml` and `lean`), and the
-/// grammars registered on it at run time.
+/// The adapter: tree-sitter, with the grammars registered on it at run
+/// time. It compiles in none.
 #[derive(Default)]
 pub struct TreeSitter {
-    /// The grammars registered, each with its language. An entry wins over
-    /// a compiled-in grammar of the same name.
+    /// The grammars registered, each with its language.
     registry: Mutex<Registry<Language>>,
 }
 
@@ -216,101 +199,49 @@ impl TreeSitter {
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The language of the grammar `name`: the registered entry's, else
-    /// the compiled-in grammar's; `None` for a grammar it has not.
+    /// The language of the grammar `name`, the registered entry's; `None`
+    /// for a grammar not registered.
     fn language(&self, name: &GrammarName) -> Option<Language> {
-        if let Some(entry) = self.registry().get(name) {
-            return Some(entry.grammar.clone());
-        }
-        grammar(name).map(|grammar| (grammar.language)())
+        self.registry().get(name).map(|entry| entry.grammar.clone())
+    }
+
+    /// Where the grammar `name` was registered from, the registered
+    /// entry's source; `None` for a grammar not registered. What a cache
+    /// of compiled queries keys by, so a grammar registered again from
+    /// another library never meets a query compiled for the old one.
+    pub fn registered_source(&self, name: &GrammarName) -> Option<GrammarSource> {
+        self.registry().get(name).map(|entry| entry.source.clone())
+    }
+
+    /// The query `source` compiled for the grammar `name`, or the
+    /// library's refusal, with where the grammar was registered from: the
+    /// source and the language read together under one lock, so the
+    /// source is the one of the language the query was compiled for, even
+    /// when a registration lands beside the call. `None` for a grammar not
+    /// registered.
+    pub fn compile_registered(
+        &self,
+        name: &GrammarName,
+        source: &str,
+    ) -> Option<(GrammarSource, Result<TreeSitterQuery, QueryError>)> {
+        let (language, registered) = {
+            let registry = self.registry();
+            let entry = registry.get(name)?;
+            (entry.grammar.clone(), entry.source.clone())
+        };
+        Some((registered, compiled(&language, source)))
     }
 }
 
-/// How to make a grammar's language.
-type MakeLanguage = fn() -> Language;
-
-/// A grammar compiled in.
-struct Grammar {
-    /// Its name.
-    name: &'static str,
-    /// How to make its language.
-    language: MakeLanguage,
-    /// How its texts are reparsed after an edit.
-    policy: ReparsePolicy,
-    /// The queries it ships, each with its kind: its crate's own, pinned
-    /// with it, where the crate is published with one, and otherwise this
-    /// crate's, under `queries/`. A kind not here it ships none of.
-    queries: &'static [(QueryKind, &'static str)],
-}
-
-/// The grammars compiled in.
-const GRAMMARS: [Grammar; 6] = [
-    Grammar {
-        name: "json",
-        language: || Language::new(tree_sitter_json::LANGUAGE),
-        policy: ReparsePolicy::Incremental,
-        queries: &[(QueryKind::Highlights, tree_sitter_json::HIGHLIGHTS_QUERY)],
-    },
-    Grammar {
-        name: "rust",
-        language: || Language::new(tree_sitter_rust::LANGUAGE),
-        policy: ReparsePolicy::Incremental,
-        queries: &[
-            (QueryKind::Highlights, tree_sitter_rust::HIGHLIGHTS_QUERY),
-            (QueryKind::Injections, tree_sitter_rust::INJECTIONS_QUERY),
-            (
-                QueryKind::TextObjects,
-                include_str!("../queries/rust/textobjects.scm"),
-            ),
-            (
-                QueryKind::Indents,
-                include_str!("../queries/rust/indents.scm"),
-            ),
-        ],
-    },
-    Grammar {
-        name: "markdown",
-        language: || Language::new(tree_sitter_md::LANGUAGE),
-        policy: ReparsePolicy::Incremental,
-        queries: &[
-            (QueryKind::Highlights, tree_sitter_md::HIGHLIGHT_QUERY_BLOCK),
-            (QueryKind::Injections, tree_sitter_md::INJECTION_QUERY_BLOCK),
-        ],
-    },
-    Grammar {
-        name: "markdown_inline",
-        language: || Language::new(tree_sitter_md::INLINE_LANGUAGE),
-        // Its incremental reparses of texts without errors were seen to
-        // differ from a fresh parse (the crate's `Cargo.toml`).
-        policy: ReparsePolicy::Whole,
-        queries: &[
-            (
-                QueryKind::Highlights,
-                tree_sitter_md::HIGHLIGHT_QUERY_INLINE,
-            ),
-            (
-                QueryKind::Injections,
-                tree_sitter_md::INJECTION_QUERY_INLINE,
-            ),
-        ],
-    },
-    Grammar {
-        name: "toml",
-        language: || Language::new(tree_sitter_toml_ng::LANGUAGE),
-        policy: ReparsePolicy::Incremental,
-        queries: &[(QueryKind::Highlights, tree_sitter_toml_ng::HIGHLIGHTS_QUERY)],
-    },
-    Grammar {
-        name: "lean",
-        language: || Language::new(tree_sitter_lean::LANGUAGE),
-        policy: ReparsePolicy::Incremental,
-        queries: &[(QueryKind::Highlights, tree_sitter_lean::HIGHLIGHTS_QUERY)],
-    },
-];
-
-/// The grammar `name`, if it is compiled in.
-fn grammar(name: &GrammarName) -> Option<&'static Grammar> {
-    GRAMMARS.iter().find(|known| known.name == name.as_str())
+/// `source` compiled for `language`, or the library's refusal as the port
+/// says it.
+fn compiled(language: &Language, source: &str) -> Result<TreeSitterQuery, QueryError> {
+    Query::new(language, source)
+        .map(TreeSitterQuery)
+        .map_err(|error| QueryError {
+            kind: kind_of(&error.kind),
+            offset: error.offset,
+        })
 }
 
 /// A parser of one grammar.
@@ -364,18 +295,11 @@ impl Syntax for TreeSitter {
     type Query = TreeSitterQuery;
 
     fn grammars(&self) -> Vec<GrammarName> {
-        self.registry().grammars(
-            GRAMMARS
-                .iter()
-                .map(|grammar| GrammarName::new(grammar.name)),
-        )
+        self.registry().grammars([])
     }
 
     fn reparse_policy(&self, grammar: &GrammarName) -> Option<ReparsePolicy> {
-        if let Some(entry) = self.registry().get(grammar) {
-            return Some(entry.policy);
-        }
-        self::grammar(grammar).map(|grammar| grammar.policy)
+        self.registry().get(grammar).map(|entry| entry.policy)
     }
 
     fn register(&self, source: &GrammarSource) -> Result<GrammarName, RegistrationRefusal> {
@@ -427,25 +351,13 @@ impl Syntax for TreeSitter {
                 offset: 0,
             });
         };
-        Query::new(&language, source)
-            .map(TreeSitterQuery)
-            .map_err(|error| QueryError {
-                kind: kind_of(&error.kind),
-                offset: error.offset,
-            })
+        compiled(&language, source)
     }
 
-    fn shipped_query(&self, name: &GrammarName, kind: QueryKind) -> Option<String> {
-        // A registered grammar ships no query, a compiled-in name it
-        // replaces included.
-        if self.registry().get(name).is_some() {
-            return None;
-        }
-        grammar(name)?
-            .queries
-            .iter()
-            .find(|(shipped, _)| *shipped == kind)
-            .map(|(_, source)| (*source).to_owned())
+    fn shipped_query(&self, _name: &GrammarName, _kind: QueryKind) -> Option<String> {
+        // Every grammar is registered from a library, whose queries Lean
+        // reads beside it: the adapter ships none (the crate docs).
+        None
     }
 
     fn capture_names(&self, query: &TreeSitterQuery) -> Vec<String> {
@@ -612,16 +524,18 @@ impl Syntax for TreeSitter {
 #[cfg(test)]
 mod tests {
     use editor_syntax::query::captures_in;
+    use editor_syntax_fixture_grammars as fixture;
     use editor_text::Text;
 
     use super::*;
 
-    /// The texts of the captures of `source` in `text`, parsed with
-    /// `grammar`, each with its capture's name.
-    fn captured(grammar: &str, source: &str, text: &str) -> Vec<(String, String)> {
-        let grammar = GrammarName::new(grammar);
+    /// The texts of the captures of `source` in `text`, parsed with the
+    /// rust grammar registered from the fixture crate, each with its
+    /// capture's name.
+    fn captured(source: &str, text: &str) -> Vec<(String, String)> {
+        let grammar = GrammarName::new("rust");
         let snapshot = Text::from(text).snapshot();
-        let syntax = TreeSitter::default();
+        let syntax = with_registered(&fixture::RUST);
         let mut parser = syntax.parser(&grammar).unwrap();
         let tree = syntax.parse(&mut parser, &snapshot, None);
         let query = syntax.compile(&grammar, source).unwrap();
@@ -636,6 +550,25 @@ mod tests {
             .collect()
     }
 
+    /// An adapter with the fixture `grammar` registered from its native
+    /// library.
+    fn with_registered(grammar: &fixture::Grammar) -> TreeSitter {
+        let syntax = TreeSitter::default();
+        let policy = if grammar.incremental {
+            ReparsePolicy::Incremental
+        } else {
+            ReparsePolicy::Whole
+        };
+        syntax
+            .register(&GrammarSource {
+                library: grammar.library.into(),
+                symbol: grammar.symbol.to_owned(),
+                policy: Some(policy),
+            })
+            .unwrap_or_else(|refusal| panic!("registering {}: {refusal:?}", grammar.name));
+        syntax
+    }
+
     /// `(name, text)` as owned.
     fn pair(name: &str, text: &str) -> (String, String) {
         (name.to_owned(), text.to_owned())
@@ -645,7 +578,6 @@ mod tests {
     fn a_rust_functions_name_is_captured_through_its_field() {
         assert_eq!(
             captured(
-                "rust",
                 "(function_item name: (identifier) @name)",
                 "fn one() {}\nstruct S;\nimpl S { fn two(&self) {} }\n",
             ),
@@ -679,7 +611,7 @@ mod tests {
 
         let source = format!("((identifier) @found (#eq? @found \"{name}\"))");
         let grammar = GrammarName::new("rust");
-        let syntax = TreeSitter::default();
+        let syntax = with_registered(&fixture::RUST);
         let mut parser = syntax.parser(&grammar).unwrap();
         let tree = syntax.parse(&mut parser, &snapshot, None);
         let query = syntax.compile(&grammar, &source).unwrap();
@@ -690,22 +622,100 @@ mod tests {
         );
     }
 
-    #[test]
-    fn each_grammar_declares_the_reparse_policy_of_the_table_and_one_not_compiled_in_none() {
-        let syntax = TreeSitter::default();
-        let policy = |name: &str| syntax.reparse_policy(&GrammarName::new(name));
+    /// The six grammars the adapter compiled in until phase 4 of the
+    /// roadmap `shipped-grammars-package`, which the `languages` package
+    /// now ships.
+    const FORMER_BUILT_INS: [&str; 6] = [
+        "json",
+        "rust",
+        "markdown",
+        "markdown_inline",
+        "toml",
+        "lean",
+    ];
 
-        assert_eq!(policy("rust"), Some(ReparsePolicy::Incremental));
-        assert_eq!(policy("json"), Some(ReparsePolicy::Incremental));
-        assert_eq!(policy("markdown"), Some(ReparsePolicy::Incremental));
-        assert_eq!(policy("markdown_inline"), Some(ReparsePolicy::Whole));
-        assert_eq!(policy("toml"), Some(ReparsePolicy::Incremental));
-        assert_eq!(policy("lean"), Some(ReparsePolicy::Incremental));
-        assert_eq!(policy("cobol"), None);
+    #[test]
+    fn a_fresh_adapter_lists_no_grammar_and_for_each_former_built_in_opens_no_parser_compiles_no_query_declares_no_policy_and_ships_no_query()
+     {
+        let syntax = TreeSitter::default();
+        assert_eq!(syntax.grammars(), Vec::<GrammarName>::new());
+        assert_eq!(syntax.clone().grammars(), Vec::<GrammarName>::new());
+        for name in FORMER_BUILT_INS {
+            let grammar = GrammarName::new(name);
+            assert!(syntax.parser(&grammar).is_none(), "{name}");
+            assert_eq!(
+                syntax
+                    .compile(&grammar, "(_) @x")
+                    .map(|_| ())
+                    .unwrap_err()
+                    .kind,
+                QueryErrorKind::Language,
+                "{name}"
+            );
+            assert_eq!(syntax.reparse_policy(&grammar), None, "{name}");
+            for kind in QueryKind::ALL {
+                assert_eq!(syntax.shipped_query(&grammar, kind), None, "{name}");
+            }
+            assert_eq!(syntax.registered_source(&grammar), None, "{name}");
+            assert!(syntax.compile_registered(&grammar, "(_) @x").is_none());
+        }
+    }
+
+    /// Where the fixture `grammar` is registered from, with its policy.
+    fn source_of(grammar: &fixture::Grammar) -> GrammarSource {
+        GrammarSource {
+            library: grammar.library.into(),
+            symbol: grammar.symbol.to_owned(),
+            policy: Some(if grammar.incremental {
+                ReparsePolicy::Incremental
+            } else {
+                ReparsePolicy::Whole
+            }),
+        }
     }
 
     #[test]
-    fn a_query_of_a_grammar_that_is_not_compiled_in_is_refused_as_the_language() {
+    fn a_registered_grammar_answers_the_source_it_was_registered_from_and_compiles_with_it() {
+        let syntax = with_registered(&fixture::JSON);
+        let json = GrammarName::new("json");
+        assert_eq!(
+            syntax.registered_source(&json),
+            Some(source_of(&fixture::JSON))
+        );
+        let (source, compiled) = syntax
+            .compile_registered(&json, "(object) @o")
+            .expect("json is registered");
+        assert_eq!(source, source_of(&fixture::JSON));
+        assert!(compiled.is_ok());
+        let (_, refused) = syntax
+            .compile_registered(&json, "((")
+            .expect("json is registered");
+        assert_eq!(
+            refused.map(|_| ()).unwrap_err().kind,
+            QueryErrorKind::Syntax
+        );
+
+        // Registered again from another library, `json` answers the new
+        // source, and a query is compiled for the new language.
+        let ini = GrammarSource {
+            library: editor_syntax_fixture_ini::LIBRARY.into(),
+            symbol: editor_syntax_fixture_ini::OVERRIDING_SYMBOL.to_owned(),
+            policy: None,
+        };
+        assert_eq!(syntax.register(&ini), Ok(json.clone()));
+        assert_eq!(syntax.registered_source(&json), Some(ini.clone()));
+        let (source, compiled) = syntax
+            .compile_registered(&json, "(object) @o")
+            .expect("json is registered");
+        assert_eq!(source, ini);
+        assert_eq!(
+            compiled.map(|_| ()).unwrap_err().kind,
+            QueryErrorKind::NodeType
+        );
+    }
+
+    #[test]
+    fn a_query_of_a_grammar_that_is_not_registered_is_refused_as_the_language() {
         assert_eq!(
             TreeSitter::default()
                 .compile(&GrammarName::new("cobol"), "(x) @x")

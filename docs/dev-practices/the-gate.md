@@ -30,7 +30,9 @@ details:
   under the root `clippy.toml`'s bans, and over `tests/wait-lints/`, whose
   calls of each banned wait must each be refused ("The wait lints", below).
 - **`deny`**: cargo-deny's bans over the workspace's dependency graph
-  (`deny.toml`), stale wrappers errors.
+  (`deny.toml`), stale wrappers errors, and over each package crate's graph
+  alone, echo's, acp's and `languages`' grammar-source crate's ("The Rust
+  bans check").
 - **`doc`**: rustdoc over every crate, private items included, broken
   intra-doc links denied.
 - **`test`**: `cargo test --workspace`: the Rust unit, integration and doc
@@ -44,8 +46,13 @@ details:
 - **`lean`**: `lake build` of the core and its test executables with every
   linter on and warnings errors, which runs Cargo for the Rust static
   library; the editor and fixture harness of the default set (`packages/`)
-  and of the fixture set (`tests/packages/`), each package's targets and
-  linked test ("The package steps"); the editor of the set that holds
+  and of the fixture set (`tests/packages/`), whose builds compile
+  `languages`' seventeen grammars from their pinned sources through Cargo, the
+  shipped languages' among them, since the library compiles in none
+  (`editorGrammars`;
+  [`packages.md`](../design/packages.md), "A package's grammars"), each
+  package's targets and linked test ("The package steps"); the editor of
+  the set that holds
   no package (`tests/empty-set/`); and the editor of the grammar set
   (`tests/grammar-set/`), whose build stages its package's `grammars/`
   and writes `editor.grammars`, with its package's targets and linked
@@ -55,7 +62,7 @@ details:
   ("The structure check").
 - **`lean-fmt`**: lean-fmt's format and lint checks over the core, each
   package of the fixture set ("Formatting") and the grammar set's package.
-- **`ffi-test`**: cargo-deny over each set's generated crate ("The Rust
+- **`ffi-test`**: cargo-deny over the core's generated crate ("The Rust
   bans check"); `ffi-test`'s checks of the Lean/Rust boundary;
   `contract-test`, the ports' contracts against their real bindings;
   `config-test`, the config session against the real elaborator; the
@@ -63,10 +70,24 @@ details:
   `tests/headless` on the default set's fixture harness, stepped on the
   fakes ([`headless-mode.md`](headless-mode.md), "How the gate runs a
   fixture"); each package's linked test and headless fixtures ("The
-  package steps"); and the grammar set's package's linked test, handed the
+  package steps"), `languages`' among them, which checks the grammars the
+  default set's build compiled, draws a `.rs` file and a Markdown
+  paragraph's inline markup with them, and that a grammar source that does
+  not compile fails a set's build; and the grammar set's package's linked
+  test, handed the
   grammar set's editor, the fixture grammar library Cargo builds and the
-  syntax fixtures. The install check of that package
-  (`mise run grammar-install-check`) is on demand, never here
+  syntax fixtures. Two test-only crates are built by Cargo for it, each
+  line building the one it needs and passing the path its binary prints:
+  `editor-syntax-fixture-ini`'s INI grammar library, `contract-test`'s
+  fourth argument and the grammar set's linked test's second; and
+  `editor-syntax-fixture-grammars`' directory of the six former built-ins,
+  built as libraries from `languages`' pins with its queries beside them,
+  since the library compiles in no grammar: `ffi-test`'s one
+  argument (after `wiring` for its wiring run), `contract-test`'s fifth,
+  `config-test`'s ninth, and every linked test's third, through
+  `tools/package-set.sh run`'s. The install check of that package
+  (`mise run grammar-install-check`), and that of the default set's
+  grammars (`mise run languages-install-check`), are on demand, never here
   ([`on-demand-checks.md`](on-demand-checks.md)).
 - **`window-scenarios`**: each window scenario of `ffi-test`
   (`FfiTest.windowScenarios`), the window mode's wiring on the scripted
@@ -94,8 +115,11 @@ at the first that fails:
 - `build`, in `lean`: the set's editor and fixture harness, then each
   package's default targets and its linked test's executable.
 - `fmt`, in `lean-fmt`: lean-fmt over each package.
-- `run`, in `ffi-test`: each package's linked test, in its directory, then
-  the set's fixture harness over its `tests/headless/`.
+- `run`, in `ffi-test`: each package's linked test, in its directory, with
+  the toolchain's directory, the core's `.olean` directory and the test
+  grammars' directory (`editor-syntax-fixture-grammars`, which a linked test
+  that draws with a real grammar declares or registers, and every other
+  ignores), then the set's fixture harness over its `tests/headless/`.
 
 The gate runs them over the fixture set, which requires the default set,
 so every default package is among them; `ffi-test` then runs the default
@@ -105,13 +129,35 @@ linked test runs twice. The stress loop's `linked-wiring` suite is `run
 
 ## The Rust bans check
 
-A package's crate depends on `editor-service` and on nothing else of the
-editor's. The root `deny.toml` cannot hold that (its header says why), so
-`ffi-test` runs cargo-deny's bans, offline, over the crate the package-set
-build generates from the fixture set and from the default set (`lake -d
-<set> query :editorRustCrate`), with the `deny.toml` the build writes
-beside it (`rustDenyConfig` in `lean/lakefile.lean`), and passes by
-cargo-deny's exit status.
+A package's crate is one of two kinds, and neither is linked into the
+editor's Rust archive:
+
+- a package **library's** crate (echo's, acp's) is a library of its own,
+  loaded by the editor, which depends on `editor-package` alone and on
+  nothing else of the editor's;
+- a package's **grammar-source** crate (`languages-grammar-sources`) is no
+  library: a build-time crate whose binary the set's build runs, which
+  reaches `editor-grammar-build` alone of the editor's crates, as a
+  build-dependency.
+
+The root `deny.toml` refuses every edge of a package's crate to a crate of
+the editor's that has an entry (`editor-service`'s wrappers name no
+package crate), but cannot hold the edges to `editor-ffi` or to another
+package's crate (its header says why). So `deny` runs cargo-deny's bans
+again over each such crate's graph alone, echo's (`--manifest-path
+tests/packages/echo/rust/Cargo.toml`, with
+`tests/packages/echo/rust/deny.toml`), acp's (`--manifest-path
+packages/acp/rust/Cargo.toml`, with `packages/acp/rust/deny.toml`) and
+`languages`' (`--manifest-path packages/languages/rust/Cargo.toml`, with
+`packages/languages/rust/deny.toml`), each config's `allow` list naming
+every crate that graph may hold and refusing the rest. acp's lists the Agent Client Protocol's SDK and its tree, so a
+bump of the SDK that changes the tree changes that list in the same
+commit. `ffi-test` runs cargo-deny's bans, offline, over the crate the
+core's build generates for its archive (`target/editor-rust/core/`,
+written by `rustlib` in `mise run lean`), with the `deny.toml` the build
+writes beside it (`rustDenyConfig` in `lean/lakefile.lean`): `editor-ffi`'s
+one parent there is the generated crate, and `editor-release-std` is not in
+the archive. Each passes by cargo-deny's exit status.
 
 ## The structure check
 
@@ -184,7 +230,11 @@ which runs `mise run ci` when any staged path matches its glob, and passes
 or fails by its exit status. The glob is every file the gate reads; a
 commit that stages only other files (the rest of `docs/`, `README.md`,
 `.agents/`, `infra/`) runs no step. Faster selection from the build graphs,
-by a tool, is rdm task `build-graph-test-selection-tool`.
+by a tool, is rdm task `build-graph-test-selection-tool`. The step runs
+`mise run ci` with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` unset:
+git exports them to a hook, and without this the tests' git setups and
+Lake's own git calls would act on the real repository and not the
+directory each was given.
 
 ## Formatting
 
@@ -199,7 +249,12 @@ only, so `git add` a new C file before running them. They leave `vendor/`
 out: vendored C is upstream's generated code (`vendor/README.md`). They
 leave out the fixture grammar's `crates/editor-syntax-fixture-ini/grammar/src/`
 too, the parser the tree-sitter CLI generated (the fixture's `README.md`);
-the fixture's own `grammar/exports.c` is checked.
+the fixture's own `grammar/exports.c` is checked, and so is the
+grammar-source fixture's `crates/editor-grammar-build-fixture/broken/src/parser.c`,
+one `#error` line of ours. And they leave out the
+package runtime's C header, `crates/editor-package-runtime/include/`,
+which cbindgen generates and a test holds to it
+(`editor-package-runtime-header`).
 
 `mise run lean-format` and its check, `mise run lean-fmt`, run lean-fmt
 over the core and then over each package of the fixture set

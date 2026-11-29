@@ -50,6 +50,7 @@ import Editor.Scene
 import Editor.Setup
 import Editor.State
 import Editor.SyntaxTree
+import Editor.SyntaxTree.Model
 import Editor.TabBar
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
@@ -819,7 +820,10 @@ def jobsConfig : List (String × String) :=
   [("Config/Greet.lean", greetText "v1"), ("init.lean", overGreet jobsText)]
 
 /-- A config whose `setup` registers the mode `json`, whose text is parsed
-with the grammar `json` and drawn by the shipped default; the command
+with the grammar `json` and drawn with its own highlights query, the syntax
+tree model's (`SyntaxTreeModel.highlights`), which the library compiles
+too: `json` is registered in both, and a registered grammar ships no query;
+the command
 `edit`, which puts `, 2` before the last byte of the scratch buffer's text;
 and the job `highlight`, which sleeps 10 ms and finishes with a command that
 puts `[1, true]` in the scratch buffer's text and makes `json` its major
@@ -835,7 +839,11 @@ def edit : EditorM Unit := do
   text.insert (length - 1) \", 2\"
 
 def setup : SetupM Unit := do
-  defineMode { name := \"json\", syntaxTree := some { grammar := \"json\" } }
+  defineMode
+    { name := \"json\",
+      syntaxTree := some { grammar := \"json\", highlights := some " ++
+    SyntaxTreeModel.highlights.quote ++
+    " } }
   command \"edit\" edit
   job \"highlight\" wait fun _ => do
     (⟨0⟩ : TextId).insert 0 \"[1, true]\"
@@ -1107,7 +1115,7 @@ def jobThrowsReportedFailedCheck (context : Context) : Check :=
 above it covers it alone. -/
 def jobCommandSetsModeCheck (context : Context) : Check :=
   { name :=
-      "a job's command that sets a mode with a syntax tree reaches the host's syntax tree: the refresh delay handed over, the text attached, the grammar's shipped query compiled and its text highlighted in the default faces, and the grammar's injections, text objects and indents asked for, none of which json ships"
+      "a job's command that sets a mode with a syntax tree reaches the host's syntax tree: the refresh delay handed over, the text attached, the mode's own query compiled and its text highlighted in the default faces, and nothing more, since its tree names no injections, text objects or indents"
     run :=
       -- Seen to bite once by hand: with `Running.ended` handing
       -- `Job.finishWith` no syntax tree, the job's command reaches
@@ -1125,13 +1133,11 @@ def jobCommandSetsModeCheck (context : Context) : Check :=
         let scene ← session.sceneLines
         return (← session.output.get).contains "job 1 highlight: ok" &&
             (← asked.get) ==
-              #["refreshAfter 500", "attach json", "shippedQuery json highlights", "compile json",
-                "captureNames",
+              #["refreshAfter 500", "attach json", "compile json", "captureNames",
                 -- The faces of the syntax model's json query's captures, which
                 -- the fake answers, in the shipped defaults.
-                "highlight syntax.string, syntax.string, syntax.number, syntax.constant", "release",
-                "shippedQuery json injections", "shippedQuery json textObjects",
-                "shippedQuery json indents"] &&
+                "highlight syntax.string, syntax.string, syntax.number, syntax.constant",
+                "release"] &&
             scene.any fun line =>
               line.startsWith "scene " && (line.splitOn "highlights:").length == 1 }
 
@@ -1495,6 +1501,28 @@ wait 2" with
             Headless.resumed script 1 == #[⟨3, .settle⟩, ⟨4, .restarted⟩, ⟨5, .request .show⟩] &&
             Headless.resumed script 2 == #[⟨5, .request .show⟩] &&
             Headless.resumed script 3 == #[] },
+    { name :=
+        "a headless run whose config directory does not exist starts with no config, so the packages' grammars register alone, before its script's first line; one whose config directory exists runs its script as it is"
+      run :=
+        let script := #[⟨1, .request .reload⟩, ⟨2, .settle⟩]
+        pure
+          (Headless.startedFrom false script ==
+              #[⟨0, .request .withoutConfig⟩, ⟨1, .request .reload⟩, ⟨2, .settle⟩] &&
+            Headless.startedFrom true script == script &&
+            Headless.startedFrom false #[] == #[⟨0, .request .withoutConfig⟩]) },
+    { name :=
+        "a headless run with no config directory that a restart resumed still starts with no config: resuming past k restarteds keeps the start before the lines after the k-th"
+      run :=
+        let script :=
+          #[⟨1, .request .scene⟩, ⟨2, .restarted⟩, ⟨3, .settle⟩, ⟨4, .restarted⟩,
+            ⟨5, .request .show⟩]
+        let started := Headless.startedFrom false script
+        pure
+          (Headless.resumed started 1 ==
+              #[⟨0, .request .withoutConfig⟩, ⟨3, .settle⟩, ⟨4, .restarted⟩, ⟨5, .request .show⟩] &&
+            Headless.resumed started 2 == #[⟨0, .request .withoutConfig⟩, ⟨5, .request .show⟩] &&
+            Headless.resumed started 3 == #[⟨0, .request .withoutConfig⟩] &&
+            Headless.resumed (Headless.startedFrom true script) 2 == #[⟨5, .request .show⟩]) },
     { name :=
         "indexed and workspaces are directives with their lines' numbers, refused with anything after them as no directive, and the error message of a line that is no directive lists them"
       run :=

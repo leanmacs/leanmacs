@@ -31,6 +31,15 @@
 //! text through the snapshot's [`Source`](crate::snapshot::Source), weakly:
 //! a document gone ends its session.
 //!
+//! **The adapter compiles in no grammar.** The service's adapter lists no
+//! grammar until one is registered (`editor-syntax-treesitter`, "How
+//! grammars are loaded"): the editor's grammars come from packages,
+//! registered by the core's `register-grammars` job. So every test here
+//! registers the grammars it uses from `editor-syntax-fixture-grammars`
+//! first: the unit tests on their own service through its worker's queue,
+//! the wiring tests on the process's service once per test binary
+//! (`tests/common/grammars.rs`).
+//!
 //! **Tests use the process's service.** The edit paths reach the one
 //! process-wide instance, so a test that made a service of its own would
 //! never be told of an edit. The wiring tests (`tests/syntax.rs`) go
@@ -42,7 +51,7 @@
 //!
 //! | Function | What |
 //! |---|---|
-//! | [`editor_ffi_syntax_grammars`] | the grammars compiled in, as a list of strings |
+//! | [`editor_ffi_syntax_grammars`] | the grammars listed, each registered, as a list of strings |
 //! | [`editor_ffi_syntax_attach`] | parse the snapshot's document with a grammar from now on, in place of any grammar before; a [`AttachStatus`] |
 //! | [`editor_ffi_syntax_detach`] | stop parsing the snapshot's document |
 //! | [`editor_ffi_syntax_query_new`], [`editor_ffi_syntax_query_free`] | a query handle, or the refusal's kind and offset |
@@ -55,6 +64,7 @@
 //! | [`editor_ffi_syntax_keep`] | keep a query as the snapshot's document's query of a kind; a [`KeepStatus`] |
 //! | [`editor_ffi_syntax_kept_names`] | the capture names of the query kept of a kind, with a [`KeptStatus`] |
 //! | [`editor_ffi_syntax_kept_captures`] | the captures of the query kept of a kind in a range of the snapshot, as words, with a [`KeptStatus`] |
+//! | [`editor_ffi_syntax_parse_once`] | a text parsed once with a host grammar, and its layers, each with its language's captures and their names; a [`OnceStatus`] |
 //! | [`editor_ffi_syntax_refresh_after`] | parse a text whole once it has gone that many milliseconds unchanged after an edit, from now on |
 //! | [`editor_ffi_syntax_settle`] | for tests: wait, with a bound, for the snapshot's revision to be delivered |
 //!
@@ -110,6 +120,33 @@
 //! queries; another grammar replaces the session and drops them all, as a
 //! detach does.
 //!
+//! # A text parsed once
+//!
+//! [`editor_ffi_syntax_parse_once`] parses a text Lean hands in once,
+//! whole, with a host grammar, and answers its layers
+//! (`editor_syntax::once::parse`): the host and each layer the injection
+//! rule finds, each with its language's captures and their names. It is
+//! what a rendered view of a generated text asks (`lean/Editor/Markdown/`),
+//! whose text is not one a document holds. Each language known is handed
+//! in with its sources ([`OnceSource`]): a registered grammar's name, the
+//! query its layers answer, and the injections they find layers of their
+//! own with, if any, each read in Lean from the grammar's declared query
+//! files. A rendered Markdown host's injections are composed there too
+//! (`Markdown.languagesOf`, `lean/Editor/Markdown/Parse.lean`): the block
+//! grammar's injections, then its `rendered-injections.scm`. A language
+//! whose grammar the service lacks, or whose query or injections do not
+//! compile, is not a language known. The host's language missing, or not
+//! compiling, is [`OnceStatus::NoHostQuery`], and the host grammar missing
+//! [`OnceStatus::UnknownGrammar`].
+//!
+//! The queries it compiles are kept process-wide by their grammar, the
+//! source the grammar was registered from and their own source
+//! ([`Syntaxes::parse_once`]): a rendered view hands every grammar's
+//! queries on every render, and a grammar registered again from another
+//! library never meets a query compiled for the old one.
+//! It runs on the calling thread, the editor thread, and touches no
+//! session and no worker.
+//!
 //! # Layouts
 //!
 //! - **A list of strings out** ([`RawStrings`]): words, the count of
@@ -127,7 +164,7 @@
 //!   `editor_ffi_fuzzy_rank`'s candidates; the empty string stands for
 //!   none.
 //! - **A shipped query out**: its source in a [`RawText`], with the status
-//!   as the function's result; a kind crosses as a `u8` tag
+//!   as the function's result; a kind crosses as a `u8` tag, 0 to 5
 //!   ([`query_kind_of`]).
 //! - **A language in** ([`editor_ffi_syntax_inject_language`]): its name
 //!   as a string, its highlights query's handle and faces in the layout of
@@ -137,6 +174,16 @@
 //!   [`RawStrings`], with the status as the function's result. **Kept
 //!   captures out** ([`editor_ffi_syntax_kept_captures`]): a [`RawWords`] of
 //!   the layout of captures, its status a [`KeptStatus`].
+//! - **A text parsed once** ([`editor_ffi_syntax_parse_once`]): in, the
+//!   text and the host's name as strings, and the languages as a list of
+//!   strings in the borrowed layout, three to a language, in order: its
+//!   grammar's name, its query's source and its injections' source, the
+//!   empty string none; out, a [`RawWords`] whose status is a
+//!   [`OnceStatus`], and a [`RawStrings`] ([`once_answer`]):
+//!
+//!   | Words, for each layer after the count of layers | Strings, for each layer |
+//!   |---|---|
+//!   | its depth, the count of its ranges, each range's start and end, the count of its capture names, the count of its captures and four words each, as captures cross | its language, then each of its capture names |
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -149,9 +196,10 @@ use editor_wait::HangGuard;
 use editor_layout::scene::{SpansAt, TextSpans};
 use editor_syntax::clock::Clock;
 use editor_syntax::inject::Language;
+use editor_syntax::once::{self, OnceLanguage, OnceLayer};
 use editor_syntax::{
-    Capture, CapturesRefusal, Consumer, GrammarName, Handle, Highlighter, Highlights, KeptRefusal,
-    Parsed, QueryErrorKind, QueryKind, Session, Syntax, Worker,
+    Capture, CapturesRefusal, Consumer, GrammarName, GrammarSource, Handle, Highlighter,
+    Highlights, KeptRefusal, Parsed, QueryErrorKind, QueryKind, Session, Syntax, Worker,
 };
 use editor_syntax_treesitter::TreeSitter;
 use editor_text::Revision;
@@ -188,7 +236,7 @@ type SyntaxSession = Session<TreeSitter>;
 pub enum AttachStatus {
     /// The document is parsed with the grammar from now on.
     Attached = 0,
-    /// No grammar of that name is compiled in.
+    /// No grammar of that name is registered.
     UnknownGrammar = 1,
     /// The snapshot has no document, or its document is gone: a file's
     /// text as it was loaded, say.
@@ -246,7 +294,7 @@ pub enum HighlightStatus {
 pub enum ShippedStatus {
     /// The record holds the query's source.
     Shipped = 0,
-    /// No grammar of that name is compiled in.
+    /// No grammar of that name is registered.
     UnknownGrammar = 1,
     /// The grammar ships no query of that kind, or the kind's tag is none.
     NoShippedQuery = 2,
@@ -324,15 +372,47 @@ impl From<KeptRefusal> for KeptStatus {
     }
 }
 
+/// How parsing a text once ended, as it crosses the boundary: the `status`
+/// of the [`RawWords`] [`editor_ffi_syntax_parse_once`] fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnceStatus {
+    /// Parsed: the words and the strings are its layers.
+    Parsed = 0,
+    /// No grammar of the host's name is registered.
+    UnknownGrammar = 1,
+    /// The languages do not name the host, or the host's query or
+    /// injections do not compile.
+    NoHostQuery = 2,
+    /// The strings do not spell a list of languages, three strings each.
+    BadLanguages = 3,
+}
+
+/// A language of a text parsed once, as Lean hands it in
+/// ([`Syntaxes::parse_once`]): a grammar's name, the source of the query
+/// its layers are answered with, and the source of the injections they
+/// find layers of their own with, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnceSource {
+    /// The grammar's name.
+    pub grammar: String,
+    /// The source of the query its layers are answered with.
+    pub query: String,
+    /// The source of its injections, or `None` for none.
+    pub injections: Option<String>,
+}
+
 /// The kind of query `tag` stands for: 0 is [`QueryKind::Highlights`], 1
-/// [`QueryKind::Injections`], 2 [`QueryKind::TextObjects`] and 3
-/// [`QueryKind::Indents`].
+/// [`QueryKind::Injections`], 2 [`QueryKind::TextObjects`], 3
+/// [`QueryKind::Indents`], 4 [`QueryKind::Rendered`] and 5
+/// [`QueryKind::RenderedInjections`].
 pub const fn query_kind_of(tag: u8) -> Option<QueryKind> {
     match tag {
         0 => Some(QueryKind::Highlights),
         1 => Some(QueryKind::Injections),
         2 => Some(QueryKind::TextObjects),
         3 => Some(QueryKind::Indents),
+        4 => Some(QueryKind::Rendered),
+        5 => Some(QueryKind::RenderedInjections),
         _ => None,
     }
 }
@@ -342,7 +422,7 @@ pub const fn query_kind_of(tag: u8) -> Option<QueryKind> {
 pub enum QueryStatus {
     /// Made: the record holds the handle.
     Made = 0,
-    /// No grammar of that name is compiled in.
+    /// No grammar of that name is registered.
     UnknownGrammar = 1,
     /// The query was refused: the record holds the kind and the offset.
     Refused = 2,
@@ -391,10 +471,28 @@ pub struct Syntaxes {
     refresh_after_ms: AtomicU64,
     /// The documents attached, by key, each with its session.
     attached: Mutex<HashMap<u64, Arc<SyntaxSession>>>,
+    /// The queries a text parsed once has compiled, by their grammar, the
+    /// source the grammar was registered from and the query's source, kept
+    /// for the next ([`Syntaxes::parse_once`]). The key holds the
+    /// registration, so a grammar registered again from another library
+    /// never meets a query compiled for the old one.
+    once_queries: Mutex<HashMap<OnceKey, Arc<OnceQuery>>>,
     /// Where a delivery of a highlighted document is reported: the editor
     /// queue, in the process.
     notices: &'static Queue,
 }
+
+/// A query of the real syntax, as a text parsed once keeps it.
+type OnceQuery = <TreeSitter as Syntax>::Query;
+
+/// What a query a text parsed once compiled is kept by: its grammar's
+/// name, the source the grammar was registered from, and the query's
+/// source.
+type OnceKey = (GrammarName, GrammarSource, String);
+
+/// A layer of a text parsed once with the names of its language's query's
+/// captures, which its captures index.
+pub type NamedLayer = (OnceLayer, Vec<String>);
 
 /// Reports each delivery of a session with a highlighter: one
 /// [`EventKind::Parsed`](crate::events::EventKind::Parsed) from the
@@ -501,6 +599,7 @@ impl Syntaxes {
             clock,
             refresh_after_ms: AtomicU64::new(REFRESH_AFTER_MS),
             attached: Mutex::new(HashMap::new()),
+            once_queries: Mutex::new(HashMap::new()),
             notices,
         }
     }
@@ -524,7 +623,7 @@ impl Syntaxes {
         }
     }
 
-    /// The grammars listed: compiled in, then registered.
+    /// The grammars listed: each registered.
     pub fn grammars(&self) -> Vec<GrammarName> {
         self.syntax.grammars()
     }
@@ -761,6 +860,89 @@ impl Syntaxes {
             .map_err(KeptStatus::from)
     }
 
+    /// The query `source` compiled for `grammar`, kept from an earlier text
+    /// parsed once of the grammar as it is registered now, or compiled now
+    /// and kept; `None` when the grammar is not registered or the query does
+    /// not compile. A query compiled now is kept by the registration it was
+    /// compiled for, read with its language under one lock
+    /// (`TreeSitter::compile_registered`), so a registration that lands
+    /// beside the call cannot key it by another's.
+    fn once_query(&self, grammar: &GrammarName, source: &str) -> Option<Arc<OnceQuery>> {
+        let registered = self.syntax.registered_source(grammar)?;
+        let key = (grammar.clone(), registered, source.to_owned());
+        if let Some(query) = lock(&self.once_queries).get(&key) {
+            return Some(query.clone());
+        }
+        let (registered, compiled) = self.syntax.compile_registered(grammar, source)?;
+        let query = Arc::new(compiled.ok()?);
+        lock(&self.once_queries).insert(
+            (grammar.clone(), registered, source.to_owned()),
+            query.clone(),
+        );
+        Some(query)
+    }
+
+    /// `source` parsed once with the grammar `host`, and its layers
+    /// (`editor_syntax::once::parse`), each with the names of its
+    /// language's captures: the module docs' "A text parsed once". Each of
+    /// `languages` is a language known, by its grammar's name, answered
+    /// with its query and finding layers of its own with its injections;
+    /// the first of a name is used. One whose grammar the service lacks, or
+    /// whose query or injections do not compile, is not a language known.
+    /// Answered on the calling thread; no session is touched.
+    pub fn parse_once(
+        &self,
+        source: &str,
+        host: &str,
+        languages: &[OnceSource],
+    ) -> Result<Vec<NamedLayer>, OnceStatus> {
+        let grammars = self.grammars();
+        let host_grammar = GrammarName::new(host);
+        if !grammars.contains(&host_grammar) {
+            return Err(OnceStatus::UnknownGrammar);
+        }
+        let mut table: std::collections::BTreeMap<String, OnceLanguage<OnceQuery>> =
+            std::collections::BTreeMap::new();
+        for language in languages {
+            let name = &language.grammar;
+            let grammar = GrammarName::new(name.as_str());
+            if table.contains_key(name) || !grammars.contains(&grammar) {
+                continue;
+            }
+            let Some(query) = self.once_query(&grammar, &language.query) else {
+                continue;
+            };
+            let injections = match &language.injections {
+                None => None,
+                Some(injections) => match self.once_query(&grammar, injections) {
+                    Some(injections) => Some(injections),
+                    None => continue,
+                },
+            };
+            table.insert(
+                name.clone(),
+                OnceLanguage {
+                    grammar,
+                    query,
+                    injections,
+                },
+            );
+        }
+        if !table.contains_key(host) {
+            return Err(OnceStatus::NoHostQuery);
+        }
+        let text = editor_text::Text::from(source).snapshot();
+        let layers =
+            once::parse(&*self.syntax, host, &text, &table).ok_or(OnceStatus::UnknownGrammar)?;
+        Ok(layers
+            .into_iter()
+            .map(|layer| {
+                let names = self.syntax.capture_names(&table[&layer.language].query);
+                (layer, names)
+            })
+            .collect())
+    }
+
     /// The source of the query of `kind` the grammar named `grammar` is
     /// published with, or why not.
     pub fn shipped_query(&self, grammar: &str, kind: QueryKind) -> Result<String, ShippedStatus> {
@@ -893,7 +1075,7 @@ pub struct RawQuery {
     pub query: *mut SyntaxQuery,
 }
 
-/// Fills `out` with the grammars compiled in, by name.
+/// Fills `out` with the grammars registered, by name.
 ///
 /// # Safety
 ///
@@ -1247,6 +1429,111 @@ pub unsafe extern "C" fn editor_ffi_syntax_keep(
     }
 }
 
+/// The words and the strings of a text's layers parsed once, in the layout
+/// the module docs give ("A text parsed once"): the count of layers, then
+/// for each its depth, the count of its ranges and each range's two
+/// offsets, the count of its capture names, and the count of its captures
+/// and four words each; and the strings, for each layer its language and
+/// then its capture names.
+pub fn once_answer(layers: &[NamedLayer]) -> (Vec<u8>, Vec<String>) {
+    let mut writer = words::Writer::with_capacity(1);
+    let mut strings = Vec::new();
+    writer.size(layers.len());
+    for (layer, names) in layers {
+        writer.word(u64::from(layer.depth));
+        writer.size(layer.ranges.len());
+        for range in &layer.ranges {
+            writer.size(range.start);
+            writer.size(range.end);
+        }
+        writer.size(names.len());
+        writer.size(layer.captures.len());
+        for capture in &layer.captures {
+            writer.size(capture.pattern);
+            writer.word(u64::from(capture.capture));
+            writer.size(capture.start);
+            writer.size(capture.end);
+        }
+        strings.push(layer.language.clone());
+        strings.extend(names.iter().cloned());
+    }
+    (writer.finish(), strings)
+}
+
+/// [`Syntaxes::parse_once`] for C: parses the `source_len` bytes at
+/// `source` once with the grammar the `host_len` bytes at `host` name, its
+/// languages the list of strings the `words_len` bytes at `words` and the
+/// `strings_len` bytes at `strings` spell (the borrowed layout), three
+/// strings to a language: its grammar's name, its query's source and its
+/// injections' source, the empty string none. It fills `out` with the
+/// layers' words and the status [`OnceStatus::Parsed`], and `names` with
+/// their strings ([`once_answer`]); or `out` with no words and the
+/// refusal's status, and `names` with no strings.
+///
+/// # Safety
+///
+/// Each pointer points to its length's readable bytes (no bytes at all
+/// may be lent with any pointer), and `out` and `names` point to a
+/// writable [`RawWords`] and [`RawStrings`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn editor_ffi_syntax_parse_once(
+    source: *const u8,
+    source_len: usize,
+    host: *const u8,
+    host_len: usize,
+    words: *const u8,
+    words_len: usize,
+    strings: *const u8,
+    strings_len: usize,
+    out: *mut RawWords,
+    names: *mut RawStrings,
+) {
+    // SAFETY: the caller guarantees each pointer and its length for the
+    // call.
+    let (source, host, words, strings) = unsafe {
+        (
+            text::borrow(source, source_len),
+            text::borrow(host, host_len),
+            words::borrow(words, words_len),
+            words::borrow(strings, strings_len),
+        )
+    };
+    let spelled = std::str::from_utf8(strings)
+        .ok()
+        .and_then(|strings| candidates(words, strings));
+    let answer = match spelled {
+        Some(spelled) if spelled.len() % 3 == 0 => {
+            let languages: Vec<OnceSource> = spelled
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|[grammar, query, injections]| OnceSource {
+                    grammar: (*grammar).to_owned(),
+                    query: (*query).to_owned(),
+                    injections: (!injections.is_empty()).then(|| (*injections).to_owned()),
+                })
+                .collect();
+            syntaxes().parse_once(&source, &host, &languages)
+        }
+        _ => Err(OnceStatus::BadLanguages),
+    };
+    let (raw, strings) = match answer {
+        Ok(layers) => {
+            let (words, strings) = once_answer(&layers);
+            (
+                RawWords::with_status(OnceStatus::Parsed as u64, words),
+                strings,
+            )
+        }
+        Err(status) => (RawWords::with_status(status as u64, Vec::new()), Vec::new()),
+    };
+    // SAFETY: the caller guarantees `out` and `names` are writable.
+    unsafe {
+        out.write(raw);
+        names.write(RawStrings::of(&strings));
+    }
+}
+
 /// [`Syntaxes::kept_names`] for C: fills `out` with the capture names of
 /// the query the document of `snapshot` keeps of the kind `kind` tags, and
 /// returns [`KeptStatus::Answered`]; or returns the refusal's status and
@@ -1350,6 +1637,9 @@ mod tests {
     use super::*;
     use editor_syntax::clock::ManualClock;
 
+    use editor_syntax::ReparsePolicy;
+    use editor_syntax_fixture_grammars::{self as fixture, JSON, MARKDOWN, MARKDOWN_INLINE, RUST};
+
     use crate::document::Document;
     use crate::events::{EventKind, Queue};
     use crate::words::tests::{buffer, words_of};
@@ -1357,6 +1647,50 @@ mod tests {
     /// hang guard: a delivery; only a hang reaches the bound, and the test
     /// then fails as a hang. The longest a test waits for one.
     const BOUND: HangGuard = HangGuard::on("a delivery", Duration::from_secs(10));
+
+    /// hang guard: a registration's answer; only a hang reaches the bound,
+    /// and the test then fails as a hang.
+    const REGISTRATION: HangGuard = HangGuard::on("a registration", Duration::from_secs(10));
+
+    /// Registers each of `grammars` on `service` from the native library
+    /// `editor-syntax-fixture-grammars` builds, with its policy, through the
+    /// worker's queue as the process's registrations go, and waits on each
+    /// answer: the adapter compiles in no grammar.
+    fn register(service: &Syntaxes, grammars: &[fixture::Grammar]) {
+        for grammar in grammars {
+            register_source(
+                service,
+                GrammarSource {
+                    library: grammar.library.into(),
+                    symbol: grammar.symbol.to_owned(),
+                    policy: Some(if grammar.incremental {
+                        ReparsePolicy::Incremental
+                    } else {
+                        ReparsePolicy::Whole
+                    }),
+                },
+                grammar.name,
+            );
+        }
+    }
+
+    /// Registers `source` on `service` through its worker's queue and waits
+    /// for the answer, which must name `name`.
+    fn register_source(service: &Syntaxes, source: GrammarSource, name: &str) {
+        let handle = service.handle().expect("the syntax worker starts");
+        let (sender, answers) = std::sync::mpsc::channel();
+        handle.register(
+            source,
+            Box::new(move |answer| {
+                let _ = sender.send(answer);
+            }),
+        );
+        assert_eq!(
+            editor_wait::recv(&answers, REGISTRATION),
+            Ok(Some(Ok(GrammarName::new(name)))),
+            "{name}"
+        );
+    }
 
     /// [`Syntaxes::settle`], the readout these tests are of: the one place
     /// they call it.
@@ -1395,6 +1729,7 @@ mod tests {
     fn a_delivery_with_a_highlighter_pushes_one_parsed_event_and_none_without() {
         static NOTICES: Queue = Queue::new();
         let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
         let document = Document::new("{\"a\": 1}");
         let snapshot = Snapshot::of(&document);
         assert_eq!(service.attach(&snapshot, "json"), AttachStatus::Attached);
@@ -1432,9 +1767,11 @@ mod tests {
         assert_eq!(drained(&NOTICES), [EventKind::Parsed]);
     }
 
-    /// A JSON document attached to `service`, its first round delivered,
-    /// and then highlighted: from now on each delivery is reported.
+    /// A JSON document attached to `service`, on which JSON is registered,
+    /// its first round delivered, and then highlighted: from now on each
+    /// delivery is reported.
     fn highlighted_json(service: &Syntaxes, text: &str) -> Document {
+        register(service, &[JSON]);
         let document = Document::new(text);
         let snapshot = Snapshot::of(&document);
         assert_eq!(service.attach(&snapshot, "json"), AttachStatus::Attached);
@@ -1549,12 +1886,14 @@ mod tests {
         ];
         assert_eq!(shipped.map(|status| status as u64), [0, 1, 2]);
         assert_eq!(
-            [0, 1, 2, 3, 4].map(query_kind_of),
+            [0, 1, 2, 3, 4, 5, 6].map(query_kind_of),
             [
                 Some(QueryKind::Highlights),
                 Some(QueryKind::Injections),
                 Some(QueryKind::TextObjects),
                 Some(QueryKind::Indents),
+                Some(QueryKind::Rendered),
+                Some(QueryKind::RenderedInjections),
                 None
             ]
         );
@@ -1619,6 +1958,7 @@ mod tests {
     fn an_injection_a_language_and_a_keep_are_refused_for_a_text_not_attached_or_a_wrong_grammar() {
         static NOTICES: Queue = Queue::new();
         let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON, RUST]);
         let document = Document::new("[1]");
         let snapshot = Snapshot::of(&document);
         let json = query_of(&service, "json", "(number) @n");
@@ -1665,6 +2005,7 @@ mod tests {
     fn an_attach_with_the_same_grammar_keeps_the_kept_queries() {
         static NOTICES: Queue = Queue::new();
         let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
         let document = Document::new("[1, 2]");
         let snapshot = Snapshot::of(&document);
         assert_eq!(service.attach(&snapshot, "json"), AttachStatus::Attached);
@@ -1698,6 +2039,7 @@ mod tests {
     fn a_detach_drops_the_kept_queries() {
         static NOTICES: Queue = Queue::new();
         let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
         let document = Document::new("[1]");
         let snapshot = Snapshot::of(&document);
         assert_eq!(service.attach(&snapshot, "json"), AttachStatus::Attached);
@@ -1744,6 +2086,204 @@ mod tests {
             [2, 1, 2, 3, 4, 0, 0, 0, 9]
         );
         assert_eq!(words_of(&captures_words(&[])), [0]);
+    }
+
+    #[test]
+    fn a_layer_crosses_as_its_depth_ranges_name_count_and_captures_and_its_language_and_names() {
+        let layer = OnceLayer {
+            language: "rust".to_owned(),
+            depth: 1,
+            ranges: vec![2..5, 7..9],
+            captures: vec![Capture {
+                pattern: 3,
+                capture: 1,
+                start: 2,
+                end: 4,
+            }],
+        };
+        let names = vec!["a".to_owned(), "keyword".to_owned()];
+        let (words, strings) = once_answer(&[(layer, names)]);
+
+        assert_eq!(words_of(&words), [1, 1, 2, 2, 5, 7, 9, 2, 1, 3, 1, 2, 4]);
+        assert_eq!(strings, ["rust", "a", "keyword"]);
+        assert_eq!(words_of(&once_answer(&[]).0), [0]);
+    }
+
+    /// The language `grammar` of a text parsed once, answered with `query`
+    /// and finding layers with `injections`, if given.
+    fn once_source(grammar: &str, query: &str, injections: Option<&str>) -> OnceSource {
+        OnceSource {
+            grammar: grammar.to_owned(),
+            query: query.to_owned(),
+            injections: injections.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_markdown_text_parsed_once_answers_its_host_and_its_layers_each_with_its_names() {
+        static NOTICES: Queue = Queue::new();
+        let service = Syntaxes::new(&NOTICES);
+        register(&service, &[MARKDOWN, MARKDOWN_INLINE, RUST, JSON]);
+        let languages = [
+            once_source("markdown", MARKDOWN.rendered.unwrap(), MARKDOWN.injections),
+            once_source(
+                "markdown_inline",
+                MARKDOWN_INLINE.rendered.unwrap(),
+                MARKDOWN_INLINE.injections,
+            ),
+            once_source("rust", RUST.highlights, RUST.injections),
+        ];
+        let layers = service
+            .parse_once(
+                "Some *em*.\n\n```rust\nfn f() {}\n```\n",
+                "markdown",
+                &languages,
+            )
+            .unwrap();
+        let shape: Vec<(&str, u32)> = layers
+            .iter()
+            .map(|(layer, _)| (layer.language.as_str(), layer.depth))
+            .collect();
+        assert_eq!(
+            shape,
+            [("markdown", 0), ("markdown_inline", 1), ("rust", 1)]
+        );
+        assert!(layers[0].1.contains(&"block".to_owned()));
+        assert!(layers[1].1.contains(&"emphasis".to_owned()));
+        assert!(layers[2].1.contains(&"keyword".to_owned()));
+        // Asked again, the queries are the ones kept.
+        let kept = lock(&service.once_queries).len();
+        let again = service.parse_once("x", "markdown", &languages).unwrap();
+        assert_eq!(again.len(), 2);
+        assert_eq!(lock(&service.once_queries).len(), kept);
+    }
+
+    #[test]
+    fn a_text_parsed_once_is_refused_an_unknown_host_and_languages_with_no_host_query() {
+        static NOTICES: Queue = Queue::new();
+        let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
+        let json = once_source("json", "(number) @n\n(string) @s\n", None);
+        assert_eq!(
+            service
+                .parse_once("{}", "no-such-grammar", std::slice::from_ref(&json))
+                .err(),
+            Some(OnceStatus::UnknownGrammar)
+        );
+        assert_eq!(
+            service.parse_once("{}", "json", &[]).err(),
+            Some(OnceStatus::NoHostQuery)
+        );
+        assert_eq!(
+            service
+                .parse_once("{}", "json", &[once_source("json", "((", None)])
+                .err(),
+            Some(OnceStatus::NoHostQuery)
+        );
+        // A language of a grammar the service lacks changes nothing.
+        let alone = service
+            .parse_once("{}", "json", std::slice::from_ref(&json))
+            .unwrap();
+        let beside = service
+            .parse_once(
+                "{}",
+                "json",
+                &[json, once_source("no-such-grammar", "(x) @x", None)],
+            )
+            .unwrap();
+        assert_eq!(alone, beside);
+        let statuses = [
+            OnceStatus::Parsed,
+            OnceStatus::UnknownGrammar,
+            OnceStatus::NoHostQuery,
+            OnceStatus::BadLanguages,
+        ];
+        assert_eq!(statuses.map(|status| status as u64), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_language_of_a_text_parsed_once_whose_injections_do_not_compile_is_not_a_language_known() {
+        static NOTICES: Queue = Queue::new();
+        let service = Syntaxes::new(&NOTICES);
+        register(&service, &[MARKDOWN, MARKDOWN_INLINE, RUST, JSON]);
+        // The host's query compiles but its injections do not.
+        assert_eq!(
+            service
+                .parse_once(
+                    "{}",
+                    "json",
+                    &[once_source("json", "(number) @n", Some("(("))]
+                )
+                .err(),
+            Some(OnceStatus::NoHostQuery)
+        );
+        // A fence's language whose injections do not compile finds no
+        // layer of its own.
+        let languages = [
+            once_source("markdown", MARKDOWN.rendered.unwrap(), MARKDOWN.injections),
+            once_source(
+                "markdown_inline",
+                MARKDOWN_INLINE.rendered.unwrap(),
+                MARKDOWN_INLINE.injections,
+            ),
+            once_source("rust", RUST.highlights, Some("((")),
+        ];
+        let layers = service
+            .parse_once(
+                "Some *em*.\n\n```rust\nfn f() {}\n```\n",
+                "markdown",
+                &languages,
+            )
+            .unwrap();
+        let shape: Vec<(&str, u32)> = layers
+            .iter()
+            .map(|(layer, _)| (layer.language.as_str(), layer.depth))
+            .collect();
+        assert_eq!(shape, [("markdown", 0), ("markdown_inline", 1)]);
+    }
+
+    #[test]
+    fn a_text_parsed_once_with_two_languages_of_a_name_answers_with_the_first() {
+        static NOTICES: Queue = Queue::new();
+        let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
+        let layers = service
+            .parse_once(
+                "[1, \"a\"]",
+                "json",
+                &[
+                    once_source("json", "(number) @n", None),
+                    once_source("json", "(string) @s", None),
+                ],
+            )
+            .unwrap();
+        let names: Vec<&[String]> = layers.iter().map(|(_, names)| &names[..]).collect();
+        assert_eq!(names, [["n".to_owned()]]);
+    }
+
+    #[test]
+    fn a_query_kept_for_a_text_parsed_once_is_not_used_once_its_grammar_is_registered_again() {
+        static NOTICES: Queue = Queue::new();
+        let service = Syntaxes::new(&NOTICES);
+        register(&service, &[JSON]);
+        let objects = [once_source("json", "(object) @o", None)];
+        assert!(service.parse_once("{}", "json", &objects).is_ok());
+
+        // `json` again, from the INI fixture library: `(object)` is no INI
+        // node, so the query kept for the old language must not answer.
+        register_source(
+            &service,
+            GrammarSource {
+                library: editor_syntax_fixture_ini::LIBRARY.into(),
+                symbol: editor_syntax_fixture_ini::OVERRIDING_SYMBOL.to_owned(),
+                policy: None,
+            },
+            "json",
+        );
+        assert_eq!(
+            service.parse_once("{}", "json", &objects).err(),
+            Some(OnceStatus::NoHostQuery)
+        );
     }
 
     #[test]

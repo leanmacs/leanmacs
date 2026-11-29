@@ -155,7 +155,9 @@ from the next command.
   When it says nothing and the old major mode's lineage did, the text is
   detached (`Highlight.leave`). When neither says, the syntax tree port is
   asked nothing. It runs inside the command as an on-enter action does, so
-  its requests are guarded.
+  its requests are guarded. The injected languages of its step 7 are
+  resolved by the same rule as the buffer's language, by grammar name
+  (`Loop.Registered.injectedTreeOf`, below).
 - **The buffer's language is the `code` mode's tree.** Both lineages, the
   old and the new, are read with the tree of the buffer's language
   (`Buffer.language`, looked up by name in `Loop.Registered.languages`),
@@ -169,6 +171,10 @@ from the next command.
   `Editor/Language/Grammar.lean`): a declared grammar with no answer of
   this generation, or one refused that the library does not list, gives
   none, and a registered one fills in the queries read from its directory.
+  Each injected language's tree is resolved by the same rule, by grammar
+  name, from the first language entry naming the grammar
+  (`Loop.Registered.injectedTreeOf`, `Language.Grammar.injectedTreeOf`),
+  read from the state before the mode is set, as the language's tree is.
 - **Highlighting again** (`StateRequest.rehighlight`, made by the core's
   `register-grammars` job's command) needs no window and runs no on-enter
   action. For each open buffer, in the state's order, whose language's
@@ -177,8 +183,14 @@ from the next command.
   `Highlight.enter` with the tree its major mode's lineage now says over
   the resolved language's (`Mode.syntaxTreeOf`), when it says one. The
   detach first makes the library open a new session, so a buffer whose
-  grammar was just overridden gets the new parser. Other buffers are asked
-  nothing.
+  grammar was just overridden gets the new parser. Then every other open
+  buffer whose text is drawn with a tree and whose major mode is
+  registered (`Loop.Registered.reinjected`) is injected into again
+  (`Highlight.reinject`): its injections and injected languages alone,
+  with the injected trees the recorded answers now resolve, so a Markdown
+  buffer's fence of a grammar that was awaiting its answer, or that the
+  answer replaced, takes the answered queries, while its own parse and
+  highlights stay. Buffers drawn plain are asked nothing.
 - **An on-enter action runs inside the command.** Its program is put before
   the rest of the command's and goes through this same transformation: its
   state requests are answered from the state the command had reached, its
@@ -239,6 +251,14 @@ from the next command.
     of that name in the table (config's entries first), or `none`; `=` and
     the commands that open a line ask (`Target.indentUnit`,
     `Editor/Api.lean`);
+  - each grammar's tree (`languageTrees`): the grammars of the loop's
+    table (`Loop.Registered.languages`, config's entries over the shipped
+    ones), then the declared grammars (`Loop.Registered.grammars`), once
+    each, each resolved by `Loop.Registered.injectedTreeOf` against the
+    answers the state recorded, the one rule a buffer's injected languages
+    follow, and left out where it gives none; a rendered Markdown view asks,
+    for the queries it parses with and the faces it draws a layer's
+    captures in (`Editor/Markdown/View.lean`);
   - whether a job is registered (`hasJob`, from `Loop.Registered.jobs`, as
     a start is checked): `prompt` asks it of a source that answers later;
   - which sources a category has (`categorySources`, filled from
@@ -252,6 +272,10 @@ from the next command.
     (`environmentBase`, `Config.Registry.baseName`): a command that says the
     layers asks, as the default set's standing fixture
     `tests/headless/environment-sources` does.
+  - the command a buffer's own modes fill a role with (`roleCommand`, from
+    `Config.Registry.roleCommand`), handed the buffer's major and minor
+    modes: `link-follow` asks for `activate` off a link
+    (`Editor/Links.lean`).
 - **Loading a theme** (`StateRequest.loadTheme`) is refused with
   `noSuchTheme` for a name the loop was not told a theme is registered
   under, with the state as it was. Otherwise the name is kept in the state,
@@ -590,6 +614,11 @@ structure Loop.Registered where
   (`Config.Registry.baseName`), for a command that asks
   (`RegistryRequest.environmentBase`). -/
   environmentBase : String := Process.inheritedName
+  /-- The command a buffer's own modes fill a role with, given its major mode
+  and its minor modes, the one added last first
+  (`Config.Registry.roleCommand`), for a command that asks
+  (`RegistryRequest.roleCommand`). `none` where no mode fills it. -/
+  roleCommand : Option String → Array String → Role → Option String := fun _ _ _ => none
 
 /-- The workspace settings `registered` says: config's workspace roots, the
 git program, and config's workspace listers. The marker modes are not the
@@ -601,33 +630,6 @@ one. -/
 def Loop.Registered.workspaceSettings (registered : Loop.Registered) : Workspace.Settings :=
   { roots := registered.workspaceRoots, git := registered.git
     listers := registered.workspaceListers }
-
-/-- The answer to `request`, a question to the registry or config, from what
-`registered` says ("Requests that name something registered", in the module
-docs). It reads no state. -/
-def Loop.Registered.answer (registered : Loop.Registered) :
-    (request : RegistryRequest) → request.Reply
-  | .ex name => registered.ex name
-  | .exNames => registered.exNames
-  | .themeNames => registered.themeNames
-  | .commandNames => registered.commandNames
-  | .keyBindings view => registered.keyBindings view
-  | .autoReload => registered.autoReload
-  | .workspaceSettings => (registered.workspaceSettings, registered.generation)
-  | .displayRules => registered.displayRules
-  | .shellTimeLimit => registered.shellTimeLimit
-  | .syntaxRefreshDelay => registered.syntaxRefreshDelay
-  | .languageOf path => (Language.forPath registered.languages path).map (·.name)
-  | .indentUnitOf language => (registered.languages.find? (·.name == language)).map (·.indentUnit)
-  | .hasJob name => registered.jobs name
-  | .categorySources category => registered.categorySources category
-  | .atPointSources major minors occasion =>
-    (registered.atPointNames major minors).filter fun name =>
-      (registered.atPoint name).any (·.asksOn occasion)
-  | .storeCodec name => registered.codec? name
-  | .extensions key => registered.extensions key
-  | .configExtensions key => registered.configExtensions key
-  | .environmentBase => registered.environmentBase
 
 /-- A program that ends at once, interrupted, with no state: what the
 compiler is shown for `Program.dispatched`, which is `partial`. -/
@@ -643,6 +645,56 @@ def Loop.Registered.treeOfLanguage (registered : Loop.Registered) (state : Edito
   (language.bind fun name => registered.languages.find? (·.name == name)).bind fun language =>
     Language.Grammar.treeOf registered.grammars state.grammars registered.generation
       language.syntaxTree
+
+/-- The tree an injected language of each grammar, by name, gets in a
+buffer's highlighting (`Highlight.enter`, step 7), by `registered` and the
+answers `state` recorded: the tree of the first of `registered`'s language
+entries naming the grammar, resolved as `treeOfLanguage` resolves a
+buffer's (`Language.Grammar.injectedTreeOf`). -/
+def Loop.Registered.injectedTreeOf (registered : Loop.Registered) (state : EditorState) :
+    String → Option Mode.SyntaxTree :=
+  Language.Grammar.injectedTreeOf registered.grammars state.grammars registered.generation
+    registered.languages
+
+/-- The tree of each grammar `registered`'s language entries name, then of
+each grammar it declares, once each and in that order, by `injectedTreeOf`;
+a grammar whose tree is none is left out. What `RegistryRequest.languageTrees`
+is answered. -/
+def Loop.Registered.languageTrees (registered : Loop.Registered) (state : EditorState) :
+    List Mode.SyntaxTree :=
+  let names :=
+    (registered.languages.map (·.syntaxTree.grammar) ++ registered.grammars.map (·.name)).foldl
+      (fun kept name => if kept.contains name then kept else kept ++ [name]) []
+  names.filterMap (registered.injectedTreeOf state)
+
+/-- The answer to `request`, a question to the registry or config, from what
+`registered` says ("Requests that name something registered", in the module
+docs), and, for the trees, the grammars' answers `state` recorded. -/
+def Loop.Registered.answer (registered : Loop.Registered) (state : EditorState) :
+    (request : RegistryRequest) → request.Reply
+  | .ex name => registered.ex name
+  | .exNames => registered.exNames
+  | .themeNames => registered.themeNames
+  | .commandNames => registered.commandNames
+  | .keyBindings view => registered.keyBindings view
+  | .autoReload => registered.autoReload
+  | .workspaceSettings => (registered.workspaceSettings, registered.generation)
+  | .displayRules => registered.displayRules
+  | .shellTimeLimit => registered.shellTimeLimit
+  | .syntaxRefreshDelay => registered.syntaxRefreshDelay
+  | .languageOf path => (Language.forPath registered.languages path).map (·.name)
+  | .indentUnitOf language => (registered.languages.find? (·.name == language)).map (·.indentUnit)
+  | .languageTrees => some (registered.languageTrees state)
+  | .hasJob name => registered.jobs name
+  | .categorySources category => registered.categorySources category
+  | .atPointSources major minors occasion =>
+    (registered.atPointNames major minors).filter fun name =>
+      (registered.atPoint name).any (·.asksOn occasion)
+  | .storeCodec name => registered.codec? name
+  | .extensions key => registered.extensions key
+  | .configExtensions key => registered.configExtensions key
+  | .environmentBase => registered.environmentBase
+  | .roleCommand major minors role => registered.roleCommand major minors role
 
 /-- The tree `buffer`'s text is parsed and drawn with, by `registered` and
 the answers `state` recorded: what its major mode's lineage says
@@ -671,29 +723,46 @@ def Loop.Registered.rehighlighted (registered : Loop.Registered) (state : Editor
     let lineage ← registered.entering major
     return (buffer, major, lineage)
 
+/-- The buffers `rehighlight grammars` injects into again, in the state's
+order: each open buffer `rehighlighted` does not pick whose text is drawn
+with a tree (`treeOfBuffer`), with its major mode's name and that tree. -/
+def Loop.Registered.reinjected (registered : Loop.Registered) (state : EditorState)
+    (grammars : Array String) : List (Buffer × String × Mode.SyntaxTree) :=
+  let picked := (registered.rehighlighted state grammars).map (·.1.text)
+  state.buffers.toList.filterMap fun slot => do
+    let buffer ← slot
+    if picked.contains buffer.text then
+      none
+    let major ← buffer.major
+    let tree ← registered.treeOfBuffer state buffer
+    return (buffer, major, tree)
+
 /-- What `rehighlight grammars` runs ("Highlighting again", in the module
 docs): each buffer `rehighlighted` picks detached, then entered as its
-major mode's lineage now says over its language's resolved tree. -/
+major mode's lineage now says over its language's resolved tree; then
+each buffer `reinjected` picks injected into again (`Highlight.reinject`). -/
 def rehighlighting (registered : Loop.Registered) (state : EditorState) (grammars : Array String) :
     EditorM Unit := do
   for (buffer, major, _) in registered.rehighlighted state grammars do
     Highlight.leave buffer.text
     if let some tree := registered.treeOfBuffer state buffer then
-      Highlight.enter major buffer.text tree
+      Highlight.enter major buffer.text tree (registered.injectedTreeOf state)
+  for (buffer, major, tree) in registered.reinjected state grammars do
+    Highlight.reinject major buffer.text tree (registered.injectedTreeOf state)
 
 /-- What runs when the mode `name`, of `lineage` (root first), has become
 the major mode of a buffer over `text` whose old major mode said
 `before` of how its text is parsed: the text highlighted with the new
 lineage's syntax tree, the buffer's `language`'s for a mode that reads its
-language's (`Mode.syntaxTreeOf`), or detached when only the old said one,
-then the lineage's on-enter actions, root first, once with each of
-`views`. -/
+language's (`Mode.syntaxTreeOf`), its injected languages' trees by grammar
+name from `injected`, or detached when only the old said one, then the
+lineage's on-enter actions, root first, once with each of `views`. -/
 def enteringMode (name : String) (text : TextId) (lineage : List Mode)
-    (language : Option Mode.SyntaxTree) (before : Option Mode.SyntaxTree) (views : List ViewId) :
-    EditorM Unit := do
+    (language : Option Mode.SyntaxTree) (injected : String → Option Mode.SyntaxTree)
+    (before : Option Mode.SyntaxTree) (views : List ViewId) : EditorM Unit := do
   match Mode.syntaxTreeOf lineage language, before with
   | some syntaxTree, _ =>
-    Highlight.enter name text syntaxTree
+    Highlight.enter name text syntaxTree injected
   | none, some _ =>
     Highlight.leave text
   | none, none =>
@@ -732,11 +801,15 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
     | some _, none => dispatched registered state (next (.error (.noSuchMode name)))
     | some target, some lineage =>
       let language := registered.treeOfLanguage state target.buffer.language
+      let injected := registered.injectedTreeOf state
       let before := registered.treeOfBuffer state target.buffer
       match state.handle (.setMajorMode view name) with
       | (.ok true, state) =>
         dispatched registered state do
-          match ← (enteringMode name target.buffer.text lineage language before [view]).run with
+          match
+            ←
+              (enteringMode name target.buffer.text lineage language injected before
+                    [view]).run with
           | .ok () =>
             next (.ok true)
           | .error error =>
@@ -748,12 +821,13 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
     | some _, none => dispatched registered state (next (.error (.noSuchMode name)))
     | some buffer, some lineage =>
       let language := registered.treeOfLanguage state buffer.language
+      let injected := registered.injectedTreeOf state
       let before := registered.treeOfBuffer state buffer
       let views := (state.windows.filter (·.buffer == id)).toList.map (·.id)
       match state.handle (.setBufferMajorMode id name) with
       | (.ok true, state) =>
         dispatched registered state do
-          match ← (enteringMode name buffer.text lineage language before views).run with
+          match ← (enteringMode name buffer.text lineage language injected before views).run with
           | .ok () =>
             next (.ok true)
           | .error error =>
@@ -778,7 +852,7 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
       dispatched registered state (next reply)
     else dispatched registered state (next (.error (.noSuchTheme name)))
   | state, .step (.registry request) next =>
-    dispatched registered state (next (registered.answer request))
+    dispatched registered state (next (registered.answer state request))
   | state, .step (.control request) next =>
     -- Exhaustive, so that a new control request cannot fall through to the
     -- guard.

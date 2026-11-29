@@ -7,11 +7,11 @@ license.workspace = true
 publish = false
 
 [lib]
-# An `rlib` only: the static library Lake links into the Lean executables is
-# a crate the package-set build generates from the set, which depends on this
-# one and on each package's crate (lean/lakefile.lean, `editorRust`;
-# docs/design/packages.md, "Rust in a package"). The integration tests under
-# `tests/` link it too.
+# An `rlib` only: the static library Lake links into the Lean executables,
+# every set's editor among them, is the core's archive, a crate the core's
+# build generates that depends on this one alone (lean/lakefile.lean,
+# `rustlib`). A package's Rust is a library of its own, never linked in.
+# The integration tests under `tests/` link it too.
 crate-type = ["rlib"]
 
 [dependencies]
@@ -37,6 +37,14 @@ editor-platform-winit = { path = "../editor-platform-winit" }
 # that opens it but at the one site marked here
 # opens it; `deny.toml` lets no other crate depend on it.
 editor-platform-arboard = { path = "../editor-platform-arboard" }
+# The real URL opener, for the same reason: Lean's window mode hands its
+# jobs the desktop's opener through it (`editor_ffi_url_opener_system`),
+# and every test is on the port's recording or failing opener. Through it
+# the static library Lean links holds `open`. The root `clippy.toml`
+# refuses the call that makes it but at the one site marked here and the
+# adapter's own run of the contract; `deny.toml` lets no other crate
+# depend on it.
+editor-platform-open = { path = "../editor-platform-open" }
 # Text storage: the text behind a document handle, and its snapshots; and
 # the file port, with loading and saving over it.
 editor-text = { path = "../editor-text" }
@@ -102,11 +110,12 @@ editor-fuzzy-triple-accel = { path = "../editor-fuzzy-triple-accel" }
 # range, and the session and worker that reparse a document from its edit
 # log, which the C functions of `src/syntax.rs` forward to.
 editor-syntax = { path = "../editor-syntax" }
-# The real syntax: tree-sitter, with its grammars compiled in. This is the
-# crate that wires the library together, so it is the one that links the
-# adapter: the syntax service parses with it. Through it the static library
-# Lean links holds tree-sitter and the grammars' parsers, compiled C with
-# no system dependency.
+# The real syntax: tree-sitter, with grammars loaded from native libraries
+# at run time and none compiled in. This is the crate that wires the
+# library together, so it is the one that links the adapter: the syntax
+# service parses with it. Through it the static library Lean links holds
+# tree-sitter, compiled C with no system dependency, and no grammar's
+# parser.
 editor-syntax-treesitter = { path = "../editor-syntax-treesitter" }
 # Search within a text: the rule of which match is answered, which the two
 # C functions of `src/search.rs` ask, and the Engine port it asks it over.
@@ -155,6 +164,16 @@ editor-grep = { path = "../editor-grep" }
 # Through it the static library Lean links holds ignore and grep-searcher,
 # which have no system dependency.
 editor-grep-ripgrep = { path = "../editor-grep-ripgrep" }
+# A package's native library, loaded at run time: the package runtime the
+# core hands it, the load and its refusals (`src/package_library.rs`).
+editor-package-library = { path = "../editor-package-library" }
+# The real loader of package libraries. This is the crate that wires the
+# library together, so it is the one that links the adapter; the root
+# `clippy.toml` refuses its constructor but at the one static of
+# `src/package_library.rs` and the adapter's contract test. Through it the
+# static library Lean links holds libloading, which the syntax adapter
+# already brings.
+editor-package-library-libloading = { path = "../editor-package-library-libloading" }
 # The editor's restart: the exec and CoreFoundation's main bundle
 # (`src/launch.rs`), forwarded to the launcher's own adapters so the editor
 # and the launcher exec the same way; and the `Invocation` the exec takes.
@@ -179,6 +198,19 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "pro
 # grammar registration (`tests/grammars.rs`) registers it through the C
 # functions, over the process's syntax service and the real adapter.
 editor-syntax-fixture-ini = { path = "../editor-syntax-fixture-ini" }
+# The six grammars the `languages` package ships, built as native libraries
+# with its queries beside them, for tests alone: the syntax service compiles
+# in no grammar, so the syntax tests (`src/syntax.rs`'s,
+# `tests/syntax.rs`, `tests/highlight.rs`) register the grammars they use
+# from here and draw with its queries.
+editor-syntax-fixture-grammars = { path = "../editor-syntax-fixture-grammars" }
+# The fixture package libraries, built for tests alone: the package-load
+# test (`tests/package_load.rs`) loads two through the C function, each
+# init refusing the process's real runtime, as too small or with a failed
+# init; and the package-runtime test (`tests/package_runtime.rs`) loads
+# two that run on it, one built against an older, smaller runtime and one
+# against the generated header.
+editor-package-library-fixture = { path = "../editor-package-library-fixture" }
 
 # The window that draws is an example, run on demand. What it makes of
 # what it saw is tested in the gate all the same: `cargo test` runs the

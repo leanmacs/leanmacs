@@ -16,6 +16,9 @@ it holds each delivery until the check steps it.
   that is attached. Until it is stepped, `captures` and `capturesOf` of
   that text are refused `notParsed`, through the model's own
   `delivered := false`, after every check the real binding makes first.
+- A text parsed once (`parseOnce`) makes no delivery pending: the library
+  answers it in the call, and the fake forwards it to the model as every
+  question.
 - `step` delivers the oldest pending delivery, then calls `post` once, on
   the caller's thread: a host check's maker posts a `parsed` event there
   (`Stage.fakeSyntaxService`, `Editor/Test/Linked/Host.lean`).
@@ -39,8 +42,9 @@ namespace Editor
 
 /-- What the fake syntax service holds. -/
 structure FakeSyntaxService.State where
-  /-- What the questions are answered from. -/
-  model : SyntaxTreeModel := {}
+  /-- What the questions are answered from: by default the model with the
+  test grammars registered (`SyntaxTreeModel.withTestGrammars`). -/
+  model : SyntaxTreeModel := SyntaxTreeModel.withTestGrammars
   /-- The thread of each request, oldest first. -/
   requestThreads : Array UInt64 := #[]
   /-- The snapshots whose text's delivery is pending, oldest first. -/
@@ -61,8 +65,10 @@ structure FakeSyntaxService where
 
 namespace FakeSyntaxService
 
-/-- A service over `model`, nothing pending. -/
-def new (model : SyntaxTreeModel := {}) (post : BaseIO Unit := pure ())
+/-- A service over `model`, by default the model with the test grammars
+registered, nothing pending. -/
+def new (model : SyntaxTreeModel := SyntaxTreeModel.withTestGrammars)
+    (post : BaseIO Unit := pure ())
     (learn : SnapshotId → BaseIO (Option String) := fun _ => pure none) :
     BaseIO FakeSyntaxService :=
   return { state := ← IO.mkRef { model }, post, learn }

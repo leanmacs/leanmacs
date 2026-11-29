@@ -428,8 +428,11 @@ dependencies = [
  "editor-launch",
  "editor-launch-std",
  "editor-layout",
+ "editor-package-library",
+ "editor-package-library-libloading",
  "editor-platform",
  "editor-platform-arboard",
+ "editor-platform-open",
  "editor-platform-winit",
  "editor-process",
  "editor-process-std",
@@ -514,6 +517,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "editor-package"
+version = "0.1.0"
+dependencies = [
+ "editor-package-runtime",
+ "editor-wait",
+]
+
+[[package]]
+name = "editor-package-library"
+version = "0.1.0"
+dependencies = [
+ "editor-package-runtime",
+ "editor-service",
+]
+
+[[package]]
+name = "editor-package-library-libloading"
+version = "0.1.0"
+dependencies = [
+ "editor-package-library",
+ "libloading",
+]
+
+[[package]]
+name = "editor-package-runtime"
+version = "0.1.0"
+
+[[package]]
 name = "editor-platform"
 version = "0.1.0"
 dependencies = [
@@ -526,6 +557,14 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "editor-platform",
+]
+
+[[package]]
+name = "editor-platform-open"
+version = "0.1.0"
+dependencies = [
+ "editor-platform",
+ "open",
 ]
 
 [[package]]
@@ -642,12 +681,7 @@ dependencies = [
  "editor-text",
  "libloading",
  "tree-sitter",
- "tree-sitter-json",
  "tree-sitter-language",
- "tree-sitter-lean",
- "tree-sitter-md",
- "tree-sitter-rust",
- "tree-sitter-toml-ng",
 ]
 
 [[package]]
@@ -1178,6 +1212,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "is-docker"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928bae27f42bc99b60d9ac7334e3a21d10ad8f1835a4e12ec3ec0464765ed1b3"
+dependencies = [
+ "once_cell",
+]
+
+[[package]]
+name = "is-wsl"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173609498df190136aa7dea1a91db051746d339e18476eed5ca40521f02d7aa5"
+dependencies = [
+ "is-docker",
+ "once_cell",
 ]
 
 [[package]]
@@ -1727,6 +1780,16 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "open"
+version = "5.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
+dependencies = [
+ "is-wsl",
+ "libc",
+]
 
 [[package]]
 name = "orbclient"
@@ -2598,58 +2661,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-json"
-version = "0.24.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d727acca406c0020cffc6cf35516764f36c8e3dc4408e5ebe2cb35a947ec471"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
-
-[[package]]
-name = "tree-sitter-lean"
-version = "0.2.0"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-md"
-version = "0.5.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8ed661bfe3c264961425f77cd89ad2998bf5d629e71ce8bab1e5d7e940d6246e"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-rust"
-version = "0.24.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-toml-ng"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9adc2c898ae49730e857d75be403da3f92bb81d8e37a2f918a08dd10de5ebb1"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
 
 [[package]]
 name = "triple_accel"
@@ -2708,6 +2723,7 @@ version = "0.1.0"
 dependencies = [
  "editor-ffi",
  "editor-grep",
+ "editor-package",
  "editor-platform",
  "editor-platform-winit",
  "editor-process",
@@ -2717,6 +2733,7 @@ dependencies = [
  "editor-syntax",
  "editor-text",
  "editor-wait",
+ "open",
  "parley",
 ]
 

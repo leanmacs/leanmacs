@@ -6,14 +6,18 @@
 //! crate docs, "How grammars are loaded").
 //!
 //! The check is `editor-syntax`'s, the one the fake with its table keeps
-//! (`editor_syntax::contract::registration::check`). No file is created:
-//! the sources name the built fixture library, a file of the fixture's
-//! that is no library, and a path beside the library that is never made.
+//! (`editor_syntax::contract::registration::check`). The adapter compiles
+//! in no grammar, so the corpus registers `json` first, from
+//! `editor-syntax-fixture-grammars`, and `OVERRIDES` registers the INI
+//! library's `tree_sitter_json` over it. No file is created: the sources
+//! name the built fixture libraries, a file of the fixture's that is no
+//! library, and a path beside the library that is never made.
 
 use std::path::{Path, PathBuf};
 
 use editor_syntax::contract::registration::{RegistrationCorpus, check};
 use editor_syntax::{GrammarName, GrammarSource, ReparsePolicy, Syntax};
+use editor_syntax_fixture_grammars as grammars;
 use editor_syntax_fixture_ini as fixture;
 use editor_syntax_treesitter::TreeSitter;
 use editor_text::Text;
@@ -41,12 +45,15 @@ fn absent_library() -> PathBuf {
 fn corpus() -> RegistrationCorpus {
     RegistrationCorpus {
         new: source(fixture::LIBRARY, fixture::SYMBOL),
+        // The real `json`, registered first, incremental.
+        before: Some(GrammarSource {
+            policy: Some(ReparsePolicy::Incremental),
+            ..source(grammars::JSON.library, grammars::JSON.symbol)
+        }),
         overriding: source(fixture::LIBRARY, fixture::OVERRIDING_SYMBOL),
-        // The compiled-in `json` parses it with errors, the fixture to a
-        // section with a pair. The compiled-in `json` also ships highlights
-        // and is incremental, and `overriding` declares no policy, so
-        // `OVERRIDES` sees the registered `json` ship none and reparse
-        // whole.
+        // The real `json` parses it with errors, the fixture to a section
+        // with a pair. `overriding` declares no policy, so `OVERRIDES` sees
+        // the newly registered `json` reparse whole.
         override_text: "[a]\nk = v\n".to_owned(),
         not_found: source(absent_library(), fixture::SYMBOL),
         not_loadable: source(fixture::NOT_A_LIBRARY, fixture::SYMBOL),
@@ -58,14 +65,6 @@ fn corpus() -> RegistrationCorpus {
 #[test]
 fn the_adapter_keeps_the_registration_contract_on_the_fixture_library() {
     assert_eq!(check(TreeSitter::default, &corpus()), [""; 0]);
-}
-
-#[test]
-fn the_fixture_grammar_is_not_compiled_in() {
-    let name = source(fixture::LIBRARY, fixture::SYMBOL).name();
-
-    assert_eq!(name, GrammarName::new(fixture::NAME));
-    assert!(!TreeSitter::default().grammars().contains(&name));
 }
 
 #[test]

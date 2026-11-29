@@ -18,7 +18,15 @@ query and one face, or none, for each of its captures.
 The shipped default (`defaultFaces`) maps each capture name `c` of the face
 vocabulary's syntax captures (`Face.syntaxCaptures`,
 `Editor/Face/Vocabulary.lean`) to the face `syntax.c`. It is computed from
-that list, not copied, so it cannot drift from the vocabulary. A mode's
+that list, not copied, so it cannot drift from the vocabulary. After them
+come markdown's markup captures, each mapped to its `text.` face
+(`Face.markupCaptures`): a heading by its level, `text.emphasis`,
+`text.strong`, `text.literal` (a code span, and only that: a link's title
+is `text.reference`) to `text.code-span`,
+`text.code-block`, `text.uri` and `text.reference` to `text.link`,
+`text.quote`, `text.list-marker` and `text.table-header`. So the default is
+the syntax captures then the markup captures, and a `.md` file opened as
+code is drawn in the markup faces. A mode's
 config (`Mode.SyntaxTree.captures`) is a mapping over it: the mapping a
 capture is looked up in is config's entries, then the default's.
 
@@ -49,11 +57,19 @@ loop hands here as it hands any mode's.
    is exact. It is for every text, so a reload changes it from the next
    buffer whose mode is entered.
 
+Every query is the tree's own: a language entry's, or the one read from a
+declared grammar's directory (`Language.Grammar.treeOf`). The library
+compiles in no grammar and ships no query, so the port's `shippedQuery` is
+never asked (the task `syntax-port-drop-shipped-query`). A tree that names
+no highlights query runs none of the steps below, steps 0 and 1 included:
+the text is detached, as after a refusal, so nothing of the mode before is
+drawn, and ``highlights: `<mode>`: <noHighlights>`` is said in the echo
+area.
+
 Then, with a snapshot of the buffer's text (`TextId.withSnapshot`):
 
 1. `attach` the snapshot with the grammar;
-2. the query's source: the mode's own, or the grammar's shipped highlights
-   (`shippedQuery`);
+2. the query's source: the tree's highlights;
 3. `compile` it, and read its `captureNames`;
 4. `highlight` the snapshot with the query and `faces` of the mode's
    mapping;
@@ -64,17 +80,27 @@ is said in the echo area, ``highlights: `<mode>`: <refusal>``. The mode is
 still set and the command is not refused: a query of config's that does not
 compile keeps no buffer out of its mode.
 
-After highlights that succeeded, four more steps, each its query's source
-the mode's own or the grammar's shipped one:
+After highlights that succeeded, four more steps, each skipped when the
+tree names no query of its kind:
 
-6. **Injections.** The injections query (`noShippedQuery` skips steps 6
-   and 7): compiled, `inject`ed, released.
+6. **Injections.** The tree's injections query (none skips steps 6 and
+   7): compiled, `inject`ed, released.
 7. **Languages.** For each grammar the library has (`grammars`), an
-   `injectLanguage` of its name: its highlights query (the mode's own for
-   the mode's grammar, its shipped one for any other), in the faces of the
+   `injectLanguage` of its name: its highlights query, in the faces of the
    mode's mapping over its capture names (`faces`), so config's capture
-   faces reach embedded code too, and its injections query, if it has one
-   (the mode's own for the mode's grammar); both released after. Names are
+   faces reach embedded code too, and its injections query, if it has one;
+   both released after. For the mode's grammar both are the mode's own.
+   For any other they are those of the tree `injected` gives for the
+   grammar's name; a tree that names no highlights gives no language. The
+   dispatch passes the resolved tree of the language entry naming the
+   grammar (`Language.Grammar.injectedTreeOf`,
+   `Editor/Language/Grammar.lean`): declared queries filled in, the
+   entry's own winning, so a declared or package-shipped grammar's fences
+   are drawn with the queries read from its directory. A grammar for which
+   `injected` gives none (declared and awaiting its answer, or refused and
+   no longer listed) gives no language; once the answer is recorded,
+   injecting again (below) gives it one. With no `injected`, each
+   grammar's bare tree, which names no query, so no language. Names are
    grammar names: an alias (`rs`) names nothing.
 8. **Text objects.** The text objects query: compiled, kept
    (`keep .textObjects`), released.
@@ -99,9 +125,22 @@ replaced. Detaching a text that is not attached does nothing.
 one with a syntax tree. A mode that says nothing of a syntax tree, set over
 one that said nothing either, asks the port nothing.
 
-Pinned by `ModelTest.highlightFaceChecks` (the rule, pure) and
+**Injecting again** (`reinject`) runs steps 6 and 7 alone over a text its
+mode already highlights, with the trees `injected` now gives: the
+dispatch runs it when the `register-grammars` job's command has recorded
+its answers, for each highlighted buffer it does not highlight again from
+scratch, so a fence of a grammar that was awaiting its answer, or that the
+answer replaced, takes the queries the answer gives
+(`Editor/Command/Dispatch.lean`, "Highlighting again"). Nothing is
+detached and the highlights stay. A text that is not attached is asked
+nothing more and nothing is said, since its refusal was said when its mode
+was entered; any other refusal is said as step 6's.
+
+Pinned by `ModelTest.highlightFaceChecks` (the rule, pure),
 `ModelTest.highlightEnterChecks` (on the editor's models, through the
-loop's dispatch).
+loop's dispatch) and `ModelTest.highlightInjectedChecks` (step 7's
+languages of grammars registered at run time, driven from a config's
+install through the `register-grammars` job's command).
 -/
 
 namespace Editor.Highlight
@@ -113,9 +152,11 @@ def defaultRefreshDelay : Nat :=
   500
 
 /-- The shipped default: each capture name of the face vocabulary's syntax
-captures, and its face, `syntax.` and the name. -/
+captures, and its face, `syntax.` and the name; then each of markdown's
+markup captures and its `text.` face (`Face.markupCaptures`). -/
 def defaultFaces : List (String × FaceName) :=
-  Face.syntaxCaptures.toList.map fun (capture, _) => (capture, ⟨s!"syntax.{capture}"⟩)
+  Face.syntaxCaptures.toList.map (fun (capture, _) => (capture, ⟨s!"syntax.{capture}"⟩)) ++
+    Face.markupCaptures.toList
 
 /-- The face the capture `capture` is drawn in, by config's mapping `config`
 over the shipped default (the rule of the module docs); `none` when it draws
@@ -148,22 +189,10 @@ private def say (text : String) : EditorM Unit :=
 private def refreshDelay : EditorM (Option Nat) :=
   ExceptT.lift (Program.request (port := editorPort) (.registry .syntaxRefreshDelay))
 
-/-- The source of the query of `kind` a mode with `syntaxTree` uses: its
-own, `own`, or the one its grammar ships; `none` when it has none and the
-grammar ships none. -/
-def sourceOf (syntaxTree : Mode.SyntaxTree) (own : Option String) (kind : QueryKind) :
-    SyntaxTreeM (Option String) := do
-  match own with
-  | some source =>
-    return some source
-  | none =>
-    try
-      return some (← SyntaxTree.shippedQuery syntaxTree.grammar kind)
-    catch
-    | .noShippedQuery =>
-      return none
-    | refusal =>
-      throw refusal
+/-- What is said, after ``highlights: `<mode>`: ``, when a major mode's
+tree names no highlights query (the module docs). -/
+def noHighlights : String :=
+  "its tree names no highlights query"
 
 /-- `run` with `query`, compiled from `source` for `grammar`, released after
 it, whether `run` was refused or not. -/
@@ -179,23 +208,18 @@ def withQuery {α : Type} (grammar source : String) (run : QueryId → SyntaxTre
     throw refusal
 
 /-- Steps 6 and 7 of the module docs: the text's injections, and a language
-for each grammar the library has. -/
-def injections (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree) : SyntaxTreeM Unit := do
-  let some source ← sourceOf syntaxTree syntaxTree.injections .injections | return
+for each grammar the library has, of the tree `injected` gives for its
+name. -/
+def injections (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree)
+    (injected : String → Option Mode.SyntaxTree := fun grammar => some { grammar }) :
+    SyntaxTreeM Unit := do
+  let some source := syntaxTree.injections | return
   withQuery syntaxTree.grammar source fun query => SyntaxTree.inject snapshot query
   for grammar in ← SyntaxTree.grammars do
     let own := grammar == syntaxTree.grammar
-    let highlights ←
-      if own then
-        sourceOf syntaxTree syntaxTree.highlights .highlights
-      else
-        sourceOf { grammar } none .highlights
-    let some highlights := highlights | continue
-    let injections ←
-      if own then
-        pure (some source)
-      else
-        sourceOf { grammar } none .injections
+    let some tree := if own then some syntaxTree else injected grammar | continue
+    let some highlights := tree.highlights | continue
+    let injections := if own then some source else tree.injections
     withQuery grammar highlights fun query => do
         let names ← SyntaxTree.captureNames query
         let languageFaces := faces syntaxTree.captures names
@@ -207,42 +231,66 @@ def injections (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree) : SyntaxTr
               SyntaxTree.injectLanguage snapshot grammar query languageFaces (some own)
 
 /-- Step 8 or 9 of the module docs: the text keeps its query of `kind`, from
-the mode's own source `own` or the grammar's shipped one. -/
+the tree's own source `own`; nothing when it has none. -/
 def keep (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree) (own : Option String)
     (kind : QueryKind) : SyntaxTreeM Unit := do
-  let some source ← sourceOf syntaxTree own kind | return
+  let some source := own | return
   withQuery syntaxTree.grammar source fun query => SyntaxTree.keep snapshot kind query
 
 /-- Steps 6 to 9 of the module docs, after highlights that succeeded, each
 refusal said in the echo area under the mode's name `mode` and stopping its
-own step alone. -/
-def structural (mode : String) (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree) :
+own step alone; the injected languages' trees by grammar name from
+`injected`. -/
+def structural (mode : String) (snapshot : SnapshotId) (syntaxTree : Mode.SyntaxTree)
+    (injected : String → Option Mode.SyntaxTree := fun grammar => some { grammar }) :
     EditorM Unit := do
   let steps : List (String × SyntaxTreeM Unit) :=
-    [("injections", injections snapshot syntaxTree),
+    [("injections", injections snapshot syntaxTree injected),
       ("text objects", keep snapshot syntaxTree syntaxTree.textObjects .textObjects),
       ("indents", keep snapshot syntaxTree syntaxTree.indents .indents)]
   for (what, step) in steps do
     if let .error refusal← SyntaxTree.lift step then
       say s!"{what}: `{mode}`: {refusal.describe}"
 
+/-- Steps 6 and 7 of the module docs again, alone, for the text `text`
+that a major mode called `mode` with `syntaxTree` already highlights: its
+injections, and a language for each grammar the library has, of the tree
+`injected` gives for its name ("Injecting again", in the module docs).
+The highlights and the parse stay. A text that is not attached (its attach
+was refused when the mode was entered, and said then) is asked nothing
+more and nothing is said; any other refusal is said as step 6's. -/
+def reinject (mode : String) (text : TextId) (syntaxTree : Mode.SyntaxTree)
+    (injected : String → Option Mode.SyntaxTree) : EditorM Unit :=
+  text.withSnapshot fun snapshot => do
+    match ← SyntaxTree.lift (injections snapshot syntaxTree injected) with
+    | .ok () | .error .notAttached =>
+      pure ()
+    | .error refusal =>
+      say s!"injections: `{mode}`: {refusal.describe}"
+
 /-- What setting a major mode with `syntaxTree` asks of the syntax tree port
 for its text `text` (the steps of the module docs): attached with the
 grammar, and highlighted with the query in the faces `faces` gives; or,
 refused, detached, so nothing of the mode before is drawn, and said in the
-echo area under the mode's name `mode`. Never refused itself. -/
-def enter (mode : String) (text : TextId) (syntaxTree : Mode.SyntaxTree) : EditorM Unit := do
+echo area under the mode's name `mode`. A tree that names no highlights
+is detached, asked nothing else, and says `noHighlights` under the mode's
+name. Each
+injected language takes the tree `injected` gives for its grammar's name
+(step 7); by default, the bare tree of the grammar, which names no query.
+Never refused itself. -/
+def enter (mode : String) (text : TextId) (syntaxTree : Mode.SyntaxTree)
+    (injected : String → Option Mode.SyntaxTree := fun grammar => some { grammar }) :
+    EditorM Unit := do
+  let some source := syntaxTree.highlights
+    |
+    do
+      text.withSnapshot fun snapshot => discard (SyntaxTree.lift (SyntaxTree.detach snapshot))
+      say s!"highlights: `{mode}`: {noHighlights}"
   let delay := (← refreshDelay).getD defaultRefreshDelay
   discard (SyntaxTree.lift (SyntaxTree.refreshAfter delay))
   text.withSnapshot fun snapshot => do
       let steps : SyntaxTreeM Unit := do
         SyntaxTree.attach snapshot syntaxTree.grammar
-        let source ←
-          match syntaxTree.highlights with
-          | some source =>
-            pure source
-          | none =>
-            SyntaxTree.shippedQuery syntaxTree.grammar .highlights
         let query ← SyntaxTree.compile syntaxTree.grammar source
         try
           let names ← SyntaxTree.captureNames query
@@ -253,7 +301,7 @@ def enter (mode : String) (text : TextId) (syntaxTree : Mode.SyntaxTree) : Edito
         SyntaxTree.release query
       match ← SyntaxTree.lift steps with
       | .ok () =>
-        structural mode snapshot syntaxTree
+        structural mode snapshot syntaxTree injected
       | .error refusal =>
         discard (SyntaxTree.lift (SyntaxTree.detach snapshot))
         say s!"highlights: `{mode}`: {refusal.describe}"
@@ -265,18 +313,18 @@ def leave (text : TextId) : EditorM Unit :=
   text.withSnapshot fun snapshot => discard (SyntaxTree.lift (SyntaxTree.detach snapshot))
 
 /-- The faces `text` is drawn in under `syntaxTree`, as a readout: the
-captures over the whole text of its highlights query (the tree's own, or
-the grammar's shipped one), each capture's face by the tree's mapping
-(`faceOf`), with its range; a capture that draws nothing is left out. None
-when the text is not attached, or the grammar ships no highlights query and
-the tree gives none; any other refusal of the port is handed back. What
+captures over the whole text of the tree's highlights query, each
+capture's face by the tree's mapping (`faceOf`), with its range; a capture
+that draws nothing is left out. None when the text is not attached, or the
+tree names no highlights query; any other refusal of the port is handed
+back. What
 the headless mode's `highlights` prints (`Editor/Headless.lean`). -/
 def capturedFaces (text : TextId) (syntaxTree : Mode.SyntaxTree) :
     EditorM (Except SyntaxTreeError (Option (Array (FaceName × Nat × Nat)))) := do
   let length := (← text.read).utf8ByteSize
   text.withSnapshot fun snapshot => do
       let read : SyntaxTreeM (Option (Array (FaceName × Nat × Nat))) := do
-        let some source ← sourceOf syntaxTree syntaxTree.highlights .highlights | return none
+        let some source := syntaxTree.highlights | return none
         withQuery syntaxTree.grammar source fun query => do
             let names ← SyntaxTree.captureNames query
             let captures ← SyntaxTree.captures snapshot query 0 length

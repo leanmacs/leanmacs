@@ -3,8 +3,8 @@
 //!
 //! [`check_process`] runs each property's invocation and returns the names
 //! of those whose result is not the one the core assumes. Every program is
-//! one every Unix has (`true`, `false`, `printf`) or an absolute path that
-//! does not exist, and none writes a file.
+//! one every Unix has (`true`, `false`, `printf`, `printenv`) or an absolute
+//! path that does not exist, and none writes a file.
 //!
 //! [`answers`] is what the system does with each of those invocations, so
 //! the same check runs on a [`RecordingProcess`](crate::fake::RecordingProcess)
@@ -34,6 +34,10 @@ pub const NOT_UTF8: &str =
 /// A program that does not exist is [`RunError::Start`].
 pub const MISSING: &str = "a program that does not exist is a Start error";
 
+/// `printenv` of a variable the caller has is [`RunError::Failed`] with
+/// status 1 when the invocation unsets it, and succeeds when it does not.
+pub const UNSET: &str = "a variable the invocation unsets is not in the program's environment";
+
 /// The program of [`MISSING`]: an absolute path nothing is at.
 pub const NO_SUCH_PROGRAM: &str = "/nonexistent/leanmacs-release-contract";
 
@@ -58,13 +62,21 @@ pub fn answers(invocation: &Invocation) -> Result<Vec<u8>, RunError> {
         ("false", None) => Err(RunError::Failed(Some(1))),
         ("printf", Some(PRINTED)) if invocation.captured => Ok(PRINTED.as_bytes().to_vec()),
         ("printf", Some("\\377")) if invocation.captured => Ok(vec![0xff]),
+        ("printenv", Some(name)) if invocation.captured => {
+            if invocation.unset.iter().any(|u| u.to_string_lossy() == name) {
+                Err(RunError::Failed(Some(1)))
+            } else {
+                Ok(b"set\n".to_vec())
+            }
+        }
         _ => Err(RunError::Start(format!("no such program: {program}"))),
     }
 }
 
 /// Runs every property against `process` and returns the names of those
-/// that fail.
-pub fn check_process(process: &mut impl Process) -> Vec<&'static str> {
+/// that fail. `present` names a variable set in the environment the
+/// process's programs inherit, for [`UNSET`].
+pub fn check_process(process: &mut impl Process, present: &str) -> Vec<&'static str> {
     let mut failed = Vec::new();
     if process.run(&Invocation::new("true")) != Ok(Vec::new()) {
         failed.push(RUNS);
@@ -84,6 +96,12 @@ pub fn check_process(process: &mut impl Process) -> Vec<&'static str> {
         Err(RunError::Start(_))
     ) {
         failed.push(MISSING);
+    }
+    let printenv = Invocation::new("printenv").arg(present).captured();
+    if process.run(&printenv.clone().unset(present)) != Err(RunError::Failed(Some(1)))
+        || process.run(&printenv).is_err()
+    {
+        failed.push(UNSET);
     }
     failed
 }
@@ -220,15 +238,15 @@ mod tests {
     #[test]
     fn the_fake_over_the_answers_keeps_the_contract() {
         let mut process = RecordingProcess::new(answers);
-        assert_eq!(check_process(&mut process), Vec::<&str>::new());
+        assert_eq!(check_process(&mut process, "HOME"), Vec::<&str>::new());
     }
 
     #[test]
     fn a_process_that_answers_wrongly_fails_each_property() {
         let mut process = RecordingProcess::new(|_: &Invocation| Ok(b"x".to_vec()));
         assert_eq!(
-            check_process(&mut process),
-            vec![RUNS, FAILS, CAPTURED, NOT_UTF8, MISSING]
+            check_process(&mut process, "HOME"),
+            vec![RUNS, FAILS, CAPTURED, NOT_UTF8, MISSING, UNSET]
         );
     }
 }

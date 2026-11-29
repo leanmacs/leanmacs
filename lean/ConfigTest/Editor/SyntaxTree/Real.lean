@@ -1,5 +1,10 @@
 import ConfigTest.Editor.Headless
+import ConfigTest.Support.Shipped
+import Editor.InputScheme.Test
 import Editor.RealHost
+import Editor.Test.Linked.Services
+import Editor.Test.Linked.Shipped
+import Editor.Test.Linked.Syntax
 
 /-!
 # Config tests: `Editor/SyntaxTree/Real.lean`, the library's syntax service
@@ -18,7 +23,15 @@ and a parse of a highlighted text the library delivers makes the real host
 publish a scene; that a delivered parse publishes one
 scene is the loop's, `ModelTest/Editor/Loop.lean` ("a parse delivered
 leaves the state as it was ... and publishes one scene"). Its helpers,
-`recordedStage` and `withRealRecordedSyntaxTree`, are marked.
+`recordedStage`, `withRealRecordedSyntaxTree` and `registeredTestGrammars`,
+are marked.
+
+**The grammars.** The library compiles in no grammar, so each check first registers the grammars cargo builds for the
+core's tests (`registeredTestGrammars`, over the process's one completion
+pump), and its mode carries its own highlights query: a mode's own tree is
+not resolved against a declaration, and a registered grammar ships none.
+The TOML mode's is the query file in the test grammars' directory, the
+same file the adapter ships, so the faces are the same.
 -/
 
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
@@ -31,6 +44,24 @@ namespace ConfigTest
 
 open Editor
 open Editor.Test.Linked
+
+/-- The mark of `registeredTestGrammars`: it runs a real background service
+(`Editor/RealHost.lean`). -/
+def registeredTestGrammars.realHost : Editor.RealHost :=
+  .service
+
+/-- Registers the test grammars of `context`'s directory on the library's
+syntax service (`registerTestGrammars`), in a job on services over the
+process's one completion pump (`HostContext.fileWaits`): `true` once every
+one registered, and otherwise it throws why, which the check's failure
+names (`saw`). -/
+def registeredTestGrammars (context : Context) : IO Bool := do
+  let services ← Services.over (← context.fileWaits)
+  match ← registerTestGrammars context.testGrammars services.jobs with
+  | .ok () =>
+    return true
+  | .error why =>
+    saw false s!"the test grammars did not register: {why}"
 
 /-- The mark of `recordedStage`: it runs a real background service (`Editor/RealHost.lean`). -/
 def recordedStage.realHost : Editor.RealHost :=
@@ -109,6 +140,8 @@ def parseHighlightedTextLibraryCheck (context : Context) : Check :=
       -- Its waits are its own job's: the job's park, its sleep's wait
       -- recorded (the recorder), and the job's end line.
       withRealRecordedSyntaxTree context fun session recorder published settleShown => do
+        unless ← registeredTestGrammars context do
+          return false
         session.ask [.reload]
         session.ask [.spawn "highlight"]
         -- hang guard: the highlight job's park on its sleep, recorded; only
@@ -135,16 +168,19 @@ def parseHighlightedTextLibraryCheck (context : Context) : Check :=
           return false
         return (← published) > before + 1 }
 
-/-- A config that defines the mode `toml`, whose syntax tree is the
-compiled-in TOML grammar, and the command `open-toml`, which puts a TOML
-table in the scratch text and sets the focused view's major mode to it. -/
-def tomlText : String :=
+/-- A config that defines the mode `toml`, whose syntax tree is the TOML
+grammar registered from the test grammars' directory, drawn with
+`highlights`, and the command `open-toml`, which puts a TOML table in the
+scratch text and sets the focused view's major mode to it. -/
+def tomlText (highlights : String) : String :=
   "def openToml : EditorM Unit := do
   (⟨0⟩ : TextId).insert 0 \"[package]\\nname = \\\"x\\\"\\n\"
   discard <| (⟨0⟩ : ViewId).setMajorMode \"toml\"
 
 def setup : SetupM Unit := do
-  defineMode { name := \"toml\", syntaxTree := some { grammar := \"toml\" } }
+  defineMode { name := \"toml\", syntaxTree := some { grammar := \"toml\", highlights := some " ++
+    highlights.quote ++
+    " } }
   command \"open-toml\" openToml
 "
 
@@ -163,7 +199,10 @@ def highlightsDirectiveCheck (context : Context) : Check :=
       -- fail the run as `undelivered`: seen to bite once by hand, with the
       -- attachment probe answering attached for every text.
       IO.FS.withTempDir fun directory => do
-        writeConfig directory [("init.lean", tomlText)]
+        unless ← registeredTestGrammars context do
+          return false
+        let some highlights := (← context.testGrammars.queriesOf "toml").highlights | return false
+        writeConfig directory [("init.lean", tomlText highlights)]
         let stage ← Stage.new context context.elaborator (Config.Directory.source directory)
         let syntaxTree (snapshots : SnapshotReader) : IO SyntaxTreeHandler := do
           return (← RealSyntaxTree.new snapshots).handle
@@ -185,8 +224,63 @@ def highlightsDirectiveCheck (context : Context) : Check :=
                   "highlights 0: syntax.punctuation 0..1 syntax.type 1..8 syntax.punctuation 8..9 syntax.property 10..20 syntax.type 10..14 syntax.operator 15..16 syntax.string 17..20"])
             s!"failure={repr failure} lines={lines}" }
 
+-- inferred-waits W89: stays (A5: the stage of a real syntax host, whose subject is the library's syntax service; nothing is waited on)
+set_option linter.inferredWait false in
+/-- A check of `realSyntaxChecks`, a declaration of its own. -/
+def realSyntaxStageCheck (context : Context) : Check :=
+  { name :=
+      "the stage of a real syntax host, whose jobs register its grammars and read their queries over the library's services, is a stage over the library's services: a stepped stage refuses it"
+    run :=
+      IO.FS.withTempDir fun directory => do
+        let (stage, _) ←
+          shippedStagedReal TestScheme.scheme context context.testGrammars directory [] none "/"
+              none id #[]
+        let refused ←
+          try
+            discard <| stage.stepped
+            pure false
+          catch _ =>
+            pure true
+        saw refused "Stage.stepped took the real syntax host's stage" }
+
+/-- A check of `realSyntaxChecks`, a declaration of its own. -/
+def registerTestGrammarsRefusalCheck (context : Context) : Check :=
+  { name :=
+      "registering the test grammars from a directory that holds no library answers the first grammar's library, its symbol and the library's refusal"
+    run :=
+      IO.FS.withTempDir fun directory => do
+        let grammars : TestGrammars := { directory }
+        let services ← Services.over (← context.fileWaits)
+        let answer ← registerTestGrammars grammars services.jobs
+        let library := (grammars.library "json").toString
+        let expected :=
+          s!"{library} (tree_sitter_json): {(GrammarError.refused .notFound).describe}"
+        let said :=
+          match answer with
+          | .error why => why
+          | .ok () => "registered"
+        saw (said == expected) s!"{said}, not {expected}" }
+
+-- inferred-waits W89: stays (A5: a real syntax host's registration of its test grammars over the library's syntax service, its subject)
+set_option linter.inferredWait false in
+/-- A check of `realSyntaxChecks`, a declaration of its own. -/
+def refusedTestGrammarsSaidCheck (context : Context) : Check :=
+  { name :=
+      "a real syntax host whose test grammars' directory holds no library ends its register-grammars job ok, and the wait for the test grammars' registration answers the refusal naming the grammar"
+    run :=
+      IO.FS.withTempDir fun empty =>
+        withRealSyntaxTestHost context { directory := empty } [] fun session => do
+          session.ask [.reload]
+          match ← session.testGrammarsRegistered with
+          | .error why =>
+            saw ((why.splitOn "grammar `json`: the grammar was refused:").length > 1) why
+          | .ok () =>
+            saw false "the wait answered the test grammars registered" }
+
 /-- The checks of the library's syntax service under a real host. -/
 def realSyntaxChecks (context : Context) : List Check :=
-  [parseHighlightedTextLibraryCheck context, highlightsDirectiveCheck context]
+  [parseHighlightedTextLibraryCheck context, highlightsDirectiveCheck context,
+    realSyntaxStageCheck context, registerTestGrammarsRefusalCheck context,
+    refusedTestGrammarsSaidCheck context]
 
 end ConfigTest
