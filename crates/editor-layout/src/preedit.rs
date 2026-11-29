@@ -189,7 +189,9 @@ mod tests {
 
     use super::{Composed, compose};
     use crate::face::PREEDIT_FACE;
-    use crate::scene::{Decoration, TextKey, TextRef, View};
+    use crate::scene::{
+        AlignStop, Block, Decoration, Fold, GutterMark, TextKey, TextRef, View, WrapIndent,
+    };
 
     /// A view of `text` with the exclusive selection of `ranges`, given as
     /// anchor and head, and the decorations `decorations` in the face `d`.
@@ -285,6 +287,128 @@ mod tests {
         let backward = compose(&view("abcd", &[(2, 1)], &[]), "xy").unwrap();
         assert_eq!(backward.at, 1);
         assert_eq!(ranges_of(&backward), [(4, 3)]);
+    }
+
+    /// `view`, its cursor at 2, composed with `xy`: an offset before 2
+    /// stays, 2 moves to 4 at a start and stays at a stop, and one after 2
+    /// moves on by 2.
+    fn composed_at_2(view: View) -> Composed {
+        let composed = compose(&view, "xy").unwrap();
+        assert_eq!((composed.at, composed.len), (2, 2));
+        composed
+    }
+
+    /// A view of `abcdef` with its cursor at 2.
+    fn at_2() -> View {
+        view("abcdef", &[(2, 2)], &[])
+    }
+
+    #[test]
+    fn a_blocks_row_at_the_cursor_moves_after_the_preedit() {
+        let block = |before| Block {
+            before,
+            ..Block::default()
+        };
+        let composed = composed_at_2(View {
+            blocks: vec![block(1), block(2), block(3)],
+            ..at_2()
+        });
+        let befores: Vec<usize> = composed.view.blocks.iter().map(|b| b.before).collect();
+        assert_eq!(befores, [1, 4, 5]);
+    }
+
+    #[test]
+    fn a_marks_start_at_the_cursor_moves_after_the_preedit_and_its_stop_there_stays_before_it() {
+        let mark = |start, stop| GutterMark {
+            start,
+            stop,
+            ..GutterMark::default()
+        };
+        let composed = composed_at_2(View {
+            marks: vec![mark(0, 2), mark(2, 4), mark(3, 5)],
+            ..at_2()
+        });
+        let ranges: Vec<(usize, usize)> = composed
+            .view
+            .marks
+            .iter()
+            .map(|m| (m.start, m.stop))
+            .collect();
+        assert_eq!(ranges, [(0, 2), (4, 6), (5, 7)]);
+    }
+
+    #[test]
+    fn a_folds_start_at_the_cursor_moves_after_the_preedit_and_its_stop_there_stays_before_it() {
+        let fold = |start, stop| Fold {
+            start,
+            stop,
+            ..Fold::default()
+        };
+        let composed = composed_at_2(View {
+            folds: vec![fold(0, 2), fold(2, 4), fold(3, 5)],
+            ..at_2()
+        });
+        let ranges: Vec<(usize, usize)> = composed
+            .view
+            .folds
+            .iter()
+            .map(|f| (f.start, f.stop))
+            .collect();
+        assert_eq!(ranges, [(0, 2), (4, 6), (5, 7)]);
+    }
+
+    #[test]
+    fn an_indents_start_at_the_cursor_moves_after_the_preedit_and_its_stop_there_stays_before_it() {
+        let indent = |start, stop| WrapIndent {
+            start,
+            stop,
+            ..WrapIndent::default()
+        };
+        let composed = composed_at_2(View {
+            indents: vec![indent(0, 2), indent(2, 4), indent(3, 5)],
+            ..at_2()
+        });
+        let ranges: Vec<(usize, usize)> = composed
+            .view
+            .indents
+            .iter()
+            .map(|i| (i.start, i.stop))
+            .collect();
+        assert_eq!(ranges, [(0, 2), (4, 6), (5, 7)]);
+    }
+
+    #[test]
+    fn an_align_stop_at_the_cursor_moves_after_the_preedit() {
+        let stop = |offset| AlignStop { offset, x: 0 };
+        let composed = composed_at_2(View {
+            stops: vec![stop(1), stop(2), stop(3)],
+            ..at_2()
+        });
+        let offsets: Vec<usize> = composed.view.stops.iter().map(|s| s.offset).collect();
+        assert_eq!(offsets, [1, 4, 5]);
+    }
+
+    #[test]
+    fn a_second_selection_maps_as_a_typed_insertion_moves_it_and_one_ending_at_the_cursor_does_not_grow()
+     {
+        let second =
+            |anchor, head| Selection::new(vec![SelectionRange::new(anchor, head)], 0).unwrap();
+        let mut shown = at_2();
+        shown
+            .selections
+            .extend([second(0, 2), second(2, 3), second(3, 5)]);
+        let composed = composed_at_2(shown);
+        let ranges: Vec<Vec<(usize, usize)>> = composed.view.selections[1..]
+            .iter()
+            .map(|selection| {
+                selection
+                    .ranges()
+                    .iter()
+                    .map(|range| (range.anchor, range.head))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(ranges, [vec![(0, 2)], vec![(4, 5)], vec![(5, 7)]]);
     }
 
     #[test]
