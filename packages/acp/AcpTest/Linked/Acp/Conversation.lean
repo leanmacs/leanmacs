@@ -960,7 +960,7 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
                 after == revision)
               s!"lines {lines}; starts {starts}; forward {forward}; back {back}; folded {folded}; landed {landed}; shown {shown}" },
     { name :=
-        "the localleader's y puts the code block on the cursor's row, without its fence lines, line-wise into the unnamed register, writing nothing, and off every block says so and leaves the register"
+        "the localleader's y puts the code block on the cursor's row, its placeholder too when folded, without its fence lines, line-wise into the unnamed register, writing nothing, and off every block says so and leaves the register"
       run :=
         withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
           let reply := Editor.Test.Markdown.code.source
@@ -980,6 +980,21 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
           pressLocal session "y"
           let refused ← session.echo
           let kept ← registerOf session
+          -- Another block in the register, then the rust block folded and
+          -- copied from its placeholder row.
+          let some json := rowWhere lines (·.endsWith "{\"a\": 1}") | return false
+          let some rust := rowWhere lines (·.endsWith "fn main() {") | return false
+          unless ← exStepped session s!"{cursorToRow} {json}" do
+            return false
+          pressLocal session "y"
+          let other ← registerOf session
+          unless ← exStepped session s!"{cursorToRow} {rust}" do
+            return false
+          pressRole session Role.toggle
+          let folded ← foldsOf session
+          pressLocal session "y"
+          let fromFold ← session.echo
+          let foldRegister ← registerOf session
           let after ← revisionOf session
           unless ← stopped session do
             return false
@@ -990,8 +1005,13 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
                 says register expected &&
                 says refused s!"{Acp.Conversation.copyCodeName}: no code block at the cursor" &&
                 says kept expected &&
+                !says other expected &&
+                says folded s!"item {messageIndex}: code 1" &&
+                says folded "folded" &&
+                says fromFold s!"{Acp.Conversation.copyCodeName}: copied 3 lines" &&
+                says foldRegister expected &&
                 after == revision)
-              s!"lines {lines}; copied {copied}; register {register}; refused {refused}; kept {kept}; revision {revision} {after}" }]
+              s!"lines {lines}; copied {copied}; register {register}; refused {refused}; kept {kept}; other {other}; folded {folded}; from fold {fromFold}; fold register {foldRegister}; revision {revision} {after}" }]
 
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
