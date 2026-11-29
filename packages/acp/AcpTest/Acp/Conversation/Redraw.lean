@@ -1,3 +1,4 @@
+import Acp.Conversation.Input
 import Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Support.View
@@ -12,13 +13,18 @@ length change, a call asked whole writes the call's item
 (agent-chat-interface phase 3's **criterion 4**, the plan's half), a call
 rewritten keeps its fold's key, so a toggled fold stays toggled once the
 buffer merges it (**criterion 1**, the plan's half), a usage event the header
-alone, a pushed item one insertion at the held text's end, no change no
-write, and the whole text for a record that disagrees with the held
-length, holds another count of items or is another conversation's, and
-for a next with fewer items than the previous.
+alone, a pushed item one insertion at the transcript's end, before the
+input region's marker, no change no write, and the whole text for a record
+that with the marker disagrees with the generated part's length (one whose
+length alone is it, as a buffer without the marker would have, among
+them), holds another count of items or is another conversation's, and
+for a next with fewer items than the previous. `whole` writes the render
+then the marker over the generated part (agent-chat-interface phase 7).
 Stepping through a session's events, a usage event, a long tool call, two
 calls asked whole and a permission settled, the plan's writes applied with `RichText.splice` give
-exactly the whole render, text and every part, for the default view and
+exactly the whole render followed by the marker, text and every part
+(phase 7's **criterion 6**, the plan's half: no write reaches past the
+marker), for the default view and
 for a styled one, and the map of rows from the extents is the whole
 render's, the items it wrote those `renders` names, and the same for the
 default view handed rendered Markdown (`markdownish`). `renders` names the
@@ -122,7 +128,9 @@ def incremental (view : ConversationView) (lookup : Lookup := fun _ => Rendered.
       shown := made.shown
       previous := next
       let (rendered, map) := render view (lookup next) next
-      unless held == rendered && rowMap next shown == map && made.shown.wrote == named do
+      unless
+        held == rendered.append Input.marker && rowMap next shown == map &&
+          made.shown.wrote == named do
         return false
     return true
 
@@ -197,23 +205,50 @@ def redrawChecks : List Check :=
               made.shown.wrote.isEmpty &&
               made.shown.wroteHeader)
             s!"{repr made}" },
-    { name := "a pushed item plans one insertion at the held text's end"
+    { name :=
+        "a pushed item plans one insertion at the transcript's end, before the input region's marker, not at the generated part's end"
       run := do
         let length := (wholeText defaultView talked).text.utf8ByteSize
         let made := planFrom defaultView talked (talked.noted "session stopped")
+        let transcriptEnd := length - Input.markerBytes
         saw
             ((made.writes.map fun write => (write.start, write.stop, write.piece.text)) ==
-                #[(length, length, "-- session stopped\n")] &&
+                #[(transcriptEnd, transcriptEnd, "-- session stopped\n")] &&
               made.shown.wrote == #[4] &&
               made.shown.items.size == 5)
             s!"{repr made}" },
+    { name :=
+        "whole's one write is the render's description followed by the input region's marker, over the generated part from 0 to its end"
+      run := do
+        let made := whole defaultView Rendered.none talked 40
+        let (rendered, _) := render defaultView Rendered.none talked
+        saw
+            ((made.writes.map fun write => (write.start, write.stop, write.piece)) ==
+                #[(0, 40, rendered.append Input.marker)] &&
+              made.shown.length == rendered.text.utf8ByteSize)
+            s!"{repr made}" },
+    { name :=
+        "a record whose length and the marker's make the generated part's agrees and plans item by item; one whose length alone makes it, as a buffer without the marker would, plans whole"
+      run := do
+        let shown := shownOf defaultView talked
+        let next := talked.noted "x"
+        let withMarker :=
+          plan defaultView Rendered.none talked shown next (shown.length + Input.markerBytes)
+        let without := plan defaultView Rendered.none talked shown next shown.length
+        saw
+            (shown.agrees talked next (shown.length + Input.markerBytes) &&
+              !shown.agrees talked next shown.length &&
+              withMarker.shown.wrote == #[4] &&
+              !withMarker.shown.wroteHeader &&
+              without.writes == (whole defaultView Rendered.none next shown.length).writes)
+            s!"{repr withMarker}; {repr without}" },
     { name := "no change plans no write"
       run := do
         let made := planFrom defaultView talked talked
         saw (made.writes.isEmpty && made.shown.wrote.isEmpty && !made.shown.wroteHeader)
             s!"{repr made}" },
     { name :=
-        "a record that disagrees with the held length, or holds another count of items, plans the whole text"
+        "a record that disagrees with the generated part's length, or holds another count of items, plans the whole text"
       run := do
         let length := (wholeText defaultView talked).text.utf8ByteSize
         let shown := shownOf defaultView talked
@@ -299,7 +334,7 @@ def redrawChecks : List Check :=
         let holds (view : ConversationView) : Bool :=
           let made := planFrom view promptedExample next
           let (rendered, map) := render view Rendered.none next
-          applied (wholeText view promptedExample) made.writes == rendered &&
+          applied (wholeText view promptedExample) made.writes == rendered.append Input.marker &&
             rowMap next made.shown == map &&
             made.writes.size == 2 &&
             made.shown.wrote == #[1, 2, 3] &&

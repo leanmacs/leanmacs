@@ -184,9 +184,34 @@ def revisionProbe : String :=
   "test-probe-revision"
 
 /-- The name of the check's command that puts the focused view's cursor at
-the start of the row its words name, or of the last row for `end`. -/
+the start of the row its words name; for `end`, of the transcript's last
+line, the row before the input region's marker in a conversation buffer
+(the last row in any other); for `input`, at the text's end, the input
+region's; for `input <n>`, `n` bytes into the region; for `marker`, on the
+marker's last byte, one before the region. -/
 def cursorToRow : String :=
   "test-cursor-to-row"
+
+/-- The name of the check's command that says, in the echo area, the
+focused buffer's input region: `input: from <generated part's end>, length
+<text's byte length>, text <the region, `regionText`>, head <bytes into the
+region, or before <bytes before it>>, parts <k>`, `k` the count of the
+buffer's spans, links, folds, stops and indents that reach past the
+region's start. -/
+def inputProbe : String :=
+  "test-probe-input"
+
+/-- The name of the check's command that replaces the bytes of the focused
+buffer's text its first two words name with the rest of its words, joined
+by spaces, through the text port, as a command's edit: so the core's
+read-only guard looks at it (`Editor/Command/Dispatch.lean`). -/
+def editName : String :=
+  "test-edit"
+
+/-- The name of the check's command that drops the extents record of the
+focused buffer's conversation, so its next redraw writes it whole. -/
+def dropShownName : String :=
+  "test-drop-shown"
 
 /-- The name of the check's command that says, in the echo area, the
 focused view's cursor row: `cursor: <row>`. -/
@@ -210,6 +235,11 @@ focused buffer's spans, links and folds, each `<start>-<stop>`:
 words, the spans of that face alone. -/
 def partsProbe : String :=
   "test-probe-parts"
+
+/-- An input region's text as `test-probe-input` says it: in brackets, each
+line feed written ` | `. -/
+def regionText (region : String) : String :=
+  s!"[{" | ".intercalate (region.splitOn "\n")}]"
 
 /-- Ranges as a probe says them: `<start>-<stop>`, `, ` between two. -/
 def rangesText (ranges : Array (Nat × Nat)) : String :=
@@ -355,8 +385,9 @@ its marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says the
 extents record of the conversation `n`, or the focused buffer's;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
 focused buffer's text revision and its edits since a revision;
-`test-cursor-to-row <row|end>` and `test-probe-cursor`, which place the
-focused view's cursor on a row and say its row; `test-probe-head`, which
+`test-cursor-to-row <row|end|input [n]|marker>` and `test-probe-cursor`,
+which place the focused view's cursor on a row, the transcript's last line,
+into the input region or on the marker's last byte, and say its row; `test-probe-head`, which
 says the byte its cursor's head is at; `test-probe-register`, which says
 the unnamed register, line-wise or not, and its text; `test-probe-parts [face]`,
 which says the focused buffer's spans, or those of one face, links and
@@ -385,8 +416,13 @@ agent's first row of the focused agents list (`Acp.Table.rowOf`); and
 where commands cannot run; `test-jump-back`, which moves the focused view
 one step back through its jump list (`Jumps.move view (-1)`), the core
 call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
-scheme binds no jump key; and `test-probe-prompt`, which says the open
-prompt's label. -/
+scheme binds no jump key; `test-probe-prompt`, which says the open
+prompt's label; `test-probe-input`, which says the focused buffer's input
+region, where the cursor's head is against it and how many parts reach
+into it; `test-edit <start> <stop> <text>`, which replaces a range of the
+focused buffer's text as a command's edit, so the core's read-only guard
+looks at it; and `test-drop-shown`, which drops the focused conversation's
+extents record, so its next redraw is whole. -/
 def probePackage : Package :=
   { name := "acp-test"
     setup := do
@@ -480,17 +516,56 @@ def probePackage : Package :=
           message s!"changes: [{", ".intercalate edits}]"
       exCommand changesProbe changesProbe (takes := .text)
       commandWith cursorToRow fun call => do
+          let id := call.target.window.buffer
           let text := call.target.buffer.text
-          let row ←
+          let offset ←
             match wordsOf call with
             | ["end"] =>
-              pure ((← text.lineCount) - 1)
+              let (count, _) ←
+                Acp.Generated.followedLines id text Acp.Conversation.Input.markerBytes
+              text.offsetOf ⟨count - 1, 0⟩
+            | ["input"] =>
+              text.byteLength
+            | ["input", bytes] =>
+              pure ((← id.generatedEnd text) + bytes.toNat?.getD 0)
+            | ["marker"] =>
+              pure ((← id.generatedEnd text) - 1)
             | [word] =>
-              pure (word.toNat?.getD 0)
+              text.offsetOf ⟨word.toNat?.getD 0, 0⟩
             | _ =>
               return
-          Jumps.placeCursor call.target.window.id (← text.offsetOf ⟨row, 0⟩)
+          Jumps.placeCursor call.target.window.id offset
       exCommand cursorToRow cursorToRow (takes := .text)
+      commandWith inputProbe fun call => do
+          let id := call.target.window.buffer
+          let text := call.target.buffer.text
+          let some buffer := (← editorState).buffer? id | message "input: none"
+          let start ← id.generatedEnd text
+          let length ← text.byteLength
+          let region ← text.slice start length
+          let head ←
+            match ← Links.headOf call with
+            | some head =>
+              pure (if start ≤ head then s!"{head - start}" else s!"before {start - head}")
+            | none =>
+              pure "none"
+          let past (stop : Nat) : Bool := start < stop
+          let parts :=
+            (buffer.spans.filter (past ·.stop)).size + (buffer.links.filter (past ·.stop)).size +
+              (buffer.folds.filter (past ·.stop)).size +
+              (buffer.stops.filter (start ≤ ·.offset)).size +
+              (buffer.indents.filter (past ·.stop)).size
+          message
+              s!"input: from {start}, length {length}, text {regionText region}, head {head}, parts {parts}"
+      commandWith editName fun call => do
+          let start :: stop :: rest := wordsOf call | return
+          let some start := start.toNat? | return
+          let some stop := stop.toNat? | return
+          call.target.buffer.text.replaceRange start stop (" ".intercalate rest)
+      exCommand editName editName (takes := .text)
+      commandWith dropShownName fun call => do
+          let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
+          Acp.Conversation.dropShown conversation.number
       commandWith cursorProbe fun call => do
           let row ← Acp.Generated.cursorRow call.target.window.id call.target.buffer.text
           message s!"cursor: {(row.map toString).getD "none"}"
@@ -673,10 +748,27 @@ def bufferLines (session : Session) (start : String) : IO (Array String) := do
             return ((text.splitOn "\n").toArray.popWhile (·.isEmpty))
   return #[]
 
-/-- The text the scene shows in a view of the conversation buffer, a line a
-row: the first view whose text starts as a conversation's header does. -/
-def conversationLines (session : Session) : IO (Array String) :=
-  bufferLines session s!"{Acp.defaultAgent} in "
+/-- The rows of `lines` before the last that starts with the input region's
+marker, and the rows from it on; all of `lines` and none when no row
+starts with it. -/
+def splitAtMarker (lines : Array String) : Array String × Array String :=
+  let marker := Acp.Conversation.Input.marker.text
+  let rows := (List.range lines.size).filter fun row => (lines[row]?.getD "").startsWith marker
+  match rows.getLast? with
+  | some row => (lines.extract 0 row, lines.extract row lines.size)
+  | none => (lines, #[])
+
+/-- The transcript the scene shows in a view of the conversation buffer, a
+line a row: the first view whose text starts as a conversation's header
+does, its rows before the input region's marker. -/
+def conversationLines (session : Session) : IO (Array String) := do
+  return (splitAtMarker (← bufferLines session s!"{Acp.defaultAgent} in ")).1
+
+/-- The input area the scene shows in a view of the conversation buffer, a
+line a row: the marker's row, the region's first, then the region's
+others. -/
+def inputLines (session : Session) : IO (Array String) := do
+  return (splitAtMarker (← bufferLines session s!"{Acp.defaultAgent} in ")).2
 
 /-- Opens the marker file, starts a session and steps to rest: the session
 open and its job parked on `next`. -/

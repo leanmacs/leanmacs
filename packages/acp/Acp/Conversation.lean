@@ -1,4 +1,5 @@
 import Acp.ClaudeCode
+import Acp.Conversation.Input
 import Acp.Conversation.Navigate
 import Acp.Conversation.OpenUrl
 import Acp.Conversation.Redraw
@@ -40,6 +41,16 @@ its name, so this module imports nothing of the crate's binding
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
   is shown at once, and labelled with its turn by the service's reply.
+- **`agent-send-input`** (localleader `s`), in a conversation buffer: sends
+  the input region's text, trimmed of surrounding whitespace, as
+  `agent-prompt` sends a prompt (`sendPrompt`, one path), so its refusals
+  are `agent-prompt`'s, word for word; once the order started, the region
+  is emptied. A blank region says there is no prompt. On any refusal the
+  region is left as it was (`Acp/Conversation/Input.lean`).
+- **`agent-activate`**, the mode's `activate`: with the cursor in the input
+  area, the marker's row or the region, it runs `agent-send-input`;
+  anywhere else `agent-follow-call`, whose messages it keeps. It has no ex
+  name.
 - **`agent-answer <ticket> <option-id>`**: answers a pending permission
   request with one of the options it offered, and refuses anything else
   without sending; once the service took the answer the ticket is shown
@@ -50,7 +61,8 @@ its name, so this module imports nothing of the crate's binding
 - **`agent-cancel`**: cancels the turn in flight, or says there is none.
 - **`agent-stop`**: cancels the session's job by its key, which ends its
   child, and notes `session stopped`.
-- **`agent-follow-call`**, the mode's `activate`: follows the location of
+- **`agent-follow-call`**, which the mode's `activate` runs off the input
+  area: follows the location of
   the tool call on the cursor's row as its span does (`callTarget`,
   through `Links.followTarget`), so the place it leaves goes on the jump
   list and the file is visited in the editor. It is how `RET` follows a
@@ -130,10 +142,25 @@ rendered Markdown (`Acp/Conversation/Rendered.lean`): before each write the
 items it writes (`Redraw.renders`) are rendered through the core's
 rendered-markdown view, each item's document kept on the buffer under
 `item <i>` and extended on a chunk, so a streamed reply renders only its
-tail's blocks; a refused parse shows the text as it is. Around each write, a view whose cursor
-is on the last line, or the empty row after it, follows the end; every
-other keeps its cursor's row. Closing it cancels the session's job and
-drops its conversation and its record (`BuffersApi.Closing`).
+tail's blocks; a refused parse shows the text as it is.
+
+The transcript is followed by the input region's marker, `-- prompt: `,
+with no line feed, the last of the generated part, and the buffer's
+editable tail starts at the marker's end (`makeBuffer` gives it a tail from
+0, which the first write moves there): the input region is whatever the
+user types after the marker (agent-chat-interface phase 7;
+`Acp/Conversation/Input.lean`). The transcript is planned over the
+generated part's end (`BufferId.generatedEnd`), new items inserted before
+the marker, so no write reaches the region, and the region keeps its text
+across every write. It is never rendered as Markdown and holds no part.
+
+Around each write, a view whose cursor is on the transcript's last line
+follows the transcript's end; one in the input area, on the marker's row
+or in the region, stays where it was against the region; every other keeps
+its cursor's row, clamped to the transcript (`Acp.Generated.keepingCursors`,
+its `trailer` the marker). Closing it cancels the session's job and drops
+its conversation and its record (`BuffersApi.Closing`); the region's
+unsent text goes with it.
 
 The conversations and their records are kept in unscoped stores (`store`,
 `shownStore`, `Acp/Conversation/Store.lean`), so they survive a reload of
@@ -201,6 +228,15 @@ def startName : String :=
 /-- The name of the command that sends a prompt. -/
 def promptName : String :=
   "agent-prompt"
+
+/-- The name of the command that sends the input region's text as a prompt. -/
+def sendInputName : String :=
+  "agent-send-input"
+
+/-- The name of the conversation mode's `activate`: it sends the input
+region in the input area and follows the tool call on the row elsewhere. -/
+def activateName : String :=
+  "agent-activate"
 
 /-- The name of the command that cancels the turn in flight. -/
 def cancelName : String :=
@@ -272,25 +308,58 @@ since `previous`, as the buffer's record says it shows it
 (`Redraw.whole`), and keeps the record of what it then shows. The prompts
 and messages it writes (`Redraw.renders`) are rendered as Markdown first,
 each from the document the buffer keeps for it
-(`Acp/Conversation/Rendered.lean`). A view whose cursor is on the last
-line, or the empty row after it, follows the end; every other keeps its
-cursor's row, clamped to the text. -/
+(`Acp/Conversation/Rendered.lean`). Its plan is over the generated part,
+the transcript then the input region's marker, so the region is never
+written. A view whose cursor is on the transcript's last line follows its
+end, one in the input area stays where it was against the region, and
+every other keeps its cursor's row, clamped to the transcript. -/
 def redraw (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
   let some index := conversation.buffer | return
   let id : BufferId := ⟨index⟩
   let .ok text ← id.text | return
-  let heldLength ← text.byteLength
+  let generatedLength ← id.generatedEnd text
   let view ← chosenView
   let record ← shown? conversation.number
   let rendered ←
-    Rendered.renderItems id conversation (Redraw.renders previous record conversation heldLength)
+    Rendered.renderItems id conversation
+        (Redraw.renders previous record conversation generatedLength)
   let made :=
     match previous, record with
-    | some before, some shown => Redraw.plan view rendered before shown conversation heldLength
-    | _, _ => Redraw.whole view rendered conversation heldLength
+    | some before, some shown => Redraw.plan view rendered before shown conversation generatedLength
+    | _, _ => Redraw.whole view rendered conversation generatedLength
   Generated.splice id (made.writes.map fun write => (write.start, write.stop, write.piece))
-      (follow := true)
+      (follow := true) (trailer := Input.markerBytes)
   saveShown made.shown
+
+/-- Makes a conversation buffer called `name` in `workspace` (the module
+docs): read-only, with an editable tail from 0, which its first write moves
+to the input region's marker's end, and in the mode `agent-conversation`.
+None when the buffer could not be made. -/
+def makeBuffer (name : String) (workspace : Workspace) : EditorM (Option BufferId) := do
+  let .ok id ← createBuffer name "" | return none
+  discard <| id.setReadOnly true
+  discard <| id.setEditableFrom (some 0)
+  Workspace.setBufferWorkspace id workspace.location
+  discard <| id.setMajorMode modeName
+  return some id
+
+/-- The input region of the buffer `id` (`Acp/Conversation/Input.lean`):
+the byte it starts at, the generated part's end, and its text; none for a
+buffer with no editable tail. -/
+def Input.regionOf (id : BufferId) : EditorM (Option (Nat × String)) := do
+  let some buffer := (← editorState).buffer? id | return none
+  if buffer.editableFrom.isNone then
+    return none
+  let start ← id.generatedEnd buffer.text
+  return some (start, ← buffer.text.slice start (← buffer.text.byteLength))
+
+/-- Replaces the input region of the buffer `id` with `text`, as a
+command's edit, which starts at the boundary and so is the tail's; nothing
+for a buffer with no editable tail. -/
+def Input.replaceRegion (id : BufferId) (text : String) : EditorM Unit := do
+  let some (start, _) ← Input.regionOf id | return
+  let .ok held ← id.text | return
+  held.replaceRange start (← held.byteLength) text
 
 /-- Applies `change` to the conversation `number`, keeps it and writes its
 buffer again, from what changed; nothing for a conversation there is none
@@ -514,12 +583,9 @@ def startCommand (call : Call) : EditorM Unit := do
   let started : Conversation := { number, agent := agent.name, location := workspace.location }
   discard <| Acp.Table.add { id := number, agent := agent.name, location := workspace.location }
   let started := started.noted s!"starting {agent.name} in {started.root}"
-  let .ok id ←
-    createBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
-        "" | message s!"{startName}: the conversation buffer could not be made"
-  discard <| id.setReadOnly true
-  Workspace.setBufferWorkspace id workspace.location
-  discard <| id.setMajorMode modeName
+  let some id ←
+    makeBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
+        workspace | message s!"{startName}: the conversation buffer could not be made"
   let started := { started with buffer := some id.index }
   save started
   redraw none started
@@ -543,6 +609,23 @@ def ofCall? (name : String) (call : Call) : EditorM (Option Conversation) := do
     message s!"{name}: {call.target.buffer.name} is not a conversation buffer"
     return none
 
+/-- Sends `text` as `conversation`'s prompt, or says under `agent-prompt`
+why it may not be: the session is not open yet, or a turn is in flight.
+Once its order started, the prompt is shown. Whether it started: the one
+path of `agent-prompt` and `agent-send-input`. -/
+def sendPrompt (conversation : Conversation) (text : String) : EditorM Bool := do
+  if conversation.session.isNone then
+    message s!"{promptName}: the session is not open yet"
+    return false
+  if conversation.busy then
+    message s!"{promptName}: a turn is in flight"
+    return false
+  if ← sendOrder promptName conversation (.prompt text) then
+    update conversation.number (·.prompted text)
+    Acp.Table.change conversation.number #[.prompted]
+    return true
+  return false
+
 /-- `agent-prompt` (the module docs): the text is its first argument; an
 answer of its prompt comes back with `true` after it. -/
 def promptCommand (call : Call) : EditorM Unit := do
@@ -550,7 +633,7 @@ def promptCommand (call : Call) : EditorM Unit := do
   match call.arguments with
   | .str text :: rest =>
     if !text.trimAscii.isEmpty then
-      send conversation text
+      discard <| sendPrompt conversation text
     else
       if rest matches .bool true :: _ then
         message s!"{promptName}: no prompt"
@@ -563,17 +646,19 @@ where
   `agent-prompt`. -/
   ask : EditorM Unit :=
     discard <| prompt promptLabel { command := promptName, arguments := [.bool true] }
-  /-- Sends `text` as the conversation's prompt, unless it may not be. -/
-  send (conversation : Conversation) (text : String) : EditorM Unit := do
-    if conversation.session.isNone then
-      message s!"{promptName}: the session is not open yet"
-    else
-      if conversation.busy then
-        message s!"{promptName}: a turn is in flight"
-      else
-        if ← sendOrder promptName conversation (.prompt text) then
-          update conversation.number (·.prompted text)
-          Acp.Table.change conversation.number #[.prompted]
+
+/-- `agent-send-input` (the module docs): sends the input region's text,
+trimmed (`Input.promptOf?`), as `agent-prompt` sends a prompt, its
+refusals `agent-prompt`'s, and once the order started empties the region.
+A blank region says there is no prompt; on any refusal the region is left
+as it was. -/
+def sendInputCommand (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? sendInputName call | return
+  let id := call.target.window.buffer
+  let some (_, region) ← Input.regionOf id | message s!"{promptName}: no prompt"
+  let some text := Input.promptOf? region | message s!"{promptName}: no prompt"
+  if ← sendPrompt conversation text then
+    Input.replaceRegion id ""
 
 /-- Answers the permission request `ticket` of `conversation` with the
 option `optionId`, the user's answer, or says under `name` why not: the
@@ -712,12 +797,10 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
     | some index =>
       pure (BufferId.mk index)
     | none =>
-      let .ok id ← createBuffer (state.freeName s!"*agent: {record.agent} {workspace.label}*") "" |
+      let some id ←
+        makeBuffer (state.freeName s!"*agent: {record.agent} {workspace.label}*") workspace |
         message s!"{visitName}: the conversation buffer could not be made"
         return
-      discard <| id.setReadOnly true
-      Workspace.setBufferWorkspace id workspace.location
-      discard <| id.setMajorMode modeName
       pure id
   let resumed := { resumed with buffer := some id.index }
   save resumed
@@ -815,6 +898,23 @@ def followCallCommand (call : Call) : EditorM Unit := do
     message s!"{followCallName}: {path} is not an absolute path, so it cannot be opened"
   | none, none =>
     message s!"{followCallName}: the tool call names no file"
+
+/-- `agent-activate`, the conversation mode's `activate` (the module docs):
+with the cursor's head in the input area, at or after the transcript's end
+(`Input.inInput`), sends the region (`sendInputCommand`); anywhere else
+follows the tool call on its row (`followCallCommand`), so its messages are
+`agent-follow-call`'s. -/
+def activateCommand (call : Call) : EditorM Unit := do
+  let text := call.target.buffer.text
+  let (_, transcriptEnd?) ← Generated.followedLines call.target.window.buffer text Input.markerBytes
+  match ← Links.headOf call, transcriptEnd? with
+  | some head, some transcriptEnd =>
+    if Input.inInput head transcriptEnd then
+      sendInputCommand call
+    else
+      followCallCommand call
+  | _, _ =>
+    followCallCommand call
 
 /-- `agent-show-output <id>` (the module docs): shows the tool call `id` of
 the conversation of the call's buffer whole. -/
@@ -952,27 +1052,30 @@ def closing (id : BufferId) : EditorM Unit := do
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
 
-/-- The conversation buffer's major mode: `activate` follows the location of
-the tool call on the cursor's row, `nextItem` and `previousItem` move to
-the next and previous turn, the localleader's `p`, `c` and `k` prompt,
-cancel and stop, and its `]`, `[` and `y` move to the next and previous
-code block and copy the one at the cursor. Its tool calls are folded and
-unfolded by the core's folds mode, whose `toggle` goes before this mode's
-keymaps in a buffer with foldable ranges. -/
+/-- The conversation buffer's major mode: `activate` sends the input region
+in the input area and elsewhere follows the location of the tool call on
+the cursor's row (`agent-activate`), `nextItem` and `previousItem` move to
+the next and previous turn, the localleader's `p`, `s`, `c` and `k`
+prompt, send the input region, cancel and stop, and its `]`, `[` and `y`
+move to the next and previous code block and copy the one at the cursor.
+Its tool calls are folded and unfolded by the core's folds mode, whose
+`toggle` goes before this mode's keymaps in a buffer with foldable
+ranges. -/
 def conversationMode : Editor.Mode :=
   { name := modeName
     roles :=
-      [(Role.activate, followCallName), (Role.nextItem, nextTurnName),
+      [(Role.activate, activateName), (Role.nextItem, nextTurnName),
         (Role.previousItem, previousTurnName)]
     locals :=
-      [("p", promptName), ("c", cancelName), ("k", stopName), ("]", nextCodeName),
-        ("[", previousCodeName), ("y", copyCodeName)]
+      [("p", promptName), ("s", sendInputName), ("c", cancelName), ("k", stopName),
+        ("]", nextCodeName), ("[", previousCodeName), ("y", copyCodeName)]
     roleDescs :=
-      [(Role.activate, "follow the tool call's location"), (Role.nextItem, "next turn"),
-        (Role.previousItem, "previous turn")]
+      [(Role.activate, "send the input region, or follow the tool call's location"),
+        (Role.nextItem, "next turn"), (Role.previousItem, "previous turn")]
     localDescs :=
-      [("p", "prompt the agent"), ("c", "cancel the turn"), ("k", "stop the session"),
-        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block")] }
+      [("p", "prompt the agent"), ("s", "send the input region"), ("c", "cancel the turn"),
+        ("k", "stop the session"), ("]", "next code block"), ("[", "previous code block"),
+        ("y", "copy the code block")] }
 
 /-- The agents list's major mode: the localleader's `o` visits the agent on
 the cursor's row. -/
@@ -1003,6 +1106,8 @@ def setup : SetupM Unit := do
   Extension.add AgentsApi.PermissionPolicy.ask
   commandWith startName startCommand
   commandWith promptName promptCommand
+  commandWith sendInputName sendInputCommand
+  commandWith activateName activateCommand
   commandWith answerName answerCommand
   commandWith cancelName cancelCommand
   commandWith stopName stopCommand
@@ -1032,6 +1137,7 @@ def setup : SetupM Unit := do
   Extension.add ({ name := "acp", closing } : BuffersApi.Closing)
   exCommand startName startName (takes := .text)
   exCommand promptName promptName (takes := .text)
+  exCommand sendInputName sendInputName
   exCommand answerName answerName (takes := .text)
   exCommand cancelName cancelName
   exCommand stopName stopName

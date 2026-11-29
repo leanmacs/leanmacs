@@ -1,6 +1,7 @@
 import AcpTest.Acp.ClaudeCode
 import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
+import AcpTest.Acp.Conversation.Input
 import AcpTest.Acp.Conversation.Navigate
 import AcpTest.Acp.Conversation.OpenUrl
 import AcpTest.Acp.Conversation.Redraw
@@ -58,6 +59,11 @@ test modules and runs their checks:
   and a tool call's across its own rewrite,
   and which map of rows and which item starts a command reads, the
   record's or a fresh render's (`Acp/Conversation/Redraw.lean`);
+- `inputChecks`: the input region's pure rules: the marker, with no line
+  feed and one turn-marker span that stops at its end, the input area at
+  and after the transcript's end, and the prompt a region sends, trimmed,
+  its Markdown syntax kept, none for a blank region
+  (`Acp/Conversation/Input.lean`);
 - `navigateChecks`: where a conversation's turns and code blocks are, the
   moves between them, never wrapping, the code block at the cursor and
   its copy, line-wise without its fence lines, and a wrapping config
@@ -105,6 +111,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++
+    AcpTest.inputChecks ++
     AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
     AcpTest.referencesChecks ++

@@ -30,7 +30,9 @@ rest.
   when it is first visited, with its history shown; a second visit loads
   nothing, and the resumed session is live: working while its new
   process's turn 1 is in flight, though turn 1 ended before the restart,
-  and stalled at the stall timeout.
+  and stalled at the stall timeout. A session resumed into a new buffer
+  ends with an empty editable input region after its marker, as a started
+  one does (agent-chat-interface phase 7's criterion 1, on resume).
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
@@ -392,6 +394,33 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
               s!"1|sess-0001|Example title|claude-code|/work/example|working|{activity}|-"
             saw (working == line "Run the tests" && before == working && stalled == line "unknown")
                 s!"working {working}; before {before}; stalled {stalled}" },
+    { name :=
+        "a session resumed into a new buffer ends with an editable input region: empty, after the marker, at the text's end"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model false do
+          return false
+        withStateHost context packages Fake.resumable model fun session _ _ => do
+            restored session
+            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
+              return false
+            settledAfter session
+            session.ask [.run inputProbe]
+            let probed ← session.echo
+            let area ← inputLines session
+            let lines ← conversationLines session
+            unless ← typedInput session "hi" do
+              return false
+            let typed ← inputOf session
+            let after ← conversationLines session
+            let start := numberAfter probed "from "
+            saw
+                (start.isSome && start == numberAfter probed "length " && regionHolds probed "" &&
+                  area == #["-- prompt: "] &&
+                  lines.extract 5 13 == resumedLines &&
+                  regionHolds typed "hi" &&
+                  after == lines)
+                s!"probe {probed}; area {area}; lines {lines}; typed {typed}; after {after}" },
     { name :=
         "a load the agent refuses is noted and recorded as the session's end, and the next visit tries it again in the same buffer"
       run := do

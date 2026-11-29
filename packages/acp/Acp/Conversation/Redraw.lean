@@ -1,3 +1,4 @@
+import Acp.Conversation.Input
 import Acp.Conversation.Render
 import Editor.Value
 
@@ -19,16 +20,24 @@ the items `renders` names. A changed message is still written over its
 whole extent: only its rendering is incremental, its blocks before the
 tail kept by its document (`Acp/Conversation/Rendered.lean`).
 
-- **`renders previous shown next heldLength`** names the items a redraw
+Each call that plans takes the generated part's length, `generatedLength`
+(`BufferId.generatedEnd`): the transcript, the header and the items, then
+the input region's marker (`Input.marker`, `Acp/Conversation/Input.lean`).
+The record holds the transcript alone, as the marker is a constant, so the
+transcript's end is `generatedLength - Input.markerBytes`. The input region
+after the marker is the core's editable tail, which no write reaches.
+
+- **`renders previous shown next generatedLength`** names the items a redraw
   writes: every item when there is no previous, no record or a record
   that disagrees (`whole`), and otherwise each held item that changed,
   then each new one. `plan` writes exactly these and records them
   (`Shown.wrote`), so one definition says both what is rendered and what
   is written.
-- **`whole view rendered conversation heldLength`** is one write of the whole
-  description (`render`) over the held text, every item and the header
-  marked written: the first write of a buffer, a resume, and the fallback.
-- **`plan view rendered previous shown next heldLength`** renders only what changed
+- **`whole view rendered conversation generatedLength`** is one write of the
+  whole description (`render`) followed by the marker over the generated
+  part, every item and the header marked written: the first write of a
+  buffer, a resume, and the fallback.
+- **`plan view rendered previous shown next generatedLength`** renders only what changed
   between the conversation before and after a change. Item `i` changed when
   it is new, when it differs from the one before, or when it is a tool call
   the user has since asked to see whole (`whole`); the header changed when
@@ -36,14 +45,15 @@ tail kept by its document (`Acp/Conversation/Rendered.lean`).
   its fold is the core's, and a spliced piece keeps each surviving fold
   key's state (`Fold.merge`).
   It makes one write for the header when it changed, one for each changed
-  held item, over that item's extent, and one insertion at the held text's
-  end holding every new item's piece. The writes are in descending start,
+  held item, over that item's extent, and one insertion at the transcript's
+  end, before the marker, holding every new item's piece. The marker is
+  written by `whole` alone. The writes are in descending start,
   so each one's offsets are those of the text before it, and applied in
   order with `BufferId.spliceRichText` they give what `whole` would. It is
   `whole` when the record disagrees with what it is handed: another
   conversation's, another count of items than `previous` has, fewer items
-  in `next` than in `previous`, or a byte total other than the held
-  length.
+  in `next` than in `previous`, or a byte total that with the marker's is
+  not the generated length.
 - **`rowMap conversation shown`** is the map of rows: the header's rows
   none, and each item's rows its tool call's id when it is one. It comes
   from the extents, so no view runs to find a row, and it describes the
@@ -124,13 +134,16 @@ structure Plan where
   deriving Repr
 
 /-- One write of the whole of `conversation` as `view` shows it, its
-prompts and messages from `rendered`, over a held text of `heldLength`
-bytes, every item and the header written (the module docs). -/
+prompts and messages from `rendered`, then the input region's marker, over
+a generated part of `generatedLength` bytes, every item and the header
+written (the module docs). -/
 def whole (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
-    (heldLength : Nat) : Plan :=
+    (generatedLength : Nat) : Plan :=
   let header := headerPiece view conversation
   let pieces := Acp.Conversation.pieces view rendered conversation
-  { writes := #[{ start := 0, stop := heldLength, piece := pieces.foldl RichText.append header }]
+  { writes :=
+      #[{ start := 0, stop := generatedLength
+          piece := (pieces.foldl RichText.append header).append Input.marker }]
     shown :=
       { number := conversation.number, header := .of header, items := pieces.map .of
         wrote := Array.range pieces.size, wroteHeader := true } }
@@ -147,23 +160,24 @@ def itemChanged (previous next : Conversation) (index : Nat) : Bool :=
   | _, _ => true
 
 /-- Whether `shown` agrees with the change from `previous` to `next` over a
-held text of `heldLength` bytes (the module docs). -/
-def Shown.agrees (shown : Shown) (previous next : Conversation) (heldLength : Nat) : Bool :=
+generated part of `generatedLength` bytes, the transcript `shown` records
+then the marker (the module docs). -/
+def Shown.agrees (shown : Shown) (previous next : Conversation) (generatedLength : Nat) : Bool :=
   shown.number == next.number && shown.items.size == previous.items.size &&
     previous.items.size ≤ next.items.size &&
-    shown.length == heldLength
+    shown.length + Input.markerBytes == generatedLength
 
 /-- The items a redraw from `previous`, as `shown` says the buffer shows it,
-over a held text of `heldLength` bytes, to `next` writes, in order: every
+over a generated part of `generatedLength` bytes, to `next` writes, in order: every
 item of `next` when there is no `previous` or no record, or the record
 disagrees (`whole`), and otherwise each held item that changed, then each
 new one (the module docs). `plan` writes exactly these, so the effectful
 side renders the Markdown of exactly what the plan writes. -/
 def renders (previous : Option Conversation) (shown : Option Shown) (next : Conversation)
-    (heldLength : Nat) : Array Nat :=
+    (generatedLength : Nat) : Array Nat :=
   match previous, shown with
   | some before, some record =>
-    if record.agrees before next heldLength then
+    if record.agrees before next generatedLength then
       let held := before.items.size
       (Array.range held).filter (itemChanged before next) ++
         (Array.range (next.items.size - held)).map (· + held)
@@ -171,16 +185,17 @@ def renders (previous : Option Conversation) (shown : Option Shown) (next : Conv
   | _, _ => Array.range next.items.size
 
 /-- The writes that take a buffer showing `previous` as `shown` says, over a
-held text of `heldLength` bytes, to `next` as `view` shows it, its prompts
-and messages from `rendered` (the module docs). -/
+generated part of `generatedLength` bytes, to `next` as `view` shows it,
+its prompts and messages from `rendered` (the module docs). -/
 def plan (view : ConversationView) (rendered : Rendered) (previous : Conversation) (shown : Shown)
-    (next : Conversation) (heldLength : Nat) : Plan :=
-  if !shown.agrees previous next heldLength then whole view rendered next heldLength
+    (next : Conversation) (generatedLength : Nat) : Plan :=
+  if !shown.agrees previous next generatedLength then whole view rendered next generatedLength
   else
     Id.run do
       let held := previous.items.size
       let starts := shown.starts
-      let wrote := renders (some previous) (some shown) next heldLength
+      let transcriptEnd := generatedLength - Input.markerBytes
+      let wrote := renders (some previous) (some shown) next generatedLength
       let fresh := wrote.filter (· ≥ held)
       let mut writes : Array Write := #[]
       let mut items := shown.items
@@ -189,13 +204,13 @@ def plan (view : ConversationView) (rendered : Rendered) (previous : Conversatio
           fresh.filterMap fun index => next.items[index]?.map (piece view rendered next index)
         writes :=
           writes.push
-            { start := heldLength, stop := heldLength
+            { start := transcriptEnd, stop := transcriptEnd
               piece := pieces.foldl RichText.append {} }
         items := items ++ pieces.map .of
       for index in (wrote.filter (· < held)).reverse do
         if let some item := next.items[index]? then
           let written := piece view rendered next index item
-          let start := starts[index]?.getD heldLength
+          let start := starts[index]?.getD transcriptEnd
           let stop := start + (shown.items[index]?.map (·.bytes)).getD 0
           writes := writes.push { start, stop, piece := written }
           items := items.set! index (.of written)

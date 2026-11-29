@@ -109,6 +109,24 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   (`test-probe-prompt`), and `y` closes it with no location visited and no
   jump recorded (criterion 4; the URL reaching `url-open` is
   `AcpTest.openUrlChecks`').
+- **The input region** (`inputChecks`, agent-chat-interface phase 7): a
+  started conversation's buffer ends with the marker and an empty region at
+  the text's end, where committed text is inserted (criterion 1); a commit
+  on the prompt's row and two `test-edit`s, inside the transcript and
+  across the boundary, leave the transcript and the region as they were
+  (criterion 2); `RET` in the region, and the localleader's `s` for a
+  second turn, send exactly the typed prompt and empty the region
+  (criteria 3 and 4); a send while a turn is in flight says what
+  `agent-prompt` typed says and keeps the region's text, and so do a send
+  before the session is open and a blank region (criterion 5); a draft
+  and a cursor two bytes into it are unchanged across an incremental write
+  of the message alone and a whole one (criterion 6); a cursor on the
+  transcript's last line follows its end, and one in the region or on the
+  marker's last byte stays put against the region, across incremental and
+  whole writes; typed Markdown is shown byte for byte with no part or
+  decoration reaching into the region (criterion 7); and in the region the
+  turn moves and the code-block copy find no turn after it, the last turn
+  before it and no block at it, writing nothing.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -1217,6 +1235,331 @@ def followChecks (context : HostContext) (packages : Array Package) : List Check
                 jumpsAfter == jumpsBefore)
               s!"asked {asked}; answered {answered}; before {before}; after {after}; jumps {jumpsBefore} {jumpsAfter}" }]
 
+/-- The focused buffer's input region, as `test-probe-input` says it. -/
+def inputOf (session : Session) : IO String := do
+  session.ask [.run inputProbe]
+  session.echo
+
+/-- Whether `echo`, what `test-probe-input` said, says the region holds
+`text`. -/
+def regionHolds (echo text : String) : Bool :=
+  says echo s!"text {regionText text}, "
+
+/-- Puts the cursor at the end of the input region and types `text` there,
+stepping to rest: whether each step was handled. -/
+def typedInput (session : Session) (text : String) : IO Bool := do
+  unless ← exStepped session s!"{cursorToRow} input" do
+    return false
+  session.commit text
+  discard <| session.handled
+  session.step
+  return true
+
+/-- The stops of the ranges the scene's `decorations` line says for the view
+of the conversation buffer, the first view whose text starts as a
+conversation's header does. -/
+def decorationStops (session : Session) : IO (Array Nat) := do
+  let lines ← session.sceneLines
+  let header := s!": \"{Acp.defaultAgent} in "
+  let some view := lines.find? fun line => line.startsWith "view " && says line header
+    | return #[]
+  let some id := (view.splitOn " ")[1]? | return #[]
+  let some decorations := lines.find? (·.startsWith s!"decorations {id}: ") | return #[]
+  return ((decorations.splitOn " ").filterMap fun word =>
+        match word.splitOn ".." with
+        | [_, stop] => stop.toNat?
+        | _ => none).toArray
+
+/-- The checks of the conversation buffer's input region
+(agent-chat-interface phase 7's criteria). They assert what acp decides:
+where the boundary is, what is sent, what is cleared and what is kept; the
+core's guard and its wording are `ModelTest.editableTailChecks`'. -/
+def inputChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "a conversation buffer ends with an editable input region after the marker: the region starts at the text's end, the buffer is read-only, and text committed there is inserted with the transcript unchanged"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← started session do
+            return false
+          let empty ← inputOf session
+          let area ← inputLines session
+          let probed ← probe session
+          let before ← conversationLines session
+          unless ← typedInput session "hello" do
+            return false
+          let typed ← inputOf session
+          let after ← conversationLines session
+          let typedArea ← inputLines session
+          unless ← stopped session do
+            return false
+          let start := numberAfter empty "from "
+          saw
+              (start.isSome && start == numberAfter empty "length " && regionHolds empty "" &&
+                area == #["-- prompt: "] &&
+                says probed "read-only true" &&
+                regionHolds typed "hello" &&
+                after == before &&
+                typedArea == #["-- prompt: hello"])
+              s!"empty {empty}; area {area}; probe {probed}; typed {typed}; before {before}; after {after}; typed area {typedArea}" },
+    { name :=
+        "an edit on the transcript, typed on the prompt's row, inside it or across the boundary, leaves the transcript and the region as they were"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          unless ← typedInput session "ab" do
+            return false
+          let before ← conversationLines session
+          let start := (numberAfter (← inputOf session) "from ").getD 0
+          let some row := rowWhere before (· == s!"> {promptText}") | return false
+          unless ← exStepped session s!"{cursorToRow} {row}" do
+            return false
+          session.commit "z"
+          discard <| session.handled
+          session.step
+          let typed ← conversationLines session
+          let typedRegion ← inputOf session
+          unless ← exStepped session s!"{editName} 3 5 zz" do
+            return false
+          let inside ← conversationLines session
+          let insideRegion ← inputOf session
+          unless ← exStepped session s!"{editName} {start - 1} {start + 1} XY" do
+            return false
+          let across ← conversationLines session
+          let acrossRegion ← inputOf session
+          unless ← stopped session do
+            return false
+          saw
+              (before.contains s!"> {promptText}" && typed == before && inside == before &&
+                across == before &&
+                regionHolds typedRegion "ab" &&
+                regionHolds insideRegion "ab" &&
+                regionHolds acrossRegion "ab")
+              s!"before {before}; typed {typed} {typedRegion}; inside {inside} {insideRegion}; across {across} {acrossRegion}" },
+    { name :=
+        "RET in the input region sends its text as a prompt and empties the region, as the localleader's s does for a second turn"
+      run :=
+        withConversation context packages Fake.conversation fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← typedInput session promptText do
+            return false
+          pressRole session Role.activate
+          let orders ← ordersOf fake
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let lines ← conversationLines session
+          let emptied ← inputOf session
+          unless ← typedInput session "Again." do
+            return false
+          pressLocal session "s"
+          let second ← ordersOf fake
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let later ← conversationLines session
+          let emptiedAgain ← inputOf session
+          let area ← inputLines session
+          unless ← stopped session do
+            return false
+          saw
+              (orders == #[.prompt promptText] && lines.contains s!"> {promptText}" &&
+                lines.contains "Done." &&
+                regionHolds emptied "" &&
+                says emptied "head 0," &&
+                second == #[.prompt promptText, .prompt "Again."] &&
+                later.contains "> Again." &&
+                regionHolds emptiedAgain "" &&
+                says emptiedAgain "head 0," &&
+                area == #["-- prompt: "])
+              s!"orders {repr orders}; lines {lines}; emptied {emptied}; second {repr second}; later {later}; emptied again {emptiedAgain}; area {area}" },
+    { name :=
+        "a send from the input region while a turn is in flight is refused with agent-prompt's message, sends nothing and keeps the region's text"
+      run :=
+        withConversation context packages Fake.cancellable fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          unless ← typedInput session "again" do
+            return false
+          pressRole session Role.activate
+          let fromRegion ← session.echo
+          let kept ← inputOf session
+          let typed ← echoAfter session s!"{Acp.Conversation.promptName} again"
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (fromRegion == typed && says fromRegion "agent-prompt: a turn is in flight" &&
+                orders == #[.prompt promptText] &&
+                regionHolds kept "again")
+              s!"from the region {fromRegion}; typed {typed}; orders {repr orders}; kept {kept}" },
+    { name :=
+        "a send from the input region before the session is open says agent-prompt's not open yet, and a blank region says there is no prompt; neither sends, and the region keeps its text"
+      run :=
+        withConversation context packages Fake.conversation fun session fake _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          -- agent-start's command runs, but no fake steps: its session job
+          -- waits in the fake scheduler, so the session is not open.
+          sendEx session Acp.Conversation.startName
+          unless ← session.handled do
+            return false
+          sendEx session s!"{cursorToRow} input"
+          unless ← session.handled do
+            return false
+          session.commit "hi"
+          unless ← session.handled do
+            return false
+          for key in (TestScheme.scheme.roleKey Role.activate).getD [] do
+            session.press key
+          unless ← session.handled do
+            return false
+          let early ← session.echo
+          let earlyRegion ← inputOf session
+          session.step
+          let earlyOrders ← ordersOf fake
+          -- The opened session rewrote the header, so the region moved.
+          let opened ← inputOf session
+          let start := (numberAfter opened "from ").getD 0
+          let length := (numberAfter opened "length ").getD 0
+          unless ← exStepped session s!"{editName} {start} {length}" do
+            return false
+          unless ← typedInput session "  \n" do
+            return false
+          pressRole session Role.activate
+          let blank ← session.echo
+          let blankRegion ← inputOf session
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says early "agent-prompt: the session is not open yet" && earlyOrders.isEmpty &&
+                regionHolds earlyRegion "hi" &&
+                says blank "agent-prompt: no prompt" &&
+                regionHolds blankRegion "  \n" &&
+                orders.isEmpty)
+              s!"early {early} {earlyRegion}; early orders {repr earlyOrders}; blank {blank} {blankRegion}; orders {repr orders}" },
+    { name :=
+        "unsent text in the input region, and a cursor in it, are unchanged after new output is written item by item and after it is written whole"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 1) do
+            return false
+          unless ← typedInput session "draft\nmore" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} input 2" do
+            return false
+          batched session fake (chunks 3)
+          let incremental ← inputOf session
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          session.ask [.run dropShownName]
+          batched session fake (chunks 3)
+          let whole ← inputOf session
+          let wholeShown ← echoAfter session s!"{shownProbe} 1"
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw
+              (regionHolds incremental "draft\nmore" && says incremental "head 2," &&
+                says shown "shown: conversation 1, wrote [2], header false" &&
+                regionHolds whole "draft\nmore" &&
+                says whole "head 2," &&
+                says wholeShown "header true" &&
+                lines.contains (String.ofList (List.replicate 7 'x')))
+              s!"incremental {incremental}; shown {shown}; whole {whole}; whole shown {wholeShown}; lines {lines}" },
+    { name :=
+        "a view on the transcript's last line follows the transcript's end, and one in the input region, or on the marker's last byte, stays where it was against the region"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 1) do
+            return false
+          let grow : List Fake.Move :=
+            [.event (.chunk (some "msg-1") "x\n"), .event (.chunk (some "msg-1") "x\n")]
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let atEnd ← cursorOf session
+          batched session fake grow
+          let followed ← cursorOf session
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          batched session fake grow
+          let inRegion ← inputOf session
+          unless ← exStepped session s!"{cursorToRow} marker" do
+            return false
+          let onMarker ← inputOf session
+          batched session fake grow
+          let stillOnMarker ← inputOf session
+          session.ask [.run dropShownName]
+          batched session fake grow
+          let wholeOnMarker ← inputOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          -- Before, the message's one row, 7, is the transcript's last; after,
+          -- `xx`, `x` and the empty row its final line feed leaves are 7 to
+          -- 9, and 9 is the last.
+          saw
+              (says atEnd "cursor: 7" && says followed "cursor: 9" && says inRegion "head 0," &&
+                says onMarker "head before 1," &&
+                says stillOnMarker "head before 1," &&
+                says wholeOnMarker "head before 1," &&
+                lines.size > 10)
+              s!"at end {atEnd}; followed {followed}; in region {inRegion}; on marker {onMarker} {stillOnMarker} {wholeOnMarker}; lines {lines}" },
+    { name :=
+        "text in the input region is drawn in the buffer's default face, Markdown syntax included: no part reaches into it, no decoration is drawn there, and it is shown byte for byte"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 1) do
+            return false
+          unless ← typedInput session "**bold** and `code`\n# heading\n- item" do
+            return false
+          batched session fake [.event (.chunk (some "msg-1") " **more**")]
+          let probed ← inputOf session
+          let stops ← decorationStops session
+          let area ← inputLines session
+          unless ← stopped session do
+            return false
+          let start := (numberAfter probed "from ").getD 0
+          saw
+              (says probed "parts 0" && start > 0 && stops.all (· ≤ start) &&
+                area == #["-- prompt: **bold** and `code`", "# heading", "- item"])
+              s!"probe {probed}; stops {stops}; area {area}" },
+    { name :=
+        "in the input region the turn moves and the code-block copy treat it as no transcript: no turn after it, the previous turn the last one's first byte, no code block at it, and nothing written"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← twoTurns session do
+            return false
+          let lines ← conversationLines session
+          let revision ← revisionOf session
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          let before ← headOf session
+          let (afterNext, next) ← walked session (pressRole session Role.nextItem)
+          let (afterPrevious, _) ← walked session (pressRole session Role.previousItem)
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          pressLocal session "y"
+          let copied ← session.echo
+          let now ← revisionOf session
+          unless ← stopped session do
+            return false
+          let lastTurn :=
+            (rowWhere lines (· == "> Again.")).map fun row => bytesOf (lines.extract 0 row)
+          saw
+              (says next "agent-next-turn: no turn after the cursor" && afterNext == before &&
+                lastTurn.isSome &&
+                afterPrevious == lastTurn &&
+                says copied "agent-copy-code: no code block at the cursor" &&
+                now == revision)
+              s!"next {next} {afterNext}; previous {afterPrevious}; last turn {lastTurn}; copied {copied}; revision {revision} {now}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1398,6 +1741,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
     toolCallChecks context packages ++ navigationChecks context packages ++
-    followChecks context packages
+    followChecks context packages ++ inputChecks context packages
 
 end AcpTest.Linked

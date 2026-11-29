@@ -24,8 +24,11 @@ field is plain text, built from its lines (`ConversationView.lines`), with
 no faces, links or folds, so a field config replaces may add them over its
 own text. Markdown faces stay out of tool output, which is never rendered
 as Markdown (the reader hands only prompts and messages their rendered
-Markdown), and out of the input area (agent-chat-interface phase 7). The
-lines are:
+Markdown), and out of the input region after the transcript, which no view
+draws: it is never handed to the rendered-markdown view, the core places
+no part in a buffer's editable tail, and the region's marker
+(`Input.marker`, `Acp/Conversation/Input.lean`) has one span that stops
+at the region. The lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
   before the agent sets one), `mode: <name> (<id>)`, the id alone when no
