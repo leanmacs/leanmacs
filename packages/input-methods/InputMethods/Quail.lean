@@ -57,10 +57,13 @@ they print), and shows it as the preedit.
 
 ## The table
 
-`Table` is the tries of the values the method resolved over, latest first
-(`InputMethodsApi.Method.Resolved`): a complete match is the first layer's
-entry of the keys, and keys extend when any layer has a longer entry. Each
-lookup walks one node per key character in each layer.
+`Table` is the method as it resolved (`InputMethodsApi.Method.Resolved`),
+and asks it: the merge of its values, a complete match being the first
+layer's entry of the keys and keys extending when any layer has a longer
+entry, is the interface package's (`Resolved.complete?`,
+`Resolved.extends?`), written once there. The engine adds only that an
+entry with no translations is no complete match. Each lookup walks one node
+per key character in each layer.
 
 ## The state
 
@@ -79,29 +82,31 @@ open Editor
 def pageSize : Nat :=
   9
 
-/-- A method's table, as the engine looks keys up in it: the tries of the
-values the method resolved over, latest first
-(`InputMethodsApi.Method.Resolved`). -/
+/-- A method's table, as the engine looks keys up in it: the method as it
+resolved (`InputMethodsApi.Method.Resolved`), whose lookups are the merge
+of its values ("The table", in the module docs). -/
 structure Table where
-  /-- The tries, the latest first. -/
-  layers : Array InputMethodsApi.Table
+  /-- The method, as it resolved. -/
+  resolved : InputMethodsApi.Method.Resolved
 
 /-- The table of `method`, as it resolved. -/
 def Table.of (method : InputMethodsApi.Method.Resolved) : Table :=
-  { layers := method.layers }
+  { resolved := method }
 
-/-- The table of `entries` alone, one layer. -/
+/-- The table of `entries` alone, one layer, of a method with no name. -/
 def Table.ofEntries (entries : Array InputMethodsApi.Entry) : Table :=
-  { layers := #[InputMethodsApi.Table.ofEntries entries] }
+  { resolved := { name := "", short := "", layers := #[InputMethodsApi.Table.ofEntries entries] } }
 
-/-- The translations of the entry whose keys are `keys`, in the first layer
-that has one, if it has any. -/
+/-- The translations of the complete match `keys`, the resolved method's
+entry of them (`InputMethodsApi.Method.Resolved.complete?`), if it has
+any. -/
 def Table.complete? (table : Table) (keys : String) : Option (Array InputMethodsApi.Translation) :=
-  (table.layers.findSome? (·.complete? keys)).filter (!·.isEmpty)
+  (table.resolved.complete? keys).filter (!·.isEmpty)
 
-/-- Whether an entry longer than `keys` starts with them, in any layer. -/
+/-- Whether an entry longer than `keys` starts with them, in the resolved
+method (`InputMethodsApi.Method.Resolved.extends?`). -/
 def Table.extends? (table : Table) (keys : String) : Bool :=
-  table.layers.any (·.extends? keys)
+  table.resolved.extends? keys
 
 /-- Whether `keys` are the start of an entry, or one: what may be pending. -/
 def Table.starts? (table : Table) (keys : String) : Bool :=

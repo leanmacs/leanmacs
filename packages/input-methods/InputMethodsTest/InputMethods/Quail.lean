@@ -219,7 +219,7 @@ def quailChecks : List Check :=
       run :=
         let earlier := InputMethodsApi.Table.ofEntries #[entryOf "\\a" ["α"], entryOf "\\and" ["∧"]]
         let later := InputMethodsApi.Table.ofEntries #[entryOf "\\a" ["A"]]
-        let table : Quail.Table := { layers := #[later, earlier] }
+        let table := Quail.Table.of { name := "", short := "", layers := #[later, earlier] }
         pure
           (table.complete? "\\a" == some #[{ text := "A" }] && table.extends? "\\a" &&
             shape (lastAnswer "\\ a n d SPC" table) == ("∧", "", "", false, false) &&
