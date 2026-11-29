@@ -3372,8 +3372,29 @@ fold's placeholder answers the fold's start, and a view shorter than a row
 its anchor. The contract ties it to the spot: at every position a view
 shows, the position at its spot is the position (`hitAgrees`), and
 `crates/editor-layout/tests/hit.rs` pins the same at scale 2 and with a
-taller row. Hit-testing inside a block and the gutter's own content are
-not built. Its model
+taller row.
+
+**A whole pixel belongs to what holds its centre** (decided 2026-11-29,
+mouse support's phase 1, on review). Layout's edges are fractions of a
+pixel where a real font's advances or line heights are (a 7.5 pixel cell,
+a 16.4 pixel row) and where a padding in points meets a scale, while the
+spot and the point cross as whole pixels. Flooring the spot's edges and
+hitting at the pixel's corner broke the round trip there: a cell whose
+left edge is 7.5 was reported at 7, and the hit at 7 answered the
+character before, and a row whose top is 16.4 answered the row above; a
+real click on the first pixel column or row of such a box did the same.
+So both directions take one rule at the whole-pixel boundary
+(`crates/editor-ffi/src/display.rs`): a hit asks at the pixel's centre,
+`x + ½` and `y + ½`, and a spot's x and y are the first pixels whose
+centres are at or past its edges, each edge rounded to the nearest pixel,
+a half down. The pixel a spot names then has its centre in
+`[edge, edge + 1)`, inside the box for any character at least a pixel
+wide and row a pixel tall. Layout itself takes and answers fractional
+pixels and is unchanged; the Lean model's edges are whole, where the
+centre and the corner fall in the same cell, so the contract needs no
+change. `editor-ffi`'s test of the round trip runs at scales 1.1, 1.5 and
+1.3, padded and not, with a block, through the C functions. Hit-testing
+inside a block and the gutter's own content are not built. Its model
 (`lean/Editor/Display/Model.lean`) lays text out in fixed-size cells, for
 tests. Its contract (`lean/Editor/Display/Contract.lean`) holds the
 model and the real binding to the same properties, the real binding over a
@@ -3423,7 +3444,9 @@ command loop's phase 16, for evil's `j` and `k`).
   more down along the title bar; and each visual line has its own height,
   so the k-th row shown is not `k` text rows down where a face sets a size
   or a line height. Layout answers it on the walker the rows query walks
-  (`Layout::spot`), and it crosses as whole pixels, x and y rounded down
+  (`Layout::spot`), and it crosses as whole pixels, x and y each the
+  first pixel whose centre is at or past the edge (rounded to the nearest
+  pixel, a half down; it was rounded down until mouse support's phase 1)
   and the height up. The contract ties it to the other two, so it cannot
   drift: in cells, a spot's y is the padding and `k` rows for the `k`-th
   row `rowsShown` answers, its x the padding and the goal a move of no

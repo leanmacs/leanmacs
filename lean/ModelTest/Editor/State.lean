@@ -1585,6 +1585,40 @@ def floatingWindowChecks : List Check :=
               asking.windowAt? (minibuffer.x + 1) (minibuffer.y + 1) == none
           | _, _ => false },
     { name :=
+        "a point in the tab bar's strip, shown with two tabs, or in the candidate list's, drawn under a prompt that lists candidates, is in no window, though each is the rectangle of its own view; a point just above either strip is in the window there"
+      run :=
+        pure <|
+          match onTextModel (EditorState.initial ⟨640, 480⟩) with
+          | none => false
+          | some one =>
+            let generated (index : Nat) : GeneratedView :=
+              { view := ⟨index⟩, text := ⟨index⟩, scroll := ⟨⟨index⟩, 0⟩, content := "" }
+            let bar := generated 90
+            let list := generated 91
+            let two :=
+              { one with
+                frame := { one.frame with tabsAfter := #[{ windows := #[⟨0⟩], focused := ⟨0⟩ }] }
+                tabBar := some bar }
+            let (_, asking) := prompted two
+            let listing :=
+              { (listingIn asking #["a", "b", "c"] #[0, 1, 2]).displayed windowedDisplaying with
+                candidateList := some list }
+            let inside (rect : Rect) : Bool := rect.width > 1 && rect.height > 1
+            match two.tabBarRect?, listing.tabBarRect?, listing.candidateListRect? with
+            | some shown, some barRect, some listRect =>
+              inside shown && inside barRect && inside listRect &&
+                two.rect? bar.view == some shown &&
+                two.windowAt? (shown.x + 1) (shown.y + 1) == none &&
+                two.windowAt? (shown.x + 1) (shown.y - 1) == some ⟨0⟩ &&
+                listing.rect? bar.view == some barRect &&
+                listing.windowAt? (barRect.x + 1) (barRect.y + 1) == none &&
+                listing.rect? list.view == some listRect &&
+                listing.isCandidateList list.view &&
+                listing.windowAt? (listRect.x + 1) (listRect.y + 1) == none &&
+                listing.windowAt? (listRect.x + 1) (listRect.y + listRect.height - 1) == none &&
+                listing.windowAt? (barRect.x + 1) (barRect.y - 1) == some ⟨0⟩
+            | _, _, _ => false },
+    { name :=
         "a float is refused a split, a demote, a rotate and an exchange with floating, the state as it was; promote makes it main, the edge command docks it, refused with noSuchEdge where the layout has no edge, and resize steps its share by 5 percent on the axis; zoom from a float anchored to the frame shows the window focused before it under it"
       run :=
         pure <|

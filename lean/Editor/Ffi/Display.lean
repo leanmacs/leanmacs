@@ -182,10 +182,12 @@ def Display.move (display : Display) (snapshot : Snapshot) (width : UInt64) (pos
 /-- Where a position is drawn in a view, as the library answers it: in whole
 pixels from the view's top left, its padding included. -/
 structure DisplaySpot where
-  /-- From the view's left edge to the position's left, rounded down. -/
+  /-- From the view's left edge to the position's left: the first pixel
+  whose centre is at or past it, the edge rounded to the nearest pixel, a
+  half down. -/
   x : UInt64
-  /-- From the view's top edge to the top of the row that holds it,
-  rounded down. -/
+  /-- From the view's top edge to the top of the row that holds it: the
+  first pixel whose centre is at or past it, as `x`. -/
   y : UInt64
   /-- How tall that row is, rounded up. -/
   height : UInt64
@@ -235,7 +237,8 @@ private opaque Display.hitRaw (display : @& Display) (snapshot : @& Snapshot)
 /-- The position of `snapshot` at the point `x`, `y` of a view `width`
 pixels wide and `height` tall, padded as for `Display.rows`, that shows from
 the visual row that holds `anchor`: the point in whole pixels from the
-view's top left, its padding included, as a spot is. `none` when `anchor` is
+view's top left, its padding included, as a spot is, each pixel hit at its
+centre (`Display.positionAt`). `none` when `anchor` is
 not a position of the text, or the blocks' or the folds' words spell none.
 Words that do not spell one position are an error. The blocks and the folds
 are as for `Display.spot`: a point on a block's row answers on the text row

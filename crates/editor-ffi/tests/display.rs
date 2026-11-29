@@ -1001,9 +1001,10 @@ fn a_hit_answers_as_layout_does_through_c() {
     let (width, height) = (52, 122);
     for y in (0..height).step_by(5) {
         for x in (0..width).step_by(3) {
+            // A whole pixel is hit at its centre.
             let point = Point {
-                x: x as f32,
-                y: y as f32,
+                x: x as f32 + 0.5,
+                y: y as f32 + 0.5,
             };
             let expected = layout
                 .position_at_with_blocks(
@@ -1061,7 +1062,73 @@ fn a_hit_answers_as_layout_does_through_c() {
 }
 
 #[test]
-fn a_spot_crosses_as_whole_pixels_x_and_y_rounded_down_and_its_height_up() {
+fn the_hit_at_a_spot_crossed_as_whole_pixels_is_its_position_where_edges_are_fractions() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let text = "abcdefghij\nk\n\nlmnopq\nrs";
+    let document = document_new(text);
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    // A block above `lmnopq`, so a row's top below it is a fraction too.
+    let blocks = encode_blocks(&[WireBlock {
+        before: 14,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }]);
+    let folds = encode_folds(&[]);
+    // At these scales a cell is 8.8, 12 or 10.4 pixels across and 17.6,
+    // 24 or 20.8 down, and the padding a fraction too: most edges fall
+    // between two pixels.
+    let mut checked = 0;
+    for scale in [1.1, 1.5, 1.3] {
+        // SAFETY: `display` is live.
+        unsafe { &*display }.set_scale(scale);
+        for padding in [(0, 0, 0, 0), (3, 1, 2, 5)] {
+            for anchor in [0, 4, 11, 14] {
+                for position in 0..=text.len() {
+                    let Ok(Some((x, y, _))) = spot_around(
+                        display,
+                        snapshot,
+                        90,
+                        200,
+                        padding,
+                        anchor,
+                        position,
+                        (&blocks, &folds),
+                    ) else {
+                        continue;
+                    };
+                    checked += 1;
+                    assert_eq!(
+                        hit(
+                            display,
+                            snapshot,
+                            90,
+                            200,
+                            padding,
+                            anchor,
+                            (x, y),
+                            (&blocks, &folds)
+                        ),
+                        Ok(position),
+                        "at scale {scale}, padding {padding:?}, from {anchor}: \
+                         {position}'s spot ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} positions were shown");
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn a_spot_crosses_as_whole_pixels_x_and_y_to_the_nearest_a_half_down_and_its_height_up() {
     let _alone = alone();
     let display = editor_ffi_display_new_cells(8, 16);
     let text = "ab\ncd\nefgh\nij";
@@ -1081,11 +1148,12 @@ fn a_spot_crosses_as_whole_pixels_x_and_y_rounded_down_and_its_height_up() {
         .unwrap();
     assert!(expected.x.fract() != 0.0 && expected.y.fract() != 0.0);
     assert!(expected.height.fract() != 0.0);
+    // Each the first pixel whose centre is at or past the edge.
     assert_eq!(
         spot(display, snapshot, 200, 160, (3, 1, 2), 0, 9),
         Ok(Some((
-            expected.x.floor() as u64,
-            expected.y.floor() as u64,
+            (expected.x - 0.5).ceil() as u64,
+            (expected.y - 0.5).ceil() as u64,
             expected.height.ceil() as u64
         )))
     );

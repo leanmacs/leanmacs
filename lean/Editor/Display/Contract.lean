@@ -78,6 +78,14 @@ refused as the spot is. At cells of 1 by 1 a character's right half is its
 left edge, so the right-half property bites at 8 by 16. A row taller than
 a text row, at a scale, is `editor-layout`'s to pin (`tests/hit.rs`).
 
+In cells every edge is a whole pixel, so the rule that a whole pixel
+belongs to what holds its centre (`Display.positionAt`) answers as the
+pixel's own corner does, and the model need not add the half. Where edges
+are fractions, at a scale or in a real font, `editor-ffi`'s tests pin the
+round trip through the whole pixels that cross (`tests/display.rs`, "the
+hit at a spot crossed as whole pixels is its position where edges are
+fractions").
+
 ## What blocks are held to
 
 Six properties hold every binding to the rule of blocks

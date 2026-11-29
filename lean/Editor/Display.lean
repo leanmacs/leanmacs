@@ -307,11 +307,18 @@ structure SpotQuery where
   deriving DecidableEq, Repr
 
 /-- Where a position is drawn in a view, in whole pixels from the view's
-top left, its padding included. -/
+top left, its padding included. Where layout's edges fall between two
+pixels (a real font's advances and line heights, a padding at a scale), `x`
+and `y` are the first pixels whose centres are at or past the position's
+left edge and its row's top: each edge rounded to the nearest pixel, a half
+down. So the pixel a spot names is one `positionAt` gives the position
+(`positionAt`, "a whole pixel belongs to what holds its centre"). -/
 structure Spot where
-  /-- From the view's left edge to the position's left. -/
+  /-- From the view's left edge to the position's left, the first pixel
+  whose centre is at or past it. -/
   x : Nat
-  /-- From the view's top edge to the top of the row that holds it. -/
+  /-- From the view's top edge to the top of the row that holds it, the
+  first pixel whose centre is at or past it. -/
   y : Nat
   /-- How tall that row is. -/
   height : Nat
@@ -332,10 +339,10 @@ structure HitQuery where
   /-- The view's padding, in points, as `SpotQuery.padding`. -/
   padding : Padding := {}
   /-- The point's x, in whole pixels from the view's left edge, its padding
-  included, as `Spot.x`. -/
+  included, as `Spot.x`: the pixel, which is hit at its centre. -/
   x : Nat
   /-- The point's y, in whole pixels from the view's top edge, its padding
-  included, as `Spot.y`. -/
+  included, as `Spot.y`: the pixel, which is hit at its centre. -/
   y : Nat
   /-- The view's blocks, as `SpotQuery.blocks`: a point on a block's row
   answers on the text row below it. -/
@@ -474,9 +481,16 @@ the point's x, its right half included; left of the row's first character
 (the padding, the gutter or a wrap indent) the row's start; past its last,
 the line's end on the row that holds it and the row's last character on any
 other. A point on a fold's placeholder answers the fold's start, and a view
-that shows no row its anchor. At every position the view shows, the
-position at its spot is that position. Refused as `spotOf` is, for the
-anchor. -/
+that shows no row its anchor. A whole pixel belongs to what holds its
+centre: the point asked at is `(x + ½, y + ½)`, so where an edge falls
+between two pixels, as a real font's advances and line heights and a
+padding at a scale put it, each pixel is the side's that covers its centre,
+and a spot names the first pixel whose centre is at or past its edges
+(`Spot`). So at every position the view shows, the position at its spot is
+that position, at whole-pixel resolution, whatever the edges are, given a
+character a pixel wide and a row a pixel tall. Where every edge is whole,
+as in cells, the centre and the pixel's own corner fall in the same box.
+Refused as `spotOf` is, for the anchor. -/
 def positionAt (query : HitQuery) : DisplayM Nat :=
   ExceptT.mk (Program.request (port := displayPort) (.hit query))
 

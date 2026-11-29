@@ -118,6 +118,20 @@
 //! What is inside a block, and what the gutter shows, hold no position: a
 //! point there answers as the rule above says.
 //!
+//! **Whole pixels.** A point and a spot are fractions of a pixel here, and
+//! the compare is strict: a box `[left, left + width)` holds a point at
+//! `left`. Where they cross as whole pixels (`editor-ffi`'s display
+//! binding), a whole pixel belongs to what holds its centre: a hit asks at
+//! the pixel's centre, `x + ½` and `y + ½`, and a spot's x and y are the
+//! first pixels whose centres are at or past its edges, each edge rounded
+//! to the nearest pixel, a half down. So the composition holds at
+//! whole-pixel resolution where a real font's advances, its line heights
+//! or a padding at a scale put an edge between two pixels, given a
+//! character at least a pixel wide and a row a pixel tall: the pixel a
+//! spot names has its centre in `[edge, edge + 1)`, inside the box.
+//! Flooring an edge of 7.5 to 7 and hitting at 7 would answer the
+//! character before.
+//!
 //! A refusal is [`QueryError::BadPosition`] for an offset that is not a
 //! position of the text. An unknown snapshot is the binding's refusal:
 //! layout is handed a snapshot or nothing.

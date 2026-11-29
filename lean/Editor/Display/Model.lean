@@ -558,7 +558,9 @@ lineHeight` below the first row's top for the `k` rows above it and itself,
 block rows included, is below `y - down - top`, or the last row shown when
 none is; there, `atCell` of the cell `(x - across - gutter - rowX) /
 advance`, each subtraction stopping at 0. The anchor when no row is
-shown. -/
+shown. Every edge here is a whole pixel, so the pixel's centre, which the
+real binding hits at (`Display.positionAt`), is in the cell and the row its
+corner is in, and the whole-pixel division answers the same. -/
 def hit (model : DisplayModel) (query : Display.HitQuery) : Except DisplayError Nat := do
   let width := query.width - 2 * query.padding.across - query.padding.gutter
   let height := query.height - 2 * query.padding.down - query.padding.top
