@@ -27,10 +27,16 @@ local workflow_sources = List(".github/**", "mise.toml")
 // else (the other docs, README.md, .agents/,
 // infra/ outside the workflow lint's file) runs no step. Narrower,
 // graph-based selection is rdm task build-graph-test-selection-tool.
+// The step runs `mise run ci` with GIT_DIR, GIT_WORK_TREE and
+// GIT_INDEX_FILE unset: git exports them to a hook, and every git the gate
+// starts would otherwise act on this repository and not the directory it
+// was given. Our own tests and adapters unset them too, but Lake's git
+// calls, which materialise the formatter's and lean-deny's hosts, can be
+// protected only here.
 local ci = new Mapping<String, Step> {
     ["mise_ci"] {
         glob = rust_sources + c_sources + workflow_sources + List("crates/**", "vendor/**", "deny.toml", "clippy.toml", ".clang-format", "hk.pkl", "lean/**", "packages/**", "tests/**", "config/**", "docs/packages/*/**", "docs/design/packages.md", "tools/**", "packaging/**")
-        check = "mise run ci"
+        check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE mise run ci"
         exclusive = true
     }
 }
