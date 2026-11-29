@@ -103,6 +103,22 @@ def markdownTargetChecks : List Check :=
         pure <|
           references (some targetRoot) "a:1 https://x:80 x/y:0 x/y:3:0 x/y:z a:b:c.rs:1 x.rs:-1" ==
             #[(4, 16, .url "https://x:80")] },
+    { name :=
+        "a path:line or path:line:column token followed by a colon and text is a location over its path and line"
+      run :=
+        pure <|
+          let text := "src/a.rs:12:fn main() /b/c.lean:3:9:let x"
+          let start := "src/a.rs:12:fn main() ".utf8ByteSize
+          references (some targetRoot) text ==
+            #[(0, "src/a.rs:12".utf8ByteSize, .location (targetRoot / "src/a.rs") 11 0),
+              (start, start + "/b/c.lean:3:9".utf8ByteSize, .location "/b/c.lean" 2 8)] },
+    { name :=
+        "a path:line token followed by a colon and a digit, or by a colon alone, is read as before"
+      run :=
+        pure <|
+          let start := "x/y:3:0 x/y:3:0z ".utf8ByteSize
+          references (some targetRoot) "x/y:3:0 x/y:3:0z a.rs:3:" ==
+            #[(start, start + "a.rs:3".utf8ByteSize, .location (targetRoot / "a.rs") 2 0)] },
     { name := "a relative path:line token with no root is not linked"
       run := pure <| references none "src/a.rs:12" == #[] },
     { name := "a reference after multibyte text is at its byte offset"

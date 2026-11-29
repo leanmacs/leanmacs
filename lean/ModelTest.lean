@@ -1521,7 +1521,8 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   scheme a URL, any other scheme a reference, `path:line[:column]` a
   location with its row and column from 0, a relative path resolved against
   the root and unlinked with none, a destination's angle brackets,
-  escapes, fragment and query, and the token rule's edges; and a `file:`
+  escapes, fragment and query, the token rule's edges and the
+  `path:line:text` token linked over its location; and a `file:`
   URL's location (`fileLocation?`), and every target kept by `FileUrls.url`
   while `FileUrls.location` makes a `file:` URL its location or unlinked;
 - `markdownProseChecks` and `markdownHeadingChecks`: the Markdown renderer

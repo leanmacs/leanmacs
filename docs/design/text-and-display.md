@@ -2204,7 +2204,11 @@ core calls (`lean/Editor/Markdown/`).
   `x.md`. Percent-encoding is not decoded. A relative path is resolved
   against the root. In prose and in code spans, never in fenced code, a
   bare `http(s)://` token and a bare `path:line` are links too
-  (`Editor/Markdown/Target.lean`). An email autolink links to `mailto:`.
+  (`Editor/Markdown/Target.lean`), and so is the `path:line[:column]` that
+  starts a `path:line:text` token, a grep or ripgrep `-n` line's shape
+  (`src/a.rs:12:fn`, linked over `src/a.rs:12`), when the text after the
+  colon does not start with a digit. A token is read in time linear in its
+  length. An email autolink links to `mailto:`.
 - **A `file:` link is followed as the render's options say**
   (`Options.fileUrls`, kept on the document for its appends;
   `Editor/Markdown/Target.lean`, "A `file:` URL"). By default (`.url`) it

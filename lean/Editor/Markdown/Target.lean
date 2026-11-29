@@ -41,9 +41,19 @@ backtick, with any trailing `.,;:!?` dropped. A token is a link when it is:
 
 - a URL: it starts with `http://` or `https://` and has more after;
 - a location: `path:line` or `path:line:column`, by the rule above, its
-  path resolved against the root as above.
+  path resolved against the root as above;
+- a location followed by text: `path:line:text` or
+  `path:line:column:text`, the longest prefix of the token cut at a colon
+  that is a location by the rule above, when the rest after that colon is
+  not empty and does not start with a digit. The link is over the prefix
+  alone. This is the shape of a grep or ripgrep `-n` line
+  (`src/a.rs:12:fn main()`), which tool output in a conversation is full
+  of; a rest that starts with a digit (`x/y:3:0`) is a column that is not
+  at least 1, and stays unlinked.
 
-Each is answered as its byte range in the text and its target.
+Each is answered as its byte range in the text and its target. A token is
+gathered in time linear in its length, so a long line of output (base64,
+minified JSON) costs no more than its length.
 
 ## A `file:` URL (`FileUrls`)
 
@@ -235,23 +245,51 @@ def referenceOf? (root : Option System.FilePath) (token : String) : Option LinkT
       token.startsWith scheme && token.length > scheme.length
   if web then some (.url token) else locationOf? root token
 
+/-- The location a token `token` that is no reference names over a prefix
+of it, `path:line:text` or `path:line:column:text` ("A reference in text",
+in the module docs), resolved against `root`: the prefix's byte length and
+its target, for the longest prefix cut at a colon that is a location whose
+rest is not empty and does not start with a digit. Only a prefix of two or
+three colon-separated parts can be a location, so at most two are tried. -/
+def prefixLocation? (root : Option System.FilePath) (token : String) : Option (Nat × LinkTarget) :=
+  let parts := token.splitOn ":"
+  let tryCut (count : Nat) : Option (Nat × LinkTarget) :=
+    if parts.length ≤ count then none
+    else
+      let pathPart := ":".intercalate (parts.take count)
+      let rest := ":".intercalate (parts.drop count)
+      match rest.toList.head? with
+      | none => none
+      | some first =>
+        if first.isDigit then none
+        else (locationOf? root pathPart).map fun target => (pathPart.utf8ByteSize, target)
+  (tryCut 3).orElse fun _ => tryCut 2
+
 /-- The bare references of `text` ("A reference in text", in the module
-docs), each as its byte range and its target, in order. -/
+docs), each as its byte range and its target, in order. A token is
+gathered in reverse and turned round once when it ends, so each costs time
+linear in its length. -/
 def references (root : Option System.FilePath) (text : String) : Array (Nat × Nat × LinkTarget) :=
-  let close (found : Array (Nat × Nat × LinkTarget)) (token : List Char) (stop : Nat) :
+  let close (found : Array (Nat × Nat × LinkTarget)) (reversed : List Char) (stop : Nat) :
     Array (Nat × Nat × LinkTarget) :=
-    let kept := (token.reverse.dropWhile fun c => ".,;:!?".any (· == c)).reverse
-    let dropped := (token.drop kept.length).foldl (fun size c => size + c.utf8Size) 0
-    let word := String.ofList kept
-    let start := stop - (token.foldl (fun size c => size + c.utf8Size) 0)
-    match referenceOf? root word with
-    | some target => if kept.isEmpty then found else found.push (start, stop - dropped, target)
-    | none => found
+    let size := reversed.foldl (fun size c => size + c.utf8Size) 0
+    let keptReversed := reversed.dropWhile fun c => ".,;:!?".any (· == c)
+    let dropped := size - keptReversed.foldl (fun size c => size + c.utf8Size) 0
+    let word := String.ofList keptReversed.reverse
+    let start := stop - size
+    if keptReversed.isEmpty then found
+    else
+      match referenceOf? root word with
+      | some target => found.push (start, stop - dropped, target)
+      | none =>
+        match prefixLocation? root word with
+        | some (length, target) => found.push (start, start + length, target)
+        | none => found
   let (found, token, offset) :=
     text.toList.foldl
       (fun (found, token, offset) c =>
         if delimits c then (close found token offset, [], offset + c.utf8Size)
-        else (found, token ++ [c], offset + c.utf8Size))
+        else (found, c :: token, offset + c.utf8Size))
       (#[], [], 0)
   close found token offset
 
