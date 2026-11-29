@@ -594,8 +594,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   and changing nothing, an insert at the boundary, one at the end and a
   delete in the tail each made with the boundary where it was, committed
   text inserted at a cursor in the tail and dropped at one in the
-  generated part, an undo of a tail edit taking it back, and the owner's
-  raw write inside `writing` made;
+  generated part, an undo of a tail edit taking it back, an undo of a
+  generated write refused, and the owner's raw write inside `writing`
+  made;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
   as arguments and their jobs on the job model; the reconciler of a
@@ -701,7 +702,14 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   whose text the buffer already holds there making no edit and leaving the
   text's revision as it was while it writes the piece's parts, a start and
   a stop past the text's end taken as its end, and a buffer there is none
-  of refused `noSuchBuffer` with nothing changed;
+  of refused `noSuchBuffer` with nothing changed; and
+  `richTextTailChecks`, the three calls on a buffer with an editable tail:
+  `setRichText` from 0 and from inside the generated part, `appendRichText`
+  inserting at the boundary with its parts moved past it, and
+  `spliceRichText` stopping at the boundary, each leaving the tail's text
+  as it was, the boundary at the generated part's new end and each cursor
+  in the tail as far into it as before; and `BufferId.setEditableFrom`
+  clamping a boundary to the text's end and refusing `noSuchBuffer`;
 - `quitChecks`: the quit rule and its name, the core's (`Editor/Quit.lean`),
   on a driver whose `quit` runs the rule: with nothing unsaved the editor
   leaves, and a refusal is said under the core's name;
@@ -1919,6 +1927,7 @@ def checks : List Check :=
     richTextCallChecks ++
     richTextAppendChecks ++
     richTextSpliceChecks ++
+    richTextTailChecks ++
     insertExcerptChecks ++
     journalFormatChecks ++
     restoreDocumentChecks ++

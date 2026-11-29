@@ -104,6 +104,20 @@ operation, such as `exBinding`, `runCommand` or `giveUp`, not the request.
   (`Editor/State.lean`, "Buffers") and refuse `noSuchBuffer` with the
   buffer unchanged. Pinned by `ModelTest.richTextCallChecks`,
   `ModelTest.richTextAppendChecks` and `ModelTest.richTextSpliceChecks`.
+- On a buffer with an editable tail (`Editor/State.lean`, "Buffers") the
+  three write the generated part alone: its end, the boundary, stands for
+  the text's end. `setRichText` replaces the text from its cut up to the
+  boundary, `appendRichText` inserts at the boundary, before the tail, and
+  moves the tail's parts past it, and `spliceRichText` takes a `stop` past
+  the boundary as the boundary. The tail's text is never edited, and a
+  cursor in it keeps its offset within it, since each edit ends at the
+  boundary or before and a selection's ends move past text inserted at
+  them. Each state half then moves the boundary to the generated part's
+  new end. Pinned by `ModelTest.richTextTailChecks`, and on the real
+  binding by `ApiCases.editableTailCases`.
+- `BufferId.setEditableFrom id start` gives a read-only buffer an editable
+  tail from `start`, a `start` past the text's end taken as its end, or
+  takes it away with `none`; it refuses `noSuchBuffer`.
 - `BufferId.text` is the buffer's text. Reading a buffer is the text
   port's reads on it (`TextId.read`, `rowContent`, `slice`, `byteLength`
   and the rest of `Editor/Text.lean`): there is no read request of the
@@ -1580,6 +1594,18 @@ def text (id : BufferId) : EditorM (Except BufferRefusal TextId) := do
   | none =>
     return .error (.noSuchBuffer id)
 
+/-- The end of the generated part of the buffer `id`, whose text is `text`:
+its boundary on a buffer with an editable tail, taken as the text's end
+when it is past it, and the text's end on any other (`Editor/State.lean`,
+"Buffers"). -/
+private def generatedEnd (id : BufferId) (text : TextId) : EditorM Nat := do
+  let length ← text.byteLength
+  match ((← editorState).buffer? id).bind (·.editableFrom) with
+  | some boundary =>
+    return min boundary length
+  | none =>
+    return length
+
 /-- Writes the buffer `id` from the rich-text description `rich` from the
 byte `start` on, inside `writing` (`Editor/RichText.lean`): the text from
 `start`, or from its end or the description's when either is shorter, is
@@ -1587,8 +1613,10 @@ replaced with the description's (`RichText.textCut`), as one edit, with
 none when nothing would change; then each part that lies before `start` is kept and the rest are
 the description's (the prefix rule), each fold whose key survives keeping
 its state, and the rendered document is dropped (`Editor/State.lean`,
-"Buffers"). With `start` 0 it sets the whole buffer. Refused, with the
-buffer unchanged, with `noSuchBuffer` for a buffer there is none of. -/
+"Buffers"). With `start` 0 it sets the whole buffer. On a buffer with an
+editable tail it writes the generated part alone, its end standing for the
+text's, and the tail stays as it was after it. Refused, with the buffer
+unchanged, with `noSuchBuffer` for a buffer there is none of. -/
 def setRichText (id : BufferId) (rich : RichText) (start : Nat := 0) :
     EditorM (Except BufferRefusal Unit) :=
   id.writing do
@@ -1596,10 +1624,10 @@ def setRichText (id : BufferId) (rich : RichText) (start : Nat := 0) :
     | .error refusal =>
       return .error refusal
     | .ok text =>
-      let length ← text.byteLength
-      let cut := rich.textCut length start
-      unless (← text.slice cut.offset length) == cut.fresh do
-        text.replaceRange cut.offset length cut.fresh
+      let limit ← generatedEnd id text
+      let cut := rich.textCut limit start
+      unless (← text.slice cut.offset limit) == cut.fresh do
+        text.replaceRange cut.offset limit cut.fresh
       EditorState.ask (.setRichText id rich start)
 
 /-- Extends the buffer `id` with the rich-text description `tail`, inside
@@ -1607,18 +1635,21 @@ def setRichText (id : BufferId) (rich : RichText) (start : Nat := 0) :
 buffer's, and its parts, moved past the buffer's text, are listed after the
 buffer's own, each fold whose key survives keeping its state; the rendered
 document is dropped (`Editor/State.lean`, "Buffers"). Nothing of the text
-before its end is edited. Refused, with the buffer unchanged, with
-`noSuchBuffer` for a buffer there is none of. -/
+before its end is edited. On a buffer with an editable tail the generated
+part's end stands for the text's: the tail's text goes in at the boundary,
+before the editable tail, and its parts are moved past the boundary.
+Refused, with the buffer unchanged, with `noSuchBuffer` for a buffer there
+is none of. -/
 def appendRichText (id : BufferId) (tail : RichText) : EditorM (Except BufferRefusal Unit) :=
   id.writing do
     match ← id.text with
     | .error refusal =>
       return .error refusal
     | .ok text =>
-      let length ← text.byteLength
+      let limit ← generatedEnd id text
       unless tail.text.isEmpty do
-        text.insert length tail.text
-      EditorState.ask (.appendRichText id tail length)
+        text.insert limit tail.text
+      EditorState.ask (.appendRichText id tail limit)
 
 /-- Rewrites the bytes `start` to `stop` of the buffer `id` from the
 rich-text description `piece`, inside `writing` (`Editor/RichText.lean`, the
@@ -1628,9 +1659,11 @@ kept, each at or after `stop` moved by the length change, each overlapping
 the range dropped, and `piece`'s taken, moved `start` bytes on, each fold
 whose key survives keeping its state; the rendered document is dropped
 (`Editor/State.lean`, "Buffers"). A `stop` past the text's end is taken as
-its end, and a `start` past `stop` as `stop`. Nothing of the text outside
-the range is edited. Refused, with the buffer unchanged, with
-`noSuchBuffer` for a buffer there is none of. -/
+its end, and a `start` past `stop` as `stop`; on a buffer with an editable
+tail the generated part's end stands for the text's, so the range never
+reaches into the tail. Nothing of the text outside the range is edited.
+Refused, with the buffer unchanged, with `noSuchBuffer` for a buffer there
+is none of. -/
 def spliceRichText (id : BufferId) (start stop : Nat) (piece : RichText) :
     EditorM (Except BufferRefusal Unit) :=
   id.writing do
@@ -1638,11 +1671,26 @@ def spliceRichText (id : BufferId) (start stop : Nat) (piece : RichText) :
     | .error refusal =>
       return .error refusal
     | .ok text =>
-      let stop := min stop (← text.byteLength)
+      let stop := min stop (← generatedEnd id text)
       let start := min start stop
       unless (← text.slice start stop) == piece.text do
         text.replaceRange start stop piece.text
       EditorState.ask (.spliceRichText id piece start stop)
+
+/-- Gives the read-only buffer `id` an editable tail from the byte `start`
+on, or takes its tail away with `none` (`Editor/State.lean`, "Buffers"): the
+text before `start` is then its generated part, which editing commands
+leave alone and the three rich-text writes write, and the text from `start`
+on is edited as any buffer's is. A `start` past the text's end is taken as
+its end. Refused, with the buffer unchanged, with `noSuchBuffer` for a
+buffer there is none of. -/
+def setEditableFrom (id : BufferId) (start : Option Nat) : EditorM (Except BufferRefusal Unit) := do
+  match ← id.text with
+  | .error refusal =>
+    return .error refusal
+  | .ok text =>
+    let length ← text.byteLength
+    EditorState.ask (.setEditableFrom id (start.map (min · length)))
 
 /-- Removes the buffer `id`. Refused with `noSuchBuffer` for a buffer there
 is none of, and with `shown` while a window shows it. -/

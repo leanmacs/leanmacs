@@ -3587,19 +3587,20 @@ the others edits the window's buffer once: `C-t a`, `C-t b` and `C-t c`
 insert `x` at 1, 3 and 5; `C-t d`, `C-t e` and `C-t f` delete the bytes 0
 to 1, 2 to 4 and 3 to 4; `C-t g` (`apply-two`) inserts `y` at 1 and at 4
 as one transaction; `C-t u` undoes in the window's buffer; `C-t o`
-(`owner-write`) inserts `w` at 0 inside `writing`; and `C-t p` and `C-t q`
-place the cursor at 4 and at 1. -/
+(`owner-write`) inserts `w` at 0 inside `writing`; `C-t w` (`append-w`)
+appends `W` to the generated part (`BufferId.appendRichText`); and `C-t p`
+and `C-t q` place the cursor at 4 and at 1. -/
 def editableTailKeys : Loop.Keys TestScheme.scheme :=
   dispatchKeys
     [("C-t m", invoke "make-tail"), ("C-t a", invoke "insert-1"), ("C-t b", invoke "insert-3"),
       ("C-t c", invoke "insert-5"), ("C-t d", invoke "delete-first"),
       ("C-t e", invoke "delete-across"), ("C-t f", invoke "delete-tail"),
       ("C-t g", invoke "apply-two"), ("C-t u", invoke "undo"), ("C-t o", invoke "owner-write"),
-      ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1")]
+      ("C-t w", invoke "append-w"), ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1")]
     [("make-tail", fun call => do
         if let .ok made← createBuffer "tail" "abcde" then
           discard <| made.setReadOnly true
-          discard <| EditorState.ask (.setEditableFrom made (some 3))
+          discard <| made.setEditableFrom (some 3)
           discard <| call.target.window.id.show made
         return none),
       tailEdit "insert-1" (·.insert 1 "x"), tailEdit "insert-3" (·.insert 3 "x"),
@@ -3615,6 +3616,9 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
       ("owner-write", fun call => do
         call.target.window.buffer.writing do
             call.target.buffer.text.insert 0 "w"
+        return none),
+      ("append-w", fun call => do
+        discard <| call.target.window.buffer.appendRichText { text := "W" }
         return none),
       tailCursor "cursor-4" 4, tailCursor "cursor-1" 1]
 
@@ -3637,8 +3641,9 @@ def tailShown (driver : TestDriver) : Option (String × Bool × Option Nat) := d
 buffers and excerpt sources"; `Editor/Loop.lean`, "What each event does"),
 on the loop's driver over the editor's models: an edit whose range starts in
 the generated part is refused, one in the tail is made, committed text is
-looked at the same way, an undo of a tail edit takes it back, and the owner
-writes the generated part inside `writing`. -/
+looked at the same way, an undo of a tail edit takes it back and one of a
+generated write is refused, and the owner writes the generated part inside
+`writing`. -/
 def editableTailChecks : List Check :=
   [{  name :=
         "an insert at 1, a delete of the first byte, a delete across the boundary and a transaction with one range in the generated part each end the command as giving up: the text is as it was, the echo area says the buffer is read-only, and the buffer stays read-only with its tail from 3"
@@ -3686,6 +3691,18 @@ def editableTailChecks : List Check :=
             let inserted := settledAfter made "C-t b"
             tailShown inserted == some ("abcxde", true, some 3) &&
               tailShown (settledAfter inserted "C-t u") == some ("abcde", true, some 3) },
+    { name :=
+        "an undo whose step is a generated write gives up with the read-only reason, the text and the boundary as the write left them"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let appended := settledAfter made "C-t w"
+            let undone := settledAfter appended "C-t u"
+            tailShown appended == some ("abcWde", true, some 4) &&
+              tailShown undone == some ("abcWde", true, some 4) &&
+              echoOf undone == some "undo: tail is read-only" },
     { name :=
         "the owner's own insert in the generated part inside writing is made, and the buffer is read-only again afterwards, its boundary where it was"
       run :=

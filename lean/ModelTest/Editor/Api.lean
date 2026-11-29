@@ -51,9 +51,10 @@ import ModelTest.Support.Excerpt
 The model tests of `Editor/Api.lean`: `apiStateChecks`,
 `insertExcerptChecks` and `insertCandidateChecks`, which run `insertCandidate` and the accept of a
 partial candidate through the minibuffer's commands under the Vim scheme that
-ships; and `richTextCallChecks`, `richTextAppendChecks` and
-`richTextSpliceChecks`, which write a read-only buffer from a rich-text
-description on the stepped loop over the models. The root module `ModelTest` runs them; its module doc says what each
+ships; and `richTextCallChecks`, `richTextAppendChecks`,
+`richTextSpliceChecks` and `richTextTailChecks`, which write a read-only
+buffer from a rich-text description on the stepped loop over the models,
+the last one a buffer with an editable tail. The root module `ModelTest` runs them; its module doc says what each
 shows.
 -/
 
@@ -1117,5 +1118,131 @@ def richTextSpliceChecks : List Check :=
                 ((richBuffer before).map fun buffer =>
                   (buffer.spans, buffer.stops, buffer.links, buffer.folds, buffer.indents))
           | _, _ => false }]
+
+/-- The generated part the editable-tail call checks start from: one row,
+`head`, with a span over it. -/
+def tailHead : RichText :=
+  { text := "head\n", spans := #[{ start := 0, stop := 4, face := ⟨"tail.head"⟩ }] }
+
+/-- The description `tail-set` and `tail-set-from` write: one row, `HEAD!`,
+a byte longer than `tailHead`'s, with a span of its own. -/
+def tailNew : RichText :=
+  { text := "HEAD!\n", spans := #[{ start := 0, stop := 5, face := ⟨"tail.new"⟩ }] }
+
+/-- The description `tail-append` appends: one row, `more`, with a span. -/
+def tailMore : RichText :=
+  { text := "more\n", spans := #[{ start := 0, stop := 4, face := ⟨"tail.more"⟩ }] }
+
+/-- The piece `tail-splice` writes: five bytes, two longer than the range it
+replaces. -/
+def tailPiece : RichText :=
+  { text := "LPS!\n" }
+
+/-- The commands of the editable-tail call checks:
+
+- `tail-make` makes a read-only buffer `rich`, shows it, writes it from
+  `tailHead`, then, inside `writing`, inserts the tail `> hi` after it, gives
+  it its editable tail from there, 5, and places two cursors, at the tail's
+  start and two bytes into it;
+- `tail-set` writes it from `tailNew` from 0, and `tail-set-from` from 2;
+- `tail-append` appends `tailMore`;
+- `tail-splice` writes its bytes 2 to 100 from `tailPiece`;
+- `tail-clamp` gives it its editable tail from 99, past the text's end, and
+  a buffer there is none of one from 1, keeping each answer as `result` and
+  `absent`.
+
+Each write keeps its answer as `result`. -/
+def tailCommands : List (String × Dispatched) :=
+  let write (name : String) (call : BufferId → EditorM (Except BufferRefusal Unit)) :
+    String × Dispatched :=
+    (name, fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      discard <| rich.setValue "result" (.str (richWords (← call rich)))
+      return none)
+  [("tail-make", fun call => do
+      let .ok buffer ← createBuffer "rich" | return none
+      discard <| buffer.setReadOnly true
+      discard <| call.target.window.id.show buffer
+      discard <| buffer.setRichText tailHead
+      let .ok text ← buffer.text | return none
+      buffer.writing do
+          text.insert tailHead.text.utf8ByteSize "> hi"
+      discard <| buffer.setEditableFrom (some tailHead.text.utf8ByteSize)
+      discard <| call.target.window.id.select { ranges := #[⟨5, 5⟩, ⟨7, 7⟩] }
+      return none),
+    write "tail-set" (·.setRichText tailNew), write "tail-set-from" (·.setRichText tailNew 2),
+    write "tail-append" (·.appendRichText tailMore),
+    write "tail-splice" (·.spliceRichText 2 100 tailPiece),
+    ("tail-clamp", fun _ => do
+      let some rich ← findBuffer "rich" | return none
+      discard <| rich.setValue "result" (.str (richWords (← rich.setEditableFrom (some 99))))
+      let absent : BufferId := ⟨99⟩
+      discard <| rich.setValue "absent" (.str (richWords (← absent.setEditableFrom (some 1))))
+      return none)]
+
+/-- A driver whose window shows the buffer `rich` once `tail-make` has made
+it, with each of `tailCommands` on a key (`C-c` and a letter); `none` if
+making the state was refused. -/
+def tailDriver : Option TestDriver :=
+  let keys :=
+    dispatchKeys
+      [("C-c m", invoke "tail-make"), ("C-c s", invoke "tail-set"),
+        ("C-c f", invoke "tail-set-from"), ("C-c a", invoke "tail-append"),
+        ("C-c p", invoke "tail-splice"), ("C-c c", invoke "tail-clamp")]
+      tailCommands
+  (Loop.Driver.over keys (fun _ => none) (EditorState.initial ⟨640, 480⟩) editorModel).toOption.map
+    fun driver => (fedTo driver (presses "C-c m")).1
+
+/-- What `tailDriver` shows of the buffer `rich` once fed `keys`: its text,
+its boundary and the window's selection. -/
+def tailAfter (keys : String) : Option (String × Option Nat × Selection) := do
+  let driver ← tailDriver
+  let driver := (fedTo driver (presses keys)).1
+  return (← richContents driver, (← richBuffer driver).editableFrom, ← selectionOf driver)
+
+/-- Two cursors, at the tail's start `boundary` and two bytes into it. -/
+def tailCursors (boundary : Nat) : Selection :=
+  { ranges := #[⟨boundary, boundary⟩, ⟨boundary + 2, boundary + 2⟩] }
+
+/-- The checks that a generated write to a buffer with an editable tail
+writes only the generated part (`BufferId.setRichText`, `appendRichText` and
+`spliceRichText`, `Editor/Api.lean`), on the stepped loop over the models:
+the tail's text is as it was after each, the boundary moves to the
+generated part's new end, and a cursor in the tail keeps its offset within
+it; and that `BufferId.setEditableFrom` clamps the boundary to the text. -/
+def richTextTailChecks : List Check :=
+  [{  name :=
+        "tail-make leaves the buffer holding head then the tail, with the tail from 5 and the cursors at 5 and 7"
+      run := pure <| tailAfter "" == some ("head\n> hi", some 5, tailCursors 5) },
+    { name :=
+        "a setRichText from 0, and one from 2, of a buffer with an editable tail write the generated part alone: the text is the description's then the tail, the boundary its end, and each cursor in the tail as far into it as before"
+      run :=
+        pure <|
+          tailAfter "C-c s" == some ("HEAD!\n> hi", some 6, tailCursors 6) &&
+            tailAfter "C-c f" == some ("heAD!\n> hi", some 6, tailCursors 6) &&
+            ((tailDriver.map fun driver => (fedTo driver (presses "C-c s")).1).bind richBuffer).map
+                (·.spans) ==
+              some tailNew.spans },
+    { name :=
+        "an appendRichText of a buffer with an editable tail inserts at the boundary, not the text's end, and moves its parts past the boundary: the tail and its cursors follow"
+      run :=
+        pure <|
+          tailAfter "C-c a" == some ("head\nmore\n> hi", some 10, tailCursors 10) &&
+            ((tailDriver.map fun driver => (fedTo driver (presses "C-c a")).1).bind richBuffer).map
+                (·.spans) ==
+              some (tailHead.spans ++ (tailMore.shift 5).spans) },
+    { name :=
+        "a spliceRichText of a buffer with an editable tail whose stop is past the boundary stops at the boundary: the tail and its cursors are moved by the length change, as the boundary is"
+      run := pure <| tailAfter "C-c p" == some ("heLPS!\n> hi", some 7, tailCursors 7) },
+    { name :=
+        "setEditableFrom clamps a boundary past the text's end to its length, and answers noSuchBuffer for a buffer there is none of"
+      run :=
+        pure <|
+          match tailDriver.map fun driver => (fedTo driver (presses "C-c c")).1 with
+          | none => false
+          | some driver =>
+            richValue driver "result" == some (.str "ok") &&
+              richValue driver "absent" == some (.str "noSuchBuffer") &&
+              (richBuffer driver).bind (·.editableFrom) == some 9 }]
 
 end ModelTest

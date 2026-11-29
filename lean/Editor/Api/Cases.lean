@@ -932,11 +932,52 @@ def scrollCases : List Case :=
             (← area.rows after.offset).contains row &&
             (← editorState) == state }]
 
+/-- The cases of a generated buffer with an editable tail
+(`Editor/State.lean`, "Buffers"): a generated write leaves the tail and a
+cursor in it where they were, and an undo of a tail edit, which the
+dispatcher checks through the text's log, takes it back. A refused edit
+gives up, which a case reads as not holding, so the refusals are pinned on
+the models alone (`ModelTest.editableTailChecks`). -/
+def editableTailCases : List Case :=
+  [{  name :=
+        "a generated write to a buffer with an editable tail leaves the tail's text and a cursor in it where they were: an append inserts at the boundary and a splice rewrites the generated part, the cursor and the boundary moving by what each inserted"
+      start := holding "abcde" (selection #[(4, 4)])
+      run := do
+        let view : ViewId := ⟨0⟩
+        let buffer : BufferId := ⟨0⟩
+        let .ok () ← buffer.setReadOnly true | return false
+        let .ok () ← buffer.setEditableFrom (some 3) | return false
+        let .ok () ← buffer.appendRichText { text := "W" } | return false
+        let appended ← scratch.read
+        let .ok afterAppend ← view.selection | return false
+        let .ok () ← buffer.spliceRichText 0 1 { text := "XY" } | return false
+        let spliced ← scratch.read
+        let .ok afterSplice ← view.selection | return false
+        let some held := (← editorState).buffer? buffer | return false
+        return appended == "abcWde" && afterAppend == selection #[(5, 5)] && spliced == "XYbcWde" &&
+            afterSplice == selection #[(6, 6)] &&
+            held.editableFrom == some 5 &&
+            held.readOnly },
+    { name := "an undo of an edit in the tail of a buffer with an editable tail takes it back"
+      start := holding "abcde" (selection #[(4, 4)])
+      run := do
+        let view : ViewId := ⟨0⟩
+        let buffer : BufferId := ⟨0⟩
+        let .ok () ← buffer.setReadOnly true | return false
+        let .ok () ← buffer.setEditableFrom (some 3) | return false
+        -- What the buffer was made holding is a step of its own.
+        let .ok () ← buffer.closeGroup | return false
+        let .ok () ← view.insertAtSelections "x" | return false
+        let inserted ← scratch.read
+        let .ok (some _) ← buffer.undo | return false
+        return inserted == "abcdxe" && (← scratch.read) == "abcde" }]
+
 /-- Every case of the editor API, in the order they run. -/
 def cases : List Case :=
   bufferCases ++ selectionCases ++ undoCases ++ windowCases ++ lineBreakCases ++ promptCases ++
     quitCases ++
-    scrollCases
+    scrollCases ++
+    editableTailCases
 
 /-- Plays `cases` with `run`, each from a store with no text, and returns
 the names of those that did not hold: one that returned `false`, and one
