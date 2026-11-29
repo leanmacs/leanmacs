@@ -75,6 +75,11 @@ impl Gate {
 
 /// The gate, held: no spawn of [`StdProcesses`](crate::StdProcesses)
 /// makes a child until it is dropped.
+///
+/// The gate is not reentrant. While a `SpawnsHeld` is alive, the thread
+/// holding it must not spawn through [`StdProcesses`](crate::StdProcesses)
+/// or call [`hold_spawns`] again: either waits for this value to be
+/// dropped, which it never is, so the thread waits forever.
 #[must_use = "the gate is let go when this is dropped"]
 pub struct SpawnsHeld {
     /// The gate it holds.
@@ -84,7 +89,9 @@ pub struct SpawnsHeld {
 impl SpawnsHeld {
     /// Waits until a spawn waits in front of the gate, within `guard`, a
     /// hang guard: whether one does. A readout for tests: the gate's own
-    /// test waits here for the spawn it holds back.
+    /// test, `tests/spawn_gate.rs`, waits here for the spawn it holds
+    /// back, and is the reason this is public; other code has no use for
+    /// it.
     pub fn await_spawn_held_back(&self, guard: HangGuard) -> bool {
         let state = self.gate.state();
         let (state, waiting) =
@@ -110,6 +117,12 @@ impl std::fmt::Debug for SpawnsHeld {
 /// Holds the gate: waits for a spawn inside it to make its child, then
 /// keeps every other spawn of the process from making one until the value
 /// is dropped.
+///
+/// The wait has no bound: it lasts as long as the spawn, or the other
+/// holder, inside the gate keeps it. The gate is not reentrant: a thread
+/// that already holds a [`SpawnsHeld`] and calls this again, or spawns
+/// through [`StdProcesses`](crate::StdProcesses), waits for itself and
+/// never wakes.
 pub fn hold_spawns() -> SpawnsHeld {
     GATE.enter()
 }
