@@ -119,11 +119,24 @@ def markdownTargetChecks : List Check :=
           references (some targetRoot) "src/a.rs:12:std::io a.rs:3:0:let" ==
             #[(0, "src/a.rs:12".utf8ByteSize, .location (targetRoot / "src/a.rs") 11 0)] },
     { name :=
-        "a path:line token followed by a colon and a digit, or by a colon alone, is read as before"
+        "a path:line or path:line:column token followed by a colon and text that starts with a digit but is no whole number is a location over its path and line"
       run :=
         pure <|
-          let start := "x/y:3:0 x/y:3:0z ".utf8ByteSize
-          references (some targetRoot) "x/y:3:0 x/y:3:0z a.rs:3:" ==
+          let text := "app.log:120:2026-11-29 x/y:3:0z c.py:12:3.14 a.rs:3:5:2026-11-29"
+          let second := "app.log:120:2026-11-29 ".utf8ByteSize
+          let third := "app.log:120:2026-11-29 x/y:3:0z ".utf8ByteSize
+          let fourth := "app.log:120:2026-11-29 x/y:3:0z c.py:12:3.14 ".utf8ByteSize
+          references (some targetRoot) text ==
+            #[(0, "app.log:120".utf8ByteSize, .location (targetRoot / "app.log") 119 0),
+              (second, second + "x/y:3".utf8ByteSize, .location (targetRoot / "x/y") 2 0),
+              (third, third + "c.py:12".utf8ByteSize, .location (targetRoot / "c.py") 11 0),
+              (fourth, fourth + "a.rs:3:5".utf8ByteSize, .location (targetRoot / "a.rs") 2 4)] },
+    { name :=
+        "a path:line or path:line:column token followed by a colon and a whole number, or by a colon alone, is read as before"
+      run :=
+        pure <|
+          let start := "x/y:3:0 a.rs:3:5:6 ".utf8ByteSize
+          references (some targetRoot) "x/y:3:0 a.rs:3:5:6 a.rs:3:" ==
             #[(start, start + "a.rs:3".utf8ByteSize, .location (targetRoot / "a.rs") 2 0)] },
     { name := "a relative path:line token with no root is not linked"
       run := pure <| references none "src/a.rs:12" == #[] },

@@ -45,11 +45,14 @@ backtick, with any trailing `.,;:!?` dropped. A token is a link when it is:
 - a location followed by text: `path:line:text` or
   `path:line:column:text`, the longest prefix of the token cut at a colon
   that is a location by the rule above, when the rest after that colon is
-  not empty and does not start with a digit. The link is over the prefix
-  alone. This is the shape of a grep or ripgrep `-n` line
-  (`src/a.rs:12:fn main()`), which tool output in a conversation is full
-  of; a rest that starts with a digit (`x/y:3:0`) is a column that is not
-  at least 1, and stays unlinked.
+  not empty and does not start with a whole number that runs to its end or
+  to its next colon. The link is over the prefix alone. This is the shape
+  of a grep or ripgrep `-n` line (`src/a.rs:12:fn main()`,
+  `app.log:120:2026-11-29 ...`), which tool output in a conversation is
+  full of. A rest that starts with a whole number reads as a column or a
+  further number: `x/y:3:0` is a column that is not at least 1, and
+  `a.rs:3:5:6` one number too many, and both stay unlinked. Text that only
+  starts with a digit (`2026-11-29`, `3.14`, `0z`) is no column.
 
 Each is answered as its byte range in the text and its target. A token is
 gathered in time linear in its length, so a long line of output (base64,
@@ -249,8 +252,9 @@ def referenceOf? (root : Option System.FilePath) (token : String) : Option LinkT
 of it, `path:line:text` or `path:line:column:text` ("A reference in text",
 in the module docs), resolved against `root`: the prefix's byte length and
 its target, for the longest prefix cut at a colon that is a location whose
-rest is not empty and does not start with a digit. Only a prefix of two or
-three colon-separated parts can be a location, so at most two are tried. -/
+rest is not empty and does not start with a whole number up to its end or
+its next colon. Only a prefix of two or three colon-separated parts can be
+a location, so at most two are tried. -/
 def prefixLocation? (root : Option System.FilePath) (token : String) : Option (Nat × LinkTarget) :=
   let parts := token.splitOn ":"
   let tryCut (count : Nat) : Option (Nat × LinkTarget) :=
@@ -258,11 +262,9 @@ def prefixLocation? (root : Option System.FilePath) (token : String) : Option (N
     else
       let pathPart := ":".intercalate (parts.take count)
       let rest := ":".intercalate (parts.drop count)
-      match rest.toList.head? with
-      | none => none
-      | some first =>
-        if first.isDigit then none
-        else (locationOf? root pathPart).map fun target => (pathPart.utf8ByteSize, target)
+      let next := (parts.drop count).headD ""
+      if rest.isEmpty || (!next.isEmpty && next.all Char.isDigit) then none
+      else (locationOf? root pathPart).map fun target => (pathPart.utf8ByteSize, target)
   (tryCut 3).orElse fun _ => tryCut 2
 
 /-- The bare references of `text` ("A reference in text", in the module

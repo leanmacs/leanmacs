@@ -2207,7 +2207,9 @@ core calls (`lean/Editor/Markdown/`).
   (`Editor/Markdown/Target.lean`), and so is the `path:line[:column]` that
   starts a `path:line:text` token, a grep or ripgrep `-n` line's shape
   (`src/a.rs:12:fn`, linked over `src/a.rs:12`), when the text after the
-  colon does not start with a digit. A token is read in time linear in its
+  colon does not start with a whole number running to its end or its next
+  colon (`x/y:3:0` stays unlinked, `app.log:120:2026-11-29` links
+  `app.log:120`). A token is read in time linear in its
   length. An email autolink links to `mailto:`.
 - **A `file:` link is followed as the render's options say**
   (`Options.fileUrls`, kept on the document for its appends;
