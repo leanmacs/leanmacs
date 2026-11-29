@@ -34,7 +34,9 @@ rest.
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
-  not waiting.
+  not waiting; `agent-visit` on the second row of a session a view lists
+  in two rows visits that session, after its conversation was rewritten
+  incrementally.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -416,8 +418,19 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                   says store "store: [1]")
                 s!"lines {lines}; table {table}; loads {loads.size}; store {store}" }]
 
-/-- The checks of the list buffer's refusal and close, and of a stop's
-effect on the record. -/
+/-- A package that registers, under the default name and after acp's, the
+default view with `listed` replaced by one of two rows: the default's row,
+then `  more`. -/
+def twoRowListed : Package :=
+  { name := "acp-two-row-listed"
+    setup :=
+      Extension.add
+        { Acp.Conversation.defaultView with
+          listed := fun record running =>
+            ConversationView.lines #[Acp.Conversation.listedRow record running, "  more"] } }
+
+/-- The checks of the list buffer's refusal and close, of a stop's effect
+on the record, and of a visit from a two-row session's second row. -/
 def listBufferChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
         "closing an agents list drops it from acp's list store, and a later change writes into no closed buffer"
@@ -468,7 +481,39 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
                   "1|sess-0001|claude-code 1|claude-code|/work/example|waiting|Edit notes.txt|-" &&
                 after ==
                   "1|sess-0001|claude-code 1|claude-code|/work/example|idle|nothing|session stopped")
-              s!"asked {asked}; after {after}" }]
+              s!"asked {asked}; after {after}" },
+    { name :=
+        "agent-visit on any row of a two-row listed session visits that agent after its conversation was rewritten incrementally"
+      run :=
+        withConversation context packages Fake.table (extra := #[twoRowListed])
+          fun session fake _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          for text in ["work", ""] do
+            unless ← startedWith session text do
+              return false
+          settledAfter session
+          fake.agentSends 1 [.event (.chunk (some "msg-w") " More.")]
+          settledAfter session
+          let rewrote ← echoAfter session s!"{shownProbe} 1"
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let rows ← listLines session
+          -- Agent 1 is working and lists first, on rows 3 and 4; agent 2,
+          -- idle, on rows 5 and 6.
+          unless ← exStepped session s!"{cursorToRow} 6" do
+            return false
+          unless ← exStepped session Acp.Conversation.visitName do
+            return false
+          let visited ← echoAfter session shownProbe
+          saw
+              (says rewrote "shown: conversation 1, wrote [2], header false" &&
+                rows.extract 3 7 ==
+                  #[listRow 1 "claude-code 1" "working, 1 in flight (Run the tests)", "  more",
+                    listRow 2 "claude-code 2" "idle, nothing in flight", "  more"] &&
+                says visited "shown: conversation 2")
+              s!"rewrote {rewrote}; rows {rows}; visited {visited}" }]
 
 /-- Every check of the agent table, list and resume. -/
 def tableChecks (context : HostContext) (packages : Array Package) : List Check :=

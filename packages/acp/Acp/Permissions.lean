@@ -24,7 +24,8 @@ workspace of the buffer it was opened from, so its project is that
 buffer's. Its text is derived from the conversations on every redraw
 (`Acp.Permissions.entries`), never kept apart, so a reload loses nothing;
 each change of a conversation, and each close of a conversation buffer,
-writes every queue buffer again, each view keeping its row
+writes every queue buffer again, whole, from the queue's rich-text
+description (`Acp.Permissions.render`), each view keeping its row
 (`Acp.Generated.rewrite`). The queue buffers' numbers are kept in an
 unscoped store (`queueStore`); closing one drops it from the store.
 
@@ -176,7 +177,7 @@ def redrawQueues : EditorM Unit := do
   let view ← Acp.Conversation.chosenView
   for index in ← queueBuffers do
     if let some (project, found)← queueOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (text view project found) (follow := false)
+      Generated.rewrite ⟨index⟩ (render view project found).1 (follow := false)
 
 /-- Drops the buffer `id` from the queue buffers, if it is one. -/
 def closingQueue (id : BufferId) : EditorM Unit := do

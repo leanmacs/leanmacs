@@ -2,6 +2,7 @@ import Acp.ClaudeCode
 import Acp.Conversation
 import AcpTest.Check
 import AcpTest.Linked.Support.Stage
+import AcpTest.Support.View
 import AgentsApiTest.Fake
 import Editor.InputScheme.Test
 import Editor.Process.Model
@@ -41,6 +42,17 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
 - **Closing the buffer** (`closingCheck`): `buffers-api`'s fake's close
   cancels the session's job, which kills the agent's child and leaves the
   fake holding no request, and drops the conversation from the store.
+- **The buffer written item by item** (`incrementalChecks`,
+  agent-chat-interface phase 1): a batch that appends to one message
+  rewrites only that message's rows (`test-probe-shown` says it wrote that
+  item alone and no header, and `test-probe-changes` one edit at the
+  message's first byte); `agent-toggle` finds the call on any of its rows
+  after incremental rewrites; a view on the last line follows the end, and
+  one on the title row, on a message above a changed call or on a row after
+  a call replaced by one of more rows keeps its row (`test-probe-cursor`);
+  and a config view built from the default with the message field replaced
+  (`styled`) renders its span, link and fold into the buffer at the
+  message's offsets, restated there by a second batch.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -230,6 +242,248 @@ def closingCheck (context : HostContext) (packages : Array Package) : Check :=
               says store "store: []")
             s!"store before {openBefore}; waiting before {waitingBefore}; killed before {repr killedBefore}; quiescent {quiescent}; killed {repr killed}; store {store}" }
 
+/-- The bytes of `rows`, each with its line feed: where the row after them
+starts. -/
+def bytesOf (rows : Array String) : Nat :=
+  rows.foldl (fun total row => total + row.utf8ByteSize + 1) 0
+
+/-- The natural number the echo area's text `echo` says after `label`, if
+it says one. -/
+def numberAfter (echo label : String) : Option Nat :=
+  match echo.splitOn label with
+  | _ :: rest :: _ => String.toNat? (String.ofList (rest.toList.takeWhile Char.isDigit))
+  | _ => none
+
+/-- The focused buffer's text revision, as `test-probe-revision` says it. -/
+def revisionOf (session : Session) : IO Nat := do
+  session.ask [.run revisionProbe]
+  return (numberAfter (← session.echo) "revision: ").getD 0
+
+/-- The focused view's cursor row, as `test-probe-cursor` says it. -/
+def cursorOf (session : Session) : IO String := do
+  session.ask [.run cursorProbe]
+  session.echo
+
+/-- The agent's moves `moves` sent to session 1, the clock moved by the
+session job's pause and the session stepped to rest: one batch applied. -/
+def batched (session : Session) (fake : Fake) (moves : List Fake.Move) : IO Unit := do
+  fake.agentSends 1 moves
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
+
+/-- A session started with `Fake.burst 0` and prompted, its first message
+batch, the moves `first`, applied: whether each step was handled. -/
+def burstStarted (session : Session) (fake : Fake) (first : List Fake.Move) : IO Bool := do
+  unless ← started session do
+    return false
+  unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+    return false
+  batched session fake first
+  return true
+
+/-- The package that registers `styled` under the default name, after
+acp's, so the stage shows the conversation with it. -/
+def styledPackage : Package :=
+  { name := "acp-styled", setup := Extension.add styled }
+
+/-- `bashRunning` completed, with two rows of output: unfolded, three rows. -/
+def bashDone : ToolCall :=
+  { Fake.bashRunning with
+    status := "completed", content := #[.text "one\ntwo"] }
+
+/-- The checks that a conversation's buffer is written item by item
+(agent-chat-interface phase 1's criteria 1 to 4, in the buffer). -/
+def incrementalChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name := "a batch that appends to one message rewrites only that message's rows"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 100) do
+            return false
+          let before ← conversationLines session
+          let revision ← revisionOf session
+          batched session fake (chunks 100)
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let changes ← echoAfter session s!"{changesProbe} {revision}"
+          let after ← conversationLines session
+          unless ← stopped session do
+            return false
+          -- The header's four rows and its empty one, the start's note
+          -- and the prompt come before the message.
+          let start := bytesOf (before.extract 0 7)
+          saw
+              (says shown "shown: conversation 1, wrote [2], header false, items 3" &&
+                says changes s!"changes: [{start}-{start + 101}>{start}-{start + 201}]" &&
+                after[7]? == some (String.ofList (List.replicate 200 'x')) &&
+                after.extract 0 7 == before.extract 0 7)
+              s!"shown {shown}; changes {changes}; before {before}; after {after}" },
+    { name := "agent-toggle finds the call on any of its rows after incremental rewrites"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let folded ← conversationLines session
+          session.ask [.run cursorToCall]
+          session.ask [.run Acp.Conversation.toggleName]
+          session.step
+          let opened ← echoAfter session s!"{shownProbe} 1"
+          let unfolded ← conversationLines session
+          -- The diff's third row, `    - beta`.
+          unless ← exStepped session s!"{cursorToRow} 11" do
+            return false
+          session.ask [.run Acp.Conversation.toggleName]
+          session.step
+          let closed ← echoAfter session s!"{shownProbe} 1"
+          let refolded ← conversationLines session
+          -- The turn's end, folded back under the call.
+          unless ← exStepped session s!"{cursorToRow} 9" do
+            return false
+          session.ask [.run Acp.Conversation.toggleName]
+          session.step
+          let refused ← session.echo
+          let after ← conversationLines session
+          saw
+              (says opened "shown: conversation 1, wrote [3], header false" &&
+                unfolded[11]? == some "    - beta" &&
+                says closed "shown: conversation 1, wrote [3], header false" &&
+                refolded == folded &&
+                refolded[9]? == some "-- turn 1: end_turn" &&
+                says refused "agent-toggle: no tool call on this line" &&
+                after == folded)
+              s!"opened {opened}; unfolded {unfolded}; closed {closed}; refolded {refolded}; refused {refused}; after {after}" },
+    { name :=
+        "a view on the last line follows the end after an incremental rewrite: the cursor is on the new last row"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 1) do
+            return false
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let before ← cursorOf session
+          batched session fake
+              [.event (.chunk (some "msg-1") "x\n"), .event (.chunk (some "msg-1") "x\n")]
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let after ← cursorOf session
+          unless ← stopped session do
+            return false
+          -- Before, the message's one row, 7, is the last; after, the
+          -- message `xx`, `x` and the empty row its final line feed leaves
+          -- are 7 to 9, and 9 is the last.
+          saw
+              (says before "cursor: 7" && says after "cursor: 9" &&
+                says shown "shown: conversation 1, wrote [2], header false")
+              s!"before {before}; after {after}; shown {shown}" },
+    { name :=
+        "a view on the title row keeps its row after an incremental rewrite of the message below it"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 1) do
+            return false
+          unless ← exStepped session s!"{cursorToRow} 1" do
+            return false
+          batched session fake
+              [.event (.chunk (some "msg-1") "x\n"), .event (.chunk (some "msg-1") "x\n")]
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let after ← cursorOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says after "cursor: 1" &&
+                says shown "shown: conversation 1, wrote [2], header false")
+              s!"after {after}; shown {shown}" },
+    { name :=
+        "a view on the message's row keeps its row after an incremental rewrite of a later tool call"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless
+            ←
+              burstStarted session fake
+                  [.event (.chunk (some "msg-1") "x"), .event (.toolCall Fake.bashRunning)] do
+            return false
+          unless ← exStepped session s!"{cursorToRow} 7" do
+            return false
+          batched session fake [.event (.toolCall bashDone)]
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let after ← cursorOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw
+              (says after "cursor: 7" &&
+                says shown "shown: conversation 1, wrote [3], header false" &&
+                lines[8]? == some "[+] execute: Run the tests (completed)")
+              s!"after {after}; shown {shown}; lines {lines}" },
+    { name :=
+        "a view on a row after a tool call keeps its row, clamped, when the call is replaced by one of more rows"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless
+            ←
+              burstStarted session fake
+                  [.event (.chunk (some "msg-1") "x"), .event (.toolCall Fake.bashRunning),
+                    .event (.chunk (some "msg-2") "after"),
+                    .event (.chunk (some "msg-3") "last")] do
+            return false
+          -- The call's row, 8: unfold it, one row still, as it has no
+          -- content.
+          unless ← exStepped session s!"{cursorToRow} 8" do
+            return false
+          session.ask [.run Acp.Conversation.toggleName]
+          session.step
+          -- The message after it, row 9, which is not the last row: `last`
+          -- is.
+          unless ← exStepped session s!"{cursorToRow} 9" do
+            return false
+          let before ← cursorOf session
+          batched session fake [.event (.toolCall bashDone)]
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let after ← cursorOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          -- The call now takes rows 8 to 10, so the message is row 11; the
+          -- cursor stays on row 9.
+          saw
+              (says before "cursor: 9" && says after "cursor: 9" &&
+                says shown "shown: conversation 1, wrote [3], header false" &&
+                lines.extract 8 13 ==
+                  #["[-] execute: Run the tests (completed)", "  one", "  two", "after", "last"])
+              s!"before {before}; after {after}; shown {shown}; lines {lines}" },
+    { name :=
+        "a config view built from the default with the message field replaced renders its span, link and fold into the buffer at the message's offsets, and a second batch restates them there with the header's bytes untouched"
+      run :=
+        withConversation context packages Fake.conversation (extra := #[styledPackage])
+          fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let lines ← conversationLines session
+          let start := bytesOf (lines.extract 0 7)
+          session.ask [.run partsProbe]
+          let parts ← session.echo
+          let revision ← revisionOf session
+          batched session fake [.event (.chunk (some "msg-1") " Again.")]
+          session.ask [.run partsProbe]
+          let again ← session.echo
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let changes ← echoAfter session s!"{changesProbe} {revision}"
+          unless ← stopped session do
+            return false
+          saw
+              (says parts
+                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}], folds [{start}-{start + 5}]" &&
+                says again
+                  s!"parts: spans [{start}-{start + 4}], links [{start}-{start + 4}], folds [{start}-{start + 12}]" &&
+                says shown "shown: conversation 1, wrote [2], header false" &&
+                says changes s!"changes: [{start}-")
+              s!"lines {lines}; parts {parts}; again {again}; shown {shown}; changes {changes}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -416,6 +670,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   later &&
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
-    refusalChecks context packages ++ [closingCheck context packages]
+    refusalChecks context packages ++ [closingCheck context packages] ++
+    incrementalChecks context packages
 
 end AcpTest.Linked

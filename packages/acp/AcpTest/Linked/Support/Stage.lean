@@ -124,6 +124,45 @@ the first row of the agent its words name, in the focused agents list. -/
 def cursorToAgent : String :=
   "test-cursor-to-agent"
 
+/-- The name of the check's command that says, in the echo area, what acp's
+extents record says the conversation its words name shows, or the focused
+buffer's with none: `shown: conversation <n>, wrote [<i>, …], header
+<bool>, items <k>`, or `shown: none`. -/
+def shownProbe : String :=
+  "test-probe-shown"
+
+/-- The name of the check's command that says, in the echo area, the edits
+of the focused buffer's text since the revision its words name, each its
+old span and its new: `changes: [<old start>-<old stop>><new start>-<new
+stop>, …]`. -/
+def changesProbe : String :=
+  "test-probe-changes"
+
+/-- The name of the check's command that says, in the echo area, the
+focused buffer's text revision: `revision: <n>`. -/
+def revisionProbe : String :=
+  "test-probe-revision"
+
+/-- The name of the check's command that puts the focused view's cursor at
+the start of the row its words name, or of the last row for `end`. -/
+def cursorToRow : String :=
+  "test-cursor-to-row"
+
+/-- The name of the check's command that says, in the echo area, the
+focused view's cursor row: `cursor: <row>`. -/
+def cursorProbe : String :=
+  "test-probe-cursor"
+
+/-- The name of the check's command that says, in the echo area, the
+focused buffer's spans, links and folds, each `<start>-<stop>`:
+`parts: spans [...], links [...], folds [...]`. -/
+def partsProbe : String :=
+  "test-probe-parts"
+
+/-- Ranges as a probe says them: `<start>-<stop>`, `, ` between two. -/
+def rangesText (ranges : Array (Nat × Nat)) : String :=
+  s!"[{", ".intercalate (ranges.toList.map fun (start, stop) => s!"{start}-{stop}")}]"
+
 /-- A record as `test-table` says it:
 `<id>|<sessionId>|<name>|<agent>|<root>|<attention>|<activity>|<ended>`, with
 `-` for none, the attention's word and the activity `nothing`, `unknown`
@@ -151,9 +190,16 @@ def wordsOf (call : Call) : List String :=
   | _ => []
 
 /-- The check's own package: `test-cursor-to-call`, which reads the
-conversation from acp's store and the call's row from its render
-(`Acp.Conversation.rowOf`), and places the cursor there as compile places
-its followers; `test-cursor-to-request <conversation> <ticket>`, which reads
+conversation from acp's store and the call's row from the extents record
+of its buffer (`Acp.Conversation.Redraw.firstRow`), or from its render
+(`Acp.Conversation.rowOf`) when there is none, and places the cursor there
+as compile places its followers; `test-probe-shown [n]`, which says the
+extents record of the conversation `n`, or the focused buffer's;
+`test-probe-revision` and `test-probe-changes <revision>`, which say the
+focused buffer's text revision and its edits since a revision;
+`test-cursor-to-row <row|end>` and `test-probe-cursor`, which place the
+focused view's cursor on a row and say its row; `test-probe-parts`, which
+says the focused buffer's spans, links and folds; `test-cursor-to-request <conversation> <ticket>`, which reads
 the focused queue's entries from acp's store and the request's row from its
 render (`Acp.Permissions.rowOf`), and places the cursor there likewise;
 `test-probe`, which says the pending tickets, the turn in flight and
@@ -201,9 +247,55 @@ def probePackage : Package :=
       commandWith cursorToCall fun call => do
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
           let view ← Acp.Conversation.chosenView
-          let some row := Acp.Conversation.rowOf view conversation "call-edit-1" | return
+          let row :=
+            match ← Acp.Conversation.shown? conversation.number with
+            | some shown => Acp.Conversation.Redraw.firstRow conversation shown "call-edit-1"
+            | none => Acp.Conversation.rowOf view conversation "call-edit-1"
+          let some row := row | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
+      commandWith shownProbe fun call => do
+          let number? ←
+            match (wordsOf call).mapM String.toNat? with
+            | some [number] =>
+              pure (some number)
+            | _ =>
+              pure ((← Acp.Conversation.ofBuffer? call.target.window.buffer).map (·.number))
+          let some number := number? | message "shown: none"
+          let some shown ← Acp.Conversation.shown? number | message "shown: none"
+          message
+              s!"shown: conversation {number}, wrote {shown.wrote.toList}, header {shown.wroteHeader}, items {shown.items.size}"
+      exCommand shownProbe shownProbe (takes := .text)
+      commandWith revisionProbe fun call => do
+          message s!"revision: {← call.target.buffer.text.revision}"
+      commandWith changesProbe fun call => do
+          let some [revision] := (wordsOf call).mapM String.toNat? | message "changes: none"
+          let patch ← call.target.buffer.text.changesSince revision
+          let edits :=
+            patch.edits.toList.map fun edit =>
+              s!"{edit.old.start}-{edit.old.stop}>{edit.new.start}-{edit.new.stop}"
+          message s!"changes: [{", ".intercalate edits}]"
+      exCommand changesProbe changesProbe (takes := .text)
+      commandWith cursorToRow fun call => do
+          let text := call.target.buffer.text
+          let row ←
+            match wordsOf call with
+            | ["end"] =>
+              pure ((← text.lineCount) - 1)
+            | [word] =>
+              pure (word.toNat?.getD 0)
+            | _ =>
+              return
+          Jumps.placeCursor call.target.window.id (← text.offsetOf ⟨row, 0⟩)
+      exCommand cursorToRow cursorToRow (takes := .text)
+      commandWith cursorProbe fun call => do
+          let row ← Acp.Generated.cursorRow call.target.window.id call.target.buffer.text
+          message s!"cursor: {(row.map toString).getD "none"}"
+      commandWith partsProbe fun call => do
+          let some buffer := (← editorState).buffer? call.target.window.buffer
+            | message "parts: none"
+          message
+              s!"parts: spans {rangesText (buffer.spans.map fun span => (span.start, span.stop))}, links {rangesText (buffer.links.map fun link => (link.start, link.stop))}, folds {rangesText (buffer.folds.map fun fold => (fold.start, fold.stop))}"
       commandWith probeName fun call => do
           let some conversation ←
             Acp.Conversation.ofBuffer? call.target.window.buffer | message "probe: none"

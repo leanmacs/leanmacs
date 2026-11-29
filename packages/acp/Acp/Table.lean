@@ -48,7 +48,8 @@ read-only, in the major mode `agent-list`, in the workspace of the buffer
 it was opened from. Its text is derived from the project's table and the
 conversations on every redraw (`Acp/Table/List.lean`), never kept apart;
 each change of the table or of a conversation writes every list again,
-each view keeping its row (`Acp.Generated.rewrite`). The lists' numbers
+whole, from the list's rich-text description (`Acp.Table.render`), each
+view keeping its row (`Acp.Generated.rewrite`). The lists' numbers
 are kept in an unscoped store (`listStore`); closing one drops it.
 -/
 
@@ -127,7 +128,7 @@ def redrawLists : EditorM Unit := do
   let conversations ← Acp.Conversation.conversations
   for index in ← listBuffers do
     if let some (project, held)← listOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (text view project.name held (running conversations)) (follow :=
+      Generated.rewrite ⟨index⟩ (render view project.name held (running conversations)).1 (follow :=
           false)
 
 /-- Drops the buffer `id` from the agents lists, if it is one. -/

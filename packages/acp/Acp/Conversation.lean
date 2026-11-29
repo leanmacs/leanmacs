@@ -1,4 +1,5 @@
 import Acp.ClaudeCode
+import Acp.Conversation.Redraw
 import Acp.Conversation.Render
 import Acp.Conversation.State
 import Acp.Conversation.Store
@@ -69,14 +70,24 @@ command.
 Read-only, named `*agent: <agent> <label>*` or the first free name of it,
 in the session's workspace, in the major mode `agent-conversation`. Its
 text is the conversation rendered by the view chosen at
-`AgentsApi.ConversationView` (`Acp/Conversation/Render.lean`), written
-again inside `BufferId.writing` after each change: a view whose cursor is
-on the last line, or the empty row after it, follows the end; every other
-keeps its cursor's row. Closing it cancels the session's job and drops its
-conversation (`BuffersApi.Closing`).
+`AgentsApi.ConversationView` (`Acp/Conversation/Render.lean`), each item's
+rich-text description in turn. It is written whole once, when the buffer
+is made or a session is resumed into it, and after that spliced item by
+item (`Acp/Conversation/Redraw.lean`, `Acp.Generated.splice`): each change
+rewrites only what changed between the conversation before and after it,
+so a chunk rewrites its message, a tool call or a toggle its item, a usage,
+title or mode event the header, and a new item is appended at the end.
+What the buffer shows is recorded as extents, the bytes and rows of the
+header and of each item (`shownStore`), which the next redraw plans from
+and `agent-toggle` reads its map of rows from; a record that disagrees with
+the buffer is written whole again. Around each write, a view whose cursor
+is on the last line, or the empty row after it, follows the end; every
+other keeps its cursor's row. Closing it cancels the session's job and
+drops its conversation and its record (`BuffersApi.Closing`).
 
-The conversations are kept in an unscoped store (`store`,
-`Acp/Conversation/Store.lean`), so they survive a reload of config.
+The conversations and their records are kept in unscoped stores (`store`,
+`shownStore`, `Acp/Conversation/Store.lean`), so they survive a reload of
+config.
 
 ## The agent table, the list and resume
 
@@ -214,20 +225,34 @@ def sessionKey (number : Nat) : String :=
 
 /-! ## The conversations and their buffers -/
 
-/-- Writes the text of `conversation`'s buffer again (the module docs): a view
-whose cursor is on the last line, or the empty row after it, follows the
-end; every other keeps its cursor's row, clamped to the text. -/
-def redraw (conversation : Conversation) : EditorM Unit := do
+/-- Writes `conversation`'s buffer again (the module docs): what changed
+since `previous`, as the buffer's record says it shows it
+(`Redraw.plan`), or the whole of it with no `previous` or no record
+(`Redraw.whole`), and keeps the record of what it then shows. A view whose
+cursor is on the last line, or the empty row after it, follows the end;
+every other keeps its cursor's row, clamped to the text. -/
+def redraw (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
   let some index := conversation.buffer | return
-  Generated.rewrite ⟨index⟩ (Acp.Conversation.text (← chosenView) conversation) (follow := true)
+  let id : BufferId := ⟨index⟩
+  let .ok text ← id.text | return
+  let heldLength ← text.byteLength
+  let view ← chosenView
+  let made :=
+    match previous, ← shown? conversation.number with
+    | some before, some shown => Redraw.plan view before shown conversation heldLength
+    | _, _ => Redraw.whole view conversation heldLength
+  Generated.splice id (made.writes.map fun write => (write.start, write.stop, write.piece))
+      (follow := true)
+  saveShown made.shown
 
 /-- Applies `change` to the conversation `number`, keeps it and writes its
-buffer again; nothing for a conversation there is none of. -/
+buffer again, from what changed; nothing for a conversation there is none
+of. -/
 def update (number : Nat) (change : Conversation → Conversation) : EditorM Unit := do
   let some conversation ← conversation? number | return
   let changed := change conversation
   save changed
-  redraw changed
+  redraw (some conversation) changed
   Permissions.redrawQueues
   Acp.Table.redrawLists
 
@@ -444,13 +469,13 @@ def startCommand (call : Call) : EditorM Unit := do
   let started := started.noted s!"starting {agent.name} in {started.root}"
   let .ok id ←
     createBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
-        (Acp.Conversation.text (← chosenView)
-          started) | message s!"{startName}: the conversation buffer could not be made"
+        "" | message s!"{startName}: the conversation buffer could not be made"
   discard <| id.setReadOnly true
   Workspace.setBufferWorkspace id workspace.location
   discard <| id.setMajorMode modeName
   let started := { started with buffer := some id.index }
   save started
+  redraw none started
   match
     ←
       startJob sessionJob [.nat number, .str agent.name, .str started.root] (key :=
@@ -643,7 +668,7 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
       pure id
   let resumed := { resumed with buffer := some id.index }
   save resumed
-  redraw resumed
+  redraw none resumed
   Acp.Table.change record.id #[.resuming]
   match
     ←
@@ -697,7 +722,16 @@ def stopCommand (call : Call) : EditorM Unit := do
 def toggleCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? toggleName call | return
   let some row ← Generated.cursorRow call.target.window.id call.target.buffer.text | return
-  match (render (← chosenView) conversation).2[row]? with
+  let map ←
+    match ← shown? conversation.number with
+    | some shown =>
+      if shown.items.size == conversation.items.size then
+        pure (Redraw.rowMap conversation shown)
+      else
+        pure (render (← chosenView) conversation).2
+    | none =>
+      pure (render (← chosenView) conversation).2
+  match map[row]? with
   | some (some id) =>
     update conversation.number (·.toggled id)
   | _ =>
@@ -713,6 +747,7 @@ def closing (id : BufferId) : EditorM Unit := do
   cancelJob (sessionKey conversation.number)
   closeTickets conversation "buffer closed"
   Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))
+  dropShown conversation.number
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
 
