@@ -1404,6 +1404,23 @@ a scene carries, and a text's own spans, a syntax's highlights, which the
 text carries through a port of layout's (`TextSpans`, on a `TextRef`; "The
 scene", as built). The rest are not.
 
+**The preedit** (built by the unicode-input roadmap's phase 1;
+`crates/editor-layout/src/preedit.rs`; `crates/editor-layout/src/frame.rs`,
+"The preedit") is the one inline insertion built, and it is not a source
+or a display layer: layout alone draws it, in the focused view only. The
+frame lays out a composed view in the focused view's place, the view's
+snapshot with the preedit inserted at its primary cursor under a text key
+of its own, every offset of the view moved through the insertion as a typed
+insertion moves it, and the preedit in a decoration of the face `preedit`
+over the view's own decorations and under the selection. So it wraps,
+breaks and pushes the rest of its row on as typed text would, with the
+cursor after it. The frame's rows' bytes are mapped back to the view's
+snapshot, the queries are never given it and answer for the buffer, and
+the buffer's text is never touched. General inline virtual text (type
+hints, a pending-operator hint) is not built: it would be a display layer
+between the buffer and the tab layer (`crates/editor-layout/src/layer.rs`,
+"Adding a layer").
+
 **Gutter marks** (built by the version-control roadmap's phase 2;
 `crates/editor-layout/src/frame.rs`, "The gutter"; `lean/Editor/Gutter.lean`):
 a view's marks are short texts drawn in a column of their own before its
@@ -1617,9 +1634,11 @@ pt" font in another app is 14 × 96/72 pixels at scale 1.
 
 **Themes and config.** `Theme.builtin` defines every face of the face
 vocabulary (below), `default` first, which sets every attribute; its
-colours are placeholders. Layout reads four names by itself: `default`,
-`selection`, `mode-line`, and `echo-area`, the echo in the frame's bottom
-row. Any other name is one a scene names and a theme or config defines,
+colours are placeholders. Layout reads five names by itself: `default`,
+`selection`, `mode-line`, `echo-area`, the echo in the frame's bottom
+row, and `preedit`, the input method's uncommitted text at the focused
+view's cursor, which every shipped theme underlines once in the text's own
+foreground. Any other name is one a scene names and a theme or config defines,
 with no change to layout. A cursor face nothing defines has the default
 face's paint, the paper's colour on the paper, and is not seen: so each
 state the shipped scheme has gets its cursor face in every shipped theme,
@@ -5022,8 +5041,13 @@ frame journal and the renderer's counters.
   key hint delay (leader-and-key-hints phase 4). Neither uses the bottom
   row's right end: `Scene.pending` does not cross to Rust, so drawing it
   there would need a wire field and layout work, where a segment is
-  Lean-only and config may move or drop it. The preedit is still drawn
-  nowhere: task `draw-input-method-preedit`.
+  Lean-only and config may move or drop it. The preedit is drawn at the
+  focused view's cursor, as if it were typed there, in the face `preedit`
+  ("Decorations", as built). Each composing keystroke is a new composed
+  text, so the rows the focused view shows are shaped again on each one; a
+  frame with the preedit unchanged shapes nothing, and the frame after it
+  ends shapes nothing new. What a composing keystroke costs is not
+  measured.
 - **The height of a view's text area, for the rows query** (answered, as
   built): the display answers one more question, `heights` (text, status
   and message, each a whole number of physical pixels rounded up, at the
@@ -5160,9 +5184,11 @@ frame journal and the renderer's counters.
   strike-through sit (the frame carries no metric for either), and the
   default atlas budget and page size. The order of a display's colour
   stripes is a setting nobody sets yet.
-- **What the frame does not carry is not drawn.** The echo area and the
-  input method's preedit are in no frame; the pending key prefix is, as a
-  field of the selected window's status row (the `pending-keys` segment).
+- **What the frame does not carry is not drawn.** The input method's
+  preedit is drawn as the text of the focused view's rows, which layout
+  lays out with it, so the renderer draws it as any row; the pending key
+  prefix is a field of the selected window's status row (the
+  `pending-keys` segment).
   Boxes, images and gutter marks are not in the frame either. A curly
   underline is a stepped line.
 - **The whole frame is drawn on every draw.** Quads are kept per row,
