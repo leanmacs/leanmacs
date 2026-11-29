@@ -1914,7 +1914,9 @@ them open:
   shown), and the rest of the pending keys are fed again from nothing: with
   `\a` and `\and`, `\an` then `x` commits `αn` and hands `x` on. If no
   prefix matches, the pending keys are committed as the text they print.
-  The new key is then handled afresh: pending if it starts an entry, and
+  The new key is then fed after what is left: pending with it if it
+  extends it to the start of an entry; otherwise what is left is settled
+  in turn and the key is handled afresh, pending if it starts an entry and
   handed on to the scheme otherwise.
 - **`<Space>` and `<Tab>`** end a complete match by committing it, and are
   not typed; with no complete match they commit the pending keys as typed

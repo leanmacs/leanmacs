@@ -26,8 +26,11 @@ they print), and shows it as the preedit.
   page shown, for the whole of them), and the rest of the pending keys are
   fed again from nothing, so `\an` then `x`, with `\a` and `\and`, commits
   `αn`. If no prefix matches, the pending keys are committed as the text
-  they print. The new key is then handled afresh: if it starts an entry it
-  is the pending key, and otherwise it is handed on to the scheme.
+  they print. The new key is then fed after what is left: if it extends
+  that to the start of an entry it is pending with it; otherwise what is
+  left is settled in turn, and the key is handled afresh, the pending key
+  if it starts an entry and handed on to the scheme otherwise. So with `a`,
+  `b` and `abyz`, `aby` then `x` commits `ABy` and hands `x` on.
 - **`<Space>` and `<Tab>`** end a complete match by committing it, and are
   not typed. With no complete match they commit the pending keys as typed
   and are handed on, so the space is typed. `<Space>` is the key whose
@@ -226,16 +229,34 @@ def isControl (key : Key) (char : String) : Bool :=
   key.logical == .character char && key.modifiers.control && !key.modifiers.alt &&
     !key.modifiers.superKey
 
+/-- What is left pending, `rest`, after `committed`, once it is settled
+until the text `text` added to it starts an entry or nothing is left: the
+text committed, and what is left pending. -/
+def settledFor (table : Table) (committed rest text : String) : String × String :=
+  go (rest.length + 1) committed rest
+where
+  /-- `settledFor` with `fuel` rounds left, each on fewer keys than the
+  last. -/
+  go : Nat → String → String → String × String
+    | 0, committed, rest => (committed ++ rest, "")
+    | fuel + 1, committed, rest =>
+      if rest.isEmpty || table.starts? (rest ++ text) then (committed, rest)
+      else
+        let (settled, left) := settle table rest
+        go fuel (committed ++ settled) left
+
 /-- What the method answers `key` with once what is pending, `pending`,
 extends nothing with it ("The rules", in the module docs): `pending`
-settled, the page `page` shown, and the key handled afresh: pending when
-it starts an entry, handed on otherwise. -/
+settled, the page `page` shown, what is left of it fed again from nothing,
+and the key handled afresh: pending when it starts an entry with what is
+left, or alone once that is settled, and handed on otherwise. -/
 def afresh (table : Table) (pending : String) (page : Nat) (key : Key) : InputMethod.Outcome :=
   match key.printed? with
   | some text =>
     let (committed, rest) := settle table pending page
+    let (committed, rest) := settledFor table committed rest text
     if table.starts? (rest ++ text) then composing table { pending := rest ++ text } committed
-    else { state := none, commit := committed ++ flush table rest, handOn := true }
+    else { state := none, commit := committed, handOn := true }
   | none =>
     let (committed, rest) := settle table pending page
     { state := none, commit := committed ++ flush table rest, handOn := true }

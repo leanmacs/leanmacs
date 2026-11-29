@@ -43,9 +43,22 @@ def answers (text : String) (table : Quail.Table := quailTable) : Array InputMet
       (({} : Quail.State), #[])).2
 
 /-- The engine's answer to the last key of `text`, fed as `answers` feeds
-it. -/
-def lastAnswer (text : String) : InputMethod.Outcome :=
-  (answers text).back?.getD { state := none }
+it, over `table`. -/
+def lastAnswer (text : String) (table : Quail.Table := quailTable) : InputMethod.Outcome :=
+  (answers text table).back?.getD { state := none }
+
+/-- The table of the checks of what is left once a key extends nothing: `a`
+gives `A`, `abc` `X`, `bd` `Z` and `e` `E`, so `ab` is pending with no
+complete match of its own, and what is left of it after `a`, `b`, starts
+`bd` but is no entry. -/
+def leftoverTable : Quail.Table :=
+  { entries := #[entryOf "a" ["A"], entryOf "abc" ["X"], entryOf "bd" ["Z"], entryOf "e" ["E"]] }
+
+/-- The table of the checks of a leftover that is a complete match of its
+own: `a` gives `A`, `b` `B` and `abyz` `W`, so `aby` is pending, and what is
+left of it after `a`, `by`, settles into `b`'s `B` once `y` extends nothing. -/
+def secondMatchTable : Quail.Table :=
+  { entries := #[entryOf "a" ["A"], entryOf "b" ["B"], entryOf "abyz" ["W"]] }
 
 /-- The answer's fields the checks read: what it commits, its preedit, its
 guidance, whether it hands the key on and whether it composes after. -/
@@ -75,6 +88,27 @@ def quailChecks : List Check :=
     { name :=
         "the rest of the pending keys after the longest match is fed again from nothing: with \\a and \\and, \\an then x commits αn and hands x on"
       run := pure (shape (lastAnswer "\\ a n x") == ("αn", "", "", true, false)) },
+    { name :=
+        "a leftover that the new key extends to the start of an entry is pending with it: with a, abc and bd, a b then d commits A and composes bd"
+      run := pure (shape (lastAnswer "a b d" leftoverTable) == ("A", "bd", "", false, true)) },
+    { name :=
+        "a leftover that extends nothing with the new key, and is no match, is committed as typed: with a, abc and bd, a b then x commits Ab and hands x on"
+      run := pure (shape (lastAnswer "a b x" leftoverTable) == ("Ab", "", "", true, false)) },
+    { name :=
+        "once the leftover is settled the new key is handled afresh: with a, abc, bd and e, a b then e commits Ab and composes e, rather than handing e on"
+      run := pure (shape (lastAnswer "a b e" leftoverTable) == ("Ab", "e", "", false, true)) },
+    { name :=
+        "a leftover that is a complete match is committed as its translation: with a, b and abyz, a b then x commits AB and hands x on"
+      run := pure (shape (lastAnswer "a b x" secondMatchTable) == ("AB", "", "", true, false)) },
+    { name :=
+        "a leftover that settles into a second complete match commits both translations: with a, b and abyz, a b y then x commits A, then B once y extends b to nothing, then y as typed, and hands x on"
+      run := pure (shape (lastAnswer "a b y x" secondMatchTable) == ("ABy", "", "", true, false)) },
+    { name :=
+        "a key that prints nothing commits what is pending with its leftover settled: with a, b and abyz, a b then Enter commits AB and hands Enter on"
+      run := pure (shape (lastAnswer "a b RET" secondMatchTable) == ("AB", "", "", true, false)) },
+    { name :=
+        "a key that extends nothing after paging commits the page in use: \\p then C-n then x commits p10, the first of the second page, and hands x on"
+      run := pure (shape (lastAnswer "\\ p C-n x") == ("p10", "", "", true, false)) },
     { name := "Space ends a complete match by committing it and is not typed, and so does Tab"
       run :=
         pure
