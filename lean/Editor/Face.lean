@@ -338,10 +338,15 @@ first match face and `completions-common-part`; its annotations faint and
 italic, as `completions-annotations`; and its group headers strong and
 bold, as `vertico-group-title`. The compile mode's locations are bold, an error red, a warning orange
 and a note green, as Emacs's `compilation-error`, `-warning` and `-info`
-inherit `error`, `warning` and `success`. An agent conversation's faces
-(`agent.`) set no family, so its header stays in the default monospace:
-the agent's name is bold in the strong ink, the root and the usage faint,
-the title bold, the mode cyan, and a turn's end faint and italic. The markup faces (`text.`): a
+inherit `error`, `warning` and `success`. An agent conversation's header
+and turn faces (`agent.`) set no family, so its header stays in the
+default monospace: the agent's name is bold in the strong ink, the root and
+the usage faint, the title bold, the mode cyan, and a turn's end faint and
+italic; its tool output (`agent.tool-output`) sets the monospace family and
+nothing else, so a tool's output stays monospace whatever it is drawn
+over. A diff's added lines are green, its removed lines red, its changed
+text yellow, and its header (`diff.header`, the path) bold in the strong
+ink. The markup faces (`text.`): a
 heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points and the rest
 at the default's size; emphasis is italic and strong bold; a code span is
 green and a code block on raised, each in the monospace family
@@ -403,6 +408,7 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "agent.header.root" palette.faint, defined "agent.header.title" { weight := some 700 },
       ink "agent.header.mode" palette.cyan, ink "agent.header.usage" palette.faint,
       defined "agent.turn-marker" { foreground := some palette.faint, slant := some .italic },
+      defined "agent.tool-output" { family := some Face.monospaceFamily },
       ink "syntax.attribute" palette.yellow,
       defined "syntax.comment" { foreground := some palette.faint, slant := some .italic },
       ink "syntax.constant" palette.violet, ink "syntax.constructor" palette.yellow,
@@ -413,8 +419,8 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "syntax.string" palette.green, ink "syntax.tag" palette.blue,
       ink "syntax.type" palette.yellow, ink "syntax.variable" palette.ink,
       ink "diff.added" palette.green, ink "diff.removed" palette.red,
-      ink "diff.changed" palette.yellow, on "gutter" palette.faint palette.raised,
-      on "search-match" palette.paper palette.yellow,
+      ink "diff.changed" palette.yellow, bold "diff.header" palette.strong,
+      on "gutter" palette.faint palette.raised, on "search-match" palette.paper palette.yellow,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },
       defined "working-set-drifted" { foreground := some palette.faint, slant := some .italic },

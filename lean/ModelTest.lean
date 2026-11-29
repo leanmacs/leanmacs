@@ -216,7 +216,8 @@ binding's run of it is the display pipeline's. `sceneChecks` and
 and its exact layout rule. `faceChecks` are the checks of faces as data and
 of the built-in theme (`Editor/Face.lean`), the markup faces' families and
 looks among them: the prose face names the prose family alone, and the code
-faces the monospace family, so code over prose over default is monospace.
+faces and the agent conversation's tool-output face the monospace family,
+so code or tool output over prose over default is monospace.
 
 The policy by which a view follows its cursor (`Editor/Scroll.lean`) is
 programs over the display port, and is checked on the display model alone
@@ -692,7 +693,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
 - `faceVocabularyChecks`: the face vocabulary (`Editor/Face/Vocabulary.lean`)
   names each face once with its meaning, marks its cursor faces, and
   lists every face the mode line and the loop draw, layout's four, the
-  markup faces (`text.`, the prose face among them) and the faces declared
+  markup faces (`text.`, the prose face among them), the agent
+  conversation's faces (its tool output in the monospace family alone) and
+  the diff faces its tool calls draw, and the faces declared
   ahead (the faces the Vim scheme draws are held to it by
   `vimDefaultChecks`); the completeness check (`Editor/Theme/Check.lean`)
   holds a theme to the vocabulary's cursor faces or to the ones a scheme

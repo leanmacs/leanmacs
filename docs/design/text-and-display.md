@@ -1651,7 +1651,13 @@ compile mode's package draws with, `packages/compile/Compile.lean`,
 `agent.header.usage` over the header's fields, and `agent.turn-marker` over
 a turn's end: the core's names, which acp's default view draws with,
 `packages/acp/Acp/Conversation/View.lean`, agent-chat-interface phase 2;
-none sets a family, so the header stays monospace); `search-match`, the matches of the last search; the tab
+none sets a family, so the header stays monospace; and `agent.tool-output`
+over an unfolded tool call's content, phase 3, which sets the monospace
+family and nothing else, so tool output stays monospace over prose); a
+tool call's diff (`diff.header` over its path, `diff.removed` and
+`diff.added` over its removed and added lines, drawn by the same view,
+agent-chat-interface phase 3; version control's gutter marks draw
+`diff.added`, `diff.removed` and `diff.changed`); `search-match`, the matches of the last search; the tab
 bar's (`tab-bar` for each chip and `tab-bar.selected` for the tab in view's,
 window management phase 5); and the markup faces, `text.heading.1` to
 `text.heading.6`, `text.emphasis`, `text.strong`, `text.code-span`,
@@ -1666,8 +1672,8 @@ top-level name of tree-sitter's common highlight captures
 (`syntax.keyword`, `syntax.comment`, …; a dotted capture with no mapping
 of its own is drawn in its first component's face by `Highlight.faceOf`,
 `lean/Editor/Highlight.lean`, whose shipped default is computed from the
-vocabulary's syntax captures); `diff.added`, `diff.removed`,
-`diff.changed`, `gutter`, `review-unexamined` and `block-header`. A feature
+vocabulary's syntax captures); `gutter`, `review-unexamined` and
+`block-header`. A feature
 that draws a face not listed adds it to the vocabulary and to the palette
 mapping, and so to every shipped theme.
 

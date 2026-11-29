@@ -202,6 +202,32 @@ def faceVocabularyChecks : List Check :=
                   (entry.meaning.splitOn "packages/acp/Acp/Conversation/View.lean").length > 1) &&
               (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face] &&
               face.family.isNone) },
+    { name :=
+        "the agent conversation's tool-output face is in the vocabulary with a meaning naming acp's default view, and the built-in theme defines it once, setting the monospace family and nothing else"
+      run :=
+        let name : FaceName := ⟨"agent.tool-output"⟩
+        pure
+          ((Face.vocabulary.find? (·.name == name)).any
+              (fun entry =>
+                (entry.meaning.splitOn "packages/acp/Acp/Conversation/View.lean").length > 1 &&
+                  (entry.meaning.splitOn "`toolOutputFace`").length > 1) &&
+            (Theme.builtin.filter (·.name == name)).map (·.face) ==
+              #[{ family := some Face.monospaceFamily }]) },
+    { name :=
+        "the diff faces an agent conversation draws are in the vocabulary, each with a meaning naming acp's default view's face, and the built-in theme defines the header once, bold in the strong ink"
+      run :=
+        let palette := Palette.placeholder
+        let named :=
+          [("diff.added", "addedFace"), ("diff.removed", "removedFace"),
+            ("diff.header", "diffHeaderFace")]
+        pure
+          (named.all
+              (fun (name, value) =>
+                (Face.vocabulary.find? (·.name == ⟨name⟩)).any fun entry =>
+                  (entry.meaning.splitOn "packages/acp/Acp/Conversation/View.lean").length > 1 &&
+                    (entry.meaning.splitOn s!"`{value}`").length > 1) &&
+            (Theme.builtin.filter (·.name == ⟨"diff.header"⟩)).map (·.face) ==
+              #[{ foreground := some palette.strong, weight := some 700 }]) },
     { name := "the built-in theme has no problem the check finds"
       run := pure (Themes.problems Theme.builtin == #[]) },
     { name :=

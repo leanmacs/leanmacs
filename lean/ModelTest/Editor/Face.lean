@@ -42,13 +42,14 @@ def faceChecks : List Check :=
           (Theme.builtin.merged ⟨"text.prose"⟩ == { family := some Face.proseFamily } &&
             Face.proseFamily != Face.monospaceFamily) },
     { name :=
-        "the built-in code span and code block faces set the monospace family, so either over the prose face over default has the monospace family"
+        "the built-in code span, code block and agent tool-output faces set the monospace family, so each over the prose face over default has the monospace family"
       run :=
         let face := Theme.builtin.merged
         let prose := (face ⟨"text.prose"⟩).over (face ⟨"default"⟩)
         pure
           (prose.family == some Face.proseFamily &&
-            [⟨"text.code-span"⟩, ⟨"text.code-block"⟩].all fun (code : FaceName) =>
+            [⟨"text.code-span"⟩, ⟨"text.code-block"⟩, ⟨"agent.tool-output"⟩].all
+              fun (code : FaceName) =>
               (face code).family == some Face.monospaceFamily &&
                 ((face code).over prose).family == some Face.monospaceFamily) },
     { name :=

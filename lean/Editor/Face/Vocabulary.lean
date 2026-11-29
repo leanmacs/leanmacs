@@ -28,10 +28,12 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
   `compilation.warning`, `compilation.note`; `Compile.Severity.face`), an
-  agent conversation's header fields and turn markers (`agent.header.agent`,
-  `agent.header.root`, `agent.header.title`, `agent.header.mode`,
-  `agent.header.usage`, `agent.turn-marker`; acp's default view,
-  `packages/acp/Acp/Conversation/View.lean`), the
+  agent conversation's header fields, turn markers and tool output
+  (`agent.header.agent`, `agent.header.root`, `agent.header.title`,
+  `agent.header.mode`, `agent.header.usage`, `agent.turn-marker`,
+  `agent.tool-output`; acp's default view,
+  `packages/acp/Acp/Conversation/View.lean`) and a tool call's diff
+  (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), the
   matches of the last search (`Loop.searchMatchFace`), and the tab bar's
   chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
@@ -45,7 +47,7 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
 - **What is declared ahead.** The faces of features not built yet, so a
   shipped theme colours them before the feature lands: one `syntax.` face
   for each top-level name of tree-sitter's
-  common highlight captures; diff, gutter and review faces; and a
+  common highlight captures; `diff.changed`, gutter and review faces; and a
   block header. A dotted capture such as `keyword.control` or
   `function.builtin` is not a vocabulary face: the rule that draws it in the
   face of its first component is `Highlight.faceOf`'s
@@ -257,14 +259,22 @@ def vocabulary : Array Entry :=
           "The session's usage in an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `usageFace`)." },
       { name := ⟨"agent.turn-marker"⟩
         meaning :=
-          "The row that marks a turn's end in an agent conversation, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `turnFace`)." }] ++
+          "The row that marks a turn's end in an agent conversation, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `turnFace`)." },
+      { name := ⟨"agent.tool-output"⟩
+        meaning :=
+          "An unfolded tool call's content in an agent conversation, in the monospace family so it stays monospace over prose, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `toolOutputFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
-        meaning := "Text a diff adds: drawn by a diff view, declared ahead." },
+        meaning :=
+          "A line a diff adds, from its `+` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `addedFace`), and in the gutter's added mark by version control." },
       { name := ⟨"diff.removed"⟩
-        meaning := "Text a diff removes: drawn by a diff view, declared ahead." },
+        meaning :=
+          "A line a diff removes, from its `-` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `removedFace`), and in the gutter's removed mark by version control." },
       { name := ⟨"diff.changed"⟩
         meaning := "Text a diff changes: drawn by a diff view, declared ahead." },
+      { name := ⟨"diff.header"⟩
+        meaning :=
+          "The path a diff changes, on the row above its lines: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `diffHeaderFace`)." },
       { name := ⟨"gutter"⟩
         meaning :=
           "The gutter beside a view's text, and its line numbers and marks: declared ahead." },
