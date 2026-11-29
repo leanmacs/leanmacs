@@ -3789,8 +3789,9 @@ def setRichText (id : BufferId) (rich : RichText) (start : Nat) (state : EditorS
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id
     (fun buffer =>
+      let parts := RichText.replaceFrom (partsOf buffer) start { rich with text := "" }
       ((),
-        { withParts buffer (RichText.replaceFrom (partsOf buffer) start { rich with text := "" }) with
+        { withParts buffer parts with
           editableFrom := buffer.editableFrom.map fun _ => rich.text.utf8ByteSize }))
     state
 
@@ -3930,8 +3931,7 @@ def readOnlyAt? (state : EditorState) (text : TextId) (starts : Array Nat) :
       else
         match buffer.editableFrom with
         | none => some (⟨index⟩, buffer.name)
-        | some boundary =>
-          if starts.any (· < boundary) then some (⟨index⟩, buffer.name) else none
+        | some boundary => if starts.any (· < boundary) then some (⟨index⟩, buffer.name) else none
     | none => none
 
 /-- What is said of an edit refused because the buffer called `name` is
