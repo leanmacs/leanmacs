@@ -1016,6 +1016,11 @@ run that keeps its head cuts. -/
 def headScript : String :=
   "while :; do printf 0123456789; done"
 
+/-- The script of the run that keeps its ends: ten bytes on standard output,
+eight on standard error, and the status 3. -/
+def endsScript : String :=
+  "printf 0123456789; printf abcdefgh >&2; exit 3"
+
 /-- `/bin/cat` in `directory`. -/
 def cat (directory : System.FilePath) : Process.Command :=
   { program := "/bin/cat", directory }
@@ -1455,6 +1460,35 @@ def processProperties : List ProcessProperty :=
               | .error (.timedOut 50) => true
               | _ => false) &&
               after.exit == .code 0 },
+      { name :=
+          "a run that keeps its ends answers the first and last bytes of each stream past its limit, how many bytes it wrote, and how its child ended"
+        scripts := fun root =>
+          #[{ command := sh root endsScript
+              reply :=
+                .ok
+                  { exit := .code 3, stdout := "0123456789".toUTF8, stderr := "abcdefgh".toUTF8 } }]
+        holds := fun root => do
+          -- Exit 3, not a signal: the child was not killed at its limit.
+          match ← Process.runEnds (sh root endsScript) 4 2 with
+          | .ok (.over exit stdout stderr) =>
+            return exit == .code 3 && stdout == .ends "01".toUTF8 "89".toUTF8 10 &&
+                stderr == .ends "ab".toUTF8 "gh".toUTF8 8
+          | _ =>
+            return false },
+      { name := "a run that keeps its ends and stays within its limit answers whole"
+        scripts := fun root =>
+          #[{ command := sh root runScript
+              reply :=
+                .ok
+                  { exit := .code 3, stdout := "out\n".toUTF8,
+                    stderr := ByteArray.mk #[101, 114, 114, 255] } }]
+        holds := fun root => do
+          match ← Process.runEnds (sh root runScript) roomyOutput 2 with
+          | .ok (.whole ran) =>
+            return ran.exit == .code 3 && ran.stdout == "out\n".toUTF8 &&
+                ran.stderr == ByteArray.mk #[101, 114, 114, 255]
+          | _ =>
+            return false },
       { name := "output past the limit is refused as too large, with the stream and the limit"
         scripts := fun root =>
           #[{ command := sh root "printf 0123456789"

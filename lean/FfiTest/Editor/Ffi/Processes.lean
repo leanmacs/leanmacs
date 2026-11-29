@@ -133,6 +133,24 @@ def processChecks (_ : Unit) : List Check :=
               some (.cut "0123".toUTF8 "e".toUTF8) &&
             (decodedProcess 9 [0]).isNone) },
     { name :=
+        "a run that kept its ends decodes from status 13: its exit, and each stream whole or split at its head's length with what it wrote; a kept kind other than 0 or 1, a head past its buffer, an exit kind other than 0 or 1 and words short of eight are no result"
+      run :=
+        let decoded (words : List UInt64) (stdout stderr : ByteArray) :=
+          (Editor.Ffi.ProcessResult.decode 13 (words.foldl Editor.Ffi.Words.pushWord .empty) ""
+              stdout stderr).toOption
+        let bytes := ByteArray.mk #[48, 49, 255, 57]
+        pure
+          (decoded [1, 15, 1, 10, 2, 0, 1, 1] bytes "e".toUTF8 ==
+              some
+                (.ended (.signal 15) (.ends "01".toUTF8 (ByteArray.mk #[255, 57]) 10)
+                  (.whole "e".toUTF8)) &&
+            decoded [0, 3, 0, 0, 0, 1, 1099511627776, 1] .empty "az".toUTF8 ==
+              some (.ended (.code 3) (.whole .empty) (.ends "a".toUTF8 "z".toUTF8 1099511627776)) &&
+            (decoded [0, 3, 2, 4, 2, 0, 0, 0] bytes .empty).isNone &&
+            (decoded [0, 3, 1, 10, 5, 0, 0, 0] bytes .empty).isNone &&
+            (decoded [2, 3, 0, 4, 4, 0, 0, 0] bytes .empty).isNone &&
+            (decoded [0, 3, 0, 4, 4] bytes .empty).isNone) },
+    { name :=
         "a process result the bindings cannot read is an error: a status the table does not have, and words that are not the status's"
       run :=
         pure

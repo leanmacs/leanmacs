@@ -45,6 +45,13 @@ runner's process service is this model behind a reference
   recorded as killed, which is what the library does to it. Standard error
   over the limit is still `outputTooLarge`, and output within it answers
   `Process.Head.whole`.
+- **A run that keeps its ends** (`runEnds`) is answered as a run, except
+  that a scripted stream over the limit is not refused: the run answers
+  `Process.Ends.over` with the script's exit and, for each stream, the
+  script's bytes whole, or, past the limit, their first and last
+  `min ends limit` bytes and their count (`kept`). It is not recorded as
+  killed, which the library does not do to it. Output within the limit
+  answers `Process.Ends.whole`.
 
 - **A streaming child that pauses** (`Process.Step.pause`) stops for that
   many milliseconds of the job clock from when it begins the step. A read
@@ -389,6 +396,25 @@ def headed (limit : Nat) : Except ProcessError Process.Ran → Except ProcessErr
       else .ok (.whole ran)
   | .error error => .error error
 
+/-- What a run that keeps its ends under `limit` keeps of a stream that
+wrote `bytes`: all of it within the limit, and past it its first and last
+`min ends limit` bytes and how many it wrote. -/
+def kept (limit ends : Nat) (bytes : ByteArray) : Process.Kept :=
+  if bytes.size > limit then
+    let keep := min ends limit
+    .ends (bytes.extract 0 keep) (bytes.extract (bytes.size - keep) bytes.size) bytes.size
+  else .whole bytes
+
+/-- What a run that keeps its ends under `limit` answers when its command is
+scripted to answer `reply`: a stream past the limit is kept by its ends,
+and the run answers how the child ended. -/
+def endsOf (limit ends : Nat) : Except ProcessError Process.Ran → Except ProcessError Process.Ends
+  | .ok ran =>
+    if ran.stdout.size > limit || ran.stderr.size > limit then
+      .ok (.over ran.exit (kept limit ends ran.stdout) (kept limit ends ran.stderr))
+    else .ok (.whole ran)
+  | .error error => .error error
+
 /-- `model` with `child` in place of its child of the same id. -/
 def put (model : ProcessModel) (child : Child) : ProcessModel :=
   { model with
@@ -456,6 +482,7 @@ def handle (model : ProcessModel) (now : Nat) (cancelAt : Option Nat) :
       | .ok (.cut ..) => after.killed.size == model.killed.size
       | _ => false
     (reply, if cut then { after with killed := after.killed.push command } else after, now')
+  | .runEnds command limit ends => model.runFor now cancelAt command (endsOf limit ends) none
   | .start command streaming =>
     if !command.directory.isAbsolute then (.error .relativeDirectory, model, now)
     else

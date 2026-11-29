@@ -676,7 +676,8 @@ def exitOf : Ffi.ProcessExit → Process.Exit
 /-- The port's reply for a result of the library's process service. A
 refusal as shut down is `failed` with its words: a job sees it only if it
 runs a program while the editor is quitting. A cut run is answered only to a
-run that keeps its head (`takenHead`); here it is a failure that says so. -/
+run that keeps its head (`takenHead`), and an ended one only to a run that
+keeps its ends (`takenEnds`); here each is a failure that says so. -/
 def runReplyOf : Ffi.ProcessResult → Except ProcessError Process.Ran
   | .ran exit stdout stderr => .ok { exit := exitOf exit, stdout, stderr }
   | .relativeDirectory _ => .error .relativeDirectory
@@ -688,6 +689,8 @@ def runReplyOf : Ffi.ProcessResult → Except ProcessError Process.Ran
   | .shutDown detail => .error (.failed detail)
   | .failed detail => .error (.failed detail)
   | .cut _ _ => .error (.failed "the process service cut a run that did not ask for it")
+  | .ended .. =>
+    .error (.failed "the process service kept the ends of a run that did not ask for it")
 
 /-- What a run is refused with when the library's service did not take it:
 its id is in use there, or the service could not start its thread. -/
@@ -736,6 +739,35 @@ def takenHead (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessErro
     return .error refusal
   | .ok (some (.cut stdout stderr)) =>
     return .ok (.cut stdout stderr)
+  | .ok (some result) =>
+    return (runReplyOf result).map .whole
+  | .ok none =>
+    return .error runNoResult
+
+/-- The port's form of what the library kept of a stream of a run that keeps
+its ends. -/
+def keptOf : Ffi.ProcessKept → Process.Kept
+  | .whole bytes => .whole bytes
+  | .ends head tail written => .ends head tail written.toNat
+
+/-- The reply to the run that keeps its ends that was started as the wait
+`id`, which has completed, as `takenRun` takes a run's: an ended run is
+`Process.Ends.over`, and one whose streams stayed within the limit
+`Process.Ends.whole`. -/
+def takenEnds (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessError Process.Ends) :=
+  do
+  let refusal? ← refused.refused.modifyGet fun refused => (refused[id]?, refused.erase id)
+  if let some refusal := refusal? then
+    return .error refusal
+  let taken ←
+    (return .ok (← Ffi.processesTake id) :
+            IO (Except ProcessError (Option Ffi.ProcessResult))).catchExceptions
+        fun error => pure (.error (.failed (toString error)))
+  match taken with
+  | .error refusal =>
+    return .error refusal
+  | .ok (some (.ended exit stdout stderr)) =>
+    return .ok (.over (exitOf exit) (keptOf stdout) (keptOf stderr))
   | .ok (some result) =>
     return (runReplyOf result).map .whole
   | .ok none =>
@@ -882,6 +914,11 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
                   let environment := command.environment
                   Ffi.processesRunHead id command.program command.arguments environment.clear
                     environment.set environment.unset command.directory.toString (word limit) input
+                | .runEnds command limit ends =>
+                  let environment := command.environment
+                  Ffi.processesRunEnds id command.program command.arguments environment.clear
+                    environment.set environment.unset command.directory.toString (word limit)
+                    (word ends)
                 | .start command streaming =>
                   let environment := command.environment
                   Ffi.processesOpen id streaming.input (framingOf streaming.stdout)
@@ -925,6 +962,7 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
             takenHead refused id
         | none =>
           takenHead refused id
+      | .runEnds .. => takenEnds refused id
       | .start .. => do
         match ← takenStream refused id with
         | .ok .opened =>

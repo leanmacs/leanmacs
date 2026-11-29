@@ -162,6 +162,7 @@ def childLastDeliveryRunnerCheck : Check :=
           | .runWithin .. => "runWithin"
           | .runInput .. => "runInput"
           | .runHead .. => "runHead"
+          | .runEnds .. => "runEnds"
       return finished && kinds == #["start", "read"] && (← processes.withdrawn).isEmpty }
 
 -- inferred-waits W32: stays (the rig's count and fake clock are the check's own, and the stepped driver moves the clock at its idle)
@@ -303,6 +304,27 @@ def processChecks : List Check :=
         return outcome == .cancelled && model.now == 50 && model.processes.killed == #[sleeper] &&
             finished == .finished true &&
             untouched.processes.killed.isEmpty },
+    { name :=
+        "the process model's run that keeps its ends keeps no more of each end than its limit, keeps a stream within the limit whole, and records nothing killed"
+      run := do
+        let ran : Process.Ran :=
+          { exit := .code 2, stdout := "0123456789".toUTF8, stderr := "e".toUTF8 }
+        let model : ProcessModel := { scripts := #[{ command := sleeper, reply := .ok ran }] }
+        let ends (limit ends : Nat) : Except ProcessError Process.Ends × ProcessModel × Nat :=
+          model.handle 0 none (.runEnds sleeper limit ends)
+        let (clamped, after, _) := ends 3 100
+        let (within, _, _) := ends 10 2
+        let clampedHolds :=
+          match clamped with
+          | .ok (.over exit stdout stderr) =>
+            exit == .code 2 && stdout == .ends "012".toUTF8 "789".toUTF8 10 &&
+              stderr == .whole "e".toUTF8
+          | _ => false
+        let withinHolds :=
+          match within with
+          | .ok (.whole whole) => whole == ran
+          | _ => false
+        return clampedHolds && withinHolds && after.started == #[sleeper] && after.killed.isEmpty },
     cancellingJobProcessWaitCheck, runnerGivenProcessServiceCheck, readDeliversLineChildCheck,
     { name :=
         "the process model holds a child at the bound in the middle of its write, with exactly the bound undelivered, and a read lets it go on"
