@@ -3,19 +3,21 @@ import Editor.SyntaxTree
 import Editor.SyntaxTree.Model
 
 /-!
-# Model tests: support: Markdown
+# The model test kit: the Markdown fixtures
 
 The Markdown fixtures under `tests/markdown/`, each read with `include_str`
 at build time into a `Cases.Fixture` (`fixtures`), and the canned answers
 of the syntax tree model they make (`canned`), so a check of the renderer
 and of the rendered view runs on the library's real parses with no Rust
-(`Editor/Markdown/Cases.lean`). Shared by the rendered-markdown test modules
-(`ModelTest/Editor/Markdown/`); it holds no checks of its own. Lake does
-not track a file `include_str` reads: `tests/markdown/README.md` says how a
-changed fixture is rebuilt.
+(`Editor/Markdown/Cases.lean`). Shared by the core's rendered-markdown test
+modules (`ModelTest/Editor/Markdown/`) and by a package's tests that render
+Markdown on a model or a stepped stage (`acp`'s conversation, whose stage
+hands `canned` to `Stage.fakeSyntaxService`); it holds no checks of its own.
+Lake does not track a file `include_str` reads: `tests/markdown/README.md`
+says how a changed fixture is rebuilt.
 -/
 
-namespace ModelTest.Support.Markdown
+namespace Editor.Test.Markdown
 
 open Editor
 open Editor.Markdown
@@ -170,13 +172,23 @@ source so far, so the first asks `reply-head.md` and the second
 def replyChunks : Array String :=
   #[replyHead.source, "graph.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"]
 
+/-- The layers file of `tests/markdown/agent-reply.md`, as checked in. -/
+def agentReplyLayers : String :=
+  include_str "../../../tests/markdown/agent-reply.layers.json"
+
+/-- `tests/markdown/agent-reply.md`, a reply recorded from a Claude Code
+session and trimmed: a paragraph with emphasis, a code span and a link, a
+`rust` fence and a two-column table; and its layers. -/
+def agentReply : Cases.Fixture :=
+  fixture "agent-reply" (include_str "../../../tests/markdown/agent-reply.md") agentReplyLayers
+
 /-- Every fixture, with its layers file as checked in. -/
 def files : Array (Cases.Fixture × String) :=
   #[(prose, proseLayers), (headings, headingsLayers), (code, codeLayers), (table, tableLayers),
     (links, linksLayers), (folds, foldsLayers), (lists, listsLayers), (view, viewLayers),
     (stream, streamLayers), (streamHead, streamHeadLayers), (streamTail1, streamTail1Layers),
     (streamTail2, streamTail2Layers), (streamTail3, streamTail3Layers), (empty, emptyLayers),
-    (replyHead, replyHeadLayers), (reply, replyLayers)]
+    (replyHead, replyHeadLayers), (reply, replyLayers), (agentReply, agentReplyLayers)]
 
 /-- Every fixture. -/
 def fixtures : Array Cases.Fixture :=
@@ -187,4 +199,4 @@ each fixture's layers, by the host grammar `markdown` and its text. -/
 def canned : Array (String × String × Array SyntaxTree.Layer) :=
   fixtures.map fun fixture => ("markdown", fixture.source, fixture.layers)
 
-end ModelTest.Support.Markdown
+end Editor.Test.Markdown

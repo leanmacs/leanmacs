@@ -1,8 +1,8 @@
 import Editor.Display.Model
 import Editor.Markdown.Doc
 import Editor.RichText
+import Editor.Test.Markdown
 import ModelTest.Check
-import ModelTest.Support.Markdown
 
 /-!
 # Model tests: `Editor/Markdown/Doc.lean`
@@ -12,7 +12,7 @@ modules it imports): `markdownProseChecks`, `markdownHeadingChecks`,
 `markdownTableChecks`, `markdownLinkChecks`, `markdownFoldChecks`,
 `markdownListChecks`, `markdownIndentChecks`, `markdownStreamChecks` and
 `markdownRichTextChecks`. Each renders a fixture of `tests/markdown/` from its
-canned layers (`ModelTest.Support.Markdown`) and asserts the exact rendered
+canned layers (`Editor.Test.Markdown`) and asserts the exact rendered
 text and the span, link or fold over named substrings. The root module
 `ModelTest` runs them; its module doc says what each shows.
 -/
@@ -68,8 +68,8 @@ def untouchedBy (description : Description) (face : String) (range : Nat × Nat)
 `text.code-block` with its layer's captures in their faces, and the markup
 characters left out (**criterion 2**). -/
 def markdownProseChecks : List Check :=
-  let prose := described Support.Markdown.prose
-  let code := described Support.Markdown.code
+  let prose := described Test.Markdown.prose
+  let code := described Test.Markdown.code
   [{  name :=
         "prose.md renders its exact text: the delimiters, the escapes' backslashes and the breaks' markup gone, a soft break one space and a hard break a line feed"
       run :=
@@ -123,8 +123,8 @@ strong and code spans in theirs, the markup gone (**criterion 3**, the
 faces; the sizes are the heading faces' own, pinned by
 `ModelTest.faceChecks`). -/
 def markdownHeadingChecks : List Check :=
-  let headings := described Support.Markdown.headings
-  let prose := described Support.Markdown.prose
+  let headings := described Test.Markdown.headings
+  let prose := described Test.Markdown.prose
   [{  name := "headings.md renders each heading's text alone, its marker and underline gone"
       run :=
         pure <|
@@ -161,7 +161,7 @@ def markdownHeadingChecks : List Check :=
 /-- The checks of a table rendered into rows of cells (the pure half of
 **criterion 4**; `markdownTableViewChecks` measures them into stops). -/
 def markdownTableChecks : List Check :=
-  let table := described Support.Markdown.table
+  let table := described Test.Markdown.table
   [{  name :=
         "table.md renders its header row and its body rows, a row a line, the delimiter row and the pipes gone, cells joined by one space"
       run := pure <| table.text == "Name Value\na 1\nbb two\nccc" },
@@ -196,7 +196,7 @@ def markdownLinkOver (description : Description) (needle : String) : Option Link
 /-- The checks of links and `path:line` references rendered as followable
 spans with their targets (**criterion 5**). -/
 def markdownLinkChecks : List Check :=
-  let links := described Support.Markdown.links
+  let links := described Test.Markdown.links
   [{  name :=
         "links.md renders each link's text alone, an autolink's address without its angles, and a reference link as its source"
       run :=
@@ -264,8 +264,7 @@ def markdownLinkChecks : List Check :=
       run :=
         pure <|
           let rootless :=
-            (Markdown.render {} Support.Markdown.links.source
-                Support.Markdown.links.layers).description
+            (Markdown.render {} Test.Markdown.links.source Test.Markdown.links.layers).description
           markdownLinkOver rootless "relative one" == none &&
             markdownLinkOver rootless "src/a.rs:12" == none &&
             markdownLinkOver rootless "the logo" == none &&
@@ -275,7 +274,7 @@ def markdownLinkChecks : List Check :=
 /-- The checks of the foldable ranges a rendered document declares
 (**criterion 6**). -/
 def markdownFoldChecks : List Check :=
-  let folds := described Support.Markdown.folds
+  let folds := described Test.Markdown.folds
   let text := folds.text
   let heading (key name : String) (level : Nat) (stop : Nat) : Foldable :=
     { start := (over text name).1, stop, key, text := name ++ " …"
@@ -311,7 +310,7 @@ def markdownFoldChecks : List Check :=
         "a fence of several rows says how many, each fence keyed by its ordinal and an indented block declaring none"
       run :=
         pure <|
-          let code := described Support.Markdown.code
+          let code := described Test.Markdown.code
           (code.folds.map (·.text)) ==
               #["rust, 3 lines", "json, 1 line", "nosuch, 1 line", "rust, 1 line"] &&
             (code.folds.map (·.key)) == #["code 1", "code 2", "code 3", "code 4"] }]
@@ -319,7 +318,7 @@ def markdownFoldChecks : List Check :=
 /-- The checks of lists, block quotes and a thematic break rendered with
 their markup left out (**criterion 2**), over `lists.md`. -/
 def markdownListChecks : List Check :=
-  let lists := described Support.Markdown.lists
+  let lists := described Test.Markdown.lists
   let text := lists.text
   let markers :=
     (lists.spans.filter (·.face == ⟨"text.list-marker"⟩)).map fun span => (span.start, span.stop)
@@ -361,16 +360,15 @@ def blockCount (fixture : Cases.Fixture) : Nat :=
 /-- The stream's tails, as checked in: what each append after the first
 chunk parses. -/
 def streamTails : Array Cases.Fixture :=
-  #[Support.Markdown.streamTail1, Support.Markdown.streamTail2, Support.Markdown.streamTail3]
+  #[Test.Markdown.streamTail1, Test.Markdown.streamTail2, Test.Markdown.streamTail3]
 
 /-- The stream rendered: `stream-head.md` from its canned layers, then each
 later chunk appended with the canned layers of its tail; each document on
 the way, the first included, and the tail each append asked to parse. -/
 def streamed : Array Doc × Array String :=
   let head :=
-    Markdown.render markdownOptions Support.Markdown.streamHead.source
-      Support.Markdown.streamHead.layers
-  ((Support.Markdown.streamChunks.extract 1 4).zip streamTails).foldl
+    Markdown.render markdownOptions Test.Markdown.streamHead.source Test.Markdown.streamHead.layers
+  ((Test.Markdown.streamChunks.extract 1 4).zip streamTails).foldl
     (fun (docs, asked) (chunk, tail) =>
       let doc := docs.back!
       (docs.push (doc.extend chunk tail.layers markdownFaces), asked.push (doc.tail chunk)))
@@ -379,16 +377,15 @@ def streamed : Array Doc × Array String :=
 /-- The reply's tails, as checked in: what each append after the empty
 render parses, the whole source so far each time. -/
 def replyTails : Array Cases.Fixture :=
-  #[Support.Markdown.replyHead, Support.Markdown.reply]
+  #[Test.Markdown.replyHead, Test.Markdown.reply]
 
 /-- A reply streamed from nothing: `empty.md` rendered from its canned
 layers, then each of the reply's chunks appended with the canned layers of
 its tail; each document on the way, the first included, and the tail each
 append asked to parse. -/
 def replied : Array Doc × Array String :=
-  let empty :=
-    Markdown.render markdownOptions Support.Markdown.empty.source Support.Markdown.empty.layers
-  (Support.Markdown.replyChunks.zip replyTails).foldl
+  let empty := Markdown.render markdownOptions Test.Markdown.empty.source Test.Markdown.empty.layers
+  (Test.Markdown.replyChunks.zip replyTails).foldl
     (fun (docs, asked) (chunk, tail) =>
       let doc := docs.back!
       (docs.push (doc.extend chunk tail.layers markdownFaces), asked.push (doc.tail chunk)))
@@ -400,12 +397,12 @@ render. -/
 def markdownStreamChecks : List Check :=
   let (docs, asked) := streamed
   let whole :=
-    Markdown.render markdownOptions Support.Markdown.stream.source Support.Markdown.stream.layers
+    Markdown.render markdownOptions Test.Markdown.stream.source Test.Markdown.stream.layers
   [{  name := "the stream's chunks make stream.md"
       run :=
         pure <|
-          String.join Support.Markdown.streamChunks.toList == Support.Markdown.stream.source &&
-            docs.back!.source == Support.Markdown.stream.source },
+          String.join Test.Markdown.streamChunks.toList == Test.Markdown.stream.source &&
+            docs.back!.source == Test.Markdown.stream.source },
     { name :=
         "each append asks to parse exactly the stream's tail checked in for it: the last block so far and the chunk"
       run := pure <| asked == streamTails.map (·.source) },
@@ -416,9 +413,9 @@ def markdownStreamChecks : List Check :=
           docs.map (·.rendered) == #[2, 4, 6, 8] &&
             -- The literals are each fixture's own block count, so a
             -- refreshed fixture that changes one fails here.
-            blockCount Support.Markdown.streamHead == 2 &&
+            blockCount Test.Markdown.streamHead == 2 &&
             streamTails.all (blockCount · == 2) &&
-            blockCount Support.Markdown.stream == 5 &&
+            blockCount Test.Markdown.stream == 5 &&
             whole.rendered == 5 },
     { name :=
         "the document the appends make describes what rendering stream.md whole does, its relative link in the last chunk resolved against the root"
@@ -458,15 +455,15 @@ def markdownStreamChecks : List Check :=
           let (docs, asked) := replied
           docs[0]!.blocks.isEmpty && docs[0]!.description.text == "" &&
             asked == replyTails.map (·.source) &&
-            String.join Support.Markdown.replyChunks.toList == Support.Markdown.reply.source },
+            String.join Test.Markdown.replyChunks.toList == Test.Markdown.reply.source },
     { name :=
         "an append to a document of no block renders only its tail's one block, and one to a document of one block only the two of its tail"
       run :=
         pure <|
           let (docs, _) := replied
-          docs.map (·.rendered) == #[0, 1, 3] && blockCount Support.Markdown.empty == 0 &&
-            blockCount Support.Markdown.replyHead == 1 &&
-            blockCount Support.Markdown.reply == 2 },
+          docs.map (·.rendered) == #[0, 1, 3] && blockCount Test.Markdown.empty == 0 &&
+            blockCount Test.Markdown.replyHead == 1 &&
+            blockCount Test.Markdown.reply == 2 },
     { name :=
         "an append to a document of no block or of one block keeps none of it, so the first changed offset is 0"
       run :=
@@ -481,9 +478,8 @@ def markdownStreamChecks : List Check :=
         pure <|
           let (docs, _) := replied
           let whole :=
-            Markdown.render markdownOptions Support.Markdown.reply.source
-              Support.Markdown.reply.layers
-          docs.back!.source == Support.Markdown.reply.source &&
+            Markdown.render markdownOptions Test.Markdown.reply.source Test.Markdown.reply.layers
+          docs.back!.source == Test.Markdown.reply.source &&
             docs.back!.description == whole.description &&
             !whole.description.tables.isEmpty }]
 
@@ -500,7 +496,7 @@ def indentAt (description : Description) (offset : Nat) : Option (Nat × Continu
 quote is indented by its depth, as indents on the description (the
 renderer half of **criteria 5 and 6**). -/
 def markdownIndentChecks : List Check :=
-  let lists := described Support.Markdown.lists
+  let lists := described Test.Markdown.lists
   let text := lists.text
   let on (needle : String) : Option (Nat × ContinuationIndent) :=
     indentAt lists (over text needle).1
@@ -528,8 +524,7 @@ def markdownIndentChecks : List Check :=
       run :=
         pure <|
           let whole :=
-            Markdown.render markdownOptions Support.Markdown.stream.source
-              Support.Markdown.stream.layers
+            Markdown.render markdownOptions Test.Markdown.stream.source Test.Markdown.stream.layers
           streamed.1.back!.description.indents == whole.description.indents }]
 
 /-- The checks that a rendered document lowers to the core's rich-text
@@ -538,7 +533,7 @@ hand on its table's block (**criterion 3** of the rich-text roadmap's phase
 7). -/
 def markdownRichTextChecks : List Check :=
   let rendered :=
-    Markdown.render markdownOptions Support.Markdown.stream.source Support.Markdown.stream.layers
+    Markdown.render markdownOptions Test.Markdown.stream.source Test.Markdown.stream.layers
   let table := (rendered.blocks.findIdx? (!·.piece.tables.isEmpty)).getD 0
   let doc : Doc :=
     { rendered with
@@ -564,5 +559,50 @@ def markdownRichTextChecks : List Check :=
           let start := (over description.text "a b\n1 2\n3 4").1
           start > 0 && rich.stops == doc.stops &&
             rich.stops == #[{ offset := start + 2, x := 17 }, { offset := start + 6, x := 17 }] }]
+
+/-- The checks of a recorded agent reply rendered (`agent-reply.md`, the
+agent-chat-interface roadmap's phase 2, **criteria 1, 3 and 4** as the core
+renders a message): its prose in the prose face, its rust fence's rows in
+`text.code-block` with its captures' faces, its table's cells and header,
+and its link to its destination. -/
+def markdownReplyChecks : List Check :=
+  let reply := described Test.Markdown.agentReply
+  let fence := "fn shown(text: &str) -> String {\n    text.to_owned()\n}"
+  [{  name :=
+        "a recorded agent reply renders its exact text: the paragraph, the fence's rows and the table's rows, the markup gone"
+      run :=
+        pure <|
+          reply.text ==
+            s!"The conversation view renders each message through renderDocument, as the ACP session streams it.\n\n{fence}\n\nStep Result\nparse layers\nrender pieces" },
+    { name :=
+        "a recorded agent reply's paragraph is under text.prose, its emphasis and code span in their faces, and its rust fence's rows under text.code-block and not text.prose, its keyword and function in syntax.keyword and syntax.function"
+      run :=
+        pure <|
+          coveredBy reply "text.prose" (0, (over reply.text "streams it.").2) &&
+            coveredBy reply "text.emphasis" (over reply.text "conversation view") &&
+            coveredBy reply "text.code-span" (over reply.text "renderDocument") &&
+            coveredBy reply "text.code-block" (over reply.text fence) &&
+            untouchedBy reply "text.prose" (over reply.text fence) &&
+            coveredBy reply "syntax.keyword" (over reply.text "fn") &&
+            coveredBy reply "syntax.function" (over reply.text "shown") &&
+            untouchedBy reply "text.code-block" (over reply.text "streams it.") },
+    { name :=
+        "a recorded agent reply's table is three rows of two cells, its header cells under text.table-header and no body cell"
+      run :=
+        pure <|
+          let (start, stop) := over reply.text "Step Result\nparse layers\nrender pieces"
+          reply.tables.map (·.rows.map (·.size)) == #[#[2, 2, 2]] &&
+            (reply.tables[0]?.bind (·.rows[0]?)) ==
+              some #[over reply.text "Step", over reply.text "Result"] &&
+            coveredBy reply "text.table-header" (over reply.text "Step") &&
+            coveredBy reply "text.table-header" (over reply.text "Result") &&
+            untouchedBy reply "text.table-header" ((over reply.text "parse").1, stop) &&
+            start > 0 },
+    { name :=
+        "a recorded agent reply's link is a link over its text whose target is its destination, the URL https://agentclientprotocol.com"
+      run :=
+        pure <|
+          reply.links.size == 1 &&
+            markdownLinkOver reply "ACP" == some (.url "https://agentclientprotocol.com") }]
 
 end ModelTest

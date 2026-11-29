@@ -25,10 +25,13 @@ exactly the layers checked in beside it.
 | `empty.md` | the empty document, of no block: what a reply streamed from nothing renders first |
 | `reply-head.md` | a reply's first chunk, one unfinished paragraph: what its first append to the empty render parses |
 | `reply.md` | the whole reply, the paragraph finished and a table after it: what the append to `reply-head.md`'s one block parses, its tail being the whole source |
+| `agent-reply.md` | a reply recorded from a Claude Code session, trimmed: a paragraph with emphasis, a code span and a link, a `rust` fence and a two-column table of three rows: what a conversation's message renders, in the core's checks and `acp`'s |
 
-The stream's chunks are `ModelTest.Support.Markdown.streamChunks`, and the
-reply's `replyChunks`; the tails are what `Markdown.Doc.tail` asks after
-each.
+The fixtures are read by the model test kit's `Editor.Test.Markdown`
+(`lean/Editor/Test/Markdown.lean`), which the core's checks and a
+package's tests import. The stream's chunks are
+`Editor.Test.Markdown.streamChunks`, and the reply's `replyChunks`; the
+tails are what `Markdown.Doc.tail` asks after each.
 
 ## Refreshing a layers file
 
@@ -41,6 +44,6 @@ Read it before checking it in: each capture should name the node it says.
 Lake does not track a file read with `include_str`: a build after a fixture
 changes keeps the modules that read it as they were. Remove their traces,
 `lean/.lake/build/lib/lean/ContractTest/Editor/Markdown/Cases.trace` and
-`lean/.lake/build/lib/lean/ModelTest/Support/Markdown.trace`, so the next
+`lean/.lake/build/lib/lean/Editor/Test/Markdown.trace`, so the next
 build reads the fixtures again. A clean checkout, as the gate's, always
 reads them.

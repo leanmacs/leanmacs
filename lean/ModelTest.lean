@@ -1515,7 +1515,12 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   with the whole render; `markdownRichTextChecks`, `stream.md`'s document
   lowered to the core's rich-text description (`Doc.richText`): its
   description's text, spans, links, folds and indents unchanged, and its
-  blocks' stops at offsets of the whole text;
+  blocks' stops at offsets of the whole text; `markdownReplyChecks`, a
+  reply recorded from a Claude Code session (`agent-reply.md`): its exact
+  text, its paragraph in `text.prose`, its rust fence's rows in
+  `text.code-block` and not prose with its keyword and function in their
+  syntax faces, its table three rows of two cells with the header's in
+  `text.table-header`, and its link's target its URL;
 - `markdownViewChecks`: the one core call that renders Markdown into a
   generated buffer (`Editor/Markdown/View.lean`), on the stepped loop over
   the models, the syntax tree model answering the fixtures' canned layers:
@@ -1937,6 +1942,7 @@ def checks : List Check :=
     markdownIndentChecks ++
     markdownStreamChecks ++
     markdownRichTextChecks ++
+    markdownReplyChecks ++
     markdownViewChecks ++
     markdownTableViewChecks ++
     markdownAppendChecks ++

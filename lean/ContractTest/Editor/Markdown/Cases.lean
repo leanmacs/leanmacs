@@ -56,7 +56,9 @@ def markdownFixtureFiles : List (String × String × String) :=
     ("reply-head", include_str "../../../../tests/markdown/reply-head.md",
       include_str "../../../../tests/markdown/reply-head.layers.json"),
     ("reply", include_str "../../../../tests/markdown/reply.md",
-      include_str "../../../../tests/markdown/reply.layers.json")]
+      include_str "../../../../tests/markdown/reply.layers.json"),
+    ("agent-reply", include_str "../../../../tests/markdown/agent-reply.md",
+      include_str "../../../../tests/markdown/agent-reply.layers.json")]
 
 /-- One check a fixture: the real binding answers its text parsed once
 exactly its canned layers, parsed with the trees of `grammars`' grammars,

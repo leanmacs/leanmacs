@@ -1,8 +1,8 @@
 import Editor.Markdown.Cases
 import Editor.SyntaxTree
 import Editor.SyntaxTree.Model
+import Editor.Test.Markdown
 import ModelTest.Check
-import ModelTest.Support.Markdown
 
 /-!
 # Model tests: `Editor/Markdown/Cases.lean`
@@ -20,8 +20,8 @@ open Editor.Markdown
 layers file decodes, encoding and decoding round-trip, and the syntax tree
 model with the canned answers answers each fixture its layers. -/
 def markdownCaseChecks : List Check :=
-  let model : SyntaxTreeModel := { once := Support.Markdown.canned }
-  Support.Markdown.files.toList.map fun (fixture, layersFile) =>
+  let model : SyntaxTreeModel := { once := Test.Markdown.canned }
+  Test.Markdown.files.toList.map fun (fixture, layersFile) =>
     { name :=
         s!"tests/markdown/{fixture.name}.layers.json decodes to layers that encode and decode to themselves, and the model with the canned answers answers its text those layers"
       run :=

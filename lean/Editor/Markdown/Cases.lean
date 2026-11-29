@@ -33,7 +33,7 @@ never.
 
 | Addition | Where |
 |---|---|
-| A fixture | `tests/markdown/<case>.md` and its `.layers.json`, listed in both test modules' fixture lists (`ModelTest.Support.Markdown`, `ContractTest.Editor.Markdown.Cases`) |
+| A fixture | `tests/markdown/<case>.md` and its `.layers.json`, listed in both fixture lists (the model test kit's `Editor.Test.Markdown`, `ContractTest.Editor.Markdown.Cases`) |
 
 Pinned by `ModelTest.markdownCaseChecks` (every fixture decodes, round-trips,
 and the model answers it) and `ContractTest.markdownCaseChecks` (the library

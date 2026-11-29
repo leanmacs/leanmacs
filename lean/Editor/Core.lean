@@ -42,6 +42,7 @@ import Editor.Test.Linked.Shipped
 import Editor.Test.Linked.Trees
 import Editor.Test.Linked.UserSet
 import Editor.Test.Listings
+import Editor.Test.Markdown
 import Editor.Test.Modes
 import Editor.Test.PackageSet
 import Editor.Test.Prompts
@@ -105,7 +106,9 @@ session restore's and the package-set build's registrations and for the
 window and tab commands (`Editor.Test.Restore`, `.PackageSet`, `.Windows`,
 phase 8), a shell command's child and replies on the process model
 (`Editor.Test.Shell`, which brings `Editor.Test.Workspace`), the frame
-driver (`Editor.Test.Frame`) and the style and
+driver (`Editor.Test.Frame`), the Markdown fixtures and their canned
+layers (`Editor.Test.Markdown`, which the core's rendered-markdown tests
+and acp's conversation tests read) and the style and
 display written for tests (`Editor.Test.Listings`, the core's test support
 until the ex line's tests needed it, phase 8), with `Editor.File.Cases`
 and `Editor.UndoTree.Cases`, which it brought) and the

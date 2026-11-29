@@ -10,10 +10,10 @@ import Editor.State
 import Editor.Test.Driver
 import Editor.Test.Keys
 import Editor.Test.Loop
+import Editor.Test.Markdown
 import Editor.Test.Models
 import ModelTest.Check
 import ModelTest.Editor.Markdown.Doc
-import ModelTest.Support.Markdown
 
 /-!
 # Model tests: `Editor/Markdown/View.lean`
@@ -23,7 +23,7 @@ The model tests of `Editor/Markdown/View.lean`: `markdownViewChecks`,
 `markdownIndentViewChecks`. Each runs commands
 that render into a read-only buffer on the stepped loop driver over the
 editor's models, the syntax tree model answering the fixtures' canned layers
-(`ModelTest.Support.Markdown.canned`) and the loop's language table the
+(`Editor.Test.Markdown.canned`) and the loop's language table the
 shipped one. The root module `ModelTest` runs them; its module doc says what
 each shows.
 -/
@@ -93,8 +93,7 @@ def keepResult (buffer : BufferId) (result : Except Markdown.Refusal Unit) : Edi
 def markdownViewCommands : List (String × Dispatched) :=
   [("render", fun call => do
       let some doc ← generated call "doc" | return none
-      keepResult doc
-          (← doc.renderMarkdown Support.Markdown.view.source { root := some markdownRoot })
+      keepResult doc (← doc.renderMarkdown Test.Markdown.view.source { root := some markdownRoot })
       return none),
     ("render-unknown", fun _ => do
       let some doc ← findBuffer "doc" | return none
@@ -111,17 +110,17 @@ def markdownViewCommands : List (String × Dispatched) :=
       return none),
     ("table", fun call => do
       let some table ← generated call "table" | return none
-      keepResult table (← table.renderMarkdown Support.Markdown.table.source)
+      keepResult table (← table.renderMarkdown Test.Markdown.table.source)
       return none),
     ("whole", fun call => do
       let some whole ← generated call "whole" | return none
       keepResult whole
-          (← whole.renderMarkdown Support.Markdown.stream.source { root := some markdownRoot })
+          (← whole.renderMarkdown Test.Markdown.stream.source { root := some markdownRoot })
       return none),
     ("stream", fun call => do
       let some stream ← generated call "stream" | return none
       keepResult stream
-          (← stream.renderMarkdown Support.Markdown.streamHead.source { root := some markdownRoot })
+          (← stream.renderMarkdown Test.Markdown.streamHead.source { root := some markdownRoot })
       let .ok text ← stream.text | return none
       discard <| stream.setValue "revision" (.nat (← text.revision))
       discard <| stream.setValue "chunk" (.nat 1)
@@ -130,7 +129,7 @@ def markdownViewCommands : List (String × Dispatched) :=
     ("append", fun _ => do
       let some stream ← findBuffer "stream" | return none
       let some (.nat chunk) ← stream.value? "chunk" | return none
-      let some more := Support.Markdown.streamChunks[chunk]? | return none
+      let some more := Test.Markdown.streamChunks[chunk]? | return none
       keepResult stream (← stream.appendMarkdown more)
       discard <| stream.setValue "chunk" (.nat (chunk + 1))
       if chunk == 1 then
@@ -152,24 +151,24 @@ def markdownViewCommands : List (String × Dispatched) :=
     ("reply", fun call => do
       let some reply ← generated call "reply" | return none
       keepResult reply
-          (← reply.renderMarkdown Support.Markdown.empty.source { root := some markdownRoot })
+          (← reply.renderMarkdown Test.Markdown.empty.source { root := some markdownRoot })
       discard <| reply.setValue "chunk" (.nat 0)
       return none),
     ("reply-append", fun _ => do
       let some reply ← findBuffer "reply" | return none
       let some (.nat chunk) ← reply.value? "chunk" | return none
-      let some more := Support.Markdown.replyChunks[chunk]? | return none
+      let some more := Test.Markdown.replyChunks[chunk]? | return none
       keepResult reply (← reply.appendMarkdown more)
       discard <| reply.setValue "chunk" (.nat (chunk + 1))
       return none),
     ("reply-whole", fun call => do
       let some whole ← generated call "reply-whole" | return none
       keepResult whole
-          (← whole.renderMarkdown Support.Markdown.reply.source { root := some markdownRoot })
+          (← whole.renderMarkdown Test.Markdown.reply.source { root := some markdownRoot })
       return none),
     ("lists", fun call => do
       let some lists ← generated call "lists" | return none
-      keepResult lists (← lists.renderMarkdown Support.Markdown.lists.source)
+      keepResult lists (← lists.renderMarkdown Test.Markdown.lists.source)
       return none),
     ("rich-over", fun _ => do
       let some doc ← findBuffer "doc" | return none
@@ -195,7 +194,7 @@ def markdownDriver : Option TestDriver :=
           ("C-c o", invoke "rich-over")]
         markdownViewCommands with
       registered := { languages := Language.shipped.toList } }
-  let model := { editorModel with syntaxTree := { once := Support.Markdown.canned } }
+  let model := { editorModel with syntaxTree := { once := Test.Markdown.canned } }
   (Loop.Driver.over keys (fun _ => none) (EditorState.initial ⟨640, 480⟩) model).toOption
 
 /-- `driver` fed the key strings `presses`. -/
@@ -252,8 +251,7 @@ def holdsRichText (driver : TestDriver) (name : String) : Bool :=
 buffer (**criterion 1**), over `view.md`, which has a heading, emphasis, a
 link, a `path:line` and a fence. -/
 def markdownViewChecks : List Check :=
-  let expected :=
-    Markdown.render viewOptions Support.Markdown.view.source Support.Markdown.view.layers
+  let expected := Markdown.render viewOptions Test.Markdown.view.source Test.Markdown.view.layers
   let rendered := markdownDriver.map (markdownFed · "C-c r")
   [{  name :=
         "one renderMarkdown of view.md sets the buffer's text, spans, links and folds to its description's, and keeps the document"
@@ -333,7 +331,7 @@ def markdownViewChecks : List Check :=
               (parts before).isSome &&
               parts after == parts before &&
               ((markdownBuffer after "stream").bind (·.markdown)).map (·.source) ==
-                some Support.Markdown.streamHead.source
+                some Test.Markdown.streamHead.source
           | _, _ => false },
     { name := "an append to a buffer there is none of is refused as buffer noSuchBuffer"
       run :=
@@ -364,8 +362,8 @@ def markdownViewChecks : List Check :=
 
 /-- `stream.md` rendered whole, its text. -/
 def streamText : String :=
-  (Markdown.render viewOptions Support.Markdown.stream.source
-      Support.Markdown.stream.layers).description.text
+  (Markdown.render viewOptions Test.Markdown.stream.source
+      Test.Markdown.stream.layers).description.text
 
 /-- The stops of `stream.md`'s table, its fourth block, in the whole text:
 one at each later cell's first byte, at the x a widest first cell of 1 in
@@ -409,8 +407,8 @@ changed tail and rewrites only the bytes from where the text first changes
 def markdownAppendChecks : List Check :=
   let (docs, _) := streamed
   let whole :=
-    Markdown.render { viewOptions with faces := facesOf shippedTable }
-      Support.Markdown.stream.source Support.Markdown.stream.layers
+    Markdown.render { viewOptions with faces := facesOf shippedTable } Test.Markdown.stream.source
+      Test.Markdown.stream.layers
   let once := markdownDriver.map (markdownFed · "C-c s C-c a")
   let all := markdownDriver.map (markdownFed · "C-c s C-c a C-c a C-c a C-c w")
   [{  name :=
@@ -475,8 +473,8 @@ def markdownAppendChecks : List Check :=
           | none => false
           | some driver =>
             let head :=
-              Markdown.render viewOptions Support.Markdown.replyHead.source
-                Support.Markdown.replyHead.layers
+              Markdown.render viewOptions Test.Markdown.replyHead.source
+                Test.Markdown.replyHead.layers
             markdownValue driver "reply" "result" == some (.str "ok") &&
               ((markdownBuffer driver "reply").bind (markdownText driver ·)) ==
                 some head.description.text &&
@@ -491,8 +489,8 @@ def markdownAppendChecks : List Check :=
             match markdownBuffer driver "reply", markdownBuffer driver "reply-whole" with
             | some reply, some whole =>
               let description :=
-                (Markdown.render viewOptions Support.Markdown.reply.source
-                    Support.Markdown.reply.layers).description
+                (Markdown.render viewOptions Test.Markdown.reply.source
+                    Test.Markdown.reply.layers).description
               markdownValue driver "reply" "result" == some (.str "ok") &&
                 markdownText driver reply == some description.text &&
                 markdownText driver whole == some description.text &&
@@ -536,8 +534,7 @@ text and a block quote's are indented by its depth, over `lists.md` on the
 loop's driver, laid out by the display model under the scene the loop
 published (**criteria 5 and 6**). -/
 def markdownIndentViewChecks : List Check :=
-  let expected :=
-    Markdown.render viewOptions Support.Markdown.lists.source Support.Markdown.lists.layers
+  let expected := Markdown.render viewOptions Test.Markdown.lists.source Test.Markdown.lists.layers
   let rendered := markdownDriver.map (markdownFed · "C-c l")
   [{  name :=
         "renderMarkdown of lists.md gives the buffer, and its published view, the description's indents"
