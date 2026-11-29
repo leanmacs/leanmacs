@@ -80,8 +80,9 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   it whole; following an unfolded call's location span (`M-n`, `RET`), or `RET` on a
   folded call (`agent-follow-call`), opens `notes.txt` on its line and puts
   the conversation's place on the jump list (`test-probe-place`,
-  `test-probe-jumps`, criteria 6 and 7); and `RET` off a call, or on one
-  that names no file, says so and visits nothing.
+  `test-probe-jumps`, criteria 6 and 7); and `RET` off a call, on one
+  that names no file, or on a folded one at a relative path, which it
+  names, says so and visits nothing.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -546,6 +547,10 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
 def editAtLine3 : ToolCall :=
   { Fake.editCompleted with locations := #[(notes, some 3)] }
 
+/-- The fake conversation's edit, completed, at line 3 of a relative path. -/
+def relativeAtLine3 : ToolCall :=
+  { Fake.editCompleted with locations := #[("notes.txt", some 3)] }
+
 /-- The byte range of the row `row` of `lines`, its line feed left out, as a
 probe says a range. -/
 def rowRange (lines : Array String) (row : Nat) : String :=
@@ -693,6 +698,29 @@ def toolCallChecks (context : HostContext) (packages : Array Package) : List Che
               (says folds "folded]" && says before " 7" && says place s!"place: {notes} 2" &&
                 says jumps s!"jumps: {conversation}@7")
               s!"folds {folds}; before {before}; place {place}; jumps {jumps}" },
+    { name :=
+        "RET on a folded tool call at a relative path names the path and says it is not absolute, so it cannot be opened, and nothing is visited"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall relativeAtLine3)] do
+            return false
+          session.ask [.run cursorToCall]
+          let folds ← foldsOf session
+          let before ← placeOf session
+          pressRole session Role.activate
+          let refused ← session.echo
+          let place ← placeOf session
+          let jumps ← jumpsOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says folds "folded]" && says before "place: *agent: " && says before " 7" &&
+                says refused
+                  s!"{Acp.Conversation.followCallName}: notes.txt is not an absolute path, so it cannot be opened" &&
+                says place "place: *agent: " &&
+                says place " 7" &&
+                says jumps "jumps: none")
+              s!"folds {folds}; before {before}; refused {refused}; place {place}; jumps {jumps}" },
     { name :=
         "RET off any tool call or link says there is no tool call on this line, and on a call that names no file says so, and nothing is visited"
       run :=

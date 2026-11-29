@@ -53,8 +53,9 @@ its name, so this module imports nothing of the crate's binding
   through `Links.followTarget`), so the place it leaves goes on the jump
   list and the file is visited in the editor. It is how `RET` follows a
   folded call, whose placeholder holds no link. Off a call it says there
-  is no tool call on the line; on a call with no absolute location, that
-  it names no file.
+  is no tool call on the line; on a call with no location, that it names
+  no file; and on one whose first location's path is relative, that the
+  path is not absolute and so cannot be opened.
 - **`agent-show-output <id>`**, run by a tool call's hidden-lines span:
   shows the call `id` of the buffer's conversation whole, for good
   (`Conversation.shownWhole`), rewriting that call's item alone; it
@@ -778,13 +779,17 @@ def callAtCursor (name : String) (call : Call) : EditorM (Option (Conversation Ã
 /-- `agent-follow-call` (the module docs): follows the location of the tool
 call on the cursor's row as its span does (`callTarget`,
 `Links.followTarget`), so the jump is recorded and the file visited in
-the editor, never handed to the system opener. -/
+the editor, never handed to the system opener. A call with no location
+names no file; one whose first location's path is relative is refused
+with that path, since only an absolute one is followed. -/
 def followCallCommand (call : Call) : EditorM Unit := do
   let some (_, held) â† callAtCursor followCallName call | return
-  match callTarget held with
-  | some target =>
+  match callTarget held, held.locations[0]? with
+  | some target, _ =>
     Links.followTarget call target
-  | none =>
+  | none, some (path, _) =>
+    message s!"{followCallName}: {path} is not an absolute path, so it cannot be opened"
+  | none, none =>
     message s!"{followCallName}: the tool call names no file"
 
 /-- `agent-show-output <id>` (the module docs): shows the tool call `id` of
