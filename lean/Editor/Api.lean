@@ -117,7 +117,12 @@ operation, such as `exBinding`, `runCommand` or `giveUp`, not the request.
   binding by `ApiCases.editableTailCases`.
 - `BufferId.setEditableFrom id start` gives a read-only buffer an editable
   tail from `start`, a `start` past the text's end taken as its end, or
-  takes it away with `none`; it refuses `noSuchBuffer`.
+  takes it away with `none`; it refuses `noSuchBuffer`. Giving a tail, and
+  a write inside `writing` that edits the text of a read-only buffer with
+  a tail, records the text's revision as the buffer's last written one
+  (`EditorState.markWritten`), so an undo whose step reaches back to it is
+  refused (`Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt
+  sources"). Pinned by `ModelTest.editableTailChecks`.
 - `BufferId.text` is the buffer's text. Reading a buffer is the text
   port's reads on it (`TextId.read`, `rowContent`, `slice`, `byteLength`
   and the rest of `Editor/Text.lean`): there is no read request of the
@@ -1221,15 +1226,25 @@ def BufferId.setGutter (id : BufferId) (gutter : Option Buffer.Gutter) :
 /-- Runs `action` with the buffer `id` writable, as Emacs's
 `inhibit-read-only` does, for the command that owns a read-only buffer: a
 buffer that is read-only is made writable, `action` runs, and the buffer is
-made read-only again. A command that does not run to its end is rolled
-back to the state from before it, the flag included. -/
+made read-only again. On a read-only buffer with an editable tail, an
+`action` that edited the text has the buffer record the revision it left
+(`EditorState.markWritten`), so an undo whose step reaches back to it is
+refused (`Editor/State.lean`, "Buffers"). A command that does not run to its
+end is rolled back to the state from before it, the flag included. -/
 def BufferId.writing {α : Type} (id : BufferId) (action : EditorM α) : EditorM α := do
-  let was := ((← editorState).buffer? id).any (·.readOnly)
+  let held := (← editorState).buffer? id
+  let was := held.any (·.readOnly)
+  let tailed := held.filter fun buffer => buffer.readOnly && buffer.editableFrom.isSome
+  let before ← tailed.mapM (·.text.revision)
   if was then
     discard <| id.setReadOnly false
   let value ← action
   if was then
     discard <| id.setReadOnly true
+  if let some buffer := tailed then
+    let after ← buffer.text.revision
+    if before != some after then
+      discard <| EditorState.ask (.markWritten id after)
   return value
 
 /-- Runs `invocation`, which a job posted ("Jobs", in the module docs): the
@@ -1682,15 +1697,21 @@ on, or takes its tail away with `none` (`Editor/State.lean`, "Buffers"): the
 text before `start` is then its generated part, which editing commands
 leave alone and the three rich-text writes write, and the text from `start`
 on is edited as any buffer's is. A `start` past the text's end is taken as
-its end. Refused, with the buffer unchanged, with `noSuchBuffer` for a
-buffer there is none of. -/
+its end. A tail given records the text's revision as the buffer's last
+written one (`EditorState.markWritten`), so an undo of an edit made before
+the boundary moved is refused (`Editor/State.lean`, "Buffers"). Refused,
+with the buffer unchanged, with `noSuchBuffer` for a buffer there is none
+of. -/
 def setEditableFrom (id : BufferId) (start : Option Nat) : EditorM (Except BufferRefusal Unit) := do
   match ← id.text with
   | .error refusal =>
     return .error refusal
   | .ok text =>
     let length ← text.byteLength
-    EditorState.ask (.setEditableFrom id (start.map (min · length)))
+    let set ← EditorState.ask (.setEditableFrom id (start.map (min · length)))
+    if start.isSome then
+      discard <| EditorState.ask (.markWritten id (← text.revision))
+    return set
 
 /-- Removes the buffer `id`. Refused with `noSuchBuffer` for a buffer there
 is none of, and with `shown` while a window shows it. -/

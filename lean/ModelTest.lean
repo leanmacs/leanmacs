@@ -586,7 +586,10 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   exactly when a start is before its boundary, and the state halves of
   `setRichText`, `appendRichText` and `spliceRichText` moving the boundary
   to the generated part's new end, and giving no tail to a buffer with
-  none; and `editableTailChecks`, the same buffer on the loop's driver over
+  none, `markWritten` recording the owner's last written revision, and
+  `writtenSince?` answering a read-only buffer with a tail exactly when
+  that revision is at or after the one asked; and `editableTailChecks`, the
+  same buffer on the loop's driver over
   the models (`Editor/Command/Dispatch.lean`, "Read-only buffers and
   excerpt sources"; `Editor/Loop.lean`, the commit): an insert, a delete, a
   delete across the boundary and a transaction with one range in the
@@ -596,9 +599,12 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   through an excerpt of the buffer made at the boundary and refused before
   it, by the offsets in the source, committed text inserted at a cursor in
   the tail and dropped at one in the generated part, an undo of a tail
-  edit taking it back, an undo of a generated write refused, an undo with
-  the text's log forgotten refused, and made with the tail from 0, and the
-  owner's raw write inside `writing` made;
+  edit taking it back, an undo of a generated write refused, one that
+  only removed the generated part's end among them, and so an undo of the
+  owner's write before the buffer was given its tail, an undo of a delete
+  at the tail's start made, and one of a tail edit before a write that
+  edited no text, an undo with the text's log forgotten refused, and made
+  with the tail from 0, and the owner's raw write inside `writing` made;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
   as arguments and their jobs on the job model; the reconciler of a

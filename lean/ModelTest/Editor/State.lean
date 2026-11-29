@@ -3594,7 +3594,17 @@ makes an excerpt buffer `tail-ex` of the bytes 2 to 5 of `tail`, `cde`, and
 shows it in the window, so its offsets 0 and 1 are `tail`'s 2 and 3. `C-t z`
 (`forget-log`) forgets the log of the window's text up to its revision
 (`TextId.forget`), so what changed since an earlier one is refused, and
-`C-t 0` (`tail-from-0`) moves the window's buffer's boundary to 0. -/
+`C-t 0` (`tail-from-0`) moves the window's buffer's boundary to 0. `C-t s`
+(`splice-cut`) and `C-t r` (`set-prefix`) each remove the last byte of the
+generated part, `c`, by a generated write that only removes text: a splice
+of the bytes 2 to 3 with nothing (`BufferId.spliceRichText`), and a set
+from 2 on of a description `ab` that is a prefix of the generated part
+(`BufferId.setRichText`); each moves the boundary to 2. `C-t n`
+(`make-cut`) makes a buffer `cut` holding `abcde`, read-only with no tail,
+shows it in the window and has its owner delete the bytes 3 to 5 inside
+`writing`, so it holds `abc`; `C-t t` (`tail-at-3`) gives the window's
+buffer its editable tail from 3; and `C-t k` (`set-same`) sets the
+window's buffer from a description `abc`, which edits no text of `tail`. -/
 def editableTailKeys : Loop.Keys TestScheme.scheme :=
   dispatchKeys
     [("C-t m", invoke "make-tail"), ("C-t a", invoke "insert-1"), ("C-t b", invoke "insert-3"),
@@ -3603,7 +3613,9 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
       ("C-t g", invoke "apply-two"), ("C-t u", invoke "undo"), ("C-t o", invoke "owner-write"),
       ("C-t w", invoke "append-w"), ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1"),
       ("C-t x", invoke "make-excerpt"), ("C-t z", invoke "forget-log"),
-      ("C-t 0", invoke "tail-from-0")]
+      ("C-t 0", invoke "tail-from-0"), ("C-t s", invoke "splice-cut"),
+      ("C-t r", invoke "set-prefix"), ("C-t n", invoke "make-cut"), ("C-t t", invoke "tail-at-3"),
+      ("C-t k", invoke "set-same")]
     [("make-tail", fun call => do
         if let .ok made← createBuffer "tail" "abcde" then
           discard <| made.setReadOnly true
@@ -3639,6 +3651,26 @@ def editableTailKeys : Loop.Keys TestScheme.scheme :=
         text.forget (← text.revision),
       ("tail-from-0", fun call => do
         discard <| call.target.window.buffer.setEditableFrom (some 0)
+        return none),
+      ("splice-cut", fun call => do
+        discard <| call.target.window.buffer.spliceRichText 2 3 { text := "" }
+        return none),
+      ("set-prefix", fun call => do
+        discard <| call.target.window.buffer.setRichText { text := "ab" } 2
+        return none),
+      ("make-cut", fun call => do
+        if let .ok made← createBuffer "cut" "abcde" then
+          discard <| made.setReadOnly true
+          discard <| call.target.window.id.show made
+          made.writing do
+              if let .ok text← made.text then
+                text.delete 3 5
+        return none),
+      ("tail-at-3", fun call => do
+        discard <| call.target.window.buffer.setEditableFrom (some 3)
+        return none),
+      ("set-same", fun call => do
+        discard <| call.target.window.buffer.setRichText { text := "abc" }
         return none)]
 
 /-- The driver of the editable-tail checks once `C-t m` has made the buffer
@@ -3738,6 +3770,55 @@ def editableTailChecks : List Check :=
             tailShown appended == some ("abcWde", true, some 4) &&
               tailShown undone == some ("abcWde", true, some 4) &&
               echoOf undone == some "undo: tail is read-only" },
+    { name :=
+        "an undo of a generated write that only removes the last byte of the generated part, a splice of it with nothing or a set from 2 on of a prefix of the generated part, gives up with the read-only reason, the text and the boundary as the write left them"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let refused (keys : String) : Bool :=
+              let written := settledAfter made keys
+              let undone := settledAfter written "C-t u"
+              tailShown written == some ("abde", true, some 2) &&
+                tailShown undone == some ("abde", true, some 2) &&
+                echoOf undone == some "undo: tail is read-only"
+            refused "C-t s" && refused "C-t r" },
+    { name :=
+        "an undo of the owner's removal of the end of a buffer read-only whole, given its tail at the new end since, gives up with the read-only reason: moving the boundary counts as the owner's write"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let tailed := settledAfter (settledAfter made "C-t n") "C-t t"
+            let undone := settledAfter tailed "C-t u"
+            tailShown tailed == some ("abc", true, some 3) &&
+              tailShown undone == some ("abc", true, some 3) &&
+              echoOf undone == some "undo: cut is read-only" },
+    { name :=
+        "an undo of a delete at the start of the tail puts the byte back at the boundary, the boundary where it was"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let deleted := settledAfter made "C-t f"
+            let undone := settledAfter deleted "C-t u"
+            tailShown deleted == some ("abce", true, some 3) &&
+              tailShown undone == some ("abcde", true, some 3) &&
+              echoOf undone != some "undo: tail is read-only" },
+    { name := "a generated write that edits no text leaves an undo of the tail edit before it made"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let set := settledAfter (settledAfter made "C-t b") "C-t k"
+            let undone := settledAfter set "C-t u"
+            tailShown set == some ("abcxde", true, some 3) &&
+              tailShown undone == some ("abcde", true, some 3) &&
+              echoOf undone != some "undo: tail is read-only" },
     { name :=
         "with the text's log forgotten, an undo of an insert in the tail gives up with the read-only reason, the text and the boundary as the insert left them: nothing shows the inverse stays in the tail"
       run :=
@@ -4385,8 +4466,9 @@ def editableFromOf (state : EditorState) (id : BufferId) : Option Nat :=
 
 /-- The checks of a generated buffer with an editable tail in the state
 (`Editor/State.lean`, "Buffers"), pure, over the state of two buffers: the
-setter, the read-only rule at the starts of an edit's ranges, and the
-boundary each generated write's state half moves. -/
+setter, the read-only rule at the starts of an edit's ranges, the
+boundary each generated write's state half moves, and the owner's last
+written revision and the rule an undo is looked at by. -/
 def editableTailStateChecks : List Check :=
   [{  name :=
         "setEditableFrom sets a buffer's boundary and clears it with none; for a buffer there is none of it is refused noSuchBuffer, the buffers unchanged"
@@ -4451,6 +4533,44 @@ def editableTailStateChecks : List Check :=
               editableFromOf plainSet ⟨1⟩ == none &&
               editableFromOf plainAppended ⟨1⟩ == none &&
               editableFromOf plainSpliced ⟨1⟩ == none &&
-              editableFromOf spliced ⟨0⟩ == none }]
+              editableFromOf spliced ⟨0⟩ == none },
+    { name :=
+        "markWritten records the revision the owner's write left, in place of the one before; for a buffer there is none of it is refused noSuchBuffer, the buffers unchanged"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (first, once) := state.markWritten ⟨1⟩ 2
+            let (second, twice) := once.markWritten ⟨1⟩ 4
+            let (absent, afterAbsent) := state.markWritten ⟨9⟩ 2
+            let writtenOf (state : EditorState) (id : BufferId) : Option Nat :=
+              (state.buffer? id).bind (·.writtenAt)
+            first matches .ok () && second matches .ok () && writtenOf state ⟨1⟩ == none &&
+              writtenOf once ⟨1⟩ == some 2 &&
+              writtenOf twice ⟨1⟩ == some 4 &&
+              writtenOf twice ⟨0⟩ == none &&
+              absent matches .error (.noSuchBuffer ⟨9⟩) &&
+              afterAbsent.buffers == state.buffers },
+    { name :=
+        "writtenSince? answers a read-only buffer with a tail over the text exactly when its last written revision is at or after the given one: written at 4, revisions 3 and 4 are answered and 5 is not; a buffer with no written revision, one with no tail and one that is not read-only are answered none"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let other : TextId := ⟨1⟩
+            let (_, tail) := state.setEditableFrom ⟨1⟩ (some 3)
+            let (_, readOnly) := tail.setReadOnly ⟨1⟩ true
+            let (_, written) := readOnly.markWritten ⟨1⟩ 4
+            let (_, whole) := (readOnly.setEditableFrom ⟨1⟩ none).2.markWritten ⟨1⟩ 4
+            let (_, writable) := tail.markWritten ⟨1⟩ 4
+            written.writtenSince? other 3 == some (⟨1⟩, "other") &&
+              written.writtenSince? other 4 == some (⟨1⟩, "other") &&
+              written.writtenSince? other 5 == none &&
+              written.writtenSince? ⟨0⟩ 0 == none &&
+              readOnly.writtenSince? other 0 == none &&
+              whole.writtenSince? other 0 == none &&
+              writable.writtenSince? other 0 == none }]
 
 end ModelTest

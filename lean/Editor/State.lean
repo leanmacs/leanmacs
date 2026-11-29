@@ -832,6 +832,19 @@ candidate list with no typed text (`EditorState.keyHints`, a
   inside `writing` moves it itself. The parts below (spans, stops, links,
   folds and indents) are the generated part's: nothing places them in the
   tail. Without `readOnly` the boundary says nothing.
+- Since the boundary moves, what an undo changes cannot show on its own
+  whether it puts back bytes the owner took from the generated part's end
+  or a byte the user deleted at the tail's start: both insert at the
+  boundary. So a buffer with a tail keeps the **revision its owner last
+  wrote** (`Buffer.writtenAt`, set by `markWritten`, which refuses
+  `noSuchBuffer`): the revision of its text that a write inside `writing`
+  that edited the text, or a move of its boundary by
+  `BufferId.setEditableFrom`, left (`Editor/Api.lean`). `writtenSince?`
+  finds the read-only buffer with a tail over a text whose last written
+  revision is at or after a given one, with its name, so an undo whose
+  step reaches back to the owner's write is refused
+  (`Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt
+  sources").
 - A buffer may have **spans** (`Buffer.spans`, set by `setSpans`, which
   refuses `noSuchBuffer`): byte ranges of its text, each with a face, that
   every view of it draws under the last search's matches
@@ -1410,6 +1423,11 @@ structure Buffer where
   it on is edited as any buffer's is ("Buffers", in the module docs).
   `none` for a buffer read-only whole, or not read-only. -/
   editableFrom : Option Nat := none
+  /-- The revision of its text that its owner's last write, or the last move
+  of its boundary, left, when it has an editable tail: an undo whose step
+  reaches back to it is refused ("Buffers", in the module docs). `none`
+  when neither has happened. -/
+  writtenAt : Option Nat := none
   /-- Byte ranges of its text, each with a face, set by its owner and drawn
   under the last search's matches ("Buffers", in the module docs). -/
   spans : Array Decoration := #[]
@@ -3719,6 +3737,14 @@ def setEditableFrom (id : BufferId) (start : Option Nat) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id (fun buffer => ((), { buffer with editableFrom := start })) state
 
+/-- Records `revision` as the revision of the buffer `id`'s text that its
+owner's last write, or the last move of its boundary, left, in place of the
+one it had ("Buffers", in the module docs). Refused, with the state
+unchanged, with `noSuchBuffer` for a buffer there is none of. -/
+def markWritten (id : BufferId) (revision : Nat) (state : EditorState) :
+    Except BufferRefusal Unit × EditorState :=
+  changeBuffer id (fun buffer => ((), { buffer with writtenAt := some revision })) state
+
 /-- Marks the buffer `id` as made or reopened by a session restore
 (`Buffer.historyRestored`; "Buffers", in the module docs). Refused, with the
 state unchanged, with `noSuchBuffer` for a buffer there is none of. -/
@@ -3932,6 +3958,22 @@ def readOnlyAt? (state : EditorState) (text : TextId) (starts : Array Nat) :
         match buffer.editableFrom with
         | none => some (⟨index⟩, buffer.name)
         | some boundary => if starts.any (· < boundary) then some (⟨index⟩, buffer.name) else none
+    | none => none
+
+/-- The read-only buffer with an editable tail over the text `text` whose
+last written revision (`Buffer.writtenAt`) is `revision` or later, with its
+name ("Buffers", in the module docs): an undo whose step starts at
+`revision` reaches back to its owner's write. -/
+def writtenSince? (state : EditorState) (text : TextId) (revision : Nat) :
+    Option (BufferId × String) :=
+  (List.range state.buffers.size).findSome? fun index =>
+    match state.buffer? ⟨index⟩ with
+    | some buffer =>
+      if
+          buffer.text == text && buffer.readOnly && buffer.editableFrom.isSome &&
+            buffer.writtenAt.any (revision ≤ ·) then
+        some (⟨index⟩, buffer.name)
+      else none
     | none => none
 
 /-- What is said of an edit refused because the buffer called `name` is

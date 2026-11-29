@@ -384,14 +384,21 @@ this transformation answers in place.
   generated part) is refused whole, not clamped to the tail.
 - **Undo is an edit here too.** An applied inverse is refused at once by a
   buffer read-only whole, so `u` there is refused. Over a buffer with a
-  tail the text's log is asked what changed since the revision before the
+  tail it is refused at once when its first revision is at or before the
+  one the owner's last write, or the last move of the boundary, left
+  (`EditorState.writtenSince?`): the step holds a generated write, and the
+  patch alone cannot show that, since a write that only took bytes from
+  the generated part's end moved the boundary back to where its inverse
+  inserts them, just as the undo of a delete at the tail's start inserts
+  at the boundary. Otherwise
+  the text's log is asked what changed since the revision before the
   inverse's first (`TextId.changesSince`): the store applies an inverse
   only to a text at its last revision, so that patch is exactly what the
   inverse changes, and the start of each of its edits' new spans is looked
   at as an edit's ranges are. So an undo of tail edits is made, and one
   whose step holds a generated write is refused. A log that does not
   answer, one forgotten for instance, refuses the inverse: nothing shows
-  that it stays in the tail.
+  that it stays in the tail. A tail from 0 asks no log.
 - **An edit script** (`TextId.applyScript`) is not looked at, so a reload
   is never refused by the rule.
 
@@ -1004,13 +1011,17 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
             | some (_, name) => readOnly name
             | none => rest ()
           | some (edited, .inverseOf first) =>
-            -- A buffer read-only whole refuses every inverse; with no
-            -- read-only buffer, or a tail from 0, nothing is refused; and a
-            -- tail from further on asks the log what the inverse changes.
-            match state.readOnlyAt? edited #[], state.readOnlyAt? edited #[0] with
-            | some (_, name), _ => readOnly name
-            | none, none => rest ()
-            | none, some (_, name) =>
+            -- A buffer read-only whole refuses every inverse, and so does a
+            -- buffer with a tail whose owner wrote it at the step's first
+            -- revision or later; with no read-only buffer, or a tail from
+            -- 0, nothing else is refused; and a tail from further on asks
+            -- the log what the inverse changes.
+            match state.readOnlyAt? edited #[], state.writtenSince? edited first,
+              state.readOnlyAt? edited #[0] with
+            | some (_, name), _, _ => readOnly name
+            | none, some (_, name), _ => readOnly name
+            | none, none, none => rest ()
+            | none, none, some (_, name) =>
               Program.bind (edited.changesSince (first - 1)).run.embedText fun answered =>
                 match answered with
                 | .ok patch =>

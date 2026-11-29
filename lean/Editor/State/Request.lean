@@ -304,6 +304,9 @@ inductive StateRequest where
   /-- Set where the editable tail of the buffer `id` starts, or take the
   tail away with `none`. -/
   | setEditableFrom (id : BufferId) (start : Option Nat)
+  /-- Record `revision` as the revision of the buffer `id`'s text its
+  owner's last write, or the last move of its boundary, left. -/
+  | markWritten (id : BufferId) (revision : Nat)
   /-- Set the spans of the buffer `id`, in place of those it had. -/
   | setSpans (id : BufferId) (spans : Array Decoration)
   /-- Set the align-to stops of the buffer `id`, in place of those it had. -/
@@ -500,6 +503,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .tellChanged _ => Except BufferRefusal Unit
   | .setReadOnly .. => Except BufferRefusal Unit
   | .setEditableFrom .. => Except BufferRefusal Unit
+  | .markWritten .. => Except BufferRefusal Unit
   | .setSpans .. => Except BufferRefusal Unit
   | .setStops .. => Except BufferRefusal Unit
   | .setIndents .. => Except BufferRefusal Unit
@@ -620,6 +624,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .tellChanged id, state => state.tellChanged id
   | .setReadOnly id on, state => state.setReadOnly id on
   | .setEditableFrom id start, state => state.setEditableFrom id start
+  | .markWritten id revision, state => state.markWritten id revision
   | .setSpans id spans, state => state.setSpans id spans
   | .setStops id stops, state => state.setStops id stops
   | .setIndents id indents, state => state.setIndents id indents
