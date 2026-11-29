@@ -72,7 +72,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-follow-call, whose next and previous item move between turns, whose localleader p, c, k, ], [ and y prompt, cancel, stop, move between code blocks and copy one, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-follow-call, whose next and previous item move between turns, whose localleader p, c, k, ], [ and y prompt, cancel, stop, move between code blocks and copy one, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -85,7 +85,8 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.queueAnswerName, Acp.Conversation.listName, Acp.Conversation.visitName,
             Acp.Conversation.nextTurnName, Acp.Conversation.previousTurnName,
             Acp.Conversation.nextCodeName, Acp.Conversation.previousCodeName,
-            Acp.Conversation.copyCodeName]
+            Acp.Conversation.copyCodeName, Acp.Conversation.References.openUrlName,
+            Acp.Conversation.References.confirmUrlName]
         saw
             (refused.isEmpty && commands.all (fun name => (registry.find? name).isSome) &&
               Acp.Conversation.followCallName == "agent-follow-call" &&

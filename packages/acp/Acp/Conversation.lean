@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation.Navigate
+import Acp.Conversation.OpenUrl
 import Acp.Conversation.Redraw
 import Acp.Conversation.Rendered
 import Acp.Conversation.State
@@ -74,6 +75,14 @@ its name, so this module imports nothing of the crate's binding
   cursor, and off a block the copy says there is none at the cursor. A
   move is no jump. Where they are is read as `agent-follow-call` reads
   rows (`Acp/Conversation/Navigate.lean`, `Redraw.startsFor`).
+- **`agent-open-url <url>`** and its continuation
+  **`agent-open-url-confirm <answer> <url>`**, run by a guarded URL link
+  of an agent's text (agent-chat-interface phase 6;
+  `Acp/Conversation/References.lean`, `Acp/Conversation/OpenUrl.lean`):
+  the first refuses a text that is no URL and otherwise asks
+  `Open <url>? (y or n) `, the whole destination; the second opens the URL
+  through the core's `url-open` on `y` or `yes` and says it did not
+  otherwise. Neither has an ex name.
 
 A tool call is folded and unfolded by the core's folds mode
 (`fold-toggle`, the `toggle` role), over the fold the view declares: that
@@ -1010,6 +1019,8 @@ def setup : SetupM Unit := do
   commandWith queueAnswerName queueAnswerCommand
   commandWith listName listCommand
   commandWith visitName visitCommand
+  commandWith References.openUrlName OpenUrl.openUrlCommand
+  commandWith References.confirmUrlName OpenUrl.confirmUrlCommand
   Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork

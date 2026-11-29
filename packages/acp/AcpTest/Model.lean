@@ -2,6 +2,7 @@ import AcpTest.Acp.ClaudeCode
 import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
 import AcpTest.Acp.Conversation.Navigate
+import AcpTest.Acp.Conversation.OpenUrl
 import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.References
 import AcpTest.Acp.Conversation.Render
@@ -76,6 +77,11 @@ test modules and runs their checks:
   a URL guarded, a relative one unlinked with no root, a bare `file:` URL
   not linked; and the confirmation's label and the answers that confirm
   (`Acp/Conversation/References.lean`);
+- `openUrlChecks`: following an agent's guarded URL link on a hosted driver
+  over the kit's minibuffer: the prompt `Open <url>? (y or n) ` and nothing
+  for the opener, exactly that URL at `url-open` on `y` or `yes`, nothing
+  and a message on any other answer, nothing on a cancel, and a text that
+  is no URL refused before any prompt (`Acp/Conversation/OpenUrl.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);
 - `queueChecks`: the queue of a project's pending permission requests, its
@@ -102,6 +108,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
     AcpTest.referencesChecks ++
+    AcpTest.openUrlChecks ++
     AcpTest.claudeCodeChecks ++
     AcpTest.permissionPolicyChecks ++
     AcpTest.queueChecks ++
