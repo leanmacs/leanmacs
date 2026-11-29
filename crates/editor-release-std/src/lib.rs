@@ -63,7 +63,9 @@ impl Env for StdEnv {
 
 /// Programs run with `std::process`, waited for to their end. Standard
 /// input is closed and standard error is the tool's own; standard output is
-/// captured when the invocation asks, and the tool's own otherwise.
+/// captured when the invocation asks, and the tool's own otherwise. The
+/// program inherits the tool's environment but the variables the invocation
+/// unsets.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StdProcess;
 
@@ -78,6 +80,9 @@ impl Process for StdProcess {
             .args(&invocation.args)
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());
+        for name in &invocation.unset {
+            command.env_remove(name);
+        }
         let (status, stdout) = if invocation.captured {
             let output = command
                 .stdout(Stdio::piped())

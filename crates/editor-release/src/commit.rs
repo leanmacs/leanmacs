@@ -69,9 +69,7 @@ impl fmt::Display for Commit {
 /// `git rev-parse` printing HEAD's full SHA in the checkout at `repo`.
 #[must_use]
 pub fn head(repo: &Path) -> Invocation {
-    Invocation::new("git")
-        .arg("-C")
-        .arg(repo)
+    Invocation::git_in(repo)
         .args(["rev-parse", "--verify", "HEAD"])
         .captured()
 }
@@ -159,6 +157,7 @@ mod tests {
 
     use super::*;
     use crate::fake::{FakeEnv, RecordingProcess};
+    use crate::ports::GIT_LOCATION;
 
     const SHA: &str = "3d9490ca5c5244a972da004c20f1cf2b72ce29d9";
 
@@ -243,6 +242,11 @@ mod tests {
             "git -C /work/leanmacs rev-parse --verify HEAD"
         );
         assert!(head(&repo()).captured);
+    }
+
+    #[test]
+    fn head_unsets_the_variables_that_point_git_elsewhere() {
+        assert_eq!(head(&repo()).unset, GIT_LOCATION);
     }
 
     #[test]

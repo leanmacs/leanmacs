@@ -17,7 +17,15 @@ pub struct Invocation {
     /// Whether the core reads the program's standard output. Otherwise the
     /// output goes to the tool's own.
     pub captured: bool,
+    /// The environment variables the program runs without, though the tool
+    /// has them; every other variable it inherits.
+    pub unset: Vec<OsString>,
 }
+
+/// The variables that would point git elsewhere than `-C`'s directory; a
+/// git hook exports them, so a tool run from one would otherwise read the
+/// hook's repository.
+pub const GIT_LOCATION: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
 impl Invocation {
     /// A program with no arguments, whose output goes to the tool's own.
@@ -26,7 +34,23 @@ impl Invocation {
             program: program.into(),
             args: Vec::new(),
             captured: false,
+            unset: Vec::new(),
         }
+    }
+
+    /// `git -C <repo>`, run without any of [`GIT_LOCATION`], so it acts on
+    /// the checkout at `repo` whatever the tool inherited.
+    pub fn git_in(repo: &Path) -> Self {
+        GIT_LOCATION
+            .into_iter()
+            .fold(Self::new("git").arg("-C").arg(repo), Self::unset)
+    }
+
+    /// Runs the program without the variable `name`.
+    #[must_use]
+    pub fn unset(mut self, name: impl AsRef<OsStr>) -> Self {
+        self.unset.push(name.as_ref().to_owned());
+        self
     }
 
     /// Adds one argument.
@@ -57,7 +81,8 @@ impl Invocation {
 }
 
 /// The command line, as an error message shows it: the program and each
-/// argument, separated by spaces, with no quoting.
+/// argument, separated by spaces, with no quoting. The variables it unsets
+/// are not shown.
 impl fmt::Display for Invocation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.program.to_string_lossy())?;
@@ -266,6 +291,18 @@ mod tests {
         assert_eq!(invocation.to_string(), "git -C /work/leanmacs show -s");
         assert!(invocation.captured);
         assert!(!Invocation::new("true").captured);
+        assert_eq!(
+            invocation.unset("GIT_DIR").to_string(),
+            "git -C /work/leanmacs show -s"
+        );
+    }
+
+    #[test]
+    fn git_in_runs_git_in_the_checkout_without_the_variables_that_point_it_elsewhere() {
+        let invocation = Invocation::git_in(Path::new("/work/leanmacs"));
+        assert_eq!(invocation.to_string(), "git -C /work/leanmacs");
+        assert_eq!(invocation.unset, GIT_LOCATION);
+        assert!(Invocation::new("git").unset.is_empty());
     }
 
     #[test]
