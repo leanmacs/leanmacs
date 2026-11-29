@@ -1011,17 +1011,21 @@ run = "cargo run --release --locked -p editor-syntax-treesitter --example round 
 # It runs the renderer's example (`crates/editor-render-wgpu/examples/
 # reference.rs`): the fixture frame of real text, drawn by the headless
 # adapter at scale 1 with subpixel antialiasing, written to
-# `tests/render/frame.png`. That file is the reference image the gate's
-# test compares the same frame with (`crates/editor-render-wgpu/tests/
-# reference.rs`). The gate builds the example and never runs it.
+# `tests/render/frame.png`, and its preedit variant, written to
+# `tests/render/preedit.png`. Those files are the reference images the
+# gate's test compares the same frames with (`crates/editor-render-wgpu/
+# tests/reference.rs`). The gate builds the example and never runs it.
 #
 # Run it when the picture is meant to change: the fixture frame, the
 # painter, the blend, or the pin of Parley or of swash. Then look at the
 # file before committing it: a reference nobody looked at pins whatever
 # was drawn. `tests/render/README.md` says what it should show.
 [tasks.render-reference]
-description = "Opt-in, never part of ci: draw the renderer's fixture frame with the headless adapter and write it to tests/render/frame.png, the reference image. Look at the file before committing it"
-run = "cargo run --locked --package editor-render-wgpu --example reference -- tests/render/frame.png"
+description = "Opt-in, never part of ci: draw the renderer's fixture frame and its preedit variant with the headless adapter and write them to tests/render/frame.png and tests/render/preedit.png, the reference images. Look at the files before committing them"
+run = [
+  "cargo run --locked --package editor-render-wgpu --example reference -- frame tests/render/frame.png",
+  "cargo run --locked --package editor-render-wgpu --example reference -- preedit tests/render/preedit.png",
+]
 
 # Opt-in: run it by hand, and do not add it to `ci` or to hk.pkl. It
 # writes files of the repository, which no gate may do.

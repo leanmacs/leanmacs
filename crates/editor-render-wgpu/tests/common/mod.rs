@@ -4,7 +4,10 @@
 //! This is the one place the crate names the real shaper. It is included
 //! by `tests/reference.rs` and `tests/reuse.rs`, the two tests the
 //! `Renderer` port's module docs name as wiring, and by the two examples,
-//! which draw the same frame; nothing else includes it.
+//! which draw the fixture frame; nothing else includes it. Its preedit
+//! variant ([`preedit_frame`]), the same text with an input method's
+//! uncommitted text at an insert cursor, is drawn by `tests/reference.rs`
+//! and the `reference` example.
 //!
 //! The fonts are the five fixture files under `tests/fonts` at the
 //! repository's root, compiled in: no file is read when a test runs, and
@@ -141,6 +144,16 @@ fn theme() -> Vec<FaceDef> {
                 ..Face::default()
             },
         ),
+        named(
+            "preedit",
+            Face {
+                underline: Some(Underline {
+                    style: UnderlineStyle::Single,
+                    color: None,
+                }),
+                ..Face::default()
+            },
+        ),
     ]
 }
 
@@ -191,6 +204,32 @@ pub const SELECTED: Range<usize> = 2..7;
 /// The fixture frame: [`TEXT`] with [`SELECTED`] selected.
 pub fn fixture_frame() -> Frame {
     layout().frame(&scene_of(TEXT, SELECTED))
+}
+
+/// Where the preedit variant's cursor is: after `fine`.
+pub const COMPOSING_AT: usize = 4;
+
+/// The preedit of the preedit variant: a character of the CJK fallback,
+/// which [`TEXT`] already holds, so the fixture's subset has its glyph.
+pub const PREEDIT: &str = "日";
+
+/// The scene of the preedit variant: [`TEXT`] with a bar cursor, as in an
+/// insert state, and no selection, after `fine`, in the focused view,
+/// with the preedit `preedit`.
+pub fn preedit_scene(preedit: Option<&str>) -> Scene {
+    let mut scene = scene_of(TEXT, COMPOSING_AT..COMPOSING_AT);
+    let shown = &mut scene.views[0];
+    shown.cursor.shape = CursorShape::Bar;
+    shown.status[0].text = "preedit.png  1:5".to_owned();
+    scene.focused = Some(shown.id);
+    scene.preedit = preedit.map(str::to_owned);
+    scene
+}
+
+/// The preedit variant of the fixture frame: [`PREEDIT`] composing at
+/// [`COMPOSING_AT`] ([`preedit_scene`]).
+pub fn preedit_frame() -> Frame {
+    layout().frame(&preedit_scene(Some(PREEDIT)))
 }
 
 /// The picture the PNG file `bytes` holds ([`Image::from_png`]).

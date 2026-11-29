@@ -50,8 +50,8 @@
 //!
 //! Two of those tests may lay real text out with a real shaper, because a
 //! picture of text needs glyphs and only a shaper places them:
-//! `tests/reference.rs`, which compares one frame with the reference
-//! image, and `tests/reuse.rs`, which moves a cursor over real text. No
+//! `tests/reference.rs`, which compares the fixture frame, and the same
+//! frame with a preedit, with their reference images, and `tests/reuse.rs`, which moves a cursor over real text. No
 //! other test of an adapter runs a real shaper: they draw frames of
 //! layout's fake, `CellShaper`, or frames they build by hand from the
 //! frame's public data.

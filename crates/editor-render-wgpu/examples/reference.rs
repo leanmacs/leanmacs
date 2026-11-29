@@ -1,13 +1,16 @@
-//! Makes the reference image again (`mise run render-reference`).
+//! Makes the reference images again (`mise run render-reference`).
 //!
 //! On demand, never in the gate: the gate builds this example and never
-//! runs it, and no test writes a file. It draws the fixture frame of
+//! runs it, and no test writes a file. It draws a frame of
 //! `tests/common/mod.rs` through the headless adapter, at scale 1 with
 //! subpixel antialiasing, exactly as `tests/reference.rs` does, and writes
-//! the picture as a PNG file to the path given on the command line:
+//! the picture as a PNG file to the path given on the command line. The
+//! first argument names the frame: `frame`, the fixture frame, or
+//! `preedit`, its preedit variant:
 //!
 //! ```sh
-//! cargo run --locked --package editor-render-wgpu --example reference -- tests/render/frame.png
+//! cargo run --locked --package editor-render-wgpu --example reference -- frame tests/render/frame.png
+//! cargo run --locked --package editor-render-wgpu --example reference -- preedit tests/render/preedit.png
 //! ```
 //!
 //! `tests/render/README.md` says when to run it and what to do with the
@@ -27,11 +30,20 @@ mod common;
     reason = "an example's entry reads its own command line, which names the file it writes"
 )]
 fn main() -> ExitCode {
-    let Some(path) = std::env::args().nth(1) else {
-        eprintln!("usage: reference <path of the PNG file to write>");
+    let mut args = std::env::args().skip(1);
+    let (Some(which), Some(path)) = (args.next(), args.next()) else {
+        eprintln!("usage: reference <frame|preedit> <path of the PNG file to write>");
         return ExitCode::from(2);
     };
-    let frame = Arc::new(common::fixture_frame());
+    let frame = match which.as_str() {
+        "frame" => common::fixture_frame(),
+        "preedit" => common::preedit_frame(),
+        other => {
+            eprintln!("reference: no frame {other}: it is frame or preedit");
+            return ExitCode::from(2);
+        }
+    };
+    let frame = Arc::new(frame);
     let mut renderer = HeadlessRenderer::new(common::settings());
     let drawn = renderer.draw(&DrawRequest {
         frame: &frame,

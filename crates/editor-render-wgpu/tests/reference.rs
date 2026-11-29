@@ -1,5 +1,7 @@
 //! One frame of real text, drawn by the headless adapter, against the
-//! reference image checked in at `tests/render/frame.png`.
+//! reference image checked in at `tests/render/frame.png`; and the same
+//! text with an input method's uncommitted text at the cursor against
+//! `tests/render/preedit.png`.
 //!
 //! This is wiring: the real shaper lays the fixture frame out
 //! (`tests/common/mod.rs`), the real rasteriser makes its glyphs, and the
@@ -21,6 +23,9 @@ use editor_render_wgpu::{HeadlessRenderer, Image};
 
 /// The reference image, as the file checked in.
 const REFERENCE_PNG: &[u8] = include_bytes!("../../../tests/render/frame.png");
+
+/// The preedit variant's reference image, as the file checked in.
+const PREEDIT_PNG: &[u8] = include_bytes!("../../../tests/render/preedit.png");
 
 /// How far any channel of any pixel may be from the reference's: 2 of
 /// 255. The compositor is deterministic on one machine; the 2 is for
@@ -94,4 +99,32 @@ fn the_reference_is_not_its_background() {
     // And it is kept small.
     assert!(reference.width <= LARGEST.0 && reference.height <= LARGEST.1);
     assert!(REFERENCE_PNG.len() <= LARGEST.2, "{}", REFERENCE_PNG.len());
+}
+
+#[test]
+fn a_frame_with_a_preedit_through_the_headless_adapter_matches_its_reference_image() {
+    let reference = common::decode(PREEDIT_PNG);
+    let image = drawn(common::preedit_frame());
+    assert_eq!(
+        (image.width, image.height),
+        (reference.width, reference.height)
+    );
+    let (worst, differing) = common::difference(&image, &reference).expect("images of one size");
+    assert!(
+        worst <= TOLERANCE,
+        "{differing} pixels differ from tests/render/preedit.png, one by {worst} of 255; the tolerance is {TOLERANCE}"
+    );
+    // And it is kept small, as the fixture frame's is.
+    assert!(reference.width <= LARGEST.0 && reference.height <= LARGEST.1);
+    assert!(PREEDIT_PNG.len() <= LARGEST.2, "{}", PREEDIT_PNG.len());
+}
+
+#[test]
+fn the_preedit_reference_is_not_the_frame_without_it() {
+    // A picture that shows no preedit would match a frame that drew none:
+    // the same scene with no preedit is a picture the comparison refuses.
+    let frame = common::layout().frame(&common::preedit_scene(None));
+    let reference = common::decode(PREEDIT_PNG);
+    let (worst, _) = common::difference(&drawn(frame), &reference).expect("images of one size");
+    assert!(worst > TOLERANCE, "the largest difference is {worst}");
 }
