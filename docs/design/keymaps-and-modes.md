@@ -1073,6 +1073,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     does not run to its end is rolled back to the register it had. The
     table is by name so that a named register is one more name and no new
     request.
+  - **The unnamed register's name is the core's** (`Register.unnamedName`,
+    `"`), and evil keeps its unnamed register under it (`Evil.unnamed`), so
+    `p` puts a text another package's command set there, as acp's
+    `agent-copy-code` does (pinned by `EvilTest.evilRegisterChecks`).
   - **The names evil knows**: the empty name, which is a call that named
     none, and `"`, which are the unnamed register; `+`, the system
     clipboard; and the name a command names the clipboard by when it

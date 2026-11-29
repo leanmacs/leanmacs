@@ -496,7 +496,10 @@ whole lines, under a name, in place of the register the name had
 own requests have left.
 
 - **It is never refused**: a name is any string. Which names mean
-  something is the rule of the commands that set and read them.
+  something is the rule of the commands that set and read them, save the
+  unnamed register's, which the core names (`Register.unnamedName`, `"`):
+  every command that sets a text for a put sets it (evil's yanks and
+  deletions, acp's `agent-copy-code`), and evil's `p` puts it.
 - **A register is editor state**, so a command that sets one and then
   does not run to its end leaves the register the name had
   (`Editor/Loop.lean`, "Rollback").

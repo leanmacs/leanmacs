@@ -531,6 +531,11 @@ A register is a text a command set aside, to put back later
   A name is any string: which names mean something, the unnamed register
   among them, is the rule of the commands that set and read them, so one
   more register is one more name and nothing here changes.
+- **The core names the unnamed register** (`Register.unnamedName`, `"`):
+  every command that sets a text for a put sets it (evil's yanks and
+  deletions, acp's `agent-copy-code`), and evil's `p` puts it, so a
+  command of one package hands a text to another's put without importing
+  it.
 - **The state starts with none.** A name nothing was set under reads as
   no register, which is another thing than a register whose text is
   empty.
@@ -2178,6 +2183,12 @@ structure Register where
   /-- Whether the text is whole lines, to be put back as lines. -/
   linewise : Bool := false
   deriving DecidableEq, Repr
+
+/-- The name of the unnamed register, `"`: the one every command that sets
+a text for a put sets, and that a put with no register named reads
+("Registers", in the module docs). -/
+def Register.unnamedName : String :=
+  "\""
 
 /-- A search, as `n` and `N` repeat it ("The last search", in the module
 docs). -/

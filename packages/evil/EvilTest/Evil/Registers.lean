@@ -149,6 +149,17 @@ def evilRegisterChecks : List Check :=
             .rests "|ab\ncd" "d d p" "cd\n|ab" (linewise "ab\n"),
             .rests "ab\n|cd" "d d P" "|cd\nab" (linewise "cd\n"),
             .rests "a|b" "y y 2 p" "ab\n|ab\nab" (linewise "ab\n")] },
+    { name := "p puts a line-wise register another command set under the core's unnamed name"
+      run :=
+        pure <|
+          let (contents, head) := barred "|a\n"
+          let driver :=
+            (Loop.Driver.over evilHanded (fun _ => none)
+                (do
+                  return (← evilState contents head).setRegister Register.unnamedName
+                      { text := "x\ny\n", linewise := true })
+                editorModel).toOption
+          (driver.map fun driver => evilShown (evilFed driver "p")) == some "a\n|x\ny\n" },
     { name :=
         "a put from the clipboard register inserts what the clipboard model holds, character-wise for a text with no final line feed and line-wise for one that ends in one, and leaves the unnamed register as it was"
       run :=

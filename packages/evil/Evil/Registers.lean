@@ -9,8 +9,10 @@ whether it is line-wise (`Register`), kept by name in the editor state
 (`Editor/State.lean`, "Registers"), so a command that sets one and then
 does not run to its end leaves the register it had.
 
-- **The unnamed register** is kept under the name `"` (`unnamed`), which is
-  the name Vim gives it.
+- **The unnamed register** is kept under the core's name for it, `"`
+  (`unnamed`, which is `Register.unnamedName`), the name Vim gives it, so
+  `p` puts a text another package's command set there (acp's
+  `agent-copy-code`).
 - **Every yank and every deletion sets the unnamed register** (`store`),
   whatever register the call named, as Vim's does.
 - **The names evil knows** (`named?`): the empty name, which is a call that
@@ -90,7 +92,7 @@ namespace Editor.Evil
 
 /-- The name the unnamed register is kept under in the editor state. -/
 def unnamed : String :=
-  "\""
+  Register.unnamedName
 
 /-- The name of the register that is the system clipboard. -/
 def clipboard : String :=
