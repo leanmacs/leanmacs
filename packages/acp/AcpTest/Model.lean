@@ -1,6 +1,7 @@
 import AcpTest.Acp.ClaudeCode
 import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
+import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Permissions.Audit
@@ -35,6 +36,11 @@ test modules and runs their checks:
   view built from the default with its message field replaced, whose parts
   land at the message's place (`Acp/Conversation/Render.lean`,
   `Acp/Conversation/View.lean`; the view is `AcpTest/Support/View.lean`'s);
+- `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
+  which items and whether the header each change writes, where, and that
+  the writes spliced in turn give exactly the whole render, parts and map
+  of rows with it, for the default view and the styled one
+  (`Acp/Conversation/Redraw.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);
 - `queueChecks`: the queue of a project's pending permission requests, its
@@ -56,6 +62,7 @@ linked test's (`AcpTest/Linked.lean`).
 def AcpTest.checks : List AcpTest.Check :=
   AcpTest.codecChecks ++ AcpTest.serviceChecks ++ AcpTest.diffChecks ++ AcpTest.stateChecks ++
     AcpTest.renderChecks ++
+    AcpTest.redrawChecks ++
     AcpTest.claudeCodeChecks ++
     AcpTest.permissionPolicyChecks ++
     AcpTest.queueChecks ++
