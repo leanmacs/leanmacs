@@ -258,6 +258,41 @@
 //! marker read at a newer revision than the snapshot) are moved back to the
 //! nearest position at or before them, and past the end to the end.
 //!
+//! **The preedit.** While an input method composes, the scene carries its
+//! uncommitted text ([`Scene::preedit`]) and the frame draws it in the
+//! focused view ([`Scene::focused`]) alone, at the head of the primary
+//! range of the view's first selection. It lays out a composed view in
+//! that view's place: the view's snapshot with the preedit inserted at the
+//! cursor, under a text key of its own, and every offset of the view moved
+//! through the insertion as a typed insertion moves it (the `preedit`
+//! module's docs say which way each goes). So the preedit is wrapped,
+//! tabbed, broken and drawn as typed text would be, the row's text after
+//! the cursor comes after it, and a row it no longer fits on pushes the
+//! rest onto the next line. It is drawn in the face
+//! [`PREEDIT_FACE`](crate::face::PREEDIT_FACE), over every decoration of
+//! the view and under the selection, and the text's own spans are drawn on
+//! the text's own bytes and not on the preedit. The cursor is drawn after
+//! the preedit: the scene carries no cursor offset inside it.
+//!
+//! - **A row's bytes** are mapped back to the view's snapshot, a byte of
+//!   the preedit to the cursor, so [`FrameRow::bytes`] is the view's
+//!   snapshot's whether or not an input method composes, and the rows the
+//!   frame keeps of the view's text are those it keeps with no preedit.
+//! - **The queries** are never given the preedit, and answer for the
+//!   buffer: the frame keeps the view's own selections, decorations, stops
+//!   and indents for the view's text, as a frame with no preedit does
+//!   (`tests/preedit.rs`).
+//! - **What is kept.** The composed text is kept while a frame shows it:
+//!   a frame with the same preedit at the same cursor and revision lays
+//!   out none of its rows again, and one with another preedit lays out the
+//!   rows the view shows again. The view's own text is kept as with no
+//!   preedit, so the frame after the preedit ends shapes nothing new. The
+//!   cost of a composing keystroke, the rows shown shaped once more, is
+//!   not measured.
+//!
+//! An empty preedit, a scene with no focused view, and a focused view with
+//! no text or no selection are laid out as with no preedit.
+//!
 //! [`Frame::describe`] is the frame as text, for tests: geometry, glyph
 //! ids, font ids and paints; no hash, no generation and no table of
 //! fonts.
@@ -288,6 +323,7 @@ use crate::face::{
 };
 use crate::indent;
 use crate::line::LineEntry;
+use crate::preedit;
 use crate::query::{Shown, Visual, Walker, relative_stops};
 use crate::scene::{CursorShape, Rect, Scene, Side, Size, StatusField, TextKey, View, ViewId};
 use crate::shaper::{
@@ -782,14 +818,37 @@ impl<S: Shaper> Layout<S> {
         if let Some(definitions) = &scene.faces {
             self.define(definitions);
         }
-        let mut views: Vec<ViewFrame> = scene
-            .views
-            .iter()
-            .map(|view| {
-                let bottom_edge = view.rect.y.saturating_add(view.rect.height) >= scene.size.height;
-                self.view_frame(view, bottom_edge, &[])
-            })
-            .collect();
+        // The composed texts laid out in place of the focused view's (module
+        // docs, "The preedit"), each with the buffer rows of it shown.
+        let mut composed: Vec<(TextKey, Option<Range<usize>>)> = Vec::new();
+        let mut views: Vec<ViewFrame> = Vec::with_capacity(scene.views.len() + 1);
+        for view in &scene.views {
+            let bottom_edge = view.rect.y.saturating_add(view.rect.height) >= scene.size.height;
+            let preedit = scene
+                .preedit
+                .as_deref()
+                .filter(|_| scene.focused == Some(view.id))
+                .and_then(|preedit| preedit::compose(view, preedit));
+            let Some(preedit) = preedit else {
+                views.push(self.view_frame(view, bottom_edge, &[]));
+                continue;
+            };
+            let mut laid = self.view_frame(&preedit.view, bottom_edge, &[]);
+            if let Some(text) = &preedit.view.text {
+                composed.push((text.key, kept_rows(&text.snapshot, &laid.rows)));
+            }
+            for row in laid.rows.iter_mut().filter(|row| row.is_text()) {
+                row.bytes = preedit.back(row.bytes.start)..preedit.back(row.bytes.end);
+            }
+            // A query asks of the view's own text, under the view's own
+            // sources.
+            if let Some(text) = &view.text {
+                let (_, last) = self.last_frame(view, &text.snapshot);
+                let width = self.text_width(view.rect.width as f32, view.padding);
+                state(&mut self.texts, text, self.tab_width, Some(width)).sources = Some(last);
+            }
+            views.push(laid);
+        }
         let echo = self.echo_frame(scene);
         let echoed = echo.is_some();
         views.extend(echo);
@@ -818,19 +877,12 @@ impl<S: Shaper> Layout<S> {
         for (view, laid) in scene.views.iter().zip(&frame.views) {
             let Some(text) = &view.text else { continue };
             let rows = shown.entry(text.key).or_default();
-            let row_of = |offset| {
-                text.snapshot
-                    .offset_to_point(offset)
-                    .map_or(0, |point| point.row)
-            };
-            let text_row = |row: &&FrameRow| row.is_text();
-            let first = laid.rows.iter().find(text_row);
-            let last = laid.rows.iter().rev().find(text_row);
-            if let (Some(first), Some(last)) = (first, last) {
-                let (first, last) = (row_of(first.bytes.start), row_of(last.bytes.end));
-                let reach = KEPT_VIEW_HEIGHTS * (last - first + 1);
-                rows.push(first.saturating_sub(reach)..last + reach + 1);
-            }
+            rows.extend(kept_rows(&text.snapshot, &laid.rows));
+        }
+        // A composed text is kept while the frame shows it, so a frame with
+        // the same preedit lays out none of its rows again.
+        for (key, rows) in composed {
+            shown.entry(key).or_default().extend(rows);
         }
         self.texts.retain(|key, _| shown.contains_key(key));
         // The blocks, the marks and the placeholders no view names are
@@ -1187,40 +1239,25 @@ impl<S: Shaper> Layout<S> {
             return frame;
         };
         let snapshot = &text.snapshot;
-        let decorations: Vec<Span> = view
-            .decorations
-            .iter()
-            .map(|decoration| {
-                let start = boundary_at_or_before(snapshot, decoration.start);
-                Span {
-                    bytes: start..boundary_at_or_before(snapshot, decoration.stop).max(start),
-                    face: self.styles.intern(&decoration.face),
-                }
-            })
-            .collect();
+        let (selections, last_frame) = self.last_frame(view, snapshot);
+        let LastFrame {
+            selections: selection_source,
+            decorations: face_source,
+            stops,
+            indents,
+        } = &last_frame;
         let mut view_blocks = ViewBlocks::new(&view.blocks, snapshot, &mut self.styles);
         let mut view_marks = ViewMarks::new(&view.marks, snapshot, &mut self.styles);
         let mut view_folds = ViewFolds::new(&view.folds, &mut self.styles);
         let folds = FoldSnapshot::new(snapshot, &view.folds);
-        let selections: Vec<Selection> = view
-            .selections
-            .iter()
-            .filter_map(|selection| moved_back(snapshot, selection))
-            .collect();
-        let selection_source = SelectionSource::new(snapshot, &selections, selection_face);
-        let face_source = FaceSpanSource::new(decorations);
         let own = TextSpansSource::of(&mut self.styles, text);
-        // The stops, resolved for the snapshot, in points to keep and in
-        // pixels to lay out at.
-        let stops = resolved(snapshot, &view.stops);
+        // The stops in pixels to lay out at.
         let stop_pixels: Vec<(usize, f32)> = stops
             .iter()
             .map(|(offset, x)| (*offset, self.padding_pixels(*x)))
             .collect();
         let stops_of = |bytes: Range<usize>| relative_stops(&stop_pixels, &bytes);
-        // The indents, resolved for the snapshot, in points to keep and
-        // in pixels at the scale to lay out under.
-        let indents = indent::resolved(snapshot, &view.indents);
+        // The indents in pixels at the scale to lay out under.
         let scale = self.scale();
         let indent_of = |row: usize, segment: usize| indents.of(row, segment, scale);
         // Every source, lowest layer first: the text's own spans, `extra`,
@@ -1230,8 +1267,8 @@ impl<S: Shaper> Layout<S> {
             sources.push(own);
         }
         sources.extend_from_slice(extra);
-        sources.push(&face_source);
-        sources.push(&selection_source);
+        sources.push(face_source);
+        sources.push(selection_source);
         let (styles, shaper, base) = (&self.styles, &self.shaper, self.base);
         let fonts = |bytes: Range<usize>| fonts_of(&sources, snapshot, bytes, styles, shaper, base);
         let mut held = state(&mut self.texts, text, self.tab_width, Some(text_width));
@@ -1449,15 +1486,63 @@ impl<S: Shaper> Layout<S> {
                 paint: cursor_paint,
             });
         }
-        state.sources = Some(LastFrame {
-            selections: selection_source.clone(),
-            decorations: face_source.clone(),
-            stops,
-            indents,
-        });
+        state.sources = Some(last_frame);
         self.counters.add(&seen);
         frame
     }
+
+    /// The selections of `view`, each end moved back to a position of
+    /// `snapshot`, and what a query lays its text out under of a frame
+    /// that shows it ([`LastFrame`]): the selections, the decorations, the
+    /// align-to stops and the wrap indents, resolved for `snapshot`. The
+    /// frame lays a view's text out under these, and a frame that lays out
+    /// a composed view in its place ("The preedit") keeps the view's own
+    /// for its text.
+    fn last_frame(&mut self, view: &View, snapshot: &Snapshot) -> (Vec<Selection>, LastFrame) {
+        let selection_face = self.styles.intern(SELECTION_FACE);
+        let decorations: Vec<Span> = view
+            .decorations
+            .iter()
+            .map(|decoration| {
+                let start = boundary_at_or_before(snapshot, decoration.start);
+                Span {
+                    bytes: start..boundary_at_or_before(snapshot, decoration.stop).max(start),
+                    face: self.styles.intern(&decoration.face),
+                }
+            })
+            .collect();
+        let selections: Vec<Selection> = view
+            .selections
+            .iter()
+            .filter_map(|selection| moved_back(snapshot, selection))
+            .collect();
+        let last = LastFrame {
+            selections: SelectionSource::new(snapshot, &selections, selection_face),
+            decorations: FaceSpanSource::new(decorations),
+            // In points to keep, turned into pixels where they are laid
+            // out under.
+            stops: resolved(snapshot, &view.stops),
+            indents: indent::resolved(snapshot, &view.indents),
+        };
+        (selections, last)
+    }
+}
+
+/// The buffer rows of `snapshot` kept for a view whose frame rows are
+/// `rows`: from its first text row to its last, and
+/// [`KEPT_VIEW_HEIGHTS`] times as many again on each side; `None` when it
+/// has no text row.
+fn kept_rows(snapshot: &Snapshot, rows: &[FrameRow]) -> Option<Range<usize>> {
+    let row_of = |offset| {
+        snapshot
+            .offset_to_point(offset)
+            .map_or(0, |point| point.row)
+    };
+    let first = rows.iter().find(|row| row.is_text())?;
+    let last = rows.iter().rev().find(|row| row.is_text())?;
+    let (first, last) = (row_of(first.bytes.start), row_of(last.bytes.end));
+    let reach = KEPT_VIEW_HEIGHTS * (last - first + 1);
+    Some(first.saturating_sub(reach)..last + reach + 1)
 }
 
 /// Pushes onto `rows` the marks of `marks` beside buffer row `row`, in the
@@ -1489,7 +1574,7 @@ fn push_marks<S: Shaper>(
 }
 
 /// `selection` with each end moved back to a position of `snapshot`.
-fn moved_back(snapshot: &Snapshot, selection: &Selection) -> Option<Selection> {
+pub(crate) fn moved_back(snapshot: &Snapshot, selection: &Selection) -> Option<Selection> {
     let ranges = selection
         .ranges()
         .iter()
@@ -1976,6 +2061,196 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// A layout like [`layout`], with the face `preedit` a single
+    /// underline in the run's foreground.
+    fn preedit_layout() -> Layout<CellShaper> {
+        let mut layout = Layout::new(CellShaper::new(10.0, 16.0).with_family("tall", 10.0, 32.0));
+        layout.define(&[
+            def("tall", family("tall")),
+            def("selection", bg(BLUE)),
+            def("tab", fg(RED)),
+            def("face", fg(GREEN)),
+            def(
+                "preedit",
+                Face {
+                    underline: Some(Underline {
+                        style: UnderlineStyle::Single,
+                        color: None,
+                    }),
+                    ..Face::default()
+                },
+            ),
+        ]);
+        layout
+    }
+
+    /// What the preedit of [`preedit_layout`] is drawn with over the base
+    /// paint.
+    const UNDERLINED: Paint = Paint {
+        underline: Some((UnderlineStyle::Single, BASE_FOREGROUND)),
+        ..PLAIN
+    };
+
+    /// The view frames of a scene of `views`, `focused` focused and with
+    /// the preedit `preedit`.
+    fn composing<S: Shaper>(
+        layout: &mut Layout<S>,
+        views: Vec<View>,
+        focused: Option<ViewId>,
+        preedit: Option<&str>,
+    ) -> Vec<ViewFrame> {
+        let scene = Scene {
+            views,
+            focused,
+            preedit: preedit.map(str::to_owned),
+            ..Scene::default()
+        };
+        layout.frame(&scene).views
+    }
+
+    #[test]
+    fn a_preedit_is_laid_out_at_the_focused_views_cursor_in_the_face_preedit_with_the_rows_text_after_it()
+     {
+        let shown = view("ab\ncd", 10, 64, 0, &[(1, 1)]);
+        let plain = composing(
+            &mut preedit_layout(),
+            vec![shown.clone()],
+            Some(ViewId(1)),
+            None,
+        )
+        .remove(0);
+        let laid = composing(
+            &mut preedit_layout(),
+            vec![shown],
+            Some(ViewId(1)),
+            Some("xy"),
+        )
+        .remove(0);
+        let first = &laid.rows[0];
+        let ids = |text: &str| text.chars().map(u32::from).collect::<Vec<_>>();
+        let a_x_y_b: Vec<(u32, f32)> = ids("axyb")
+            .into_iter()
+            .zip([0.0, 10.0, 20.0, 30.0])
+            .collect();
+        assert_eq!(glyphs_of(&first.line), a_x_y_b);
+        // The preedit's columns are underlined, and the rest is as it was.
+        assert_eq!(
+            first.runs,
+            [(0..1, PLAIN), (1..3, UNDERLINED), (3..4, PLAIN)]
+        );
+        // The cursor is in the cell after `y`.
+        assert_eq!(laid.cursors.len(), 1);
+        assert_eq!(
+            laid.cursors[0].area,
+            Area {
+                x: 30.0,
+                y: 0.0,
+                width: 10.0,
+                height: 16.0
+            }
+        );
+        // The second row is where it is with no preedit.
+        assert_eq!(laid.rows[1].y, plain.rows[1].y);
+        assert_eq!(
+            glyphs_of(&laid.rows[1].line),
+            glyphs_of(&plain.rows[1].line)
+        );
+    }
+
+    #[test]
+    fn a_preedit_that_does_not_fit_pushes_the_rest_of_its_row_onto_the_next_line_as_typed_text_would()
+     {
+        let laid = composing(
+            &mut preedit_layout(),
+            vec![view("abcd\nef", 4, 64, 0, &[(2, 2)])],
+            Some(ViewId(1)),
+            Some("xy"),
+        )
+        .remove(0);
+        // The text as if `xy` were typed at the cursor, the cursor after
+        // it and the typed text in the face `preedit`.
+        let typed = decorated(
+            view("abxycd\nef", 4, 64, 0, &[(4, 4)]),
+            &[(2..4, "preedit")],
+        );
+        let typed = composing(&mut preedit_layout(), vec![typed], None, None).remove(0);
+        let drawn = |frame: &ViewFrame| {
+            frame
+                .rows
+                .iter()
+                .map(|row| (row.y, row.line.clone(), row.runs.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&laid), drawn(&typed));
+        assert_eq!(laid.cursors, typed.cursors);
+        assert_eq!(laid.selections, typed.selections);
+        // The row below is one line lower than with no preedit.
+        assert_eq!(tops(&laid.rows), [0.0, 16.0, 32.0]);
+    }
+
+    #[test]
+    fn a_frames_rows_bytes_with_a_preedit_are_bytes_of_the_views_snapshot() {
+        let laid = composing(
+            &mut preedit_layout(),
+            vec![view("abcd\nef", 4, 64, 0, &[(2, 2)])],
+            Some(ViewId(1)),
+            Some("xy"),
+        )
+        .remove(0);
+        let bytes: Vec<Range<usize>> = laid.rows.iter().map(|row| row.bytes.clone()).collect();
+        // `abxy`, `cd` and `ef` of the composed text are `ab`, `cd` and
+        // `ef` of the view's.
+        assert_eq!(bytes, [0..2, 2..4, 5..7]);
+        // The cursor is on the row that holds its offset.
+        let cursor = laid.cursors[0].area;
+        let row = laid.rows.iter().find(|row| row.y == cursor.y).unwrap();
+        assert!(row.bytes.contains(&2));
+    }
+
+    #[test]
+    fn a_preedit_is_drawn_only_in_the_focused_view() {
+        let one = view("ab\ncd", 10, 64, 0, &[(1, 1)]);
+        let two = View {
+            id: ViewId(2),
+            ..one.clone()
+        };
+        let plain = composing(
+            &mut preedit_layout(),
+            vec![one.clone(), two.clone()],
+            None,
+            None,
+        );
+        let focused_two = composing(
+            &mut preedit_layout(),
+            vec![one.clone(), two.clone()],
+            Some(ViewId(2)),
+            Some("xy"),
+        );
+        assert_eq!(focused_two[0], plain[0]);
+        assert_ne!(focused_two[1], plain[1]);
+        // With no view focused, no view changes.
+        let unfocused = composing(&mut preedit_layout(), vec![one, two], None, Some("xy"));
+        assert_eq!(unfocused, plain);
+    }
+
+    #[test]
+    fn a_scene_whose_preedit_is_empty_lays_out_as_one_with_none() {
+        let shown = view("ab\ncd", 10, 64, 0, &[(1, 1)]);
+        let none = composing(
+            &mut preedit_layout(),
+            vec![shown.clone()],
+            Some(ViewId(1)),
+            None,
+        );
+        let empty = composing(
+            &mut preedit_layout(),
+            vec![shown],
+            Some(ViewId(1)),
+            Some(""),
+        );
+        assert_eq!(empty, none);
     }
 
     #[test]

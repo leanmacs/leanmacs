@@ -120,7 +120,16 @@
 //! - translated spans: a text made of pieces of other texts draws each
 //!   source's own spans at every piece of it, cut at the pieces' edges,
 //!   each source resolved once, and keeps the contract of
-//!   [`scene::TextSpans`] ([`translated`]).
+//!   [`scene::TextSpans`] ([`translated`]);
+//! - the preedit: an input method's uncommitted text inserted at the
+//!   focused view's primary cursor, every offset of the view moved through
+//!   it as a typed insertion moves it, and mapped back (`preedit`); laid
+//!   out as typed text in the face [`face::PREEDIT_FACE`], in the focused
+//!   view only, with the cursor after it, the rows' bytes the view's
+//!   snapshot's, and a scene with no preedit laid out as before
+//!   ([`frame`], "The preedit"); the rows, move and spot queries answering
+//!   as with no preedit, and the rows kept so a frame with the same
+//!   preedit, or after it ends, shapes nothing (`tests/preedit.rs`).
 //!
 //! The adapter-neutral rules of shaping are [`shaper::contract`]'s, which
 //! every real adapter runs. No crate downstream pins the fake's geometry.
@@ -135,6 +144,7 @@ pub mod frame;
 pub mod indent;
 pub mod layer;
 pub mod line;
+mod preedit;
 pub mod query;
 pub mod scene;
 pub mod shaper;

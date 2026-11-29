@@ -1198,6 +1198,77 @@ fn a_scene_published_through_c_is_laid_out_as_layout_lays_it_out() {
 }
 
 #[test]
+fn a_scene_with_a_preedit_published_through_c_is_laid_out_as_layout_lays_it_out() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let document = document_new(TEXT);
+    let scroll = mark(
+        document,
+        &Marker::Anchor(Anchor {
+            offset: 0,
+            bias: Bias::Before,
+        }),
+    );
+    let selection = mark(
+        document,
+        &Marker::Selection(Selection::new(vec![SelectionRange::new(3, 7)], 0).unwrap()),
+    );
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    let wire = WireScene {
+        size: [96, 64],
+        focused: Some(3),
+        echo: "hello".to_owned(),
+        pending: String::new(),
+        preedit: Some("é".to_owned()),
+        title: String::new(),
+        menu: None,
+        views: vec![WireView {
+            id: 3,
+            rect: [0, 0, 96, 64],
+            snapshot: Some(0),
+            scroll: Some(scroll),
+            selections: vec![selection],
+            cursor_shape: 1,
+            cursor_face: "cursor".to_owned(),
+            decorations: vec![(0, 2, "keyword".to_owned())],
+            status: vec![WireField {
+                text: "NORMAL".to_owned(),
+                face: "mode".to_owned(),
+                ..WireField::default()
+            }],
+            status_face: None,
+            padding: Padding::default(),
+            blocks: vec![],
+            marks: vec![],
+            stops: vec![],
+            folds: vec![],
+            indents: vec![],
+        }],
+        echo_padding: 0,
+        faces: None,
+        dividers: Vec::new(),
+    };
+    let (words, strings) = wire.encode();
+    assert!(publish(display, &words, &strings, &[snapshot]));
+    let mut layout = Layout::new(CellShaper::new(8.0, 16.0));
+    let direct = layout.frame(&Scene {
+        preedit: Some("é".to_owned()),
+        ..scene_directly()
+    });
+    let without = Layout::new(CellShaper::new(8.0, 16.0)).frame(&scene_directly());
+    // The preedit reached layout: the frame is not the one with none.
+    assert_ne!(direct.describe(), without.describe());
+    assert_eq!(frame_text(display), direct.describe());
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
 fn a_display_nothing_was_published_to_has_no_scene() {
     let _alone = alone();
     let display = editor_ffi_display_new_cells(8, 16);

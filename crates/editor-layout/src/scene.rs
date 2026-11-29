@@ -22,10 +22,11 @@
 //! `status_face` over the mode line's; each inset from the view's edges
 //! by its `padding`, and the echo by the scene's `echo_padding`; and each
 //! of the scene's `dividers` as a fill of its rect in its face's
-//! foreground. What
-//! it carries and lays out nothing of: the scene's `echo`, `pending`,
-//! `preedit` and `focused`, which no phase of the display pipeline draws
-//! yet.
+//! foreground. The scene's `preedit` is laid out at the `focused` view's
+//! cursor, as if it were typed there, with the buffer's text untouched
+//! (the `preedit` module's docs, and [`frame`](crate::frame), "The
+//! preedit"). What it carries and lays out nothing of: the scene's
+//! `pending`, which no phase of the display pipeline draws yet.
 //!
 //! # Blocks
 //!
@@ -725,7 +726,10 @@ pub struct Scene {
     pub echo_padding: u32,
     /// The pending key prefix, rendered by Lean.
     pub pending: String,
-    /// The input method's preedit text, if it is composing.
+    /// The input method's preedit text, if it is composing: drawn at the
+    /// primary cursor of the focused view ([`Scene::focused`]), in the face
+    /// [`PREEDIT_FACE`](crate::face::PREEDIT_FACE), and in no other view
+    /// ([`frame`](crate::frame), "The preedit").
     pub preedit: Option<String>,
     /// What the faces the scene names look like: the definitions, in the
     /// order they were made, a later one of a name over an earlier one

@@ -16,7 +16,9 @@
 //!
 //! 1. (highest) the selection, drawn in the face [`SELECTION_FACE`];
 //! 2. the decorations of the view, a later one in the view's list over an
-//!    earlier one;
+//!    earlier one; and over them all, in the focused view while an input
+//!    method composes, the preedit's, drawn in [`PREEDIT_FACE`]
+//!    ([`frame`](crate::frame), "The preedit");
 //! 3. the text's own spans, a syntax's highlights
 //!    ([`TextSpans`](crate::scene::TextSpans), carried on the view's
 //!    text), a later one in the text's order over an earlier one;
@@ -120,6 +122,10 @@ pub const MODE_LINE_FACE: &str = "mode-line";
 /// The name of the face the scene's echo text is drawn in, over the
 /// default face ([`frame`](crate::frame), "The bottom row").
 pub const ECHO_AREA_FACE: &str = "echo-area";
+/// The name of the face an input method's uncommitted text is drawn in,
+/// at the focused view's cursor, over every decoration of the view and
+/// under the selection ([`frame`](crate::frame), "The preedit").
+pub const PREEDIT_FACE: &str = "preedit";
 
 /// A colour: `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
