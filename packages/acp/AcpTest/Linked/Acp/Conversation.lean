@@ -1377,6 +1377,32 @@ def inputChecks (context : HostContext) (packages : Array Package) : List Check 
                 area == #["-- prompt: "])
               s!"orders {repr orders}; lines {lines}; emptied {emptied}; second {repr second}; later {later}; emptied again {emptiedAgain}; area {area}" },
     { name :=
+        "RET on the marker's row, its last byte before the region, sends the region's text as a prompt and empties the region, following no tool call"
+      run :=
+        withConversation context packages Fake.conversation fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← typedInput session promptText do
+            return false
+          unless ← exStepped session s!"{cursorToRow} marker" do
+            return false
+          let onMarker ← inputOf session
+          pressRole session Role.activate
+          let echoed ← session.echo
+          let orders ← ordersOf fake
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let lines ← conversationLines session
+          let emptied ← inputOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says onMarker "head before 1," && orders == #[.prompt promptText] &&
+                !says echoed s!"{Acp.Conversation.followCallName}:" &&
+                lines.contains s!"> {promptText}" &&
+                regionHolds emptied "")
+              s!"on marker {onMarker}; echoed {echoed}; orders {repr orders}; lines {lines}; emptied {emptied}" },
+    { name :=
         "a send from the input region while a turn is in flight is refused with agent-prompt's message, sends nothing and keeps the region's text"
       run :=
         withConversation context packages Fake.cancellable fun session fake _ => do
