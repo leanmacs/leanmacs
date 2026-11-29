@@ -2329,7 +2329,9 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   working directory's marker, `:agent-start` starts a session in its
   workspace, `:agent-prompt Read notes.txt.` and an `advance 50` past the
   session job's pause show the reply, the tool call folded, the usage, the
-  title and the mode the session reports, `/Edit` and `<Tab>` unfold the
+  title and the mode the session reports, the header's fields in view in
+  their `agent.header` faces on each scene's `decorations` line, the
+  prompt and the reply as their text, `/Edit` and `<Tab>` unfold the
   call to its final diff, `:agent-cancel` says there is no turn in flight
   and `:agent-stop` ends the session. Its service is `agents-api`'s fake
   over the conversation script, from `agents-api`'s fixture support, and
