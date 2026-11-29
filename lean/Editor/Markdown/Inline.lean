@@ -36,6 +36,10 @@ and links at offsets of that text. Pure.
   destination, never the image's source.
 - A bare URL or `path:line` in the rendered text (`references`) is a link
   too, unless it overlaps one of the above.
+- Each link's target is followed as the options' `fileUrls` says
+  (`FileUrls.follow`, `Editor/Markdown/Target.lean`, "A `file:` URL"): a
+  `file:` URL kept a URL, or made the location of its path, or, when it
+  names none, left out with its text kept.
 
 Links are in order of start.
 
@@ -136,9 +140,10 @@ def mapOf (kept : Array (Nat × Char)) : String × (Nat → Nat) :=
 /-- The links of `nodes` ("Spans and links", in the module docs), their
 destinations read from `source` and resolved against `root`, at rendered
 offsets by `renderedAt`; then the bare references of `text` that overlap none of
-them; in order of start. -/
-def linksOf (root : Option System.FilePath) (source : String) (nodes : Array Node)
-    (renderedAt : Nat → Nat) (text : String) : Array Link :=
+them; in order of start; each followed as `fileUrls` says (`FileUrls.follow`),
+one it leaves unlinked left out. -/
+def linksOf (root : Option System.FilePath) (fileUrls : FileUrls) (source : String)
+    (nodes : Array Node) (renderedAt : Nat → Nat) (text : String) : Array Link :=
   -- A link's own destination, not that of an image in its text.
   let destination (outer : Node) : Option LinkTarget := do
     let images := (Parsed.all nodes outer "image").filter (· != outer)
@@ -172,14 +177,18 @@ def linksOf (root : Option System.FilePath) (source : String) (nodes : Array Nod
     (references root text).filterMap fun (start, stop, target) =>
       if explicit.any fun link => link.start < stop && start < link.stop then none
       else some { start, stop, target : Link }
-  (explicit ++ bare).insertionSort fun a b => a.start < b.start
+  let followed :=
+    (explicit ++ bare).filterMap fun link =>
+      (fileUrls.follow link.target).map fun target => { link with target }
+  followed.insertionSort fun a b => a.start < b.start
 
 /-- The text of `source` from `start` up to `stop` rendered from its inline
 layer `layer`, if it has one (the module docs), with its spans and links;
-a relative link resolved against `root`. With no layer the text is plain,
-its breaks and its blanks at either end as the module docs say. -/
-def render (root : Option System.FilePath) (source : String) (start stop : Nat)
-    (layer : Option SyntaxTree.Layer) : Piece :=
+a relative link resolved against `root`, and a `file:` URL followed as
+`fileUrls` says. With no layer the text is plain, its breaks and its blanks
+at either end as the module docs say. -/
+def render (root : Option System.FilePath) (fileUrls : FileUrls) (source : String)
+    (start stop : Nat) (layer : Option SyntaxTree.Layer) : Piece :=
   let nodes := (layer.map Parsed.nodesOf).getD #[]
   let ranges := (layer.map (·.ranges)).getD #[(start, stop)]
   let hard := nodes.filter (·.name == "hard-break")
@@ -192,6 +201,6 @@ def render (root : Option System.FilePath) (source : String) (start stop : Nat)
         some (span (renderedAt node.start) (renderedAt node.stop) face)
       else
         none
-  { text, spans, links := linksOf root source nodes renderedAt text }
+  { text, spans, links := linksOf root fileUrls source nodes renderedAt text }
 
 end Editor.Markdown.Inline

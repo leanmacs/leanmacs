@@ -2091,6 +2091,18 @@ core calls (`lean/Editor/Markdown/`).
   against the root. In prose and in code spans, never in fenced code, a
   bare `http(s)://` token and a bare `path:line` are links too
   (`Editor/Markdown/Target.lean`). An email autolink links to `mailto:`.
+- **A `file:` link is followed as the render's options say**
+  (`Options.fileUrls`, kept on the document for its appends;
+  `Editor/Markdown/Target.lean`, "A `file:` URL"). By default (`.url`) it
+  is a URL, handed to the system opener, as for a document the user keeps.
+  With `.location` every `file:` link, inline, autolink or image, is the
+  location of its path instead, opened in the editor and never handed to
+  the system opener, which can start a program or run a script a `file:`
+  URL names; one of another host or a relative path is not linked, its
+  text kept. Text an agent wrote is rendered so, since a link's text hides
+  its destination: a conversation's prompts and messages
+  ([agent-hosting.md](agent-hosting.md), "Messages and prompts render as
+  Markdown").
 - **Folds.** Each heading is a foldable range from its text to the start of
   the next heading of the same or a higher level, or to the end, keyed
   `heading <n>` by its ordinal, its placeholder its text in its heading face

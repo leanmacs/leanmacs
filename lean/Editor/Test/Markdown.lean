@@ -182,13 +182,25 @@ session and trimmed: a paragraph with emphasis, a code span and a link, a
 def agentReply : Cases.Fixture :=
   fixture "agent-reply" (include_str "../../../tests/markdown/agent-reply.md") agentReplyLayers
 
+/-- The layers file of `tests/markdown/agent-file-links.md`, as checked in. -/
+def agentFileLinksLayers : String :=
+  include_str "../../../tests/markdown/agent-file-links.layers.json"
+
+/-- `tests/markdown/agent-file-links.md`, a message an agent could write
+whose links' text hides `file:` URLs, as an inline link, an autolink and an
+image, beside an `https` link; and its layers. -/
+def agentFileLinks : Cases.Fixture :=
+  fixture "agent-file-links" (include_str "../../../tests/markdown/agent-file-links.md")
+    agentFileLinksLayers
+
 /-- Every fixture, with its layers file as checked in. -/
 def files : Array (Cases.Fixture × String) :=
   #[(prose, proseLayers), (headings, headingsLayers), (code, codeLayers), (table, tableLayers),
     (links, linksLayers), (folds, foldsLayers), (lists, listsLayers), (view, viewLayers),
     (stream, streamLayers), (streamHead, streamHeadLayers), (streamTail1, streamTail1Layers),
     (streamTail2, streamTail2Layers), (streamTail3, streamTail3Layers), (empty, emptyLayers),
-    (replyHead, replyHeadLayers), (reply, replyLayers), (agentReply, agentReplyLayers)]
+    (replyHead, replyHeadLayers), (reply, replyLayers), (agentReply, agentReplyLayers),
+    (agentFileLinks, agentFileLinksLayers)]
 
 /-- Every fixture. -/
 def fixtures : Array Cases.Fixture :=

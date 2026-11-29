@@ -1480,7 +1480,9 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   scheme a URL, any other scheme a reference, `path:line[:column]` a
   location with its row and column from 0, a relative path resolved against
   the root and unlinked with none, a destination's angle brackets,
-  escapes, fragment and query, and the token rule's edges;
+  escapes, fragment and query, and the token rule's edges; and a `file:`
+  URL's location (`fileLocation?`), and every target kept by `FileUrls.url`
+  while `FileUrls.location` makes a `file:` URL its location or unlinked;
 - `markdownProseChecks` and `markdownHeadingChecks`: the Markdown renderer
   (`Editor/Markdown/Doc.lean` and the modules it imports) over the fixtures'
   canned layers: the exact rendered text of `prose.md`, `code.md` and
@@ -1494,8 +1496,10 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   each kind of link in `links.md` over its text with its exact target, the
   bare URL and the `path:line` in prose and in a code span, an image linked
   to its source, an image in a link's text linked to the link's destination
-  alone, a reference link left as its source, and a relative one
-  unlinked with no root; `markdownFoldChecks`, the exact foldable ranges of
+  alone, a reference link left as its source, a relative one
+  unlinked with no root, and `agent-file-links.md`'s `file:` links (inline,
+  autolink, image) URLs by default and locations of their paths with
+  `fileUrls := .location`, kept so across an append; `markdownFoldChecks`, the exact foldable ranges of
   `folds.md`: each heading's to the next of the same or a higher level and
   each fence's over its rows, an empty fence's over its empty row, their
   keys and placeholders, every one unfolded; `markdownListChecks`, `lists.md`'s exact text, no

@@ -109,6 +109,43 @@ def markdownTargetChecks : List Check :=
       run :=
         pure <|
           references (some targetRoot) "é漢 src/a.rs:2" ==
-            #[(6, 16, .location (targetRoot / "src/a.rs") 1 0)] }]
+            #[(6, 16, .location (targetRoot / "src/a.rs") 1 0)] },
+    { name :=
+        "a file: URL, in any case, with an empty host or localhost, names the location of its absolute path, its line read and its fragment and query left out"
+      run :=
+        pure <|
+          fileLocation? "file:///tmp/x.command" == some (.location "/tmp/x.command" 0 0) &&
+            fileLocation? "FILE://LocalHost/a/b.lean:3:2" == some (.location "/a/b.lean" 2 1) &&
+            fileLocation? "file:/a/b.md#sec" == some (.location "/a/b.md" 0 0) &&
+            fileLocation? "File:///a/b.md?raw=1" == some (.location "/a/b.md" 0 0) },
+    { name :=
+        "a file: URL of another host, or of no absolute path, and a URL in another scheme name no location"
+      run :=
+        pure <|
+          fileLocation? "file://server/share/x.app" == none && fileLocation? "file:a.md" == none &&
+            fileLocation? "file://" == none &&
+            fileLocation? "file:" == none &&
+            fileLocation? "https://x.y/a.md" == none },
+    { name := "with file: URLs followed as URLs every target is kept as it is"
+      run :=
+        pure <|
+          let targets : List LinkTarget :=
+            [.url "file:///tmp/x.command", .url "https://x.y", .location "/a" 0 0,
+              .reference "rdm" "task/x"]
+          targets.all fun target => FileUrls.url.follow target == some target },
+    { name :=
+        "with file: URLs followed as locations a file: URL is its path's location or not linked, never a URL, and every other target is kept as it is"
+      run :=
+        pure <|
+          FileUrls.location.follow (.url "file:///tmp/x.command") ==
+              some (.location "/tmp/x.command" 0 0) &&
+            FileUrls.location.follow (.url "FILE:///tmp/y.app") ==
+              some (.location "/tmp/y.app" 0 0) &&
+            FileUrls.location.follow (.url "file://server/x.app") == none &&
+            FileUrls.location.follow (.url "https://x.y") == some (.url "https://x.y") &&
+            FileUrls.location.follow (.url "mailto:me@x.y") == some (.url "mailto:me@x.y") &&
+            FileUrls.location.follow (.location "/a" 1 2) == some (.location "/a" 1 2) &&
+            FileUrls.location.follow (.reference "rdm" "task/x") ==
+              some (.reference "rdm" "task/x") }]
 
 end ModelTest

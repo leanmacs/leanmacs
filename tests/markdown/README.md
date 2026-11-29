@@ -26,6 +26,7 @@ exactly the layers checked in beside it.
 | `reply-head.md` | a reply's first chunk, one unfinished paragraph: what its first append to the empty render parses |
 | `reply.md` | the whole reply, the paragraph finished and a table after it: what the append to `reply-head.md`'s one block parses, its tail being the whole source |
 | `agent-reply.md` | a reply recorded from a Claude Code session, trimmed: a paragraph with emphasis, a code span and a link, a `rust` fence and a two-column table of three rows: what a conversation's message renders, in the core's checks and `acp`'s |
+| `agent-file-links.md` | a message an agent could write whose link texts hide `file:` URLs, as an inline link, an autolink and an image, beside an `https` link: what the core's checks render with `file:` URLs as URLs and as locations, and what `acp`'s checks show a conversation never hands the system opener |
 
 The fixtures are read by the model test kit's `Editor.Test.Markdown`
 (`lean/Editor/Test/Markdown.lean`), which the core's checks and a

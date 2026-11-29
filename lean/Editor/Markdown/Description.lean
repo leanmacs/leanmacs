@@ -1,5 +1,6 @@
 import Editor.Fold
 import Editor.Link
+import Editor.Markdown.Target
 import Editor.RichText
 import Editor.Scene
 
@@ -78,6 +79,10 @@ structure Options where
   /-- The directory a relative link or `path:line` is resolved against; with
   none, a relative one is not linked. -/
   root : Option System.FilePath := none
+  /-- How a link to a `file:` URL is followed (`FileUrls`,
+  `Editor/Markdown/Target.lean`): as a URL by default, and as the location
+  of its path for text an agent wrote. -/
+  fileUrls : FileUrls := .url
   /-- The gap between a table column's widest cell and the next column, in
   points. -/
   gap : Nat := 16

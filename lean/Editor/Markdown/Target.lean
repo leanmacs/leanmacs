@@ -13,7 +13,8 @@ names to follow (`LinkTarget`, `Editor/Link.lean`), for the rendered view
   without them, and a backslash before an ASCII punctuation character is
   that character (`a\_b.md` is `a_b.md`). Percent-encoding is not decoded.
 - **A web scheme** (`http`, `https`, `mailto`, `ftp`, `file`, in any case)
-  is a URL, as it is.
+  is a URL, as it is; a rendered document follows a `file:` one as its
+  options say ("A `file:` URL", below).
 - **A path with a line** is a location: `path:line` or
   `path:line:column`, the path holding a `/` or a `.` and no `:`, the line
   (and the column, if given) whole numbers of at least 1. Its row is
@@ -44,12 +45,37 @@ backtick, with any trailing `.,;:!?` dropped. A token is a link when it is:
 
 Each is answered as its byte range in the text and its target.
 
+## A `file:` URL (`FileUrls`)
+
+A link to a `file:` URL, inline, an autolink or an image's, is followed as
+the render's options say (`Options.fileUrls`), the document keeping it for
+its later appends:
+
+- **As a URL** (`.url`, the default): handed to the system opener, as any
+  web scheme's is. For a document the user keeps, such as a README.
+- **As a location** (`.location`): the location of its path, opened in the
+  editor and never handed to the system opener (`FileUrls.follow`). For text
+  an agent wrote: the system opener can start a program or run a script a
+  `file:` URL names, and a link's text hides its destination, so a
+  prompt-injected agent's `[README.md](file:///tmp/x.command)` would run the
+  script on a follow. A conversation renders its prompts and messages so
+  (`acp`'s `Acp/Conversation/Rendered.lean`).
+
+A `file:` URL names a location (`fileLocation?`) when, after the scheme, in
+any case, it has either no authority or an empty or `localhost` one
+(`file:///a`, `file://localhost/a`, `file:/a`) and an absolute path; the
+path is read as a path destination's is (`pathTarget`, its fragment and
+query left out and its line read), percent-encoding not decoded. Any other
+(another host, a relative path) is not linked when followed as a location:
+its text stays, with no link.
+
 ## Where an addition goes
 
 | Addition | Where |
 |---|---|
 | A scheme followed as a URL | `webSchemes` |
 | Another kind of bare reference | `referenceOf?`, and a check |
+| Another way to follow a `file:` URL | A constructor of `FileUrls`, its case of `FileUrls.follow`, and a check |
 
 Pinned by `ModelTest.markdownTargetChecks`.
 -/
@@ -153,6 +179,49 @@ def targetOf (root : Option System.FilePath) (destination : String) : Option Lin
         | some _ => pathTarget root destination
         | none => some (.reference scheme (destination.drop (scheme.length + 1)).toString)
     | none => pathTarget root destination
+
+/-- How a rendered document follows a link to a `file:` URL ("A `file:`
+URL", in the module docs). -/
+inductive FileUrls where
+  /-- As a URL, handed to the system opener as any web scheme's is: for a
+  document the user keeps, the default. -/
+  | url
+  /-- As the location of its path, opened in the editor and never handed to
+  the system opener: for text an agent wrote. -/
+  | location
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The location the `file:` URL `url` names ("A `file:` URL", in the
+module docs); `none` for another host, a path that is not absolute, and a
+URL in another scheme. -/
+def fileLocation? (url : String) : Option LinkTarget := do
+  let scheme ← Link.urlScheme? url
+  guard (scheme.toLower == "file")
+  let rest := (url.drop (scheme.length + 1)).toString
+  let path ←
+    if rest.startsWith "//" then
+      let authority := (rest.drop 2).toString
+      let host := String.ofList (authority.toList.takeWhile (· != '/'))
+      if host.isEmpty || host.toLower == "localhost" then
+        some (authority.drop host.length).toString
+      else
+        none
+    else
+      some rest
+  guard (path.startsWith "/")
+  pathTarget none path
+
+/-- Whether `url` is in the `file` scheme, in any case. -/
+def isFileUrl (url : String) : Bool :=
+  url.toLower.startsWith "file:"
+
+/-- `target` as a document that follows `file:` URLs as `fileUrls` says
+follows it ("A `file:` URL", in the module docs); `none` when it is not
+linked. -/
+def FileUrls.follow (fileUrls : FileUrls) (target : LinkTarget) : Option LinkTarget :=
+  match fileUrls, target with
+  | .location, .url address => if isFileUrl address then fileLocation? address else some target
+  | _, _ => some target
 
 /-- Whether `c` ends a token ("A reference in text", in the module docs). -/
 private def delimits (c : Char) : Bool :=

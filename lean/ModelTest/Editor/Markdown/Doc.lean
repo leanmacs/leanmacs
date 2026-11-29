@@ -269,7 +269,46 @@ def markdownLinkChecks : List Check :=
             markdownLinkOver rootless "src/a.rs:12" == none &&
             markdownLinkOver rootless "the logo" == none &&
             markdownLinkOver rootless "CI" == some (.url "https://ci.example.com") &&
-            markdownLinkOver rootless "absolute file" == some (.location "/etc/hosts" 2 0) }]
+            markdownLinkOver rootless "absolute file" == some (.location "/etc/hosts" 2 0) },
+    { name :=
+        "by default an inline link's, an autolink's and an image's file: URL each link to the URL as written, and an https link to its URL"
+      run :=
+        pure <|
+          let fileLinks := described Test.Markdown.agentFileLinks
+          ({} : Options).fileUrls == .url &&
+            markdownLinkOver fileLinks "README.md" == some (.url "file:///tmp/x.command") &&
+            markdownLinkOver fileLinks "file:///tmp/y.command" ==
+              some (.url "file:///tmp/y.command") &&
+            markdownLinkOver fileLinks "the diagram" == some (.url "file:///tmp/z.app") &&
+            markdownLinkOver fileLinks "the guide" == some (.url "https://example.com/guide") },
+    { name :=
+        "with file: URLs followed as locations, an inline link's, an autolink's and an image's file: URL each link to its path's location, none to a URL, and an https link still to its URL"
+      run :=
+        pure <|
+          let fixture := Test.Markdown.agentFileLinks
+          let fileLinks :=
+            (Markdown.render { markdownOptions with fileUrls := .location } fixture.source
+                fixture.layers).description
+          markdownLinkOver fileLinks "README.md" == some (.location "/tmp/x.command" 0 0) &&
+            markdownLinkOver fileLinks "file:///tmp/y.command" ==
+              some (.location "/tmp/y.command" 0 0) &&
+            markdownLinkOver fileLinks "the diagram" == some (.location "/tmp/z.app" 0 0) &&
+            markdownLinkOver fileLinks "the guide" == some (.url "https://example.com/guide") &&
+            fileLinks.links.size == 4 },
+    { name :=
+        "a document rendered with file: URLs followed as locations keeps that, and an append renders its tail's file: links as locations"
+      run :=
+        pure <|
+          let fixture := Test.Markdown.agentFileLinks
+          let empty := Test.Markdown.empty
+          let head :=
+            Markdown.render { markdownOptions with fileUrls := .location } empty.source empty.layers
+          let appended := (head.extend fixture.source fixture.layers markdownFaces).description
+          head.fileUrls == .location &&
+            markdownLinkOver appended "README.md" == some (.location "/tmp/x.command" 0 0) &&
+            markdownLinkOver appended "file:///tmp/y.command" ==
+              some (.location "/tmp/y.command" 0 0) &&
+            markdownLinkOver appended "the guide" == some (.url "https://example.com/guide") }]
 
 /-- The checks of the foldable ranges a rendered document declares
 (**criterion 6**). -/

@@ -121,7 +121,8 @@ def childrenOf (context : Context) (index : Nat) (keep : Node → Bool) : Array 
 
 /-- The inline text from `start` to `stop` rendered from its inline layer. -/
 def inline (context : Context) (start stop : Nat) : Piece :=
-  Inline.render context.options.root context.source start stop (context.parsed.inlineIn start stop)
+  Inline.render context.options.root context.options.fileUrls context.source start stop
+    (context.parsed.inlineIn start stop)
 
 /-- `text` with its blanks at the end left out. -/
 def trimEnd (text : String) : String :=
