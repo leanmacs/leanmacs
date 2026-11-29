@@ -40,7 +40,8 @@ pump, one pump a process, which only the wired groups use, and runs:
   rendered as Markdown and its tool calls folded, cut, drawn and followed
   (agent-chat-interface phases 1 to 3), and its turns and code blocks
   moved between and a code block copied (`navigationChecks`, phase 4),
-  handed
+  and its sent prompts walked from the input region (`historyChecks`,
+  phase 8), handed
   `Acp.packages`, which only this root may import since they bring the
   library's binding;
 - the queue of a project's permission requests, the policy and the audit

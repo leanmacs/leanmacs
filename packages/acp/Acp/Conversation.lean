@@ -1,4 +1,5 @@
 import Acp.ClaudeCode
+import Acp.Conversation.History
 import Acp.Conversation.Input
 import Acp.Conversation.Navigate
 import Acp.Conversation.OpenUrl
@@ -47,6 +48,16 @@ its name, so this module imports nothing of the crate's binding
   are `agent-prompt`'s, word for word; once the order started, the region
   is emptied. A blank region says there is no prompt. On any refusal the
   region is left as it was (`Acp/Conversation/Input.lean`).
+- **`agent-previous-prompt`** and **`agent-next-prompt`** (localleader
+  `P` and `N`, agent-chat-interface phase 8), in a conversation buffer:
+  walk the input region through the conversation's history of sent
+  prompts, its prompt items with consecutive duplicates collapsed
+  (`Acp/Conversation/History.lean`). The first puts the prompt sent before
+  the one shown in the region, the newest first; the second the next newer
+  one, and past the newest the text the region held before the walk
+  began. Each puts the cursor at the region's end and sends nothing. At
+  either end each says there is no earlier or no newer prompt and leaves
+  the region as it was. A send, or an edit in the region, ends the walk.
 - **`agent-activate`**, the mode's `activate`: with the cursor in the input
   area, the marker's row or the region, it runs `agent-send-input`;
   anywhere else `agent-follow-call`, whose messages it keeps. It has no ex
@@ -153,6 +164,9 @@ user types after the marker (agent-chat-interface phase 7;
 generated part's end (`BufferId.generatedEnd`), new items inserted before
 the marker, so no write reaches the region, and the region keeps its text
 across every write. It is never rendered as Markdown and holds no part.
+The prompts sent from it, and with `agent-prompt`, are its history, which
+`P` and `N` walk it through (phase 8): the walk is kept in `walkStore` by
+the conversation's number, and closing the buffer drops it too.
 
 Around each write, a view whose cursor is on the transcript's last line
 follows the transcript's end; one in the input area, on the marker's row
@@ -232,6 +246,16 @@ def promptName : String :=
 /-- The name of the command that sends the input region's text as a prompt. -/
 def sendInputName : String :=
   "agent-send-input"
+
+/-- The name of the command that puts the prompt sent before the one shown
+in the input region. -/
+def previousPromptName : String :=
+  "agent-previous-prompt"
+
+/-- The name of the command that puts the next newer sent prompt, or past
+the newest the text from before the walk, in the input region. -/
+def nextPromptName : String :=
+  "agent-next-prompt"
 
 /-- The name of the conversation mode's `activate`: it sends the input
 region in the input area and follows the tool call on the row elsewhere. -/
@@ -660,6 +684,42 @@ def sendInputCommand (call : Call) : EditorM Unit := do
   if ← sendPrompt conversation text then
     Input.replaceRegion id ""
 
+/-- One press of the prompt history's walk under `name`: `step` decides
+from the conversation's items, the walk it holds and the region's text
+(`Acp/Conversation/History.lean`); a shown text replaces the region, the
+cursor goes to the region's end and the walk is kept, or dropped once it
+ended; a refusal leaves the region, the cursor and the walk as they are. -/
+def walkHistory (name : String) (step : Conversation → Option History.Walk → String → History.Step)
+    (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? name call | return
+  let id := call.target.window.buffer
+  let some (start, region) ← Input.regionOf id | message s!"{name}: no input region"
+  match step conversation (← walk? conversation.number) region with
+  | .show text walk =>
+    Input.replaceRegion id text
+    Jumps.placeCursor call.target.window.id (start + text.utf8ByteSize)
+    match walk with
+    | some walk =>
+      saveWalk walk
+    | none =>
+      dropWalk conversation.number
+  | .noEarlier =>
+    message s!"{name}: no earlier prompt"
+  | .noNewer =>
+    message s!"{name}: no newer prompt"
+
+/-- `agent-previous-prompt` (localleader `P`, the module docs): puts the
+prompt sent before the one shown in the input region, the newest first. -/
+def previousPromptCommand (call : Call) : EditorM Unit :=
+  walkHistory previousPromptName
+    (fun conversation => History.previous conversation.number conversation.items) call
+
+/-- `agent-next-prompt` (localleader `N`, the module docs): puts the next
+newer sent prompt in the input region, and past the newest the text it held
+before the walk began. -/
+def nextPromptCommand (call : Call) : EditorM Unit :=
+  walkHistory nextPromptName (fun conversation => History.next conversation.items) call
+
 /-- Answers the permission request `ticket` of `conversation` with the
 option `optionId`, the user's answer, or says under `name` why not: the
 ticket is not pending, or the request did not offer the option. The one
@@ -1049,6 +1109,7 @@ def closing (id : BufferId) : EditorM Unit := do
   closeTickets conversation "buffer closed"
   Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))
   dropShown conversation.number
+  dropWalk conversation.number
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
 
@@ -1056,7 +1117,8 @@ def closing (id : BufferId) : EditorM Unit := do
 in the input area and elsewhere follows the location of the tool call on
 the cursor's row (`agent-activate`), `nextItem` and `previousItem` move to
 the next and previous turn, the localleader's `p`, `s`, `c` and `k`
-prompt, send the input region, cancel and stop, and its `]`, `[` and `y`
+prompt, send the input region, cancel and stop, its `P` and `N` walk the
+input region back and forward through the sent prompts, and its `]`, `[` and `y`
 move to the next and previous code block and copy the one at the cursor.
 Its tool calls are folded and unfolded by the core's folds mode, whose
 `toggle` goes before this mode's keymaps in a buffer with foldable
@@ -1067,15 +1129,16 @@ def conversationMode : Editor.Mode :=
       [(Role.activate, activateName), (Role.nextItem, nextTurnName),
         (Role.previousItem, previousTurnName)]
     locals :=
-      [("p", promptName), ("s", sendInputName), ("c", cancelName), ("k", stopName),
-        ("]", nextCodeName), ("[", previousCodeName), ("y", copyCodeName)]
+      [("p", promptName), ("s", sendInputName), ("P", previousPromptName), ("N", nextPromptName),
+        ("c", cancelName), ("k", stopName), ("]", nextCodeName), ("[", previousCodeName),
+        ("y", copyCodeName)]
     roleDescs :=
       [(Role.activate, "send the input region, or follow the tool call's location"),
         (Role.nextItem, "next turn"), (Role.previousItem, "previous turn")]
     localDescs :=
-      [("p", "prompt the agent"), ("s", "send the input region"), ("c", "cancel the turn"),
-        ("k", "stop the session"), ("]", "next code block"), ("[", "previous code block"),
-        ("y", "copy the code block")] }
+      [("p", "prompt the agent"), ("s", "send the input region"), ("P", "previous sent prompt"),
+        ("N", "next sent prompt"), ("c", "cancel the turn"), ("k", "stop the session"),
+        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block")] }
 
 /-- The agents list's major mode: the localleader's `o` visits the agent on
 the cursor's row. -/
@@ -1107,6 +1170,8 @@ def setup : SetupM Unit := do
   commandWith startName startCommand
   commandWith promptName promptCommand
   commandWith sendInputName sendInputCommand
+  commandWith previousPromptName previousPromptCommand
+  commandWith nextPromptName nextPromptCommand
   commandWith activateName activateCommand
   commandWith answerName answerCommand
   commandWith cancelName cancelCommand
@@ -1138,6 +1203,8 @@ def setup : SetupM Unit := do
   exCommand startName startName (takes := .text)
   exCommand promptName promptName (takes := .text)
   exCommand sendInputName sendInputName
+  exCommand previousPromptName previousPromptName
+  exCommand nextPromptName nextPromptName
   exCommand answerName answerName (takes := .text)
   exCommand cancelName cancelName
   exCommand stopName stopName

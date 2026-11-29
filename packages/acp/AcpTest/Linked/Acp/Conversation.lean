@@ -127,6 +127,16 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   decoration reaching into the region (criterion 7); and in the region the
   turn moves and the code-block copy find no turn after it, the last turn
   before it and no block at it, writing nothing.
+- **The prompt history** (`historyChecks`, agent-chat-interface phase 8):
+  from the transcript, the localleader's `P` three times puts the three
+  sent prompts in the region newest first, the cursor at the region's end,
+  and a fourth is refused with the region kept (criterion 1); `N` walks
+  back to the newer ones (criterion 2) and past the newest gives the draft
+  back, a fifth refused, nothing sent and the transcript unchanged
+  (criterion 3); a prompt sent with `agent-prompt` is in the history, and
+  an edit in the region or a send begins the walk again from the newest,
+  the edit or the emptied region its draft; and two sessions recall only
+  their own prompts (criterion 4).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -1586,6 +1596,132 @@ def inputChecks (context : HostContext) (packages : Array Package) : List Check 
                 now == revision)
               s!"next {next} {afterNext}; previous {afterPrevious}; last turn {lastTurn}; copied {copied}; revision {revision} {now}" }]
 
+/-- Sends `text` from the focused conversation's input region with the
+localleader's `s`, and lets the turn's batch post: whether it was typed. -/
+def sentFromRegion (session : Session) (text : String) : IO Bool := do
+  unless ← typedInput session text do
+    return false
+  pressLocal session "s"
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
+  return true
+
+/-- Presses the localleader's `suffix` and returns what `test-probe-input`
+then says, and the echo the press left. -/
+def walkedInput (session : Session) (suffix : String) : IO (String × String) := do
+  pressLocal session suffix
+  let echoed ← session.echo
+  return (← inputOf session, echoed)
+
+/-- The checks of the prompt history walked from the input region
+(agent-chat-interface phase 8's criteria). They assert what acp decides:
+the region's text, the head in it, what is sent and what is said. -/
+def historyChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "the localleader's P walks the region back through the sent prompts and N forward to the draft, sending nothing"
+      run :=
+        withConversation context packages Fake.conversation fun session fake _ => do
+          unless ← started session do
+            return false
+          for text in ["First.", "Second.", "Third."] do
+            unless ← sentFromRegion session text do
+              return false
+          unless ← typedInput session "draft" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let before ← conversationLines session
+          let back ← [0, 1, 2, 3].mapM fun _ => walkedInput session "P"
+          let forward ← [0, 1, 2, 3].mapM fun _ => walkedInput session "N"
+          let after ← conversationLines session
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          let holds (walked : List (String × String)) (texts : List String) : Bool :=
+            walked.length == texts.length &&
+              (walked.zip texts).all fun ((input, _), text) => regionHolds input text
+          let lastEcho (walked : List (String × String)) : String :=
+            (walked.getLast?.map (·.2)).getD ""
+          saw
+              (holds back ["Third.", "Second.", "First.", "First."] &&
+                (back.head?.any fun (input, _) => says input "head 6,") &&
+                says (lastEcho back) s!"{Acp.Conversation.previousPromptName}: no earlier prompt" &&
+                holds forward ["Second.", "Third.", "draft", "draft"] &&
+                says (lastEcho forward) s!"{Acp.Conversation.nextPromptName}: no newer prompt" &&
+                orders == #[.prompt "First.", .prompt "Second.", .prompt "Third."] &&
+                after == before)
+              s!"back {back}; forward {forward}; orders {repr orders}; before {before}; after {after}" },
+    { name :=
+        "a prompt sent with agent-prompt is in the history, an edit in the region begins the walk again from the newest with the edit as its draft, and a send begins it again"
+      run :=
+        withConversation context packages Fake.conversation fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← sentFromRegion session "Region." do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} Typed." do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let first ← [0, 1].mapM fun _ => walkedInput session "P"
+          unless ← typedInput session " more" do
+            return false
+          let edited ← inputOf session
+          let again ← walkedInput session "P"
+          let draft ← walkedInput session "N"
+          let resend ← walkedInput session "P"
+          pressLocal session "s"
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let afterSend ← [0, 1].mapM fun _ => walkedInput session "P"
+          let toDraft ← [0, 1].mapM fun _ => walkedInput session "N"
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          let holds (walked : List (String × String)) (texts : List String) : Bool :=
+            walked.length == texts.length &&
+              (walked.zip texts).all fun ((input, _), text) => regionHolds input text
+          saw
+              (holds first ["Typed.", "Region."] && regionHolds edited "Region. more" &&
+                regionHolds again.1 "Typed." &&
+                regionHolds draft.1 "Region. more" &&
+                regionHolds resend.1 "Typed." &&
+                holds afterSend ["Typed.", "Region."] &&
+                holds toDraft ["Typed.", ""] &&
+                orders == #[.prompt "Region.", .prompt "Typed.", .prompt "Typed."])
+              s!"first {first}; edited {edited}; again {again}; draft {draft}; resend {resend}; after send {afterSend}; to draft {toDraft}; orders {repr orders}" },
+    { name :=
+        "two sessions keep separate histories: a prompt sent in one does not appear in the other's"
+      run :=
+        withConversation context packages Fake.conversation fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← sentFromRegion session "One." do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.startName do
+            return false
+          let empty ← walkedInput session "P"
+          unless ← sentFromRegion session "Two." do
+            return false
+          let two ← [0, 1].mapM fun _ => walkedInput session "P"
+          unless ← stopped session do
+            return false
+          unless ← exStepped session s!"{showConversation} 1" do
+            return false
+          let one ← [0, 1].mapM fun _ => walkedInput session "P"
+          unless ← stopped session do
+            return false
+          let refused (walked : String × String) : Bool :=
+            says walked.2 s!"{Acp.Conversation.previousPromptName}: no earlier prompt"
+          let pair (walked : List (String × String)) (text : String) : Bool :=
+            match walked with
+            | [shown, last] => regionHolds shown.1 text && regionHolds last.1 text && refused last
+            | _ => false
+          saw (refused empty && regionHolds empty.1 "" && pair two "Two." && pair one "One.")
+              s!"empty {empty}; two {two}; one {one}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1767,6 +1903,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
     toolCallChecks context packages ++ navigationChecks context packages ++
-    followChecks context packages ++ inputChecks context packages
+    followChecks context packages ++ inputChecks context packages ++ historyChecks context packages
 
 end AcpTest.Linked

@@ -1,3 +1,4 @@
+import Acp.Conversation.History
 import Acp.Conversation.Redraw
 import Acp.Conversation.State
 import Acp.Conversation.View
@@ -23,6 +24,14 @@ and the map of rows is read from: `shown?` reads a conversation's record,
 leaves the conversations; no codec keeps it across a restart, where the
 conversations' buffers are gone too, and a resumed conversation's first
 redraw writes its buffer whole and records fresh extents.
+
+Beside those, in a third unscoped store (`walkStore`), the walk each
+conversation's input region holds through its history of sent prompts
+(`Acp.Conversation.History.Walk`, `Acp/Conversation/History.lean`), by
+the conversation's number: `walk?` reads one, `saveWalk` keeps one and
+`dropWalk` drops one. A reload keeps it, as it keeps the conversations; a
+restart drops it, as it drops the conversations' buffers. The history it
+walks is no record of its own: it is the conversation's prompt items.
 -/
 
 namespace Acp.Conversation
@@ -81,6 +90,29 @@ def saveShown (shown : Redraw.Shown) : EditorM Unit := do
 def dropShown (number : Nat) : EditorM Unit := do
   let all := (← editorState).workspaces.getUnscoped shownStore
   Workspace.setUnscoped shownStore (all.filter (·.number != number))
+
+/-- The walk each conversation's input region holds through its sent
+prompts, in the unscoped store (the module docs). -/
+def walkStore : Store (Array History.Walk) :=
+  { name := "acp-conversation-walk", version := 1, initial := #[]
+    encode := fun all => .list (all.toList.map History.Walk.encode)
+    decode := fun
+      | .list items => items.toArray.mapM History.Walk.decode
+      | _ => none }
+
+/-- The walk the conversation `number`'s input region holds, if any. -/
+def walk? (number : Nat) : EditorM (Option History.Walk) := do
+  return ((← editorState).workspaces.getUnscoped walkStore).find? (·.number == number)
+
+/-- Keeps `walk` in place of the one of its conversation's number. -/
+def saveWalk (walk : History.Walk) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped walkStore
+  Workspace.setUnscoped walkStore (all.filter (·.number != walk.number) |>.push walk)
+
+/-- Drops the walk of the conversation `number`. -/
+def dropWalk (number : Nat) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped walkStore
+  Workspace.setUnscoped walkStore (all.filter (·.number != number))
 
 /-- The view a conversation is shown with: the one chosen at the extension
 point, or the default view when none is registered. -/
