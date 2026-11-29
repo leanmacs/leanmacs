@@ -340,8 +340,7 @@ def redrawChecks : List Check :=
         let fresh :=
           (pieces defaultView Rendered.none talked).foldl
               (fun (starts, next) piece => (starts.push next, next + piece.text.utf8ByteSize))
-              (#[], header.text.utf8ByteSize)
-            |>.1
+              (#[], header.text.utf8ByteSize) |>.1
         let text := (render defaultView Rendered.none talked).1.text
         let holds :=
           (pieces defaultView Rendered.none talked).zip fresh |>.all fun (piece, start) =>
@@ -353,7 +352,8 @@ def redrawChecks : List Check :=
               starts talked (some { moved with number := moved.number + 9 }) == fresh &&
               starts (talked.noted "x") (some moved) ==
                 (startsFor defaultView Rendered.none (talked.noted "x") none) &&
-              holds && fresh.size == talked.items.size)
+              holds &&
+              fresh.size == talked.items.size)
             s!"{starts talked none}" },
     { name := "the record round-trips through its tree"
       run := do

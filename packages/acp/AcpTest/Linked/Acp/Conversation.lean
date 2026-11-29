@@ -898,12 +898,10 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
           let some second := rowWhere lines (· == "> Again.") | return false
           unless ← exStepped session s!"{cursorToRow} 0" do
             return false
-          let forward ←
-            [0, 1, 2].mapM fun _ => walked session (pressRole session Role.nextItem)
+          let forward ← [0, 1, 2].mapM fun _ => walked session (pressRole session Role.nextItem)
           unless ← exStepped session s!"{cursorToRow} end" do
             return false
-          let back ←
-            [0, 1, 2].mapM fun _ => walked session (pressRole session Role.previousItem)
+          let back ← [0, 1, 2].mapM fun _ => walked session (pressRole session Role.previousItem)
           let after ← revisionOf session
           unless ← stopped session do
             return false
@@ -955,7 +953,8 @@ def navigationChecks (context : HostContext) (packages : Array Package) : List C
                 back.map (·.1) == backward &&
                 says (back[3]?.map (·.2) |>.getD "")
                   s!"{Acp.Conversation.previousCodeName}: no code block before the cursor" &&
-                says folded s!"item {messageIndex}: code 1" && says folded "folded" &&
+                says folded s!"item {messageIndex}: code 1" &&
+                says folded "folded" &&
                 landed.1 == starts[0]! &&
                 !says shown "folded" &&
                 after == revision)
@@ -1174,7 +1173,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
-    toolCallChecks context packages ++
-    navigationChecks context packages
+    toolCallChecks context packages ++ navigationChecks context packages
 
 end AcpTest.Linked

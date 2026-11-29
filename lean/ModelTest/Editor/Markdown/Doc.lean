@@ -359,10 +359,14 @@ def markdownFoldChecks : List Check :=
         pure <|
           let codes := folds.folds.filter (Markdown.isCodeKey ·.key)
           (codes.map (·.key)) == #[Markdown.codeKey 1, Markdown.codeKey 2, Markdown.codeKey 3] &&
-            (codes.map (·.start)) == #[(over text "fn one() {}").1, (over text "{\"b\": 2}").1, empty] &&
-            folds.folds.all (fun fold => !fold.key.startsWith "heading " || !Markdown.isCodeKey fold.key) &&
-            !Markdown.isCodeKey "item 2: code 1" && !Markdown.isCodeKey "code x" &&
-            !Markdown.isCodeKey "code" && !Markdown.isCodeKey "code " }]
+            (codes.map (·.start)) ==
+              #[(over text "fn one() {}").1, (over text "{\"b\": 2}").1, empty] &&
+            folds.folds.all
+              (fun fold => !fold.key.startsWith "heading " || !Markdown.isCodeKey fold.key) &&
+            !Markdown.isCodeKey "item 2: code 1" &&
+            !Markdown.isCodeKey "code x" &&
+            !Markdown.isCodeKey "code" &&
+            !Markdown.isCodeKey "code " }]
 
 /-- The checks of lists, block quotes and a thematic break rendered with
 their markup left out (**criterion 2**), over `lists.md`. -/

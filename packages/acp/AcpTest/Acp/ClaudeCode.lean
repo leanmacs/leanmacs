@@ -100,14 +100,14 @@ def claudeCodeChecks : List Check :=
               (registry.modes.any fun entry =>
                 entry.mode.name == Acp.Conversation.modeName &&
                   entry.mode.roles ==
-                      [(Role.activate, Acp.Conversation.followCallName),
-                        (Role.nextItem, Acp.Conversation.nextTurnName),
-                        (Role.previousItem, Acp.Conversation.previousTurnName)] &&
-                    entry.mode.locals ==
-                      [("p", Acp.Conversation.promptName), ("c", Acp.Conversation.cancelName),
-                        ("k", Acp.Conversation.stopName), ("]", Acp.Conversation.nextCodeName),
-                        ("[", Acp.Conversation.previousCodeName),
-                        ("y", Acp.Conversation.copyCodeName)]) &&
+                    [(Role.activate, Acp.Conversation.followCallName),
+                      (Role.nextItem, Acp.Conversation.nextTurnName),
+                      (Role.previousItem, Acp.Conversation.previousTurnName)] &&
+                  entry.mode.locals ==
+                    [("p", Acp.Conversation.promptName), ("c", Acp.Conversation.cancelName),
+                      ("k", Acp.Conversation.stopName), ("]", Acp.Conversation.nextCodeName),
+                      ("[", Acp.Conversation.previousCodeName),
+                      ("y", Acp.Conversation.copyCodeName)]) &&
               registry.modes.any fun entry =>
                 entry.mode.name == Acp.Permissions.modeName &&
                   entry.mode.locals == [("a", Acp.Conversation.queueAnswerName)])

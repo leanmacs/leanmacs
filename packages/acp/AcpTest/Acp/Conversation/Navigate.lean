@@ -53,8 +53,7 @@ def navigated : Acp.Conversation :=
 /-- `navigated`'s rendered Markdown: its two messages' descriptions. -/
 def navigatedRendered : Rendered := fun index =>
   if index == 2 then some (navigateRich Editor.Test.Markdown.code)
-  else if index == 6 then some (navigateRich Editor.Test.Markdown.agentReply)
-  else none
+  else if index == 6 then some (navigateRich Editor.Test.Markdown.agentReply) else none
 
 /-- The byte each of `conversation`'s items starts at as `view` shows it, a
 fresh render's. -/
@@ -86,7 +85,8 @@ def navigateChecks : List Check :=
       run :=
         saw
           (turns == #[starts[1]!, starts[5]!, starts[7]!] && !turns.contains starts[0]! &&
-            !turns.contains 0 && RichText.bytes text turns[0]! (turns[0]! + 16) == "> Read the code." &&
+            !turns.contains 0 &&
+            RichText.bytes text turns[0]! (turns[0]! + 16) == "> Read the code." &&
             RichText.bytes text turns[1]! (turns[1]! + 8) == "> Again.")
           s!"{turns} of {starts}" },
     { name :=
@@ -94,9 +94,11 @@ def navigateChecks : List Check :=
       run :=
         saw
           (after turns 0 == some turns[0]! && after turns (turns[0]! + 3) == some turns[1]! &&
-            after turns turns[0]! == some turns[1]! && after turns turns[2]! == none &&
+            after turns turns[0]! == some turns[1]! &&
+            after turns turns[2]! == none &&
             before turns (starts[6]! + 2) == some turns[1]! &&
-            before turns turns[1]! == some turns[0]! && before turns turns[0]! == none)
+            before turns turns[1]! == some turns[0]! &&
+            before turns turns[0]! == none)
           s!"{turns}" },
     { name :=
         "the code blocks are the fences of each rendered message in buffer order, each its rows with no fence line and no final line feed, and no indented block or heading"
@@ -132,8 +134,10 @@ def navigateChecks : List Check :=
         let firsts := blocks.map (·.1)
         saw
           (after firsts 0 == some firsts[0]! && after firsts firsts[0]! == some firsts[1]! &&
-            after firsts firsts[4]! == none && before firsts (firsts[0]! + 5) == some firsts[0]! &&
-            before firsts firsts[1]! == some firsts[0]! && before firsts firsts[0]! == none)
+            after firsts firsts[4]! == none &&
+            before firsts (firsts[0]! + 5) == some firsts[0]! &&
+            before firsts firsts[1]! == some firsts[0]! &&
+            before firsts firsts[0]! == none)
           s!"{firsts}" },
     { name :=
         "the code block at the cursor is found from each of its rows and none from the row before it or an indented block's, an empty fence from its one row, and its copy is its rows and a final line feed, line-wise"
@@ -151,7 +155,9 @@ def navigateChecks : List Check :=
           (rust.isSome && found "fn main() {" == rust && found "    let x = 1;" == rust &&
             found "}\n\n{\"a\"" == rust &&
             codeAt blocks (rust.get!.1 - 1) (rust.get!.1 - 1) == none &&
-            found "    indented code" == none && found "    second row" == none &&
+            (text.splitOn "\nindented code\nsecond row\n").length == 2 &&
+            found "indented code" == none &&
+            found "second row" == none &&
             codeAt foldsBlocks empty.1 empty.1 == some empty &&
             copied text rust.get! ==
               { text := "fn main() {\n    let x = 1;\n}\n", linewise := true } &&

@@ -850,8 +850,7 @@ at and each code block's range, read from the record of what the buffer
 shows, or a fresh render's (`Redraw.startsFor`), and the documents the
 buffer keeps; or none, and what `name` says, in a buffer that is no
 conversation's. -/
-def landmarks (name : String) (call : Call) :
-    EditorM (Option (Array Nat × Array (Nat × Nat))) := do
+def landmarks (name : String) (call : Call) : EditorM (Option (Array Nat × Array (Nat × Nat))) := do
   let some conversation ← ofCall? name call | return none
   let kept ←
     match conversation.buffer with
@@ -919,7 +918,8 @@ def copyCodeCommand (call : Call) : EditorM Unit := do
   let lineStop ←
     if row + 1 < (← text.rowCount) then
       pure ((← text.offsetOf { row := row + 1, column := 0 }) - 1)
-    else text.byteLength
+    else
+      text.byteLength
   match Navigate.codeAt blocks lineStart lineStop with
   | some block =>
     let register := Navigate.copied (← text.read) block

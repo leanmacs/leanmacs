@@ -243,8 +243,7 @@ def startsFor (view : ConversationView) (rendered : Rendered) (conversation : Co
   let fresh :=
     (Acp.Conversation.pieces view rendered conversation).foldl
         (fun (starts, next) piece => (starts.push next, next + piece.text.utf8ByteSize))
-        (#[], (headerPiece view conversation).text.utf8ByteSize)
-      |>.1
+        (#[], (headerPiece view conversation).text.utf8ByteSize) |>.1
   match shown? with
   | some shown => if shown.describes conversation then shown.starts else fresh
   | none => fresh
