@@ -206,6 +206,12 @@ def quailChecks : List Check :=
             Quail.flush cursorTable "\\<>x" == { text := "⟨⟩X", back := 0 } &&
             (Quail.settle cursorTable "\\<>").1 == { text := "⟨⟩", back := 1 } &&
             cursorShape "\\ < > > SPC" == ("⟪⟫", 0, false)) },
+    { name :=
+        "a digit that picks a cursor translation commits its text with its back: \\() then 2 commits ⦅⦆ and \\() then 1 commits (), each leaving the cursor 1 character back"
+      run :=
+        pure
+          (cursorShape "\\ ( ) 2" == ("⦅⦆", 1, false) &&
+            cursorShape "\\ ( ) 1" == ("()", 1, false)) },
     { name := "the guidance shows a translation's text without the marker"
       run := pure ((lastAnswer "\\ ( )" cursorTable).guidance == "\\() [1/1] 1.() 2.⦅⦆") },
     { name :=
