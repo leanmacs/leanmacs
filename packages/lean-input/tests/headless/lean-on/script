@@ -1,0 +1,38 @@
+# Lean buffers start with the method `lean` on, and others with none
+# (docs/design/keymaps-and-modes.md, "Which buffers and prompts start with
+# a method on"), under the Vim scheme with no config. `arrows.lean` and
+# `notes.rs` are copied to `@DIR@` (LeanInputTest.FixtureSupport). Each is
+# opened by `:e`, its path committed, not typed: an ex line opened from a
+# Lean buffer has the method on. The open is a job: `join` waits for it.
+reload
+settle
+resize 640 480
+
+# The Lean buffer's status line shows `λ` before `code`.
+key : Semicolon shift
+commit e @DIR@/arrows.lean
+key <Enter> Enter -
+join
+scene
+
+# With no toggle run, `\to` and a space commit `→` on a new line.
+key o KeyO -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+key SPC Space -
+key <Escape> Escape -
+scene
+
+# The Rust buffer shows no `λ`, and `\to` is typed as it is.
+key : Semicolon shift
+commit e @DIR@/notes.rs
+key <Enter> Enter -
+join
+scene
+key o KeyO -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+key <Escape> Escape -
+scene

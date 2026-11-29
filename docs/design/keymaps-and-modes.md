@@ -1846,7 +1846,8 @@ Status: the core's stage built by the unicode-input roadmap's phase 2
 (`lean/Editor/InputMethod.lean`, `lean/Editor/InputMethod/Composing.lean`,
 `lean/Editor/Loop.lean`, "Input methods"; pinned by
 `ModelTest.inputMethodChecks` and `ModelTest.inputMethodLoopChecks`); Lean's
-table, config's additions and the cursor marker by its phase 3.
+table, config's additions and the cursor marker by its phase 3; which
+buffers and prompts start with a method on by its phase 4 (2026-11-29).
 
 An input method the editor runs itself, as Emacs runs a Quail package,
 turns a run of typed keys into text (`\to` into `→`). Its keys are seen
@@ -2000,16 +2001,80 @@ the committed-text path, which tells the scheme of it as typed text, so
 evil records it for `.` ("The last change"); and it is made inside the
 insert session, so it is in the session's one undo step.
 
-**The toggle** (`toggle-input-method`) is Emacs's, with
-`default-input-method` the latest method registered with a short name
-(`Method.latest?`):
-it turns that method on in the buffer, saying `input method <name> on`,
+**The toggle** (`toggle-input-method`) is Emacs's: it turns on in the
+buffer the method the table chooses for it ("Which buffers and prompts
+start with a method on", below), else, as `default-input-method`, the
+latest method registered with a short name (`Method.latest?`),
+saying `input method <name> on`,
 or the buffer's method off, saying `input method <name> off`; with none
 registered it gives up with `no input method is registered`. Turning off
 while composing drops the composition, committing nothing. No key is bound
 to it: it is reached by name, from the command prompt or a binding of
 config's. The mode line's `input-method` segment shows the method's short
 name while one is on.
+
+#### Which buffers and prompts start with a method on
+
+Built by the unicode-input roadmap's phase 4. Lean buffers, and the
+prompts opened from them, start with the method `lean` on; config chooses
+the rest. Pinned by `InputMethodsApiTest.activationChecks` (the decision),
+`InputMethodsTest.inputMethodsChecks` (applying it, on the hosted driver),
+`ModelTest.modeEnterChecks` (the hook), the `openPrompt` checks of
+`ModelTest.stateChecks` (the prompt), and the headless fixtures
+`lean-on`, `lean-search`, `lean-prompt-off` and `activation-config` under
+`packages/lean-input/tests/headless`.
+
+- **The table's key is a typed scope, not a mode name.** There is no Lean
+  major mode: every buffer with a language has the major mode `code`, and
+  a `.lean` file is `code` of the language `lean`. So an entry of the table
+  (`InputMethodsApi.Activation`, an extension point of `input-methods-api`)
+  is a scope, `.mode m` (a buffer whose major mode is `m`) or `.language l`
+  (a buffer whose language is `l`), and the method it turns on there, or
+  none. The shipped entry is `lean-input`'s, `.language "lean"` to `lean`.
+  A `lean` major mode derived from `code` was set aside: it would change
+  every Lean buffer's `major-mode` segment, and one mode serves every
+  language. Keying on `.mode "code"` alone would turn the method on in Rust
+  buffers.
+- **The latest matching entry decides** (`Activation.chosen`): every entry
+  is read, in registration order, and the latest whose scope matches the
+  buffer gives the answer, its method or none. Config's entries come after
+  every package's, so config wins: `inputMethodIn (.language "markdown")
+  "lean"` turns `lean` on in Markdown buffers, and `noInputMethodIn
+  (.language "lean")` turns none on in Lean buffers, which is how config
+  removes the shipped entry. Each refuses the `setup` for an empty name
+  (`the input method entry language "" "lean" is refused: its scope names
+  nothing`). The whole decision is pure, `Activation.decide`: a toggle's
+  value, when the buffer has one, wins, and the chosen name is resolved
+  over the registered methods, with the resolved short name.
+- **It is decided when the buffer's major mode is entered**, which is "when
+  it is first shown" for a file: a file's open records its language and
+  then its mode in the command that shows it. The core's hook
+  `Mode.Entered` (`lean/Editor/Mode.lean`, Emacs's
+  `after-change-major-mode-hook`) runs each value after the lineage's
+  on-enter actions, once, with the buffer's id, inside the command; the
+  package `input-methods` registers one (`InputMethods.activate`). It
+  writes the buffer's `input-method` value only while it was never set: a
+  value already there, a toggle's on or off or an earlier decision, wins
+  until the buffer is closed, and a later mode change does not decide
+  again, as Emacs's `current-input-method` is permanent-local. A decision
+  of none writes nothing, so a later mode entry can still decide. Deciding
+  lazily on each read was set aside: the routing, the segment and the
+  publish are pure and cannot read an extension point.
+- **A prompt takes its asker's value.** `EditorState.openPrompt` gives the
+  minibuffer's buffer the asking buffer's `input-method` value as it is,
+  on, off or none, and no other local. The minibuffer's mode is set
+  directly, not through a mode entry, so the table does not override what
+  was copied. Every prompt opens this way, the search prompts `/` and `?`
+  and the ex line `:` among them, so `/` then `	o` and a key that extends
+  nothing searches for `→`. A toggle in the prompt writes the minibuffer's
+  buffer, so it lasts while the prompt is open and never reaches the asker.
+- **The toggle turns the table's method on first**: off to on, it turns on
+  the method the table chooses for the buffer, and only where that is none
+  the latest registered. So in a Lean buffer off then on gives `lean`,
+  whatever was registered later.
+- **Open question: a mode's lineage.** `.mode m` matches the major mode `m`
+  alone, not a mode derived from it. No reader needs that yet, and the hook
+  would have to be handed the lineage.
 
 ### Insert state
 
@@ -3563,6 +3628,13 @@ structure Mode.SyntaxTree where
   place of one of the mode's own: the `code` mode's ("Languages and the
   code mode"). In a lineage the nearest mode that has its own tree, or
   takes the language's and the buffer has one, says.
+- **`Mode.Entered` is what every mode entry does, from a package**: an
+  extension point of the core (`lean/Editor/Mode.lean`), Emacs's
+  `after-change-major-mode-hook`. Each value runs once, with the buffer's
+  id, after the lineage's on-enter actions, inside the command that set the
+  mode (`lean/Editor/Command/Dispatch.lean`), so its requests are guarded
+  and rolled back with the command. The input methods decide a buffer's
+  method there ("Which buffers and prompts start with a method on").
 
 No `Key` for a top-level binding and no scheme's `Binding` type appears in
 `Mode`. A mode cannot name the binding type of a scheme it has never heard

@@ -4,6 +4,7 @@ import Editor.Extension
 import Editor.InputMethod
 import Editor.InputMethod.Composing
 import Editor.Invocation
+import Editor.Language
 import Editor.ModeLine
 import Editor.Package
 import Editor.Setup
@@ -11,6 +12,7 @@ import Editor.State
 import Editor.Test.Driver
 import Editor.Test.Editing
 import Editor.Test.Hosted
+import Editor.Test.Shell
 import InputMethods
 import InputMethods.Compiled
 import InputMethodsApi
@@ -42,16 +44,41 @@ def fixtureMethod : InputMethodsApi.Method :=
         { keys := "\\v", translations := #["a", "b", "c"] },
         { keys := "\\<>", translations := #["⟨$CURSOR⟩"] }] }
 
-/-- The fixture: it registers `fixtureMethod` and the test scheme's
-`self-insert`, which replaces what the selection covers with its
-argument. -/
+/-- The fixture: it registers `fixtureMethod`, the test scheme's
+`self-insert`, which replaces what the selection covers with its argument,
+and, for the checks of which buffers start with the method on:
+
+- the core's `code` mode, which a host registers and this driver does not,
+  and a mode `fixture-mode`;
+- the entries of the table `.language "test-lang"` and `.mode
+  "fixture-mode"`, each of `test`;
+- `enter`, which records its first argument as the language of the view's
+  buffer (none for an empty one) and then sets its second as the major
+  mode, as a file is opened (`packages/files/Files.lean`, `adopt`);
+- `ask`, which opens the prompt `Q: ` answered by `answered`, which does
+  nothing, and `cancel`, which cancels the open prompt. -/
 def fixture : Package :=
   { name := "fixture"
     setup := do
       Extension.add fixtureMethod
+      defineMode Language.codeMode
+      defineMode { name := "fixture-mode" }
+      Extension.add
+          ({ scope := .language "test-lang", method := some "test" } : InputMethodsApi.Activation)
+      Extension.add
+          ({ scope := .mode "fixture-mode", method := some "test" } : InputMethodsApi.Activation)
       commandWith "self-insert" fun call => do
           if let .str text :: _ := call.arguments then
-            call.target.replaceSelections text }
+            call.target.replaceSelections text
+      commandWith "enter" fun call => do
+          if let [.str language, .str mode] := call.arguments then
+            discard <|
+                call.target.window.buffer.setLanguage
+                  (if language.isEmpty then none else some language)
+            discard <| call.target.window.id.setMajorMode mode
+      commandWith "ask" fun _ => discard <| Editor.prompt "Q: " { command := "answered" }
+      command "answered" (pure ())
+      command "cancel" (discard cancelPrompt) }
 
 /-- A fixture that registers a second method, `other`, shown as `O`, with
 `\o` giving `ø` and nothing else. Installed before `fixture`, it leaves
@@ -72,6 +99,23 @@ def methodOnDriver : Option TestDriver :=
 /-- `methodOnDriver` fed the presses of the keys `text` names. -/
 def typedOn (text : String) : Option TestDriver :=
   methodOnDriver.map (keysFed · text)
+
+/-- `driver` once `enter` has recorded `language` as buffer 0's language
+(none for an empty one) and set `mode` as its major mode. -/
+def enteredIn (driver : TestDriver) (language mode : String) : TestDriver :=
+  hostedRan driver { command := "enter", arguments := [.str language, .str mode] }
+
+/-- The method buffer `id` of `driver` has on. -/
+def activeIn (driver : TestDriver) (id : BufferId := ⟨0⟩) : Option InputMethod.Active :=
+  (driver.loop.state.buffer? id).bind InputMethod.active?
+
+/-- The text of the open prompt's minibuffer, if one is open. -/
+def promptText (driver : TestDriver) : Option String :=
+  driver.loop.state.prompt.bind fun asked => (showing driver asked.view).bind (·.text)
+
+/-- The `input-method` segment's fields of buffer `id` of `driver`. -/
+def segmentOf (driver : TestDriver) (id : BufferId := ⟨0⟩) : Option (Array StatusField) :=
+  (driver.loop.state.buffer? id).map fun buffer => InputMethods.segment.fields { buffer }
 
 /-- The preedit of the last scene `driver` published. -/
 def preeditOf (driver : TestDriver) : Option String :=
@@ -188,6 +232,99 @@ def inputMethodsChecks : List Check :=
                 InputMethods.segment.fields { buffer }
             InputMethods.segment.name == "input-method" &&
               fieldsOf driver == some #[ModeLine.field "T" ModeLine.secondaryFace] &&
-              fieldsOf off == some #[] }]
+              fieldsOf off == some #[] },
+    { name :=
+        "entering code in a buffer of language test-lang turns test on: the buffer's method is test, and the mode line's input-method field is T"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let entered := enteredIn driver "test-lang" "code"
+            activeIn entered == some { name := "test", short := "T" } &&
+              segmentOf entered == some #[ModeLine.field "T" ModeLine.secondaryFace] &&
+              echoOf entered != some "input method test on" },
+    { name :=
+        "entering code in a buffer of another language leaves no method on, and no input-method field"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let entered := enteredIn driver "rust" "code"
+            activeIn entered == none && segmentOf entered == some #[] &&
+              ((entered.loop.state.buffer? ⟨0⟩).bind (·.major)) == some "code" },
+    { name := "entering fixture-mode in a buffer of no language turns test on"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            activeIn (enteredIn driver "" "fixture-mode") ==
+              some { name := "test", short := "T" } },
+    { name := "a buffer toggled off before its mode is entered stays off"
+      run :=
+        pure <|
+          methodOnDriver.any fun driver =>
+            let off := hostedRan driver { command := InputMethodsApi.toggleName }
+            let entered := enteredIn off "test-lang" "code"
+            activeIn entered == none &&
+              ((entered.loop.state.buffer? ⟨0⟩).bind (·.major)) == some "code" },
+    { name :=
+        "a buffer already on keeps its method when its mode changes to one the table maps to none"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let changed := enteredIn (enteredIn driver "" "fixture-mode") "" "code"
+            activeIn changed == some { name := "test", short := "T" } &&
+              ((changed.loop.state.buffer? ⟨0⟩).bind (·.major)) == some "code" },
+    { name := "in a buffer the table turned on, \\, t, o and Space commit → with no toggle run"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            driverText (keysFed (enteredIn driver "test-lang" "code") "\\ t o SPC") == some "→" },
+    { name :=
+        "a prompt asked from a buffer the table turned on composes \\, t, o and Space into → in the minibuffer's text"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let asked := hostedRan (enteredIn driver "test-lang" "code") { command := "ask" }
+            asked.loop.state.prompt.isSome && promptText (keysFed asked "\\ t o SPC") == some "→" },
+    { name := "a prompt asked from a buffer toggled off types \\, t and o as typed"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let off :=
+              hostedRan (enteredIn driver "test-lang" "code")
+                { command := InputMethodsApi.toggleName }
+            let asked := hostedRan off { command := "ask" }
+            activeIn off == none && asked.loop.state.prompt.isSome &&
+              promptText (keysFed asked "\\ t o") == some "\\to" },
+    { name :=
+        "toggling in the prompt turns the prompt's method off and leaves the asking buffer's on, before and after the prompt is cancelled"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture]).any fun driver =>
+            let asked := hostedRan (enteredIn driver "test-lang" "code") { command := "ask" }
+            let toggled := hostedRan asked { command := InputMethodsApi.toggleName }
+            let cancelled := hostedRan toggled { command := "cancel" }
+            match toggled.loop.state.prompt with
+            | none => false
+            | some prompt =>
+              let minibuffer := (toggled.loop.state.window? prompt.view).map (·.buffer)
+              (minibuffer.bind (activeIn asked ·)) == some { name := "test", short := "T" } &&
+                (minibuffer.bind (activeIn toggled ·)) == none &&
+                echoOf toggled == some "input method test off" &&
+                activeIn toggled == some { name := "test", short := "T" } &&
+                cancelled.loop.state.prompt.isNone &&
+                activeIn cancelled == some { name := "test", short := "T" } },
+    { name :=
+        "with other the latest method, toggling a test-lang buffer off and on again turns test on, the table's, and toggling the scratch buffer on turns other on"
+      run :=
+        pure <|
+          (hostedDriver #[InputMethods.package, fixture, otherFixture]).any fun driver =>
+            let scratch := hostedRan driver { command := InputMethodsApi.toggleName }
+            let entered := enteredIn driver "test-lang" "code"
+            let off := hostedRan entered { command := InputMethodsApi.toggleName }
+            let on := hostedRan off { command := InputMethodsApi.toggleName }
+            activeIn scratch == some { name := "other", short := "O" } &&
+              activeIn entered == some { name := "test", short := "T" } &&
+              activeIn off == none &&
+              activeIn on == some { name := "test", short := "T" } &&
+              echoOf on == some "input method test on" }]
 
 end InputMethodsTest

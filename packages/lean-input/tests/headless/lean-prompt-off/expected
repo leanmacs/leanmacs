@@ -1,0 +1,38 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 1 load-file: started
+job 1 load-file: ok
+job 2 find-workspace: started
+job 2 find-workspace: ok
+job 3 find-mode-markers: started
+job 3 find-mode-markers: ok
+run toggle-input-method: ok
+scene 640x480, focused 0, echo "input method lean off", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x464: "def f : Nat → Nat := id\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: / Slash -
+key arrived: \ Backslash -
+key arrived: t KeyT -
+key arrived: o KeyO -
+scene 640x480, focused 3, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x448: "def f : Nat → Nat := id\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 3 0,448 640x32: "\\to", scroll 0, selections 3..3, padding 8 0
+status 3: minibuffer.prompt "/"
+key arrived: <Escape> Escape -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x464: "def f : Nat → Nat := id\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: : Semicolon shift
+key arrived: \ Backslash -
+key arrived: t KeyT -
+key arrived: o KeyO -
+scene 640x480, focused 4, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x288: "def f : Nat → Nat := id\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 4 0,448 640x32: "\\to", scroll 0, selections 3..3, padding 8 0
+status 4: minibuffer.prompt ":"
+view 2 0,288 640x160: "", scroll 0, selections , padding 8 0
+status 2: -
+key arrived: <Escape> Escape -

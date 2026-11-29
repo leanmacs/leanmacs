@@ -135,6 +135,27 @@ def inputMethodsApiChecks : List (String × Bool) :=
         hostedRefusal (inputMethodAbbrev "lean" "\\c" "a$CURSORb$CURSOR") ==
           some
             "the input method abbreviation lean \"\\\\c\" \"a$CURSORb$CURSOR\" is refused: its translation holds the cursor marker more than once"),
+    ("inputMethodIn registers one Activation with its scope and method, and noInputMethodIn one with its scope and none",
+      hostedAsked
+          (hostedRegistry #[]
+            (do
+              inputMethodIn (.language "markdown") "lean"
+              noInputMethodIn (.language "lean")))
+          (Extension.values InputMethodsApi.Activation) ==
+        some
+          #[{ scope := .language "markdown", method := some "lean" },
+            { scope := .language "lean", method := none }]),
+    ("an empty scope name, and inputMethodIn with an empty method name, are refused with a message naming the entry",
+      hostedRefusal (inputMethodIn (.language "") "lean") ==
+          some
+            "the input method entry language \"\" \"lean\" is refused: its scope names nothing" &&
+        hostedRefusal (inputMethodIn (.mode "") "lean") ==
+          some "the input method entry mode \"\" \"lean\" is refused: its scope names nothing" &&
+        hostedRefusal (noInputMethodIn (.language "")) ==
+          some "the input method entry language \"\" is refused: its scope names nothing" &&
+        hostedRefusal (inputMethodIn (.language "markdown") "") ==
+          some
+            "the input method entry language \"markdown\" \"\" is refused: its method's name is empty"),
     ("the names the interface declares are the core's input-method-key and toggle-input-method, in that order",
       InputMethodsApi.names == #["input-method-key", "toggle-input-method"] &&
         InputMethodsApi.keyName == InputMethod.keyCommand),

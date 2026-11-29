@@ -1,0 +1,35 @@
+# Config's entries of the table (docs/design/keymaps-and-modes.md, "Which
+# buffers and prompts start with a method on"), on `config/`: Markdown
+# buffers start with `lean` on, and Lean buffers, whose shipped entry config
+# removes, with none. `notes.md` and `arrows.lean` are copied to `@DIR@`
+# (LeanInputTest.FixtureSupport) and opened by `:e`, each path committed.
+reload
+settle
+resize 640 480
+
+# The Markdown buffer shows `λ`, and `\to` and a space commit `→`.
+key : Semicolon shift
+commit e @DIR@/notes.md
+key <Enter> Enter -
+join
+scene
+key o KeyO -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+key SPC Space -
+key <Escape> Escape -
+scene
+
+# The Lean buffer shows no `λ`, and `\to` is typed as it is.
+key : Semicolon shift
+commit e @DIR@/arrows.lean
+key <Enter> Enter -
+join
+scene
+key o KeyO -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+key <Escape> Escape -
+scene

@@ -40,6 +40,13 @@ def leanInputPackageChecks : List Check :=
     { name := "with lean the only method registered, it is the one the toggle turns on"
       run :=
         pure
-          ((registeredMethods.bind InputMethodsApi.Method.latest?).map (·.name) == some "lean") }]
+          ((registeredMethods.bind InputMethodsApi.Method.latest?).map (·.name) == some "lean") },
+    { name :=
+        "the package registers exactly one value at InputMethodsApi.Activation, the language lean turning lean on"
+      run :=
+        pure
+          (hostedAsked (hostedRegistry #[LeanInput.package])
+              (Extension.values InputMethodsApi.Activation) ==
+            some #[{ scope := .language "lean", method := some "lean" }]) }]
 
 end LeanInputTest

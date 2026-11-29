@@ -17,6 +17,8 @@ package `input-methods` (`InputMethods.package`), which the entry module
   core's `input-method-key`, which the loop runs for a key routed to the
   buffer's method, and `toggle-input-method`.
 - **The segment** `input-method`, which the default mode line lists.
+- **The value at `Mode.Entered`** (`entered`), which turns the table's
+  method on in a buffer when its major mode is entered.
 
 It registers no method: a method is a value at `InputMethodsApi.Method`,
 which config or another package registers.
@@ -26,13 +28,15 @@ namespace InputMethods
 
 open Editor
 
-/-- The package `input-methods`: the key command, the toggle and the mode
-line's segment. -/
+/-- The package `input-methods`: the key command, the toggle, the mode
+line's segment and the value at `Mode.Entered` that decides a buffer's
+method. -/
 def package : Package :=
   { name := "input-methods"
     setup := do
       commandWith InputMethodsApi.keyName keyCommand
       commandWith InputMethodsApi.toggleName toggle
-      defineSegment segment.name segment.fields }
+      defineSegment segment.name segment.fields
+      Extension.add entered }
 
 end InputMethods

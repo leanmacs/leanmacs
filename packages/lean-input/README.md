@@ -8,15 +8,24 @@ users already type: every entry keeps upstream's translation, so `\l` is
 `←` and `λ` is `\la`, `\lam` or `\fun`.
 
 It registers one value at `input-methods-api`'s extension point
-`InputMethodsApi.Method` and nothing else: no command and no segment. The
-engine and `toggle-input-method` are the package
+`InputMethodsApi.Method`, and one at `InputMethodsApi.Activation`, the
+table's entry that turns `lean` on in buffers of the language `lean`, and
+nothing else: no command and no segment. So a `.lean` file opens with the
+method on, and so does a prompt opened from it: `/` then `\to` searches
+for `→`. The engine and `toggle-input-method` are the package
 [`input-methods`](../input-methods/)'s. The default set requires this
 package last, so `lean` is the latest method registered, the one
-`toggle-input-method` turns on with no config. Config adds to it and
-overrides its entries:
+`toggle-input-method` turns on with no config in a buffer the table says
+nothing of. Config adds to it and overrides its entries:
 
 ```lean
 inputMethodAbbrev "lean" "\\N" "ℕ"
+```
+
+and turns the Lean entry off:
+
+```lean
+noInputMethodIn (.language "lean")
 ```
 
 Its design record is in
@@ -49,7 +58,7 @@ before it could extend one.
    module, which the package-set build reads.
 3. [`LeanInput/Compiled.lean`](LeanInput/Compiled.lean): the `Package`
    value, `LeanInput.package`, named `lean-input`, which registers the
-   method.
+   method and the table's entry.
 4. [`LeanInput.lean`](LeanInput.lean): the method, its leader, and how the
    file becomes its entries.
 5. [`LeanInput/Abbreviations.lean`](LeanInput/Abbreviations.lean): the
@@ -65,5 +74,11 @@ table, the abbreviations above, and config's additions and overrides
 [`tests/headless/`](tests/headless/) run the package with evil, the Vim
 scheme, on the default set's harness: `lean-symbols` (`\to`, `\la`, `\.`,
 `\x` and `\l`), `lean-brackets` (`\<>` and the cursor), `lean-config`
-(config's override and addition) and `abbrev-refused` (a config entry with
-empty keys rejects the reload, with a diagnostic naming it).
+(config's override and addition), `abbrev-refused` (a config entry with
+empty keys rejects the reload, with a diagnostic naming it), `lean-on` (a
+Lean buffer starts with `lean` on, a Rust buffer with none), `lean-search`
+(`/` from a Lean buffer composes `\to` and finds each `→`),
+`lean-prompt-off` (a prompt from a buffer toggled off types `\to`) and
+`activation-config` (config's entries for Markdown and Lean buffers). Those
+four open checked-in files, which `LeanInputTest/FixtureSupport.lean`
+copies to `@DIR@`.

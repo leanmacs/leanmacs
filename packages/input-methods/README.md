@@ -18,8 +18,28 @@ Extension.add
     InputMethodsApi.Method)
 ```
 
-and `toggle-input-method` turns the latest method registered on in the
-buffer, or the buffer's method off. A translation may hold the marker
+and `toggle-input-method` turns on in the buffer the method the table
+chooses for it, else the latest method registered, or turns the buffer's
+method off.
+
+A buffer's method is also decided when its major mode is entered, by the
+table at `InputMethodsApi.Activation`: each entry a scope, a major mode or
+a language, and the method it turns on there, or none, the latest matching
+entry deciding. The package registers a value at the core's hook
+`Mode.Entered` that applies it, writing the buffer's `input-method` value
+only while it was never set, so a toggle wins until the buffer is closed.
+Config adds or removes entries:
+
+```lean
+inputMethodIn (.language "markdown") "lean"
+noInputMethodIn (.language "lean")
+```
+
+A prompt (`/`, `?`, the ex line `:` and every other) starts with the
+method of the buffer it was opened from, on or off, and a toggle in the
+prompt lasts only while it is open.
+
+A translation may hold the marker
 `$CURSOR`: it is committed without it, and the cursor is left where it was
 (`"⟨$CURSOR⟩"` commits `⟨⟩` with the cursor between the brackets). The
 package [`lean-input`](../lean-input/) registers Lean's table this way. No key is bound to it. Its design record
@@ -39,7 +59,8 @@ is in [keymaps-and-modes.md](../../docs/design/keymaps-and-modes.md),
    library and its interface, which is what config sees of the package.
 3. [`InputMethods/Compiled.lean`](InputMethods/Compiled.lean): the `Package`
    value, `InputMethods.package`, named `input-methods`. Its `setup`
-   registers the two commands and the mode line's segment `input-method`.
+   registers the two commands, the mode line's segment `input-method` and
+   the value at `Mode.Entered` that decides a buffer's method.
 4. [`InputMethods.lean`](InputMethods.lean): the commands and the segment,
    over the core's API (`lean/Editor/InputMethod.lean`). The key command is
    a thin adapter: it reads the buffer's method and what it composes, makes

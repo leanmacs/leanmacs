@@ -77,4 +77,10 @@ entries; no entry when the file is refused, which the checks catch. -/
 def method : InputMethodsApi.Method :=
   { name, short, entries := parsed.toOption.getD #[] }
 
+/-- The shipped entry of the table of which buffers a method starts on:
+buffers of the language `lean` start with the method `lean` on. Config's
+`noInputMethodIn (.language "lean")` turns that off. -/
+def leanActivation : InputMethodsApi.Activation :=
+  { scope := .language "lean", method := some name }
+
 end LeanInput

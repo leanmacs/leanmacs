@@ -243,6 +243,18 @@ extension points is:
   the latest non-empty one, and the toggle passes over it. Its setup
   operation is `inputMethodAbbrev`, which registers one such value of one
   entry and refuses a malformed one.
+  `InputMethodsApi.Activation`, the table of which buffers start with a
+  method on, is a hook where the latest match wins
+  (`Activation.chosen`): every value is read, and the latest whose scope
+  (a major mode or a language) matches the buffer decides its method, or
+  none, so config's entry wins over a package's and an entry of none
+  removes one. Its setup operations are `inputMethodIn` and
+  `noInputMethodIn` ([keymaps-and-modes.md](keymaps-and-modes.md), "Which
+  buffers and prompts start with a method on").
+  The core declares one hook of its own, `Mode.Entered`
+  (`lean/Editor/Mode.lean`): every value runs, in registration order, each
+  time a mode becomes a buffer's major mode, after the lineage's on-enter
+  actions, as Emacs runs `after-change-major-mode-hook`.
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value

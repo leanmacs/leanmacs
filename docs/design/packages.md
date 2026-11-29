@@ -88,7 +88,8 @@ packages, in this order, each with the interface packages it requires:
    unicode-input roadmap's phase 2;
 10. `lean-input` (`input-methods-api`), Lean's abbreviation table,
     vendored at a pinned commit and registered as the input method `lean`,
-    that roadmap's phase 3.
+    that roadmap's phase 3, with the table's entry that turns it on in Lean
+    buffers, its phase 4.
 
 Each has a directory under `packages/`, as each of the nineteen interface
 packages has. "The module map", below, lists them with what each
@@ -4894,9 +4895,9 @@ points it registers at and reads, and the names it declares or reaches.
 | `login-shell` | implementation | none | `EnvironmentApi.BaseSource` (and a default `environmentBase`) | none | declares no name; its setting, `LoginShell.timeLimit`, registers at the same point |
 | `link-commands` | implementation | none | none | `Editor.Links.Resolver` (through `Links.follow`) | registers under names the core declares (`lean/Editor/Links.lean`): `link-follow`, `link-next` and `link-previous`, the job `url-open` and the mode `links` |
 | `fold-commands` | implementation | none | none | none | registers under names the core declares (`lean/Editor/Folds.lean`): `fold-toggle` and the mode `folds` |
-| `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), each value's trie (`InputMethodsApi.Table`, of `Translation`s, the cursor marker read once), config's setup operation `inputMethodAbbrev`, and `toggle-input-method`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
-| `input-methods` | implementation | `input-methods-api` | none | `InputMethodsApi.Method` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
-| `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\` |
+| `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), each value's trie (`InputMethodsApi.Table`, of `Translation`s, the cursor marker read once), config's setup operation `inputMethodAbbrev`, and `toggle-input-method`; declares the point `InputMethodsApi.Activation`, the table of which buffers start with a method on, a hook where the latest match wins (`Activation.chosen`, the pure decision `Activation.decide`), and config's setup operations `inputMethodIn` and `noInputMethodIn`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
+| `input-methods` | implementation | `input-methods-api` | `Mode.Entered` (the core's; deciding a buffer's method when its mode is entered) | `InputMethodsApi.Method`, `InputMethodsApi.Activation` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
+| `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`), `InputMethodsApi.Activation` (the language `lean` to `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\`, and the table's entry that turns it on in Lean buffers |
 
 Two first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

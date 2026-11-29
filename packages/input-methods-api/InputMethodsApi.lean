@@ -1,6 +1,7 @@
 import Editor.Extension
 import Editor.InputMethod.Composing
 import Editor.Setup
+import InputMethodsApi.Activation
 import InputMethodsApi.Table
 
 /-!
@@ -51,6 +52,27 @@ naming the entry (`abbrevRefused`) for an empty method name, empty keys, a
 translation that is empty once its marker is removed, and one holding the
 marker more than once.
 
+`Editor.inputMethodIn scope method` registers an entry of the table that
+turns `method` on in buffers of `scope` (`inputMethodIn (.language
+"markdown") "lean"`), and `Editor.noInputMethodIn scope` one that turns
+none on there, which removes a package's entry: it is the latest match.
+Each refuses the `setup` with a message naming the entry
+(`activationRefused`) for an empty scope name, and `inputMethodIn` also for
+an empty method name.
+
+## Which buffers a method starts on
+
+A buffer's method is decided when its major mode is entered, by the table
+at the extension point `Activation` (`InputMethodsApi/Activation.lean`):
+each value a scope, a major mode or a language, and the method it turns on
+there, or none. It is a hook where the latest match wins
+(`Activation.chosen`), so config's entry wins over a package's. The whole
+decision is `Activation.decide`: a buffer's toggle, when it has one, wins
+over the table, and the chosen name is resolved over the registered
+methods (`Method.resolve`). The default package `input-methods` applies it
+when a mode is entered, writing the buffer's value only while it is unset,
+and its toggle turns the table's method on before the latest one.
+
 ## The names
 
 The two names `input-methods` registers commands under (`names`), which the
@@ -58,8 +80,9 @@ contract check holds an implementation to:
 
 - `keyName`, the core's `InputMethod.keyCommand` (`input-method-key`): the
   command the loop runs for each key routed to the buffer's method;
-- `toggleName` (`toggle-input-method`): turns the latest method registered
-  on in the buffer, or turns the buffer's method off.
+- `toggleName` (`toggle-input-method`): turns on in the buffer the method
+  the table chooses for it, else the latest method registered, or turns
+  the buffer's method off.
 
 Its test library publishes a fake (`InputMethodsApiTest.fake`), a package
 that registers a small method (`InputMethodsApiTest.table`), and the
@@ -126,6 +149,39 @@ def Method.Resolved.complete? (resolved : Method.Resolved) (keys : String) :
 def Method.Resolved.extends? (resolved : Method.Resolved) (keys : String) : Bool :=
   resolved.layers.any (·.extends? keys)
 
+/-- The input method a buffer of `facts` has on ("Which buffers a method
+starts on", in the module docs): with a toggle's value, `toggle`, what it
+says (`Value.null`, turned off, is none), and the table is not read;
+with none, the method `Activation.chosen` names, resolved over `methods`,
+with its resolved short name. A name that resolves to no method is
+none. -/
+def Activation.decide (table : Array Activation) (methods : Array Method) (facts : Activation.Facts)
+    (toggle : Option Editor.Value) : Option Editor.InputMethod.Active :=
+  match toggle with
+  | some value => Editor.InputMethod.Active.decode? value
+  | none =>
+    (Activation.chosen table facts).bind fun name =>
+      (Method.resolve methods name).map fun resolved => { name, short := resolved.short }
+
+/-- What config's entry of the table for `scope`, of the method `method` or
+none, is refused with, for `reason`: `the input method entry language ""
+"lean" is refused: its scope names nothing`, the names quoted, and the
+method left out for an entry of none. -/
+def activationRefused (scope : Scope) (method : Option String) (reason : String) : String :=
+  let entry :=
+    match method with
+    | some method => s!"{scope.describe} {method.quote}"
+    | none => scope.describe
+  s!"the input method entry {entry} is refused: {reason}"
+
+/-- Why an entry of the table whose scope has an empty name is refused. -/
+def emptyScope : String :=
+  "its scope names nothing"
+
+/-- Why an entry of the table with an empty method name is refused. -/
+def emptyMethod : String :=
+  "its method's name is empty"
+
 /-- What config's abbreviation `method` `keys` `translation` is refused with,
 for `reason`: `the input method abbreviation lean "" "ℕ" is refused: its
 keys are empty`, the keys and the translation quoted. -/
@@ -155,8 +211,9 @@ input method: the core's (`Editor.InputMethod.keyCommand`). -/
 def keyName : String :=
   Editor.InputMethod.keyCommand
 
-/-- The name of the command that turns the latest method on in the buffer,
-or turns the buffer's method off. -/
+/-- The name of the command that turns on in the buffer the method the
+table chooses for it, else the latest method registered, or turns the
+buffer's method off. -/
 def toggleName : String :=
   "toggle-input-method"
 
@@ -196,5 +253,33 @@ def inputMethodAbbrev (method keys translation : String) : SetupM Unit := do
           Extension.add
               ({  name := method, short := ""
                   entries := #[{ keys, translations := #[translation] }] } : InputMethodsApi.Method)
+
+end Editor
+
+namespace Editor
+
+/-- Turns the input method `method` on in buffers of `scope` when their
+major mode is entered ("Config's entries", in the module docs): a value at
+`InputMethodsApi.Activation`. Config's entry wins over a package's that
+matches the same buffer, and a later call over an earlier one. Refuses the
+`setup` for an empty scope name and an empty method name, with a message
+naming the entry (`InputMethodsApi.activationRefused`). -/
+def inputMethodIn (scope : InputMethodsApi.Scope) (method : String) : SetupM Unit :=
+  if scope.name.isEmpty then
+    throw (InputMethodsApi.activationRefused scope (some method) InputMethodsApi.emptyScope)
+  else
+    if method.isEmpty then
+      throw (InputMethodsApi.activationRefused scope (some method) InputMethodsApi.emptyMethod)
+    else Extension.add ({ scope, method := some method } : InputMethodsApi.Activation)
+
+/-- Turns no input method on in buffers of `scope` when their major mode is
+entered ("Config's entries", in the module docs): a value of none at
+`InputMethodsApi.Activation`, which, being the latest match, removes a
+package's entry for them. Refuses the `setup` for an empty scope name, with
+a message naming the entry (`InputMethodsApi.activationRefused`). -/
+def noInputMethodIn (scope : InputMethodsApi.Scope) : SetupM Unit :=
+  if scope.name.isEmpty then
+    throw (InputMethodsApi.activationRefused scope none InputMethodsApi.emptyScope)
+  else Extension.add ({ scope, method := none } : InputMethodsApi.Activation)
 
 end Editor

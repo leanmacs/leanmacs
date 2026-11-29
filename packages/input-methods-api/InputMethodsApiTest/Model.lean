@@ -1,4 +1,5 @@
 import InputMethodsApiTest.InputMethodsApi
+import InputMethodsApiTest.InputMethodsApi.Activation
 import InputMethodsApiTest.InputMethodsApi.Table
 
 /-!
@@ -8,12 +9,14 @@ import InputMethodsApiTest.InputMethodsApi.Table
 `tools/package-set.sh test`). It links no glue and no Rust archive. It only
 imports the test modules and runs their checks: `inputMethodsApiChecks`
 (`InputMethodsApiTest/InputMethodsApi.lean`), then
-`inputMethodsApiTableChecks` (`InputMethodsApiTest/InputMethodsApi/Table.lean`).
+`inputMethodsApiTableChecks` (`InputMethodsApiTest/InputMethodsApi/Table.lean`),
+then `activationChecks` (`InputMethodsApiTest/InputMethodsApi/Activation.lean`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def InputMethodsApiTest.checks : List (String × Bool) :=
-  InputMethodsApiTest.inputMethodsApiChecks ++ InputMethodsApiTest.inputMethodsApiTableChecks
+  InputMethodsApiTest.inputMethodsApiChecks ++ InputMethodsApiTest.inputMethodsApiTableChecks ++
+    InputMethodsApiTest.activationChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

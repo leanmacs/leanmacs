@@ -1,0 +1,30 @@
+# A search prompt opened from a Lean buffer with the method on composes
+# `\to` into `→`, and the search finds the next `→` in the buffer
+# (docs/design/keymaps-and-modes.md, "Which buffers and prompts start with
+# a method on"), under the Vim scheme with no config. `arrows.lean`, two
+# lines each holding one `→`, at bytes 12 and 38, is copied to `@DIR@`
+# (LeanInputTest.FixtureSupport) and opened by `:e`, its path committed.
+reload
+settle
+resize 640 480
+key : Semicolon shift
+commit e @DIR@/arrows.lean
+key <Enter> Enter -
+join
+
+# `/` opens the search prompt, which takes the buffer's method: `\to` is
+# the preedit.
+key / Slash -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+scene
+
+# <Enter> extends nothing: it commits `→` and is handed on, so the search
+# is accepted, and the selection is at the first `→`.
+key <Enter> Enter -
+scene
+
+# `n` finds the second.
+key n KeyN -
+scene
