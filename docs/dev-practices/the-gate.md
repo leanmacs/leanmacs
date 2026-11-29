@@ -230,7 +230,11 @@ which runs `mise run ci` when any staged path matches its glob, and passes
 or fails by its exit status. The glob is every file the gate reads; a
 commit that stages only other files (the rest of `docs/`, `README.md`,
 `.agents/`, `infra/`) runs no step. Faster selection from the build graphs,
-by a tool, is rdm task `build-graph-test-selection-tool`.
+by a tool, is rdm task `build-graph-test-selection-tool`. The step runs
+`mise run ci` with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` unset:
+git exports them to a hook, and without this the tests' git setups and
+Lake's own git calls would act on the real repository and not the
+directory each was given.
 
 ## Formatting
 
