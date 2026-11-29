@@ -2327,7 +2327,8 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
 - **The conversation's fixture is `acp`'s**:
   `packages/acp/tests/headless/conversation`, in which `:e` opens the
   working directory's marker, `:agent-start` starts a session in its
-  workspace, `:agent-prompt Read notes.txt.` and an `advance 50` past the
+  workspace, the view's cursor at the start of the input region,
+  `:agent-prompt Read notes.txt.` and an `advance 50` past the
   session job's pause show the reply, the tool call with its final diff
   (its rows are in the buffer under a fold of the core's, which a scene
   does not print), the usage, the

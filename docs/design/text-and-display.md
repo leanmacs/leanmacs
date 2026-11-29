@@ -2811,7 +2811,11 @@ echo area, the preedit, and the prompt that is open, if one is.
   (`Target.anchor`, `Target.scrollTo`) and asks the display about its view
   with a snapshot it takes and releases (`Target.onArea`). Placing an
   anchor is no edit, and a command that scrolls and fails is rolled back:
-  the loop keeps and restores each window's scroll marker.
+  the loop keeps and restores each window's scroll marker. A producer of a
+  generated buffer places anchors too, through the same calls, around its
+  write: `acp`'s `Generated.keepingCursors` keeps a view's top row by row
+  and has a view that follows show the newest output
+  ([agent-hosting.md](agent-hosting.md), "Autoscroll").
 - **The first window's selection has the shape the input scheme reports**
   of the first view before any key: inclusive under the Vim scheme, whose
   first state is normal state.

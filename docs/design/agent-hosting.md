@@ -265,8 +265,12 @@ service alone: its setup (`Acp.setup`) registers what follows.
   evil's motions and search work in it. The cursor rule is read over the
   transcript: a view whose cursor is on the transcript's last line follows
   its end, one in the input area stays where it was against the region,
-  where the core keeps it, and every other keeps its row. Closing it stops
-  the session (`BuffersApi.Closing`).
+  where the core keeps it, and every other keeps its row. A view that
+  follows, whose cursor is on the transcript's last line or in the input
+  area, has its scroll placed so that the transcript's newest row is
+  shown, and every other keeps its cursor's row and its top row
+  ("Autoscroll", below). `agent-start` puts the cursor in the input
+  region. Closing it stops the session (`BuffersApi.Closing`).
 - **The buffer, written item by item** (agent-chat-interface phase 1).
   It is written whole once, when `agent-start` makes it or a session is
   resumed into it, and after that spliced: each change rewrites only what
@@ -564,8 +568,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
     `agent-visit` makes a new buffer with an empty region.
   - **What builds on it.** The prompt history (phase 8) reads the
     conversation's prompt items and replaces the region with
-    `Input.regionOf` and `Input.replaceRegion`; autoscroll (phase 9)
-    changes `keepingCursors`.
+    `Input.regionOf` and `Input.replaceRegion`; autoscroll (phase 9) is
+    built in `keepingCursors` ("Autoscroll", below).
   - **Tests**: `AcpTest.inputChecks` (the marker, the input area and the
     trim), `AcpTest.redrawChecks` (the plan over the generated part, its
     incremental property with the marker), `AcpTest.Linked`'s
@@ -629,6 +633,71 @@ service alone: its setup (`Acp.setup`) registers what follows.
     suffixes), and `AcpTest.Linked`'s `historyChecks` (the keys over three
     prompts, both send paths and the resets, and two sessions apart, on
     the stepped host over `agents-api`'s fake).
+- **Autoscroll (agent-chat-interface phase 9; `Acp/Generated/Follow.lean`,
+  the wiring in `Acp.Generated.keepingCursors`).** The conversation view
+  follows new output while its cursor is in the input area or on the
+  transcript's last line, stops following when the cursor moves elsewhere,
+  and resumes when it returns, as claude-repl's autoscroll followed until
+  the cursor left the end.
+  - **What "shows the newest output" means.** After a write, and after the
+    loop's follow before the next scene: the transcript's last row is the
+    visual row that holds `transcriptEnd - 1`, the transcript's final line
+    feed (on a buffer with no tail, the text's last byte); a view shows the
+    newest output when that row's start (`Scroll.Area.rowStart`) is the
+    start of one of the rows it shows from its anchor
+    (`Scroll.Area.rows`); and a view keeps its scroll position when its
+    anchor is at the same row and column of the text as before the write.
+  - **Follow is stateless.** Whether a view follows is decided at each
+    write from where its cursor is (`Follow.kind`, `Follow.follows`), and
+    no per-view flag is kept. A cursor moved back into the region is in
+    the input area at the next write, so it follows. A flag would need
+    rules of its own to set and reset, would have to be kept per window
+    and dropped when the window closes, kept in step with motions that
+    never pass through acp, and would disagree with the cursor the moment
+    the user moves.
+  - **A view that follows** (its cursor on the last line, on the marker or
+    in the region) has its scroll anchor placed after the write and the
+    cursor placements: kept when the transcript's last row is among the
+    rows it shows, the least movement, and otherwise at
+    `Scroll.lineTo .bottom` of the later of its cursor and the
+    transcript's last byte (`Follow.target`). For a view in the input area
+    that puts its cursor's row last, the transcript's last row above it;
+    for one on the last line, that line's last visual row, the cursor at
+    its start above it, so a line that wraps as it streams is followed
+    too. A view with no text rows (no rectangle, or no height above its
+    bottom row) is skipped before any snapshot or request, as the loop's
+    follow skips it, so the 0×0 stepped stage and the headless fixture
+    make no more display requests than before. The cursor rule is
+    unchanged: a follower still goes to the start of the last line.
+  - **A kept view keeps its top row** as it keeps its cursor: its anchor's
+    point is read before the write and the anchor placed after it at that
+    row, clamped to the transcript's last line, and that column, clamped
+    to the row's length (`Follow.keptPoint`). A chunk's splice of the
+    range that holds the anchor, or a whole write, sends the anchor to the
+    range's start; putting it back by row means neither the top row nor
+    the cursor moves, so the loop's follow leaves it too. It is the row
+    rule phase 1 chose for the cursor: when the header gains a row above
+    the view, both keep their row numbers. The permission queue and the
+    agents list keep their top rows the same way.
+  - **`agent-start`, and `agent-visit`'s resume into a new buffer, put the
+    cursor in the input region** (`displayInRegion`): the view that shows
+    the new buffer has its cursor placed at the region's start, so it
+    follows from the session's first output and the user can type at
+    once. A resume into a buffer that exists already, and `agent-visit` of
+    a shown session, keep each view where the user left it.
+  - **Limits.** When the rows from the transcript's last row to the
+    cursor's row do not fit the view (a draft taller than the view, or one
+    line taller than it), the cursor's row wins, as it does for every
+    view. There is no centring, `scrolljump` or per-view follow setting.
+  - **The loop's follow** (`Loop.followed`, `Scroll.follow`) is left as it
+    is and runs after this, before each scene, holding the cursor and the
+    scroll margin.
+  - **Tests**: `AcpTest.generatedFollowChecks` (the sort, stateless, the
+    target, `shown` and the clamp), `AcpTest.Linked`'s `autoscrollChecks`
+    (each criterion on the stepped host over `agents-api`'s fake, with a
+    sized frame read through `test-probe-scroll`, and the cursor
+    `agent-start` leaves in the region) and `resumeChecks`' check that a
+    resumed session's new buffer has its cursor at the region's start.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
