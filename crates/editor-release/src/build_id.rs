@@ -184,9 +184,7 @@ impl fmt::Display for BuildId {
 /// checkout at `repo`.
 #[must_use]
 pub fn committer_time(repo: &Path) -> Invocation {
-    Invocation::new("git")
-        .arg("-C")
-        .arg(repo)
+    Invocation::git_in(repo)
         .args(["show", "-s", "--format=%ct", "HEAD"])
         .captured()
 }
@@ -279,6 +277,7 @@ mod tests {
 
     use super::*;
     use crate::fake::{FakeEnv, RecordingProcess};
+    use crate::ports::GIT_LOCATION;
 
     fn git_prints(
         output: &'static [u8],
@@ -341,6 +340,11 @@ mod tests {
             "git -C /work/leanmacs show -s --format=%ct HEAD"
         );
         assert!(committer_time(&repo()).captured);
+    }
+
+    #[test]
+    fn committer_time_unsets_the_variables_that_point_git_elsewhere() {
+        assert_eq!(committer_time(&repo()).unset, GIT_LOCATION);
     }
 
     #[test]
