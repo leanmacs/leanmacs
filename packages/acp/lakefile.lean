@@ -38,7 +38,8 @@ that builds the library.
   (`Acp.Codec`), the service over a binding (`Acp.Service`), Claude Code's
   adapter (`Acp.ClaudeCode`), the sessions and the conversation buffer
   (`Acp.Conversation` and the modules under it), the rewrite of a buffer
-  whose text it generates (`Acp.Generated`), the queue of permission
+  whose text it generates and where its views go around a write
+  (`Acp.Generated` and the module under it), the queue of permission
   requests, the policy's application and the audit log (`Acp.Permissions`
   and the modules under it), the agent table, its agents lists, the stall
   watchdog and resume (`Acp.Table` and the modules under it), its list of

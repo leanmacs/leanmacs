@@ -137,6 +137,19 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   an edit in the region or a send begins the walk again from the newest,
   the edit or the emptied region its draft; and two sessions recall only
   their own prompts (criterion 4).
+- **Autoscroll** (`autoscrollChecks`, agent-chat-interface phase 9), on a
+  frame resized so the conversation's view shows a few rows and its
+  transcript has more (`autoscrollFrame`), read with `test-probe-scroll`:
+  a view in the input region shows the transcript's last row after a batch
+  that adds rows past it, and after a chunk when its prompt was its first
+  row, the region's head unchanged (criterion 1); a view on the
+  transcript's last line shows it after two rows are added, the cursor on
+  the new last row, and after a chunk wraps that line, when it was the
+  view's last row, over more rows (criterion 2); a view elsewhere in the
+  transcript keeps its top row and its cursor's row across a chunk and a
+  whole write (criterion 3), and follows the next output once back in the
+  region or on the last line (criterion 4); and `agent-start` leaves the
+  cursor at the region's start, so the first reply is followed.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -1722,6 +1735,220 @@ def historyChecks (context : HostContext) (packages : Array Package) : List Chec
           saw (refused empty && regionHolds empty.1 "" && pair two "Two." && pair one "One.")
               s!"empty {empty}; two {two}; one {one}" }]
 
+/-- The frame the autoscroll checks size the stage to, in pixels: forty of
+the recorder's cells across and twelve rows down, so the conversation's
+view shows a few rows and its transcript has more. -/
+def autoscrollFrame : Nat × Nat :=
+  (320, 192)
+
+/-- The focused view's scroll, as `test-probe-scroll` says it. -/
+def scrollOf (session : Session) : IO String := do
+  session.ask [.run scrollProbe]
+  session.echo
+
+/-- The rows `test-probe-scroll` said the view shows, in `echo`. -/
+def rowsIn (echo : String) : Nat :=
+  (numberAfter echo "rows ").getD 0
+
+/-- The top row and column `test-probe-scroll` said, in `echo`. -/
+def topIn (echo : String) : String :=
+  match echo.splitOn "top " with
+  | _ :: rest :: _ => (rest.splitOn ",").headD ""
+  | _ => ""
+
+/-- The cursor's row `test-probe-scroll` said, in `echo`. -/
+def scrollCursorIn (echo : String) : Option Nat :=
+  numberAfter echo "cursor "
+
+/-- Whether `test-probe-scroll` said, in `echo`, that the transcript's last
+row is shown. -/
+def endShown (echo : String) : Bool :=
+  says echo "end shown true"
+
+/-- The stage's frame resized to `autoscrollFrame`, and the host stepped to
+rest. -/
+def sized (session : Session) : IO Unit := do
+  session.resize autoscrollFrame.1 autoscrollFrame.2
+  discard <| session.handled
+  session.step
+
+/-- `rows` lines `<word><i>`, each ended by a line feed. -/
+def manyLines (word : String) (rows : Nat) : String :=
+  String.join ((List.range rows).map fun row => s!"{word}{row}\n")
+
+/-- A session started with `Fake.burst 0` on a sized frame (`sized`) and
+prompted, its first message batch, a message of `rows` lines then `tail`,
+applied: whether each step was handled. -/
+def sizedStarted (session : Session) (fake : Fake) (rows : Nat) (tail : String := "") : IO Bool :=
+  do
+  unless ← started session do
+    return false
+  sized session
+  unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+    return false
+  batched session fake [.event (.chunk (some "msg-1") (manyLines "m" rows ++ tail))]
+  return true
+
+/-- Whether `echo`, what `test-probe-scroll` said, shows a view of at least
+three rows whose text has more rows than it shows: one the checks can see
+scroll in. -/
+def scrolls (echo : String) (lines : Array String) : Bool :=
+  3 ≤ rowsIn echo && rowsIn echo < lines.size
+
+/-- The checks that the conversation view follows new output from the input
+region and the transcript's last line, and keeps its place elsewhere
+(agent-chat-interface phase 9's criteria), on a sized frame. -/
+def autoscrollChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "criterion 1: a view whose cursor is in the input region shows the transcript's newest output after a batch adds rows past the view"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 2 do
+            return false
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          let before ← scrollOf session
+          batched session fake [.event (.chunk (some "msg-1") (manyLines "n" 12))]
+          let after ← scrollOf session
+          let input ← inputOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw (scrolls after lines && endShown after && says input "head 0,")
+              s!"before {before}; after {after}; input {input}; lines {lines}" },
+    { name :=
+        "criterion 1: a view whose cursor is in the input region, its prompt the view's first row, shows the transcript's newest output after a chunk"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 12 do
+            return false
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          unless ← exStepped session s!"{scrollTo} marker" do
+            return false
+          let before ← scrollOf session
+          let lines ← conversationLines session
+          batched session fake [.event (.chunk (some "msg-1") "more")]
+          let after ← scrollOf session
+          let input ← inputOf session
+          unless ← stopped session do
+            return false
+          -- The marker's row is the transcript's row count.
+          let markerTop := s!"{lines.size}:0"
+          saw
+              (topIn before == markerTop && !endShown before && endShown after &&
+                topIn after != markerTop &&
+                says input "head 0,")
+              s!"before {before}; after {after}; input {input}; lines {lines}" },
+    { name :=
+        "criterion 2: a view whose cursor is on the transcript's last line shows the newest output after two rows are added"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 12 "x" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let before ← scrollOf session
+          batched session fake
+              [.event (.chunk (some "msg-1") "x\n"), .event (.chunk (some "msg-1") "x\n")]
+          let after ← scrollOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw
+              (scrolls after lines && endShown after &&
+                scrollCursorIn after == some (lines.size - 1) &&
+                scrollCursorIn before == some (lines.size - 3))
+              s!"before {before}; after {after}; lines {lines}" },
+    { name :=
+        "criterion 2: a view whose cursor is on the transcript's last line, that line the view's last row, shows the newest output after a chunk wraps it over more rows"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 12 "x" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          let shown ← scrollOf session
+          let lines ← conversationLines session
+          -- The last line as the view's last row: the view's rows less one
+          -- above it.
+          unless ← exStepped session s!"{scrollTo} {lines.size - rowsIn shown}" do
+            return false
+          let before ← scrollOf session
+          let wide := String.ofList (List.replicate (autoscrollFrame.1 / 8 * 3) 'w')
+          batched session fake [.event (.chunk (some "msg-1") wide)]
+          let after ← scrollOf session
+          let later ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw
+              (scrolls before lines && endShown before && endShown after &&
+                scrollCursorIn before == some (lines.size - 1) &&
+                scrollCursorIn after == some (lines.size - 1) &&
+                later.size == lines.size)
+              s!"shown {shown}; before {before}; after {after}; lines {lines}; later {later}" },
+    { name :=
+        "criterion 3 and 4: a view whose cursor is elsewhere in the transcript keeps its cursor row and scroll position across a chunk and a whole write, and follows the next output once back in the input region or on the last line"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 24 do
+            return false
+          let lines ← conversationLines session
+          -- Near the message's end, so the view scrolls into it, then two
+          -- rows up, so the cursor is at neither edge.
+          unless ← exStepped session s!"{cursorToRow} {lines.size - 3}" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} {lines.size - 5}" do
+            return false
+          let before ← scrollOf session
+          batched session fake [.event (.chunk (some "msg-1") "more")]
+          let chunked ← scrollOf session
+          session.ask [.run dropShownName]
+          batched session fake [.event (.chunk (some "msg-1") " again")]
+          let whole ← scrollOf session
+          -- Criterion 4: back in the input region, then on the last line.
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          batched session fake [.event (.chunk (some "msg-1") ("\n" ++ manyLines "n" 12))]
+          let inRegion ← scrollOf session
+          let input ← inputOf session
+          unless ← exStepped session s!"{cursorToRow} end" do
+            return false
+          batched session fake [.event (.chunk (some "msg-1") (manyLines "p" 3))]
+          let atEnd ← scrollOf session
+          let later ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw
+              (scrolls before lines && topIn before != "0:0" &&
+                scrollCursorIn before == some (lines.size - 5) &&
+                topIn chunked == topIn before &&
+                scrollCursorIn chunked == scrollCursorIn before &&
+                topIn whole == topIn before &&
+                scrollCursorIn whole == scrollCursorIn before &&
+                endShown inRegion &&
+                says input "head 0," &&
+                endShown atEnd &&
+                scrollCursorIn atEnd == some (later.size - 1))
+              s!"before {before}; chunked {chunked}; whole {whole}; in region {inRegion}; input {input}; at end {atEnd}; lines {lines}; later {later}" },
+    { name :=
+        "agent-start puts the conversation view's cursor at the start of the input region, and the first reply is followed"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← started session do
+            return false
+          sized session
+          let input ← inputOf session
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          batched session fake [.event (.chunk (some "msg-1") (manyLines "m" 24))]
+          let after ← scrollOf session
+          let lines ← conversationLines session
+          unless ← stopped session do
+            return false
+          saw (says input "head 0," && scrolls after lines && endShown after)
+              s!"input {input}; after {after}; lines {lines}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1903,6 +2130,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     refusalChecks context packages ++ [closingCheck context packages] ++
     incrementalChecks context packages ++ renderedChecks context packages ++
     toolCallChecks context packages ++ navigationChecks context packages ++
-    followChecks context packages ++ inputChecks context packages ++ historyChecks context packages
+    followChecks context packages ++ inputChecks context packages ++
+    historyChecks context packages ++ autoscrollChecks context packages
 
 end AcpTest.Linked

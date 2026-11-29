@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation
+import Acp.Generated.Follow
 import Acp.Permissions
 import Acp.Table
 import AcpTest.Check
@@ -191,6 +192,23 @@ region's; for `input <n>`, `n` bytes into the region; for `marker`, on the
 marker's last byte, one before the region. -/
 def cursorToRow : String :=
   "test-cursor-to-row"
+
+/-- The name of the check's command that says, in the echo area, the
+focused view's scroll: `scroll: top <row>:<column>, rows <k>, end shown
+<true|false>, cursor <row>`. `top` is its scroll anchor's point, `k` the
+number of rows the view shows from it, `end shown` whether the
+transcript's last row, the row that holds its last byte, is one of them
+(`Acp.Generated.Follow.shown` of their starts), and `cursor` its cursor's
+row; `scroll: not laid out` for a view that is not. -/
+def scrollProbe : String :=
+  "test-probe-scroll"
+
+/-- The name of the check's command that places the focused view's scroll
+anchor at the start of the row its words name, or, for `marker`, at the
+input region's marker's start (`Target.scrollTo`), its cursor left where
+it is. -/
+def scrollTo : String :=
+  "test-scroll-to"
 
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's input region: `input: from <generated part's end>, length
@@ -387,7 +405,11 @@ extents record of the conversation `n`, or the focused buffer's;
 focused buffer's text revision and its edits since a revision;
 `test-cursor-to-row <row|end|input [n]|marker>` and `test-probe-cursor`,
 which place the focused view's cursor on a row, the transcript's last line,
-into the input region or on the marker's last byte, and say its row; `test-probe-head`, which
+into the input region or on the marker's last byte, and say its row;
+`test-probe-scroll` and `test-scroll-to <row|marker>`, which say the focused
+view's scroll anchor, how many rows it shows and whether the transcript's
+last row is among them, and place the anchor on a row or at the marker's
+start, the cursor left as it is; `test-probe-head`, which
 says the byte its cursor's head is at; `test-probe-register`, which says
 the unnamed register, line-wise or not, and its text; `test-probe-parts [face]`,
 which says the focused buffer's spans, or those of one face, links and
@@ -536,6 +558,35 @@ def probePackage : Package :=
               return
           Jumps.placeCursor call.target.window.id offset
       exCommand cursorToRow cursorToRow (takes := .text)
+      commandWith scrollProbe fun call => do
+          let id := call.target.window.buffer
+          let text := call.target.buffer.text
+          let (_, transcriptEnd) ←
+            Acp.Generated.followedLines id text Acp.Conversation.Input.markerBytes
+          let last := (transcriptEnd.getD (← text.byteLength)) - 1
+          let anchor ← call.target.anchor
+          let top ← text.pointOf anchor.offset
+          let row ← Acp.Generated.cursorRow call.target.window.id text
+          let said ←
+            call.target.onArea fun area => do
+                let rows ← area.rows anchor.offset
+                let lastStart ← area.rowStart last
+                let shown := Acp.Generated.Follow.shown (rows.map (·.start)) lastStart
+                return s!"scroll: top {top.row}:{top.column}, rows {rows.size}, end shown {shown}, cursor {(row.map toString).getD "none"}"
+          message (said.getD "scroll: not laid out")
+      commandWith scrollTo fun call => do
+          let id := call.target.window.buffer
+          let text := call.target.buffer.text
+          let offset ←
+            match wordsOf call with
+            | ["marker"] =>
+              pure ((← id.generatedEnd text) - Acp.Conversation.Input.markerBytes)
+            | [word] =>
+              text.offsetOf ⟨word.toNat?.getD 0, 0⟩
+            | _ =>
+              return
+          call.target.scrollTo offset
+      exCommand scrollTo scrollTo (takes := .text)
       commandWith inputProbe fun call => do
           let id := call.target.window.buffer
           let text := call.target.buffer.text

@@ -36,8 +36,9 @@ its name, so this module imports nothing of the crate's binding
   location cannot run commands, and an agent name nobody registered
   (`Acp.defaultAgent`, `claude-code`, unless config replaced it). Otherwise
   it makes the conversation and its buffer, shows it where the display
-  rules say for the opener `agent-start`, and starts the job
-  `agent-session` keyed `agent-session <n>`.
+  rules say for the opener `agent-start`, its cursor at the start of the
+  input region, and starts the job `agent-session` keyed
+  `agent-session <n>`.
 - **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
@@ -172,7 +173,13 @@ Around each write, a view whose cursor is on the transcript's last line
 follows the transcript's end; one in the input area, on the marker's row
 or in the region, stays where it was against the region; every other keeps
 its cursor's row, clamped to the transcript (`Acp.Generated.keepingCursors`,
-its `trailer` the marker). Closing it cancels the session's job and drops
+its `trailer` the marker). A view that follows, on the last line or in the
+input area, also has its scroll placed so that the transcript's newest row
+is shown, and every other keeps its top row (agent-chat-interface phase 9,
+`Acp.Generated`'s "What a view shows"). `agent-start`, and a resume into a
+new buffer, put the cursor of the view that shows the buffer at the start
+of the input region (`displayInRegion`), so it follows from the session's
+first output. Closing it cancels the session's job and drops
 its conversation and its record (`BuffersApi.Closing`); the region's
 unsent text goes with it.
 
@@ -336,7 +343,10 @@ each from the document the buffer keeps for it
 the transcript then the input region's marker, so the region is never
 written. A view whose cursor is on the transcript's last line follows its
 end, one in the input area stays where it was against the region, and
-every other keeps its cursor's row, clamped to the transcript. -/
+every other keeps its cursor's row, clamped to the transcript. A view that
+follows, on the last line or in the input area, also has its scroll placed
+so that the transcript's newest row is shown, and every other keeps its
+top row. -/
 def redraw (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
   let some index := conversation.buffer | return
   let id : BufferId := ⟨index⟩
@@ -592,6 +602,16 @@ def startingWorkspace (call : Call) : EditorM (Except String Workspace) := do
   | none, root =>
     return .error s!"{startName}: no workspace of {project.name} is at {root.getD ""}"
 
+/-- Displays the new conversation buffer `id` for the command `opener` acting
+on the view `asking` (`BufferId.display`), with the cursor of the view it is
+shown in at the start of the input region, so that view follows the
+session's output from its first and the user can type at once (the module
+docs, "The buffer"). -/
+def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : EditorM Unit := do
+  let .ok view ← id.display asking opener | return
+  let .ok text ← id.text | return
+  Jumps.placeCursor view (← id.generatedEnd text)
+
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
   let workspace ←
@@ -621,7 +641,7 @@ def startCommand (call : Call) : EditorM Unit := do
     update number (·.noted s!"{startName}: {refusal.describe}")
   | .ok () =>
     pure ()
-  discard <| id.display call.target.window.id startName
+  displayInRegion id call.target.window.id startName
 
 /-- The conversation of `call`'s buffer, or what `name` says when it is
 none's. -/
@@ -874,7 +894,11 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
     update record.id (·.noted s!"{visitName}: {refusal.describe}")
   | .ok () =>
     pure ()
-  discard <| id.display call.target.window.id visitName
+  -- Into a buffer that exists already, each view stays where it was left.
+  if buffer?.isSome then
+    discard <| id.display call.target.window.id visitName
+  else
+    displayInRegion id call.target.window.id visitName
 
 /-- `agent-visit [id]` (the module docs). -/
 def visitCommand (call : Call) : EditorM Unit := do

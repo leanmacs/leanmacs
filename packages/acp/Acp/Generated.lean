@@ -1,6 +1,8 @@
+import Acp.Generated.Follow
 import Editor.Api
 import Editor.Jumps
 import Editor.RichText
+import Editor.Scroll
 
 /-!
 # A buffer whose text acp generates
@@ -26,6 +28,53 @@ input area and is not moved by that rule: in the tail, the core keeps its
 offset within the tail across the write, and in the trailer it keeps its
 distance from the generated part's end, which the trailer, rewritten only
 whole, keeps too.
+
+The sort of the views, and the arithmetic below, are the pure rules of
+`Acp/Generated/Follow.lean`; this module reads the views and places them.
+
+## What a view shows
+
+After a write, and after the loop's follow before the next scene
+(`Loop.followed`, `Scroll.follow`, which this leaves as it is and runs
+before):
+
+- The **transcript's last row** is the visual row that holds its last byte,
+  `transcriptEnd - 1`, the transcript's final line feed; on a buffer with
+  no tail, the text's last byte.
+- **A view shows the newest output** when that row's start
+  (`Scroll.Area.rowStart`) is the start of one of the rows it shows from its
+  anchor (`Scroll.Area.rows`).
+- **A view keeps its scroll position** when its anchor is at the same row
+  and column of the text as before the write.
+
+A view that follows, one whose cursor is on the transcript's last line or
+in the input area (the region or the trailer), has its scroll anchor kept
+when it shows the newest output, the least movement, and otherwise placed
+so that the row of the later of its cursor and the transcript's last byte
+is its last row (`Scroll.lineTo .bottom`): for a view in the input area
+that is its cursor's row, the transcript's last row above it, and for one
+on the last line that line's last row, the cursor at its start above it.
+The loop's follow then holds the cursor and the margin as it always does.
+When the rows from the transcript's last row to the cursor's do not fit
+the view (a draft taller than the view, or one line taller than it), the
+cursor's row wins, as it does for every view. A view with no text rows (no
+rectangle, or no height above its bottom row) is not asked about, so no
+snapshot is taken and no request made for it, as the loop's follow skips
+it.
+
+Every other view keeps its top row as it keeps its cursor's: its anchor's
+point is read before the write and the anchor put back after it at that
+row, clamped to the last line, and that column, clamped to the row's
+length. A rewrite of the range that holds the anchor, which sends it to the
+range's start, a chunk's splice or a whole write, so moves neither the top
+row nor the cursor. It is the row rule the cursor keeps: when the header
+gains a row above the view, both keep their row numbers. It holds for every
+buffer written here, the permission queue and the agents list too.
+
+Its cost: per following view with rows, one snapshot and two to four
+display requests; per kept view, two text requests to read its anchor and
+up to three to put it back. A refusal of a scroll read or placement (a
+given-up marker) is dropped for that view, as the loop's follow drops it.
 -/
 
 namespace Acp.Generated
@@ -59,14 +108,64 @@ def followedLines (id : BufferId) (text : TextId) (trailer : Nat) : EditorM (Nat
   else
     return (← text.lineCount, none)
 
+/-- The point of the scroll anchor of the view `view`, if it has one that
+was not given up. -/
+def anchorPoint (view : ViewId) (text : TextId) : EditorM (Option Point) := do
+  let some target := (← editorState).target? view | return none
+  match ← observing target.anchor with
+  | .ok anchor =>
+    return some (← text.pointOf anchor.offset)
+  | .error _ =>
+    return none
+
+/-- Places the scroll anchor of the kept view `view` back at `point`, its
+point before the write, its row clamped to the `count` lines and its
+column to that row's length (`Follow.keptPoint`, the module docs). A
+refusal is dropped. -/
+def keepAnchor (view : ViewId) (text : TextId) (count : Nat) (point : Point) : EditorM Unit := do
+  let some target := (← editorState).target? view | return
+  let row := min point.row (count - 1)
+  let start ← text.offsetOf ⟨row, 0⟩
+  let (row, column) :=
+    Follow.keptPoint row point.column count ((← text.motion .lineEnd start) - start)
+  let offset ←
+    (observing (text.offsetOf ⟨row, column⟩)).map fun placed => placed.toOption.getD start
+  discard <| observing (target.scrollTo offset)
+
+/-- Has the following view `view` show the newest output (the module docs,
+"What a view shows"): with its anchor kept when the row that holds `last`,
+the transcript's last byte, is among the rows it shows, and otherwise
+placed so that the row of the later of its cursor and `last` is its last
+row (`Scroll.lineTo .bottom`). A view with no text rows is not asked
+about, and a refusal is dropped. -/
+def showNewest (view : ViewId) (last : Nat) : EditorM Unit := do
+  let state ← editorState
+  let some rect := state.rect? view | return
+  if rect.height ≤ state.bottomRow view then
+    return
+  let some target := state.target? view | return
+  let some head ← cursorHead view | return
+  discard <|
+      observing <|
+      target.onArea fun area => do
+        let anchor ← target.anchor
+        let rows ← area.rows anchor.offset
+        if Follow.shown (rows.map (·.start)) (← area.rowStart last) then
+          return
+        if let some offset← Scroll.lineTo .bottom area (Follow.target head last) then
+          target.scrollTo offset
+
 /-- Runs `write` on the buffer `id` with each of its views keeping its
-cursor's row, clamped to the text `write` leaves (the module docs): with
-`follow`, a view whose cursor is on the last line, or the empty row after
-it, moves to the new last line. On a buffer with an editable tail the
-lines are those before the generated part's last `trailer` bytes, and a
-view whose head is at or after them is in the input area: one in the tail
-is left where the core keeps it, and one in the trailer keeps its distance
-from the generated part's end. Nothing for a buffer there is none of. -/
+cursor's row and its top row, clamped to the text `write` leaves (the
+module docs): with `follow`, a view whose cursor is on the last line, or
+the empty row after it, moves to the new last line. On a buffer with an
+editable tail the lines are those before the generated part's last
+`trailer` bytes, and a view whose head is at or after them is in the input
+area: one in the tail is left where the core keeps it, and one in the
+trailer keeps its distance from the generated part's end. A view that
+follows, on the last line or in the input area, then has its scroll placed
+so that the transcript's newest row is shown. Nothing for a buffer there is
+none of. -/
 def keepingCursors (id : BufferId) (follow : Bool) (write : EditorM Unit) (trailer : Nat := 0) :
     EditorM Unit := do
   let .ok text ← id.text | return
@@ -76,27 +175,47 @@ def keepingCursors (id : BufferId) (follow : Bool) (write : EditorM Unit) (trail
   let mut followers := #[]
   let mut kept := #[]
   let mut trailing := #[]
+  let mut region := #[]
   for window in state.windows.filter (·.buffer == id) do
     if let some head← cursorHead window.id then
-      if transcriptEnd.any (· ≤ head) then
-        if head < generatedEnd then
-          trailing := trailing.push (window.id, generatedEnd - head)
-      else
-        let row := (← text.pointOf head).row
-        if follow && row + 1 ≥ count then
-          followers := followers.push window.id
+      let row ←
+        if Follow.inInput head transcriptEnd then
+          pure 0
         else
-          kept := kept.push (window.id, row)
+          pure (← text.pointOf head).row
+      match Follow.kind follow head row count transcriptEnd generatedEnd with
+      | .region =>
+        region := region.push window.id
+      | .trailer back =>
+        trailing := trailing.push (window.id, back)
+      | .follows =>
+        followers := followers.push window.id
+      | .kept row =>
+        kept := kept.push (window.id, row, ← anchorPoint window.id text)
   write
-  let (count, _) ← followedLines id text trailer
+  let (count, transcriptEnd) ← followedLines id text trailer
   let generatedEnd ← id.generatedEnd text
   let last ← text.offsetOf { row := count - 1, column := 0 }
   for view in followers do
     Jumps.placeCursor view last
-  for (view, row) in kept do
+  for (view, row, _) in kept do
     Jumps.placeCursor view (← text.offsetOf ⟨min row (count - 1), 0⟩)
   for (view, back) in trailing do
     Jumps.placeCursor view (generatedEnd - back)
+  for (view, _, point?) in kept do
+    if let some point := point? then
+      keepAnchor view text count point
+  let following := followers ++ trailing.map (·.1) ++ region
+  if following.isEmpty then
+    return
+  let lastByte ←
+    match transcriptEnd with
+    | some transcriptEnd =>
+      pure (transcriptEnd - 1)
+    | none =>
+      pure ((← text.byteLength) - 1)
+  for view in following do
+    showNewest view lastByte
 
 /-- Writes the buffer `id` whole from `rich` (`BufferId.setRichText`), each
 view keeping its row (`keepingCursors`, the module docs). -/

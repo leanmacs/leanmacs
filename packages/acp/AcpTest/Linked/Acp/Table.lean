@@ -32,7 +32,9 @@ rest.
   process's turn 1 is in flight, though turn 1 ended before the restart,
   and stalled at the stall timeout. A session resumed into a new buffer
   ends with an empty editable input region after its marker, as a started
-  one does (agent-chat-interface phase 7's criterion 1, on resume).
+  one does (agent-chat-interface phase 7's criterion 1, on resume), the
+  view's cursor at the region's start (phase 9, `agent-start`'s placement
+  on resume).
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
@@ -395,7 +397,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             saw (working == line "Run the tests" && before == working && stalled == line "unknown")
                 s!"working {working}; before {before}; stalled {stalled}" },
     { name :=
-        "a session resumed into a new buffer ends with an editable input region: empty, after the marker, at the text's end"
+        "a session resumed into a new buffer ends with an editable input region: empty, after the marker, at the text's end, the cursor at its start"
       run := do
         let model ← IO.mkRef files
         unless ← beforeRestart context packages model false do
@@ -416,6 +418,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             let start := numberAfter probed "from "
             saw
                 (start.isSome && start == numberAfter probed "length " && regionHolds probed "" &&
+                  says probed "head 0," &&
                   area == #["-- prompt: "] &&
                   lines.extract 5 13 == resumedLines &&
                   regionHolds typed "hi" &&

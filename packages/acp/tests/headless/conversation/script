@@ -15,6 +15,9 @@
 # toggles the call's fold, which leaves the text as it was; a cancel with
 # no turn in flight says so; and a stop ends the session. The buffer ends
 # with the input region's marker, `-- prompt: `, after the transcript.
+# `agent-start` puts the cursor at the start of the input region, so the
+# view's selection is at the text's end, and the mode line's position on the
+# marker's row, until `/Edit` moves it.
 
 reload
 settle
