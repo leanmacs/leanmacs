@@ -249,7 +249,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   session's workspace and the major mode `agent-conversation` (`activate`,
   `next-item` and `previous-item`, and the localleader's `p`, `c`, `k`,
   `]`, `[` and `y`; `toggle` is the core's folds
-  mode's, since every tool call is a foldable range), and shown where the display
+  mode's, since every tool call is a foldable range, and `next-link` and
+  `previous-link`, with `activate` on a link, are the core's links mode's,
+  whose keymaps go first in a buffer with links), and shown where the display
   rules say for the opener `agent-start`. It is ordinary buffer text, so
   evil's motions and search work in it. A view whose cursor is on the last
   line follows the end; every other keeps its row. Closing it stops the
@@ -294,8 +296,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   the `.app` or run the `.command` it names. A prompt-injected agent's
   `[README.md](file:///tmp/x.command)` hides its destination behind its
   text, and a file the agent wrote has no quarantine flag. An `https` or
-  `mailto` link is still a URL; showing a URL's destination before it is
-  opened is phase 6's, with following links.
+  `mailto` link is a URL in the document, and the description the view is
+  handed asks before it opens one (`Rendered.described`; phase 6,
+  "Following references and links", below).
   `acp` keeps one document an item on the buffer, under `item <i>`
   (`Buffer.documents`, which no rich-text write drops), and extends it on
   a chunk (`Acp/Conversation/Rendered.lean`, `step`), so a streamed reply
@@ -314,8 +317,7 @@ service alone: its setup (`Acp.setup`) registers what follows.
   `agent.turn-marker`), none setting a family, so the header stays
   monospace. Markdown faces stay out of tool output, which is never
   rendered as Markdown (below), and out of the input area (phase 7).
-  Following a `path:line` reference or a link through the jump list is
-  phase 6's.
+  Following a `path:line` reference or a link is phase 6's, below.
 - **Tool calls fold, show their output in place, and link**
   (agent-chat-interface phase 3; `Acp/Conversation/View.lean`,
   `toolCallRich`, `permissionRich`):
@@ -356,7 +358,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
     placeholder holds no link (the core hides links under a shown fold),
     so `RET` there runs the mode's `activate`, `agent-follow-call`, which
     follows the same target the same way. `path:line` text inside tool
-    output is not linked yet (phase 6).
+    output is linked by phase 6 (below); the summary row keeps this
+    absolute-only rule.
   - **A permission's options answer it.** While a request is pending each
     option's name in `[…]` is a span running `agent-answer` with the item's
     own ticket and the option's id, the same checks, order and origin
@@ -404,6 +407,70 @@ service alone: its setup (`Acp.setup`) registers what follows.
     the items' starts from the extents record, or a fresh render's when it
     is missing or stale (`Redraw.startsFor`), the documents the buffer
     keeps (`Rendered.kept`) and the view's own folds, so no command renders.
+- **Following references and links** (agent-chat-interface phase 6;
+  `Acp/Conversation/References.lean`, `Acp/Conversation/OpenUrl.lean`).
+  The conversation adds no binding for links: the keys are the core's
+  links mode's, which goes first in a buffer with links, and the input
+  scheme's jump back:
+
+  | Key (test scheme / Vim) | Role | Command | What it does |
+  |---|---|---|---|
+  | `M-n` / `] l` | `next-link` | `link-next` | the cursor to the first byte of the next followable span; a folded call's output is skipped |
+  | `M-p` / `[ l` | `previous-link` | `link-previous` | the same, backwards |
+  | `RET` on a span | `activate` | `link-follow` | a location visited as a jump; a URL asks `Open <url>? (y or n) ` (`agent-open-url`, `agent-open-url-confirm`); a command run |
+  | `RET` off a span | `activate` | `agent-follow-call` | the tool call's location (phase 3) |
+  | — / `C-o` | the scheme's jump back | `jump-backward` | back to the conversation after a followed location |
+
+  - **What is linked, and where.** One rule, the core's
+    `Markdown.references` ([text-and-display.md](text-and-display.md),
+    "Rendered markdown, as built"), reads every reference in a
+    conversation: a bare `http(s)://` token, a `path:line[:column]` token,
+    and the `path:line[:column]` that starts a `path:line:text` token, a
+    grep or ripgrep `-n` line's shape. In prompts and messages it is the
+    rendered-markdown view's (prose and code spans, never fenced code),
+    beside the Markdown links. In a tool call it reads each shown row of a
+    text of the call's output (`References.outputLinks`, through the
+    default view's `textRows`), at the row's offsets: not the summary row,
+    whose place keeps phase 3's absolute-only rule, not a diff's rows,
+    which are file content, not the hidden-lines row, and not the
+    permissions queue's plain lines. Compile's matcher is not reused: it
+    is an implementation package's, which the three-layer rule keeps acp
+    from importing, and is built for a compilation buffer's sites.
+  - **A relative path resolves against the workspace root.** An ACP
+    session's working directory is its workspace root, since acp starts
+    the agent there, so `cargo`'s `src/main.rs:4:18` and a relative grep
+    line name files under it, in output as in prose. The reader hands the
+    view the root as data (`ToolCallShown.root`,
+    `conversation.location.root?`); with none, a relative reference is not
+    linked and an absolute one is. A `..` that leaves the root is allowed:
+    following only visits a file in the editor, as an absolute path in the
+    same output could.
+  - **Never the system opener for a path.** A recognised `path:line` is a
+    `.location`, visited through `Jumps.goTo`, which records the
+    conversation's place on the window's jump list, so `C-o` returns the
+    cursor to the reference. A bare `file:` token in output is not linked
+    at all, and prose keeps phase 2's `file:` rule.
+  - **An agent's URL is shown and confirmed before it is opened.** Every
+    `.url` target of agent-derived text, a rendered prompt's or message's
+    description (`Rendered.described`) and a tool output's references, is
+    made the command `agent-open-url <url>` (`References.guardUrls`).
+    Following it refuses a text the system opener would not be handed and
+    otherwise asks `Open <url>? (y or n) `, the whole destination,
+    whatever the link's text said; `y` or `yes`, trimmed, in any case,
+    opens it through the core's `url-open` exactly as before, any other
+    answer says `agent-open-url: did not open <url>`, and a cancel runs
+    nothing. A bare URL whose text is its destination is confirmed too:
+    one rule, one extra key, no look-alike reasoning. Echoing the
+    destination on landing was rejected: `link-next` is the core's and
+    says nothing on landing, and an echo would not stop a `RET`. A config
+    view's own links are not rewritten; one that wraps the rendered
+    description keeps the guarded targets. A scheme reference
+    (`rdm:task/x`) is left as it is, since its resolver acts inside the
+    editor.
+  - **Moves** never wrap and are no jumps, and a link whose start a shown
+    fold holds is passed over, so a folded call's output is reached once
+    `TAB` unfolds it (the core's rules, `Editor/Links.lean`); following a
+    location is a jump.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
@@ -453,6 +520,12 @@ service alone: its setup (`Acp.setup`) registers what follows.
   `C-c [` walking `code.md`'s four fences and revealing a folded one, each
   landing read as the cursor's byte, and `C-c y` putting the rust block
   line-wise in the unnamed register and refusing an indented block;
+  `followChecks`: `M-n` and `M-p` walking a message's link and reference
+  and a call's two output references in order, passing over the folded
+  call's output, `RET` on each reference opening its file on its line and
+  the jump back (`test-jump-back`, the call `C-o` makes) returning the
+  cursor to it, and `RET` on the message's link showing
+  `Open https://example.com? (y or n) `;
   in `AcpTest/Linked/Acp/Permissions.lean`, `optionSpanChecks`: an
   option's span hands the fake exactly the answer typing `agent-answer`
   does, and answers only its own request; and, in
@@ -469,12 +542,18 @@ service alone: its setup (`Acp.setup`) registers what follows.
   the default view's (`AcpTest.defaultViewChecks`: each header field's and
   a turn's end's face, a message the description it is handed and a
   prompt the same behind `> `, and a tool call's fold, faces, cut output,
-  hidden-lines span and location span, and a pending permission's option
-  spans); the rendering's (`AcpTest.renderedChecks`,
+  hidden-lines span and location span, its output's references resolved
+  against the root and a URL guarded, and a pending permission's option
+  spans); the reader handing a call the root (`AcpTest.renderChecks`);
+  the rendering's (`AcpTest.renderedChecks`,
   on the stepped loop over the models: a streamed reply's document after
   each chunk the core's own chain's, and an agent's `file:` links, in a
-  prompt and a message, locations and never URLs); the core's rendering of
-  `file:` links by its options (`ModelTest.markdownTargetChecks` and
+  prompt and a message, locations and never URLs, and the description
+  handed the view holding no URL target); the guard and the output's
+  references (`AcpTest.referencesChecks`); the confirmation, the URL at
+  `url-open` on `y` alone (`AcpTest.openUrlChecks`); the core's rendering of
+  `file:` links by its options and its reference rule, the
+  `path:line:text` form among it (`ModelTest.markdownTargetChecks` and
   `markdownLinkChecks`); the core's rendering of the recorded
   reply (`ModelTest.markdownReplyChecks`); and the headless fixture
   `packages/acp/tests/headless/conversation/`, run stepped only, since

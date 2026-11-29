@@ -2220,7 +2220,10 @@ core calls (`lean/Editor/Markdown/`).
   text kept. Text an agent wrote is rendered so, since a link's text hides
   its destination: a conversation's prompts and messages
   ([agent-hosting.md](agent-hosting.md), "Messages and prompts render as
-  Markdown").
+  Markdown"). A conversation also confirms every other URL before it is
+  opened, `Open <url>? (y or n) `, which is acp's, not the renderer's
+  ([agent-hosting.md](agent-hosting.md), "Following references and
+  links").
 - **Folds.** Each heading is a foldable range from its text to the start of
   the next heading of the same or a higher level, or to the end, keyed
   `heading <n>` by its ordinal, its placeholder its text in its heading face
