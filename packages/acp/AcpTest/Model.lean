@@ -55,7 +55,8 @@ test modules and runs their checks:
   keeps, extends or renders, a streamed reply's document after each chunk
   the core's chain's with its count of block renders, documents kept apart
   by index, a refused parse dropping its document, a prompt and a message
-  of one text rendered alike, and what `kept` reads
+  of one text rendered alike, what `kept` reads, and an agent's `file:`
+  links made locations, never URLs for the system opener
   (`Acp/Conversation/Rendered.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);

@@ -21,11 +21,21 @@ field as data (`Rendered`, `Acp/Conversation/Render.lean`).
   streamed reply's is after a chunk (`Conversation.apply`'s `.chunk` only
   appends), is extended by the rest (`Markdown.appendDocument`), so only
   its tail's blocks render again, counted by `Doc.rendered`; any other, or
-  none, is rendered whole (`Markdown.renderDocument`), with the
-  conversation's root, against which a `path:line` resolves. A document
+  none, is rendered whole (`Markdown.renderDocument`) with `options`. A document
   whose source is a prefix of the text is always a correct start, since
   extending it describes what rendering the whole text does, so a stale
   one, after a resume into the buffer, is harmless.
+- **Agent text launches nothing** (`options`). An item is rendered with
+  the conversation's root, against which a `path:line` resolves, and with
+  a `file:` URL followed as the location of its path (`FileUrls.location`,
+  `Editor/Markdown/Target.lean`, "A `file:` URL"): following one opens the
+  file in the editor, and never hands the URL to the system opener, which
+  could start the program or run the script it names. The messages are
+  the agent's text, a replayed user's message comes over the agent's
+  stream too, and a prompt is rendered as a message is, while a link's text
+  hides its destination. The document keeps the option, so an extended one
+  follows its tail's links alike. Any other URL (`https`, `mailto`) is
+  still a URL.
 - **A refused parse** drops the item's document and answers none, so the
   reader shows the text as one plain line, as before the view rendered
   Markdown: a parse is refused before the declared grammars' registration
@@ -71,10 +81,17 @@ def step (held : Option Doc) (text : String) : Step :=
         .extend doc (RichText.bytes text doc.source.utf8ByteSize text.utf8ByteSize)
       else .render
 
-/-- Renders `text`, the item at `index`'s, as Markdown with the root `root`,
-from the document the buffer `id` keeps for it (`step`), and keeps the
-result; answers its description, or none with the item's document dropped
-when the parse was refused (the module docs). -/
+/-- The options an item's text is rendered with ("Agent text launches
+nothing", in the module docs): the conversation's root `root`, against
+which a `path:line` resolves, and a `file:` URL followed as the location of
+its path, never handed to the system opener. -/
+def options (root : String) : Options :=
+  { root := some ⟨root⟩, fileUrls := .location }
+
+/-- Renders `text`, the item at `index`'s, as Markdown with `options`, from
+the document the buffer `id` keeps for it (`step`), and keeps the result;
+answers its description, or none with the item's document dropped when the
+parse was refused (the module docs). -/
 def renderItem (id : BufferId) (root : String) (index : Nat) (text : String) :
     EditorM (Option RichText) := do
   let key := itemKey index
@@ -85,7 +102,7 @@ def renderItem (id : BufferId) (root : String) (index : Nat) (text : String) :
     | .extend doc more =>
       Markdown.appendDocument doc more
     | .render =>
-      Markdown.renderDocument text { root := some ⟨root⟩ }
+      Markdown.renderDocument text (options root)
   match made with
   | .ok doc =>
     discard <| id.keepDocument key (some doc)

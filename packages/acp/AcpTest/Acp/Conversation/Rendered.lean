@@ -29,8 +29,11 @@ with each tail's canned layers), its count of block renders
 document's (agent-chat-interface phase 2's **criterion 5**); a document at
 another index is kept apart; a text with no answer answers none and drops
 its index's document; a prompt and a message of one text are rendered
-alike (**criterion 2**, acp's half); and `kept` gives a document's
-description only when its source is the item's text. The test driver's
+alike (**criterion 2**, acp's half); `kept` gives a document's
+description only when its source is the item's text; and an agent's
+`file:` links (`agent-file-links.md`), in a prompt and a message, link to
+their paths' locations and none to a URL the system opener is handed, an
+`https` link still to its URL (`Rendered.options`). The test driver's
 root, `AcpTest/Model.lean`, runs them.
 -/
 
@@ -72,7 +75,10 @@ def keepAnswer (conv : BufferId) (answer : Option Editor.RichText) : EditorM Uni
   at all kept as `alike`;
 - `kept`: `view.md` rendered as item 0, then whether `kept` gives item 0 a
   description in a conversation whose item 0 has that text, as `kept`, and
-  in one whose item 0 has another, as `other-kept`. -/
+  in one whose item 0 has another, as `other-kept`;
+- `files`: a conversation of a prompt and a message of
+  `agent-file-links.md`'s text rendered whole (`renderItems`), kept as
+  items 0 and 1. -/
 def renderedCommands : List (String × Dispatched) :=
   let root := example1.root
   [("stream", fun call => do
@@ -115,6 +121,13 @@ def renderedCommands : List (String × Dispatched) :=
       let other ← Rendered.kept conv (holding #[.message (some "msg-1") "Another text.\n"])
       discard <| conv.setValue "kept" (.bool (same 0).isSome)
       discard <| conv.setValue "other-kept" (.bool (other 0).isSome)
+      return none),
+    ("files", fun call => do
+      let some conv ← convBuffer call | return none
+      let text := Test.Markdown.agentFileLinks.source
+      discard <|
+          Rendered.renderItems conv (holding #[.prompt text none, .message (some "msg-1") text])
+            #[0, 1]
       return none)]
 
 /-- A driver whose window shows an empty buffer, with each of
@@ -126,7 +139,8 @@ def renderedDriver : Option TestDriver :=
     {
       dispatchKeys
         [("C-c s", invoke "stream"), ("C-c c", invoke "chunk"), ("C-c o", invoke "other"),
-          ("C-c u", invoke "unknown"), ("C-c a", invoke "alike"), ("C-c k", invoke "kept")]
+          ("C-c u", invoke "unknown"), ("C-c a", invoke "alike"), ("C-c k", invoke "kept"),
+          ("C-c f", invoke "files")]
         renderedCommands with
       registered := { languages := Language.shipped.toList } }
   let model := { editorModel with syntaxTree := { once := Test.Markdown.canned } }
@@ -148,14 +162,29 @@ def keptAt (driver : TestDriver) (index : Nat) : Option Doc :=
 def convValue (driver : TestDriver) (name : String) : Option Value := do
   driver.loop.state.value? (← driver.loop.state.findBuffer "conv") name
 
+/-- The target of `doc`'s link over exactly the text `shown`, if any. -/
+def linkOver (doc : Doc) (shown : String) : Option LinkTarget :=
+  let description := doc.description
+  (description.links.find? fun link =>
+        RichText.bytes description.text link.start link.stop == shown).map
+    (·.target)
+
+/-- Whether `target` is a URL in the `file` scheme, in any case: one the
+system opener would be handed. -/
+def fileUrl (target : LinkTarget) : Bool :=
+  match target with
+  | .url url => url.toLower.startsWith "file:"
+  | _ => false
+
 /-- The core's own chain over the stream, as the shipped language table
-draws a fence's captures and with the conversation's root: `stream-head.md`
-rendered from its canned layers, then each later chunk appended with its
-tail's (`Doc.extend`); each document on the way, the first included. -/
+draws a fence's captures and with the conversation's options
+(`Rendered.options`): `stream-head.md` rendered from its canned layers,
+then each later chunk appended with its tail's (`Doc.extend`); each
+document on the way, the first included. -/
 def coreChain : Array Doc :=
   let faces := facesOf (Language.shipped.toList.map (·.syntaxTree))
   let head :=
-    Markdown.render { root := some ⟨example1.root⟩, faces } Test.Markdown.streamHead.source
+    Markdown.render { Rendered.options example1.root with faces } Test.Markdown.streamHead.source
       Test.Markdown.streamHead.layers
   let tails := #[Test.Markdown.streamTail1, Test.Markdown.streamTail2, Test.Markdown.streamTail3]
   ((Test.Markdown.streamChunks.extract 1 4).zip tails).foldl
@@ -235,6 +264,21 @@ def renderedChecks : List Check :=
         saw
             ((driver.bind (convValue · "kept")) == some (.bool true) &&
               (driver.bind (convValue · "other-kept")) == some (.bool false))
-            "kept" }]
+            "kept" },
+    { name :=
+        "an agent's file: links, in a prompt and a message alike, link to their paths' locations and none to a URL the system opener is handed, and an https link still to its URL"
+      run := do
+        let driver := renderedFed "C-c f"
+        let docs := [0, 1].map fun index => driver.bind (keptAt · index)
+        let targets := docs.map fun doc => (doc.map fun doc => doc.description.links.map (·.target))
+        saw
+            (docs.all fun doc =>
+              doc.any fun doc =>
+                linkOver doc "README.md" == some (.location "/tmp/x.command" 0 0) &&
+                  linkOver doc "file:///tmp/y.command" == some (.location "/tmp/y.command" 0 0) &&
+                  linkOver doc "the diagram" == some (.location "/tmp/z.app" 0 0) &&
+                  linkOver doc "the guide" == some (.url "https://example.com/guide") &&
+                  !doc.description.links.any (fileUrl ·.target))
+            s!"{repr targets}" }]
 
 end AcpTest

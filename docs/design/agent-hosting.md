@@ -275,6 +275,16 @@ service alone: its setup (`Acp.setup`) registers what follows.
   language's highlighting, a table aligned by align-to stops and a link a
   followable span to its destination. The default returns it, a prompt's
   behind `> `, and a replayed user's message is shown as a prompt is.
+  **Agent text launches nothing**: every item is rendered with a `file:`
+  link made the location of its path (`Rendered.options`,
+  `fileUrls := .location`; [text-and-display.md](text-and-display.md),
+  "Rendered markdown, as built"), so following one opens the file in the
+  editor and never hands the URL to the system opener, which could start
+  the `.app` or run the `.command` it names. A prompt-injected agent's
+  `[README.md](file:///tmp/x.command)` hides its destination behind its
+  text, and a file the agent wrote has no quarantine flag. An `https` or
+  `mailto` link is still a URL; showing a URL's destination before it is
+  opened is phase 6's, with following links.
   `acp` keeps one document an item on the buffer, under `item <i>`
   (`Buffer.documents`, which no rich-text write drops), and extends it on
   a chunk (`Acp/Conversation/Rendered.lean`, `step`), so a streamed reply
@@ -342,7 +352,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   a turn's end's face, a message the description it is handed and a
   prompt the same behind `> `); the rendering's (`AcpTest.renderedChecks`,
   on the stepped loop over the models: a streamed reply's document after
-  each chunk the core's own chain's); the core's rendering of the recorded
+  each chunk the core's own chain's, and an agent's `file:` links, in a
+  prompt and a message, locations and never URLs); the core's rendering of
+  `file:` links by its options (`ModelTest.markdownTargetChecks` and
+  `markdownLinkChecks`); the core's rendering of the recorded
   reply (`ModelTest.markdownReplyChecks`); and the headless fixture
   `packages/acp/tests/headless/conversation/`, run stepped only, since
   through the CLI it would start the user's real adapter. It gets its
