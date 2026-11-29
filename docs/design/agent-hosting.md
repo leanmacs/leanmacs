@@ -207,16 +207,20 @@ service alone: its setup (`Acp.setup`) registers what follows.
   path the queue's answer shares ("Permissions, as built"), and the
   command a pending request's option span runs, with the ticket and the
   option's id as two arguments so an id is never split;
-  `agent-cancel` cancels the turn in flight; `agent-stop` cancels the
-  session's job by its key, ending its child; `agent-follow-call`, the
-  mode's `activate`, follows the location of the tool call on the cursor's
+  `agent-send-input` sends the input region's text as `agent-prompt` sends
+  a prompt, its refusals `agent-prompt`'s, and empties the region ("The
+  input region", below); `agent-cancel` cancels the turn in flight;
+  `agent-stop` cancels the session's job by its key, ending its child;
+  `agent-activate`, the mode's `activate`, runs `agent-send-input` with the
+  cursor in the input area and `agent-follow-call` anywhere else;
+  `agent-follow-call` follows the location of the tool call on the cursor's
   row as its span does; `agent-show-output <id>`, which a call's
   hidden-lines span runs, shows that call's output whole; and
   `agent-next-turn`, `agent-previous-turn`, `agent-next-code`,
   `agent-previous-code` and `agent-copy-code` move around the
   conversation and copy a code block ("Moving around a conversation",
-  below). Each but `agent-follow-call`, `agent-show-output` and those five
-  has an ex name. **No command, job or handler sends
+  below). Each but `agent-activate`, `agent-follow-call`,
+  `agent-show-output` and those five has an ex name. **No command, job or handler sends
   `session/set_mode` or a configuration option**: the session keeps the
   mode the user's Claude settings give it, and the buffer shows the mode
   the session reports, from `session/new` and each `current_mode_update`.
@@ -247,15 +251,19 @@ service alone: its setup (`Acp.setup`) registers what follows.
   answer to it is taken, both final, and a turn's end marks no ticket.
 - **The buffer** is read-only, named `*agent: <agent> <label>*`, in the
   session's workspace and the major mode `agent-conversation` (`activate`,
-  `next-item` and `previous-item`, and the localleader's `p`, `c`, `k`,
-  `]`, `[` and `y`; `toggle` is the core's folds
+  `next-item` and `previous-item`, and the localleader's `p`, `s`, `c`,
+  `k`, `]`, `[` and `y`; `toggle` is the core's folds
   mode's, since every tool call is a foldable range, and `next-link` and
   `previous-link`, with `activate` on a link, are the core's links mode's,
   whose keymaps go first in a buffer with links), and shown where the display
-  rules say for the opener `agent-start`. It is ordinary buffer text, so
-  evil's motions and search work in it. A view whose cursor is on the last
-  line follows the end; every other keeps its row. Closing it stops the
-  session (`BuffersApi.Closing`).
+  rules say for the opener `agent-start`. Its text is the transcript, then
+  the input region's marker row and the input region, the buffer's
+  editable tail ("The input region", below). It is ordinary buffer text, so
+  evil's motions and search work in it. The cursor rule is read over the
+  transcript: a view whose cursor is on the transcript's last line follows
+  its end, one in the input area stays where it was against the region,
+  where the core keeps it, and every other keeps its row. Closing it stops
+  the session (`BuffersApi.Closing`).
 - **The buffer, written item by item** (agent-chat-interface phase 1).
   It is written whole once, when `agent-start` makes it or a session is
   resumed into it, and after that spliced: each change rewrites only what
@@ -265,7 +273,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
   ([text-and-display.md](text-and-display.md), "The rich-text description,
   as built"). A chunk rewrites its message, a tool call or a request to
   see its output whole its item, a `usage`, `title` or `mode` event the
-  header, and a new item is appended at the end; nothing else's bytes are
+  header, and a new item is inserted at the transcript's end, before the
+  input region's marker (phase 7); nothing else's bytes are
   edited, and folding or unfolding a call writes nothing at all. What the buffer
   shows is kept as extents, the bytes and rows of the header and of each
   item as last written, in the unscoped store `acp-conversation-shown`
@@ -316,7 +325,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
   (`agent.header.agent`, `.root`, `.title`, `.mode`, `.usage`,
   `agent.turn-marker`), none setting a family, so the header stays
   monospace. Markdown faces stay out of tool output, which is never
-  rendered as Markdown (below), and out of the input area (phase 7).
+  rendered as Markdown (below), and out of the input region, which is
+  never rendered and holds no part (phase 7, "The input region", below).
   Following a `path:line` reference or a link is phase 6's, below.
 - **Tool calls fold, show their output in place, and link**
   (agent-chat-interface phase 3; `Acp/Conversation/View.lean`,
@@ -418,7 +428,7 @@ service alone: its setup (`Acp.setup`) registers what follows.
   | `M-n` / `] l` | `next-link` | `link-next` | the cursor to the first byte of the next followable span; a folded call's output is skipped |
   | `M-p` / `[ l` | `previous-link` | `link-previous` | the same, backwards |
   | `RET` on a span | `activate` | `link-follow` | a location visited as a jump; a URL asks `Open <url>? (y or n) ` (`agent-open-url`, `agent-open-url-confirm`); a command run |
-  | `RET` off a span | `activate` | `agent-follow-call` | the tool call's location (phase 3) |
+  | `RET` off a span | `activate` | `agent-activate` | the tool call's location (phase 3, `agent-follow-call`), or in the input area a send (phase 7) |
   | — / `C-o` | the scheme's jump back | `jump-backward` | back to the conversation after a followed location |
 
   - **What is linked, and where.** One rule, the core's
@@ -471,6 +481,96 @@ service alone: its setup (`Acp.setup`) registers what follows.
     fold holds is passed over, so a folded call's output is reached once
     `TAB` unfolds it (the core's rules, `Editor/Links.lean`); following a
     location is a jump.
+- **The input region** (agent-chat-interface phase 7;
+  `Acp/Conversation/Input.lean`, the commands in `Acp/Conversation.lean`).
+  A prompt is typed at the end of the conversation buffer, as claude-repl's
+  protected `claude> ` prompt was, as well as in the minibuffer
+  (`agent-prompt`, unchanged):
+
+  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
+  |---|---|---|---|
+  | `RET` / `RET` in the input area | `activate` | `agent-activate` → `agent-send-input` | sends the region's text, trimmed, as a prompt, and empties the region |
+  | `RET` / `RET` on the transcript | `activate` | `agent-activate` → `agent-follow-call` | as before; on a link the links mode's `link-follow` goes first |
+  | `C-c s` / `SPC m s` | localleader `s` | `agent-send-input` | the same send, wherever the cursor is |
+
+  - **The layout.** The generated part is the transcript (the header, its
+    empty row and the items, each ended by a line feed) followed by the
+    marker `-- prompt: `, with no line feed, under `agent.turn-marker`
+    (`Input.marker`, a constant of `acp`'s, not a view field, so no config
+    view can make it empty or end it with a line feed). The buffer's
+    editable tail ([text-and-display.md](text-and-display.md), "As built:
+    read-only buffers and an editable tail") starts at the marker's end:
+    `makeBuffer` gives the buffer a tail from 0, and the first write moves
+    it there. The input region is what the user types after the marker, on
+    its row and on any rows below. A marker on a row of its own would have
+    left an empty region as the empty row after the buffer's last line
+    feed, where a normal-state cursor cannot rest, and `A` and `o` on the
+    marker row would have inserted before the marker's generated line
+    feed; with no line feed, an empty region is reached with ordinary keys.
+  - **Editing.** The core's rules decide (phase 5's guard): `G A`, or `A`
+    on the marker row, types at the boundary, which is the tail's; `o` on
+    the marker row opens a row of its own; `cc`, `S`, `dd`, `I` and `0`
+    work on every input row after the first. Backspace at the region's
+    start, which would delete the marker's last byte, is refused, and so
+    are `cc`, `S`, `dd`, `I` and `i` on the marker row, each starting in the
+    marker; `d$` or `D` from the region's start clears that row. Any edit
+    of the transcript is refused, and one spanning the boundary is refused
+    whole. In insert state `RET` inserts a line break, so a prompt runs
+    over several rows; sending from insert state is `Escape` then `RET`.
+  - **The send** (`sendInputCommand`): the region's text, the text port's
+    slice from the generated part's end (`BufferId.generatedEnd`) to the
+    text's end, trimmed of surrounding ASCII whitespace
+    (`Input.promptOf?`), so a draft started with `o` sends without its
+    leading line feed. It goes through `agent-prompt`'s own path
+    (`sendPrompt`), so a refusal is the same text, prefix included:
+    `agent-prompt: the session is not open yet` or `agent-prompt: a turn
+    is in flight`; a blank region says `agent-prompt: no prompt`. Once the
+    order started, the prompt is shown in the transcript and the region is
+    emptied by an ordinary command edit from the boundary, which the guard
+    allows, leaving the cursor at the region's start. On any refusal the
+    region is left exactly as it was. `activate` sends with the cursor in
+    the input area, at or after the transcript's end (`Input.inInput`), so
+    on the marker's row or in the region; anywhere else it follows the
+    call. Links and folds are parts, which the core keeps in the generated
+    part, so no link is ever in the region and `RET` on one is the links
+    mode's.
+  - **No Markdown in the region.** The region is never handed to the
+    rendered-markdown view (`Rendered.renderItems` renders items only), the
+    core places no part in the tail, and the marker's span stops at the
+    boundary, so typed `**bold**` or `# heading` is drawn as plain text in
+    the buffer's default face.
+  - **Writes and cursors.** The redraw plans over the generated part's end
+    (`Redraw`'s `generatedLength`): `whole` writes the transcript and the
+    marker, a new item is inserted at the transcript's end, before the
+    marker, and the record agrees when its length and the marker's are the
+    generated part's, so a streamed chunk still writes its message alone.
+    No write reaches the region, so a draft survives every write, item by
+    item and whole. `Acp.Generated.keepingCursors` reads the follow rule
+    over the transcript, the generated part less its `trailer` (the
+    marker): a cursor on the transcript's last line follows its end, one in
+    the region stays where the core keeps it, at its offset within the
+    region, and one on the marker's row keeps its distance from the
+    region, so a user who just sent from normal state, whose cursor rests
+    on the marker's last byte, stays in the input area as the reply
+    streams in.
+  - **Store, reload and restart.** The region's text lives in the buffer's
+    text alone: neither the conversation store nor the extents record holds
+    it. A reload of config keeps the buffer, and with it the draft. The
+    session restore keeps no read-only buffer, so a restart loses the
+    draft with the conversation buffer, as it loses the transcript, and
+    `agent-visit` makes a new buffer with an empty region.
+  - **What builds on it.** The prompt history (phase 8) hooks
+    `sendInputCommand` and replaces the region's text with
+    `Input.regionOf` and `Input.replaceRegion`; autoscroll (phase 9)
+    changes `keepingCursors`.
+  - **Tests**: `AcpTest.inputChecks` (the marker, the input area and the
+    trim), `AcpTest.redrawChecks` (the plan over the generated part, its
+    incremental property with the marker), `AcpTest.Linked`'s
+    `inputChecks` (each criterion on the stepped host over `agents-api`'s
+    fake) and `resumeChecks`' check that a resumed session's new buffer
+    ends with an editable input region; the core's guard is
+    `ModelTest.editableTailChecks`', and `BufferId.generatedEnd`
+    `ModelTest.richTextTailChecks`'.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text

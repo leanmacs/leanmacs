@@ -1461,6 +1461,13 @@ package that writes output above a place to type can use it.
   loop's rollback restores the state, the boundary with it; and a raw
   write the owner makes inside `writing` does not move it, so an owner that
   edits the generated part by hand moves it with the setter.
+- **Where the boundary is read.** `BufferId.generatedEnd` is the generated
+  part's end, the offset the three writes take as the text's end: the
+  boundary, the text's end when the boundary is past it, and the text's end
+  on a buffer with no tail. An owner plans its writes over it.
+- **The first user** is `acp`'s conversation buffer, whose input region is
+  the tail after a generated marker row
+  ([agent-hosting.md](agent-hosting.md), "The input region").
 - **Parts are the generated part's.** Spans, stops, links, folds and
   indents describe the generated part. Nothing places them in the tail and
   no write moves one put there, as nothing moves them on an edit anywhere.
@@ -1472,8 +1479,8 @@ Pinned by `ModelTest.editableTailStateChecks` (the setter, the rule and the
 state halves' boundary, pure), `ModelTest.editReachChecks` (what the rule
 looks at of a request, pure), `ModelTest.editableTailChecks` (edits, undo,
 committed text and the owner's write, on the loop's driver over the
-models), `ModelTest.richTextTailChecks` (the three writes and the setter,
-on the stepped loop over the models) and `ApiCases.editableTailCases` (a
+models), `ModelTest.richTextTailChecks` (the three writes, the setter and
+`generatedEnd`, on the stepped loop over the models) and `ApiCases.editableTailCases` (a
 generated write and an undo of a tail edit, on the models and on the real
 text binding).
 
