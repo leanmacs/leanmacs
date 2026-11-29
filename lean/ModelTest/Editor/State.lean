@@ -64,11 +64,11 @@ import ModelTest.Support.Excerpt
 
 The model tests of `Editor/State.lean`: `windowOperationChecks`,
 `floatingWindowChecks`, `stateChecks`, `tabChecks`, `paddingChecks`,
-`heightChecks`, `titleChecks`, `readOnlyChecks`, `excerptBufferChecks`,
-`displayStateChecks`, `atPointStateChecks`, `keyHintStateChecks`,
-`richTextStateChecks` and `editableTailStateChecks`.
-`readOnlyChecks` and `excerptBufferChecks` also cover
-`Editor/Command/Dispatch.lean`, and `paddingChecks`, `heightChecks` and
+`heightChecks`, `titleChecks`, `readOnlyChecks`, `editableTailChecks`,
+`excerptBufferChecks`, `displayStateChecks`, `atPointStateChecks`,
+`keyHintStateChecks`, `richTextStateChecks` and `editableTailStateChecks`.
+`readOnlyChecks`, `editableTailChecks` and `excerptBufferChecks` also cover
+`Editor/Command/Dispatch.lean` and the loop's commit, and `paddingChecks`, `heightChecks` and
 `titleChecks` read the state through the loop; each is here because what it pins
 is the state's. The root module `ModelTest` runs them; its module doc says what
 each shows.
@@ -3565,6 +3565,134 @@ def readOnlyChecks : List Check :=
             (showing committed).bind (·.text) == some "abc" &&
               echoOf committed == some "ro is read-only" &&
               (showing elsewhere).bind (·.text) == some "z" }]
+
+/-- The command of the editable-tail checks called `name` that makes one
+edit of the window's text, `edit`. -/
+def tailEdit (name : String) (edit : TextId → TextM Unit) : String × Dispatched :=
+  (name, fun call => do
+    edit call.target.buffer.text
+    return none)
+
+/-- The command of the editable-tail checks called `name` that places the
+window's cursor at `offset`. -/
+def tailCursor (name : String) (offset : Nat) : String × Dispatched :=
+  (name, fun call => do
+    call.target.select { ranges := #[⟨offset, offset⟩] }
+    return none)
+
+/-- The keys of the editable-tail checks. `C-t m` (`make-tail`) makes a
+buffer `tail` holding `abcde`, read-only with its editable tail from 3, so
+`abc` is generated and `de` the tail, and shows it in the window. Each of
+the others edits the window's buffer once: `C-t a`, `C-t b` and `C-t c`
+insert `x` at 1, 3 and 5; `C-t d`, `C-t e` and `C-t f` delete the bytes 0
+to 1, 2 to 4 and 3 to 4; `C-t g` (`apply-two`) inserts `y` at 1 and at 4
+as one transaction; `C-t u` undoes in the window's buffer; `C-t o`
+(`owner-write`) inserts `w` at 0 inside `writing`; and `C-t p` and `C-t q`
+place the cursor at 4 and at 1. -/
+def editableTailKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("C-t m", invoke "make-tail"), ("C-t a", invoke "insert-1"), ("C-t b", invoke "insert-3"),
+      ("C-t c", invoke "insert-5"), ("C-t d", invoke "delete-first"),
+      ("C-t e", invoke "delete-across"), ("C-t f", invoke "delete-tail"),
+      ("C-t g", invoke "apply-two"), ("C-t u", invoke "undo"), ("C-t o", invoke "owner-write"),
+      ("C-t p", invoke "cursor-4"), ("C-t q", invoke "cursor-1")]
+    [("make-tail", fun call => do
+        if let .ok made← createBuffer "tail" "abcde" then
+          discard <| made.setReadOnly true
+          discard <| EditorState.ask (.setEditableFrom made (some 3))
+          discard <| call.target.window.id.show made
+        return none),
+      tailEdit "insert-1" (·.insert 1 "x"), tailEdit "insert-3" (·.insert 3 "x"),
+      tailEdit "insert-5" (·.insert 5 "x"), tailEdit "delete-first" (·.delete 0 1),
+      tailEdit "delete-across" (·.delete 2 4), tailEdit "delete-tail" (·.delete 3 4),
+      tailEdit "apply-two" fun text =>
+        discard <|
+          text.apply { changes := #[.retain 1, .insert "y", .retain 3, .insert "y", .retain 1] }
+            .user,
+      ("undo", fun call => do
+        discard <| call.target.window.buffer.undo
+        return none),
+      ("owner-write", fun call => do
+        call.target.window.buffer.writing do
+            call.target.buffer.text.insert 0 "w"
+        return none),
+      tailCursor "cursor-4" 4, tailCursor "cursor-1" 1]
+
+/-- The driver of the editable-tail checks once `C-t m` has made the buffer
+`tail`, with their keys and no job; `none` if making the state was
+refused. -/
+def editableTailDriver : Option TestDriver :=
+  (Loop.Driver.over editableTailKeys (fun _ => none) (EditorState.initial ⟨640, 480⟩)
+        editorModel).toOption.map
+    (settledAfter · "C-t m")
+
+/-- What the window of `driver` shows of the buffer `tail`: its text, whether
+it is read-only and its boundary. -/
+def tailShown (driver : TestDriver) : Option (String × Bool × Option Nat) := do
+  let shown ← showing driver
+  return (← shown.text, shown.buffer.readOnly, shown.buffer.editableFrom)
+
+/-- The checks of a generated buffer with an editable tail
+(`Editor/State.lean`, "Buffers"; `Editor/Command/Dispatch.lean`, "Read-only
+buffers and excerpt sources"; `Editor/Loop.lean`, "What each event does"),
+on the loop's driver over the editor's models: an edit whose range starts in
+the generated part is refused, one in the tail is made, committed text is
+looked at the same way, an undo of a tail edit takes it back, and the owner
+writes the generated part inside `writing`. -/
+def editableTailChecks : List Check :=
+  [{  name :=
+        "an insert at 1, a delete of the first byte, a delete across the boundary and a transaction with one range in the generated part each end the command as giving up: the text is as it was, the echo area says the buffer is read-only, and the buffer stays read-only with its tail from 3"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let refused (keys command : String) : Bool :=
+              let after := settledAfter made keys
+              tailShown after == some ("abcde", true, some 3) &&
+                echoOf after == some s!"{command}: tail is read-only"
+            tailShown made == some ("abcde", true, some 3) && refused "C-t a" "insert-1" &&
+              refused "C-t d" "delete-first" &&
+              refused "C-t e" "delete-across" &&
+              refused "C-t g" "apply-two" },
+    { name :=
+        "an insert at the boundary, an insert at the end and a delete in the tail are each made, the generated part and the boundary as they were"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            tailShown (settledAfter made "C-t b") == some ("abcxde", true, some 3) &&
+              tailShown (settledAfter made "C-t c") == some ("abcdex", true, some 3) &&
+              tailShown (settledAfter made "C-t f") == some ("abce", true, some 3) },
+    { name :=
+        "a committed text with the cursor in the tail is inserted; with the cursor in the generated part it is dropped, and the echo area says the buffer is read-only"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let inTail := (fedTo (settledAfter made "C-t p") [.commit "z"]).1
+            let generated := (fedTo (settledAfter made "C-t q") [.commit "z"]).1
+            tailShown inTail == some ("abcdze", true, some 3) &&
+              tailShown generated == some ("abcde", true, some 3) &&
+              echoOf generated == some "tail is read-only" },
+    { name := "an undo of an insert in the tail takes it back"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made =>
+            let inserted := settledAfter made "C-t b"
+            tailShown inserted == some ("abcxde", true, some 3) &&
+              tailShown (settledAfter inserted "C-t u") == some ("abcde", true, some 3) },
+    { name :=
+        "the owner's own insert in the generated part inside writing is made, and the buffer is read-only again afterwards, its boundary where it was"
+      run :=
+        pure <|
+          match editableTailDriver with
+          | none => false
+          | some made => tailShown (settledAfter made "C-t o") == some ("wabcde", true, some 3) }]
 
 /-- The checks of excerpt buffers (`Editor/State.lean`, "Excerpt buffers";
 `Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt sources";

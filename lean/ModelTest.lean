@@ -251,7 +251,11 @@ are what only the model shows: an interrupt key that arrives at a request a
 test names, and a clock that moves with a command's requests. `guardChecks`
 run commands on those models as the loop runs one
 (`Editor/Command/Dispatch.lean`, "The guard"): a command stops at its next
-request once the flag is up, and cannot catch it.
+request once the flag is up, and cannot catch it. `editReachChecks` pin
+what the read-only rule looks at of an edit request, pure
+(`TextRequest.reach?`): the starts of the ranges an insert, a delete and a
+transaction change, the revision an applied inverse goes back from, and
+nothing for an edit script, a read or a marker request.
 
 The clipboard interface's contract (`Editor/Clipboard/Contract.lean`) is
 run against its model here (`clipboardFailures`). `clipboardChecks` are
@@ -582,7 +586,16 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   exactly when a start is before its boundary, and the state halves of
   `setRichText`, `appendRichText` and `spliceRichText` moving the boundary
   to the generated part's new end, and giving no tail to a buffer with
-  none;
+  none; and `editableTailChecks`, the same buffer on the loop's driver over
+  the models (`Editor/Command/Dispatch.lean`, "Read-only buffers and
+  excerpt sources"; `Editor/Loop.lean`, the commit): an insert, a delete, a
+  delete across the boundary and a transaction with one range in the
+  generated part each giving up with `<command>: <buffer> is read-only`
+  and changing nothing, an insert at the boundary, one at the end and a
+  delete in the tail each made with the boundary where it was, committed
+  text inserted at a cursor in the tail and dropped at one in the
+  generated part, an undo of a tail edit taking it back, and the owner's
+  raw write inside `writing` made;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
   as arguments and their jobs on the job model; the reconciler of a
@@ -1852,6 +1865,7 @@ def checks : List Check :=
     syntaxTreeChecks ++
     grammarRegistryChecks ++
     guardChecks ++
+    editReachChecks ++
     scrollChecks ++
     blockedScrollChecks ++
     originChecks ++
@@ -1985,6 +1999,7 @@ def checks : List Check :=
     workspaceStateChecks ++
     modeMarkerChecks ++
     readOnlyChecks ++
+    editableTailChecks ++
     excerptBufferChecks ++
     excerptDisplayChecks ++
     excerptViewedChecks ++

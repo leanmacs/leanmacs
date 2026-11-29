@@ -845,7 +845,7 @@ is queued, and marks that event. What the loop does with the flag is here
 
 | Event | What it does to the state |
 |---|---|
-| `commit text` | Where the scheme reports that the focused view takes text (`InputScheme.Report.takesText`): replaces what each range of the focused window's selection covers with `text`, as one transaction with the user's origin. Elsewhere the text is dropped, and so is a commit into a read-only buffer (`Buffer.readOnly`), the echo area saying `<name> is read-only`, and the first commit into a buffer whose file changed on disk unbeknown to the user ("Files that changed on disk"). In an excerpt buffer the sources what the selection covers reaches are looked at as a command's edit's are (`Loop.commitExcerpts`): a read-only source drops it, saying `<source> is read-only`, a text no buffer holds drops it, saying `<buffer> reads a text no buffer holds`, and a source whose file changed unbeknown drops it as above; an inserted one touches the sources. Either way it clears the preedit |
+| `commit text` | Where the scheme reports that the focused view takes text (`InputScheme.Report.takesText`): replaces what each range of the focused window's selection covers with `text`, as one transaction with the user's origin. Elsewhere the text is dropped, and so is a commit into a read-only buffer (`Buffer.readOnly`), the echo area saying `<name> is read-only`: into one with an editable tail (`Buffer.editableFrom`), a commit one of whose selection's ranges starts before the boundary, as a command's edit is refused (`EditorState.readOnlyAt?`), so a commit at a cursor in the tail is inserted; and the first commit into a buffer whose file changed on disk unbeknown to the user ("Files that changed on disk"). In an excerpt buffer the sources what the selection covers reaches are looked at as a command's edit's are (`Loop.commitExcerpts`): a read-only source drops it, saying `<source> is read-only`, a text no buffer holds drops it, saying `<buffer> reads a text no buffer holds`, and a source whose file changed unbeknown drops it as above; an inserted one touches the sources. Either way it clears the preedit |
 | `preedit text` | Sets the preedit to `text`; an empty one clears it |
 | `compositionDisabled` | Clears the preedit |
 | `resize` | Sets the frame's size, whether the window is in fullscreen (`Frame.fullscreen`), its corner clearance in points (`Frame.corner`), which the bottom row is inset by (`EditorState.bottomInset`), and its top inset in points (`Frame.top`), which the views along the frame's top edge start their text below (`EditorState.topInset`); the views are laid out in it when the scene is made, and each then follows its cursor ("Following the cursor"). Its scale is not kept: Lean handles no scale, and the display lays out at its own |
@@ -2791,7 +2791,8 @@ def commitExcerpts (state : EditorState) (target : Target) (excerpt : BufferId) 
 /-- What `event` does to `state` ("What each event does", in the module
 docs), `report` being what the scheme says of the focused view, and the text
 it inserted: a committed text is inserted only where the report says the
-view takes text, its buffer is not read-only, its buffer's file did not
+view takes text, its buffer does not refuse it as read-only at the starts of
+the selection's ranges (`EditorState.readOnlyAt?`), its buffer's file did not
 change on disk unbeknown to the user, and, for an excerpt buffer, no source
 it reaches says otherwise (`commitExcerpts`). None for any other event, and
 for a commit that is dropped. -/
@@ -2812,8 +2813,10 @@ def handle (state : EditorState) (report : InputScheme.Report := {}) :
     unless report.takesText do
       return ({ state with preedit := none }, none)
     -- A commit into a read-only buffer is dropped and said, as a command's
-    -- edit gives up, with no command to name.
-    if let some (_, name) := state.readOnlyAt? target.buffer.text #[0] then
+    -- edit gives up, with no command to name: one whose ranges start in the
+    -- generated part of a buffer with an editable tail too.
+    let extents ← target.buffer.text.extents (← target.selection)
+    if let some (_, name) := state.readOnlyAt? target.buffer.text (extents.map (·.start)) then
       return ({ state with echo := EditorState.readOnlyReason name, preedit := none }, none)
     -- The first edit after a change on disk the user was not told of is
     -- dropped and said, as a command's is refused ("Files that changed on

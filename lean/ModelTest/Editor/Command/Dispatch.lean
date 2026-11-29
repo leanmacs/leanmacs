@@ -57,10 +57,11 @@ import ModelTest.Support.Modes
 # Model tests: `Editor/Command/Dispatch.lean`
 
 The model tests of `Editor/Command/Dispatch.lean`: `guardChecks`,
-`modeEnterChecks` and `dispatchRegistryChecks`. `guardChecks` are of the
-loop's guard, `modeEnterChecks` of entering a mode and
+`modeEnterChecks`, `dispatchRegistryChecks` and `editReachChecks`.
+`guardChecks` are of the loop's guard, `modeEnterChecks` of entering a mode,
 `dispatchRegistryChecks` of the loop's answers to the questions to the
-registry and config (`Loop.Registered.answer`), all in
+registry and config (`Loop.Registered.answer`) and `editReachChecks` of
+what the read-only rule looks at of an edit request (`TextRequest.reach?`), all in
 `Editor/Command/Dispatch.lean`. The root module `ModelTest` runs them; its
 module doc says what each shows.
 -/
@@ -623,5 +624,37 @@ def dispatchRegistryChecks : List Check :=
           (asks none true == some (true, true) && asks none false == some (false, false) &&
             asks (some false) true == some (false, true) &&
             asks (some true) false == some (true, false)) }]
+
+/-- The checks of what an edit request reaches (`TextRequest.reach?`,
+`Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt sources"),
+pure: the starts of the ranges an insert, a delete and a transaction
+change, the revision an applied inverse goes back from, and nothing for an
+edit script, the reads and the marker requests. -/
+def editReachChecks : List Check :=
+  [{  name :=
+        "an insert reaches its offset, a delete its start, a transaction the start of each range it changes, and an applied inverse goes back from its first revision"
+      run :=
+        let text : TextId := ⟨2⟩
+        let transaction : Transaction :=
+          { changes := #[.retain 1, .insert "x", .retain 3, .delete 2, .insert "y", .retain 4] }
+        pure
+          ((TextRequest.insert text 4 "x").reach? == some (text, .starts #[4]) &&
+            (TextRequest.delete text 3 7).reach? == some (text, .starts #[3]) &&
+            (TextRequest.apply text transaction .user).reach? == some (text, .starts #[1, 4]) &&
+            (TextRequest.applyInverse text 5 8 .user).reach? == some (text, .inverseOf 5)) },
+    { name := "an edit script, a read, a log question and the marker requests reach nothing"
+      run :=
+        let text : TextId := ⟨2⟩
+        let marker : MarkerId := ⟨text, 0⟩
+        let anchor : Marker := .anchor { offset := 0, bias := .before }
+        pure
+          ((TextRequest.applyScript text 0 (.text text) #[] .user).reach? == none &&
+            (TextRequest.read text).reach? == none &&
+            (TextRequest.log text (.since 0)).reach? == none &&
+            (TextRequest.mark text anchor).reach? == none &&
+            (TextRequest.marker text marker).reach? == none &&
+            (TextRequest.place text marker anchor).reach? == none &&
+            (TextRequest.unmark text marker).reach? == none &&
+            (TextRequest.dropInverses text 1 2).reach? == none) }]
 
 end ModelTest

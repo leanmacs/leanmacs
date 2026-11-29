@@ -364,16 +364,36 @@ Undo is an edit here too; the loop's own rollback is not dispatched.
 
 ## Read-only buffers and excerpt sources
 
-Before the first-edit check, the same requests (`TextRequest.edited?`) are
-looked at for a read-only buffer over the text (`EditorState.readOnlyAt?`,
+Before the first-edit check, the same requests are looked at for a
+read-only buffer over the text that refuses them (`EditorState.readOnlyAt?`,
 `Editor/State.lean`, "Buffers"): the program ends there, the edit not made,
 as a command that gives up, with `<name> is read-only`
 (`EditorState.readOnlyReason`). So the loop rolls the command back and says
-`<command>: <name> is read-only` ("A command that gives up"). Undo is an
-edit here too, so `u` in a read-only buffer is refused. The command that
-owns the buffer writes it inside `BufferId.writing` (`Editor/Api.lean`),
-which clears the flag for the edit, as a state request this transformation
-answers in place.
+`<command>: <name> is read-only` ("A command that gives up"). The command
+that owns the buffer writes it inside `BufferId.writing`
+(`Editor/Api.lean`), which clears the flag for the edit, as a state request
+this transformation answers in place.
+
+- **What is looked at** is what the request reaches (`TextRequest.reach?`):
+  the start of each range an insert, a delete or a transaction changes, in
+  the text before it (`Change.ranges`). A read-only buffer with no editable
+  tail refuses every one of them. One with a tail refuses an edit one of
+  whose ranges starts before its boundary, so an insert at the boundary is
+  the tail's, and an edit spanning the boundary (a delete across it, a
+  backspace at the tail's start, a transaction with one range in the
+  generated part) is refused whole, not clamped to the tail.
+- **Undo is an edit here too.** An applied inverse is refused at once by a
+  buffer read-only whole, so `u` there is refused. Over a buffer with a
+  tail the text's log is asked what changed since the revision before the
+  inverse's first (`TextId.changesSince`): the store applies an inverse
+  only to a text at its last revision, so that patch is exactly what the
+  inverse changes, and the start of each of its edits' new spans is looked
+  at as an edit's ranges are. So an undo of tail edits is made, and one
+  whose step holds a generated write is refused. A log that does not
+  answer, one forgotten for instance, refuses the inverse: nothing shows
+  that it stays in the tail.
+- **An edit script** (`TextId.applyScript`) is not looked at, so a reload
+  is never refused by the rule.
 
 An edit of an excerpt buffer's text (`Editor/State.lean`, "Excerpt
 buffers") is its sources' edit, and what may edit a source is the editor's
@@ -389,7 +409,9 @@ mapped to its buffer (`EditorState.bufferOver?`).
   (`EditorState.unheldReason`): neither the rollback nor an undo could
   reach the edit.
 - **A read-only source buffer** ends it the same way, with `<source> is
-  read-only`.
+  read-only`, by the same rule at the range's start in the source
+  (`Located.offset`), so a source with an editable tail takes an edit in
+  its tail.
 - **A source buffer whose file changed on disk unbeknown to the user** ends
   it with `Guarded.superseded`, as the first edit of that buffer would.
 - Each is decided before the edit is made. A refusal of `locate`, or an
@@ -408,8 +430,9 @@ registry and where the registry's and the control's arms stand towards the
 guard, `ModelTest.dispatchRegistryChecks`,
 `ModelTest.modeEnterChecks`, for the first edit after a change on disk,
 `FilesTest.stalenessChecks`, for read-only buffers,
-`ModelTest.readOnlyChecks`, and for excerpt sources,
-`ModelTest.excerptBufferChecks`.
+`ModelTest.readOnlyChecks`, for an editable tail,
+`ModelTest.editableTailChecks` and `ModelTest.editReachChecks`, and for
+excerpt sources, `ModelTest.excerptBufferChecks`.
 -/
 
 namespace Editor
@@ -442,6 +465,31 @@ def TextRequest.edited? : TextRequest → Option TextId
   | .insert text .. | .delete text .. | .apply text .. | .applyInverse text .. => some text
   | _ => none
 
+/-- What the read-only rule looks at of an edit ("Read-only buffers and
+excerpt sources", in the module docs). -/
+inductive EditReach where
+  /-- The edit changes ranges that start at these offsets, in the text before
+  it. -/
+  | starts (starts : Array Nat)
+  /-- The edit is the inverse of the text's run of revisions from `first`
+  on: it changes what changed since the revision before `first`, which only
+  the text's log can say. -/
+  | inverseOf (first : Nat)
+  deriving BEq, Repr
+
+/-- The text an edit request edits and what the read-only rule looks at of
+it: the starts of the ranges an insert, a delete and a transaction change
+(`Change.ranges`), and the first revision of an applied inverse. An edit
+script is not among them, so a reload is never refused by it, and neither
+are the reads and the marker requests. -/
+def TextRequest.reach? : TextRequest → Option (TextId × EditReach)
+  | .insert text offset _ => some (text, .starts #[offset])
+  | .delete text start _ => some (text, .starts #[start])
+  | .apply text transaction _ =>
+    some (text, .starts ((Change.ranges transaction.changes).map (·.1)))
+  | .applyInverse text first .. => some (text, .inverseOf first)
+  | _ => none
+
 /-- Why an edit through an excerpt buffer is not made ("Read-only buffers
 and excerpt sources", in the module docs). -/
 inductive ExcerptGuard where
@@ -467,7 +515,7 @@ def excerptSources (state : EditorState) (text : TextId) (ranges : Array (Nat ×
   for (start, _) in ranges do
     let .ok (some found) ← observing (text.locate start) | continue
     let some buffer := state.bufferOver? found.source | return .error .unheld
-    if let some (_, name) := state.readOnlyAt? found.source #[0] then
+    if let some (_, name) := state.readOnlyAt? found.source #[found.offset] then
       return .error (.readOnly name)
     if let some (untold, path, stamp) := state.untold? found.source then
       return .error (.untold untold path stamp)
@@ -903,50 +951,77 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
     .step (.watch .interrupted) fun (raised : Bool) =>
       if raised then .done (.interrupted, state)
       else
-        -- An edit of a read-only buffer is not made ("Read-only buffers",
-        -- in the module docs), and is looked at first.
-        let readOnly :=
-          match request with
-          | .text text => text.edited?.bind (state.readOnlyAt? · #[0])
-          | _ => none
-        -- The first edit of a buffer whose file changed on disk, which the
-        -- user was not told of, is not made ("The first edit after a change
-        -- on disk", in the module docs).
-        let untold :=
-          match request with
-          | .text text => text.edited?.bind state.untold?
-          | _ => none
-        match readOnly, untold with
-        | some (_, name), _ => .done (.gaveUp (EditorState.readOnlyReason name), state)
-        | none, some (buffer, path, found) => .done (.superseded buffer path found, state)
-        | none, none =>
-          match request, next with
-          | .text text, next =>
-            -- An edit through an excerpt buffer is looked at for the
-            -- sources it reaches ("Read-only buffers and excerpt sources",
-            -- in the module docs).
-            match excerptEdit? state text with
-            | none => .step (.text text) fun reply => dispatched registered state (next reply)
-            | some (excerpt, edited, ranges) =>
-              Program.bind (excerptSources state edited ranges).run.embedText fun guarded =>
-                match guarded with
-                | .ok (.ok sources) =>
-                  .step (.text text) fun reply =>
-                    let state :=
-                      if TextRequest.accepted text reply then state.touch excerpt sources else state
-                    dispatched registered state (next reply)
-                | .ok (.error (.readOnly name)) =>
-                  .done (.gaveUp (EditorState.readOnlyReason name), state)
-                | .ok (.error .unheld) =>
-                  .done
-                    (.gaveUp
-                        (EditorState.unheldReason (((state.buffer? excerpt).map (·.name)).getD "")),
-                      state)
-                | .ok (.error (.untold buffer path found)) =>
-                  .done (.superseded buffer path found, state)
-                -- `excerptSources` observes every refusal of its own.
-                | .error error => .done (.refused error, state)
-          | request, next => .step request fun reply => dispatched registered state (next reply)
+        -- What follows once the read-only rule lets the request through.
+        let rest : Unit → Program editorPort (Guarded α × EditorState) := fun () =>
+          -- The first edit of a buffer whose file changed on disk, which the
+          -- user was not told of, is not made ("The first edit after a change
+          -- on disk", in the module docs).
+          let untold :=
+            match request with
+            | .text text => text.edited?.bind state.untold?
+            | _ => none
+          match untold with
+          | some (buffer, path, found) => .done (.superseded buffer path found, state)
+          | none =>
+            match request, next with
+            | .text text, next =>
+              -- An edit through an excerpt buffer is looked at for the
+              -- sources it reaches ("Read-only buffers and excerpt sources",
+              -- in the module docs).
+              match excerptEdit? state text with
+              | none => .step (.text text) fun reply => dispatched registered state (next reply)
+              | some (excerpt, edited, ranges) =>
+                Program.bind (excerptSources state edited ranges).run.embedText fun guarded =>
+                  match guarded with
+                  | .ok (.ok sources) =>
+                    .step (.text text) fun reply =>
+                      let state :=
+                        if TextRequest.accepted text reply then state.touch excerpt sources
+                        else state
+                      dispatched registered state (next reply)
+                  | .ok (.error (.readOnly name)) =>
+                    .done (.gaveUp (EditorState.readOnlyReason name), state)
+                  | .ok (.error .unheld) =>
+                    .done
+                      (.gaveUp
+                          (EditorState.unheldReason
+                            (((state.buffer? excerpt).map (·.name)).getD "")),
+                        state)
+                  | .ok (.error (.untold buffer path found)) =>
+                    .done (.superseded buffer path found, state)
+                  -- `excerptSources` observes every refusal of its own.
+                  | .error error => .done (.refused error, state)
+            | request, next => .step request fun reply => dispatched registered state (next reply)
+        let readOnly (name : String) : Program editorPort (Guarded α × EditorState) :=
+          .done (.gaveUp (EditorState.readOnlyReason name), state)
+        -- An edit of a read-only buffer is not made ("Read-only buffers and
+        -- excerpt sources", in the module docs), and is looked at first.
+        match request with
+        | .text text =>
+          match text.reach? with
+          | some (edited, .starts starts) =>
+            match state.readOnlyAt? edited starts with
+            | some (_, name) => readOnly name
+            | none => rest ()
+          | some (edited, .inverseOf first) =>
+            -- A buffer read-only whole refuses every inverse; with no
+            -- read-only buffer, or a tail from 0, nothing is refused; and a
+            -- tail from further on asks the log what the inverse changes.
+            match state.readOnlyAt? edited #[], state.readOnlyAt? edited #[0] with
+            | some (_, name), _ => readOnly name
+            | none, none => rest ()
+            | none, some (_, name) =>
+              Program.bind (edited.changesSince (first - 1)).run.embedText fun answered =>
+                match answered with
+                | .ok patch =>
+                  match state.readOnlyAt? edited (patch.edits.map (·.new.start)) with
+                  | some (_, name) => readOnly name
+                  | none => rest ()
+                -- A log that does not answer cannot show that the inverse
+                -- stays in the tail.
+                | .error _ => readOnly name
+          | none => rest ()
+        | _ => rest ()
 
 /-- `command` as the loop runs it from the editor state `state`: its state
 requests answered in place, and stopped at its next other request once the
