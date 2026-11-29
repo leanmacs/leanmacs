@@ -184,6 +184,24 @@ def faceVocabularyChecks : List Check :=
               (Theme.builtin.filter (·.name == ⟨name⟩)).size == 1 &&
               (Theme.builtin.merged ⟨name⟩).foreground == some colour &&
               (Theme.builtin.merged ⟨name⟩).weight == some 700) },
+    { name :=
+        "the agent conversation's faces are in the vocabulary, each with a meaning naming acp's default view, and the built-in theme defines each once, setting no family: the agent bold in the strong ink, the root and the usage faint, the title bold, the mode cyan and a turn's end faint and italic"
+      run :=
+        let palette := Palette.placeholder
+        let faces : List (String × Face) :=
+          [("agent.header.agent", { foreground := some palette.strong, weight := some 700 }),
+            ("agent.header.root", { foreground := some palette.faint }),
+            ("agent.header.title", { weight := some 700 }),
+            ("agent.header.mode", { foreground := some palette.cyan }),
+            ("agent.header.usage", { foreground := some palette.faint }),
+            ("agent.turn-marker", { foreground := some palette.faint, slant := some .italic })]
+        pure
+          (faces.all fun (name, face) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any
+                (fun entry =>
+                  (entry.meaning.splitOn "packages/acp/Acp/Conversation/View.lean").length > 1) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face] &&
+              face.family.isNone) },
     { name := "the built-in theme has no problem the check finds"
       run := pure (Themes.problems Theme.builtin == #[]) },
     { name :=

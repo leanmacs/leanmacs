@@ -27,7 +27,11 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `matchFace`, `annotationFace`, `groupFace`,
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
-  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), the
+  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), an
+  agent conversation's header fields and turn markers (`agent.header.agent`,
+  `agent.header.root`, `agent.header.title`, `agent.header.mode`,
+  `agent.header.usage`, `agent.turn-marker`; acp's default view,
+  `packages/acp/Acp/Conversation/View.lean`), the
   matches of the last search (`Loop.searchMatchFace`), and the tab bar's
   chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
@@ -235,7 +239,25 @@ def vocabulary : Array Entry :=
           "The location text of a warning in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
       { name := ⟨"compilation.note"⟩
         meaning :=
-          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." }] ++
+          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
+      { name := ⟨"agent.header.agent"⟩
+        meaning :=
+          "The agent's name on the first row of an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `agentFace`)." },
+      { name := ⟨"agent.header.root"⟩
+        meaning :=
+          "The workspace root on the first row of an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `rootFace`)." },
+      { name := ⟨"agent.header.title"⟩
+        meaning :=
+          "The session's title, or `(untitled)`, in an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `titleFace`)." },
+      { name := ⟨"agent.header.mode"⟩
+        meaning :=
+          "The session's mode in an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `modeFace`)." },
+      { name := ⟨"agent.header.usage"⟩
+        meaning :=
+          "The session's usage in an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `usageFace`)." },
+      { name := ⟨"agent.turn-marker"⟩
+        meaning :=
+          "The row that marks a turn's end in an agent conversation, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `turnFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning := "Text a diff adds: drawn by a diff view, declared ahead." },

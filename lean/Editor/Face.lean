@@ -338,7 +338,10 @@ first match face and `completions-common-part`; its annotations faint and
 italic, as `completions-annotations`; and its group headers strong and
 bold, as `vertico-group-title`. The compile mode's locations are bold, an error red, a warning orange
 and a note green, as Emacs's `compilation-error`, `-warning` and `-info`
-inherit `error`, `warning` and `success`. The markup faces (`text.`): a
+inherit `error`, `warning` and `success`. An agent conversation's faces
+(`agent.`) set no family, so its header stays in the default monospace:
+the agent's name is bold in the strong ink, the root and the usage faint,
+the title bold, the mode cyan, and a turn's end faint and italic. The markup faces (`text.`): a
 heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points and the rest
 at the default's size; emphasis is italic and strong bold; a code span is
 green and a code block on raised, each in the monospace family
@@ -396,7 +399,11 @@ def Palette.theme (palette : Palette) : Theme :=
         { foreground := some palette.strong, background := some palette.selected
           weight := some 700 },
       bold "compilation.error" palette.red, bold "compilation.warning" palette.orange,
-      bold "compilation.note" palette.green, ink "syntax.attribute" palette.yellow,
+      bold "compilation.note" palette.green, bold "agent.header.agent" palette.strong,
+      ink "agent.header.root" palette.faint, defined "agent.header.title" { weight := some 700 },
+      ink "agent.header.mode" palette.cyan, ink "agent.header.usage" palette.faint,
+      defined "agent.turn-marker" { foreground := some palette.faint, slant := some .italic },
+      ink "syntax.attribute" palette.yellow,
       defined "syntax.comment" { foreground := some palette.faint, slant := some .italic },
       ink "syntax.constant" palette.violet, ink "syntax.constructor" palette.yellow,
       ink "syntax.embedded" palette.ink, ink "syntax.function" palette.cyan,

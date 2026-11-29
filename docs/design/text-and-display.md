@@ -1646,7 +1646,12 @@ windows; the minibuffer's
 compile mode's locations by severity (`compilation.error`,
 `compilation.warning`, `compilation.note`: the core's names, which the
 compile mode's package draws with, `packages/compile/Compile.lean`,
-"Locations"); `search-match`, the matches of the last search; the tab
+"Locations"); an agent conversation's (`agent.header.agent`,
+`agent.header.root`, `agent.header.title`, `agent.header.mode` and
+`agent.header.usage` over the header's fields, and `agent.turn-marker` over
+a turn's end: the core's names, which acp's default view draws with,
+`packages/acp/Acp/Conversation/View.lean`, agent-chat-interface phase 2;
+none sets a family, so the header stays monospace); `search-match`, the matches of the last search; the tab
 bar's (`tab-bar` for each chip and `tab-bar.selected` for the tab in view's,
 window management phase 5); and the markup faces, `text.heading.1` to
 `text.heading.6`, `text.emphasis`, `text.strong`, `text.code-span`,
