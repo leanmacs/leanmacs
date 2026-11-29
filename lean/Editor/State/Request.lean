@@ -96,6 +96,11 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   list, which says why in the echo area. Each is the operation of the same
   name (`Editor/State.lean`, "Prompts"). A delivery is never wrong to
   list: it holds the candidates themselves, not indices.
+- **A key capture is set and released by two requests**: `capture`, which
+  puts one on a view of the frame and is refused `noSuchWindow`
+  (`LayoutRefusal`), the state as it was, for any other view, and
+  `releaseCapture`, never refused (`Editor/State.lean`, "A key capture").
+  Neither asks the text store anything.
 - **An invocation to run next is recorded by one request**, `invoke`: it
   is put after the invocations already recorded
   (`EditorState.Outbox.answered`), a prompt's answer among them, and the
@@ -271,6 +276,11 @@ inductive StateRequest where
   | removeWindow (view : ViewId)
   /-- Focus the window `view`. -/
   | focus (view : ViewId)
+  /-- Have `capture` take every key of its view while that view is focused,
+  in place of the capture there was. -/
+  | capture (capture : KeyCapture)
+  /-- Drop the key capture, if there is one. -/
+  | releaseCapture
   /-- Have the window `view` show the buffer `buffer`, with `scroll` and
   `selection` as its markers. -/
   | «show» (view : ViewId) (buffer : BufferId) (scroll selection : MarkerId)
@@ -479,6 +489,8 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .tab _ => Except LayoutRefusal Unit
   | .removeWindow _ => Except LayoutRefusal Window
   | .focus _ => Except LayoutRefusal Unit
+  | .capture _ => Except LayoutRefusal Unit
+  | .releaseCapture => Unit
   | .show .. => Except LayoutRefusal Unit
   | .message _ => Unit
   | .startJob .. => Except JobRefusal Unit
@@ -595,6 +607,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .tab change, state => state.changeTab change
   | .removeWindow view, state => state.removeWindow view
   | .focus view, state => state.focusWindow view
+  | .capture capture, state => state.setCapture capture
+  | .releaseCapture, state => ((), state.releaseCapture)
   | .show view buffer scroll selection, state => state.showBuffer view buffer scroll selection
   | .message text, state => ((), { state with echo := text })
   | .startJob name arguments key, state =>

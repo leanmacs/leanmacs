@@ -1703,8 +1703,12 @@ top-level name of tree-sitter's common highlight captures
 (`syntax.keyword`, `syntax.comment`, …; a dotted capture with no mapping
 of its own is drawn in its first component's face by `Highlight.faceOf`,
 `lean/Editor/Highlight.lean`, whose shipped default is computed from the
-vocabulary's syntax captures); `diff.added`, `diff.removed`,
-`diff.changed`, `gutter`, `review-unexamined` and `block-header`. A feature
+vocabulary's syntax captures); `diff.changed`, `gutter`,
+`review-unexamined` and `block-header`. `diff.added` and `diff.removed`,
+declared ahead too, are drawn now by the version-control gutter's marks and
+the status buffer's hunk lines, beside the status buffer's own
+`vc-status.section` and `diff.hunk-header`
+([version-control.md](version-control.md), "The status buffer"). A feature
 that draws a face not listed adds it to the vocabulary and to the palette
 mapping, and so to every shipped theme.
 
@@ -2530,7 +2534,10 @@ list order, the third. An edge layout wraps any of them and gives the
 windows docked at one edge a strip, so a sidebar is an ordinary window
 that happens to be docked. Floating windows are kept apart from both, in
 a stacking order above the tiles, each placed against a position of a
-buffer, a window or the frame, transient or pinned. The window commands
+buffer, a window or the frame, transient or pinned. A transient's menu is
+a transient float anchored to the window it was opened from, its keys taken
+by a key capture ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"). The window commands
 split, close, focus, reorder, zoom and resize the windows as the layout
 defines, dock them at an edge and back, float them and back, and the Vim
 scheme binds them under `C-w`

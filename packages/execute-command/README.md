@@ -56,7 +56,11 @@ core's API alone, and the interface package.
   `load-theme` run through the prompt, and a config command that names
   `ExecuteCommand.label`. It was written on the editor with the command
   prompt still in the core and moved here with one line changed, its
-  config's import.
+  config's import. Its script `join`s after the typed text, for the match
+  job a set with more commands than the loop matches inline runs, and its
+  setup, [`ExecuteCommandTest/FixtureSupport.lean`](ExecuteCommandTest/FixtureSupport.lean),
+  drops the `job ` lines, so it prints the same on both sets; the driver's
+  `fixtureSupportChecks` pin that setup.
 
 The gate runs both over the fixture set and the default set
 ([the-gate.md](../../docs/dev-practices/the-gate.md), "The package steps").

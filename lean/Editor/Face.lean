@@ -421,7 +421,8 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "syntax.string" palette.green, ink "syntax.tag" palette.blue,
       ink "syntax.type" palette.yellow, ink "syntax.variable" palette.ink,
       ink "diff.added" palette.green, ink "diff.removed" palette.red,
-      ink "diff.changed" palette.yellow, on "gutter" palette.faint palette.raised,
+      ink "diff.changed" palette.yellow, on "diff.hunk-header" palette.cyan palette.raised,
+      bold "vc-status.section" palette.strong, on "gutter" palette.faint palette.raised,
       on "search-match" palette.paper palette.yellow,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },

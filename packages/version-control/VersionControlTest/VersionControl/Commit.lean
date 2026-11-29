@@ -36,14 +36,6 @@ namespace VersionControlTest
 open Editor
 open Editor.Test
 
-/-- The message `C-v m` types in the hunk and message buffer checks. -/
-def stagingMessage : String :=
-  "Subject line\n\n# kept, as git's own cleanup keeps it\n"
-
-/-- The name of the message buffer of `/r`. -/
-def messageBufferName : String :=
-  "*vc-commit: r@main*"
-
 /-- The name of the output buffer of `/r`. -/
 def outputBufferName : String :=
   "*vc-commit-output: r@main*"
@@ -225,6 +217,18 @@ def commitBufferChecks : List Check :=
                 some "vc-commit-abort: a.lean is not a commit message buffer" &&
               echoOf bare == some s!"vc-commit: {EditorState.scratchName} has no workspace" },
     { name :=
+        "vc-commit in a workspace that cannot run commands says so, and opens no message buffer"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let asked := settledAfter (settledAfter (settledAfter driver "C-o a") "C-v k") "C-v c"
+            ((echoOf asked).map fun echo =>
+                  echo.startsWith "vc-commit: " && echo.endsWith " cannot run commands") ==
+                some true &&
+              (asked.loop.state.findBuffer messageBufferName).isNone },
+    { name :=
         "the vc-commit mode has no role and the leader suffixes c, accept, and k, abort, and is registered with the status buffer's mode, the worktree list's, the review buffer's, the log buffer's and the blame buffer's"
       run :=
         pure <|
@@ -233,6 +237,35 @@ def commitBufferChecks : List Check :=
               [("c", VersionControl.acceptName), ("k", VersionControl.abortName)] &&
             VersionControl.commitMode.problems == [] &&
             VersionControl.package.registered.modes.map (·.name) ==
-              #["vc-status", "vc-commit", "vc-worktrees", "vc-review", "vc-log", "vc-blame"] }]
+              #["vc-status", "vc-commit", "vc-worktrees", "vc-review", "vc-log", "vc-blame"] },
+    { name :=
+        "a commit record with a pending spec of every switch and an author is the record its tree decodes to, and the store's version is 2"
+      run :=
+        pure <|
+          let record : VersionControl.CommitRecord :=
+            { buffer := some 4, output := none, committing := true
+              pending :=
+                { kind := .reword, message := "unused"
+                  flags := { all := true, allowEmpty := true, noVerify := true, signoff := true }
+                  author := some "b <b@example.com>" } }
+          VersionControl.CommitRecord.decode? record.encode == some record &&
+            VersionControl.CommitRecord.decode? ({} : VersionControl.CommitRecord).encode ==
+              some {} &&
+            VersionControl.commitStore.version == 2 },
+    { name :=
+        "a commit order round-trips through its job arguments for every kind, with and without a message buffer and an author, and arguments with more after them are no order"
+      run :=
+        pure <|
+          let kinds : List VersionControl.CommitKind :=
+            [.new, .amend, .extend, .reword, .fixup "abc123", .squash "def456"]
+          let order (kind : VersionControl.CommitKind) (buffer : Option BufferId)
+            (author : Option String) : VersionControl.CommitOrder :=
+            { root := "/r", git := "git", label := "r@main", view := ⟨2⟩, buffer, revision := 7
+              spec := { kind, message := "m\n\nbody\n", flags.signoff := true, author } }
+          kinds.all fun kind =>
+            [(some ⟨3⟩, some "b <b@example.com>"), (none, none)].all fun (buffer, author) =>
+              let made := order kind buffer author
+              VersionControl.CommitOrder.ofArguments? made.arguments == some made &&
+                VersionControl.CommitOrder.ofArguments? (made.arguments ++ [.str "x"]) == none }]
 
 end VersionControlTest

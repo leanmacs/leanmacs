@@ -532,6 +532,34 @@ Pinned by `ModelTest.keyHintLoopChecks` and `dispatchHintChecks`, the
 driver by `driverChecks`, the state by `keyHintStateChecks`; on the
 headless host by `ConfigTest.keyHintChecks` and `hintChecks`.
 
+## Key captures
+
+A key capture takes every key of its view ahead of the scheme
+(`Editor/KeyCapture.lean`; `docs/design/keymaps-and-modes.md`, "A key
+capture (built)"). At the top of `Loop.key`, when the state holds one for
+the focused view (`EditorState.captureFor?`, read lazily, so a capture whose
+view is gone counts as none), the key goes to `Loop.captured` and the
+scheme is not stepped: its state stays at rest, so no state of the scheme
+changes and no key hints show. `captured` walks the key in the capture
+alone (`KeyCapture.walk`) and does one of three things:
+
+- **pending**: the capture keeps the keys so far, and nothing runs;
+- **bound**: the pending keys are cleared and the invocation runs (`run`),
+  told of the capture's keys and of what the scheme reports of the focused
+  view in its state, which `ranInto` keeps as it was, with the views a
+  command closed or the prompt it opened told to it as after any command;
+- **unbound**: the pending keys are cleared and the echo area says the keys
+  are not bound in the capture's label (`KeyCapture.notBound`), the capture
+  holding.
+
+While a capture holds for the focused view, the scene's pending keys are
+the capture's (`Loop.pending`). A command a captured key ran that fails is
+rolled back with the rest of the state, the capture among it. While a
+prompt asked from the captured view is focused, the capture does not hold,
+since the focused view is the minibuffer's.
+
+Pinned by `ModelTest.keyCaptureLoopChecks`.
+
 ## Reload from a command
 
 A command asks for the config to be reloaded (`reloadConfig`,
@@ -2161,11 +2189,15 @@ def scene (state : EditorState) (views : Array View) (pending : String) (menu : 
     preedit := state.preedit
     title := state.title, menu }
 
-/-- The keys the scheme reports as pending in the loop's state, as a key
-string (`Key.notations`): what the scene shows of a sequence begun and not
-completed, and empty when none is. -/
+/-- The keys pending in the loop's state, as a key string
+(`Key.notations`): what the scene shows of a sequence begun and not
+completed, and empty when none is. They are the key capture's while one
+holds for the focused view ("Key captures", in the module docs), and the
+scheme's otherwise. -/
 def pending (loop : Loop scheme) : String :=
-  Key.notations (scheme.pending loop.input)
+  match loop.state.captureFor? loop.state.frame.focused with
+  | some capture => Key.notations capture.pending
+  | none => Key.notations (scheme.pending loop.input)
 
 /-- The keys that can follow the keymap prefix pending for the focused view,
 as key hints (`InputScheme.continuations`, `Keymap.Continuation.hint`), over
@@ -3235,6 +3267,31 @@ def ranInto (loop : Loop scheme) (ran : Ran) : Stepped scheme :=
     restoredCells := ran.outbox.restoredCells
     handOver := ran.outbox.handOver }
 
+/-- One key, `key`, through `capture`, the key capture that holds for the
+focused view, with the scheme not stepped ("Key captures", in the module
+docs): what the step hands back, with the loop after it, whose scene is not
+yet published. A pending key is kept in the capture; a bound sequence runs
+its invocation (`run`), told of the capture's keys and of what the scheme
+reports of the focused view in its state, which is kept as it was; and an
+unbound one is said in the echo area (`KeyCapture.notBound`). Either of the
+last two clears the capture's pending keys, and the capture holds. -/
+def captured (keys : Keys scheme) (loop : Loop scheme) (capture : KeyCapture) (key : Key) :
+    EditorM (Stepped scheme) := do
+  let focused := loop.state.frame.focused
+  let (walked, outcome) := capture.walk key
+  let state := { loop.state with capture := some walked }
+  match outcome with
+  | .pending =>
+    return { loop := { loop with state }, next := .continue, key := some (focused, none) }
+  | .unbound typed =>
+    let said := { state with echo := KeyCapture.notBound capture.label (Key.notations typed) }
+    return { loop := { loop with state := said }, next := .continue, key := some (focused, none) }
+  | .bound invocation typed =>
+    let ran ←
+      run keys state invocation typed (scheme.report loop.input focused)
+          (keyBindingsIn keys state loop.input)
+    return { ({ loop with state } : Loop scheme).ranInto ran with key := some (focused, none) }
+
 /-- One key through the scheme, for the focused view, and the invocation it
 yields, if it yields one, run (`run`): what the step hands back, with the
 loop after them, whose scene is not yet published. The keys the command is
@@ -3247,8 +3304,13 @@ The scheme's state after the key is kept, and it is the state at rest from
 then on, when the invocation ran to its end, or when the key yielded
 nothing and left nothing pending. When the invocation did not run to its
 end the scheme goes back to its state at rest: it is as it was before the
-first key of the sequence. -/
+first key of the sequence.
+
+While a key capture holds for the focused view, the key is the capture's
+alone (`captured`), and the scheme is not stepped. -/
 def key (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped scheme) := do
+  if let some capture := loop.state.captureFor? loop.state.frame.focused then
+    return ← loop.captured keys capture key
   let before := scheme.pending loop.input
   let (input, yielded) := scheme.step (keys.maps loop.state) loop.state.frame.focused loop.input key
   let focused := loop.state.frame.focused

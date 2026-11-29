@@ -3,6 +3,7 @@ import Editor.Command.Call
 import Editor.Gutter.Track
 import FilesApi
 import VersionControl.Git
+import VersionControl.Hunk
 import VersionControl.Show
 
 /-!
@@ -68,7 +69,9 @@ names from those, registers the jobs under them, and works them.
 Each hunk is a mark over its lines in the buffer's text: lines added are
 `+` in `diff.added`, lines changed `~` in `diff.changed`, and lines removed,
 which have none in the buffer, an empty mark at the start of the line after
-them, `-` in `diff.removed`. The glyphs read on a grid of cells, as the
+them, `-` in `diff.removed`; `addedFace` and `removedFace` are the hunk
+core's (`VersionControl/Hunk.lean`), which the status buffer's lines draw
+in too. The glyphs read on a grid of cells, as the
 headless mode draws one.
 
 Pinned by `VersionControlTest.gutterChecks` on the models, criterion 6's
@@ -98,14 +101,6 @@ def refsJob : String :=
 its repository may have moved: the core's (`Gutter.movedName`). -/
 def movedName : String :=
   Gutter.movedName
-
-/-- The face of the marks of lines added. -/
-def addedFace : FaceName :=
-  ⟨"diff.added"⟩
-
-/-- The face of the marks of lines removed. -/
-def removedFace : FaceName :=
-  ⟨"diff.removed"⟩
 
 /-- The face of the marks of lines changed. -/
 def changedFace : FaceName :=

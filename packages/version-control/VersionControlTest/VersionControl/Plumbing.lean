@@ -36,6 +36,16 @@ def worktreeListBare : String :=
   "worktree /d/bare.git\x00bare\x00\x00" ++
     "worktree /d/from-bare\x00HEAD a655a818d91215d2e13ebd735265b112d61e150d\x00branch refs/heads/main\x00\x00"
 
+/-- What `git log --walk-reflogs --no-show-signature --no-color -z
+--format=%H%x00%gs refs/stash --` printed: `git init d; cd d; echo a >
+a.txt; git add -A; g commit -m head`, then `echo b > a.txt; git stash push
+--quiet`, `echo c > a.txt; git stash push --quiet --message="two<LF>lines"`
+and `echo é > a.txt; git stash push --quiet --message=héllo`. -/
+def stashListThree : String :=
+  "9a1040d3984bb20935ce5988b9b2ad6316ffcb10\x00On main: héllo\x00" ++
+    "9bc4aecf8bed654959c289eebc1df9dba6ac52f9\x00On main: two lines\x00" ++
+    "9632397e0bdbe0b1a478b6fefee1bb126e644393\x00WIP on main: a655a81 head\x00"
+
 /-- What `git for-each-ref --format=%(refname) refs/heads/` printed in
 `worktreeListMixed`'s repository. -/
 def branchRefs : String :=
@@ -63,6 +73,20 @@ def rawDiffMixed : String :=
 def batchTwo : ByteArray :=
   "b15bec5cc12be2d6c08c29b7fb19d58f8af19499 blob 14\nline\nwith".toUTF8 ++ ByteArray.mk #[0] ++
     "nul\n\ne69de29bb2d1d6434b8b29ae775ad8c2e48c5391 blob 0\n\n".toUTF8
+
+/-- What `git remote` printed in `porcelainTracking`'s repository once `git
+remote add empty ../nowhere.git` and `git remote add team/one
+../remote.git` were run, a branch `feature/x` pushed to `remote.git` from
+its clone, and `git fetch team/one` run. -/
+def remoteNames : String :=
+  "empty\norigin\nteam/one\n"
+
+/-- What `git for-each-ref --format=%(refname) refs/remotes/` printed in
+the same repository: each remote's `HEAD`, which a fetch makes, among the
+branches. -/
+def remoteRefs : String :=
+  "refs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/remotes/team/one/HEAD\n" ++
+    "refs/remotes/team/one/feature/x\nrefs/remotes/team/one/main\n"
 
 /-- The checks of the readers of git's plumbing
 (`VersionControl/Plumbing.lean`), on the fixtures. -/
@@ -142,6 +166,71 @@ def versionControlPlumbingChecks : List Check :=
                   "line\nwith".toUTF8 ++ ByteArray.mk #[0] ++ "nul\n".toUTF8),
                 ("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", ByteArray.empty)] },
     { name :=
+        "the remotes read in byte order, each with its branches: a remote whose name holds a / takes its own refs, a branch with a / is whole, HEAD is left out, and a remote with no branch has none"
+      run :=
+        pure <|
+          (VersionControl.Plumbing.parseRemotes remoteNames.toUTF8 remoteRefs.toUTF8).toOption ==
+            some
+              #[{ name := "empty" }, { name := "origin", branches := #["main"] },
+                { name := "team/one", branches := #["feature/x", "main"] }] },
+    { name := "a remote-tracking ref outside refs/remotes/ is refused"
+      run :=
+        pure <|
+          VersionControl.Plumbing.parseRemotes "origin\n".toUTF8 "refs/heads/main\n".toUTF8 matches
+            .error _ },
+    { name :=
+        "an upstream reads as git printed it: a remote and its merged ref, a local branch's under ., none as a NUL alone, and an unborn branch as nothing; a line with one half or no NUL, and two lines, are refused"
+      run :=
+        pure <|
+          let read (printed : String) :=
+            (VersionControl.Plumbing.parseUpstream printed.toUTF8).toOption
+          read "origin\x00refs/heads/main\n" == some (.at "origin" "refs/heads/main") &&
+            read ".\x00refs/heads/loc\n" == some (.at "." "refs/heads/loc") &&
+            read "\x00\n" == some .none &&
+            read "" == some .unborn &&
+            read "origin\x00\n" == none &&
+            read "origin\n" == none &&
+            read "a\x00b\nc\x00d\n" == none },
+    { name :=
+        "a branch's configured upstream reads its own keys alone, exactly: its last remote and first merged ref, another branch's keys and one named like it ignored, nothing for no keys; output that is not UTF-8 is refused"
+      run :=
+        pure <|
+          let read (branch printed : String) :=
+            (VersionControl.Plumbing.parseBranchConfig branch printed.toUTF8).toOption
+          let printed :=
+            "branch.main.remote\norigin\x00branch.main.merge\nrefs/heads/main\x00" ++
+              "branch.team/main.remote\norigin/team\x00branch.team/main.merge\nrefs/heads/x\x00" ++
+              "branch.main.merge\nrefs/heads/second\x00branch.main.remote\nup\x00" ++
+              "branch.mainline.remote\nother\x00branch.mainline.merge\nrefs/heads/m\x00"
+          read "main" printed == some (some ("up", "refs/heads/main")) &&
+            read "team/main" printed == some (some ("origin/team", "refs/heads/x")) &&
+            read "loc" "branch.loc.remote\n.\x00branch.loc.merge\nrefs/heads/base\x00" ==
+              some (some (".", "refs/heads/base")) &&
+            read "main" "branch.main.merge\nrefs/heads/main\x00" == some none &&
+            read "main" "" == some none &&
+            read "ma.n" printed == some none &&
+            (VersionControl.Plumbing.parseBranchConfig "main" (ByteArray.mk #[0xff, 0])).toOption ==
+              none },
+    { name :=
+        "the branches take each local branch's upstream from the configuration, refs/heads/ dropped, a branch whose name holds / among them, a configured branch with no ref passed over, a branch with none having none; a configuration that is not UTF-8 is refused"
+      run :=
+        pure <|
+          let config :=
+            "branch.main.remote\norigin\x00branch.main.merge\nrefs/heads/main\x00" ++
+              "branch.team/x.remote\n.\x00branch.team/x.merge\nrefs/heads/main\x00" ++
+              "branch.gone.remote\norigin\x00branch.gone.merge\nrefs/heads/gone\x00"
+          let remotes : Array VersionControl.Remote :=
+            #[{ name := "origin", branches := #["main"] }]
+          (VersionControl.Plumbing.branchesOf #["main", "side", "team/x"] config.toUTF8
+                  remotes).toOption ==
+              some
+                { locals :=
+                    #[{ name := "main", upstream := some ⟨"origin", "main"⟩ }, { name := "side" },
+                      { name := "team/x", upstream := some ⟨".", "main"⟩ }]
+                  remotes } &&
+            (VersionControl.Plumbing.branchesOf #["main"] (ByteArray.mk #[0xff, 0]) #[]).toOption ==
+              none },
+    { name :=
         "a batch naming an id missing, an object that is not a blob, or content cut short is refused"
       run :=
         pure <|
@@ -149,6 +238,25 @@ def versionControlPlumbingChecks : List Check :=
                 "0123456789012345678901234567890123456789 missing\n".toUTF8 matches
               .error _ &&
             VersionControl.Plumbing.parseBatch s!"{zero} tree 0\n\n".toUTF8 matches .error _ &&
-            VersionControl.Plumbing.parseBatch s!"{zero} blob 9\nshort\n".toUTF8 matches .error _ }]
+            VersionControl.Plumbing.parseBatch s!"{zero} blob 9\nshort\n".toUTF8 matches .error _ },
+    { name :=
+        "the stash list is each stash, newest first, its id and its message, a message whose lines git joined and one past ASCII among them"
+      run :=
+        pure <|
+          (VersionControl.Plumbing.parseStashes stashListThree.toUTF8).toOption ==
+            some
+              #[{ id := "9a1040d3984bb20935ce5988b9b2ad6316ffcb10", message := "On main: héllo" },
+                { id := "9bc4aecf8bed654959c289eebc1df9dba6ac52f9",
+                  message := "On main: two lines" },
+                { id := "9632397e0bdbe0b1a478b6fefee1bb126e644393"
+                  message := "WIP on main: a655a81 head" }] },
+    { name :=
+        "a stash list of an odd count of fields or with an empty id is refused, and nothing is no stash"
+      run :=
+        pure <|
+          VersionControl.Plumbing.parseStashes "abc\x00On main: x\x00def\x00".toUTF8 matches
+              .error _ &&
+            VersionControl.Plumbing.parseStashes "\x00On main: x\x00".toUTF8 matches .error _ &&
+            (VersionControl.Plumbing.parseStashes ByteArray.empty).toOption == some #[] }]
 
 end VersionControlTest

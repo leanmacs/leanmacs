@@ -1,4 +1,3 @@
-import Editor.Command.Model
 import Editor.Event
 import Editor.File
 import Editor.InputScheme.Test
@@ -13,7 +12,6 @@ import Editor.Test.Keys
 import Editor.Test.Opener
 import Editor.Test.Shell
 import Editor.Test.Workspace
-import Editor.Text.Model
 import VcApi
 import VcApiTest.Contract
 import VcApiTest.Fake
@@ -36,18 +34,6 @@ namespace VersionControlTest
 open Editor
 open Editor.Test
 
-/-- The repository of the hunk checks: `src/a.lean` is
-`VersionControlContract.tenLines` in `HEAD` and the index, and
-`VersionControlContract.twoChanged`, two hunks, in the working tree. -/
-def stagingRepository : VersionControl.Model.Repository :=
-  VersionControlContract.writing
-    (VersionControlContract.clean #[("src/a.lean", VersionControlContract.tenLines)]) "src/a.lean"
-    VersionControlContract.twoChanged
-
-/-- How many snapshots `driver`'s text model holds that are not released. -/
-def liveSnapshots (driver : TestDriver) : Nat :=
-  (driver.model.texts.snapshots.filter (·.isSome)).size
-
 /-- The checks of staging and unstaging a hunk
 (`VersionControl/Stage.lean`), on the loop's driver over the editor's
 models, the job model, the model of files and the model of a repository in
@@ -58,6 +44,21 @@ def stageHunkChecks : List Check :=
   let second := make 5 5 "6\n7\n8\n" "9\n" "nine\n" "10\n"
   let fetchRun := gitRun #["rev-parse", "--verify", "--quiet", ":src/a.lean"]
   [{  name :=
+        "an apply round-trips through its job arguments, a hunk whose last line has no line feed among them, and arguments with more after the hunk are none"
+      run :=
+        let order : VersionControl.HunkOrder :=
+          { unstage := true, root := "/r", git := "git", label := "r@main", view := ⟨1⟩
+            buffer := ⟨2⟩, path := "src/a.lean", row := 8 }
+        let ending := make 2 2 "b\n" "c" "C" ""
+        pure <|
+          VersionControl.applyOfArguments? (VersionControl.applyArguments order second) ==
+              some (order, second) &&
+            VersionControl.applyOfArguments? (VersionControl.applyArguments order ending) ==
+              some (order, ending) &&
+            VersionControl.applyOfArguments?
+                (VersionControl.applyArguments order second ++ [.str "x"]) ==
+              none },
+    { name :=
         "criterion 1 on the models: vc-stage-hunk on a line of the second of two changed hunks feeds git apply --cached exactly that hunk's patch, says it staged a hunk, and leaves no snapshot held"
       run :=
         pure <|

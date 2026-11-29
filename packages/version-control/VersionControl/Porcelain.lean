@@ -5,7 +5,10 @@ import VcApi
 
 `parseStatus` reads what `git -c status.renames=true -c diff.renames=true
 status --porcelain=v2 -z --branch --untracked-files=all --find-renames`
-prints (`VersionControl/Git.lean`) as a `Status`. It is pure, and
+prints (`VersionControl/Git.lean`) as a `Printed`: the `Status`, and the
+upstream git names, which a status takes once the git implementation has
+read the branch's configured remote and branch (`Printed.withConfig`), as
+git's status prints neither. It is pure, and
 tested on output git printed, checked in as fixtures
 (`VersionControlTest.versionControlParserChecks`).
 
@@ -18,6 +21,8 @@ allowed. Each record is UTF-8, or the whole output is refused.
 |---|---|---|
 | `# branch.head <name>` | | `.branch name` |
 | `# branch.head (detached)` | | `.detached` |
+| `# branch.upstream <name>` | | the upstream, named `name` (`Tracking`) |
+| `# branch.ab +<ahead> -<behind>` | | how `HEAD` stands against the upstream (`Divergence`); git prints it only when the upstream's commit is there and `HEAD` is born |
 | any other `# ...` header | | ignored |
 | `1 XY sub mH mI mW hH hI path` | 7 fields after the kind, then the path | a change; the path is the rest of the record, so spaces survive |
 | `2 XY sub mH mI mW hH hI Xscore path` | 8 fields after the kind, then the path | a rename; the next record is its origin. `R.` and the like are a staged rename; `.R` is a rename in the working tree; copies (`C`) are pinned off by the command line, and refused |
@@ -36,8 +41,9 @@ allowed. Each record is UTF-8, or the whole output is refused.
 - In a `u` record, `XY` names the conflict: `UU`, `AA`, `DD`, `AU`, `UA`,
   `DU` and `UD`.
 - An unknown kind, an unknown `XY`, a rename with no origin after it, a
-  record with too few fields or an empty path, and output with no
-  `branch.head` header are refused, with the record quoted.
+  record with too few fields or an empty path, a `branch.ab` that is not
+  two counts, and output with no `branch.head` header are refused, with the
+  record quoted.
 - The files are sorted as a status holds them (`VersionControl.sorted`):
   git lists conflicts and untracked files after the other changes.
 -/
@@ -80,24 +86,54 @@ quoted. -/
 def refused {α : Type} (why : String) (record : String) : Except String α :=
   .error s!"{why}: {record.quote}"
 
-/-- Reads the records `records` into `head` and `files`, through at most
+/-- The headers read so far: what is checked out, its upstream's name and
+how `HEAD` stands against it. -/
+structure Headers where
+  /-- What is checked out, once `branch.head` is read. -/
+  head : Option Head := none
+  /-- The upstream's name, once `branch.upstream` is read. -/
+  upstream : Option String := none
+  /-- The counts of `branch.ab`, once it is read. -/
+  divergence : Option Divergence := none
+
+/-- The counts of a `branch.ab` header's value, `+<ahead> -<behind>`; none
+when it is not two counts. -/
+def divergence? (value : String) : Option Divergence :=
+  match value.splitOn " " with
+  | [ahead, behind] =>
+    if ahead.startsWith "+" && behind.startsWith "-" then do
+      let ahead ← (ahead.drop 1).toString.toNat?
+      let behind ← (behind.drop 1).toString.toNat?
+      return { ahead, behind }
+    else none
+  | _ => none
+
+/-- Reads the records `records` into `headers` and `files`, through at most
 `fuel` records. -/
 def readRecords :
-    Nat →
-      List String → Option Head → Array FileStatus → Except String (Option Head × Array FileStatus)
-  | 0, _, head, files => .ok (head, files)
-  | _, [], head, files => .ok (head, files)
-  | fuel + 1, record :: rest, head, files =>
+    Nat → List String → Headers → Array FileStatus → Except String (Headers × Array FileStatus)
+  | 0, _, headers, files => .ok (headers, files)
+  | _, [], headers, files => .ok (headers, files)
+  | fuel + 1, record :: rest, headers, files =>
     if record.isEmpty then
-      if rest.isEmpty then .ok (head, files) else refused "an empty record" record
+      if rest.isEmpty then .ok (headers, files) else refused "an empty record" record
     else
       if record.startsWith "# " then
         let header := (record.drop 2).toString
         if header.startsWith "branch.head " then
           let name := (header.drop "branch.head ".length).toString
           let head := if name == "(detached)" then Head.detached else .branch name
-          readRecords fuel rest (some head) files
-        else readRecords fuel rest head files
+          readRecords fuel rest { headers with head := some head } files
+        else
+          if header.startsWith "branch.upstream " then
+            let name := (header.drop "branch.upstream ".length).toString
+            readRecords fuel rest { headers with upstream := some name } files
+          else
+            if header.startsWith "branch.ab " then
+              match divergence? (header.drop "branch.ab ".length).toString with
+              | some divergence => readRecords fuel rest { headers with divergence } files
+              | none => refused "a branch.ab header that is not two counts" record
+            else readRecords fuel rest headers files
       else
         if record.startsWith "1 " then
           match fields 7 (record.drop 2).toString with
@@ -107,7 +143,8 @@ def readRecords :
               match change? x, change? y with
               | some none, some none => refused "a change record that changes nothing" record
               | some staged, some unstaged =>
-                readRecords fuel rest head (files.push { path, state := .changed staged unstaged })
+                readRecords fuel rest headers
+                  (files.push { path, state := .changed staged unstaged })
               | _, _ => refused "a change record with an unknown XY" record
             | _ => refused "a change record with an unknown XY" record
           | _ => refused "a change record with too few fields" record
@@ -121,7 +158,7 @@ def readRecords :
                 | origin :: rest =>
                   if origin.isEmpty then refused "a rename record with no origin" record
                   else
-                    readRecords fuel rest head
+                    readRecords fuel rest headers
                       ((files.push { path := origin, state := .changed none (some .deleted) }).push
                         { path, state := .changed none (some .added) })
                 | [] => refused "a rename record with no origin" record
@@ -130,7 +167,7 @@ def readRecords :
                 | some unstaged, origin :: rest =>
                   if origin.isEmpty then refused "a rename record with no origin" record
                   else
-                    readRecords fuel rest head
+                    readRecords fuel rest headers
                       (files.push { path, state := .renamed origin unstaged })
                 | some _, [] => refused "a rename record with no origin" record
                 | none, _ => refused "a rename record with an unknown XY" record
@@ -143,14 +180,14 @@ def readRecords :
               | some (xy :: _, path) =>
                 match conflict? xy with
                 | some how =>
-                  readRecords fuel rest head (files.push { path, state := .conflicted how })
+                  readRecords fuel rest headers (files.push { path, state := .conflicted how })
                 | none => refused "a conflict record with an unknown XY" record
               | _ => refused "a conflict record with too few fields" record
             else
               if record.startsWith "? " then
                 let path := (record.drop 2).toString
                 if path.isEmpty then refused "an untracked record with no path" record
-                else readRecords fuel rest head (files.push { path, state := .untracked })
+                else readRecords fuel rest headers (files.push { path, state := .untracked })
               else refused "a record of an unknown kind" record
 
 /-- The records of `bytes`: split on NUL, each decoded as UTF-8; `none` when
@@ -182,14 +219,56 @@ def joined (files : Array FileStatus) : Array FileStatus :=
       | _, _ => kept.push file)
     #[]
 
+/-- The upstream git's status names: its name and how `HEAD` stands against
+it, not its remote or branch, which git's status does not print. -/
+structure Tracking where
+  /-- Its name as git names it. -/
+  name : String
+  /-- The counts of `branch.ab`, if git printed them. -/
+  divergence : Option Divergence := none
+  deriving DecidableEq, Repr
+
+/-- What git's status printed: the status, with no upstream, and the
+upstream it names, if any. -/
+structure Printed where
+  /-- What is checked out and the files, its upstream none. -/
+  status : Status
+  /-- The upstream git named. -/
+  tracking : Option Tracking := none
+  deriving DecidableEq, Repr
+
+/-- The status `printed` is, its upstream named by git and carrying the
+checked-out branch's configured remote and merged ref, as
+`Plumbing.parseBranchConfig` reads them (`configured`): a remote of `.` is a
+local branch's, so none, and the merged ref is named less `refs/heads/`.
+An upstream git names whose configuration is not both set cannot be read. -/
+def Printed.withConfig (printed : Printed) (configured : Option (String × String)) :
+    Except String Status :=
+  match printed.tracking, configured with
+  | none, _ => .ok printed.status
+  | some tracking, some (remote, merge) =>
+    .ok
+      { printed.status with
+        upstream :=
+          some
+            { name := tracking.name, remote := if remote == "." then none else some remote
+              branch :=
+                if merge.startsWith "refs/heads/" then (merge.drop "refs/heads/".length).toString
+                else merge
+              divergence := tracking.divergence } }
+  | some tracking, none =>
+    .error
+      s!"git names the upstream {tracking.name.quote}, but its branch's remote and merge are not both configured"
+
 /-- What `git -c status.renames=true -c diff.renames=true status
 --porcelain=v2 -z --branch --untracked-files=all --find-renames` printed,
-read as a status ("The records", in the module docs), or why it cannot be
-read. -/
-def parseStatus (bytes : ByteArray) : Except String Status := do
+read ("The records", in the module docs), or why it cannot be read. -/
+def parseStatus (bytes : ByteArray) : Except String Printed := do
   let some records := records bytes | throw "a record is not UTF-8"
-  let (head, files) ← readRecords (records.length + 1) records none #[]
-  let some head := head | throw "there is no branch.head header"
-  return { head, files := joined files }
+  let (headers, files) ← readRecords (records.length + 1) records {} #[]
+  let some head := headers.head | throw "there is no branch.head header"
+  return {
+      status := { head, files := joined files }
+      tracking := headers.upstream.map fun name => { name, divergence := headers.divergence } }
 
 end Editor.VersionControl.Porcelain

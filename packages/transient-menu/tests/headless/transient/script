@@ -1,0 +1,57 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which defines the
+# transient `test-transient` and binds `<F2>` to it. What it prints must be
+# exactly `expected`. It touches no file.
+
+reload
+settle
+
+# `<F2>` opens the transient: a float anchored to the first window, focused,
+# listing each key, its description and its value, the switch off and the
+# option unset.
+key <F2> F2 -
+scene
+
+# `- s` toggles the switch: its row reads on.
+key - Minus -
+key s KeyS -
+scene
+
+# `- o` asks for the option's value, labelled with its description; the
+# answer `v` is shown in its row, and the focus is back on the float.
+key - Minus -
+key o KeyO -
+scene
+commit v
+key <Enter> Enter -
+scene
+
+# `x` runs config's `transient-record` with exactly the arguments chosen,
+# closes the float and gives the focus back to the first window.
+key x KeyX -
+scene
+
+# Reopened, the transient shows the arguments its last suffix ran with.
+key <F2> F2 -
+scene
+
+# The switch toggled off and the transient closed with Escape: nothing runs,
+# and the focus is back on the first window.
+key - Minus -
+key s KeyS -
+key <Escape> Escape -
+scene
+
+# Reopened, the switch shows its value from before that opening: on.
+key <F2> F2 -
+scene
+
+# A key the transient does not define keeps it open, and the echo area says
+# so.
+key z KeyZ -
+scene
+
+# `q` closes it.
+key q KeyQ -
+scene

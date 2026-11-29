@@ -113,6 +113,13 @@ def faceVocabularyChecks : List Check :=
             [TabBar.face, TabBar.selectedFace].all fun name =>
               Theme.builtin.any (·.name == name)) },
     { name :=
+        "the vocabulary lists the status buffer's faces, its section headings' vc-status.section and its hunk headers' diff.hunk-header, and the built-in theme defines both"
+      run :=
+        let names : List FaceName := [⟨"vc-status.section"⟩, ⟨"diff.hunk-header"⟩]
+        pure
+          (names.all Face.vocabularyNames.contains &&
+            names.all fun name => Theme.builtin.any (·.name == name)) },
+    { name :=
         "the vocabulary lists the markup faces: a heading face for each level 1 to 6, emphasis, strong, code span, code block, link, quote, list marker, table header, and the prose face"
       run :=
         let headings := (List.range 6).map fun level => s!"text.heading.{level + 1}"

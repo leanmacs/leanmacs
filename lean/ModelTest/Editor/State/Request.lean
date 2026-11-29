@@ -5,6 +5,7 @@ import Editor.Completion.Display
 import Editor.File
 import Editor.Floating
 import Editor.Invocation
+import Editor.KeyCapture
 import Editor.Language.Grammar.Answer
 import Editor.Layout
 import Editor.Link
@@ -99,7 +100,9 @@ def stateRequests : List StateRequest :=
     .setGlobalMark 'B' (some (.held ⟨9⟩ (marker 0 7))),
     .setGlobalMark 'C' (some (.held ⟨0⟩ (marker 1 7))), .setGlobalMark 'D' (some (.file "/f" 1 2)),
     .setGlobalMark 'A' none,
-    .setGrammars { generation := 1, answers := #[("ini", .registered {})] }, .rehighlight #["ini"]]
+    .setGrammars { generation := 1, answers := #[("ini", .registered {})] }, .rehighlight #["ini"],
+    .capture { view := ⟨0⟩, label := "menu", bindings := [] },
+    .capture { view := ⟨9⟩, label := "menu", bindings := [] }, .releaseCapture]
 
 /-- The checks of the state requests' pure handler (`EditorState.handle`,
 `Editor/State/Request.lean`), on states made on the text model. The handler
@@ -107,6 +110,23 @@ asks the text store nothing, so a marker's id is written out by hand. -/
 def stateRequestChecks : List Check :=
   let marker (text index : Nat) : MarkerId := ⟨⟨text⟩, index⟩
   [{  name :=
+        "the key capture's requests are its operations: capture sets one on a window of the frame, and is refused noSuchWindow for any other view with the state as it was; releaseCapture drops it"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let capture : KeyCapture := { view := ⟨1⟩, label := "menu", bindings := [] }
+            let (set, captured) := state.handle (.capture capture)
+            let (refused, unchanged) := state.handle (.capture { capture with view := ⟨9⟩ })
+            let ((), released) := captured.handle .releaseCapture
+            let isNoWindow :=
+              match refused with
+              | .error (.noSuchWindow ⟨9⟩) => true
+              | _ => false
+            set.toBool && captured.capture == some capture && isNoWindow && unchanged == state &&
+              released.capture == none },
+    { name :=
         "setGrammars replaces the recorded answers; rehighlight is answered and changes no state"
       run :=
         pure <|

@@ -34,6 +34,16 @@ order of their first line. A commit whose line comes before its `author`,
 be read. git's porcelain cannot tell a last line with no line feed, so a
 line is read without one.
 
+## The commit object
+
+`parseCommitMessage` reads `git cat-file commit <id>`: the commit's headers
+(`tree`, a `parent` line for each parent, `author`, `committer`, and any
+other, a signature's continued lines among them), an empty line, then the
+message as stored. The message is everything after the first empty line,
+every line feed kept, decoded by the store's escape rule; an object with no
+empty line is refused. It is plumbing: no `log.*` config or
+`i18n.logOutputEncoding` applies, so the message is byte-exact.
+
 ## The range-diff
 
 `parseRangeDiff` reads `git range-diff --no-color`: a pair header is a line
@@ -45,6 +55,13 @@ of diffs. Any other line is refused. The reply's text is the whole output.
 -/
 
 namespace Editor.VersionControl.HistoryRead
+
+/-- What `git cat-file commit` printed, read ("The commit object", in the
+module docs): the message after the headers, or why it cannot be read. -/
+def parseCommitMessage (bytes : ByteArray) : Except String String :=
+  match (File.decodeBytes bytes).splitOn "\n\n" with
+  | _ :: first :: rest => .ok ("\n\n".intercalate (first :: rest))
+  | _ => .error "a commit object with no empty line after its headers"
 
 /-- The lines of `bytes` decoded by the store's escape rule, the empty last
 one a final line feed leaves dropped. -/

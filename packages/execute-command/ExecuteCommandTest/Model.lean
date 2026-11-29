@@ -1,6 +1,7 @@
 import ExecuteCommandTest.Check
 import ExecuteCommandTest.ExecuteCommand
 import ExecuteCommandTest.ExecuteCommand.Compiled
+import ExecuteCommandTest.ExecuteCommandTest.FixtureSupport
 
 /-!
 # The test driver of the package `execute-command`
@@ -29,12 +30,17 @@ test kit (`Editor.Test.…`, a test double the core publishes;
   interface package `execute-command-api`, each of the contract's checks
   one check here, so the count below holds them; then that the package
   registers its completion source under its category, and nothing but
-  that and its command.
+  that and its command;
+- `fixtureSupportChecks`: the package's fixture support
+  (`ExecuteCommandTest/FixtureSupport.lean`, its checks in
+  `ExecuteCommandTest/ExecuteCommandTest/FixtureSupport.lean`): the
+  command prompt's fixture drops its job lines and declares nothing else.
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ExecuteCommandTest.checks : List ExecuteCommandTest.Check :=
-  ExecuteCommandTest.executeCommandChecks ++ ExecuteCommandTest.executeCommandPackageChecks
+  ExecuteCommandTest.executeCommandChecks ++ ExecuteCommandTest.executeCommandPackageChecks ++
+    ExecuteCommandTest.fixtureSupportChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

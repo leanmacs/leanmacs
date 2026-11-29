@@ -64,6 +64,25 @@ def porcelainMixed : String :=
     "? dir/new.txt\x00" ++
     "? héllo.txt\x00"
 
+/-- On `main`, one commit ahead of `origin/main` and two behind:
+`echo a > a.txt; git add -A; g commit -m head`, its upstream `origin/main`
+on a bare `../remote.git` pushed to (`git remote add origin ../remote.git;
+git push origin main; git branch --set-upstream-to=origin/main`); two
+commits `one` and `two` pushed there from a clone, `git fetch origin`, then
+`local.txt` committed as `local`. -/
+def porcelainTracking : String :=
+  "# branch.oid 460aa511e4c56dd415fe60a80120de65264fd28e\x00" ++ "# branch.head main\x00" ++
+    "# branch.upstream origin/main\x00" ++
+    "# branch.ab +1 -2\x00"
+
+/-- On `main`, its upstream `main` of `origin` not yet fetched: `echo a >
+a.txt; git add -A; g commit -m head; git remote add origin ../remote.git;
+git config branch.main.remote origin; git config branch.main.merge
+refs/heads/main`, so git prints no `branch.ab`. -/
+def porcelainUpstreamGone : String :=
+  "# branch.oid a655a818d91215d2e13ebd735265b112d61e150d\x00" ++ "# branch.head main\x00" ++
+    "# branch.upstream origin/main\x00"
+
 /-- The git implementation's status read in `/r` on `model`. -/
 def gitStatus (model : JobModel) :
     Job.Outcome (Except VersionControl.Error VersionControl.Status) × JobModel :=
@@ -88,6 +107,21 @@ def gitCommitRun : Process.Command :=
       { unset := #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
         set := #[("GIT_OPTIONAL_LOCKS", "0")] } }
 
+/-- The command a commit runs in `/r` with `arguments` after `commit`, under
+the commit's environment: `gitCommitRun` is `gitCommitWith #["--file=-",
+"--cleanup=whitespace"]`. -/
+def gitCommitWith (arguments : Array String) : Process.Command :=
+  { gitCommitRun with arguments := #["commit"] ++ arguments }
+
+/-- The command a fetch, a pull or a push runs in `/r` with `arguments`: the
+commit's environment, which git hands its hooks, with terminal prompts
+off. -/
+def gitNetworkRun (arguments : Array String) : Process.Command :=
+  { gitRun arguments with
+    environment :=
+      { unset := #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
+        set := #[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_TERMINAL_PROMPT", "0")] } }
+
 /-- The command a hunk's apply runs in `/r`, reversed for an unstage. -/
 def gitApplyRun (reverse : Bool) : Process.Command :=
   gitRun
@@ -95,5 +129,12 @@ def gitApplyRun (reverse : Bool) : Process.Command :=
         "--cached"] ++
       (if reverse then #["--reverse"] else #[]) ++
       #["-"])
+
+/-- The command a hunk's discard runs in `/r`: git's apply, reversed, on the
+working tree, with line ends and whitespace pinned. -/
+def gitDiscardRun : Process.Command :=
+  gitRun
+    #["-c", "core.autocrlf=false", "-c", "apply.whitespace=nowarn", "-c",
+      "apply.ignoreWhitespace=false", "apply", "--reverse", "-"]
 
 end VersionControlTest

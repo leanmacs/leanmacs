@@ -683,6 +683,56 @@ Pinned by `ModelTest.keyHintSourceChecks`, `keyHintStateChecks`,
 checks, and by `config-test`'s `keyHintChecks`, on the headless host with
 the fake clock and the recorder.
 
+#### A key capture (built)
+
+A key capture takes every key of one view, ahead of the input scheme,
+while that view is focused (`lean/Editor/KeyCapture.lean`). It is the one
+mechanism the core adds for transients ("Transients (built)", below), and
+it names no feature: the menu itself is a package pair.
+
+- **Why the core.** Under the Vim scheme a key the active tier does not bind
+  falls through to the Vim state's own tables (`Keymap.walkOver`, "Which
+  keymaps a key is looked up in"), so a mode's keymap cannot refuse `j`: it
+  would move the cursor in the menu. A mode binds roles, localleader
+  suffixes and scheme-tuned keys, never plain letters for every scheme, and
+  a prompt category's keymap holds only in the minibuffer. Emacs's transient
+  does this with `overriding-terminal-local-map` and a catch-all that warns;
+  here the catch-all is the core's echo message.
+- **It holds invocations, not a scheme's binding**, so it names no scheme:
+  each binding is a key sequence, as chords, and the invocation it runs.
+  A package sets one on a view of its own (`ViewId.capture view label
+  bindings`, refused as a value for a key string that is not keys, one that
+  names none, and a view that is no window), and drops it with
+  `releaseCapture`. The state holds at most one (`EditorState.capture`).
+- **Walked by the loop before the scheme** (`Loop.key`, `Loop.captured`).
+  While a capture holds for the focused view, the scheme is not stepped, so
+  its state stays at rest: no Vim state changes and no key hints show. A
+  bound sequence runs its invocation with the capture's keys; a prefix of
+  one is pending, and the scene's pending keys are the capture's
+  (`Loop.pending`); any other key is said as `<keys>: not bound in
+  <label>` (`KeyCapture.notBound`), and the capture stays. An unbound key
+  resets what was pending, `Keymap.walk_unbound`'s reset, proved of the
+  capture too (`KeyCapture.walk_unbound`).
+- **Read lazily.** A capture holds only while it is the focused view's and
+  that view is still a window of the frame (`EditorState.captureFor?`). So
+  no close path needs a hook to drop it, and since a view's id is never
+  used again, no later window inherits it. While a prompt asked from the
+  captured view is focused, the capture does not hold, the minibuffer's
+  view being no window of a tab; the focus comes back to the view when the
+  prompt closes, and the capture holds again ("Opening and closing a prompt
+  is no move", `lean/Editor/State.lean`).
+- **Rolled back with the rest**: a command that sets one and then fails
+  leaves the capture as it was.
+
+Pinned by `ModelTest.keyCaptureChecks` (the walk), `stateChecks` and
+`stateRequestChecks` (set, refused, released, and none once the view is
+closed), `apiStateChecks` (`ViewId.capture`'s refusals) and
+`keyCaptureLoopChecks` (in the loop: a global binding runs nothing and the
+echo says so, a captured binding runs with its keys and the scheme stays at
+rest, the pending keys shown, an unfocused view's capture not applying, a
+failed command's capture rolled back, and the keys reaching the scheme once
+the captured view is closed).
+
 ### Vocabulary
 
 Status: motions, operators and text objects are built
@@ -2949,9 +2999,10 @@ table `windowCommands`):
   `C-w o` from a tile closes every other window, the floats first, so a
   transient float that closes with the tile it is anchored to does not
   stop it. A transient float also closes when the focus moves from it, or
-  from the window it was opened from, to another window. No key closes a
-  transient float by itself yet (`<Escape>`, `q`), and none changes the
-  stacking order.
+  from the window it was opened from, to another window. A transient's
+  menu float closes on `<Escape>` and `q`, which its key capture binds
+  ("Transients (built)"); no key closes another transient float by
+  itself, and none changes the stacking order.
 
 The Vim 9.1 behaviours pinned (`:help windows`, with the defaults
 `nosplitbelow`, `nosplitright`, `equalalways`, `eadirection=both`), each by
@@ -3941,6 +3992,10 @@ As built. The global keymap is every owner's key bindings
 one sequence the later wins. Under the Vim scheme the state's keymaps are
 walked after the active ones ("Which keymaps a key is looked up in").
 
+- **A key capture is above every tier**: while one holds for the focused
+  view, its keys are walked in the capture alone, and none of the active
+  keymaps nor the Vim state's tables is consulted ("A key capture
+  (built)").
 - **A mode's lineage** is the mode, then its parent, and so on, stopping at
   a name with no registered mode or one already in the lineage (so a cycle
   ends), bounded by the registry's size.
@@ -5213,6 +5268,105 @@ host handed no package starts from a registry that holds nothing
 `core-ex-names`, which showed it on an editor built without the package,
 was retired when evil became a package and that editor lost its input
 scheme.
+
+## Transients (built)
+
+magit's operations are reached through transients: a prefix key opens a
+menu whose infixes, switches (`--amend`) and options (`--author=`), are set
+before a suffix runs a command with them. The editor has them as a generic
+facility any package can define, built in the magit porcelain's phase 3,
+with version control as its first user.
+
+- **Three layers** ([extension-points.md](extension-points.md), "Three
+  layers"). The interface package `transient-api` declares a transient as
+  plain data (`TransientApi.Transient`: a name, a title and groups of
+  infixes and suffixes, all strings) at a point that is a choice by name,
+  the arguments codec (`TransientApi.Chosen`), the name `transient-open`
+  and `TransientApi.define`, the setup operation a defining package runs.
+  The implementation package `transient-menu` registers `transient-open`,
+  draws the menu and keeps the values. The core adds the one mechanism no
+  package can build, the key capture ("A key capture (built)").
+- **Defining one.** `TransientApi.define t` refuses a malformed transient
+  (an empty name, a key that is not keys, a key used twice, a key that is
+  a prefix of another, a quit key), registers `t` at the point and a
+  command under `t.name` that runs `transient-open` with the name. The
+  prefix key is an ordinary binding, or a mode's suffix, to that command.
+- **The arguments travel on the suffix's call.** A suffix's command is
+  handed the values chosen as its call's arguments, strings in the order
+  the infixes are declared: `--switch` for a switch that is on,
+  `--option=<value>` for an option that is set. Nothing is global state.
+  A suffix decodes them with `Chosen.ofCall`, `switchOn` and
+  `optionValue?`.
+- **The menu is a transient float**, anchored to the window the prefix was
+  pressed in, focused, showing a read-only buffer the transient keeps for
+  the session (`*transient: <name>*`): the title, each group's title and
+  its rows, each infix's key, description and value, `--switch (on)` or
+  `(off)`, `--option=v` or `--option= (unset)`, then each suffix's key and
+  description (`TransientMenu.render`). The values are text: no face is
+  added to the core's vocabulary or to the themes for them.
+- **Its keys are a key capture of the float.** An infix's key changes the
+  values and redraws; an option's asks for its value through the prompt,
+  labelled with its description, the float kept and the focus back on it
+  once answered. A suffix's key remembers the values, closes the float,
+  focuses the window it was opened from and runs the command there with
+  the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
+  or suffix may use) close it and run nothing. Any other key is said as
+  `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
+  are key strings: magit's `-s` is the two strokes `- s`.
+- **Remembered for the session.** The values a suffix ran with are the
+  values the transient opens with next, in an unscoped store with no
+  codec. Closing with a quit key keeps the values from before the menu
+  opened. Values kept across a restart are left for later.
+- **The first user**, `vc-dispatch`, lists the status buffer's existing
+  commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
+  scheme ([version-control.md](version-control.md), "The dispatch
+  transient").
+- **The second user**, `vc-commit-transient`, is magit's commit transient
+  on the status buffer's localleader suffix `c`, `SPC m c` under the Vim
+  scheme: the first with infixes, four switches (`- a` `--all`, `- e`
+  `--allow-empty`, `- n` `--no-verify`, `- s` `--signoff`) and an option
+  (`- A` `--author=`), which its suffixes read from their call's arguments
+  and send as the commit request's data ([version-control.md](version-control.md),
+  "The commit transient and the message buffer").
+- **The third to fifth users**, `vc-fetch-transient`, `vc-pull-transient`
+  and `vc-push-transient`, are magit's fetch, pull and push transients on
+  the status buffer's localleader `f`, `F` and `P` and on `vc-dispatch`'s
+  group Remote: the pull's switch `--rebase` and the push's
+  `--force-with-lease` and `--set-upstream` are fields of the interface's
+  specs, handed to the suffixes as arguments, and the suffixes that pick a
+  remote or a branch ask through the prompt with the remotes the status
+  buffer last read as candidates ([version-control.md](version-control.md),
+  "Fetch, pull and push").
+- **The sixth user**, `vc-branch-transient`, is magit's branch transient on
+  the status buffer's localleader `b`, `SPC m b` under the Vim scheme: it
+  has no infixes; its suffixes check out, create, rename and delete a
+  branch and set its upstream, each picking a branch through the prompt
+  with the branches and remotes the status buffer last read as candidates,
+  and one continuation command serves every prompt and question
+  ([version-control.md](version-control.md), "Branches").
+- **The seventh user**, `vc-stash-transient`, is magit's stash transient
+  on the status buffer's localleader `z`, `SPC m z` under the Vim scheme:
+  one switch (`- u` `--include-untracked`), three suffixes that save (both,
+  the index alone, or both keeping the index), each asking a message
+  through the prompt, and three that apply, pop and drop the stash of the
+  cursor's row of the Stashes section, the drop confirmed first
+  ([version-control.md](version-control.md), "Stashes").
+- **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
+  which is a motion under the Vim scheme; keys are written in key notation
+  (`- s`, not `-s`); the values are text, with no faces of their own.
+
+Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
+`define`, and the contract holding of the fake and failing where it must),
+`TransientMenuTest.menuChecks` (the menu's text), `commandChecks` (opening,
+toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
+and reopening, on the loop's driver), `compiledChecks` (the contract over
+the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
+and the headless fixture `packages/transient-menu/tests/headless/transient`,
+a transient config defines through the interface, driven by its keys on
+the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
+and the fixture `packages/version-control/tests/headless/vc-dispatch`;
+`vc-commit-transient` by `VersionControlTest.commitTransientChecks`; the
+fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`.
 
 ## The ex command line
 

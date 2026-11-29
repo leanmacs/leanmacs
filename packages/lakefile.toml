@@ -27,8 +27,9 @@
 # with its interface package project-search-api/, which it requires), the
 # working sets (working-set/,
 # with its interface package working-set-api/, which it requires), the
-# shell (shell/), version control (version-control/, both of its
-# packages), the completion styles and displays
+# shell (shell/), transients (transient-menu/, with its interface package
+# transient-api/, which it and version-control/ require), version control
+# (version-control/, both of its packages), the completion styles and displays
 # (completion/, with its interface package completion-api/, which it
 # requires), the mode line's segments (mode-line/), the minibuffer's
 # commands and its mode (minibuffer/, with minibuffer-api/), the shipped
@@ -238,6 +239,17 @@ path = "working-set"
 [[require]]
 name = "shell"
 path = "shell"
+
+# Transients, magit's menus of arguments and commands: `transient-open`,
+# which draws a transient's menu in a float and takes its keys, and the four
+# commands its keys run (magit-porcelain phase 3). It implements its
+# interface package, transient-api, which so is in the set too and
+# registers nothing; version control defines its `vc-dispatch` through that
+# interface. It registers right before version control, so its five
+# commands come after the shell's and before `vc-status`.
+[[require]]
+name = "transient-menu"
+path = "transient-menu"
 
 # Version control, as two packages, `version-control` and
 # `version-control-gutter`: git's implementation of the core's interface

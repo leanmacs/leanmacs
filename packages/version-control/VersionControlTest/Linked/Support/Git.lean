@@ -30,19 +30,25 @@ lines"): copies found as well as renames, by `status.renames` and by
 `diff.renames`, and no untracked files listed; a commit's message
 stripped of lines that start with `#`; and a patch's whitespace fixed and
 its context matched loosely; and remote branches guessed for a new worktree
-and every new branch tracking its start, neither of which may change what
-is made; and every commit but `HEAD`'s ignored by blame, through
-`blame.ignoreRevsFile` naming the writer's `<home>/ignore-revs`. It names a user, since no commit runs without
+and for a checkout of a name only a remote has, on `origin`
+(`checkout.defaultRemote`), and every new branch tracking its start, none
+of which may change what is made; and every commit but `HEAD`'s ignored by blame, through
+`blame.ignoreRevsFile` naming the writer's `<home>/ignore-revs`; and a pull
+that rebases unless told not to, and a push to the remote `mirror` unless
+told where, neither of which may change what a pull or a push does. It names a user, since no commit runs without
 one and the writer's own does not reach the editor's runs, and turns
 signing off. The editor runs git under the user's config, so the contract
 runs it under this one. -/
 def pinnedAwayConfig : String :=
   "[status]\n\trenames = copies\n\tshowUntrackedFiles = no\n[diff]\n\trenames = copies\n" ++
     "[worktree]\n\tguessRemote = true\n[branch]\n\tautoSetupMerge = always\n" ++
+    "[checkout]\n\tdefaultRemote = origin\n" ++
     "[user]\n\tname = a\n\temail = a@example.com\n" ++
     "[commit]\n\tgpgSign = false\n\tcleanup = strip\n" ++
     "[apply]\n\twhitespace = fix\n\tignoreWhitespace = change\n" ++
-    "[blame]\n\tignoreRevsFile = ~/ignore-revs\n"
+    "[blame]\n\tignoreRevsFile = ~/ignore-revs\n" ++
+    "[pull]\n\trebase = true\n" ++
+    "[remote]\n\tpushDefault = mirror\n"
 
 /-- `check` handed a home holding `pinnedAwayConfig` as the file `gitconfig`,
 whose path it is also handed, and a repository directory, both its own
