@@ -65,11 +65,16 @@ folded: the view declares the call's fold range itself, with a placeholder
 (acp's default folds the whole call under its summary row), and the
 reader scopes its key, so folding and unfolding it is the core's
 `fold-toggle`, which never touches the text, and a toggled call keeps its
-state when its item is written again. The field is handed `limit`, the
-most lines of each text of the call's output to show: the reader hands
-`some outputLines`, the view's own count (ten unless a view names
-another), or `none` once the user asked to see that call whole. A diff is
-the view's to show whole, whatever the limit.
+state when its item is written again. The field is handed what to show as
+data (`ToolCallShown`), so the next thing a call's field needs is a field
+of it, not another argument: `limit`, the most lines of each text of the
+call's output to show, which the reader hands as `some outputLines`, the
+view's own count (ten unless a view names another), or `none` once the
+user asked to see that call whole; and `root`, the conversation's
+workspace root, against which a view resolves the relative `path:line`
+references of the call's output (acp's default links them), `none` when
+the conversation has none. A diff is the view's to show whole, whatever
+the limit.
 
 Besides the conversation's own items, it shows a permission request as the
 queue of a project's pending requests lists it (`queued`), and a session
@@ -120,6 +125,19 @@ structure Header where
   usage : Option Usage := none
   deriving DecidableEq, Repr, Inhabited
 
+/-- What the reader hands a tool call's field (the module docs, "A tool
+call"), as data, so a field can be added without another argument. -/
+structure ToolCallShown where
+  /-- The most lines of each text of the call's output to show: `some
+  outputLines` from the reader, or `none` once the user asked to see the
+  call whole. -/
+  limit : Option Nat
+  /-- The conversation's workspace root, against which the relative
+  references of the call's output resolve; `none`, the default, when the
+  conversation has none, so a relative reference is not linked. -/
+  root : Option System.FilePath := none
+  deriving DecidableEq, Repr, Inhabited
+
 /-- How each item of a conversation is shown: the extension point, a choice
 by `name`. Each field gives an item's description, at offsets of its own
 text (the module docs). -/
@@ -134,12 +152,12 @@ structure ConversationView where
   (the module docs). -/
   message : (text : String) → (rendered : Editor.RichText) → Editor.RichText
   /-- A tool call, as it stands, with all its content (the module docs,
-  "A tool call"): `limit` is the most lines of each text of its output it
-  shows, `some outputLines` from the reader, or `none` once the user asked
-  to see the call whole. -/
-  toolCall : (call : ToolCall) → (limit : Option Nat) → Editor.RichText
+  "A tool call"), and what to show of it (`ToolCallShown`): the most lines
+  of each text of its output, and the root its output's relative
+  references resolve against. -/
+  toolCall : (call : ToolCall) → (shown : ToolCallShown) → Editor.RichText
   /-- The most lines of each text of a tool call's output shown before the
-  user asks to see the call whole (`toolCall`'s `limit`). -/
+  user asks to see the call whole (`toolCall`'s `shown.limit`). -/
   outputLines : Nat := 10
   /-- A permission request and where it stands. -/
   permission :

@@ -1,4 +1,5 @@
 import Acp.Conversation.Diff
+import Acp.Conversation.References
 import AgentsApi.View
 
 /-!
@@ -61,7 +62,17 @@ lines are:
     editor visits, never a URL, so no path the agent sent reaches the
     system opener. A folded call's placeholder holds no link (the core
     hides links under a shown fold), so the mode's `activate` follows the
-    same target (`agent-follow-call`, `followCallName`).
+    same target (`agent-follow-call`, `followCallName`);
+  - **its output's references** (agent-chat-interface phase 6): each shown
+    row of a text of its output links the references the core's rule
+    finds in it (`References.outputLinks`, `Acp/Conversation/References.lean`):
+    a `path:line[:column]`, alone or starting a grep line's
+    `path:line:text`, is a location, a relative path resolved against the
+    root the reader hands (`ToolCallShown.root`) and unlinked with none;
+    a bare `http(s)://` URL is the guarded `agent-open-url` command, which
+    asks before it opens. The summary row keeps its absolute-only place
+    link, and a diff's rows, the hidden-lines row and a queued request's
+    lines link nothing of their text.
 - **A permission request** (`permissionRich`): `? permission <ticket>:
   <title> [<option names>]`, followed by ` (withdrawn)`, ` (answered
   <option name>)` or ` (closed)` once it is. While it is pending each
@@ -226,13 +237,18 @@ def hiddenRow (call : ToolCall) (hidden : Nat) : RichText :=
     #[linked (.command { command := showOutputName, arguments := [.str call.id] }) s!"  ({words})"]
 
 /-- A text of `call`'s output, its rows indented by two spaces: its first
-`limit` lines and then the hidden-lines row when it has more, or all of
-them with no limit (the module docs). -/
-def textRows (limit : Option Nat) (call : ToolCall) (words : String) : RichText :=
+`shown.limit` lines and then the hidden-lines row when it has more, or all
+of them with no limit (the module docs). -/
+def textRows (shown : ToolCallShown) (call : ToolCall) (words : String) : RichText :=
   let rows := outputRows words
-  let shown := (limit.map rows.take).getD rows
-  let body := ConversationView.lines (shown.map ("  " ++ ·))
-  if shown.size < rows.size then body.append (hiddenRow call (rows.size - shown.size)) else body
+  let kept := (shown.limit.map rows.take).getD rows
+  let body :=
+    kept.foldl
+      (fun rich line =>
+        let text := "  " ++ line
+        rich.append { text := text ++ "\n", links := References.outputLinks shown.root text })
+      {}
+  if kept.size < rows.size then body.append (hiddenRow call (rows.size - kept.size)) else body
 
 /-- A diff of `path` from `old` to `new`, whole: its path indented by two
 spaces in the header face, then each row of the change indented by four,
@@ -249,9 +265,9 @@ def diffRich (path : String) (old : Option String) (new : String) : RichText :=
       rich.append (row #[plain "    ", marked]))
     header
 
-/-- One content item of an unfolded call, under `limit` (the module docs). -/
-def contentRich (limit : Option Nat) (call : ToolCall) : ToolContent → RichText
-  | .text words => textRows limit call words
+/-- One content item of an unfolded call, as `shown` says (the module docs). -/
+def contentRich (shown : ToolCallShown) (call : ToolCall) : ToolContent → RichText
+  | .text words => textRows shown call words
   | .diff path old new => diffRich path old new
 
 /-- What following a tool call's location visits: the file of its first
@@ -274,11 +290,11 @@ def summaryRich (call : ToolCall) : RichText :=
     row #[{ text, links := #[{ start := stop - (placeText place).utf8ByteSize, stop, target }] }]
   | _, _ => row #[plain text]
 
-/-- A tool call as the default view shows it, under `limit` (the module
+/-- A tool call as the default view shows it, as `shown` says (the module
 docs): its summary row, its content under the tool-output face, and one
 fold over all of it whose placeholder is the folded summary row. -/
-def toolCallRich (call : ToolCall) (limit : Option Nat) : RichText :=
-  let content := call.content.foldl (fun rich item => rich.append (contentRich limit call item)) {}
+def toolCallRich (call : ToolCall) (shown : ToolCallShown) : RichText :=
+  let content := call.content.foldl (fun rich item => rich.append (contentRich shown call item)) {}
   let size := content.text.utf8ByteSize
   let output :=
     if size == 0 then content

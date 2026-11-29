@@ -36,7 +36,8 @@ test modules and runs their checks:
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
 - `renderChecks`: a conversation's description, its fold and its map of
-  rows, as the default view shows it, a queued request's lines, and a config
+  rows, as the default view shows it, the conversation's root handed to a
+  tool call, a queued request's lines, and a config
   view built from the default with its message field replaced, whose parts
   land at the message's place (`Acp/Conversation/Render.lean`,
   `Acp/Conversation/View.lean`; the view is `AcpTest/Support/View.lean`'s);
@@ -44,7 +45,8 @@ test modules and runs their checks:
   turn's end's, all in the core's vocabulary, and its Markdown: a message
   is the rendered description it is handed, and a prompt that description
   behind `> `; a tool call's fold, its tool-output and diff faces, its
-  truncated output and hidden-lines link, and its location's link; and a
+  truncated output and hidden-lines link, its location's link and its
+  output's references, resolved against the root, a URL guarded; and a
   pending permission request's option links (`Acp/Conversation/View.lean`);
 - `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
   which items and whether the header each change writes, where, and that

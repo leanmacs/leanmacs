@@ -337,7 +337,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
     `whole` and rewrites that call's item alone, every line shown, its
     fold's state kept. The field is handed the limit (`some outputLines`,
     or none once whole), so config changes the count without rebuilding
-    the field.
+    the field, and the conversation's root, beside it in one structure
+    (`ToolCallShown`), against which the output's references resolve
+    (phase 6).
   - **Diffs are shown whole**, the path in `diff.header`, each removed
     line from its `- ` in `diff.removed` and each added one in
     `diff.added` (`Acp/Conversation/Diff.lean`'s typed rows, `diffRows`),

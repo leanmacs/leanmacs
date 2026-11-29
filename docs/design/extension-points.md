@@ -247,10 +247,12 @@ extension points is:
   core's rich-text description (`Editor.RichText`), so a view may draw
   faces, links and folds over an item's text, its `prompt` and `message`
   handed the core's rendered Markdown of their text as well, which the
-  default returns (a prompt's behind `> `), its `toolCall` handed a limit,
-  the most lines of each text of the call's output to show (the view's
-  own `outputLines`, ten unless a view names another, or none once the
-  user asked to see the call whole), and declaring the call's fold itself,
+  default returns (a prompt's behind `> `), its `toolCall` handed what to
+  show as data (`ToolCallShown`): a limit, the most lines of each text of
+  the call's output to show (the view's own `outputLines`, ten unless a
+  view names another, or none once the user asked to see the call whole),
+  and the conversation's root, against which the view resolves its
+  output's relative references, and declaring the call's fold itself,
   so a tool call folds on the core's folds and its toggle survives a
   rewrite of the item, chosen by the name `default`,
   which `acp` registers and config replaces with a view of that name, and

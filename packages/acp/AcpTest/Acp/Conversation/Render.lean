@@ -11,7 +11,8 @@ header's mode line from the session's open and a mode event, a tool call
 with all its rows under one fold the view declares, scoped by its item
 (agent-chat-interface phase 3's **criterion 1**, the reader's half), the
 view's line count handed to a call and none once it is asked whole
-(**criterion 3**, through the reader), the map of rows and
+(**criterion 3**, through the reader), the conversation's root handed to a
+call (agent-chat-interface phase 6), the map of rows and
 `rowOf`, a field's text with no final line feed terminated with the map
 keeping one entry a row, a permission request as the queue lists it
 (`queued`), a text of its call's content in the rows an unfolded call shows
@@ -130,12 +131,22 @@ def renderChecks : List Check :=
         let counting : ConversationView :=
           { defaultView with
             outputLines := 3
-            toolCall := fun _ limit => ConversationView.lines #[s!"limit {limit}"] }
+            toolCall := fun _ shown => ConversationView.lines #[s!"limit {shown.limit}"] }
         let long := { example1 with items := #[.toolCall (printed 25)] }
         let cut := textRows (render counting Rendered.none long).1
         let whole := textRows (render counting Rendered.none (long.shownWhole "call-bash-2")).1
         saw (cut[5]? == some "limit (some 3)" && whole[5]? == some "limit none")
             s!"cut {cut}; whole {whole}" },
+    { name := "the reader hands a tool call the conversation's root"
+      run := do
+        let rooted : ConversationView :=
+          { defaultView with
+            toolCall := fun _ shown =>
+              ConversationView.lines #[s!"root {(shown.root.map (·.toString)).getD "-"}"] }
+        let lines :=
+          textRows
+            (render rooted Rendered.none { example1 with items := #[.toolCall (printed 1)] }).1
+        saw (lines[5]? == some "root /work/example") s!"{lines}" },
     { name :=
         "a permission request shows its options and where it stands, answered by its option's name, withdrawn or closed"
       run := do
@@ -190,7 +201,7 @@ def renderChecks : List Check :=
           { id := "call-3", title := "Run", kind := "execute", status := "pending"
             content := #[.text "one\ntwo\n"] }
         let texted := textRows (defaultView.queued 2 { request with call := ran })
-        let unfolded := (textRows (defaultView.toolCall ran none)).extract 1
+        let unfolded := (textRows (defaultView.toolCall ran { limit := none })).extract 1
         saw
             (lines ==
                 #["? claude-code in /work/example, conversation 2, ticket 1: Edit notes.txt",

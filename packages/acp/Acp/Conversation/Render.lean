@@ -28,9 +28,12 @@ With the description comes that map: for each row, the id of the tool call
 it shows, if it shows one, from each piece's row count
 (`ConversationView.rowCount`). `rowOf` gives a call's first row.
 
-**A tool call** is handed `some view.outputLines`, the most lines of each
-text of its output the view shows, or `none` once its id is among the
-conversation's `whole`. Its piece holds all its rows whether it is folded
+**A tool call** is handed what to show of it (`ToolCallShown`): as its
+`limit`, `some view.outputLines`, the most lines of each text of its
+output the view shows, or `none` once its id is among the conversation's
+`whole`; and as its `root`, the conversation's workspace root
+(`conversation.location.root?`), against which the view resolves its
+output's relative references. Its piece holds all its rows whether it is folded
 or not: the view declares the call's fold, which the scope makes
 `item <i>: tool call`, and the core keeps that fold's state across a
 rewrite of the item by its key (`Fold.merge`), so nothing here knows
@@ -79,7 +82,9 @@ def itemLines (view : ConversationView) (rendered : Rendered) (conversation : Co
   | .prompt text _ => view.prompt text ((rendered index).getD (ConversationView.lines #[text]))
   | .message _ text => view.message text ((rendered index).getD (ConversationView.lines #[text]))
   | .toolCall call =>
-    view.toolCall call (if conversation.whole.contains call.id then none else some view.outputLines)
+    view.toolCall call
+      { limit := if conversation.whole.contains call.id then none else some view.outputLines
+        root := conversation.location.root? }
   | .permission ticket _ call options state => view.permission ticket call options state
   | .turnEnded turn stopReason => view.turnEnded turn stopReason
   | .note text => view.note text

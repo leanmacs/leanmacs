@@ -66,8 +66,8 @@ def viewChecks : List Check :=
         let call : ToolCall := { id := "call-1" }
         saw
             (view.outputLines == 10 && three.outputLines == 3 && three.name == "a" &&
-              (three.toolCall call (some 3)).text == "x\n" &&
-              (three.toolCall call none).text == "x\n" &&
+              (three.toolCall call { limit := some 3 }).text == "x\n" &&
+              (three.toolCall call { limit := none }).text == "x\n" &&
               (three.note "").text == "x\n")
             s!"{view.outputLines}, {three.outputLines}" },
     { name := "lines builds a plain description: each line ended by a line feed, and no parts"
