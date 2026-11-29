@@ -11,6 +11,7 @@ import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
+import AcpTest.Acp.Generated.Follow
 import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
@@ -70,6 +71,13 @@ test modules and runs their checks:
   it from the input region: previous, next, the draft put back past the
   newest, the walk begun again after an edit, a send or a resent
   duplicate, and its tree (`Acp/Conversation/History.lean`);
+- `generatedFollowChecks`: a generated buffer's views around a write:
+  each sorted by where its cursor is, in the region, on the trailer, on
+  the last line or kept on its row, from the cursor alone, the first three
+  following; a following view's scroll aimed at the later of its cursor
+  and the transcript's last byte and kept while the last row is shown; and
+  a kept view's top row put back at its row and column, clamped
+  (`Acp/Generated/Follow.lean`);
 - `navigateChecks`: where a conversation's turns and code blocks are, the
   moves between them, never wrapping, the code block at the cursor and
   its copy, line-wise without its fence lines, and a wrapping config
@@ -119,6 +127,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.redrawChecks ++
     AcpTest.inputChecks ++
     AcpTest.historyChecks ++
+    AcpTest.generatedFollowChecks ++
     AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
     AcpTest.referencesChecks ++

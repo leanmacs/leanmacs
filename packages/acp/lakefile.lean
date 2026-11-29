@@ -205,7 +205,7 @@ of the package but its tests and the binding. -/
 @[default_target] lean_lib Acp where
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
-    .one `Acp.Generated, .andSubmodules `Acp.Permissions, .andSubmodules `Acp.Table,
+    .andSubmodules `Acp.Generated, .andSubmodules `Acp.Permissions, .andSubmodules `Acp.Table,
     .one `Acp.Packages, .one `Acp.EditorPackage]
   plugins := lintPlugin
 
