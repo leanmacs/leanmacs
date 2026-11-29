@@ -1,6 +1,5 @@
 import Acp.ClaudeCode
 import Acp.Conversation.Redraw
-import Acp.Conversation.Render
 import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
@@ -79,7 +78,8 @@ so a chunk rewrites its message, a tool call or a toggle its item, a usage,
 title or mode event the header, and a new item is appended at the end.
 What the buffer shows is recorded as extents, the bytes and rows of the
 header and of each item (`shownStore`), which the next redraw plans from
-and `agent-toggle` reads its map of rows from; a record that disagrees with
+and `agent-toggle` reads its map of rows from (`Redraw.rowMapFor`, a fresh
+render's when the record is missing or stale); a record that disagrees with
 the buffer is written whole again. Around each write, a view whose cursor
 is on the last line, or the empty row after it, follows the end; every
 other keeps its cursor's row. Closing it cancels the session's job and
@@ -722,15 +722,7 @@ def stopCommand (call : Call) : EditorM Unit := do
 def toggleCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? toggleName call | return
   let some row ← Generated.cursorRow call.target.window.id call.target.buffer.text | return
-  let map ←
-    match ← shown? conversation.number with
-    | some shown =>
-      if shown.items.size == conversation.items.size then
-        pure (Redraw.rowMap conversation shown)
-      else
-        pure (render (← chosenView) conversation).2
-    | none =>
-      pure (render (← chosenView) conversation).2
+  let map := Redraw.rowMapFor (← chosenView) conversation (← shown? conversation.number)
   match map[row]? with
   | some (some id) =>
     update conversation.number (·.toggled id)

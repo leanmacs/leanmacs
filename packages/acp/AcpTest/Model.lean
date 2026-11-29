@@ -39,7 +39,8 @@ test modules and runs their checks:
 - `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
   which items and whether the header each change writes, where, and that
   the writes spliced in turn give exactly the whole render, parts and map
-  of rows with it, for the default view and the styled one
+  of rows with it, for the default view and the styled one, and which map
+  of rows a command reads, the record's or a fresh render's
   (`Acp/Conversation/Redraw.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);

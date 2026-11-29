@@ -16,7 +16,10 @@ permission settled, the plan's writes applied with `RichText.splice` give
 exactly the whole render, text and every part, for the default view and
 for a styled one, and the map of rows from the extents is the whole
 render's. A whole batch in one step plans the header's write and one
-insertion, which give the whole render too. The record round-trips through its tree. The test driver's root,
+insertion, which give the whole render too. The map of rows a command
+reads (`rowMapFor`) is the record's when it describes the conversation,
+and a fresh render's with no record, a stale count of items or another
+conversation's number. The record round-trips through its tree. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -192,6 +195,30 @@ def redrawChecks : List Check :=
             made.shown.wroteHeader
         saw (holds defaultView && holds styled)
             s!"default {holds defaultView}, styled {holds styled}" },
+    { name :=
+        "the map of rows for a conversation is its record's when the record is of that conversation and its count of items, even where a fresh render's differs"
+      run := do
+        let shown := shownOf defaultView talked
+        let taller := { shown with header := { shown.header with rows := shown.header.rows + 1 } }
+        let map := rowMapFor defaultView talked (some taller)
+        saw
+            (map == rowMap talked taller && map != (render defaultView talked).2 &&
+              rowMapFor defaultView talked (some shown) == (render defaultView talked).2)
+            s!"{map}" },
+    { name :=
+        "the map of rows for a conversation is a fresh render's when there is no record, when the record holds another count of items, which its own map would truncate, or when it is another conversation's"
+      run := do
+        let next := talked.noted "x"
+        let stale := shownOf defaultView talked
+        let taller := { stale with header := { stale.header with rows := stale.header.rows + 1 } }
+        let rendered := (render defaultView next).2
+        saw
+            (rowMapFor defaultView next none == rendered &&
+              rowMapFor defaultView next (some stale) == rendered &&
+              rowMap next stale != rendered &&
+              rowMapFor defaultView talked (some { taller with number := taller.number + 9 }) ==
+                (render defaultView talked).2)
+            s!"{rowMapFor defaultView next (some stale)}" },
     { name := "the record round-trips through its tree"
       run := do
         let shown := (planFrom defaultView talked (talked.toggled "call-edit-1")).shown

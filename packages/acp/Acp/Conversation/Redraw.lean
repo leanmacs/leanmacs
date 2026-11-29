@@ -33,6 +33,11 @@ description itself is never serialised (`docs/design/text-and-display.md`,
   from the extents, so no view runs to find a row, and it describes the
   buffer as written, even after a reload changed the view. `rowAt` and
   `firstRow` are read from it.
+- **`rowMapFor view conversation shown?`** is the map of rows a command
+  reads (`agent-toggle`): `rowMap`'s when the record is of `conversation`,
+  its number and its count of items (`Shown.describes`), and otherwise,
+  with no record or a stale one, whose own map would drop or misplace
+  rows, the map of a fresh render by `view`.
 
 Pinned by `AcpTest.redrawChecks`.
 -/
@@ -175,6 +180,21 @@ def rowMap (conversation : Conversation) (shown : Shown) : Array (Option String)
   (conversation.items.zip shown.items).foldl
     (fun map (item, extent) => map ++ Array.replicate extent.rows (callOf? item))
     (Array.replicate shown.header.rows none)
+
+/-- Whether `shown` is a record of `conversation`: of its number and its
+count of items. -/
+def Shown.describes (shown : Shown) (conversation : Conversation) : Bool :=
+  shown.number == conversation.number && shown.items.size == conversation.items.size
+
+/-- The map of rows of the buffer showing `conversation`, whose record is
+`shown?`: the record's when it describes `conversation`, and a fresh
+render's by `view` otherwise (the module docs). -/
+def rowMapFor (view : ConversationView) (conversation : Conversation) (shown? : Option Shown) :
+    Array (Option String) :=
+  match shown? with
+  | some shown =>
+    if shown.describes conversation then rowMap conversation shown else (render view conversation).2
+  | none => (render view conversation).2
 
 /-- The id of the tool call the row `row` shows, if it shows one. -/
 def rowAt (conversation : Conversation) (shown : Shown) (row : Nat) : Option String :=

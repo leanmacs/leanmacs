@@ -190,9 +190,10 @@ def wordsOf (call : Call) : List String :=
   | _ => []
 
 /-- The check's own package: `test-cursor-to-call`, which reads the
-conversation from acp's store and the call's row from the extents record
-of its buffer (`Acp.Conversation.Redraw.firstRow`), or from its render
-(`Acp.Conversation.rowOf`) when there is none, and places the cursor there
+conversation from acp's store and the call's row from the map of rows
+`agent-toggle` reads (`Acp.Conversation.Redraw.rowMapFor`: the extents
+record of its buffer, or its render when the record is missing or
+stale), and places the cursor there
 as compile places its followers; `test-probe-shown [n]`, which says the
 extents record of the conversation `n`, or the focused buffer's;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
@@ -247,11 +248,10 @@ def probePackage : Package :=
       commandWith cursorToCall fun call => do
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
           let view ← Acp.Conversation.chosenView
-          let row :=
-            match ← Acp.Conversation.shown? conversation.number with
-            | some shown => Acp.Conversation.Redraw.firstRow conversation shown "call-edit-1"
-            | none => Acp.Conversation.rowOf view conversation "call-edit-1"
-          let some row := row | return
+          let map :=
+            Acp.Conversation.Redraw.rowMapFor view conversation
+              (← Acp.Conversation.shown? conversation.number)
+          let some row := map.findIdx? (· == some "call-edit-1") | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
       commandWith shownProbe fun call => do

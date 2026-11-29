@@ -259,7 +259,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   (plain numbers: the rich-text description is never serialised), and
   the map of rows `agent-toggle` reads is derived from them, so no view
   runs to find a row and the map describes the buffer as written, even
-  after a reload changed the view. A record that disagrees with the
+  after a reload changed the view; with no record, or one of another
+  conversation or item count, it is a fresh render's
+  (`Redraw.rowMapFor`). A record that disagrees with the
   buffer (another item count, another byte total) is written whole again
   and recorded afresh. The cursor rule holds around every write, whole or
   spliced (`Acp.Generated.keepingCursors`). The queue and the agents list
