@@ -592,6 +592,7 @@ name = "editor-process-std"
 version = "0.1.0"
 dependencies = [
  "editor-process",
+ "editor-wait",
  "libc",
  "rustix",
 ]

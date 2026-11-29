@@ -290,7 +290,14 @@ job reads as it comes and whose standard input it writes to (phase 2;
   in the writing thread around the write, takes the pending signal and
   restores the mask (`libc`, pinned exactly: rustix has neither call outside
   its unstable `runtime` feature); `tests/sigpipe.rs`, with the signal at
-  its default, pins it. **Threads**: four for each streaming child, its
+  its default, pins it. **One spawn at a time**: on macOS std makes a
+  child's pipes with `pipe(2)` and sets them close-on-exec after, so a
+  child another thread makes in between inherits them, and a long-lived
+  one holds a run's output open until it exits; every spawn of the adapter
+  passes one gate of the process (`hold_spawns`, `src/gate.rs`), and
+  `tests/spawn_gate.rs` forces a spawn into that window and finds its child
+  holds nothing. A child Lean or another crate spawns does not pass it.
+  **Threads**: four for each streaming child, its
   waiter, two readers and a writer when its input is piped; the editor's
   expected streaming children are a handful (agent sessions, language
   servers). Cancel kills the group, wakes parked readers and the writer,
