@@ -1964,7 +1964,9 @@ instead.
   piece, never one with its text emptied.
 - **It clears a rendered document.** All three calls drop `Buffer.markdown`, so
   the document a buffer holds is always the one its parts were last written
-  from; the markdown view keeps its document again after its write.
+  from; the markdown view keeps its document again after its write. None
+  drops the documents a buffer keeps by key (`Buffer.documents`), each the
+  document of a part, not of the whole ("Rendered markdown, as built").
 - **Three producers.** Markdown lowers its layout-free description to it
   (`Doc.richText`, `Editor/Markdown/Doc.lean`), adding the stops its tables
   were measured into, and writes the buffer with one `setRichText` from 0
@@ -1977,7 +1979,10 @@ instead.
   markdown. `acp`'s conversation buffer is the third: its view's fields
   each return a description, and the buffer is written whole once, then
   spliced item by item with `spliceRichText` ([agent-hosting.md](agent-hosting.md),
-  "Sessions and the conversation, as built").
+  "Sessions and the conversation, as built"). It lowers each message and
+  prompt through the document calls, `Markdown.renderDocument` and, as a
+  reply streams, `Markdown.appendDocument`, and hands the view the
+  description (`Doc.richText`; "Rendered markdown, as built").
 - **An in-process value, not a wire format.** It is plain Lean data for
   generated buffers, handed from a producer to the core in one process. It
   is not the remote-clients content vocabulary and nothing serialises it
@@ -1987,8 +1992,8 @@ instead.
 ### Rendered markdown, as built
 
 The rich text display roadmap's phase 5 built a rendered-markdown view: a
-Markdown document rendered into the parts a generated buffer takes, by one
-core call (`lean/Editor/Markdown/`).
+Markdown document rendered into the parts a generated buffer takes, by
+core calls (`lean/Editor/Markdown/`).
 
 - **Two calls, and the document on the buffer.**
   `BufferId.renderMarkdown id source options` renders a whole document into
@@ -2007,6 +2012,25 @@ core call (`lean/Editor/Markdown/`).
   of the language table, read again on each call. As with spans, stops,
   links and folds, the buffer is its owner's: an owner that also writes the
   text by hand renders again.
+- **Two document calls, which write no buffer.** Each buffer call is the
+  buffer's check, then one of two calls that make a document and write
+  nothing, then the write (agent-chat-interface phase 2):
+  `Markdown.renderDocument source options` parses, renders and measures a
+  whole document, and `Markdown.appendDocument doc more` extends a document
+  by its tail alone (`Doc.extend`). Each is refused only for a parse the
+  syntax tree port refused. A producer that renders Markdown into parts of
+  its buffer, not the whole of it, calls these and writes each description
+  where it likes.
+- **Documents kept by key.** Such a producer keeps one document a part on
+  its buffer (`Buffer.documents`, set by the state request `keepDocument`
+  through `BufferId.keepDocument id key doc`, read by `BufferId.document?
+  id key`), so the next render of a part extends its document and renders
+  only its tail. Unlike `Buffer.markdown`, which claims to describe the
+  whole buffer, no rich-text write drops them; they live as long as the
+  buffer, in process, and are never encoded. `acp`'s conversation keeps
+  one a message and a prompt, keyed `item <i>`
+  ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation,
+  as built").
 - **Parsed once, by the library; rendered by Lean.** The text is parsed
   once, whole, through one stateless request of the syntax tree port
   (`SyntaxTree.parseOnce`, `rust-library.md`, "A text parsed once"), with

@@ -19,8 +19,8 @@ import ModelTest.Editor.Markdown.Doc
 # Model tests: `Editor/Markdown/View.lean`
 
 The model tests of `Editor/Markdown/View.lean`: `markdownViewChecks`,
-`markdownTableViewChecks`, `markdownAppendChecks` and
-`markdownIndentViewChecks`. Each runs commands
+`markdownTableViewChecks`, `markdownAppendChecks`, `markdownDocumentChecks`
+and `markdownIndentViewChecks`. Each runs commands
 that render into a read-only buffer on the stepped loop driver over the
 editor's models, the syntax tree model answering the fixtures' canned layers
 (`Editor.Test.Markdown.canned`) and the loop's language table the
@@ -63,6 +63,117 @@ def generated (call : Call) (name : String) : EditorM (Option BufferId) := do
 def keepResult (buffer : BufferId) (result : Except Markdown.Refusal Unit) : EditorM Unit :=
   discard <| buffer.setValue "result" (.str (refusalWords result))
 
+/-- What a buffer request answered, as words: `ok`, or its refusal. -/
+def bufferWords : Except BufferRefusal Unit → String
+  | .ok () => "ok"
+  | .error (.noSuchBuffer _) => "noSuchBuffer"
+  | .error _ => "refused"
+
+/-- The buffer `docs`, which the document checks keep their documents on:
+the one there is, or a new read-only one shown in `call`'s window. -/
+def docsBuffer (call : Call) : EditorM (Option BufferId) := do
+  match ← findBuffer "docs" with
+  | some docs =>
+    return some docs
+  | none =>
+    generated call "docs"
+
+/-- The document `prose.md` renders to with no options, which the keep
+checks keep. -/
+def keptProse : Doc :=
+  Markdown.render {} Test.Markdown.prose.source Test.Markdown.prose.layers
+
+/-- The document `code.md` renders to with no options, kept beside
+`keptProse`. -/
+def keptCode : Doc :=
+  Markdown.render {} Test.Markdown.code.source Test.Markdown.code.layers
+
+/-- Keeps `doc`, if the call made one, on `docs` under `key`, and the call's
+answer as the value `result`: `ok`, or its refusal. -/
+def keepMade (docs : BufferId) (key : String) (made : Except Markdown.Refusal Doc) : EditorM Unit :=
+  do
+  match made with
+  | .ok doc =>
+    discard <| docs.keepDocument key (some doc)
+    discard <| docs.setValue "result" (.str "ok")
+  | .error refusal =>
+    discard <| docs.setValue "result" (.str (refusalWords (.error refusal)))
+
+/-- The commands of the document checks (`markdownDocumentChecks`), each on
+the buffer `docs`:
+
+- `doc-render`: `view.md` rendered with the root into a document, kept as
+  `view`;
+- `doc-stream`: `stream-head.md` rendered with the root into a document,
+  kept as `stream`, the next chunk's index the value `chunk`;
+- `doc-append`: the stream's next chunk appended to the document `stream`,
+  kept in its place;
+- `doc-unknown`: a source, and a document's tail, the model has no answer
+  for, the answers kept as `unknown` and `unknown-append`;
+- `keep`: `keptProse` kept as `k`, the answer kept as `keep` and whether
+  `document?` then finds it as `found`;
+- `keep-second`: `keptCode` kept as `k2`;
+- `keep-drop`: `k` dropped;
+- `keep-writes`: the buffer written by `spliceRichText`, `setRichText` and
+  `renderMarkdown` of `view.md`;
+- `keep-absent`: a document kept on a buffer there is none of, the answer
+  kept as `absent`. -/
+def markdownDocumentCommands : List (String × Dispatched) :=
+  [("doc-render", fun call => do
+      let some docs ← docsBuffer call | return none
+      keepMade docs "view"
+          (← Markdown.renderDocument Test.Markdown.view.source { root := some markdownRoot })
+      return none),
+    ("doc-stream", fun call => do
+      let some docs ← docsBuffer call | return none
+      keepMade docs "stream"
+          (← Markdown.renderDocument Test.Markdown.streamHead.source { root := some markdownRoot })
+      discard <| docs.setValue "chunk" (.nat 1)
+      return none),
+    ("doc-append", fun call => do
+      let some docs ← docsBuffer call | return none
+      let some (.nat chunk) ← docs.value? "chunk" | return none
+      let some more := Test.Markdown.streamChunks[chunk]? | return none
+      let some held ← docs.document? "stream" | return none
+      keepMade docs "stream" (← Markdown.appendDocument held more)
+      discard <| docs.setValue "chunk" (.nat (chunk + 1))
+      return none),
+    ("doc-unknown", fun call => do
+      let some docs ← docsBuffer call | return none
+      let words (made : Except Markdown.Refusal Doc) : String := refusalWords (made.map fun _ => ())
+      discard <|
+          docs.setValue "unknown"
+            (.str (words (← Markdown.renderDocument "Nothing answers this.\n")))
+      discard <|
+          docs.setValue "unknown-append"
+            (.str (words (← Markdown.appendDocument {} "Nothing answers this tail.\n")))
+      return none),
+    ("keep", fun call => do
+      let some docs ← docsBuffer call | return none
+      let kept ← docs.keepDocument "k" (some keptProse)
+      discard <| docs.setValue "keep" (.str (bufferWords kept))
+      discard <| docs.setValue "found" (.bool ((← docs.document? "k") == some keptProse))
+      return none),
+    ("keep-second", fun call => do
+      let some docs ← docsBuffer call | return none
+      discard <| docs.keepDocument "k2" (some keptCode)
+      return none),
+    ("keep-drop", fun call => do
+      let some docs ← docsBuffer call | return none
+      discard <| docs.keepDocument "k" none
+      return none),
+    ("keep-writes", fun call => do
+      let some docs ← docsBuffer call | return none
+      discard <| docs.spliceRichText 0 0 { text := "spliced\n" }
+      discard <| docs.setRichText { text := "set\n" }
+      discard <| docs.renderMarkdown Test.Markdown.view.source { root := some markdownRoot }
+      return none),
+    ("keep-absent", fun call => do
+      let some docs ← docsBuffer call | return none
+      let kept ← (⟨99⟩ : BufferId).keepDocument "k" (some keptProse)
+      discard <| docs.setValue "absent" (.str (bufferWords kept))
+      return none)]
+
 /-- The commands of the rendered-view checks:
 
 - `render`: `view.md` into a new buffer `doc`, with the root;
@@ -92,90 +203,92 @@ def keepResult (buffer : BufferId) (result : Except Markdown.Refusal Unit) : Edi
   `over`. -/
 def markdownViewCommands : List (String × Dispatched) :=
   [("render", fun call => do
-      let some doc ← generated call "doc" | return none
-      keepResult doc (← doc.renderMarkdown Test.Markdown.view.source { root := some markdownRoot })
-      return none),
-    ("render-unknown", fun _ => do
-      let some doc ← findBuffer "doc" | return none
-      keepResult doc (← doc.renderMarkdown "Nothing answers this.\n")
-      return none),
-    ("render-absent", fun _ => do
-      let some doc ← findBuffer "doc" | return none
-      let result ← (⟨99⟩ : BufferId).renderMarkdown "x"
-      discard <| doc.setValue "absent" (.str (refusalWords result))
-      return none),
-    ("append-plain", fun call => do
-      let some plain ← generated call "plain" | return none
-      keepResult plain (← plain.appendMarkdown "more")
-      return none),
-    ("table", fun call => do
-      let some table ← generated call "table" | return none
-      keepResult table (← table.renderMarkdown Test.Markdown.table.source)
-      return none),
-    ("whole", fun call => do
-      let some whole ← generated call "whole" | return none
-      keepResult whole
-          (← whole.renderMarkdown Test.Markdown.stream.source { root := some markdownRoot })
-      return none),
-    ("stream", fun call => do
-      let some stream ← generated call "stream" | return none
-      keepResult stream
-          (← stream.renderMarkdown Test.Markdown.streamHead.source { root := some markdownRoot })
-      let .ok text ← stream.text | return none
-      discard <| stream.setValue "revision" (.nat (← text.revision))
-      discard <| stream.setValue "chunk" (.nat 1)
-      discard <| stream.setFolded "heading 1" true
-      return none),
-    ("append", fun _ => do
-      let some stream ← findBuffer "stream" | return none
-      let some (.nat chunk) ← stream.value? "chunk" | return none
-      let some more := Test.Markdown.streamChunks[chunk]? | return none
-      keepResult stream (← stream.appendMarkdown more)
-      discard <| stream.setValue "chunk" (.nat (chunk + 1))
-      if chunk == 1 then
+        let some doc ← generated call "doc" | return none
+        keepResult doc
+            (← doc.renderMarkdown Test.Markdown.view.source { root := some markdownRoot })
+        return none),
+      ("render-unknown", fun _ => do
+        let some doc ← findBuffer "doc" | return none
+        keepResult doc (← doc.renderMarkdown "Nothing answers this.\n")
+        return none),
+      ("render-absent", fun _ => do
+        let some doc ← findBuffer "doc" | return none
+        let result ← (⟨99⟩ : BufferId).renderMarkdown "x"
+        discard <| doc.setValue "absent" (.str (refusalWords result))
+        return none),
+      ("append-plain", fun call => do
+        let some plain ← generated call "plain" | return none
+        keepResult plain (← plain.appendMarkdown "more")
+        return none),
+      ("table", fun call => do
+        let some table ← generated call "table" | return none
+        keepResult table (← table.renderMarkdown Test.Markdown.table.source)
+        return none),
+      ("whole", fun call => do
+        let some whole ← generated call "whole" | return none
+        keepResult whole
+            (← whole.renderMarkdown Test.Markdown.stream.source { root := some markdownRoot })
+        return none),
+      ("stream", fun call => do
+        let some stream ← generated call "stream" | return none
+        keepResult stream
+            (← stream.renderMarkdown Test.Markdown.streamHead.source { root := some markdownRoot })
         let .ok text ← stream.text | return none
-        let some (.nat revision) ← stream.value? "revision" | return none
-        let patch ← text.changesSince revision
-        discard <|
-            stream.setValue "edited" (.nat ((patch.edits.map (·.old.start)).foldl min 1000000))
-      return none),
-    ("append-unknown", fun _ => do
-      let some stream ← findBuffer "stream" | return none
-      keepResult stream (← stream.appendMarkdown "Nothing answers this tail.\n")
-      return none),
-    ("append-absent", fun _ => do
-      let some stream ← findBuffer "stream" | return none
-      let result ← (⟨99⟩ : BufferId).appendMarkdown "x"
-      discard <| stream.setValue "absent" (.str (refusalWords result))
-      return none),
-    ("reply", fun call => do
-      let some reply ← generated call "reply" | return none
-      keepResult reply
-          (← reply.renderMarkdown Test.Markdown.empty.source { root := some markdownRoot })
-      discard <| reply.setValue "chunk" (.nat 0)
-      return none),
-    ("reply-append", fun _ => do
-      let some reply ← findBuffer "reply" | return none
-      let some (.nat chunk) ← reply.value? "chunk" | return none
-      let some more := Test.Markdown.replyChunks[chunk]? | return none
-      keepResult reply (← reply.appendMarkdown more)
-      discard <| reply.setValue "chunk" (.nat (chunk + 1))
-      return none),
-    ("reply-whole", fun call => do
-      let some whole ← generated call "reply-whole" | return none
-      keepResult whole
-          (← whole.renderMarkdown Test.Markdown.reply.source { root := some markdownRoot })
-      return none),
-    ("lists", fun call => do
-      let some lists ← generated call "lists" | return none
-      keepResult lists (← lists.renderMarkdown Test.Markdown.lists.source)
-      return none),
-    ("rich-over", fun _ => do
-      let some doc ← findBuffer "doc" | return none
-      discard <| doc.setRichText { text := "plain\n" }
-      let result ← doc.appendMarkdown "more"
-      discard <| doc.setValue "over" (.str (refusalWords result))
-      return none)]
+        discard <| stream.setValue "revision" (.nat (← text.revision))
+        discard <| stream.setValue "chunk" (.nat 1)
+        discard <| stream.setFolded "heading 1" true
+        return none),
+      ("append", fun _ => do
+        let some stream ← findBuffer "stream" | return none
+        let some (.nat chunk) ← stream.value? "chunk" | return none
+        let some more := Test.Markdown.streamChunks[chunk]? | return none
+        keepResult stream (← stream.appendMarkdown more)
+        discard <| stream.setValue "chunk" (.nat (chunk + 1))
+        if chunk == 1 then
+          let .ok text ← stream.text | return none
+          let some (.nat revision) ← stream.value? "revision" | return none
+          let patch ← text.changesSince revision
+          discard <|
+              stream.setValue "edited" (.nat ((patch.edits.map (·.old.start)).foldl min 1000000))
+        return none),
+      ("append-unknown", fun _ => do
+        let some stream ← findBuffer "stream" | return none
+        keepResult stream (← stream.appendMarkdown "Nothing answers this tail.\n")
+        return none),
+      ("append-absent", fun _ => do
+        let some stream ← findBuffer "stream" | return none
+        let result ← (⟨99⟩ : BufferId).appendMarkdown "x"
+        discard <| stream.setValue "absent" (.str (refusalWords result))
+        return none),
+      ("reply", fun call => do
+        let some reply ← generated call "reply" | return none
+        keepResult reply
+            (← reply.renderMarkdown Test.Markdown.empty.source { root := some markdownRoot })
+        discard <| reply.setValue "chunk" (.nat 0)
+        return none),
+      ("reply-append", fun _ => do
+        let some reply ← findBuffer "reply" | return none
+        let some (.nat chunk) ← reply.value? "chunk" | return none
+        let some more := Test.Markdown.replyChunks[chunk]? | return none
+        keepResult reply (← reply.appendMarkdown more)
+        discard <| reply.setValue "chunk" (.nat (chunk + 1))
+        return none),
+      ("reply-whole", fun call => do
+        let some whole ← generated call "reply-whole" | return none
+        keepResult whole
+            (← whole.renderMarkdown Test.Markdown.reply.source { root := some markdownRoot })
+        return none),
+      ("lists", fun call => do
+        let some lists ← generated call "lists" | return none
+        keepResult lists (← lists.renderMarkdown Test.Markdown.lists.source)
+        return none),
+      ("rich-over", fun _ => do
+        let some doc ← findBuffer "doc" | return none
+        discard <| doc.setRichText { text := "plain\n" }
+        let result ← doc.appendMarkdown "more"
+        discard <| doc.setValue "over" (.str (refusalWords result))
+        return none)] ++
+    markdownDocumentCommands
 
 /-- A driver whose window shows an empty buffer, with each of
 `markdownViewCommands` on a key (`C-c` and a letter), the syntax tree model
@@ -191,7 +304,11 @@ def markdownDriver : Option TestDriver :=
           ("C-c a", invoke "append"), ("C-c e", invoke "reply"), ("C-c n", invoke "reply-append"),
           ("C-c y", invoke "reply-whole"), ("C-c k", invoke "append-unknown"),
           ("C-c b", invoke "append-absent"), ("C-c l", invoke "lists"),
-          ("C-c o", invoke "rich-over")]
+          ("C-c o", invoke "rich-over"), ("C-c d", invoke "doc-render"),
+          ("C-c g", invoke "doc-stream"), ("C-c h", invoke "doc-append"),
+          ("C-c q", invoke "doc-unknown"), ("C-c j", invoke "keep"),
+          ("C-c m", invoke "keep-second"), ("C-c v", invoke "keep-drop"),
+          ("C-c i", invoke "keep-writes"), ("C-c z", invoke "keep-absent")]
         markdownViewCommands with
       registered := { languages := Language.shipped.toList } }
   let model := { editorModel with syntaxTree := { once := Test.Markdown.canned } }
@@ -500,6 +617,95 @@ def markdownAppendChecks : List Check :=
                 reply.stops == whole.stops &&
                 reply.markdown.map (·.rendered) == some 3
             | _, _ => false }]
+
+/-- The documents the buffer called `name` keeps, by key. -/
+def keptOn (driver : TestDriver) (name : String) : Option (Array (String × Doc)) :=
+  (markdownBuffer driver name).map (·.documents)
+
+/-- The document the buffer `docs` keeps under `key`. -/
+def keptAs (driver : TestDriver) (key : String) : Option Doc :=
+  ((keptOn driver "docs").bind fun kept => kept.find? (·.1 == key)).map (·.2)
+
+/-- `count` presses of `key`, a space between two and one before the first. -/
+def pressedTimes (key : String) (count : Nat) : String :=
+  String.join ((List.replicate count key).map (" " ++ ·))
+
+/-- The checks of the two calls that render and extend a document without
+writing a buffer, and of the documents a buffer keeps by key, which no
+rich-text write drops (the agent-chat-interface roadmap's phase 2). -/
+def markdownDocumentChecks : List Check :=
+  [{  name :=
+        "renderDocument of view.md with the root answers the document renderMarkdown keeps on a buffer, whose rich-text description the buffer holds"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c r C-c d") with
+          | none => false
+          | some driver =>
+            markdownValue driver "docs" "result" == some (.str "ok") &&
+              (keptAs driver "view").isSome &&
+              keptAs driver "view" == (markdownBuffer driver "doc").bind (·.markdown) &&
+              holdsRichText driver "doc" },
+    { name :=
+        "appendDocument over the stream's chunks, from renderDocument of stream-head.md, gives after each chunk the document appendMarkdown keeps on a buffer, its count of block renders included"
+      run :=
+        pure <|
+          (List.range 4).all fun appended =>
+            let presses :=
+              s!"C-c s{pressedTimes "C-c a" appended} C-c g{pressedTimes "C-c h" appended}"
+            match markdownDriver.map (markdownFed · presses) with
+            | none => false
+            | some driver =>
+              let streamed := (markdownBuffer driver "stream").bind (·.markdown)
+              streamed.isSome && keptAs driver "stream" == streamed &&
+                (keptAs driver "stream").map (·.rendered) == some (2 + 2 * appended) },
+    { name :=
+        "renderDocument of a source, and appendDocument of a tail, the syntax tree has no answer for are refused as parse unknownGrammar"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c q") with
+          | none => false
+          | some driver =>
+            markdownValue driver "docs" "unknown" == some (.str "parse unknownGrammar") &&
+              markdownValue driver "docs" "unknown-append" == some (.str "parse unknownGrammar") },
+    { name := "a document kept on a buffer under a key is the one document? then finds under it"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c j") with
+          | none => false
+          | some driver =>
+            markdownValue driver "docs" "keep" == some (.str "ok") &&
+              markdownValue driver "docs" "found" == some (.bool true) &&
+              keptOn driver "docs" == some #[("k", keptProse)] },
+    { name := "a second key is kept beside the first, and dropping a key drops its document alone"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c j C-c m"),
+            markdownDriver.map (markdownFed · "C-c j C-c m C-c v") with
+          | some both, some dropped =>
+            keptOn both "docs" == some #[("k", keptProse), ("k2", keptCode)] &&
+              keptOn dropped "docs" == some #[("k2", keptCode)]
+          | _, _ => false },
+    { name :=
+        "a spliceRichText, a setRichText and a renderMarkdown of a buffer leave the documents it keeps as they were"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c j C-c m C-c i") with
+          | none => false
+          | some driver =>
+            keptOn driver "docs" == some #[("k", keptProse), ("k2", keptCode)] &&
+              ((markdownBuffer driver "docs").bind (·.markdown)).isSome },
+    { name :=
+        "keepDocument of a buffer there is none of is refused noSuchBuffer, and no buffer's documents change"
+      run :=
+        pure <|
+          match markdownDriver.map (markdownFed · "C-c j"),
+            markdownDriver.map (markdownFed · "C-c j C-c z") with
+          | some before, some after =>
+            let documents (driver : TestDriver) :=
+              driver.loop.state.buffers.map (·.map (·.documents))
+            markdownValue after "docs" "absent" == some (.str "noSuchBuffer") &&
+              documents after == documents before
+          | _, _ => false }]
 
 /-- The display model over the last scene `driver` published, knowing the
 text of the buffer called `name`, in the editor model's cells of 1 by 1, so

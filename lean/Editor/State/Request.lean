@@ -325,6 +325,9 @@ inductive StateRequest where
   /-- Set the rendered Markdown document of the buffer `id`, or take it
   away. -/
   | setMarkdown (id : BufferId) (doc : Option Markdown.Doc)
+  /-- Keep the rendered document of the key `key` on the buffer `id`, or
+  drop it. -/
+  | keepDocument (id : BufferId) (key : String) (doc : Option Markdown.Doc)
   /-- Fold or unfold the foldable range of the buffer `id` keyed `key`. -/
   | setFolded (id : BufferId) (key : String) (folded : Bool)
   /-- Set the gutter of the buffer `id`, or take it away. -/
@@ -502,6 +505,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .appendRichText .. => Except BufferRefusal Unit
   | .spliceRichText .. => Except BufferRefusal Unit
   | .setMarkdown .. => Except BufferRefusal Unit
+  | .keepDocument .. => Except BufferRefusal Unit
   | .setFolded .. => Except BufferRefusal Unit
   | .setGutter .. => Except BufferRefusal Unit
   | .gutter _ => Unit
@@ -620,6 +624,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .appendRichText id tail offset, state => state.appendRichText id tail offset
   | .spliceRichText id piece start stop, state => state.spliceRichText id piece start stop
   | .setMarkdown id doc, state => state.setMarkdown id doc
+  | .keepDocument id key doc, state => state.keepDocument id key doc
   | .setFolded id key folded, state => state.setFolded id key folded
   | .setGutter id gutter, state => state.setGutter id gutter
   | .gutter change, state => ((), state.changeGutter change)

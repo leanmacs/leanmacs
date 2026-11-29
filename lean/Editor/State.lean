@@ -861,6 +861,14 @@ candidate list with no typed text (`EditorState.keyHints`, a
   (`Editor/Markdown/View.lean`), kept so an append renders only its tail.
   Like the parts it made it is its owner's: an owner that also writes the
   text by hand renders the document again.
+- A buffer may **keep rendered documents by key** (`Buffer.documents`, set
+  by `keepDocument`, which refuses `noSuchBuffer`): the owner's cache of
+  the Markdown documents it renders into parts of its buffer, one a key,
+  so a later render of that part extends its document and renders only its
+  tail (`Editor/Markdown/View.lean`; `acp`'s conversation keeps one a
+  message). Unlike `markdown` no rich-text write drops them, since none
+  claims to describe the buffer's whole text; they live as long as the
+  buffer, in process, and are never encoded.
 - A buffer may have a **gutter** (`Buffer.gutter`, set by `setGutter`,
   which refuses `noSuchBuffer`): marks, each a byte range of its text at
   the gutter's revision with a short text and a face, which every window
@@ -1389,6 +1397,10 @@ structure Buffer where
   /-- The rendered Markdown document its text and parts were made from, if
   any ("Buffers", in the module docs). -/
   markdown : Option Markdown.Doc := none
+  /-- The rendered Markdown documents its owner keeps by key, each the
+  document of a part of its text, no key twice ("Buffers", in the module
+  docs). -/
+  documents : Array (String × Markdown.Doc) := #[]
   /-- For an excerpt buffer, what its edits reached ("Excerpt buffers", in
   the module docs); `none` for any other buffer. -/
   excerpts : Option Buffer.Excerpts := none
@@ -3766,6 +3778,25 @@ state unchanged, with `noSuchBuffer` for a buffer there is none of. -/
 def setMarkdown (id : BufferId) (doc : Option Markdown.Doc) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id (fun buffer => ((), { buffer with markdown := doc })) state
+
+/-- `kept` with `doc` under `key`: in place of the document of that key, or
+after the others when none has it; `none` drops that key's document alone. -/
+private def keptWith (kept : Array (String × Markdown.Doc)) (key : String) :
+    Option Markdown.Doc → Array (String × Markdown.Doc)
+  | none => kept.filter (·.1 != key)
+  | some doc =>
+    match kept.findIdx? (·.1 == key) with
+    | some index => kept.set! index (key, doc)
+    | none => kept.push (key, doc)
+
+/-- Keeps `doc` as the buffer `id`'s rendered document of the key `key`, in
+place of any of that key, or drops that key's with `none` ("Buffers", in the
+module docs). Refused, with the state unchanged, with `noSuchBuffer` for a
+buffer there is none of. -/
+def keepDocument (id : BufferId) (key : String) (doc : Option Markdown.Doc) (state : EditorState) :
+    Except BufferRefusal Unit × EditorState :=
+  changeBuffer id
+    (fun buffer => ((), { buffer with documents := keptWith buffer.documents key doc })) state
 
 /-- Folds (`folded`) or unfolds the foldable range of the buffer `id` whose
 key is `key`; a key no range has changes nothing. The text is not touched

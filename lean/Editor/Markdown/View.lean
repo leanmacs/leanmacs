@@ -8,9 +8,21 @@ import Editor.Markdown.Parse
 /-!
 # A rendered Markdown view of a generated buffer
 
-The core call a package renders a Markdown document into a buffer with
-(`docs/design/text-and-display.md`, "Rendered markdown, as built"):
+The core calls a package renders a Markdown document with
+(`docs/design/text-and-display.md`, "Rendered markdown, as built"): two
+that make a document and write nothing, two that write a whole buffer from
+one, and two that keep documents on a buffer by key for an owner that
+renders Markdown into parts of its buffer.
 
+- **`Markdown.renderDocument source options`** parses `source` once
+  through the syntax tree port (`Markdown.parse`), renders every block
+  (`Markdown.render`) and measures each table into align-to stops, and
+  answers the document: what `renderMarkdown` writes, with no buffer
+  written.
+- **`Markdown.appendDocument doc more`** extends `doc` with `more`: it
+  parses only the document's tail (`Doc.tail`), renders only the tail's
+  blocks (`Doc.extend`) and measures only their tables, and answers the
+  document: what `appendMarkdown` writes, with no buffer written.
 - **`BufferId.renderMarkdown id source options`** parses `source` once
   through the syntax tree port (`Markdown.parse`), renders every block
   (`Markdown.render`), measures each table into align-to stops, and writes
@@ -27,8 +39,19 @@ The core call a package renders a Markdown document into a buffer with
   fold that crosses it among them, is the new description's. It renders
   with the root and gap the document was first rendered with. Declaring the
   folds again keeps each range's toggled state by its key (`Fold.merge`).
+  Each buffer call is the buffer's check, one of the two document calls,
+  then the write (`apply`).
+- **`BufferId.keepDocument id key doc`** keeps `doc` on the buffer under
+  `key` (`Buffer.documents`), in place of any of that key, and `none`
+  drops that key's alone; **`BufferId.document? id key`** reads it. These
+  are the cache of an owner that renders a document into each of several
+  parts of its buffer (`acp`'s conversation, a message a key), so the next
+  render of a part extends its document and renders only its tail. Unlike
+  `Buffer.markdown`, which claims to describe the whole buffer, no
+  rich-text write drops them; they live as long as the buffer and are
+  never encoded.
 
-Both read the language trees (`languageTrees`, the registry's): each
+Every call that parses reads the language trees (`languageTrees`, the registry's): each
 grammar's tree, with the queries read from its declared files, is a
 language the text is parsed with (`languagesOf`), so a fence of that
 language is highlighted, and a fence's capture is drawn in the face its
@@ -39,8 +62,9 @@ which hold no query (the library ships none), so the parse is refused
 read-only buffer is written by its owner.
 
 **Refusals** (`Refusal`) leave the buffer as it was: an absent buffer
-(`buffer`), a parse the syntax tree port refused (`parse`), and an append
-to a buffer that holds no document (`notRendered`).
+(`buffer`), a parse the syntax tree port refused (`parse`, the one refusal
+of the document calls), and an append to a buffer that holds no document
+(`notRendered`). A keep on an absent buffer is refused `noSuchBuffer`.
 
 **Tables are measured when they are applied**: each cell is measured with
 the spans over it, through the display (`Columns.measureCells`), its
@@ -57,9 +81,12 @@ re-measures a table only when its block is rendered again.
 | A part the view writes into the buffer | A field of `RichText` (`Editor/RichText.lean`), filled by `Doc.richText`; `apply` writes it with the rest |
 | A part measured at apply time | `measure`, onto `Doc.Block` |
 | A refusal | A constructor of `Refusal` |
+| Another call that makes a document without writing a buffer | Beside `renderDocument` and `appendDocument`, answering `Except Refusal Doc`; a buffer call over it checks the buffer, then `apply` |
+| Another thing kept per part of a buffer | Beside `Buffer.documents` (`Editor/State.lean`), with a state request of its own, never on `Buffer.markdown` |
 
-Pinned by `ModelTest.markdownViewChecks`, `ModelTest.markdownTableViewChecks`
-and `ModelTest.markdownAppendChecks` (`ModelTest/Editor/Markdown/View.lean`),
+Pinned by `ModelTest.markdownViewChecks`, `ModelTest.markdownTableViewChecks`,
+`ModelTest.markdownAppendChecks` and `ModelTest.markdownDocumentChecks`
+(`ModelTest/Editor/Markdown/View.lean`),
 on the stepped loop over the models, the syntax tree model answering the
 fixtures' canned layers.
 -/
@@ -129,6 +156,34 @@ def measureFrom (doc : Doc) (first : Nat) : DisplayM Doc := do
         if index < first then pure block else measure doc.gap block
   return { doc with blocks }
 
+/-- Renders `source`, a Markdown document, into a document without writing a
+buffer (the module docs): parsed once through the syntax tree port, every
+block rendered with `options` and the language table's faces, and its
+tables measured. Refused with `parse` for a parse the port refused. -/
+def renderDocument (source : String) (options : Options := {}) : EditorM (Except Refusal Doc) := do
+  let table ← languageTable
+  match ← SyntaxTree.lift (Markdown.parse table source) with
+  | .error refusal =>
+    return .error (.parse refusal)
+  | .ok layers =>
+    let doc := Markdown.render { options with faces := facesOf table } source layers
+    return .ok (← measureFrom doc 0)
+
+/-- `doc` with `more` appended, without writing a buffer (the module docs):
+only its tail parsed and its blocks rendered (`Doc.extend`), with the root
+and gap it was first rendered with, and their tables measured. Refused with
+`parse` for a parse the port refused. -/
+def appendDocument (doc : Doc) (more : String) : EditorM (Except Refusal Doc) := do
+  let table ← languageTable
+  match ← SyntaxTree.lift (Markdown.parse table (doc.tail more)) with
+  | .error refusal =>
+    return .error (.parse refusal)
+  | .ok layers =>
+    let extended := doc.extend more layers (facesOf table)
+    -- The tail's first block is at the old last block's index, and at 0
+    -- when the old document has no block, which `0 - 1` is on `Nat`.
+    return .ok (← measureFrom extended (doc.blocks.size - 1))
+
 /-- Writes `doc` into the buffer `id` from the byte `start` on: one
 `setRichText` of its rich-text description (`Doc.richText`), which keeps
 every part before `start` and takes the rest, the heading folds that cross
@@ -157,13 +212,11 @@ parse the port refused. -/
 def renderMarkdown (id : BufferId) (source : String) (options : Options := {}) :
     EditorM (Except Refusal Unit) := do
   let some _ := (← editorState).buffer? id | return .error (.buffer (.noSuchBuffer id))
-  let table ← languageTable
-  match ← SyntaxTree.lift (Markdown.parse table source) with
+  match ← renderDocument source options with
   | .error refusal =>
-    return .error (.parse refusal)
-  | .ok layers =>
-    let doc := Markdown.render { options with faces := facesOf table } source layers
-    Markdown.apply id (← measureFrom doc 0) 0
+    return .error refusal
+  | .ok doc =>
+    Markdown.apply id doc 0
 
 /-- Appends `more` to the Markdown document the buffer `id` holds (the
 module docs): only the document's tail parsed and its blocks rendered, with
@@ -174,15 +227,24 @@ that holds no document, and `parse` for a parse the port refused. -/
 def appendMarkdown (id : BufferId) (more : String) : EditorM (Except Refusal Unit) := do
   let some buffer := (← editorState).buffer? id | return .error (.buffer (.noSuchBuffer id))
   let some old := buffer.markdown | return .error .notRendered
-  let table ← languageTable
-  match ← SyntaxTree.lift (Markdown.parse table (old.tail more)) with
+  match ← appendDocument old more with
   | .error refusal =>
-    return .error (.parse refusal)
-  | .ok layers =>
-    let doc := old.extend more layers (facesOf table)
-    -- The tail's first block is at the old last block's index, and at 0
-    -- when the old document has no block, which `0 - 1` is on `Nat`.
-    let doc ← measureFrom doc (old.blocks.size - 1)
+    return .error refusal
+  | .ok doc =>
     Markdown.apply id doc (Doc.firstChanged old doc)
+
+/-- Keeps `doc` as the buffer `id`'s rendered document of the key `key`, in
+place of any of that key, or drops that key's with `none` (the module
+docs). No rich-text write drops it. Refused, with the buffer as it was,
+with `noSuchBuffer` for a buffer there is none of. -/
+def keepDocument (id : BufferId) (key : String) (doc : Option Doc) :
+    EditorM (Except BufferRefusal Unit) :=
+  EditorState.ask (.keepDocument id key doc)
+
+/-- The rendered document the buffer `id` keeps under `key`, if it keeps
+one; `none` for a buffer there is none of. -/
+def document? (id : BufferId) (key : String) : EditorM (Option Doc) := do
+  let some buffer := (← editorState).buffer? id | return none
+  return (buffer.documents.find? (·.1 == key)).map (·.2)
 
 end Editor.BufferId

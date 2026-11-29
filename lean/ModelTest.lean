@@ -1541,7 +1541,15 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   chunk resolved against the first render's root), and keeping a toggled
   fold of the prefix folded; and a reply appended to an empty render, one
   unfinished paragraph then the rest, ending with the text, spans, links
-  and stops a whole render of `reply.md` puts; `markdownIndentViewChecks`,
+  and stops a whole render of `reply.md` puts; `markdownDocumentChecks`,
+  the two calls that render and extend a document without writing a
+  buffer, `renderDocument` answering the document `renderMarkdown` keeps
+  and `appendDocument` after each of the stream's chunks the one
+  `appendMarkdown` keeps, each refused `parse` for a text with no answer,
+  and the documents a buffer keeps by key: one found under its key, a
+  second kept beside it, a key dropped alone, none dropped by a
+  `spliceRichText`, a `setRichText` or a `renderMarkdown`, and a keep on an
+  absent buffer refused `noSuchBuffer`; `markdownIndentViewChecks`,
   `lists.md` rendered into a buffer with its description's indents on the
   buffer and its view, and, laid out by the display model under the scene
   published, a wrapped nested item continuing under its text and every row
@@ -1946,6 +1954,7 @@ def checks : List Check :=
     markdownViewChecks ++
     markdownTableViewChecks ++
     markdownAppendChecks ++
+    markdownDocumentChecks ++
     markdownIndentViewChecks ++
     richTextChecks ++
     viewChecks ++
