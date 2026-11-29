@@ -61,7 +61,14 @@ Which keys print text is the same for every scheme (`Key.printed?`): a
 scheme that yields a self-insert for an unbound key asks it what the key
 prints. Which keys are modifiers by themselves is too (`Key.isModifier`):
 whoever steps a scheme does not step one, so a scheme never sees the press
-of Shift that comes before a shifted key.
+of Shift that comes before a shifted key. Whether a key is a pointer press
+is the same for every scheme too (`Key.isPrimaryPress`): the loop steps a
+primary press as the key `<PrimaryPress>`, for the view under the pointer,
+by `step` as any key is (`Editor/Event.lean`, "The pointer as a key";
+`Editor/Loop.lean`, "A pointer press"), and a scheme that treats it apart,
+as the Vim scheme begins afresh at one, reads it here. A scheme that binds
+it reads the position under the pointer from the command's call
+(`Call.pressedAt`), never from the key.
 
 A scheme also says what a key bound to a command name is (`command`): the
 binding, of its own type, that runs the command of that name. So whoever
@@ -461,6 +468,13 @@ def Key.isModifier (key : Key) : Bool :=
   match key.logical with
   | .named named => Key.modifierNames.contains named.name
   | _ => false
+
+/-- Whether `key` is a press of the pointer's primary button: its logical
+key is `<PrimaryPress>` (`NamedKey.primaryPress`), whatever modifiers are
+held with it. It is the key's own, so every scheme that treats a press apart
+reads it here. -/
+def Key.isPrimaryPress (key : Key) : Bool :=
+  key.logical == .named .primaryPress
 
 /-- Steps `scheme` from `state` through `keys`, each a key for `view`: the
 state it is left in, and what each key yielded, one entry a key, in order. -/

@@ -44,6 +44,7 @@ import ModelTest.Editor.Config.Stores
 import ModelTest.Editor.Display.Contract
 import ModelTest.Editor.Display.Model
 import ModelTest.Editor.DisplayRules
+import ModelTest.Editor.Event
 import ModelTest.Editor.Ex.Line
 import ModelTest.Editor.ExcerptView
 import ModelTest.Editor.Executable
@@ -523,7 +524,16 @@ registered command:
   captured binding runs with the capture's keys and the scheme stays at
   rest, the capture's pending keys are the scene's, a capture of an
   unfocused view does not apply, a capture a failing command set is rolled
-  back, and once the captured view is closed the keys reach the scheme.
+  back, and once the captured view is closed the keys reach the scheme;
+- `pointerPressChecks`: a pointer press in the loop (`Loop.pointed`): a
+  primary press over an unfocused window's text runs the binding of
+  `<PrimaryPress>` with that window as its target and the position under
+  the pointer, the focus left where it was; a press past a line's end is
+  at its end; the pixel is the floor; control held is `C-<PrimaryPress>`;
+  a command refused after it edits is rolled back; and a secondary press,
+  a release, a drag, a wheel, a press outside the frame, on a status row,
+  on the divider, on the tab bar's view, while a prompt is open and while
+  a key capture holds run nothing.
 
 What the loop does with a scheme's report of a view is checked with a
 scheme written here, `switching`: the test scheme, with a report of each
@@ -1237,6 +1247,11 @@ need no model and no fake of a collaborator:
   a string names, the strokes it is written as with `<leader>` and
   `<localleader>` and their expansion against leaders, the strings that are
   refused, and that the notation of a chord names it back;
+- `eventPointerChecks`: the pointer as a key (`Editor/Event.lean`): a
+  primary press is the key `<PrimaryPress>` with its modifiers and no other
+  pointer event is a key, a position's pixel is its floor and a negative or
+  NaN one is none, the key's notation, and how a pointer event is
+  described;
 - `invocationChecks`: an invocation (`Editor/Invocation.lean`): two are
   compared by their command names and their arguments;
 - `keyCaptureChecks`: a key capture's walk (`Editor/KeyCapture.lean`): a
@@ -1911,6 +1926,7 @@ def checks : List Check :=
     inputMethodLoopChecks ++
     keymapChecks ++
     keyNotationChecks ++
+    eventPointerChecks ++
     invocationChecks ++
     keyCaptureChecks ++
     exLineChecks ++

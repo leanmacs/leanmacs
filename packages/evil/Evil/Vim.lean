@@ -103,6 +103,14 @@ is `parse` with the edit compiled, and `scheme` packages it as an
   which Vim state each view is in and the last change, so where no view
   entered a state and no edit changed text the state is then the scheme's
   initial state.
+- **A pointer press begins afresh.** Before a press is walked, the edit
+  begun is reset, as by an unbound key: the count, the register, the
+  operator waiting, a prefix, and a motion or a command that waits for its
+  character are dropped. So `d` and then a click cancels the `d`, and the
+  press is walked with nothing begun, in the view state's own keymaps. It
+  is read off the key (`Key.isPrimaryPress`, `Editor/InputScheme.lean`),
+  never off a state. The click as an operator's motion (Vim's
+  `d<LeftMouse>`) is not built.
 - **`pending` is every key of the edit begun** (`State.typed`), as chords.
 - **Typed text is a self-insert** (`selfInsert`, the invocation
   `self-insert` with the text as its argument). It is yielded for a key
@@ -1134,6 +1142,9 @@ def parse (states : States) (maps : ViewId → List (Keymap Bound)) (view : View
   -- and the edit that waited for its answer is dropped.
   let state :=
     if state.asking.any (·.minibuffer != some view) then { state with asking := none } else state
+  -- A pointer press begins afresh: the edit begun is dropped before it is
+  -- walked.
+  let state := if key.isPrimaryPress then state.reset else state
   let record := state.record states view
   let typed := state.typed ++ [key.chord]
   if let some awaiting := state.awaitsChar then

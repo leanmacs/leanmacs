@@ -2889,7 +2889,8 @@ echo area, the preedit, and the prompt that is open, if one is.
   tile wins. A point on a divider is in no window, since the dividers are
   carved out of the tiles, and nor is one in the minibuffer's view, the tab
   bar's or the candidate list's. The point is in the frame's physical
-  pixels; flooring a pointer's position to whole pixels is the caller's.
+  pixels; flooring a pointer's position to whole pixels is the caller's,
+  the loop's for a press (`Pointer.pixels?`, mouse support's phase 2).
 - **A divider separates two tiled windows** (decided 2026-11-17, task
   `window-divider-and-selected-window`). It is 2 physical pixels wide
   (`EditorState.dividerWidth`), one point on the owner's display of scale
@@ -3354,7 +3355,10 @@ the x of its left edge and the top of its row from the view's top left,
 padding included, and the row's height, or none when the view does not
 show it; window management's phase 4), and the position at a point of a
 view (`Display.positionAt`, `DisplayRequest.hit`; mouse support's phase
-1), which is what a click lands on.
+1), which is what a click lands on. A primary press is resolved with it
+(`Loop.hitAt`, mouse support's phase 2): in the window under the pointer,
+from its scroll anchor, with the snapshot of its text the last scene named,
+so the position is the one the user clicked on.
 
 The position at a point is the spot's inverse, in the same pixels from the
 view's top left, padding included. The row under the point is the first of

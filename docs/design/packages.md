@@ -1998,7 +1998,7 @@ What each registered is gone from a set without it (the plan's D7):
   asked for, and the echo area says `packages: the new editor did not
   start: it exited with status 1; editor: no input scheme is installed: no
   package of this editor's package set supplies one; this editor keeps
-  running`. With another scheme, none of evil's 41 commands exists:
+  running`. With another scheme, none of evil's 42 commands exists:
   completion at point's `RET` and `TAB` with no session name nothing
   (`insert-newline`, `insert-tab`), and the Edit menu's Undo, Redo, Cut,
   Copy, Paste and Select All name commands no package registers, unless

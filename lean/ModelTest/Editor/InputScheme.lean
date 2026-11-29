@@ -85,6 +85,14 @@ def schemeChecks : List Check :=
               { leader := backslash, localLeader := [charKey "z"] } &&
             TestScheme.scheme.leaders == { leader := keys "C-c", localLeader := keys "C-c" }) },
     { name :=
+        "a key is a pointer press when its logical key is <PrimaryPress>, whatever modifiers are held, and prints nothing; no keyboard key is one"
+      run :=
+        pure
+          (Key.primaryPress.isPrimaryPress &&
+            (Key.primaryPress { control := true }).isPrimaryPress &&
+            Key.primaryPress.printed? == none &&
+            !(keys "a <Escape> C-x <ArrowLeft>").any (·.isPrimaryPress)) },
+    { name :=
         "a scheme that holds no binding to states of its own binds a key given states as it binds one to the command name"
       run := pure (schemeStateBinding == schemeCommandBinding) },
     { name :=

@@ -1571,6 +1571,37 @@ wait 2" with
             match Headless.script "scene\nwait 2" with
             | .error message => (message.splitOn "advance <milliseconds>").length == 2
             | .ok _ => false },
+    { name :=
+        "a pointer directive is an action, a button, two whole numbers of pixels and the modifiers, with its line's number; a wheel, a coordinate that is no number and a modifier that is none are refused with what each expects, and the error message of a line that is no directive lists it"
+      run :=
+        let refusal (line : String) : String :=
+          match Headless.script ("scene\n" ++ line) with
+          | .error message => message
+          | .ok _ => ""
+        let pointer : Pointer :=
+          { action := .press, x := 28.0, y := 16.0, button := some .primary
+            modifiers := { control := true } }
+        pure <|
+          (Headless.script "scene\npointer press primary 28 16 control\n").toOption ==
+              some #[⟨1, .request .scene⟩, ⟨2, .pointer pointer⟩] &&
+            (Headless.script
+                  "pointer release secondary 1 2 -\npointer drag 7 3 4 shift+alt\n").toOption ==
+              some
+                #[⟨1,
+                    .pointer { action := .release, x := 1.0, y := 2.0, button := some .secondary }⟩,
+                  ⟨2,
+                    .pointer
+                      { action := .drag, x := 3.0, y := 4.0, button := some (.other 7)
+                        modifiers := { shift := true, alt := true } }⟩] &&
+            (refusal "pointer wheel primary 1 2 -").startsWith "line 2: " &&
+            ((refusal "pointer wheel primary 1 2 -").splitOn "press, drag or release").length ==
+              2 &&
+            ((refusal "pointer press primary x 2 -").splitOn "whole number").length == 2 &&
+            ((refusal "pointer press primary 1 2 meta").splitOn "not a modifier").length == 2 &&
+            ((refusal "pointer press primary 1 2").splitOn "expected pointer <action>").length ==
+              2 &&
+            ((refusal "wait 2").splitOn "pointer <action> <button> <x> <y> <modifiers>").length ==
+              2 },
     {
       name :=
         "a script is one directive a line, each with its line number, and blank lines and comments are skipped",

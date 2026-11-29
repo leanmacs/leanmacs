@@ -45,9 +45,9 @@ to the table's by its parsed chords. No table that ships has any yet.
 | `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`) |
 | `operators` | The operators: `d`, `c`, `y` and `=` (`indent`). `c` names the state `insert`, and `y` changes no text |
 | `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
-| `normalCommands` | Normal state's commands: those that begin an insert, those that change text, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer |
-| `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says |
-| `visualCommands`, `visualLineCommands` | A visual state's: the keys that return to normal state, the key that enters the other visual state, and the register prefix |
+| `normalCommands` | Normal state's commands: those that begin an insert, those that change text, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
+| `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says, and so does `<PrimaryPress>`, a click, which runs `pointer-set-cursor` |
+| `visualCommands`, `visualLineCommands` | A visual state's: the keys that return to normal state, the key that enters the other visual state, the register prefix, and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` entering `normal` |
 | `minibufferCommands` | The minibuffer state's: `RET`, which accepts the prompt, `<Escape>`, which cancels it, `TAB`, which puts the chosen candidate, or the first listed, in the input (`minibuffer-insert`), as Doom's vertico does, `C-n`, which moves to the next of its candidates, `C-p`, which moves to the previous, `<Backspace>`, which deletes the character before the bar, and cancels the prompt when the minibuffer is empty, as Vim's command line does, `<ArrowLeft>` and `<ArrowRight>`, the motions `left` and `right`, and `C-u`, which deletes from the bar to the input's start |
 | `windowCommands` | Normal state's window commands under `C-w`, Vim 9.1's keys (`windowKeys`, a key string and a command name each, `Editor/WindowCommands.lean`): split (`s`, `S`, `C-s`), split vertically (`v`, `C-v`), new (`C-n`), close (`C-c`), quit (`q`, `C-q`), only (`o`, `C-o`), focus by direction (`h j k l`, their control spellings and the arrow keys, and `<Backspace>` left), next (`C-w`), previous (`W`), top (`t`, `C-t`), bottom (`b`, `C-b`), last (`C-p`), exchange (`x`, `C-x`), rotate (`r`, `C-r`) and back (`R`), balance (`=`), taller and shorter (`+`, `-`), wider and narrower (`>`, `<`), move to the left, bottom, top or right edge and back (`H`, `J`, `K`, `L`, which dock the window at that edge of an edge layout), float and back into the tiles (`F`, the capital of that family, which displaces Vim's `CTRL-W F`, not built here), and three keys Vim does not bind this way: zoom (`z`, which displaces Vim's preview close), promote and demote (`m`, `M`), and main's count up and down (`,`, `.`, xmonad's). `C-w n`, `C-w p`, `C-w c` and `C-w w` are tmux's tab keys (`tabKeys`), and Vim's commands of those keys keep their control spellings. Each changes no text and enters no state. It is not in the pending keymaps, so `d C-w s` resets |
 | `tabCommands` | Normal state's tab commands under `C-w`, tmux's keys (`tabKeys`, the names `TabCommandsApi`'s): next (`n`), previous (`p`), new (`c`), close (`&`), switch by name through the minibuffer (`w`), and the tab of that number (`1` to `9`), so a digit after `C-w` is a key and not a count. Each changes no text and enters no state |
@@ -69,6 +69,21 @@ are left out, so `i` and `a` begin a text object after `d`, `c` or `y`, and
 every other key of `normalCommands` resets there as an unbound key does,
 which is what it did as a command. `scrollCommands` stays, so `d z t`
 resets as before.
+
+**The pointer press**, `<PrimaryPress>`, is bound in normal, insert and
+the two visual states to evil's `pointer-set-cursor` (`Evil/Pointer.lean`),
+which focuses the window clicked and rests its cursor at the click by the
+report of the state the binding leaves the view in. Normal state's binding
+enters no state, so the cursor rests off the line break; insert state's
+enters none and restarts the last change as `i`, as the arrow keys do, so
+the cursor stays after the line's last character and text typed after the
+click is what `.` replays; the visual states' enter `normal`, so the
+selection ends there. A state added later that inserts text binds it as
+insert state does. The minibuffer's state does not bind it: the loop drops
+a press while a prompt is open. It is not in normal state's pending
+keymaps, and needs not be: the grammar resets the edit begun before a
+press (`Evil/Vim.lean`, "The grammar"), so no operator waits when it is
+walked.
 
 ## The run tables
 
@@ -245,6 +260,12 @@ typed after it. -/
 private def restarting (name : String) : Bound :=
   .command { name, restarts := some "insert" }
 
+/-- What a visual state binds the pointer press to: the click's command,
+`pointer-set-cursor`, entering `normal`, so the selection ends and the
+cursor lands at the click in normal state. -/
+private def clicking : Bound :=
+  .command { name := "pointer-set-cursor", enters := some "normal" }
+
 /-- The motions: each key string, and the motion's vocabulary name. -/
 def motions : List (String × Bound) :=
   [("h", .motion "left"), ("j", .motion "down"), ("k", .motion "up"), ("l", .motion "right"),
@@ -296,7 +317,7 @@ def normalCommands : List (String × Bound) :=
     ("v", entering "visual"), ("V", entering "visual-line"), ("\"", .register),
     ("C-g", running ShellApi.interruptName), ("m", .charCommand { name := "set-mark" }),
     ("C-o", running "jump-backward"), ("C-i", running "jump-forward"),
-    ("TAB", running "jump-forward")]
+    ("TAB", running "jump-forward"), ("<PrimaryPress>", running "pointer-set-cursor")]
 
 /-- Insert state's commands: the key that returns to normal state, and the
 editing keys. -/
@@ -308,18 +329,18 @@ def insertCommands : List (String × Bound) :=
     ("<ArrowUp>", restarting "insert-up"), ("<ArrowDown>", restarting "insert-down"),
     ("C-SPC", running AtPointApi.completeName), ("C-n", running AtPointApi.nextName),
     ("C-p", running AtPointApi.previousName), ("S-TAB", running AtPointApi.backtabName),
-    ("C-g", running AtPointApi.quitName)]
+    ("C-g", running AtPointApi.quitName), ("<PrimaryPress>", restarting "pointer-set-cursor")]
 
 /-- The commands of the character-wise visual state, and the register
 prefix. -/
 def visualCommands : List (String × Bound) :=
   [("<Escape>", entering "normal"), ("v", entering "normal"), ("V", entering "visual-line"),
-    ("\"", .register)]
+    ("\"", .register), ("<PrimaryPress>", clicking)]
 
 /-- The commands of the line-wise visual state, and the register prefix. -/
 def visualLineCommands : List (String × Bound) :=
   [("<Escape>", entering "normal"), ("V", entering "normal"), ("v", entering "visual"),
-    ("\"", .register)]
+    ("\"", .register), ("<PrimaryPress>", clicking)]
 
 /-- The commands of the state the minibuffer's view is in: the key that
 accepts the prompt, the key that cancels it, the keys that move to the

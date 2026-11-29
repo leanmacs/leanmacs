@@ -37,6 +37,14 @@ arguments, the keys that yielded it, and what the command acts on.
   the scheme is in. It is the default report where no scheme said
   anything: for a call made by hand, and under a scheme that reports
   nothing.
+- **The position under the pointer** (`Call.pressedAt`): for a command a
+  pointer press ran, the byte offset in the target's buffer under the
+  pointer, which the loop resolved in the last scene (`Editor/Loop.lean`,
+  "A pointer press"); none for every other call. The target is then the
+  window under the pointer, which need not be the focused one: the loop
+  focuses nothing for a press, so a command that should focus it does so
+  itself (`ViewId.focus`). It is no argument, since a scheme's layout of
+  the arguments is its own.
 
 ## Where an addition goes
 
@@ -57,7 +65,8 @@ invocation, the keys that yielded it, and what the input scheme says of the
 view it acts on. -/
 structure Call where
   /-- The window the command acts on and its buffer: the focused window's,
-  when a key ran the command. -/
+  when a key ran the command, and the window under the pointer when a
+  pointer press did. -/
   target : Target
   /-- The invocation's arguments, in order. -/
   arguments : List Argument := []
@@ -68,6 +77,9 @@ structure Call where
   in the scheme's state after the key. The default report where no scheme
   said anything. -/
   report : InputScheme.Report := {}
+  /-- The byte offset in the target's buffer under the pointer, for a
+  command a pointer press ran; none otherwise. -/
+  pressedAt : Option Nat := none
   deriving BEq, Repr
 
 /-- The count the call carries: its first argument when that is a natural

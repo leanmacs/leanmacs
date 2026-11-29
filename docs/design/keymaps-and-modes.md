@@ -936,6 +936,42 @@ structure Vocabulary.Operator where
 - The role set and the leader convention described under Modes, with each
   scheme's role table and leader as fields of the scheme.
 
+### The pointer press (built)
+
+Status: built by mouse support's phase 2 (`lean/Editor/Event.lean`, "The
+pointer as a key"; `lean/Editor/Loop.lean`, "A pointer press").
+
+- **A press of the primary button is a key**, the named key
+  `<PrimaryPress>` (`NamedKey.primaryPress`), with the modifiers the
+  pointer reports held (`Pointer.key?`), so `C-<PrimaryPress>` is a chord
+  of its own. It is no W3C UI Events name, so no keyboard key is it, and it
+  is no new kind of logical key: it never travels on the queue as a key.
+  Key strings write and read it, so config binds it as any key
+  (`bindKey "<PrimaryPress>" "<name>"`). Only the primary button's press is
+  a key; releases, drags, wheels and the other buttons are none.
+- **It is stepped for the window under the pointer**, not the focused one:
+  that window's keymaps, the scheme's state of it, and its report. The
+  invocation it yields runs with that window as its target (`Call.target`)
+  and the position under the pointer (`Call.pressedAt`), guarded and
+  rolled back as every command is. The position is not an argument: a
+  scheme's layout of the arguments is its own.
+- **The pixel is the floor of each coordinate**, the pixel whose box holds
+  the point; a negative or NaN coordinate is in none. The position is the
+  one under that pixel in the last scene (`Loop.hitAt`, over
+  `Display.positionAt`).
+- **The core focuses nothing and moves no cursor for a press**: the command
+  bound to it does, as Emacs binds `down-mouse-1` to `mouse-set-point`.
+  Another scheme binds it as it likes.
+- **Dropped**: a press over no window (the tab bar's view, the candidate
+  list's, the minibuffer's, a divider, outside the frame), on a window's
+  status row, while a prompt is open, while a key capture holds for the
+  focused view, while a restart hands the session over, and over a window
+  whose text the last scene named no snapshot of or whose hit the display
+  refuses. Each publishes a scene with nothing changed.
+- **Whether a key is a press is the same for every scheme**
+  (`Key.isPrimaryPress`, `lean/Editor/InputScheme.lean`), as whether it
+  prints is.
+
 ## The Vim scheme
 
 Status: the grammar is built (`packages/evil/Evil/Vim.lean`, namespace
@@ -3562,6 +3598,51 @@ table `edmacs` settled on (`tabKeys`, the table `tabCommands`):
   nor is moving a window to another tab, or selecting a tab by clicking
   its chip in the tab bar.
 
+### Clicks as built
+
+Status: built by mouse support's phase 2
+(`packages/evil/Evil/Pointer.lean`, `packages/evil/Evil/Vim.lean`,
+`packages/evil/Evil/Vim/Default.lean`). The default tables bind
+`<PrimaryPress>` ("The pointer press (built)", under The core) in normal,
+insert and the two visual states to evil's `pointer-set-cursor`, which
+focuses the window clicked and rests its cursor at the click by the
+report's rule (`Evil.settle`). The rules come from what each binding says
+and the resting rule, never from a state's name:
+
+- **Normal state**: the binding enters no state; the cursor rests off the
+  line break, so a click past a line's end lands on its last character,
+  and one on an empty line at its start.
+- **Insert state**: the binding enters no state and restarts the last
+  change as `i` (`Command.restarts`), as the arrow keys do (Vim 9.1's
+  `ins-special-special`). The selection is exclusive, so a click past a
+  line's end stays after its last character. Text typed after the click
+  is what `.` replays, not the text from before it, as Vim does after a
+  click in insert mode.
+- **The visual states**: the binding enters `normal`, so the selection
+  ends there, one cell at the click.
+- **The edit begun is reset before a press is walked** (`Vim.parse`,
+  `Key.isPrimaryPress`): the count, the register, the operator waiting, a
+  prefix, and a motion or command waiting for its character. So `d` then a
+  click cancels the `d` and places the cursor, and `3` then a click
+  cancels the count. The click as an operator's motion (Vim's
+  `d<LeftMouse>`) is not built.
+- **A click is no jump and keeps no wanted column**: it records nothing in
+  the jump list, and clears the window's wanted column
+  (`ViewId.setWanted none`), as Vim's click resets `curswant` to the
+  clicked column. It changes no text, so it is never the last change.
+- **A click on a fold's placeholder** lands on the fold's start, which is
+  what the display answers there, and leaves the fold folded.
+- **There is no replace state at this point**: the default registry holds
+  normal, insert, visual, visual-line and minibuffer, and no key is bound to
+  `R`. The phase's rule that replace state keeps its state, as insert does,
+  holds by construction for every state that inserts text: such a state
+  binds the press as insert state's table does, entering no state.
+- **The minibuffer's state binds no press**: the loop drops a press while a
+  prompt is open.
+- **Run with no press** (by name, from a key string, from the command
+  prompt), `pointer-set-cursor` gives up with `no pointer press to place
+  the cursor at`, and nothing changes.
+
 ### Default bindings
 
 `Vim.Default` holds the scheme's default keys as data: tables of key string
@@ -3607,6 +3688,7 @@ Which names have something behind them:
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
 | The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
 | `lsp-hover`, which no table names | Built and registered by the opt-in package `lsp` (`packages/lsp/Lsp/Session.lean`, `Lsp/Hover.lean`). `lsp` binds `K` in normal state to it itself, Vim's keyword lookup, so with `lsp` `K` floats the language server's hover beside the cursor; without it `K` stays unbound in normal state, since no table names it ([language-servers.md](language-servers.md), "The type under the cursor, as built") |
 | `clipboard-cut`, `clipboard-copy`, `clipboard-paste`, `select-all`, which the run tables name and the Edit menu's items and `s-x`, `s-c`, `s-v`, `s-a` run | Built and registered (the `evil` package, `packages/evil/Evil/Clipboard.lean`), under the names the core gives the Edit menu's clipboard items (`Clipboard.cutName` and the other three, `lean/Editor/Clipboard.lean`), which the menu names; the operator `replace`, which `visualRuns` names, is an entry of `Evil.operators` that no key binds |
@@ -3616,10 +3698,10 @@ Which names have something behind them:
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
-| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix |
-| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit (each enters no state, and none is a change dot repeat replays) |
-| `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"` |
-| `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"` |
+| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
+| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
+| `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
 | `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |

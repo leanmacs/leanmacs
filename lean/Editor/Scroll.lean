@@ -278,6 +278,15 @@ def spot (area : Area) (anchor position : Nat) : DisplayM (Option Display.Spot) 
     { snapshot := area.snapshot, width := area.width, height := area.height, anchor
       padding := area.padding, position, blocks := area.blocks, folds := area.folds }
 
+/-- The position at the point `(x, y)` of the view when it shows from
+`anchor` (`Display.positionAt`), its blocks and folds counted: the point in
+whole pixels from the view's top left, its padding included, as `spot`
+answers one. The loop resolves a pointer press with it (`Loop.hitAt`). -/
+def positionAt (area : Area) (anchor x y : Nat) : DisplayM Nat :=
+  Display.positionAt
+    { snapshot := area.snapshot, width := area.width, height := area.height, anchor
+      padding := area.padding, x, y, blocks := area.blocks, folds := area.folds }
+
 /-- Where the row that holds `position` starts; `position` itself in a view
 that shows no row. -/
 def rowStart (area : Area) (position : Nat) : DisplayM Nat :=

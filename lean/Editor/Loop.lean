@@ -561,6 +561,51 @@ since the focused view is the minibuffer's.
 
 Pinned by `ModelTest.keyCaptureLoopChecks`.
 
+## A pointer press
+
+A press of the primary button is a key, `<PrimaryPress>` with the
+pointer's modifiers (`Pointer.key?`, `Editor/Event.lean`, "The pointer as a
+key"), and the loop runs it as it runs a key (`Loop.pointed`):
+
+- **The pixel** is the floor of each coordinate (`Pointer.pixels?`); a
+  negative or NaN one is in no pixel and the press is dropped. The
+  rectangles are whole physical pixels, as the pointer's position is, so no
+  scale is taken off.
+- **The window** is the one under that pixel (`EditorState.windowAt?`);
+  none on a divider, in the tab bar's view, the candidate list's or the
+  minibuffer's, or outside the frame. A press on its status row, the
+  window's bottom row, is dropped: the mode line is chrome.
+- **The position** is the one under the pixel in that window as the last
+  scene drew it (`Loop.hitAt`): asked of the display
+  (`Scroll.Area.positionAt`, `Display.positionAt`) with the snapshot the
+  last scene named of its text, from its scroll anchor, with its padding,
+  blocks and folds. Every event publishes, so the rectangles, the anchor
+  and the text are the ones the user saw. A window whose text the last
+  scene named no snapshot of, or whose hit the display refuses, drops the
+  press.
+- **The key is stepped for that window**, not the focused one: it is
+  looked up in that window's keymaps and the scheme's state of it, and the
+  command is told the scheme's report of it (`Loop.schemeKey`). The
+  buffer's input method never sees it: a press is no text ("Input
+  methods"). The invocation it
+  yields runs with that window as its target (`Call.target`) and the
+  position (`Call.pressedAt`), guarded and rolled back as every command is.
+- **The core focuses nothing and moves no cursor for a press.** The command
+  the scheme binds to it does, as Emacs's `down-mouse-1` runs
+  `mouse-set-point`; another scheme binds it as it likes, and config binds
+  it as any key (`bindKey "<PrimaryPress>" …`).
+- **A press while a prompt is open is dropped**, as is one while a key
+  capture holds for the focused view: focus leaving the minibuffer
+  mid-prompt is not built, and a capture takes every key of its view. While
+  a restart hands the session over, a pointer event is dropped with the
+  rest of the input (`droppedWhileHanding`).
+
+Every other pointer event, and a press that is dropped, changes nothing
+and publishes a scene, as any event that does nothing.
+
+Pinned by `ModelTest.pointerPressChecks`, on the test scheme, and on the
+headless host by the fixture `tests/headless/click/`.
+
 ## Reload from a command
 
 A command asks for the config to be reloaded (`reloadConfig`,
@@ -887,7 +932,8 @@ is queued, and marks that event. What the loop does with the flag is here
 | `quitRequested` | Remembers that the system asked to quit (`EditorState.systemQuit`) and runs `quit` (`Quit.name`) with no arguments, as an invocation no key yielded (`Loop.invoke`), in the focused window: guarded, rolled back and published as every command is, and config's command of that name runs in its place. The step says stop when the editor leaves; otherwise the publish asks the frame `keepRunning` once ("Quit") |
 | `menu name` | Tells the scheme that a menu item named the command `name`, with no arguments, for the focused view (`InputScheme.invoked`), and runs the invocation it hands back as one no key yielded, in the focused window, with the report of the scheme's state it hands back: guarded, rolled back and published as every command is, and config's command of the name runs in its place. A name no command is registered under says so, as an invocation does. The scheme's states are then as after a key: a command that runs to its end keeps the state handed back, which is the state at rest when nothing is pending, and one that does not puts the scheme back at rest. A scheme that treats no menu item apart hands back the invocation and the state as they were, so the command `name` runs |
 | a key press | It goes to the buffer's input method when the method takes it ("Input methods"); otherwise, or once the method hands it on, it is stepped through the scheme, whose state the loop keeps ("The scheme"), and the invocation it yields, if it yields one, is run ("Running an invocation") |
-| a key release, the press of a modifier by itself, a pointer, `windowOpened`, `compositionEnabled`, a message, a completion | Nothing |
+| `pointer` | A primary press over a window's text is stepped through the scheme as the key `<PrimaryPress>` for that window, and the invocation it yields is run with that window as its target and the position under the pointer (`Call.pressedAt`), guarded and rolled back as every command is ("A pointer press"). Every release, drag and wheel, a press of any other button, and a press outside the frame, over no window (the tab bar's view, the candidate list's, the minibuffer's or a divider), on a window's status row, while a prompt is open, while a key capture holds for the focused view, or over a window whose text the last scene named no snapshot of or whose hit the display refuses, changes nothing |
+| a key release, the press of a modifier by itself, `windowOpened`, `compositionEnabled`, a message, a completion | Nothing |
 | `parsed` | Nothing; the scene is published, laid out with the tree the library delivered, so a highlighted text is drawn with its new highlights, which replace the old ones only then (`Editor/Highlight.lean`) |
 
 **A committed text is typed text.** It is inserted only where the scheme
@@ -3341,21 +3387,28 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
 an invocation", in the module docs): clears the echo area, looks the
 command up, and runs it (`dispatch`) with the focused window, the
 invocation's arguments, the keys, and `report`, what the scheme says of the
-focused view. It is not refused: a name with no command and a state with no
-focused window are each said in the echo area, as what became of a command
-that did not run to its end is. -/
+focused view. With `view?` given, the window of that view is the target in
+place of the focused one, as for a pointer press, whose position under the
+pointer is `pressedAt` (`Call.pressedAt`). It is not refused: a name with
+no command and a state with no such window are each said in the echo area,
+as what became of a command that did not run to its end is. -/
 def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (typed : List Key)
-    (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[]) :
-    EditorM Ran := do
+    (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[])
+    (view? : Option ViewId := none) (pressedAt : Option Nat := none) : EditorM Ran := do
   let state := { state with echo := "" }
   let name := invocation.command
   let some command :=
     keys.command?
       name | return { state := said state name "no such command", ending := .noSuchCommand }
+  let target? :=
+    match view? with
+    | some view => state.target? view
+    | none => state.focusedTarget?
   let some target :=
-    state.focusedTarget? | return { state := said state name "no window is focused", ending := .noWindow }
+    target? | return { state := said state name "no window is focused", ending := .noWindow }
   dispatch keys state name
-      (command { target, arguments := invocation.arguments, keys := typed, report }) keyBindings
+      (command { target, arguments := invocation.arguments, keys := typed, report, pressedAt })
+      keyBindings
 
 /-- What a step that ran a command hands back, before its scene is
 published: `loop` with the state the command left, and the scheme's two
@@ -3408,39 +3461,43 @@ def captured (keys : Keys scheme) (loop : Loop scheme) (capture : KeyCapture) (k
           (keyBindingsIn keys state loop.input)
     return { ({ loop with state } : Loop scheme).ranInto ran with key := some (focused, none) }
 
-/-- One key through the scheme, for the focused view, and the invocation it
-yields, if it yields one, run (`run`): what the step hands back, with the
-loop after them, whose scene is not yet published. The keys the command is
-told of are what the scheme reported as pending before the key, then the
-key's chord, and the report it is told of is the scheme's of the focused
-view in its state after the key: the key that enters a state of the
-scheme's runs its command in that state.
+/-- One key through the scheme, for `view`, the focused view unless another
+is given, and the invocation it yields, if it yields one, run (`run`) with
+`view`'s window as its target and `pressedAt` as the position under the
+pointer (`Call.pressedAt`): what the step hands back, with the loop after
+them, whose scene is not yet published. The keys the command is told of
+are what the scheme reported as pending before the key, then the key's
+chord, and the report it is told of is the scheme's of `view` in its state
+after the key: the key that enters a state of the scheme's runs its command
+in that state. A pointer press is stepped so, for the view under the
+pointer ("A pointer press", in the module docs).
 
 The scheme's state after the key is kept, and it is the state at rest from
 then on, when the invocation ran to its end, or when the key yielded
 nothing and left nothing pending. When the invocation did not run to its
 end the scheme goes back to its state at rest: it is as it was before the
 first key of the sequence. -/
-def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped scheme) := do
+def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key)
+    (view : ViewId := loop.state.frame.focused) (pressedAt : Option Nat := none) :
+    EditorM (Stepped scheme) := do
   let before := scheme.pending loop.input
-  let (input, yielded) := scheme.step (keys.maps loop.state) loop.state.frame.focused loop.input key
-  let focused := loop.state.frame.focused
+  let (input, yielded) := scheme.step (keys.maps loop.state) view loop.input key
   let some invocation := yielded |
     return {
         loop :=
           { loop with
             input, atRest := if (scheme.pending input).isEmpty then input else loop.atRest }
-        next := .continue, key := some (focused, none) }
+        next := .continue, key := some (view, none) }
   let ran ←
-    run keys loop.state invocation (before ++ [key.chord]) (scheme.report input focused)
-        (keyBindingsIn keys loop.state input)
+    run keys loop.state invocation (before ++ [key.chord]) (scheme.report input view)
+        (keyBindingsIn keys loop.state input) (some view) pressedAt
   -- The key typed its text where typing was text before it and after it,
   -- outside the minibuffer, and its command ran to its end.
   let typed :=
     if
-        ran.finished && (scheme.report loop.input focused).takesText &&
-          (scheme.report input focused).takesText &&
-          loop.state.minibufferView? != some focused then
+        ran.finished && (scheme.report loop.input view).takesText &&
+          (scheme.report input view).takesText &&
+          loop.state.minibufferView? != some view then
       key.printed?
     else none
   if ran.finished then
@@ -3449,10 +3506,10 @@ def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (S
                 input, atRest := input } :
               Loop scheme).ranInto
           ran with
-        key := some (focused, typed) }
+        key := some (view, typed) }
   else
     return { ({ loop with input := loop.atRest } : Loop scheme).ranInto ran with
-        key := some (focused, none) }
+        key := some (view, none) }
 
 /-- `first`, a step whose key the input method handed on, merged with
 `second`, the scheme's step of that key from `first`'s loop ("Input
@@ -4108,12 +4165,63 @@ def deliver (keys : Keys scheme) (loop : Loop scheme) (label : String) (command 
         return none
   (loop.ranInto ran).published keys
 
+/-- The position under the frame pixel `(x, y)` in `view`, as the last scene
+showed it ("A pointer press", in the module docs): asked of the display
+(`Scroll.Area.positionAt`) with the snapshot the last scene named of the
+view's text, the view's rectangle, bottom row, padding, blocks and folds,
+from its scroll anchor, as the follow asks. None when the state has no
+rectangle or no window for `view`, when the point is in the view's bottom
+row, its status row, when the last scene named no snapshot of its text, and
+when the anchor's marker or the display refuses. -/
+def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) : EditorM (Option Nat) := do
+  let state := loop.state
+  let some (_, rect) := state.rects.find? (·.1 == view) | return none
+  let some target := state.target? view | return none
+  let bottom := state.bottomRow view
+  if y - rect.y ≥ rect.height - bottom then
+    return none
+  let some shown := loop.shown.find? (·.text == target.buffer.text) | return none
+  let answer ←
+    observing do
+        let .anchor anchor ←
+          target.window.scroll.text.marker target.window.scroll | throw .noSuchMarker
+        let blocks ← ExcerptView.blocksOf target.buffer shown.snapshot
+        let folds ← state.viewFolds view
+        let area :=
+          Scroll.Area.ofRect shown.snapshot rect bottom (state.paddingOf view) blocks folds
+        area.positionAt anchor.offset (x - rect.x) (y - rect.y)
+  return (answer : Except TextError Nat).toOption
+
+/-- A pointer event, stepped and published ("A pointer press", in the module
+docs): a primary press over a window's text is the key it is
+(`Pointer.key?`), stepped through the scheme for the window under the
+pointer (`EditorState.windowAt?`), and the invocation it yields is run with
+that window as its target and the position under the pointer (`hitAt`), as
+`schemeKey` runs a key's: the buffer's input method never sees it. Every other pointer event, and a press that is in no
+pixel of the frame, over no window's text, made while a prompt is open or
+while a key capture holds for the focused view, publishes with nothing
+changed. -/
+def pointed (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) :
+    EditorM (Stepped scheme) := do
+  let unchanged : EditorM (Stepped scheme) :=
+    ({ loop, next := .continue } : Stepped scheme).published keys
+  let some key := pointer.key? | unchanged
+  let some (x, y) := pointer.pixels? | unchanged
+  if
+      loop.state.minibufferView?.isSome ||
+        (loop.state.captureFor? loop.state.frame.focused).isSome then
+    return ← unchanged
+  let some view := loop.state.windowAt? x y | unchanged
+  let some position ← loop.hitAt view x y | unchanged
+  (← loop.schemeKey keys key view (some position)).published keys
+
 /-- Handles `event` and publishes a scene of the state after it, and says
 whether to go on: stop, once the editor leaves ("Quit", in the module
 docs). A queue's quit stops the loop and publishes nothing; a window's
 close request is a quit by `q`'s rule (`Quit.closeRequested`), run as a
 delivered command is (`deliver`). A key press is stepped through the scheme, and the invocation it
-yields is run (`stepped?`, `key`). A handler that is refused leaves the
+yields is run (`stepped?`, `key`), and so is a primary press, as its key,
+for the window under the pointer (`pointed`). A handler that is refused leaves the
 state as it was, with the refusal in the echo area. The step itself is not
 refused: the publish puts a refusal of its own in the echo area too ("When
 publishing is refused", in the module docs). -/
@@ -4165,6 +4273,10 @@ def step (keys : Keys scheme) (loop : Loop scheme) (event : Event) : EditorM (St
           keys
     else
       (({ loop with input := loop.atRest } : Loop scheme).ranInto ran).published keys
+  | .pointer pointer =>
+    -- A primary press over a window's text is a key for that window; every
+    -- other pointer event publishes with nothing changed.
+    loop.pointed keys pointer
   | _ =>
     let focused := loop.state.frame.focused
     let report := scheme.report loop.input focused

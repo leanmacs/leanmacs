@@ -7,6 +7,7 @@ import Evil.Jumps
 import Evil.Motions
 import Evil.Objects
 import Evil.Operators
+import Evil.Pointer
 import Evil.Repeat
 import Evil.Scroll
 import Evil.TreeObjects
@@ -51,6 +52,7 @@ when config fails to load, and a reload does not replace them.
   | `select-all` (`Evil.selectAllName`) | `Evil.selectAll`: every line selected, where the call's report selects lines |
   | `set-mark` | `Evil.setMark`: Vim's `m`, the mark its first argument, a character, names, set at the cursor (`Evil/Marks.lean`) |
   | `jump-backward`, `jump-forward` | `Evil.jumpBackward`, `Evil.jumpForward`: Vim's `C-o` and `C-i`, a step back or on through the window's jump list by the count (`Evil/Jumps.lean`) |
+  | `pointer-set-cursor` (`Evil.pointerSetCursorName`) | `Evil.pointerSetCursor`: a click, which focuses the window under the pointer and rests its cursor at the position under it by the call's report (`Evil/Pointer.lean`) |
 
   The seven of the second and third rows enter a state only when a key
   that enters it runs them: the scheme enters the state, at the key, and
@@ -141,7 +143,8 @@ def package : Package :=
       commandWith selectAllName selectAll
       commandWith "jump-backward" jumpBackward
       commandWith "jump-forward" jumpForward
-      commandWith "set-mark" setMark }
+      commandWith "set-mark" setMark
+      commandWith pointerSetCursorName pointerSetCursor }
 
 /-- The input scheme evil supplies: the Vim scheme over its default states
 and bindings ("The scheme", in the module docs). -/

@@ -1,0 +1,15 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: i KeyI -
+key arrived: <Escape> Escape -
+key arrived: w KeyW control
+key arrived: v KeyV -
+scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello", scroll 0, selections 4..4, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:5" +4, mode-line.inactive "All" +4
+view 1 320,0 320x464: "hello", scroll 0, selections 4..4, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:5" +4, mode-line.secondary "All" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 28.000000,16.000000 -
+scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 1 0,0 640x464: "hello", scroll 0, selections 4..4, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:5" +4, mode-line.secondary "All" +4

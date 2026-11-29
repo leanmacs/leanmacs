@@ -339,6 +339,21 @@ def vimGrammarChecks : List Check :=
           ((vimFed "u").2 == [some { command := "undo", arguments := [.nat 0, .str ""] }] &&
             (vimParsed "u").2 == [.edit (.run { name := "undo" } none none)]) },
     { name :=
+        "a pointer press begins afresh: after an operator, a count, a register, a count around an operator, a motion that waits for its character and a prefix, the press yields its command with no count and no register and leaves nothing pending; an unbound press with control held resets and yields nothing"
+      run :=
+        let active (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [vimKeymap [("<PrimaryPress>", .command { name := "point" }), ("f", .charMotion "find")]]
+        let point : Invocation := { command := "point", arguments := [.nat 0, .str ""] }
+        pure
+          ((["<PrimaryPress>", "d <PrimaryPress>", "2 <PrimaryPress>", "\" a <PrimaryPress>",
+                  "2 d 3 <PrimaryPress>", "f <PrimaryPress>", "g <PrimaryPress>"].all
+              fun text =>
+              (vimFed text active).2.getLast? == some (some point) &&
+                vimPending text active == []) &&
+            (vimFed "d C-<PrimaryPress>" active).2 == [none, none] &&
+            vimPending "d C-<PrimaryPress>" active == [] &&
+            decide ((vimFed "d C-<PrimaryPress>" active).1 = vimInit)) },
+    { name :=
         "a key bound to a motion that takes a character is pending alone; the key after it names the character, a digit and TAB included, and completes the move, or the operator waiting over the motion with that argument, with the counts multiplied; any other key resets"
       run :=
         let active (_ : ViewId) : List (Keymap Vim.Bound) := [vimKeymap [("f", .charMotion "find")]]

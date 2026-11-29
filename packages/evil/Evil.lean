@@ -30,6 +30,7 @@ registers is moved in by the same commands.
 | `Evil/Scroll.lean` | The commands that scroll a view, over the scroll policy of `Editor/Scroll.lean` |
 | `Evil/Jumps.lean` | `C-o` and `C-i`, steps through the window's jump list (`Editor/Jumps.lean`) |
 | `Evil/Marks.lean` | Marks: `m`, which sets one, and the motions `` ` `` and `'`, which go to one |
+| `Evil/Pointer.lean` | A click: `pointer-set-cursor`, which focuses the window under the pointer and rests its cursor at the position under it |
 | `Evil/Compiled.lean` | The commands' registrations, under the names the Vim scheme's invocations carry |
 
 ## The move command

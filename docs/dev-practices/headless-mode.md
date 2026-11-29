@@ -420,6 +420,7 @@ edits, undoes, repeats and scrolls with no config.
 | `repeat` | `.` | Makes the last change again at the cursor, with the text typed in it. A count before `.` replaces the change's count. It runs the command that is registered under the change's name when `.` is pressed, so config's command of that name is what it replays. Run by its name, which hands it no change, it gives up. |
 | `scroll-down`, `scroll-up` | `C-d`, `C-u`, in normal state and the visual states | Scrolls the view and moves the cursor by half the rows the view fits, or by a count of rows. The cursor keeps its column. At the text's end the last row stays the last row shown and the cursor goes on to the last line. |
 | `scroll-page-down`, `scroll-page-up` | `C-f`, `C-b` | The same, by the rows the view fits, or a count of that many. |
+| `pointer-set-cursor` | `<PrimaryPress>`, a click of the primary button (`pointer press primary …`) | Focuses the window clicked and puts its cursor at the click: on the line's last character past its end in normal state, after it in insert state, which it keeps, and ending a visual selection in normal state. It cancels a count or an operator typed before it, records no jump, keeps no wanted column and is no change `.` repeats. Run by its name, with no click, it gives up. |
 | `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | `z t`, `z z`, `z b` | Scrolls the view so that the cursor's row is the first row shown, the middle one or the last. The cursor does not move. |
 
 **Scrolling needs a frame with a height.** The headless frame is made 0 by
@@ -592,6 +593,7 @@ timers.
 | `abort` | Ends the process at once with the status 134 and no shutdown, as an abort would, once what was printed is flushed: no job is cancelled and no file request waited for. It is not the signal SIGABRT, which on a macOS desktop raises the crash reporter. |
 | `restarted [<seconds>]` | Waits, for up to 30 seconds, or for up to the seconds given, until the loop has ended with the session handed over (a `:restart` the script asked for): the script stops in this process, which prints `restart: the session is handed over`, shuts down and execs the plan. The next process, started with `--resume`, runs the script from the line after. With no hand-over within the wait, the run fails, naming the line, and with seconds, them, in milliseconds. |
 | `key <logical> <physical> <modifiers>` | Sends a press of a key, with no text, as the window would report it: through the library's window input, in order with what was asked before. `<logical>` is one character (`a`), `SPC` for the space character `" "` (what a window reports for Space, as the key notation writes it), or a named key in angle brackets (`<Escape>`, a W3C UI Events `key` name; `<Space>` is the named key, not the character); `<physical>` is a W3C UI Events `code` (`KeyA`) or `-`; `<modifiers>` is `shift`, `control`, `alt` and `super` joined with `+`, or `-`. The editor prints `key arrived:` with the three. The editor loop steps the key through its input scheme, and runs the command a completed sequence is bound to. |
+| `pointer <action> <button> <x> <y> <modifiers>` | Sends a pointer event as the window would report it, the same way as `key`. `<action>` is `press`, `drag` or `release` (a wheel is refused, naming the three); `<button>` is `primary`, `secondary`, `middle`, `back`, `forward` or a number; `<x>` and `<y>` are whole numbers of the frame's physical pixels; `<modifiers>` are as `key` takes them. The editor prints `pointer arrived:` with the event. A primary press over a window's text is stepped through the input scheme as the key `<PrimaryPress>` for that window, and the command it is bound to runs there with the position under the pointer; every other pointer event changes nothing (`lean/Editor/Loop.lean`, "A pointer press"). |
 | `commit <text>` | Sends the rest of the line, trimmed, as an input method's composition would end with it, the same way as `key`. The editor loop inserts it at the focused window's cursors where the view takes typed text: under the Vim scheme, in insert state and in the minibuffer. In normal state it is dropped. A `commit` with no text is refused. |
 | `resize <width> <height>` | Sends a resize of the frame to that many physical pixels across and down, at a scale of 1, the same way as `key`. The next scene's frame has that size and its views are laid out in it. Anything but two numbers is refused. Until a script resizes, the frame is 0 by 0, no view shows a row, and nothing scrolls (above). |
 | `scene` | Prints the last scene the editor loop published: the frame, then each view and the text its snapshot holds, then, for a view that has any, a line `decorations <view>: <face> <start>..<stop> ...` (the matches of the last search, in `search-match`), and after each view its status line: the mode line's left fields, then ` \| ` and its right ones, each with its face, its text and its padding. Under the default order that is the view's Vim state as a badge, its buffer's name, a modified mark while the buffer is modified, a changed mark while a check has found its file changed on disk, and the directory its file was opened in, then its line:col and its position. While a prompt is open the minibuffer's view is printed after the windows', with the prompt text as its status line. |
@@ -617,8 +619,8 @@ text 2: "counted 42"
 ```
 
 Text 0 is the scratch buffer's: the editor loop makes its frame, and that
-buffer, for the first command it runs. Evil's forty-one, from `move` to
-`set-mark`, the ex line's four, from `ex` to `reload-config`, the frame's
+buffer, for the first command it runs. Evil's forty-two, from `move` to
+`pointer-set-cursor`, the ex line's four, from `ex` to `reload-config`, the frame's
 two, `toggle-fullscreen` and `minimise-window`, the window and tab
 commands, `load-theme`, and the rest to `package-build-output` are the
 core's commands; the default packages' follow, in the order they
@@ -1809,6 +1811,25 @@ scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 ```
+
+A twenty-fifth, `tests/headless/click/`, shows a click (mouse support's
+phase 2) on the config in `tests/headless/click/config`, which sets
+nothing, under the Vim scheme that ships. Its `script` types `hello`, a
+line feed and `ab`, splits with `C-w v` (view 0 at `0,0 318x464`, view 1
+at `320,0 320x464`, focused), and sends `pointer` lines at the centres of
+characters of the recorder's cells of 8 by 16 with a padding of 8 (row
+`r`, column `c` of view 0 is centred on `(12 + 8c, 16 + 16r)`): a press on
+the unfocused view focuses it with its cursor on the character, one past
+a line's end rests on its last character in normal state and after it in
+insert state, one in visual state ends the selection in normal state, one
+after `d` or a count cancels it, and a secondary press, a release, a drag
+and presses on a status row and on the divider change nothing. Its
+`tab-bar-script` presses on the tab bar's view of a second tab, which
+changes nothing, and its `rebind-script`, on `rebind-config`, which binds
+`<PrimaryPress>` to `window-close`, presses over the unfocused view, which
+closes it: the press runs what it is bound to, on the window under the
+pointer. Each output must be exactly its expected file (`expected`,
+`tab-bar-expected`, `rebind-expected`).
 
 Two more fixtures are on a file, and so on a script that cannot be checked
 in whole: the file port takes absolute paths only. Each is a template in

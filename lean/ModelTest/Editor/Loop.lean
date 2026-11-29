@@ -101,7 +101,8 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
 `dispatchCommandGivesUpChecks`, `dispatchCommandBreaksOffChecks`,
-`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `dispatchChecks`, `modeDispatchChecks`,
+`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `dispatchChecks`,
+`modeDispatchChecks`,
 `candidateChecks`, `completionJobChecks`, `directoryChecks`,
 `laterLoopChecks`, `loopFileJobChecks`, `openFilesChecks`,
 `dispatchQuitChecks`, `systemQuitChecks`,
@@ -3680,14 +3681,162 @@ def keyCaptureLoopChecks : List Check :=
                 some "C-x C-s"
           | none => false }]
 
+/-- A pointer event at `(x, y)` of the frame, a press of the primary button
+unless `action` and `button` say otherwise. -/
+def pointerEvent (x y : Float) (action : PointerAction := .press)
+    (button : Option Button := some .primary) (modifiers : Modifiers := {}) : Event :=
+  .pointer { action, x, y, button, modifiers }
+
+/-- The command `where` of the pointer checks: it says in the echo area the
+view of its target, the position under the pointer it was called with, or
+`-` for none, and its keys as a key string. -/
+def saysWhere : Dispatched := fun call => do
+  let at_ := (call.pressedAt.map toString).getD "-"
+  message s!"where {call.target.window.id.index} {at_} {Key.notations call.keys}"
+  return none
+
+/-- The keys of the pointer checks: `<PrimaryPress>` and `C-<PrimaryPress>`
+bound to `where` (`saysWhere`), and `fail`, which inserts `boom` at its
+target's cursors and is then refused (`failingAfter`), bound to
+`S-<PrimaryPress>`. -/
+def pointerKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("<PrimaryPress>", invoke "where"), ("C-<PrimaryPress>", invoke "where"),
+      ("S-<PrimaryPress>", invoke "fail")]
+    [("where", saysWhere), ("fail", failingAfter fun call => Loop.insert call.target "boom")]
+
+/-- `windowsUnder 2 Layout.default` with its one buffer holding `hello\nab`
+and the focus on view 1: on the display model's cells of one pixel, view 0
+is at `0,0` and the character at row `r` and column `c` of its text is the
+pixel `(c, r)`, and view 1 is at `x` 320. -/
+def pointedStart : TextM EditorState := do
+  let state ← windowsUnder 2 Layout.default
+  let some buffer := state.buffer? ⟨0⟩ | throw .noSuchText
+  buffer.text.insert 0 "hello\nab"
+  return (state.focusWindow ⟨1⟩).2
+
+/-- The echo area of the last scene of a run of the pointer checks. -/
+def lastEcho
+    (run :
+      Option ((TestLoop × Array (Loop.Stepped TestScheme.scheme)) × Array Scene × EditorModel)) :
+    Option String :=
+  run.bind fun (_, scenes, _) => scenes.back?.map (·.echo)
+
+/-- Whether the last event of `events`, fed after the others from `start`
+under `pointerKeys`, ran nothing: the loop's state and the scheme's state
+are as the events before it left them, the echo area says what it said, and
+it published one scene. -/
+def pointerRanNothing (start : TextM EditorState) (events : List Event) : Bool :=
+  match dispatched pointerKeys events.dropLast start, dispatched pointerKeys events start with
+  | some ((before, _), scenes, _), some ((after, _), more, _) =>
+    let input (loop : TestLoop) : TestScheme.State × TestScheme.State := (loop.input, loop.atRest)
+    after.state == before.state && decide (input after = input before) &&
+      more.size == scenes.size + 1 &&
+      more.back?.map (·.echo) == scenes.back?.map (·.echo)
+  | _, _ => false
+
+/-- The checks of a pointer press in the loop (`Editor/Loop.lean`, "A
+pointer press"), on the editor's models and the test scheme, whose keymap
+binds `<PrimaryPress>`: which press is stepped as the key, for which view,
+with which position, and every press that is dropped. Each run publishes
+once (`pressF5`) before its press, so the last scene names the text it is
+pressed on. -/
+def pointerPressChecks : List Check :=
+  [{  name :=
+        "a primary press over view 0's text while view 1 is focused runs the binding of <PrimaryPress> with view 0's window as its target and the position under the pointer, and the loop focuses nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5, pointerEvent 2.0 0.0] pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "where 0 2 <PrimaryPress>" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name :=
+        "a press past a line's end is at that line's end, and one over view 1's text runs with view 1 as the target"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 9.0 1.0] pointedStart) ==
+              some "where 0 8 <PrimaryPress>" &&
+            lastEcho (dispatched pointerKeys [pressF5, pointerEvent 322.0 0.0] pointedStart) ==
+              some "where 1 2 <PrimaryPress>") },
+    { name := "a press at (2.9, 0.5) is in the pixel (2, 0): the same call as a press at (2, 0)"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 2.9 0.5] pointedStart) ==
+            some "where 0 2 <PrimaryPress>") },
+    { name := "a primary press with control held is stepped as C-<PrimaryPress>"
+      run :=
+        pure
+          (lastEcho
+              (dispatched pointerKeys
+                [pressF5, pointerEvent 2.0 0.0 (modifiers := { control := true })] pointedStart) ==
+            some "where 0 2 C-<PrimaryPress>") },
+    { name :=
+        "a press whose command is refused after it edits is rolled back, with the refusal in the echo area, as for a key"
+      run :=
+        pure <|
+          match
+            dispatched pointerKeys [pressF5, pointerEvent 2.0 0.0 (modifiers := { shift := true })]
+              pointedStart with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.map fun scene => scene.echo.startsWith "fail: refused") == some true &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "hello\nab" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name :=
+        "a secondary press, a primary release, a drag and a wheel run nothing, leave the loop's state and the scheme's as they were, and publish one scene each"
+      run :=
+        pure
+          ([pointerEvent 2.0 0.0 (button := some .secondary), pointerEvent 2.0 0.0 .release,
+                pointerEvent 2.0 0.0 .drag, pointerEvent 2.0 0.0 (.wheel (.lines 0.0 1.0)) none,
+                pointerEvent (-0.5) 0.0].all
+            fun event => pointerRanNothing pointedStart [pressF5, event]) },
+    { name := "a press on a window's status row, on the divider and outside the frame runs nothing"
+      run :=
+        pure
+          ([pointerEvent 2.0 478.0, pointerEvent 318.0 3.0, pointerEvent 700.0 3.0].all fun event =>
+            pointerRanNothing pointedStart [pressF5, event]) },
+    { name := "a press inside the tab bar's view runs nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5] threeTabs with
+          | some ((loop, _), _, _) =>
+            match loop.state.tabBarRect? with
+            | some bar =>
+              pointerRanNothing threeTabs
+                [pressF5,
+                  pointerEvent (Float.ofNat (bar.x + 2)) (Float.ofNat (bar.y + bar.height / 2))]
+            | none => false
+          | none => false },
+    { name :=
+        "while a prompt is open, a press over the minibuffer's view and one over a window's text run nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5] (promptedOver "x") with
+          | some ((loop, _), _, _) =>
+            match loop.state.minibufferView?.bind loop.state.rect? with
+            | some rect =>
+              pointerRanNothing (promptedOver "x")
+                  [pressF5, pointerEvent (Float.ofNat (rect.x + 1)) (Float.ofNat rect.y)] &&
+                pointerRanNothing (promptedOver "x") [pressF5, pointerEvent 0.0 0.0]
+            | none => false
+          | none => false },
+    { name :=
+        "while a key capture holds for the focused view, a press over another window runs nothing"
+      run :=
+        pure
+          (pointerRanNothing (capturedStart ⟨0⟩ [("x", invoke "run")])
+            [pressF5, pointerEvent 322.0 0.0]) }]
+
 /-- The checks of key dispatch in the loop (`Editor/Loop.lean`), on the
 editor's models: keys through the scheme and the commands they run,
 rollback, the interrupt, the slow-command log, a command's state requests,
 what the loop gives up after a command, a command that gives up, a command
 that breaks off, a command that has another run inside it, the scheme's
 notice of a closed view, undo from a command, what a command is told of
-its view, and the key hints: what they list, when and where they are
-shown, and the pending keys' segment. -/
+its view, the key hints: what they list, when and where they are
+shown, and the pending keys' segment, and a pointer press. -/
 def dispatchChecks : List Check :=
   dispatchKeyChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++ dispatchSlowChecks ++
     dispatchStateChecks ++
@@ -3702,7 +3851,8 @@ def dispatchChecks : List Check :=
     dispatchRunCommandChecks ++
     dispatchHintChecks ++
     keyHintLoopChecks ++
-    keyCaptureLoopChecks
+    keyCaptureLoopChecks ++
+    pointerPressChecks
 
 /-- What a step of the mode dispatch checks is handed: the active keymaps
 `registry` makes for the test scheme from the loop's state, and, for every

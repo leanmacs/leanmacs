@@ -7,6 +7,7 @@ import EvilTest.Evil.Marks
 import EvilTest.Evil.Motions
 import EvilTest.Evil.Objects
 import EvilTest.Evil.Operators
+import EvilTest.Evil.Pointer
 import EvilTest.Evil.Registers
 import EvilTest.Evil.Repeat
 import EvilTest.Evil.Scroll
@@ -57,7 +58,8 @@ scheme, with no model:
   character (`m`) among them, and what the scheme binds a key bound to a
   vocabulary motion to, which a registry's keymap gives the grammar as a
   move, a counted move, an operator's target, a move in visual state, and
-  typed text in insert state;
+  typed text in insert state; and that a pointer press begins afresh,
+  whatever edit was begun;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
@@ -82,7 +84,9 @@ scheme, with no model:
   after it. They restate no table and name no vocabulary or command name.
   The scheme lists the cursor face of each of its states, each is a cursor
   face of the face vocabulary, which every shipped theme is held to, and
-  every face it reports, with each state's badge, is in that vocabulary;
+  every face it reports, with each state's badge, is in that vocabulary.
+  A primary press runs the command evil registers for it in each state but
+  the minibuffer's, and an active binding of it runs in its place;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -207,6 +211,16 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   `:lockmarks` and `:keepmarks` on the ex line, global marks
   kept in the session alone, a lowercase mark with its buffer closed, and
   `` ` ` `` after a jump into another buffer;
+- `evilPointerChecks`: a primary press (`Evil/Pointer.lean`), fed as a
+  window reports one at a cell of the published scene: where the cursor
+  rests in normal state past a line's end, on an empty line and on the
+  last line, that insert state keeps it after the line's last character
+  and that dot after it replays only what was typed after the press, that
+  it ends a visual and a visual-line selection in normal state, that it
+  cancels an operator and a count, that it is no jump, no change and
+  keeps no wanted column, that a press on a fold's placeholder lands on
+  the fold's start and leaves it folded, and that the command run with no
+  press gives up;
 - `clipboardCommandChecks`: the Edit menu's Cut, Copy, Paste and Select
   All (`Evil/Clipboard.lean`), each by its chord and by its menu
   item (`clipRan`), in each Vim state, on the clipboard model; and evil
@@ -261,6 +275,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++
     EvilTest.evilMarkChecks ++
+    EvilTest.evilPointerChecks ++
     EvilTest.evilScrollChecks ++
     EvilTest.clipboardCommandChecks
 

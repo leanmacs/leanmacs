@@ -483,6 +483,8 @@ job <id> <name>: ok       (the handler's command ran; or "refused: <error>",
 event <source id> <code>  (an event from the library's scripted source)
 key arrived: <logical> <physical> <modifiers>
                           (a key press from the window, `Key.describe`)
+pointer arrived: <action> <button> <x>,<y> <modifiers>
+                          (a pointer event from the window, `Pointer.describe`)
 commands: <names>
 text <index>: <quoted text>
 store <name> v<version>: <value>
@@ -633,7 +635,14 @@ echo area (`Running.said`). No script directive sends them.
 `settle`, `settle <milliseconds>`, `join [<seconds>]`, `idle`,
 `journal`, `journalled`, `indexed [<seconds>]`, `installed`,
 `highlights`, `restarted [<seconds>]`, `key <logical> <physical> <modifiers>`,
-`commit <text>` and `resize <width> <height>` are the driver's own. A
+`pointer <action> <button> <x> <y> <modifiers>`, `commit <text>` and
+`resize <width> <height>` are the driver's own. A `pointer` sends a pointer
+event as the window would (`Driven.point`): its action is `press`, `drag`
+or `release` (the wheel is no directive's), its button `primary`,
+`secondary`, `middle`, `back`, `forward` or a number, its position two
+whole numbers of physical pixels, and its modifiers as `key` takes them;
+the host prints `pointer arrived: ` and the event (`Pointer.describe`) as
+it takes it. A
 `highlights` settles, waits for the library to deliver the tree of the
 snapshot the focused view of the last scene shows (`Progress.focused`,
 `Collaborators.treeDelivery`, whose real one, `TreeDelivery.real`, is
@@ -2090,6 +2099,8 @@ def input (collaborators : Collaborators β σ scheme) (running : Running β σ 
     (received : Received) : IO (Running β σ scheme) := do
   if let .key which true _ := received.event then
     collaborators.emit s!"key arrived: {which.describe}"
+  if let .pointer pointer := received.event then
+    collaborators.emit s!"pointer arrived: {pointer.describe}"
   -- The window's appearance is asked once it has opened (`Config.step`).
   let running ←
     if received.event matches .windowOpened _ then
@@ -3090,6 +3101,14 @@ def press (_ : Host) (key : Key) : IO Unit := do
   unless ← Event.post (.key key true "") do
     throw (IO.userError "the editor queue refused a key: it has been quit")
 
+/-- Sends `pointer` as the window would report it: through the library's
+window input (`Event.post`), onto the editor queue after everything sent
+before. Throws if the queue refuses it, which it does once the queues are
+quit. -/
+def point (_ : Host) (pointer : Pointer) : IO Unit := do
+  unless ← Event.post (.pointer pointer) do
+    throw (IO.userError "the editor queue refused a pointer event: it has been quit")
+
 /-- Sends `text` as an input method's composition would end with it, as the
 window would report it: through the library's window input (`Event.post`),
 onto the editor queue after everything sent before. Throws if the queue
@@ -3337,6 +3356,10 @@ def ofHost (host : Host) : Driven :=
 def press (driven : Driven) (key : Key) : IO Unit :=
   driven.input (.key key true "")
 
+/-- Sends `pointer` as the window would report it. -/
+def point (driven : Driven) (pointer : Pointer) : IO Unit :=
+  driven.input (.pointer pointer)
+
 /-- Sends `text` as an input method's composition would end with it. -/
 def commit (driven : Driven) (text : String) : IO Unit :=
   driven.input (.commit text)
@@ -3518,6 +3541,8 @@ inductive Directive where
   | join (seconds : Option Nat := none)
   /-- Send a press of this key, with no text, as the window would. -/
   | key (key : Key)
+  /-- Send this pointer event, as the window would. -/
+  | pointer (pointer : Pointer)
   /-- Send this text, as an input method's composition would end with it. -/
   | commit (text : String)
   /-- Send a resize of the frame to this many physical pixels across and
@@ -3584,7 +3609,7 @@ inductive Directive where
   `highlightsNotPublished`). The driver's own. Its subject is the library's
   real parse, so the fixture harness refuses it stepped. -/
   | highlights
-  deriving DecidableEq, Repr
+  deriving BEq, Repr
 
 /-- The name a directive gives after its keyword, which is the first
 `keyword` characters of `line`; `none` if there is none. -/
@@ -3635,6 +3660,53 @@ def keyDirective? (line : String) : Except String Directive :=
     let modifiers ← modifiers? held
     return .key { logical, physical := physicalKey physical, modifiers }
   | _ => .error s!"`{line}` is not a key: expected key <logical> <physical> <modifiers>"
+
+/-- The pointer action a `pointer` directive names: `press`, `drag` or
+`release`. The wheel is not a directive's. -/
+def pointerAction? (part : String) : Except String PointerAction :=
+  match part with
+  | "press" => .ok .press
+  | "drag" => .ok .drag
+  | "release" => .ok .release
+  | _ => .error s!"`{part}` is not a pointer action: expected press, drag or release"
+
+/-- The button a `pointer` directive names: `primary`, `secondary`,
+`middle`, `back`, `forward`, or the platform's number for another. -/
+def button? (part : String) : Except String Button :=
+  match part with
+  | "primary" => .ok .primary
+  | "secondary" => .ok .secondary
+  | "middle" => .ok .middle
+  | "back" => .ok .back
+  | "forward" => .ok .forward
+  | _ =>
+    match part.toNat? with
+    | some number => .ok (.other number)
+    | none =>
+      .error
+        s!"`{part}` is not a button: expected primary, secondary, middle, back, forward or a number"
+
+/-- A coordinate a `pointer` directive names: a whole number of physical
+pixels. -/
+def pixel? (part : String) : Except String Float :=
+  match part.toNat? with
+  | some pixels => .ok (Float.ofNat pixels)
+  | none => .error s!"`{part}` is not a pixel: expected a whole number of physical pixels"
+
+/-- The pointer event a `pointer` directive's line names after its keyword:
+an action, a button, the position as two whole numbers of physical pixels,
+and the modifiers, as `key` takes them. -/
+def pointerDirective? (line : String) : Except String Directive :=
+  match ((line.drop 8).trimAscii.toString.splitOn " ").filter (!·.isEmpty) with
+  | [action, button, x, y, held] => do
+    let action ← pointerAction? action
+    let button ← button? button
+    let x ← pixel? x
+    let y ← pixel? y
+    let modifiers ← modifiers? held
+    return .pointer { action, x, y, button := some button, modifiers }
+  | _ =>
+    .error s!"`{line}` is not a pointer: expected pointer <action> <button> <x> <y> <modifiers>"
 
 /-- The resize a `resize` directive's line names after its keyword: a width
 and a height, two numbers of physical pixels. -/
@@ -3691,73 +3763,76 @@ def directive? (line : String) : Except String (Option Directive) :=
               else
                 if line.startsWith "key " then some <$> keyDirective? line
                 else
-                  if line == "scene" then .ok (some (.request .scene))
+                  if line == "pointer" || line.startsWith "pointer " then
+                    some <$> pointerDirective? line
                   else
-                    if line == "published" then .ok (some (.request .published))
+                    if line == "scene" then .ok (some (.request .scene))
                     else
-                      if line == "commit" || line.startsWith "commit " then
-                        match named line 6 with
-                        | none => .error s!"`{line}` commits no text"
-                        | some text => .ok (some (.commit text))
+                      if line == "published" then .ok (some (.request .published))
                       else
-                        if line == "resize" || line.startsWith "resize " then
-                          some <$> resizeDirective? line
+                        if line == "commit" || line.startsWith "commit " then
+                          match named line 6 with
+                          | none => .error s!"`{line}` commits no text"
+                          | some text => .ok (some (.commit text))
                         else
-                          if line == "agree" then .ok (some (.request .agree))
+                          if line == "resize" || line.startsWith "resize " then
+                            some <$> resizeDirective? line
                           else
-                            if line == "journal" then .ok (some .journal)
+                            if line == "agree" then .ok (some (.request .agree))
                             else
-                              if line == "journalled" then .ok (some .journalled)
+                              if line == "journal" then .ok (some .journal)
                               else
-                                if line == "indexed" || line.startsWith "indexed " then
-                                  match named line 7 with
-                                  | none => .ok (some (.indexed none))
-                                  | some text =>
-                                    match text.toNat? with
-                                    | some seconds => .ok (some (.indexed (some seconds)))
-                                    | none =>
-                                      .error
-                                        s!"`{line}` is not an indexed: expected indexed [<seconds>], one number"
+                                if line == "journalled" then .ok (some .journalled)
                                 else
-                                  if line == "workspaces" then .ok (some (.request .workspaces))
+                                  if line == "indexed" || line.startsWith "indexed " then
+                                    match named line 7 with
+                                    | none => .ok (some (.indexed none))
+                                    | some text =>
+                                      match text.toNat? with
+                                      | some seconds => .ok (some (.indexed (some seconds)))
+                                      | none =>
+                                        .error
+                                          s!"`{line}` is not an indexed: expected indexed [<seconds>], one number"
                                   else
-                                    if line == "abort" then .ok (some .abort)
+                                    if line == "workspaces" then .ok (some (.request .workspaces))
                                     else
-                                      if line == "installed" then .ok (some .installed)
+                                      if line == "abort" then .ok (some .abort)
                                       else
-                                        if line == "highlights" then .ok (some .highlights)
+                                        if line == "installed" then .ok (some .installed)
                                         else
-                                          if
-                                              line == "restarted" ||
-                                                line.startsWith "restarted " then
-                                            match named line 9 with
-                                            | none => .ok (some (.restarted none))
-                                            | some text =>
-                                              match text.toNat? with
-                                              | some seconds =>
-                                                .ok (some (.restarted (some seconds)))
-                                              | none =>
-                                                .error
-                                                  s!"`{line}` is not a restarted: expected restarted [<seconds>], one number"
+                                          if line == "highlights" then .ok (some .highlights)
                                           else
-                                            if line == "idle" then .ok (some .idle)
-                                            else
-                                              if line.startsWith "idle " then
-                                                .error
-                                                  s!"`{line}` is not an idle: expected idle, with nothing after it: it waits until the host and the render loop are at rest, never for a time"
-                                              else
-                                                if
-                                                    line == "advance" ||
-                                                      line.startsWith "advance " then
-                                                  match (named line 7).bind String.toNat? with
-                                                  | some milliseconds =>
-                                                    .ok (some (.advance milliseconds))
-                                                  | none =>
-                                                    .error
-                                                      s!"`{line}` is not an advance: expected advance <milliseconds>, one number"
-                                                else
+                                            if
+                                                line == "restarted" ||
+                                                  line.startsWith "restarted " then
+                                              match named line 9 with
+                                              | none => .ok (some (.restarted none))
+                                              | some text =>
+                                                match text.toNat? with
+                                                | some seconds =>
+                                                  .ok (some (.restarted (some seconds)))
+                                                | none =>
                                                   .error
-                                                    s!"`{line}` is not a directive: expected reload, run <name>, spawn <name>, show, workspaces, scene, published, agree, settle, settle <milliseconds>, join [<seconds>], idle, advance <milliseconds>, journal, journalled, indexed [<seconds>], installed, highlights, abort, restarted [<seconds>], key <logical> <physical> <modifiers>, commit <text> or resize <width> <height>"
+                                                    s!"`{line}` is not a restarted: expected restarted [<seconds>], one number"
+                                            else
+                                              if line == "idle" then .ok (some .idle)
+                                              else
+                                                if line.startsWith "idle " then
+                                                  .error
+                                                    s!"`{line}` is not an idle: expected idle, with nothing after it: it waits until the host and the render loop are at rest, never for a time"
+                                                else
+                                                  if
+                                                      line == "advance" ||
+                                                        line.startsWith "advance " then
+                                                    match (named line 7).bind String.toNat? with
+                                                    | some milliseconds =>
+                                                      .ok (some (.advance milliseconds))
+                                                    | none =>
+                                                      .error
+                                                        s!"`{line}` is not an advance: expected advance <milliseconds>, one number"
+                                                  else
+                                                    .error
+                                                      s!"`{line}` is not a directive: expected reload, run <name>, spawn <name>, show, workspaces, scene, published, agree, settle, settle <milliseconds>, join [<seconds>], idle, advance <milliseconds>, journal, journalled, indexed [<seconds>], installed, highlights, abort, restarted [<seconds>], key <logical> <physical> <modifiers>, pointer <action> <button> <x> <y> <modifiers>, commit <text> or resize <width> <height>"
 
 /-- A directive of a script, and the line it is on. -/
 structure Line where
@@ -3765,7 +3840,7 @@ structure Line where
   number : Nat
   /-- What the line says. -/
   directive : Directive
-  deriving DecidableEq, Repr
+  deriving BEq, Repr
 
 /-- `script` as a run started with `--resume <resume>` runs it: from the line
 after its `resume`-th `restarted`, or whole for 0 ("Restarting", in the
@@ -4093,6 +4168,9 @@ private def runScript {β σ : Type} {scheme : InputScheme} (collaborators : Col
         continue
       | .key key =>
         driven.press key
+        continue
+      | .pointer pointer =>
+        driven.point pointer
         continue
       | .commit text =>
         driven.commit text

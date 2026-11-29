@@ -51,7 +51,7 @@ Its design record is in [packages.md](../../docs/design/packages.md),
    keys and where a cursor rests.
 7. The modules under [`Evil/`](Evil/): `Motions`, `Operators`, `Objects`
    and `TreeObjects`, `Registers`, `Marks`, `Jumps`, `Undo`, `Repeat`,
-   `Scroll`, `Clipboard`, and `Theorems`, what is proved of evil on the
+   `Scroll`, `Clipboard`, `Pointer` (a click), and `Theorems`, what is proved of evil on the
    text model.
 
 The declarations keep their names, `Editor.Evil.…`, `Editor.Vim.…` and
