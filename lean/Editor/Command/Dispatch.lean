@@ -365,7 +365,7 @@ Undo is an edit here too; the loop's own rollback is not dispatched.
 ## Read-only buffers and excerpt sources
 
 Before the first-edit check, the same requests (`TextRequest.edited?`) are
-looked at for a read-only buffer over the text (`EditorState.readOnly?`,
+looked at for a read-only buffer over the text (`EditorState.readOnlyAt?`,
 `Editor/State.lean`, "Buffers"): the program ends there, the edit not made,
 as a command that gives up, with `<name> is read-only`
 (`EditorState.readOnlyReason`). So the loop rolls the command back and says
@@ -467,7 +467,7 @@ def excerptSources (state : EditorState) (text : TextId) (ranges : Array (Nat ×
   for (start, _) in ranges do
     let .ok (some found) ← observing (text.locate start) | continue
     let some buffer := state.bufferOver? found.source | return .error .unheld
-    if let some (_, name) := state.readOnly? found.source then
+    if let some (_, name) := state.readOnlyAt? found.source #[0] then
       return .error (.readOnly name)
     if let some (untold, path, stamp) := state.untold? found.source then
       return .error (.untold untold path stamp)
@@ -907,7 +907,7 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
         -- in the module docs), and is looked at first.
         let readOnly :=
           match request with
-          | .text text => text.edited?.bind state.readOnly?
+          | .text text => text.edited?.bind (state.readOnlyAt? · #[0])
           | _ => none
         -- The first edit of a buffer whose file changed on disk, which the
         -- user was not told of, is not made ("The first edit after a change

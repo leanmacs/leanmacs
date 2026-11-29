@@ -2813,7 +2813,7 @@ def handle (state : EditorState) (report : InputScheme.Report := {}) :
       return ({ state with preedit := none }, none)
     -- A commit into a read-only buffer is dropped and said, as a command's
     -- edit gives up, with no command to name.
-    if let some (_, name) := state.readOnly? target.buffer.text then
+    if let some (_, name) := state.readOnlyAt? target.buffer.text #[0] then
       return ({ state with echo := EditorState.readOnlyReason name, preedit := none }, none)
     -- The first edit after a change on disk the user was not told of is
     -- dropped and said, as a command's is refused ("Files that changed on

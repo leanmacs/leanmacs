@@ -65,8 +65,8 @@ import ModelTest.Support.Excerpt
 The model tests of `Editor/State.lean`: `windowOperationChecks`,
 `floatingWindowChecks`, `stateChecks`, `tabChecks`, `paddingChecks`,
 `heightChecks`, `titleChecks`, `readOnlyChecks`, `excerptBufferChecks`,
-`displayStateChecks`, `atPointStateChecks`, `keyHintStateChecks` and
-`richTextStateChecks`.
+`displayStateChecks`, `atPointStateChecks`, `keyHintStateChecks`,
+`richTextStateChecks` and `editableTailStateChecks`.
 `readOnlyChecks` and `excerptBufferChecks` also cover
 `Editor/Command/Dispatch.lean`, and `paddingChecks`, `heightChecks` and
 `titleChecks` read the state through the loop; each is here because what it pins
@@ -4171,5 +4171,81 @@ def richTextStateChecks : List Check :=
             set matches .error (.noSuchBuffer ⟨9⟩) && appended matches .error (.noSuchBuffer ⟨9⟩) &&
               afterSet.buffers == state.buffers &&
               afterAppend.buffers == state.buffers }]
+
+/-- The boundary of the buffer `id` of `state`: where its editable tail
+starts, `none` for a buffer with no tail; `none` too for a buffer there is
+none of. -/
+def editableFromOf (state : EditorState) (id : BufferId) : Option Nat :=
+  (state.buffer? id).bind (·.editableFrom)
+
+/-- The checks of a generated buffer with an editable tail in the state
+(`Editor/State.lean`, "Buffers"), pure, over the state of two buffers: the
+setter, the read-only rule at the starts of an edit's ranges, and the
+boundary each generated write's state half moves. -/
+def editableTailStateChecks : List Check :=
+  [{  name :=
+        "setEditableFrom sets a buffer's boundary and clears it with none; for a buffer there is none of it is refused noSuchBuffer, the buffers unchanged"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (set, withTail) := state.setEditableFrom ⟨1⟩ (some 3)
+            let (cleared, without) := withTail.setEditableFrom ⟨1⟩ none
+            let (absent, afterAbsent) := state.setEditableFrom ⟨9⟩ (some 3)
+            set matches .ok () && cleared matches .ok () && editableFromOf state ⟨1⟩ == none &&
+              editableFromOf withTail ⟨1⟩ == some 3 &&
+              editableFromOf withTail ⟨0⟩ == none &&
+              editableFromOf without ⟨1⟩ == none &&
+              absent matches .error (.noSuchBuffer ⟨9⟩) &&
+              afterAbsent.buffers == state.buffers },
+    { name :=
+        "readOnlyAt? answers none for a buffer that is not read-only, whatever the starts, and the buffer with its name for a read-only buffer with no tail, whatever the starts, none among them"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (_, readOnly) := state.setReadOnly ⟨1⟩ true
+            let other : TextId := ⟨1⟩
+            state.readOnlyAt? other #[] == none && state.readOnlyAt? other #[0, 4] == none &&
+              readOnly.readOnlyAt? other #[] == some (⟨1⟩, "other") &&
+              readOnly.readOnlyAt? other #[5] == some (⟨1⟩, "other") &&
+              readOnly.readOnlyAt? ⟨0⟩ #[0] == none },
+    { name :=
+        "a read-only buffer with its tail from 3 is answered by readOnlyAt? exactly when one of the starts is before 3: starts at 3, and at 3 and 5, are let through, and a start at 2, or at 4 and 0, is not; a buffer with a tail that is not read-only is answered none"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (_, tail) := state.setEditableFrom ⟨1⟩ (some 3)
+            let (_, readOnly) := tail.setReadOnly ⟨1⟩ true
+            let other : TextId := ⟨1⟩
+            readOnly.readOnlyAt? other #[3] == none && readOnly.readOnlyAt? other #[3, 5] == none &&
+              readOnly.readOnlyAt? other #[] == none &&
+              readOnly.readOnlyAt? other #[2] == some (⟨1⟩, "other") &&
+              readOnly.readOnlyAt? other #[4, 0] == some (⟨1⟩, "other") &&
+              tail.readOnlyAt? other #[0] == none },
+    { name :=
+        "on a buffer with a tail, setRichText's state half moves the boundary to the description's text's length, appendRichText's to the offset plus the tail's text's length, and spliceRichText's by the piece's length change; on a buffer with no tail none of them gives it one"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (_, tail) := state.setEditableFrom ⟨1⟩ (some 5)
+            let (_, set) := tail.setRichText ⟨1⟩ stateRich 2
+            let (_, appended) := set.appendRichText ⟨1⟩ { text := "abc" } 8
+            let (_, spliced) := appended.spliceRichText ⟨1⟩ { text := "x" } 2 6
+            let (_, plainSet) := state.setRichText ⟨1⟩ stateRich 0
+            let (_, plainAppended) := state.appendRichText ⟨1⟩ { text := "abc" } 5
+            let (_, plainSpliced) := state.spliceRichText ⟨1⟩ { text := "x" } 2 4
+            editableFromOf set ⟨1⟩ == some 8 && editableFromOf appended ⟨1⟩ == some 11 &&
+              editableFromOf spliced ⟨1⟩ == some 8 &&
+              editableFromOf plainSet ⟨1⟩ == none &&
+              editableFromOf plainAppended ⟨1⟩ == none &&
+              editableFromOf plainSpliced ⟨1⟩ == none &&
+              editableFromOf spliced ⟨0⟩ == none }]
 
 end ModelTest

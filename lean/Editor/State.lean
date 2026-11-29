@@ -808,10 +808,30 @@ candidate list with no typed text (`EditorState.keyHints`, a
   which refuses `noSuchBuffer`): an edit of its text by a command is
   refused where commands are dispatched (`Editor/Command/Dispatch.lean`,
   "Read-only buffers"), and a committed text into it is dropped
-  (`Editor/Loop.lean`). `readOnly?` finds the read-only buffer over a
-  text, with its name, and `readOnlyReason` is what is said. The command
-  that owns such a buffer writes it inside `BufferId.writing`
+  (`Editor/Loop.lean`). `readOnlyAt?` finds the read-only buffer over a
+  text that refuses an edit whose changed ranges start at the offsets it
+  is given, with its name, and `readOnlyReason` is what is said. The
+  command that owns such a buffer writes it inside `BufferId.writing`
   (`Editor/Api.lean`), as Emacs's `inhibit-read-only`.
+- A read-only buffer may have an **editable tail** (`Buffer.editableFrom`,
+  set by `setEditableFrom`, which refuses `noSuchBuffer`): the byte offset
+  its tail starts at, the boundary. The text before it is the generated
+  part, which its owner writes, and the text from it on is the tail, which
+  is edited as any buffer's is, as a prompt under generated output is. The
+  rule is `readOnlyAt?`'s: an edit is refused when one of the ranges it
+  changes, in the text before it, starts before the boundary, so an
+  insert at the boundary is the tail's and an edit that spans it is
+  refused whole; with no tail every edit is refused, as ever. The boundary
+  is a plain offset, not a marker: it moves only with the three generated
+  writes' state halves (`setRichText` to the description's text's length,
+  `appendRichText` to the offset plus the tail's text's length,
+  `spliceRichText` by the piece's length change), each written in the
+  generated part alone (`Editor/Api.lean`), and with `setEditableFrom`.
+  An edit of the tail never moves it, nor does the loop's rollback, which
+  restores the state whole; an owner that edits the generated part by hand
+  inside `writing` moves it itself. The parts below (spans, stops, links,
+  folds and indents) are the generated part's: nothing places them in the
+  tail. Without `readOnly` the boundary says nothing.
 - A buffer may have **spans** (`Buffer.spans`, set by `setSpans`, which
   refuses `noSuchBuffer`): byte ranges of its text, each with a face, that
   every view of it draws under the last search's matches
@@ -1385,6 +1405,11 @@ structure Buffer where
   /-- Whether its text is read-only to editing commands ("Buffers", in the
   module docs). -/
   readOnly : Bool := false
+  /-- The byte offset its editable tail starts at, when it is read-only and
+  has one: the text before it is generated and read-only, and the text from
+  it on is edited as any buffer's is ("Buffers", in the module docs).
+  `none` for a buffer read-only whole, or not read-only. -/
+  editableFrom : Option Nat := none
   /-- Byte ranges of its text, each with a face, set by its owner and drawn
   under the last search's matches ("Buffers", in the module docs). -/
   spans : Array Decoration := #[]
@@ -3686,6 +3711,14 @@ def setReadOnly (id : BufferId) (on : Bool) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id (fun buffer => ((), { buffer with readOnly := on })) state
 
+/-- Sets where the editable tail of the buffer `id` starts, the byte offset
+`start`, or takes the tail away with `none`, in place of any boundary it had
+("Buffers", in the module docs). Refused, with the state unchanged, with
+`noSuchBuffer` for a buffer there is none of. -/
+def setEditableFrom (id : BufferId) (start : Option Nat) (state : EditorState) :
+    Except BufferRefusal Unit × EditorState :=
+  changeBuffer id (fun buffer => ((), { buffer with editableFrom := start })) state
+
 /-- Marks the buffer `id` as made or reopened by a session restore
 (`Buffer.historyRestored`; "Buffers", in the module docs). Refused, with the
 state unchanged, with `noSuchBuffer` for a buffer there is none of. -/
@@ -3749,25 +3782,32 @@ by the prefix rule (`RichText.replaceFrom`): each part of the buffer's that
 lies before `start` is kept, and the rest are `rich`'s; each fold whose key
 survives keeps its state, and the rendered document is dropped ("Buffers",
 in the module docs). The text is the text port's, which the caller writes.
-Refused, with the state unchanged, with `noSuchBuffer` for a buffer there is
-none of. -/
+On a buffer with an editable tail the generated part is then the
+description's text, so the boundary moves to its length. Refused, with the
+state unchanged, with `noSuchBuffer` for a buffer there is none of. -/
 def setRichText (id : BufferId) (rich : RichText) (start : Nat) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id
     (fun buffer =>
-      ((), withParts buffer (RichText.replaceFrom (partsOf buffer) start { rich with text := "" })))
+      ((),
+        { withParts buffer (RichText.replaceFrom (partsOf buffer) start { rich with text := "" }) with
+          editableFrom := buffer.editableFrom.map fun _ => rich.text.utf8ByteSize }))
     state
 
 /-- Appends the parts of `tail`, moved `offset` bytes on, to those of the
 buffer `id`, after its own: each fold whose key survives keeps its state,
 and the rendered document is dropped ("Buffers", in the module docs). The
-text is the text port's, which the caller extends. Refused, with the state
-unchanged, with `noSuchBuffer` for a buffer there is none of. -/
+text is the text port's, which the caller extends. On a buffer with an
+editable tail the caller inserts at the boundary, `offset`, so the boundary
+moves past the tail's text. Refused, with the state unchanged, with
+`noSuchBuffer` for a buffer there is none of. -/
 def appendRichText (id : BufferId) (tail : RichText) (offset : Nat) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id
     (fun buffer =>
-      ((), withParts buffer ((partsOf buffer).concat ({ tail with text := "" }.shift offset))))
+      ((),
+        { withParts buffer ((partsOf buffer).concat ({ tail with text := "" }.shift offset)) with
+          editableFrom := buffer.editableFrom.map fun _ => offset + tail.text.utf8ByteSize }))
     state
 
 /-- Writes the parts of the buffer `id` between the bytes `start` and `stop`
@@ -3777,12 +3817,20 @@ change, each overlapping the range dropped, and `piece`'s taken, moved
 `start` bytes on; each fold whose key survives keeps its state, and the
 rendered document is dropped ("Buffers", in the module docs). `piece` keeps
 its text, since its length moves the later parts; the buffer's text is the
-text port's, which the caller writes. Refused, with the state unchanged,
+text port's, which the caller writes. On a buffer with an editable tail the
+range lies in the generated part, `stop` at the boundary or before, so the
+boundary moves by the length change. Refused, with the state unchanged,
 with `noSuchBuffer` for a buffer there is none of. -/
 def spliceRichText (id : BufferId) (piece : RichText) (start stop : Nat) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id
-    (fun buffer => ((), withParts buffer (RichText.splice (partsOf buffer) start stop piece))) state
+    (fun buffer =>
+      ((),
+        { withParts buffer (RichText.splice (partsOf buffer) start stop piece) with
+          editableFrom :=
+            buffer.editableFrom.map fun boundary =>
+              boundary + piece.text.utf8ByteSize - (stop - start) }))
+    state
 
 /-- Sets the rendered Markdown document of the buffer `id` to `doc`, in
 place of any it had ("Buffers", in the module docs). Refused, with the
@@ -3868,13 +3916,22 @@ def setGutter (id : BufferId) (gutter : Option Buffer.Gutter) (state : EditorSta
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id (fun buffer => ((), { buffer with gutter })) state
 
-/-- The buffer over the text `text` that is read-only, with its name: what
-refuses an edit of that text ("Buffers", in the module docs). -/
-def readOnly? (state : EditorState) (text : TextId) : Option (BufferId × String) :=
+/-- The read-only buffer over the text `text` that refuses an edit whose
+changed ranges, in the text before it, start at `starts`, with its name
+("Buffers", in the module docs): a read-only buffer with no editable tail
+refuses every edit, `starts` empty among them, and one with a tail refuses
+an edit one of whose ranges starts before its boundary. -/
+def readOnlyAt? (state : EditorState) (text : TextId) (starts : Array Nat) :
+    Option (BufferId × String) :=
   (List.range state.buffers.size).findSome? fun index =>
     match state.buffer? ⟨index⟩ with
     | some buffer =>
-      if buffer.text == text && buffer.readOnly then some (⟨index⟩, buffer.name) else none
+      if buffer.text != text || !buffer.readOnly then none
+      else
+        match buffer.editableFrom with
+        | none => some (⟨index⟩, buffer.name)
+        | some boundary =>
+          if starts.any (· < boundary) then some (⟨index⟩, buffer.name) else none
     | none => none
 
 /-- What is said of an edit refused because the buffer called `name` is

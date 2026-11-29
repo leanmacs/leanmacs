@@ -574,6 +574,15 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   rendered document, a toggled fold whose key is declared again staying
   folded, `appendRichText` appending the tail's parts past the offset, and
   both refusing `noSuchBuffer` with the buffers unchanged;
+- `editableTailStateChecks`: a generated buffer with an editable tail in
+  the state (`Editor/State.lean`, "Buffers"), pure: `setEditableFrom`
+  setting and clearing the boundary and refusing `noSuchBuffer`,
+  `readOnlyAt?` letting through a buffer that is not read-only, refusing a
+  read-only one with no tail whatever the starts, and one with a tail
+  exactly when a start is before its boundary, and the state halves of
+  `setRichText`, `appendRichText` and `spliceRichText` moving the boundary
+  to the generated part's new end, and giving no tail to a buffer with
+  none;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
   as arguments and their jobs on the job model; the reconciler of a
@@ -1921,6 +1930,7 @@ def checks : List Check :=
     atPointStateChecks ++
     keyHintStateChecks ++
     richTextStateChecks ++
+    editableTailStateChecks ++
     atPointLoopChecks ++
     atPointAskChecks ++
     atPointByItselfChecks ++
