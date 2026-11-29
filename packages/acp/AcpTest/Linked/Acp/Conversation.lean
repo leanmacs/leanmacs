@@ -142,10 +142,12 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   transcript has more (`autoscrollFrame`), read with `test-probe-scroll`:
   a view in the input region shows the transcript's last row after a batch
   that adds rows past it, and after a chunk when its prompt was its first
-  row, the region's head unchanged (criterion 1); a view on the
-  transcript's last line shows it after two rows are added, the cursor on
-  the new last row, and after a chunk wraps that line, when it was the
-  view's last row, over more rows (criterion 2); a view elsewhere in the
+  row, the region's head unchanged, and a view on the marker's last byte,
+  the marker its first row, shows it after such a batch, its cursor still
+  on that byte (criterion 1); a view on the transcript's last line shows
+  it after two rows are added, the cursor on the new last row, and after a
+  chunk wraps that line, when it was the view's last row, over more rows
+  (criterion 2); a view elsewhere in the
   transcript keeps its top row and its cursor's row across a chunk and a
   whole write (criterion 3), and follows the next output once back in the
   region or on the last line (criterion 4); and `agent-start` leaves the
@@ -1840,6 +1842,31 @@ def autoscrollChecks (context : HostContext) (packages : Array Package) : List C
                 topIn after != markerTop &&
                 says input "head 0,")
               s!"before {before}; after {after}; input {input}; lines {lines}" },
+    { name :=
+        "criterion 1: a view whose cursor is on the marker's last byte, the marker the view's first row, shows the transcript's newest output after a batch adds rows past the view, its cursor still on that byte"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← sizedStarted session fake 12 do
+            return false
+          unless ← exStepped session s!"{cursorToRow} marker" do
+            return false
+          unless ← exStepped session s!"{scrollTo} marker" do
+            return false
+          let before ← scrollOf session
+          let lines ← conversationLines session
+          batched session fake [.event (.chunk (some "msg-1") (manyLines "n" 12))]
+          let after ← scrollOf session
+          let onMarker ← inputOf session
+          let later ← conversationLines session
+          unless ← stopped session do
+            return false
+          -- The marker's row is the transcript's row count.
+          let markerTop := s!"{lines.size}:0"
+          saw
+              (topIn before == markerTop && !endShown before && scrolls after later &&
+                endShown after &&
+                says onMarker "head before 1,")
+              s!"before {before}; after {after}; on marker {onMarker}; lines {lines}; later {later}" },
     { name :=
         "criterion 2: a view whose cursor is on the transcript's last line shows the newest output after two rows are added"
       run :=
