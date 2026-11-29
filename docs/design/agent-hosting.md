@@ -209,7 +209,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   option's id as two arguments so an id is never split;
   `agent-send-input` sends the input region's text as `agent-prompt` sends
   a prompt, its refusals `agent-prompt`'s, and empties the region ("The
-  input region", below); `agent-cancel` cancels the turn in flight;
+  input region", below); `agent-previous-prompt` and `agent-next-prompt`
+  (ex names the same) walk the input region back and forward through the
+  session's sent prompts ("The prompt history", below); `agent-cancel`
+  cancels the turn in flight;
   `agent-stop` cancels the session's job by its key, ending its child;
   `agent-activate`, the mode's `activate`, runs `agent-send-input` with the
   cursor in the input area and `agent-follow-call` anywhere else;
@@ -251,8 +254,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
   answer to it is taken, both final, and a turn's end marks no ticket.
 - **The buffer** is read-only, named `*agent: <agent> <label>*`, in the
   session's workspace and the major mode `agent-conversation` (`activate`,
-  `next-item` and `previous-item`, and the localleader's `p`, `s`, `c`,
-  `k`, `]`, `[` and `y`; `toggle` is the core's folds
+  `next-item` and `previous-item`, and the localleader's `p`, `s`, `P`,
+  `N`, `c`, `k`, `]`, `[` and `y`; `toggle` is the core's folds
   mode's, since every tool call is a foldable range, and `next-link` and
   `previous-link`, with `activate` on a link, are the core's links mode's,
   whose keymaps go first in a buffer with links), and shown where the display
@@ -559,8 +562,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
     session restore keeps no read-only buffer, so a restart loses the
     draft with the conversation buffer, as it loses the transcript, and
     `agent-visit` makes a new buffer with an empty region.
-  - **What builds on it.** The prompt history (phase 8) hooks
-    `sendInputCommand` and replaces the region's text with
+  - **What builds on it.** The prompt history (phase 8) reads the
+    conversation's prompt items and replaces the region with
     `Input.regionOf` and `Input.replaceRegion`; autoscroll (phase 9)
     changes `keepingCursors`.
   - **Tests**: `AcpTest.inputChecks` (the marker, the input area and the
@@ -571,6 +574,61 @@ service alone: its setup (`Acp.setup`) registers what follows.
     ends with an editable input region; the core's guard is
     `ModelTest.editableTailChecks`', and `BufferId.generatedEnd`
     `ModelTest.richTextTailChecks`'.
+- **The prompt history (agent-chat-interface phase 8;
+  `Acp/Conversation/History.lean`, the commands in
+  `Acp/Conversation.lean`).** Each session keeps a history of the prompts
+  it sent, which the input region is walked back and forward through, as
+  claude-repl's `M-p`/`M-n` walked its input ring:
+
+  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
+  |---|---|---|---|
+  | `C-c P` / `SPC m P` | localleader `P` | `agent-previous-prompt` | replaces the input region's text with the prompt sent before the one shown (the newest first), and puts the cursor at the region's end |
+  | `C-c N` / `SPC m N` | localleader `N` | `agent-next-prompt` | replaces it with the next newer sent prompt, and past the newest with the text the region held before the walk began |
+
+  - **What the history is.** It is derived from the conversation's
+    `.prompt` items, oldest first, never stored again, so it is per
+    session by construction. Both send paths, the region's
+    `agent-send-input` and `agent-prompt`, push a prompt item, so both
+    enter it. Consecutive duplicates collapse to one entry; a prompt
+    repeated apart is kept where it was sent. No entry is blank, since
+    neither path sends a blank prompt, and there is no cap. It lives as
+    the conversation's items do: a reload keeps it, and a closed buffer or
+    a restart loses it. A session resumed after a restart starts with an
+    empty history: its replayed user messages are `.userMessage` items and
+    are left out.
+  - **The walk.** `History.Walk` holds the conversation's number, its
+    count of sent prompts when the walk began (the raw prompt items, which
+    grow on every send even when a resent duplicate collapses), how far
+    back from the newest it shows, the region's text when it began (the
+    draft) and what it last put in the region. It is kept in the unscoped
+    `walkStore` (`acp-conversation-walk`) by number, beside `shownStore`,
+    with no codec across a restart, and closing the buffer drops it. A
+    walk is live only while its count is the conversation's and its shown
+    text is the region's, so a send by either path, or an edit in the
+    region, ends it with no hook: the next `P` begins again from the
+    newest, an edited region becoming the draft, so an edit is never lost
+    (unlike comint, which keeps its index across an edit). `N` with no
+    live walk is refused.
+  - **A press** replaces the region (`Input.replaceRegion`) and places
+    the calling view's cursor at its end (`Jumps.placeCursor`), wherever
+    the cursor was. It sends nothing, so it works while a turn is in
+    flight or after the session stopped. At the oldest entry `P` says
+    `agent-previous-prompt: no earlier prompt`, and with no live walk `N`
+    says `agent-next-prompt: no newer prompt`; either leaves the region,
+    the cursor and the walk as they were.
+  - **Why `P` and `N`.** A mode binds only roles and localleader suffixes,
+    and claude-repl's `M-p`/`M-n` are the links mode's `previous-link`
+    and `next-link` in the test scheme, whose keymaps go first in a buffer
+    with links. Routing `C-p`/`k` by position would trap the cursor in the
+    region, where it already means "to the last turn". It is one mode's
+    action, so a leader suffix, not a role. `P` pairs with `p` ("prompt
+    the agent"); walking from evil's insert state is `Escape` first.
+  - **Tests**: `AcpTest.historyChecks` (the entries, the walk, its resets,
+    a resent duplicate among them, and its tree),
+    `AcpTest.claudeCodeChecks`' registration check (the mode's two
+    suffixes), and `AcpTest.Linked`'s `historyChecks` (the keys over three
+    prompts, both send paths and the resets, and two sessions apart, on
+    the stepped host over `agents-api`'s fake).
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
