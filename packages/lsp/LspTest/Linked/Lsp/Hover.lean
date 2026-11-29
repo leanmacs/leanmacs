@@ -20,8 +20,10 @@ of the scene with the helpers of `LspTest/Linked/Support/Scene.lean`.
 
 - **AC1**: `K` on a name floats the server's hover beside the cursor, its
   fenced signature in `text.code-block`; the hover is asked at the cursor's
-  position in the session's encoding; and `K` in a buffer with no session
-  says so.
+  position in the session's encoding; `K` in a buffer with no session
+  says so; and `K` in a buffer whose session stopped (its server crashed
+  three times in a row, the stage's `crash` over `unchecked`) says
+  `lsp-hover: the lean server is stopped` and asks nothing.
 - **AC2**: an empty hover leaves no float and says `lsp-hover: no
   information`.
 - **AC3**: a move closes the hover float, as an edit and the quit role's key
@@ -95,6 +97,19 @@ def hoverShownChecks (context : HostContext) (packages : Array Package) : List C
           let echo ← session.echo
           let asked ← hoversAsked fake
           saw (echo == "\"lsp-hover: no language server for this buffer\"" && asked.isEmpty)
+              s!"echo {echo}; asked {asked}" },
+    { name := "K in a buffer whose session stopped says the server's state, and asks nothing"
+      run :=
+        -- `unchecked`: a check reached would reset the crash count.
+        withSessions context packages unchecked fun session fake _ => do
+          openShown session
+          crash session fake 1
+          crash session fake 2
+          crash session fake 3
+          hoverHere session
+          let echo ← session.echo
+          let asked ← hoversAsked fake
+          saw (echo == "\"lsp-hover: the lean server is stopped\"" && asked.isEmpty)
               s!"echo {echo}; asked {asked}" },
     { name := "AC2: an empty hover leaves no float and says no information"
       run :=
