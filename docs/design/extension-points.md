@@ -243,8 +243,11 @@ extension points is:
   ([agent-hosting.md](agent-hosting.md), "The ACP client, as built").
   `agents-api`'s `AgentsApi.ConversationView` is another
   (`ConversationView.named`, the pure choice `ConversationView.choose`):
-  how each item of a conversation is shown, chosen by the name `default`,
-  which `acp` registers and config replaces with a view of that name
+  how each item of a conversation is shown, each field returning the
+  core's rich-text description (`Editor.RichText`), so a view may draw
+  faces, links and folds over an item's text, chosen by the name `default`,
+  which `acp` registers and config replaces with a view of that name, and
+  whose output `acp` writes into the buffer item by item
   ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation,
   as built"); its `queued` field lists a pending permission request as the
   queue of a project's requests shows it, and its `listed` field a session

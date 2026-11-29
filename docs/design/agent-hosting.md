@@ -230,8 +230,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
 - **The conversation's state is a store** (`Acp.Conversation.store`, in
   the unscoped store, so it survives a reload of config; a restart drops
   it on purpose, and a resumed session's items come back from the agent,
-  "The agent table and resume, as built" below), and the buffer's text is regenerated from it after each
-  change (`Acp/Conversation/State.lean`, `Render.lean`): a chunk joins the
+  "The agent table and resume, as built" below), and the buffer is written
+  from it after each change (`Acp/Conversation/State.lean`, `Render.lean`,
+  `Redraw.lean`; "The buffer, written item by item", below): a chunk joins the
   message of its id, a tool call replaces the item of its id whole, so the
   pre-run diff of the edit's own strings is replaced by the whole file's,
   a permission request is pending until the service withdraws it or acp's
@@ -243,9 +244,32 @@ service alone: its setup (`Acp.setup`) registers what follows.
   evil's motions and search work in it. A view whose cursor is on the last
   line follows the end; every other keeps its row. Closing it stops the
   session (`BuffersApi.Closing`).
+- **The buffer, written item by item** (agent-chat-interface phase 1).
+  It is written whole once, when `agent-start` makes it or a session is
+  resumed into it, and after that spliced: each change rewrites only what
+  differs between the conversation before and after it
+  (`Acp/Conversation/Redraw.lean`, `Redraw.plan`), each write one
+  `BufferId.spliceRichText` of one byte range
+  ([text-and-display.md](text-and-display.md), "The rich-text description,
+  as built"). A chunk rewrites its message, a tool call or a toggle its
+  item, a `usage`, `title` or `mode` event the header, and a new item is
+  appended at the end; nothing else's bytes are edited. What the buffer
+  shows is kept as extents, the bytes and rows of the header and of each
+  item as last written, in the unscoped store `acp-conversation-shown`
+  (plain numbers: the rich-text description is never serialised), and
+  the map of rows `agent-toggle` reads is derived from them, so no view
+  runs to find a row and the map describes the buffer as written, even
+  after a reload changed the view. A record that disagrees with the
+  buffer (another item count, another byte total) is written whole again
+  and recorded afresh. The cursor rule holds around every write, whole or
+  spliced (`Acp.Generated.keepingCursors`). The queue and the agents list
+  are still written whole, from their own descriptions.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
-  chosen by the name `default`; `acp` registers its default view
+  each returning the core's rich-text description (`Editor.RichText`: text
+  with face spans, span targets, fold ranges, align-to stops and wrap
+  indents at offsets of the field's own text, which the reader moves to the
+  item's place), chosen by the name `default`; `acp` registers its default view
   (`Acp.Conversation.defaultView`) and config replaces it by registering
   one of that name, built from it with a field changed if it likes. The
   default prints the header (agent and root, title, mode, usage), `> ` and
@@ -255,14 +279,27 @@ service alone: its setup (`Acp.setup`) registers what follows.
   (`Acp/Conversation/Diff.lean`: the shared head and tail dropped, linear,
   right for the adapter's diffs; a hunked review is the review interface's
   later work), a permission request with its options and where it stands,
-  and a turn's end. A field's line feeds are split into rows, so the map
+  and a turn's end, each plain text built from its lines
+  (`ConversationView.lines`), with no parts. The reader terminates each
+  field's text (`ConversationView.terminated`): a non-empty text with no
+  final line feed is ended with one, and an empty text shows no rows, so a
+  view cannot merge an item's last row into the next item's, and the map
   of rows `agent-toggle` reads stays true.
 - **Tests**: the pure parts in `acp-test`; the commands on the stepped host
   over `agents-api`'s fake in `acp`'s linked test
   (`AcpTest/Linked/Acp/Conversation.lean`: the reply, tool call and final
   diff; no `setMode` and the registration's command as the child's; a
   thousand events in one turn and one scene; an answer and a cancel forced
-  in both orders); and the headless fixture
+  in both orders; `incrementalChecks`: a batch that appends to one message
+  rewrites only that message's rows, `agent-toggle` after incremental
+  rewrites, the cursor rule in four runs, and a config view built from the
+  default with the message field replaced, whose span, link and fold reach
+  the buffer at the message's offsets; and, in
+  `AcpTest/Linked/Acp/Table.lean`, `agent-visit` on a two-row listed
+  session's second row); the plan's own checks
+  (`AcpTest.redrawChecks`: each kind of change writes what it should, and
+  every plan of a session's steps spliced in turn gives exactly the whole
+  render, parts and map of rows with it); and the headless fixture
   `packages/acp/tests/headless/conversation/`, run stepped only, since
   through the CLI it would start the user's real adapter. It gets its
   service fake and its setup from the packages' fixture supports
@@ -931,7 +968,11 @@ pins that with the mode off no watch is open; the phase is
   parses with the Rust SDK and Lean gets plain events; the SDK's licence
   and fit were checked ("The ACP spike"). Still open: Lean's cost per
   event under a long streamed reply, which the spike's one-sentence
-  replies (12 messages a second at most) did not reach.
+  replies (12 messages a second at most) did not reach. The redraw now
+  costs the changed items, not the whole conversation ("The buffer,
+  written item by item"). Still open: a long message is rendered again
+  whole on every chunk (agent-chat-interface phase 2's markdown tail), and
+  the conversation store is encoded on every save.
 - **How edits are attributed** when the agent writes files itself, as
   Claude Code's adapter does: from the tool call's final diff and its
   `_meta` patch, reconciled with the buffer as an external change. Whether
