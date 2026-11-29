@@ -11,7 +11,18 @@ terminated by the reader's rule (`ConversationView.terminated`): a text
 that does not end in a line feed is ended with one, and an empty text shows
 no rows, so a view can neither merge its last row into the next item's nor
 break the map of rows. Every part a field gives, at offsets of its own
-text, is moved to the item's place in the buffer (`RichText.append`).
+text, is moved to the item's place in the buffer (`RichText.append`), and
+each piece's fold keys are scoped (`ConversationView.scope`): the item at
+index `i`'s by `item <i>` (`itemKey`), the header's by `header`, so the
+folds of two rendered messages never share a key.
+
+**A prompt, a message and a replayed user's message** (`markdownOf?`) are
+handed their rendered Markdown with their text: the description the item
+at each index has in a `Rendered`, a lookup the effectful side fills from
+the core's rendered-markdown view (`Acp/Conversation/Rendered.lean`), or,
+for an index it has none for, the text as one plain line
+(`ConversationView.lines`), as before the view rendered Markdown.
+`Rendered.none` has none for any.
 
 With the description comes that map: for each row, the id of the tool call
 it shows, if it shows one, from each piece's row count
@@ -30,53 +41,88 @@ namespace Acp.Conversation
 open AgentsApi
 open Editor (RichText)
 
-/-- The description of `item` in `conversation` as `view` shows it, as the
-field gives it. -/
-def itemLines (view : ConversationView) (conversation : Conversation) : Item → RichText
-  | .prompt text _ => view.prompt text
-  | .message _ text => view.message text
+/-- The rendered Markdown of the items of a conversation, by index: the
+description of the item at an index, or none (the module docs). -/
+abbrev Rendered :=
+  Nat → Option RichText
+
+/-- The lookup that has no description for any index, so every prompt and
+message is shown as its plain text. -/
+def Rendered.none : Rendered := fun _ => Option.none
+
+/-- The text `item` is Markdown of: a prompt's, a message's or a replayed
+user's message's; none for any other item. -/
+def markdownOf? : Item → Option String
+  | .prompt text _ => some text
+  | .message _ text => some text
+  | .userMessage _ text => some text
+  | _ => none
+
+/-- The scope of the item at `index`'s fold keys, and the key its rendered
+document is kept under: `item <index>`. -/
+def itemKey (index : Nat) : String :=
+  s!"item {index}"
+
+/-- The description of `item`, at `index` of `conversation`, as `view`
+shows it, as the field gives it, a prompt and a message handed the
+description `rendered` has for `index` or their text as one plain line
+(the module docs). -/
+def itemLines (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (index : Nat) : Item → RichText
+  | .prompt text _ => view.prompt text ((rendered index).getD (ConversationView.lines #[text]))
+  | .message _ text => view.message text ((rendered index).getD (ConversationView.lines #[text]))
   | .toolCall call => view.toolCall call (!conversation.unfolded.contains call.id)
   | .permission ticket _ call options state => view.permission ticket call options state
   | .turnEnded turn stopReason => view.turnEnded turn stopReason
   | .note text => view.note text
-  | .userMessage _ text => view.prompt text
+  | .userMessage _ text => view.prompt text ((rendered index).getD (ConversationView.lines #[text]))
 
 /-- The id of the tool call `item` is, if it is one. -/
 def callOf? : Item → Option String
   | .toolCall call => some call.id
   | _ => none
 
-/-- `item`'s piece of the buffer: its description, terminated (the module
-docs). -/
-def piece (view : ConversationView) (conversation : Conversation) (item : Item) : RichText :=
-  ConversationView.terminated (itemLines view conversation item)
+/-- `item`'s piece of the buffer, at `index`: its description, terminated,
+its fold keys scoped by `item <index>` (the module docs). -/
+def piece (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (index : Nat) (item : Item) : RichText :=
+  ConversationView.scope (itemKey index)
+    (ConversationView.terminated (itemLines view rendered conversation index item))
 
-/-- The header's piece of the buffer: the view's header, terminated, and
-an empty row. -/
+/-- The header's piece of the buffer: the view's header, terminated, its
+fold keys scoped by `header`, and an empty row. -/
 def headerPiece (view : ConversationView) (conversation : Conversation) : RichText :=
-  (ConversationView.terminated (view.header conversation.header)).append
+  (ConversationView.scope "header"
+        (ConversationView.terminated (view.header conversation.header))).append
     (ConversationView.lines #[""])
 
-/-- The description of `conversation` as `view` shows it, and for each row
-the id of the tool call it shows, if any (the module docs). -/
-def render (view : ConversationView) (conversation : Conversation) :
+/-- Every item's piece of the buffer, in order. -/
+def pieces (view : ConversationView) (rendered : Rendered) (conversation : Conversation) :
+    Array RichText :=
+  conversation.items.mapIdx (piece view rendered conversation)
+
+/-- The description of `conversation` as `view` shows it, its prompts and
+messages from `rendered`, and for each row the id of the tool call it
+shows, if any (the module docs). -/
+def render (view : ConversationView) (rendered : Rendered) (conversation : Conversation) :
     RichText × Array (Option String) :=
   Id.run do
     let header := headerPiece view conversation
     let mut rich := header
     let mut map : Array (Option String) := Array.replicate (ConversationView.rowCount header) none
-    for item in conversation.items do
-      let shown := piece view conversation item
+    for (item, shown) in conversation.items.zip (pieces view rendered conversation) do
       rich := rich.append shown
       map := map ++ Array.replicate (ConversationView.rowCount shown) (callOf? item)
     return (rich, map)
 
-/-- The text of `conversation` as `view` shows it. -/
-def text (view : ConversationView) (conversation : Conversation) : String :=
-  (render view conversation).1.text
+/-- The text of `conversation` as `view` shows it, its prompts and messages
+from `rendered`. -/
+def text (view : ConversationView) (rendered : Rendered) (conversation : Conversation) : String :=
+  (render view rendered conversation).1.text
 
 /-- The first row that shows the tool call `id`, if one does. -/
-def rowOf (view : ConversationView) (conversation : Conversation) (id : String) : Option Nat :=
-  (render view conversation).2.findIdx? (· == some id)
+def rowOf (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (id : String) : Option Nat :=
+  (render view rendered conversation).2.findIdx? (· == some id)
 
 end Acp.Conversation

@@ -17,7 +17,13 @@ Stepping through a session's events, a toggle, a usage event and a
 permission settled, the plan's writes applied with `RichText.splice` give
 exactly the whole render, text and every part, for the default view and
 for a styled one, and the map of rows from the extents is the whole
-render's. A whole batch in one step plans the header's write and one
+render's, the items it wrote those `renders` names, and the same for the
+default view handed rendered Markdown (`markdownish`). `renders` names the
+chunked message alone for a chunk, the call for a toggle, nothing for a
+usage event, the pushed item for a push, and every item with no previous,
+no record or one that disagrees. A chunk to the second of two rendered
+messages keeps the first one's toggled fold, its key scoped by its item.
+A whole batch in one step plans the header's write and one
 insertion, which give the whole render too. The map of rows a command
 reads (`rowMapFor`) is the record's when it describes the conversation,
 and a fresh render's with no record, a stale count of items or another
@@ -45,18 +51,28 @@ def promptedExample : Acp.Conversation :=
 def applied (held : RichText) (writes : Array Write) : RichText :=
   writes.foldl (fun rich write => RichText.splice rich write.start write.stop write.piece) held
 
-/-- The description a buffer holds after `whole`'s write over an empty one. -/
-def wholeText (view : ConversationView) (conversation : Acp.Conversation) : RichText :=
-  applied {} (whole view conversation 0).writes
+/-- A conversation's rendered Markdown as a check hands it to the planner:
+`Rendered.none` by default, or `markdownish`. -/
+abbrev Lookup :=
+  Acp.Conversation → Rendered
+
+/-- The description a buffer holds after `whole`'s write over an empty one,
+its rendered Markdown `lookup`'s. -/
+def wholeText (view : ConversationView) (conversation : Acp.Conversation)
+    (lookup : Lookup := fun _ => Rendered.none) : RichText :=
+  applied {} (whole view (lookup conversation) conversation 0).writes
 
 /-- The record of `conversation` as `whole` writes it. -/
-def shownOf (view : ConversationView) (conversation : Acp.Conversation) : Shown :=
-  (whole view conversation 0).shown
+def shownOf (view : ConversationView) (conversation : Acp.Conversation)
+    (lookup : Lookup := fun _ => Rendered.none) : Shown :=
+  (whole view (lookup conversation) conversation 0).shown
 
 /-- The plan from `previous`, as `whole` wrote it, to `next`, over the held
-text `whole` wrote. -/
-def planFrom (view : ConversationView) (previous next : Acp.Conversation) : Plan :=
-  plan view previous (shownOf view previous) next (wholeText view previous).text.utf8ByteSize
+text `whole` wrote, `next`'s rendered Markdown `lookup`'s. -/
+def planFrom (view : ConversationView) (previous next : Acp.Conversation)
+    (lookup : Lookup := fun _ => Rendered.none) : Plan :=
+  plan view (lookup next) previous (shownOf view previous lookup) next
+    (wholeText view previous lookup).text.utf8ByteSize
 
 /-- The conversations a session steps through: `example1`, its open, its
 prompt and its label, then `Fake.conversation`'s events one at a time, the
@@ -83,20 +99,23 @@ def stepped : Array Acp.Conversation :=
 /-- Whether, stepping through `stepped` from `whole`'s write of its first,
 each plan's writes applied to the description before give exactly the whole
 render of the next, and the map of rows from its record is the whole
-render's. -/
-def incremental (view : ConversationView) : Bool :=
+render's, each conversation's rendered Markdown `lookup`'s; and each plan
+wrote exactly the items `renders` names. -/
+def incremental (view : ConversationView) (lookup : Lookup := fun _ => Rendered.none) : Bool :=
   Id.run do
     let some first := stepped[0]? | return false
-    let mut held := wholeText view first
-    let mut shown := shownOf view first
+    let mut held := wholeText view first lookup
+    let mut shown := shownOf view first lookup
     let mut previous := first
     for next in stepped.extract 1 stepped.size do
-      let made := plan view previous shown next held.text.utf8ByteSize
+      let length := held.text.utf8ByteSize
+      let named := renders (some previous) (some shown) next length
+      let made := plan view (lookup next) previous shown next length
       held := applied held made.writes
       shown := made.shown
       previous := next
-      let (rendered, map) := render view next
-      unless held == rendered && rowMap next shown == map do
+      let (rendered, map) := render view (lookup next) next
+      unless held == rendered && rowMap next shown == map && made.shown.wrote == named do
         return false
     return true
 
@@ -168,10 +187,11 @@ def redrawChecks : List Check :=
         let length := (wholeText defaultView talked).text.utf8ByteSize
         let shown := shownOf defaultView talked
         let next := talked.noted "x"
-        let longer := plan defaultView talked shown next (length + 1)
-        let fewer := plan defaultView talked { shown with items := shown.items.pop } next length
-        let whole1 := whole defaultView next (length + 1)
-        let whole2 := whole defaultView next length
+        let longer := plan defaultView Rendered.none talked shown next (length + 1)
+        let fewer :=
+          plan defaultView Rendered.none talked { shown with items := shown.items.pop } next length
+        let whole1 := whole defaultView Rendered.none next (length + 1)
+        let whole2 := whole defaultView Rendered.none next length
         saw
             (longer.writes == whole1.writes && longer.shown == whole1.shown &&
               fewer.writes == whole2.writes &&
@@ -184,11 +204,13 @@ def redrawChecks : List Check :=
         let length := (wholeText defaultView talked).text.utf8ByteSize
         let shown := shownOf defaultView talked
         let next := talked.noted "x"
-        let other := plan defaultView talked { shown with number := shown.number + 9 } next length
+        let other :=
+          plan defaultView Rendered.none talked { shown with number := shown.number + 9 } next
+            length
         let shorter := { talked with items := talked.items.pop }
-        let shrunk := plan defaultView talked shown shorter length
-        let whole1 := whole defaultView next length
-        let whole2 := whole defaultView shorter length
+        let shrunk := plan defaultView Rendered.none talked shown shorter length
+        let whole1 := whole defaultView Rendered.none next length
+        let whole2 := whole defaultView Rendered.none shorter length
         saw
             (other.writes == whole1.writes && other.shown == whole1.shown &&
               shrunk.writes == whole2.writes &&
@@ -196,17 +218,56 @@ def redrawChecks : List Check :=
               shorter.items.size < talked.items.size)
             s!"{repr other}; {repr shrunk}" },
     { name :=
-        "stepping through a session's events, a toggle, a usage event and a permission settled, each plan's writes spliced into the text before give exactly the whole render, every part with it, and the map of rows is the whole render's, for the default view and a styled one"
+        "stepping through a session's events, a toggle, a usage event and a permission settled, each plan's writes spliced into the text before give exactly the whole render, every part with it, the map of rows is the whole render's and the items written are those renders names, for the default view, a styled one, and the default handed rendered Markdown with a prose span, a stop, a link and a fold code 1 a prompt and a message"
       run := do
-        saw (incremental defaultView && incremental styled)
-            s!"default {incremental defaultView}, styled {incremental styled}" },
+        saw (incremental defaultView && incremental styled && incremental defaultView markdownish)
+            s!"default {incremental defaultView}, styled {incremental styled}, markdownish {incremental defaultView markdownish}" },
+    { name :=
+        "renders names the chunked message alone for a chunk, the call alone for a toggle, no item for a usage event, the pushed item for a push, and every item with no previous, no record or one that disagrees"
+      run := do
+        let before := promptedExample.apply (.chunk (some "msg-1") "Do")
+        let after := before.apply (.chunk (some "msg-1") "ne.")
+        let named (previous next : Acp.Conversation) : Array Nat :=
+          renders (some previous) (some (shownOf defaultView previous)) next
+            (wholeText defaultView previous).text.utf8ByteSize
+        let length := (wholeText defaultView talked).text.utf8ByteSize
+        let shown := shownOf defaultView talked
+        let all := Array.range talked.items.size
+        saw
+            (named before after == #[1] && named talked (talked.toggled "call-edit-1") == #[2] &&
+              named talked (talked.apply (.usage 1300 200000 none)) == #[] &&
+              named talked (talked.noted "session stopped") == #[4] &&
+              renders none (some shown) talked length == all &&
+              renders (some talked) none talked length == all &&
+              renders (some talked) (some shown) talked (length + 1) == all)
+            s!"chunk {named before after}" },
+    { name :=
+        "in a conversation of two rendered messages, a chunk to the second, spliced, keeps the first message's fold item 0: code 1 with its toggled state"
+      run := do
+        let two :=
+          { promptedExample with
+            items := #[.message (some "msg-1") "one", .message (some "msg-2") "two"] }
+        let chunked := two.apply (.chunk (some "msg-2") " more")
+        let held := wholeText defaultView two markdownish
+        let toggled :=
+          { held with
+            folds :=
+              held.folds.map fun fold =>
+                if fold.key == "item 0: code 1" then { fold with folded := true } else fold }
+        let made := planFrom defaultView two chunked markdownish
+        let after := applied toggled made.writes
+        saw
+            (made.shown.wrote == #[1] &&
+              (after.folds.find? (·.key == "item 0: code 1")).map (·.folded) == some true &&
+              (after.folds.find? (·.key == "item 1: code 1")).map (·.folded) == some false)
+            s!"{repr after.folds}" },
     { name :=
         "a whole batch in one step, its mode, chunks, calls, usage, title and turn's end, plans the header's write and one insertion, which spliced in turn give exactly the whole render, for the default view and a styled one"
       run := do
         let next := promptedExample.applyBatch { events := conversationEvents }
         let holds (view : ConversationView) : Bool :=
           let made := planFrom view promptedExample next
-          let (rendered, map) := render view next
+          let (rendered, map) := render view Rendered.none next
           applied (wholeText view promptedExample) made.writes == rendered &&
             rowMap next made.shown == map &&
             made.writes.size == 2 &&
@@ -219,10 +280,11 @@ def redrawChecks : List Check :=
       run := do
         let shown := shownOf defaultView talked
         let taller := { shown with header := { shown.header with rows := shown.header.rows + 1 } }
-        let map := rowMapFor defaultView talked (some taller)
+        let map := rowMapFor defaultView Rendered.none talked (some taller)
         saw
-            (map == rowMap talked taller && map != (render defaultView talked).2 &&
-              rowMapFor defaultView talked (some shown) == (render defaultView talked).2)
+            (map == rowMap talked taller && map != (render defaultView Rendered.none talked).2 &&
+              rowMapFor defaultView Rendered.none talked (some shown) ==
+                (render defaultView Rendered.none talked).2)
             s!"{map}" },
     { name :=
         "the map of rows for a conversation is a fresh render's when there is no record, when the record holds another count of items, which its own map would truncate, or when it is another conversation's"
@@ -230,14 +292,14 @@ def redrawChecks : List Check :=
         let next := talked.noted "x"
         let stale := shownOf defaultView talked
         let taller := { stale with header := { stale.header with rows := stale.header.rows + 1 } }
-        let rendered := (render defaultView next).2
+        let rendered := (render defaultView Rendered.none next).2
+        let fresh := rowMapFor defaultView Rendered.none
         saw
-            (rowMapFor defaultView next none == rendered &&
-              rowMapFor defaultView next (some stale) == rendered &&
+            (fresh next none == rendered && fresh next (some stale) == rendered &&
               rowMap next stale != rendered &&
-              rowMapFor defaultView talked (some { taller with number := taller.number + 9 }) ==
-                (render defaultView talked).2)
-            s!"{rowMapFor defaultView next (some stale)}" },
+              fresh talked (some { taller with number := taller.number + 9 }) ==
+                (render defaultView Rendered.none talked).2)
+            s!"{fresh next (some stale)}" },
     { name := "the record round-trips through its tree"
       run := do
         let shown := (planFrom defaultView talked (talked.toggled "call-edit-1")).shown

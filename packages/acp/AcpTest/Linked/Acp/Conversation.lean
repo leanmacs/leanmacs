@@ -465,12 +465,12 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
           session.step
           let lines ← conversationLines session
           let start := bytesOf (lines.extract 0 7)
-          session.ask [.run partsProbe]
-          let parts ← session.echo
+          -- The styled spans alone: the header's fields and the turn's end
+          -- have the default view's own.
+          let parts ← echoAfter session s!"{partsProbe} {AcpTest.styledFace.name}"
           let revision ← revisionOf session
           batched session fake [.event (.chunk (some "msg-1") " Again.")]
-          session.ask [.run partsProbe]
-          let again ← session.echo
+          let again ← echoAfter session s!"{partsProbe} {AcpTest.styledFace.name}"
           let shown ← echoAfter session s!"{shownProbe} 1"
           let changes ← echoAfter session s!"{changesProbe} {revision}"
           unless ← stopped session do

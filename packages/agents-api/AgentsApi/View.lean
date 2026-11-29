@@ -25,11 +25,31 @@ config's, registered after a package's, replaces it. An implementation of
 agents registers one under that name (`acp`'s `Acp.Conversation.defaultView`),
 and config may register its own, built from that one with a field changed.
 
+**A prompt and a message are handed their rendered Markdown.** `prompt`
+and `message` take the item's text and `rendered`, the core's
+rendered-markdown description of that text (`Doc.richText`, through
+`Markdown.renderDocument` and `Markdown.appendDocument`,
+`Editor/Markdown/View.lean`): its prose in the prose face, its fences
+highlighted, its tables' stops and its links. When the parse was refused,
+as before the declared grammars' registration has answered, `rendered` is
+the text as one plain line (`ConversationView.lines #[text]`), as the
+items were shown before they rendered Markdown. A view may return it, wrap it (acp's default
+puts a prompt's behind `> `) or ignore it and build its own from the text.
+A user's message replayed from a loaded history is shown through `prompt`.
+
 An item shows the rows of its text, under the reader's rule
 (`ConversationView.terminated`, `ConversationView.rowCount`): a non-empty
 text that does not end in a line feed is ended with one, and an empty text
 shows no rows. So a view can neither merge its last row into the next
 item's nor break the reader's map of rows.
+
+Each piece's fold keys are scoped by the reader (`ConversationView.scope`):
+every key becomes `<scope>: <key>`, the scope `item <i>` for the item at
+index `i` and `header` for the header, every other part kept as it is.
+Every rendered message numbers its folds from `code 1` and `heading 1`, so
+two messages would otherwise declare one key, and the splice rule drops a
+held fold whose key a piece declares; scoped, a toggled fold keeps its
+state across a re-render of its own item (`Fold.merge`).
 
 Besides the conversation's own items, it shows a permission request as the
 queue of a project's pending requests lists it (`queued`), and a session
@@ -88,10 +108,11 @@ structure ConversationView where
   name : String
   /-- The conversation's header. -/
   header : Header → Editor.RichText
-  /-- A prompt the user sent. -/
-  prompt : (text : String) → Editor.RichText
-  /-- A message of the agent's, its chunks joined. -/
-  message : (text : String) → Editor.RichText
+  /-- A prompt the user sent, and its rendered Markdown (the module docs). -/
+  prompt : (text : String) → (rendered : Editor.RichText) → Editor.RichText
+  /-- A message of the agent's, its chunks joined, and its rendered Markdown
+  (the module docs). -/
+  message : (text : String) → (rendered : Editor.RichText) → Editor.RichText
   /-- A tool call, as it stands, folded or not. -/
   toolCall : (call : ToolCall) → (folded : Bool) → Editor.RichText
   /-- A permission request and where it stands. -/
@@ -144,6 +165,12 @@ def terminated (rich : Editor.RichText) : Editor.RichText :=
 line feeds of its terminated text. -/
 def rowCount (rich : Editor.RichText) : Nat :=
   ((terminated rich).text.toList.filter (· == '\n')).length
+
+/-- `rich` with each fold key scoped by `name` (the module docs): `<name>: <key>`,
+every other part, and each fold's range, placeholder and state, kept as
+they are. -/
+def scope (name : String) (rich : Editor.RichText) : Editor.RichText :=
+  { rich with folds := rich.folds.map fun fold => { fold with key := s!"{name}: {fold.key}" } }
 
 end ConversationView
 

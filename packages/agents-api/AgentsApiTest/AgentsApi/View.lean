@@ -10,7 +10,9 @@ the latest of a name chosen, and none for a name nobody registered, read
 from what packages register (`Package.registered`); and the reader's row
 rule: `lines` builds a plain description a line feed a line, `terminated`
 ends a text that does not end in a line feed with one, keeping every part,
-and `rowCount` counts a terminated text's rows. The test driver's root,
+and `rowCount` counts a terminated text's rows; and the fold-key scope
+(`scope`), which prefixes each fold's key and changes nothing else. The
+test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
 
@@ -23,7 +25,7 @@ open Editor (RichText Decoration)
 /-- A view named `name` whose every field gives the one line `line`. -/
 def lineView (name line : String) : ConversationView :=
   let shown := ConversationView.lines #[line]
-  { name, header := fun _ => shown, prompt := fun _ => shown, message := fun _ => shown
+  { name, header := fun _ => shown, prompt := fun _ _ => shown, message := fun _ _ => shown
     toolCall := fun _ _ => shown, permission := fun _ _ _ _ => shown
     turnEnded := fun _ _ => shown, note := fun _ => shown, queued := fun _ _ => shown
     listed := fun _ _ => shown }
@@ -78,6 +80,28 @@ def viewChecks : List Check :=
         let counts :=
           #[ConversationView.rowCount { text := "a\nb\n" },
             ConversationView.rowCount { text := "a\nb" }, ConversationView.rowCount {}]
-        saw (counts == #[2, 2, 0]) s!"{counts}" }]
+        saw (counts == #[2, 2, 0]) s!"{counts}" },
+    { name :=
+        "scope makes each fold key <scope>: <key> and leaves the text, the spans, the stops, the links, the indents and each fold's range, placeholder and state as they were"
+      run := do
+        let span : Decoration := { start := 0, stop := 1, face := ⟨"face"⟩ }
+        let rich : RichText :=
+          { text := "ab\ncd\n", spans := #[span]
+            links := #[{ start := 0, stop := 1, target := .url "u" }]
+            folds :=
+              #[{ start := 0, stop := 2, key := "code 1", text := "…", folded := true },
+                { start := 3, stop := 5, key := "heading 1", text := "cd" }]
+            stops := #[{ offset := 1, x := 2 }]
+            indents := #[{ start := 0, stop := 1, first := 2 }] }
+        let inItem := ConversationView.scope "item 3" rich
+        saw
+            (inItem ==
+                { rich with
+                  folds :=
+                    #[{ start := 0, stop := 2, key := "item 3: code 1", text := "…",
+                        folded := true },
+                      { start := 3, stop := 5, key := "item 3: heading 1", text := "cd" }] } &&
+              ConversationView.scope "header" {} == {})
+            s!"{repr inItem}" }]
 
 end AgentsApiTest

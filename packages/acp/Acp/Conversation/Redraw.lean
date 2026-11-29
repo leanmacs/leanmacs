@@ -12,10 +12,23 @@ numbers (`Shown.encode`, `Acp.Conversation.shownStore`), and the rich-text
 description itself is never serialised (`docs/design/text-and-display.md`,
 "An in-process value, not a wire format"). Pure.
 
-- **`whole view conversation heldLength`** is one write of the whole
+Each call that renders takes the conversation's rendered Markdown
+(`Rendered`, `Acp/Conversation/Render.lean`), the description of each
+prompt and message it writes, which the effectful side fills for exactly
+the items `renders` names. A changed message is still written over its
+whole extent: only its rendering is incremental, its blocks before the
+tail kept by its document (`Acp/Conversation/Rendered.lean`).
+
+- **`renders previous shown next heldLength`** names the items a redraw
+  writes: every item when there is no previous, no record or a record
+  that disagrees (`whole`), and otherwise each held item that changed,
+  then each new one. `plan` writes exactly these and records them
+  (`Shown.wrote`), so one definition says both what is rendered and what
+  is written.
+- **`whole view rendered conversation heldLength`** is one write of the whole
   description (`render`) over the held text, every item and the header
   marked written: the first write of a buffer, a resume, and the fallback.
-- **`plan view previous shown next heldLength`** renders only what changed
+- **`plan view rendered previous shown next heldLength`** renders only what changed
   between the conversation before and after a change. Item `i` changed when
   it is new, when it differs from the one before, or when it is a tool call
   whose folded state differs; the header changed when the `Header` differs.
@@ -33,7 +46,7 @@ description itself is never serialised (`docs/design/text-and-display.md`,
   from the extents, so no view runs to find a row, and it describes the
   buffer as written, even after a reload changed the view. `rowAt` and
   `firstRow` are read from it.
-- **`rowMapFor view conversation shown?`** is the map of rows a command
+- **`rowMapFor view rendered conversation shown?`** is the map of rows a command
   reads (`agent-toggle`): `rowMap`'s when the record is of `conversation`,
   its number and its count of items (`Shown.describes`), and otherwise,
   with no record or a stale one, whose own map would drop or misplace
@@ -102,12 +115,13 @@ structure Plan where
   shown : Shown
   deriving Repr
 
-/-- One write of the whole of `conversation` as `view` shows it over a held
-text of `heldLength` bytes, every item and the header written (the module
-docs). -/
-def whole (view : ConversationView) (conversation : Conversation) (heldLength : Nat) : Plan :=
+/-- One write of the whole of `conversation` as `view` shows it, its
+prompts and messages from `rendered`, over a held text of `heldLength`
+bytes, every item and the header written (the module docs). -/
+def whole (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (heldLength : Nat) : Plan :=
   let header := headerPiece view conversation
-  let pieces := conversation.items.map (piece view conversation)
+  let pieces := Acp.Conversation.pieces view rendered conversation
   { writes := #[{ start := 0, stop := heldLength, piece := pieces.foldl RichText.append header }]
     shown :=
       { number := conversation.number, header := .of header, items := pieces.map .of
@@ -131,36 +145,52 @@ def Shown.agrees (shown : Shown) (previous next : Conversation) (heldLength : Na
     previous.items.size ≤ next.items.size &&
     shown.length == heldLength
 
+/-- The items a redraw from `previous`, as `shown` says the buffer shows it,
+over a held text of `heldLength` bytes, to `next` writes, in order: every
+item of `next` when there is no `previous` or no record, or the record
+disagrees (`whole`), and otherwise each held item that changed, then each
+new one (the module docs). `plan` writes exactly these, so the effectful
+side renders the Markdown of exactly what the plan writes. -/
+def renders (previous : Option Conversation) (shown : Option Shown) (next : Conversation)
+    (heldLength : Nat) : Array Nat :=
+  match previous, shown with
+  | some before, some record =>
+    if record.agrees before next heldLength then
+      let held := before.items.size
+      (Array.range held).filter (itemChanged before next) ++
+        (Array.range (next.items.size - held)).map (· + held)
+    else Array.range next.items.size
+  | _, _ => Array.range next.items.size
+
 /-- The writes that take a buffer showing `previous` as `shown` says, over a
-held text of `heldLength` bytes, to `next` as `view` shows it (the module
-docs). -/
-def plan (view : ConversationView) (previous : Conversation) (shown : Shown) (next : Conversation)
-    (heldLength : Nat) : Plan :=
-  if !shown.agrees previous next heldLength then whole view next heldLength
+held text of `heldLength` bytes, to `next` as `view` shows it, its prompts
+and messages from `rendered` (the module docs). -/
+def plan (view : ConversationView) (rendered : Rendered) (previous : Conversation) (shown : Shown)
+    (next : Conversation) (heldLength : Nat) : Plan :=
+  if !shown.agrees previous next heldLength then whole view rendered next heldLength
   else
     Id.run do
       let held := previous.items.size
       let starts := shown.starts
-      let fresh := (Array.range (next.items.size - held)).map (· + held)
+      let wrote := renders (some previous) (some shown) next heldLength
+      let fresh := wrote.filter (· ≥ held)
       let mut writes : Array Write := #[]
       let mut items := shown.items
       if !fresh.isEmpty then
-        let pieces := fresh.filterMap fun index => next.items[index]?.map (piece view next)
+        let pieces :=
+          fresh.filterMap fun index => next.items[index]?.map (piece view rendered next index)
         writes :=
           writes.push
             { start := heldLength, stop := heldLength
               piece := pieces.foldl RichText.append {} }
         items := items ++ pieces.map .of
-      let mut changed : Array Nat := #[]
-      for index in (List.range held).reverse do
-        if itemChanged previous next index then
-          if let some item := next.items[index]? then
-            let written := piece view next item
-            let start := starts[index]?.getD heldLength
-            let stop := start + (shown.items[index]?.map (·.bytes)).getD 0
-            writes := writes.push { start, stop, piece := written }
-            items := items.set! index (.of written)
-            changed := changed.push index
+      for index in (wrote.filter (· < held)).reverse do
+        if let some item := next.items[index]? then
+          let written := piece view rendered next index item
+          let start := starts[index]?.getD heldLength
+          let stop := start + (shown.items[index]?.map (·.bytes)).getD 0
+          writes := writes.push { start, stop, piece := written }
+          items := items.set! index (.of written)
       let headerChanged := previous.header != next.header
       let mut header := shown.header
       if headerChanged then
@@ -169,9 +199,7 @@ def plan (view : ConversationView) (previous : Conversation) (shown : Shown) (ne
         header := .of written
       return {
           writes
-          shown :=
-            { number := next.number, header, items, wrote := changed.reverse ++ fresh
-              wroteHeader := headerChanged } }
+          shown := { number := next.number, header, items, wrote, wroteHeader := headerChanged } }
 
 /-- The map of rows of a buffer showing `conversation` as `shown` says: the
 header's rows none, and each item's rows its tool call's id when it is one
@@ -188,13 +216,15 @@ def Shown.describes (shown : Shown) (conversation : Conversation) : Bool :=
 
 /-- The map of rows of the buffer showing `conversation`, whose record is
 `shown?`: the record's when it describes `conversation`, and a fresh
-render's by `view` otherwise (the module docs). -/
-def rowMapFor (view : ConversationView) (conversation : Conversation) (shown? : Option Shown) :
-    Array (Option String) :=
+render's by `view`, its prompts and messages from `rendered`, otherwise
+(the module docs). -/
+def rowMapFor (view : ConversationView) (rendered : Rendered) (conversation : Conversation)
+    (shown? : Option Shown) : Array (Option String) :=
   match shown? with
   | some shown =>
-    if shown.describes conversation then rowMap conversation shown else (render view conversation).2
-  | none => (render view conversation).2
+    if shown.describes conversation then rowMap conversation shown
+    else (render view rendered conversation).2
+  | none => (render view rendered conversation).2
 
 /-- The id of the tool call the row `row` shows, if it shows one. -/
 def rowAt (conversation : Conversation) (shown : Shown) (row : Nat) : Option String :=

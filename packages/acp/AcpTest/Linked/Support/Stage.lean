@@ -155,7 +155,8 @@ def cursorProbe : String :=
 
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's spans, links and folds, each `<start>-<stop>`:
-`parts: spans [...], links [...], folds [...]`. -/
+`parts: spans [...], links [...], folds [...]`; with a face's name for its
+words, the spans of that face alone. -/
 def partsProbe : String :=
   "test-probe-parts"
 
@@ -199,8 +200,9 @@ extents record of the conversation `n`, or the focused buffer's;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
 focused buffer's text revision and its edits since a revision;
 `test-cursor-to-row <row|end>` and `test-probe-cursor`, which place the
-focused view's cursor on a row and say its row; `test-probe-parts`, which
-says the focused buffer's spans, links and folds; `test-cursor-to-request <conversation> <ticket>`, which reads
+focused view's cursor on a row and say its row; `test-probe-parts [face]`,
+which says the focused buffer's spans, or those of one face, links and
+folds; `test-cursor-to-request <conversation> <ticket>`, which reads
 the focused queue's entries from acp's store and the request's row from its
 render (`Acp.Permissions.rowOf`), and places the cursor there likewise;
 `test-probe`, which says the pending tickets, the turn in flight and
@@ -233,7 +235,8 @@ def probePackage : Package :=
             Acp.Conversation.conversation? number | message "conversation: none"
           let text :=
             AcpTest.textRows
-              (Acp.Conversation.render (← Acp.Conversation.chosenView) conversation).1
+              (Acp.Conversation.render (← Acp.Conversation.chosenView)
+                  Acp.Conversation.Rendered.none conversation).1
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
       commandWith showConversation fun call => do
@@ -249,7 +252,7 @@ def probePackage : Package :=
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
           let view ← Acp.Conversation.chosenView
           let map :=
-            Acp.Conversation.Redraw.rowMapFor view conversation
+            Acp.Conversation.Redraw.rowMapFor view Acp.Conversation.Rendered.none conversation
               (← Acp.Conversation.shown? conversation.number)
           let some row := map.findIdx? (· == some "call-edit-1") | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
@@ -294,8 +297,13 @@ def probePackage : Package :=
       commandWith partsProbe fun call => do
           let some buffer := (← editorState).buffer? call.target.window.buffer
             | message "parts: none"
+          let spans :=
+            match wordsOf call with
+            | [face] => buffer.spans.filter (·.face == ⟨face⟩)
+            | _ => buffer.spans
           message
-              s!"parts: spans {rangesText (buffer.spans.map fun span => (span.start, span.stop))}, links {rangesText (buffer.links.map fun link => (link.start, link.stop))}, folds {rangesText (buffer.folds.map fun fold => (fold.start, fold.stop))}"
+              s!"parts: spans {rangesText (spans.map fun span => (span.start, span.stop))}, links {rangesText (buffer.links.map fun link => (link.start, link.stop))}, folds {rangesText (buffer.folds.map fun fold => (fold.start, fold.stop))}"
+      exCommand partsProbe partsProbe (takes := .text)
       commandWith probeName fun call => do
           let some conversation ←
             Acp.Conversation.ofBuffer? call.target.window.buffer | message "probe: none"

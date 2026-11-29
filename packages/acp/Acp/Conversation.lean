@@ -239,8 +239,8 @@ def redraw (previous : Option Conversation) (conversation : Conversation) : Edit
   let view ← chosenView
   let made :=
     match previous, ← shown? conversation.number with
-    | some before, some shown => Redraw.plan view before shown conversation heldLength
-    | _, _ => Redraw.whole view conversation heldLength
+    | some before, some shown => Redraw.plan view Rendered.none before shown conversation heldLength
+    | _, _ => Redraw.whole view Rendered.none conversation heldLength
   Generated.splice id (made.writes.map fun write => (write.start, write.stop, write.piece))
       (follow := true)
   saveShown made.shown
@@ -722,7 +722,8 @@ def stopCommand (call : Call) : EditorM Unit := do
 def toggleCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? toggleName call | return
   let some row ← Generated.cursorRow call.target.window.id call.target.buffer.text | return
-  let map := Redraw.rowMapFor (← chosenView) conversation (← shown? conversation.number)
+  let map :=
+    Redraw.rowMapFor (← chosenView) Rendered.none conversation (← shown? conversation.number)
   match map[row]? with
   | some (some id) =>
     update conversation.number (·.toggled id)
