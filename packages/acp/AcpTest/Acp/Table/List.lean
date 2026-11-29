@@ -1,6 +1,7 @@
 import Acp.Conversation.View
 import Acp.Table.List
 import AcpTest.Check
+import AcpTest.Support.View
 
 /-!
 # Model tests: `Acp/Table/List.lean` and the default view's `listed`
@@ -8,9 +9,10 @@ import AcpTest.Check
 `listChecks`: a project's agents list as the default view shows it: its
 rows ordered by attention, then id; each row's words for every attention
 and activity; `not running` and `ended:`; the header for no, one and two
-sessions; the map of rows and `rowOf`; and a view whose `listed` gives a
-line feed split into rows. The test driver's root, `AcpTest/Model.lean`,
-runs them.
+sessions; the map of rows and `rowOf`; and a view whose `listed` gives
+two lines shown as two rows, both named. Rows are read from the
+description's text (`textRows`). The test driver's root,
+`AcpTest/Model.lean`, runs them.
 -/
 
 namespace AcpTest
@@ -42,7 +44,7 @@ def listChecks : List Check :=
   [{  name :=
         "the agents list orders its sessions by attention, waiting, finished and unread, working and idle, each row saying its attention, its activity, its agent and root and its session"
       run := do
-        let (lines, _) := Acp.Table.render defaultView "example" fourAgents fun _ => true
+        let lines := textRows (Acp.Table.render defaultView "example" fourAgents fun _ => true).1
         saw
             (lines ==
               #["agents of example", "4 sessions", "",
@@ -68,7 +70,7 @@ def listChecks : List Check :=
         let ended := { agentRecord 3 with ended := some "the editor restarted" }
         let rows :=
           [(stalled, true), (two, false), (ended, false)].map fun (record, running) =>
-            defaultView.listed record running
+            textRows (defaultView.listed record running)
         saw
             (rows ==
               [#["1 claude-code 1: working, activity unknown — claude-code in /work/example"],
@@ -80,13 +82,16 @@ def listChecks : List Check :=
         let heads :=
           [#[], #[agentRecord 1], #[agentRecord 1, agentRecord 2]].map
             fun (records : Array AgentRecord) =>
-            (Acp.Table.render defaultView "example" records fun _ => true).1[1]?
+            (textRows (Acp.Table.render defaultView "example" records fun _ => true).1)[1]?
         saw (heads == [some "no sessions", some "1 session", some "2 sessions"]) s!"{heads}" },
     { name :=
-        "the map of rows names each row's agent, rowOf finds an agent's first row, and a view whose listed gives a line feed is split into rows"
+        "the map of rows names each row's agent, rowOf finds an agent's first row, and a view whose listed gives two lines shows two rows"
       run := do
-        let view := { defaultView with listed := fun record _ => #[s!"one\n{record.id}"] }
-        let (lines, map) := Acp.Table.render view "example" fourAgents fun _ => true
+        let view :=
+          { defaultView with
+            listed := fun record _ => ConversationView.lines #["one", s!"{record.id}"] }
+        let (rich, map) := Acp.Table.render view "example" fourAgents fun _ => true
+        let lines := textRows rich
         let row3 := Acp.Table.rowOf view "example" fourAgents (fun _ => true) 3
         saw
             (lines.size == 11 && map.size == 11 && map[3]? == some (some 2) &&

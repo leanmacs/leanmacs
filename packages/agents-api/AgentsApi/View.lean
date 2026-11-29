@@ -2,6 +2,7 @@ import AgentsApi.Policy
 import AgentsApi.Request
 import AgentsApi.Table
 import Editor.Extension
+import Editor.RichText
 
 /-!
 # How a conversation is shown: the extension point `ConversationView`
@@ -9,7 +10,13 @@ import Editor.Extension
 A conversation with an agent is shown as text in a buffer, and how each of
 its items reads is a value registered at the extension point
 `AgentsApi.ConversationView` (`Extension.add`): a structure of pure
-functions, one for each kind of item, each returning the item's lines.
+functions, one for each kind of item, each returning the item's rich-text
+description (`Editor.RichText`, the core's `Editor/RichText.lean`, the shape
+the rendered-markdown view lowers its document to): its text, and the face
+spans, span targets, fold ranges, align-to stops and wrap indents drawn over
+it, at byte offsets of the field's own text, which the reader moves to the
+item's place in the buffer. A view that wants text alone builds it from
+lines (`ConversationView.lines`).
 
 It is a **choice** by name (`docs/design/extension-points.md`, "A hook, or
 a choice"): the reader takes the latest value registered under
@@ -18,8 +25,11 @@ config's, registered after a package's, replaces it. An implementation of
 agents registers one under that name (`acp`'s `Acp.Conversation.defaultView`),
 and config may register its own, built from that one with a field changed.
 
-A reader splits any line feed a field's line holds, so a view cannot break
-the reader's map of rows.
+An item shows the rows of its text, under the reader's rule
+(`ConversationView.terminated`, `ConversationView.rowCount`): a non-empty
+text that does not end in a line feed is ended with one, and an empty text
+shows no rows. So a view can neither merge its last row into the next
+item's nor break the reader's map of rows.
 
 Besides the conversation's own items, it shows a permission request as the
 queue of a project's pending requests lists it (`queued`), and a session
@@ -71,35 +81,36 @@ structure Header where
   deriving DecidableEq, Repr, Inhabited
 
 /-- How each item of a conversation is shown: the extension point, a choice
-by `name`. Each field gives an item's lines. -/
+by `name`. Each field gives an item's description, at offsets of its own
+text (the module docs). -/
 structure ConversationView where
   /-- Its name, which a choice finds it by. -/
   name : String
   /-- The conversation's header. -/
-  header : Header → Array String
+  header : Header → Editor.RichText
   /-- A prompt the user sent. -/
-  prompt : (text : String) → Array String
+  prompt : (text : String) → Editor.RichText
   /-- A message of the agent's, its chunks joined. -/
-  message : (text : String) → Array String
+  message : (text : String) → Editor.RichText
   /-- A tool call, as it stands, folded or not. -/
-  toolCall : (call : ToolCall) → (folded : Bool) → Array String
+  toolCall : (call : ToolCall) → (folded : Bool) → Editor.RichText
   /-- A permission request and where it stands. -/
   permission :
     (ticket : Nat) →
       (call : ToolCall) →
-      (options : Array PermissionOption) → (state : PermissionState) → Array String
+      (options : Array PermissionOption) → (state : PermissionState) → Editor.RichText
   /-- The end of a turn, for its stop reason. -/
-  turnEnded : (turn : Nat) → (stopReason : String) → Array String
+  turnEnded : (turn : Nat) → (stopReason : String) → Editor.RichText
   /-- A note of the client's: a refusal, the session's end. -/
-  note : (text : String) → Array String
+  note : (text : String) → Editor.RichText
   /-- A pending permission request of the conversation `conversation`, as
   the queue of a project's pending requests lists it: the tool call's
   title, its input, its diff and its options. -/
-  queued : (conversation : Nat) → (request : PermissionRequest) → Array String
+  queued : (conversation : Nat) → (request : PermissionRequest) → Editor.RichText
   /-- A session of the agent table, as a project's agents list shows it:
   its record (`AgentsApi/Table.lean`) and whether a session of its id runs
   in this process. -/
-  listed : (record : AgentRecord) → (running : Bool) → Array String
+  listed : (record : AgentRecord) → (running : Bool) → Editor.RichText
   deriving TypeName
 
 namespace ConversationView
@@ -117,6 +128,22 @@ def choose (views : Array ConversationView) (name : String := defaultName) :
 /-- The view registered under `name`, the latest of that name. -/
 def named (name : String := defaultName) : Editor.EditorM (Option ConversationView) :=
   Editor.Extension.named ConversationView (·.name) name
+
+/-- A plain description of `lines`: each line ended by a line feed, and no
+parts, for a view that wants text alone. -/
+def lines (lines : Array String) : Editor.RichText :=
+  { text := String.join (lines.toList.map (· ++ "\n")) }
+
+/-- `rich` under the reader's rule (the module docs): a non-empty text that
+does not end in a line feed ended with one, every part kept as it is. -/
+def terminated (rich : Editor.RichText) : Editor.RichText :=
+  if rich.text.isEmpty || rich.text.endsWith "\n" then rich
+  else { rich with text := rich.text ++ "\n" }
+
+/-- The rows `rich` shows under the reader's rule (the module docs): the
+line feeds of its terminated text. -/
+def rowCount (rich : Editor.RichText) : Nat :=
+  ((terminated rich).text.toList.filter (· == '\n')).length
 
 end ConversationView
 

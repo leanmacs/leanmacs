@@ -16,11 +16,13 @@ stays the conversation's store, which a reload leaves (`entries`):
   numbered apart, so an entry is named by its conversation and its ticket,
   never by the ticket alone.
 
-Its text (`render`) is `permissions of <project>`, then `<k> pending` or
-`nothing pending`, an empty row, then each entry's lines as the chosen
-view lists it (`ConversationView.queued`), each split at its line feeds.
-With the lines comes the map of rows: for each row, the conversation and
-the ticket of the request it shows, which `agent-queue-answer` reads to find
+Its description (`render`) is `permissions of <project>`, then `<k>
+pending` or `nothing pending`, an empty row, then each entry's description
+as the chosen view lists it (`ConversationView.queued`), terminated by the
+reader's rule (`ConversationView.terminated`), with its parts moved to the
+entry's place. With it comes the map of rows, from each entry's row count
+(`ConversationView.rowCount`): for each row, the conversation and the
+ticket of the request it shows, which `agent-queue-answer` reads to find
 the request on the cursor's row (`rowOf` gives an entry's first row).
 -/
 
@@ -60,24 +62,27 @@ row. -/
 def header (project : String) (count : Nat) : Array String :=
   #[s!"permissions of {project}", if count == 0 then "nothing pending" else s!"{count} pending", ""]
 
-/-- The text of the queue of `project` as `view` lists `entries`, a line a
-row, and for each row the conversation and ticket of the request it shows,
-if any (the module docs). -/
+/-- The description of the queue of `project` as `view` lists `entries`,
+and for each row the conversation and ticket of the request it shows, if
+any (the module docs). -/
 def render (view : ConversationView) (project : String) (entries : Array Entry) :
-    Array String × Array (Option (Nat × Nat)) :=
+    Editor.RichText × Array (Option (Nat × Nat)) :=
   Id.run do
     let top := header project entries.size
-    let mut lines := top
+    let mut rich := ConversationView.lines top
     let mut map : Array (Option (Nat × Nat)) := top.map fun _ => none
     for entry in entries do
-      let shown := Acp.Conversation.rows (view.queued entry.conversation entry.request)
-      lines := lines ++ shown
-      map := map ++ shown.map fun _ => some (entry.conversation, entry.request.ticket)
-    return (lines, map)
+      let shown := ConversationView.terminated (view.queued entry.conversation entry.request)
+      rich := rich.append shown
+      map :=
+        map ++
+          Array.replicate (ConversationView.rowCount shown)
+            (some (entry.conversation, entry.request.ticket))
+    return (rich, map)
 
-/-- The text of the queue: each row ended with a line feed. -/
+/-- The text of the queue. -/
 def text (view : ConversationView) (project : String) (entries : Array Entry) : String :=
-  String.join ((render view project entries).1.toList.map (· ++ "\n"))
+  (render view project entries).1.text
 
 /-- The first row that shows the request `ticket` of the conversation
 `conversation`, if one does. -/

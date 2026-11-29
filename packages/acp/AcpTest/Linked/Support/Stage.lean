@@ -3,6 +3,7 @@ import Acp.Conversation
 import Acp.Permissions
 import Acp.Table
 import AcpTest.Check
+import AcpTest.Support.View
 import AgentsApiTest.Fake
 import BuffersApiTest.Fake
 import Editor.Api
@@ -183,7 +184,9 @@ def probePackage : Package :=
           let some [number] := (wordsOf call).mapM String.toNat? | message "conversation: none"
           let some conversation ←
             Acp.Conversation.conversation? number | message "conversation: none"
-          let text := (Acp.Conversation.render (← Acp.Conversation.chosenView) conversation).1
+          let text :=
+            AcpTest.textRows
+              (Acp.Conversation.render (← Acp.Conversation.chosenView) conversation).1
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
       commandWith showConversation fun call => do

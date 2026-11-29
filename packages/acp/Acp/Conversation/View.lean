@@ -8,7 +8,10 @@ How `acp` shows each item of a conversation (`Acp.Conversation.defaultView`),
 registered at `agents-api`'s extension point `AgentsApi.ConversationView`
 under its default name, which config replaces by registering a view of that
 name, built from this one with a field changed if it likes
-(`{ Acp.Conversation.defaultView with toolCall := … }`).
+(`{ Acp.Conversation.defaultView with toolCall := … }`). Each field is
+plain text, built from its lines (`ConversationView.lines`): the default
+view draws no faces, links or folds, so a field config replaces may add
+them over its own text. The lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
   before the agent sets one), `mode: <name> (<id>)`, the id alone when no
@@ -139,17 +142,20 @@ def listedRow (record : AgentRecord) (running : Bool) : String :=
 def defaultView : ConversationView where
   name := ConversationView.defaultName
   header header :=
-    #[s!"{header.agent} in {header.root}", s!"title: {header.title.getD "(untitled)"}",
-      s!"mode: {modeText header}", s!"usage: {usageText header}"]
-  prompt text := #[s!"> {text}"]
-  message text := #[text]
+    ConversationView.lines
+      #[s!"{header.agent} in {header.root}", s!"title: {header.title.getD "(untitled)"}",
+        s!"mode: {modeText header}", s!"usage: {usageText header}"]
+  prompt text := ConversationView.lines #[s!"> {text}"]
+  message text := ConversationView.lines #[text]
   toolCall call folded :=
-    if folded then #[callRow call true]
-    else #[callRow call false] ++ call.content.flatMap contentLines
-  permission ticket call options state := #[permissionRow ticket call options state]
-  turnEnded turn stopReason := #[s!"-- turn {turn}: {stopReason}"]
-  note text := #[s!"-- {text}"]
-  queued := queuedLines
-  listed record running := #[listedRow record running]
+    ConversationView.lines <|
+      if folded then #[callRow call true]
+      else #[callRow call false] ++ call.content.flatMap contentLines
+  permission ticket call options state :=
+    ConversationView.lines #[permissionRow ticket call options state]
+  turnEnded turn stopReason := ConversationView.lines #[s!"-- turn {turn}: {stopReason}"]
+  note text := ConversationView.lines #[s!"-- {text}"]
+  queued conversation request := ConversationView.lines (queuedLines conversation request)
+  listed record running := ConversationView.lines #[listedRow record running]
 
 end Acp.Conversation

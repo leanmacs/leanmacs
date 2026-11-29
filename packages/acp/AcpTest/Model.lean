@@ -30,9 +30,11 @@ test modules and runs their checks:
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
-- `renderChecks`: a conversation's text, its fold and its map of rows, as
-  the default view shows it, and a queued request's lines
-  (`Acp/Conversation/Render.lean`, `Acp/Conversation/View.lean`);
+- `renderChecks`: a conversation's description, its fold and its map of
+  rows, as the default view shows it, a queued request's lines, and a config
+  view built from the default with its message field replaced, whose parts
+  land at the message's place (`Acp/Conversation/Render.lean`,
+  `Acp/Conversation/View.lean`; the view is `AcpTest/Support/View.lean`'s);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);
 - `queueChecks`: the queue of a project's pending permission requests, its

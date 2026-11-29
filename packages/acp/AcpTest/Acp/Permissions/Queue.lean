@@ -1,6 +1,7 @@
 import Acp.Conversation.View
 import Acp.Permissions.Queue
 import AcpTest.Acp.Permissions.Policy
+import AcpTest.Support.View
 
 /-!
 # Model tests: `Acp/Permissions/Queue.lean`
@@ -11,7 +12,8 @@ conversation of the project that has not ended, by conversation and then by
 the request's place; answered, withdrawn and ended ones and another
 project's are left out; the text is a header and each entry's lines as the
 default view lists it; the map of rows names the request on each of its
-rows (`rowOf` finds its first), and a view's line feed is split into rows.
+rows (`rowOf` finds its first), and a view's two-line entry shows two
+rows, both named. Rows are read from the description's text (`textRows`).
 The test driver's root, `AcpTest/Model.lean`, runs them.
 -/
 
@@ -32,9 +34,10 @@ def numbered (number : Nat) (batch : Batch := askedBatch) : Acp.Conversation :=
 /-- The lines of the default view's entry for ticket `ticket` of the
 conversation `number`. -/
 def entryLines (number ticket : Nat) : Array String :=
-  Acp.Conversation.defaultView.queued number
-    { agent := Acp.defaultAgent, root := "/work/example", sessionId := Contract.sessionId, ticket
-      turn := some 1, call := Fake.editAsked, options := Fake.adapterOptions }
+  textRows <|
+    Acp.Conversation.defaultView.queued number
+      { agent := Acp.defaultAgent, root := "/work/example", sessionId := Contract.sessionId, ticket
+        turn := some 1, call := Fake.editAsked, options := Fake.adapterOptions }
 
 /-- The checks of `Acp/Permissions/Queue.lean`. -/
 def queueChecks : List Check :=
@@ -64,7 +67,7 @@ def queueChecks : List Check :=
         "the queue's text is its project, the count pending and each entry as the default view lists it: title, input, diff and options"
       run := do
         let found := entries #[numbered 1, numbered 2] inExample
-        let (lines, _) := render Acp.Conversation.defaultView "example" found
+        let lines := textRows (render Acp.Conversation.defaultView "example" found).1
         saw
             (lines ==
                 #["permissions of example", "2 pending", ""] ++ entryLines 1 1 ++ entryLines 2 1 &&
@@ -73,7 +76,8 @@ def queueChecks : List Check :=
             s!"{lines}" },
     { name := "a queue with nothing pending says so"
       run := do
-        let (lines, map) := render Acp.Conversation.defaultView "example" #[]
+        let (rich, map) := render Acp.Conversation.defaultView "example" #[]
+        let lines := textRows rich
         saw
             (lines == #["permissions of example", "nothing pending", ""] &&
               map == #[none, none, none])
@@ -83,7 +87,8 @@ def queueChecks : List Check :=
       run := do
         let found := entries #[numbered 1, numbered 2] inExample
         let view := Acp.Conversation.defaultView
-        let (lines, map) := render view "example" found
+        let (rich, map) := render view "example" found
+        let lines := textRows rich
         let size := (entryLines 1 1).size
         let first := rowOf view "example" found 2 1
         saw
@@ -93,13 +98,16 @@ def queueChecks : List Check :=
               first == some (3 + size) &&
               rowOf view "example" found 2 9 == none)
             s!"{map}, first {first}" },
-    { name := "a line feed in a queued line is split into rows, and the map keeps its size"
+    { name := "a queued entry of two lines shows two rows, and the map names the entry on both"
       run := do
         let view :=
-          { Acp.Conversation.defaultView with queued := fun number _ => #[s!"one\n{number}"] }
-        let (lines, map) := render view "example" (entries #[numbered 1] inExample)
+          { Acp.Conversation.defaultView with
+            queued := fun number _ => AgentsApi.ConversationView.lines #["one", s!"{number}"] }
+        let (rich, map) := render view "example" (entries #[numbered 1] inExample)
+        let lines := textRows rich
         saw
             (lines.extract 3 5 == #["one", "1"] && map.size == lines.size &&
+              map[3]? == some (some (1, 1)) &&
               map[4]? == some (some (1, 1)))
             s!"{lines}" }]
 

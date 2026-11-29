@@ -27,7 +27,8 @@ imports the test modules and runs their checks:
   (`AgentsApi/Arguments.lean`), each read back as it was written, and a
   malformed list read as none;
 - `viewChecks`: the extension point `ConversationView`
-  (`AgentsApi/View.lean`), a choice by name;
+  (`AgentsApi/View.lean`), a choice by name, and the reader's row rule
+  (`lines`, `terminated`, `rowCount`);
 - `policyChecks`: the extension point `PermissionPolicy`
   (`AgentsApi/Policy.lean`): the default asks, a decision by kind or by id
   chooses an offered option or asks, and the point is a choice by name.

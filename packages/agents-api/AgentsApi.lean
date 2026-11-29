@@ -20,7 +20,9 @@ with no protocol in sight (`docs/design/agent-hosting.md`, "ACP"):
   and activity, the pure reducer over each agent's events, and the
   project's store it is kept in (`AgentsApi/Table.lean`);
 - how a conversation is shown, the extension point
-  `AgentsApi.ConversationView`, a choice by name (`AgentsApi/View.lean`);
+  `AgentsApi.ConversationView`, a choice by name whose fields return the
+  core's rich-text description, and the reader's row rule
+  (`AgentsApi/View.lean`);
 - the permission policy, the extension point `AgentsApi.PermissionPolicy`,
   a choice by name whose type admits no answer the request did not offer,
   and its default, which asks (`AgentsApi/Policy.lean`).
