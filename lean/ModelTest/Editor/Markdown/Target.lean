@@ -113,6 +113,12 @@ def markdownTargetChecks : List Check :=
             #[(0, "src/a.rs:12".utf8ByteSize, .location (targetRoot / "src/a.rs") 11 0),
               (start, start + "/b/c.lean:3:9".utf8ByteSize, .location "/b/c.lean" 2 8)] },
     { name :=
+        "a path:line token followed by text with colons of its own is a location over its path and line, and one whose column is 0 is not linked"
+      run :=
+        pure <|
+          references (some targetRoot) "src/a.rs:12:std::io a.rs:3:0:let" ==
+            #[(0, "src/a.rs:12".utf8ByteSize, .location (targetRoot / "src/a.rs") 11 0)] },
+    { name :=
         "a path:line token followed by a colon and a digit, or by a colon alone, is read as before"
       run :=
         pure <|
