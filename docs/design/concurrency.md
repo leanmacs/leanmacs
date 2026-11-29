@@ -1372,6 +1372,24 @@ held) and by `ConfigTest.scriptChecks`' "a run that reaches its script's
 end disposes only after its loop has ended…", whose job's wake-up is held
 until the loop's end has handed over what it waits on.
 
+The kit's real-host bracket (`leavingLibraryQueueReal`,
+`lean/Editor/Test/Linked/Host.lean`, around `hostingReal`, so
+`onRealStage` and every helper over it, and the shipped real host of
+`withRealSyntaxHost`) then takes those wake-ups off the library's queue
+once the loop has ended, accepting only the host's own sources
+(`hostSources`: the stage's six Lean source ids, and the syntax service's
+`parsed` notice), and fails, naming it, on an event of any other source.
+An event already on the queue when a real host starts fails that host at
+once, naming the event, before its loop starts: a leftover is pinned on
+the check that left it, whose source id the event carries, never handled
+by a later host. The config tests' direct real hosts are wrapped in the
+same bracket, and so is a check with no host whose real syntax service's
+deliveries push `parsed` notices onto that queue (evil's
+`treeObjectsEditedCheck`), accepting only those. Pinned on plain bodies by `ConfigTest.realBracketChecks`,
+and over real loops by `ConfigTest.realHostQueueChecks`: a host whose
+loop's end cancels its job leaves the queue empty, and the next host
+starts with nothing of it.
+
 **Why the epoch.** The count alone can be 0 at the marker's post, go to 1
 when an earlier event's handler starts a job, and be 0 again when that job
 has ended and posted after the marker. Every unit is taken before the post

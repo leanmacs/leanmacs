@@ -918,6 +918,65 @@ def stepping {β σ : Type} {scheme : InputScheme} (collaborators : Headless.Col
             s!"the check left its stage's fakes holding work once the host's loop had ended: {"; ".intercalate unquiet.toList}"
   return held
 
+/-- Whether `event` is one a real host over `collaborators` posts to the
+library's editor queue, or the library posts for it: an event of the Lean
+source under one of the host's six ids (`Stage.new` gives each stage its
+own), and the syntax service's report that a parse was delivered, as the
+loop itself reads it (`Headless.takenByLoop`). -/
+def hostSources {β σ : Type} {scheme : InputScheme}
+    (collaborators : Headless.Collaborators β σ scheme) (event : Ffi.Event) : Bool :=
+  (event.source.kind == .lean &&
+      [collaborators.requests, collaborators.wakeups, collaborators.jobs, collaborators.environment,
+            collaborators.posts, collaborators.pauseEvents].contains
+        event.source.id) ||
+    (event.source.kind == .library && event.kind == .parsed)
+
+/-- Runs `body`, a real host's bracket (`Headless.withHost` or a run over
+it), and leaves the library's editor queue as it found it: empty. The queue
+is shared by every real host of the process, and only a real loop pulls it,
+so what a host leaves there the next host would take.
+
+- **At the start.** An event already on the queue was left by an earlier
+  check, and is foreign to this host whatever its source: every event is
+  taken off the queue, so the check after this one starts clean, and this
+  throws, naming each, without running `body`. A leftover is so pinned on
+  the check that left it, which the event's source id names (each stage's
+  ids are its own, `Stage.new`).
+- **At the end.** Whether `body` returned or threw, every event left on the
+  queue is taken off it. A real host's loop is expected to leave its own:
+  its end cancels its jobs, and each cancelled job posts its wake-up. If
+  `body` threw, its error is thrown once the queue is drained. Otherwise an
+  event `own` refuses fails the bracket, naming it; with none, the result
+  is `body`'s with the events taken, oldest first, for a check to assert
+  on.
+
+What makes the end deterministic: `body` returns only once the host's loop
+has ended, and a stage's loop's end waits for every job it cancelled to
+have taken its runner's last step (`Collaborators.endCancelled`, which
+`Stage.new` sets, on `Job.Handle.finishedRan`), which comes after the job's
+wake-up was posted; `Running.wind` waits for the reload. So when `body` has
+returned, everything of the host's own is on the queue already. -/
+def leavingLibraryQueueReal {α : Type} (own : Ffi.Event → Bool) (body : IO α) :
+    IO (α × Array Ffi.Event) := do
+  let found ← takeLibraryQueue
+  unless found.isEmpty do
+    throw <|
+        IO.userError
+          s!"a real host's bracket found the library's editor queue holding {found.size} events before its loop started, left by an earlier check: {found.map describeQueued}"
+  let ran ←
+    try
+      pure (Except.ok (← body))
+    catch error =>
+      pure (Except.error error)
+  let left ← takeLibraryQueue
+  let value ← IO.ofExcept ran
+  let foreign := left.filter (!own ·)
+  unless foreign.isEmpty do
+    throw <|
+        IO.userError
+          s!"a real host's check left events of other sources on the library's editor queue: {foreign.map describeQueued}"
+  return (value, left)
+
 /-- The mark of `hostingReal`: it runs a real editor loop thread (`Editor/RealHost.lean`). -/
 def hostingReal.realHost : RealHost :=
   .loop
@@ -926,17 +985,24 @@ def hostingReal.realHost : RealHost :=
 bracket (`Headless.withHost`), which returns only once the host's loop has
 ended, whether the check returned or threw. `false` if the check did not
 hold or the host did not settle after it, for the reload's end, `hangGuard`
-its guard against a hang (`waitHung`, `waitBlocked`). -/
+its guard against a hang (`waitHung`, `waitBlocked`). The bracket leaves the
+library's editor queue as it found it (`leavingLibraryQueueReal`, accepting
+only the host's own sources, `hostSources`): it fails at once, starting no
+loop, when the queue holds an event as it starts, and fails, naming it, on
+an event of another source left there once the loop has ended. -/
 def hostingReal {β σ : Type} {scheme : InputScheme}
     (collaborators : Headless.Collaborators β σ scheme) (check : Headless.Host → IO Bool)
     (waitHung : String → IO Unit := IO.eprintln)
     (waitBlocked : String → IO Unit := fun _ => pure ()) : IO Bool :=
   -- A loop not ended `hangGuard` after its hang was said is given up on,
   -- and the check fails as a hang: the suite always finishes.
-  Headless.withHost collaborators (guard := hangGuard) (grace := some hangGuard) fun host => do
-    let held ← check host
-    let wait ← host.await hangGuard (waitHung := waitHung) (waitBlocked := waitBlocked)
-    return held && (wait == .settled || wait == .ended)
+  return (←
+        leavingLibraryQueueReal (hostSources collaborators) <|
+          Headless.withHost collaborators (guard := hangGuard) (grace := some hangGuard)
+            fun host => do
+            let held ← check host
+            let wait ← host.await hangGuard (waitHung := waitHung) (waitBlocked := waitBlocked)
+            return held && (wait == .settled || wait == .ended)).1
 
 /-- Runs `body` against a host over `stage` stepped on the check's own
 thread (`Headless.withStepped`, over the stage's memory queue), driven, and
@@ -968,7 +1034,8 @@ def refuseFakes {β σ : Type} (stage : Stage β σ) (what : String) : IO Unit :
 def onRealStage.realHost : RealHost :=
   .loop
 
-/-- Runs `check` against a real host started on `stage` (`hostingReal`). It
+/-- Runs `check` against a real host started on `stage` (`hostingReal`, so in
+the bracket that leaves the library's editor queue as it found it). It
 refuses a stepped stage (`refuseFakes`). -/
 def onRealStage {β σ : Type} (stage : Stage β σ) (check : Headless.Host → Stage β σ → IO Bool)
     (waitHung : String → IO Unit := IO.eprintln)

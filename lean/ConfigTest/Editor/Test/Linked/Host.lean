@@ -24,8 +24,11 @@ when a restore is in flight and nothing of the fakes can run. A stage's
 fake syntax service (`Stage.fakeSyntaxService`) on a stepped host: it is
 the host's syntax handler, it learns a text from the stage's published
 table, and each step posts a `parsed` event to the stage's memory queue
-that the host's loop takes. The root module `ConfigTest` runs them; its module doc says what
-they show.
+that the host's loop takes. And `realBracketChecks`: a real host's bracket
+of the library's editor queue (`leavingLibraryQueueReal`), over plain
+bodies that post to the queue themselves, with no host; the brackets over a
+real loop are `ConfigTest/Editor/Test/Linked/Host/Real.lean`'s. The root
+module `ConfigTest` runs them; its module doc says what they show.
 -/
 
 namespace ConfigTest
@@ -413,5 +416,90 @@ def stageMakerChecks (context : Context) : List Check :=
                     requests.all (· == thread) &&
                     (← fake.quiescent))
                   s!"learnt {learnt} of the published {text}; captures before the step {SyntaxDeliveryContract.shown before}, after {SyntaxDeliveryContract.shown after}; stepped {stepped}; scene counts {counts}; posts on {posts}, requests on {requests}, the check's thread {thread}" }]
+
+/-- Runs `body` under `leavingLibraryQueueReal own`, and answers its result
+or the error it threw, with what the queue holds afterwards, taken off it. -/
+def bracketed {α : Type} (own : Ffi.Event → Bool) (body : IO α) :
+    IO (Except String (α × Array Ffi.Event) × Array Ffi.Event) := do
+  let outcome ←
+    try
+      pure (.ok (← leavingLibraryQueueReal own body))
+    catch error =>
+      pure (.error (toString error))
+  return (outcome, ← takeLibraryQueue)
+
+/-- The checks of the real host's bracket of the library's editor queue
+(`leavingLibraryQueueReal`), each with a plain body that posts to the queue
+itself (`Ffi.postEvent`) and starts no host: nothing else pulls the queue
+while a config-test check runs, so what each posts is on it until the
+bracket takes it. Each source id is a fresh one of the harness's
+(`HostContext.ids`), which no host has posted under. -/
+def realBracketChecks (context : Context) : List Check :=
+  let freshId : IO UInt64 := context.ids.modifyGet fun next => (next, next + 1)
+  [{  name :=
+        "a real host's bracket that finds an event on the library's editor queue as it starts throws at once, naming the event, runs nothing of its body, and leaves the queue empty"
+      run := do
+        let left ← freshId
+        unless ← Ffi.postEvent .editor left 7 "left by another check" do
+          return ← saw false "the library's editor queue refused the post"
+        let ran ← IO.mkRef false
+        let (outcome, after) ← bracketed (fun _ => true) (ran.set true)
+        let ran ← ran.get
+        let named :=
+          match outcome with
+          | .error why =>
+            (why.splitOn s!" {left} ").length > 1 &&
+              (why.splitOn "left by another check").length > 1
+          | .ok _ => false
+        saw (named && !ran && after.isEmpty)
+            s!"outcome {match outcome with | .error why => why | .ok _ => "returned"}; the body ran {ran}; the queue then held {after.map describeQueued}" },
+    { name :=
+        "a real host's bracket whose body leaves an event of another source on the library's editor queue throws, naming that event, and leaves the queue empty"
+      run := do
+        let own ← freshId
+        let other ← freshId
+        let (outcome, after) ←
+          bracketed (·.source.id == own) do
+              discard <| Ffi.postEvent .editor own 1 "the host's own"
+              discard <| Ffi.postEvent .editor other 2 "another source's"
+        let named :=
+          match outcome with
+          | .error why =>
+            (why.splitOn s!" {other} ").length > 1 && (why.splitOn "another source's").length > 1
+          | .ok _ => false
+        saw (named && after.isEmpty)
+            s!"outcome {match outcome with | .error why => why | .ok _ => "returned"}; the queue then held {after.map describeQueued}" },
+    { name :=
+        "a real host's bracket whose body leaves only events of its own sources on the library's editor queue returns the body's result with those events, oldest first, and leaves the queue empty"
+      run := do
+        let own ← freshId
+        let (outcome, after) ←
+          bracketed (·.source.id == own) do
+              discard <| Ffi.postEvent .editor own 1 "first"
+              discard <| Ffi.postEvent .editor own 2 "second"
+              return 42
+        let returned :=
+          match outcome with
+          | .ok (value, taken) =>
+            value == 42 &&
+              taken.map (fun event => (event.source.id, event.code, event.text)) ==
+                #[(own, 1, "first"), (own, 2, "second")]
+          | .error _ => false
+        saw (returned && after.isEmpty)
+            s!"outcome {match outcome with | .error why => why | .ok (value, taken) => s!"{value} with {taken.map describeQueued}"}; the queue then held {after.map describeQueued}" },
+    { name :=
+        "a real host's bracket whose body throws takes what the body left on the library's editor queue and then throws the body's own error"
+      run := do
+        let own ← freshId
+        let (outcome, after) ←
+          bracketed (α := Unit) (·.source.id == own) do
+              discard <| Ffi.postEvent .editor own 1 "before the throw"
+              throw (IO.userError "the body's own error")
+        let rethrown :=
+          match outcome with
+          | .error why => why == "the body's own error"
+          | .ok _ => false
+        saw (rethrown && after.isEmpty)
+            s!"outcome {match outcome with | .error why => why | .ok _ => "returned"}; the queue then held {after.map describeQueued}" }]
 
 end ConfigTest
