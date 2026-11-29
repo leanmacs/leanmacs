@@ -52,7 +52,8 @@ def rangesIn (rich : RichText) (face : FaceName) : Array (Nat × Nat) :=
 prose face and one of the code-block face, an align-to stop, a link and a
 fold. -/
 def cannedRendered : RichText :=
-  { text := "Some prose.\n\nfn x() {}", spans :=
+  { text := "Some prose.\n\nfn x() {}",
+    spans :=
       #[{ start := 0, stop := 11, face := ⟨"text.prose"⟩ },
         { start := 13, stop := 22, face := ⟨"text.code-block"⟩ }]
     stops := #[{ offset := 5, x := 40 }]
@@ -71,11 +72,8 @@ def defaultViewChecks : List Check :=
         let exact :=
           (headerFaces.zip values).all fun (face, value) =>
             rangesIn rich face == #[rangeOf rich.text value]
-        let distinct :=
-          headerFaces.all fun face => (headerFaces.filter (· == face)).size == 1
-        saw
-            (exact && distinct && !headerFaces.contains ⟨"text.prose"⟩ &&
-              rich.spans.size == 5)
+        let distinct := headerFaces.all fun face => (headerFaces.filter (· == face)).size == 1
+        saw (exact && distinct && !headerFaces.contains ⟨"text.prose"⟩ && rich.spans.size == 5)
             s!"{repr rich}" },
     { name :=
         "before any report the header's title span covers (untitled) and its mode and usage spans each cover -"
@@ -107,7 +105,7 @@ def defaultViewChecks : List Check :=
       run := do
         let drawn :=
           (defaultView.header fullHeader).spans ++
-              (defaultView.header { agent := "a", root := "/" }).spans ++
+            (defaultView.header { agent := "a", root := "/" }).spans ++
             (defaultView.turnEnded 2 "cancelled").spans
         saw (!drawn.isEmpty && drawn.all (Editor.Face.vocabularyNames.contains ·.face))
             s!"{repr drawn}" },
@@ -120,9 +118,11 @@ def defaultViewChecks : List Check :=
         "a prompt is the same rendered description a message is handed, behind the marker > : every part moved two bytes on"
       run := do
         let shown := defaultView.prompt "Some prose." cannedRendered
-        saw (shown == ({ text := "> " } : RichText).append cannedRendered &&
+        saw
+            (shown == ({ text := "> " } : RichText).append cannedRendered &&
               shown.text == "> " ++ cannedRendered.text &&
-              shown.links == #[{ start := 2, stop := 6, target := .url "https://example.invalid/x" }])
+              shown.links ==
+                #[{ start := 2, stop := 6, target := .url "https://example.invalid/x" }])
             s!"{repr shown}" }]
 
 end AcpTest

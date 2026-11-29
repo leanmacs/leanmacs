@@ -3,6 +3,7 @@ import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
 import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.Render
+import AcpTest.Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Permissions.Audit
@@ -44,9 +45,18 @@ test modules and runs their checks:
 - `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
   which items and whether the header each change writes, where, and that
   the writes spliced in turn give exactly the whole render, parts and map
-  of rows with it, for the default view and the styled one, and which map
-  of rows a command reads, the record's or a fresh render's
+  of rows with it, for the default view, the styled one and the default
+  handed rendered Markdown, the items each plan writes those `renders`
+  names, a rendered message's toggled fold kept across a chunk to the next,
+  and which map of rows a command reads, the record's or a fresh render's
   (`Acp/Conversation/Redraw.lean`);
+- `renderedChecks`: a conversation's prompts and messages rendered as
+  Markdown on the stepped loop over the models: which document a step
+  keeps, extends or renders, a streamed reply's document after each chunk
+  the core's chain's with its count of block renders, documents kept apart
+  by index, a refused parse dropping its document, a prompt and a message
+  of one text rendered alike, and what `kept` reads
+  (`Acp/Conversation/Rendered.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);
 - `queueChecks`: the queue of a project's pending permission requests, its
@@ -70,6 +80,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++
+    AcpTest.renderedChecks ++
     AcpTest.claudeCodeChecks ++
     AcpTest.permissionPolicyChecks ++
     AcpTest.queueChecks ++
