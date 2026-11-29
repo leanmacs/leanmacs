@@ -1,0 +1,48 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `config/`. It shows that a click in a view scrolled away from
+# its text's top is read from the view's scroll anchor: it lands on the line
+# drawn under the pointer, not on the line that many rows from the text's
+# start. What it prints must be exactly `scrolled-expected`. It touches no
+# file.
+
+reload
+settle
+
+# A frame of 640 by 128, in the recorder's cells of 8 by 16, with a padding
+# of 8: the one view is 640 by 112, above the bottom row, and shows five rows
+# of text above its status row.
+resize 640 128
+
+# Ten lines, `l0` to `l9`, typed in insert state, and `<Escape>`: the cursor
+# is on the `9` of the last line, at 28, and the view has scrolled so that
+# its last row shows it: its anchor is at 15, the start of `l5`, and its
+# rows show `l5` to `l9`.
+key i KeyI -
+commit l0
+key <Enter> Enter -
+commit l1
+key <Enter> Enter -
+commit l2
+key <Enter> Enter -
+commit l3
+key <Enter> Enter -
+commit l4
+key <Enter> Enter -
+commit l5
+key <Enter> Enter -
+commit l6
+key <Enter> Enter -
+commit l7
+key <Enter> Enter -
+commit l8
+key <Enter> Enter -
+commit l9
+key <Escape> Escape -
+scene
+
+# A press over the `l` of the view's first row, row 0 and column 0, centred
+# on (12, 16): the cursor goes to the `l` of `l5`, drawn there, at 15, and
+# not to the `l` of `l0`, at 0. The anchor stays at 15.
+pointer press primary 12 16 -
+scene

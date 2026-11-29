@@ -1,0 +1,19 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+scene 640x128, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x112: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9", scroll 15, selections 28..28, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "10:2" +4, mode-line.secondary "Bot" +4
+pointer arrived: press primary 12.000000,16.000000 -
+scene 640x128, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x112: "l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9", scroll 15, selections 15..15, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "6:1" +4, mode-line.secondary "60%" +4

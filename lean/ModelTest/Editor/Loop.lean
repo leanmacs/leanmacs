@@ -3715,6 +3715,21 @@ def pointedStart : TextM EditorState := do
   buffer.text.insert 0 "hello\nab"
   return (state.focusWindow ⟨1⟩).2
 
+/-- `tallState` scrolled: its one window's scroll anchor at line 80, at 320,
+and its cursor at line 90, at 360, which the follow keeps shown, so a scene
+draws line 80 on row 0. Each line is four bytes, so on the display model's
+cells of one pixel the character at row `r` and column `c` of the view is
+the pixel `(c, r)` and the position `320 + 4r + c`. -/
+def scrolledStart : TextM EditorState := do
+  let state ← tallState
+  let text ← createText hundredLines
+  let scroll ← text.mark (.anchor { offset := 320, bias := .before })
+  let selection ← text.mark (.selection { ranges := #[⟨360, 360⟩] })
+  let history ← UndoTree.over text
+  return { state with
+      buffers := #[some { name := EditorState.scratchName, text, history }]
+      windows := #[{ id := ⟨0⟩, buffer := ⟨0⟩, scroll, selection }] }
+
 /-- The echo area of the last scene of a run of the pointer checks. -/
 def lastEcho
     (run :
@@ -3759,6 +3774,12 @@ def pointerPressChecks : List Check :=
               some "where 0 8 <PrimaryPress>" &&
             lastEcho (dispatched pointerKeys [pressF5, pointerEvent 322.0 0.0] pointedStart) ==
               some "where 1 2 <PrimaryPress>") },
+    { name :=
+        "a press in a window scrolled to line 80 is read from its scroll anchor: one at (2, 1), row 1 and column 2 of the view, is on line 81's last `1`, at 326"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 2.0 1.0] scrolledStart) ==
+            some "where 0 326 <PrimaryPress>") },
     { name := "a press at (2.9, 0.5) is in the pixel (2, 0): the same call as a press at (2, 0)"
       run :=
         pure

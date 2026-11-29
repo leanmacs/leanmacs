@@ -1825,11 +1825,15 @@ insert state, one in visual state ends the selection in normal state, one
 after `d` or a count cancels it, and a secondary press, a release, a drag
 and presses on a status row and on the divider change nothing. Its
 `tab-bar-script` presses on the tab bar's view of a second tab, which
-changes nothing, and its `rebind-script`, on `rebind-config`, which binds
-`<PrimaryPress>` to `window-close`, presses over the unfocused view, which
-closes it: the press runs what it is bound to, on the window under the
-pointer. Each output must be exactly its expected file (`expected`,
-`tab-bar-expected`, `rebind-expected`).
+changes nothing; its `scrolled-script` types ten lines in a frame of 640
+by 128, whose view shows five, so the view is scrolled to `l5`, and
+presses on its first row, which puts the cursor on `l5`, not `l0`: the
+press is read from the view's scroll anchor; and its `rebind-script`, on
+`rebind-config`, which binds `<PrimaryPress>` to `window-close`, presses
+over the unfocused view, which closes it: the press runs what it is bound
+to, on the window under the pointer. Each output must be exactly its
+expected file (`expected`, `tab-bar-expected`, `scrolled-expected`,
+`rebind-expected`).
 
 Two more fixtures are on a file, and so on a script that cannot be checked
 in whole: the file port takes absolute paths only. Each is a template in
