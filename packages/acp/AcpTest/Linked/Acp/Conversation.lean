@@ -74,7 +74,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   criteria 2 and 5); a call's long output shows ten lines and the hidden
   count, and `RET` on that row (`link-follow`) shows all of it in place,
   writing the call alone, its fold still shown (criteria 3 and 4);
-  following an unfolded call's location span (`M-n`, `RET`), or `RET` on a
+  `agent-show-output` typed with an id that is no tool call of the
+  conversation, or with none, says so, writes nothing and keeps nothing
+  shown whole (`test-probe`'s `whole`), and typed with the call's id keeps
+  it whole; following an unfolded call's location span (`M-n`, `RET`), or `RET` on a
   folded call (`agent-follow-call`), opens `notes.txt` on its line and puts
   the conversation's place on the jump list (`test-probe-place`,
   `test-probe-jumps`, criteria 6 and 7); and `RET` off a call, or on one
@@ -618,6 +621,32 @@ def toolCallChecks (context : HostContext) (packages : Array Package) : List Che
                 says folds "item 2: tool call" &&
                 says folds "shown]")
               s!"cut {cut}; whole {whole}; shown {shown}; folds {folds}" },
+    { name :=
+        "agent-show-output with an id that is no tool call of the conversation, or with none, says so, writes nothing and keeps nothing shown whole; with the call's id it keeps the call whole"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake [.event (.toolCall (printed 25))] do
+            return false
+          let revision ← revisionOf session
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          let unknown ← echoAfter session s!"{Acp.Conversation.showOutputName} nobody"
+          let afterUnknown ← probe session
+          let bare ← echoAfter session Acp.Conversation.showOutputName
+          let afterBare ← probe session
+          let still ← unchanged session revision shown
+          unless ← exStepped session s!"{Acp.Conversation.showOutputName} call-bash-2" do
+            return false
+          let afterKnown ← probe session
+          unless ← stopped session do
+            return false
+          saw
+              (says unknown s!"{Acp.Conversation.showOutputName}: no tool call nobody" &&
+                says afterUnknown "whole []" &&
+                says bare s!"{Acp.Conversation.showOutputName}: no tool call" &&
+                says afterBare "whole []" &&
+                still &&
+                says afterKnown "whole [call-bash-2]")
+              s!"unknown {unknown}; after {afterUnknown}; bare {bare}; after {afterBare}; unchanged {still}; known {afterKnown}" },
     { name :=
         "following an unfolded tool call's location opens its file on its line and records the conversation's place in the jump list"
       run :=

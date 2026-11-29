@@ -323,8 +323,11 @@ over that item's extent are its kept document's, scoped and moved to its
 place, with its link targets and its count of stops; `test-cursor-to-request <conversation> <ticket>`, which reads
 the focused queue's entries from acp's store and the request's row from its
 render (`Acp.Permissions.rowOf`), and places the cursor there likewise;
-`test-probe`, which says the pending tickets, the turn in flight and
-whether the buffer is read-only; `test-probe-conversation <n>`, which says
+`test-probe`, which says the pending tickets, the turn in flight,
+whether the buffer is read-only and the ids of the tool calls the
+conversation keeps shown whole (`Conversation.whole`); an ex name for
+acp's `agent-show-output`, which acp gives none since a span runs it, so a
+check types it with any id or none; `test-probe-conversation <n>`, which says
 the text of the conversation `n` as acp's store holds it, so a check reads a
 conversation that no view shows and tells two conversations of one header
 apart; `test-show-conversation <n>`, which shows the buffer of the conversation
@@ -470,7 +473,8 @@ def probePackage : Package :=
             Acp.Conversation.ofBuffer? call.target.window.buffer | message "probe: none"
           let readOnly := ((← editorState).buffer? call.target.window.buffer).any (·.readOnly)
           message
-              s!"probe: pending {conversation.pending.toList}, turn {conversation.turn}, read-only {readOnly}"
+              s!"probe: pending {conversation.pending.toList}, turn {conversation.turn}, read-only {readOnly}, whole {conversation.whole.toList}"
+      exCommand Acp.Conversation.showOutputName Acp.Conversation.showOutputName (takes := .text)
       commandWith storeName fun _ => do
           message
               s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}"
