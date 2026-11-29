@@ -1343,7 +1343,10 @@ names a scheme's key:
   and the leader then a suffix runs the mode's local command;
 - `modeEnterChecks`: a mode's on-enter action, on the editor's models: it
   runs once, with the view, when the mode becomes a buffer's major mode, a
-  derived mode's lineage root first, and a refusal runs nothing; the `code`
+  derived mode's lineage root first, and a refusal runs nothing; each
+  value at `Mode.Entered` after it, once, with the buffer, in registration
+  order, by view and by buffer, and rolled back with a command it gives up;
+  the `code`
   mode over a buffer whose language names a declared grammar, plain until
   an answer of the generation is recorded and highlighted with the recorded
   query then; and highlighting again, which detaches and enters again only

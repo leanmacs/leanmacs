@@ -2389,6 +2389,49 @@ def stateChecks : List Check :=
                       after.wellFormed
                   | _ => false },
           { name :=
+              "a prompt's minibuffer buffer starts with the asking buffer's `input-method` value as it is: an `Active`'s encoding, `Value.null`, and no value when the asker has none"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let minibufferLocals (asking : EditorState) : Option (Array (String × Value)) :=
+                    ((prompted asking).2.buffer? ⟨1⟩).map (·.locals)
+                  minibufferLocals (state.setValue ⟨0⟩ InputMethod.bufferLocal on).2 ==
+                      some #[(InputMethod.bufferLocal, on)] &&
+                    minibufferLocals (state.setValue ⟨0⟩ InputMethod.bufferLocal .null).2 ==
+                      some #[(InputMethod.bufferLocal, .null)] &&
+                    minibufferLocals state == some #[] },
+          { name := "no other local of the asker is copied into the prompt's minibuffer buffer"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let asking :=
+                    (((state.setValue ⟨0⟩ "fill-column" (.nat 80)).2.setValue ⟨0⟩
+                            InputMethod.bufferLocal on).2.setValue
+                        ⟨0⟩ "other" (.str "x")).2
+                  ((prompted asking).2.buffer? ⟨1⟩).map (·.locals) ==
+                    some #[(InputMethod.bufferLocal, on)] },
+          { name :=
+              "a value set on the minibuffer's buffer while the prompt is open leaves the asker's as it was, and after `closePrompt` the asker's value is unchanged"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let asking := (state.setValue ⟨0⟩ InputMethod.bufferLocal on).2
+                  let asker (s : EditorState) := (s.buffer? ⟨0⟩).map (·.locals)
+                  let toggled := ((prompted asking).2.setValue ⟨1⟩ InputMethod.bufferLocal .null).2
+                  ((toggled.buffer? ⟨1⟩).map (·.locals)) ==
+                      some #[(InputMethod.bufferLocal, .null)] &&
+                    asker toggled == asker asking &&
+                    asker (toggled.closePrompt none).2 == some #[(InputMethod.bufferLocal, on)] },
+          { name :=
               "a second prompt is refused with alreadyOpen and the open prompt's view, a history or a marker of another text than the minibuffer's with notItsText, and a prompt asked for with no window focused with noWindow, each with the state as it was"
             run :=
               pure <|

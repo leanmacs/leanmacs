@@ -251,6 +251,30 @@ def iniModel : EditorModel :=
 def iniAnswered (queries : Language.Grammar.Queries) : Language.Grammar.Answers :=
   { generation := 1, answers := #[("ini", .registered queries)], registered := #[("ini", queries)] }
 
+/-- A value at `Mode.Entered` called `name` that makes a text naming
+itself, the buffer it was run with and what that buffer keeps under
+`entered-by`, `-` for nothing. -/
+def recordingEntered (name : String) : Mode.Entered :=
+  { name
+    run := fun buffer => do
+      let seen :=
+        match ← buffer.value? "entered-by" with
+        | some (.str who) => who
+        | _ => "-"
+      makes s!"{name} {buffer.index} {seen}" }
+
+/-- The on-enter checks' registry with a mode `valued`, whose on-enter
+action has the buffer keep its name under `entered-by`, and `values`
+registered at `Mode.Entered` by config, in order. -/
+def enteredRegistry (values : Array Mode.Entered) : Config.Registry :=
+  let valued : Mode :=
+    { name := "valued"
+      onEnter := fun view => do
+        let some target := (← editorState).target? view | throw .noSuchText
+        discard <| target.window.buffer.setValue "entered-by" (.str "valued") }
+  (enterRegistry.replaceModes .config #[valued]).replaceExtensions .config
+    (values.map fun value => (TypeName.typeName Mode.Entered, .mk value))
+
 /-- The checks of a mode's on-enter action, on the editor's models: a
 command asks for a major mode by the request, and the loop that runs the
 command runs the mode's on-enter actions inside it
@@ -474,7 +498,82 @@ def modeEnterChecks : List Check :=
       run :=
         pure
           (entered [(⟨0⟩, "listing")] (watch := { arrived := 1 }) ==
-            some (#[], ["enter: interrupted"], #[none, none])) }]
+            some (#[], ["enter: interrupted"], #[none, none])) },
+    { name :=
+        "setting a major mode by view runs each `Mode.Entered` value once with the buffer, after the lineage's on-enter actions"
+      run :=
+        pure
+          (entered [(⟨1⟩, "valued")] (enteredRegistry #[recordingEntered "hook"]) ==
+              some (#["hook 1 valued"], [""], #[none, some "valued"]) &&
+            entered [(⟨0⟩, "child")] (enteredRegistry #[recordingEntered "hook"]) ==
+              some
+                (#["root in 0", "base in 0", "child in 0", "hook 0 -"], [""],
+                  #[some "child", none])) },
+    { name :=
+        "setting a major mode by buffer runs each `Mode.Entered` value once with the buffer: once for a buffer two windows show, and once for one no window shows"
+      run :=
+        pure <|
+          let registry := enteredRegistry #[recordingEntered "hook"]
+          let program : EditorM (Array (Option String)) := do
+            let two ← twoBuffers
+            let scroll ← (⟨1⟩ : TextId).mark (.anchor { offset := 0, bias := .before })
+            let selection ← (⟨1⟩ : TextId).mark (.selection { ranges := #[⟨0, 0⟩] })
+            let text ← createText "loose"
+            let history ← UndoTree.over text
+            let state :=
+              { two with
+                buffers := two.buffers.push (some { name := "loose", text, history })
+                windows := two.windows.push { id := ⟨2⟩, buffer := ⟨1⟩, scroll, selection }
+                frame := { two.frame with windows := #[⟨0⟩, ⟨1⟩, ⟨2⟩] }
+                nextView := 3 }
+            let enter (state : EditorState) (buffer : Nat) : EditorM EditorState := do
+              let invocation : Invocation :=
+                { command := "enter-buffer", arguments := [.nat buffer, .str "listing"] }
+              return (← Loop.run (enterKeys registry) state invocation []).state
+            let state ← enter state 1
+            let state ← enter state 2
+            return state.buffers.map (·.bind (·.major))
+          match program.runModel editorModel with
+          | (.ok majors, model) =>
+            let texts := model.texts.contents
+            majors == #[none, some "listing", some "listing"] &&
+              texts.extract 3 texts.size ==
+                #["listing in 1", "listing in 2", "hook 1 -", "hook 2 -"]
+          | (.error _, _) => false },
+    { name := "setting the major mode a buffer already has runs no `Mode.Entered` value"
+      run :=
+        pure
+          (entered [(⟨0⟩, "listing"), (⟨0⟩, "listing")]
+              (enteredRegistry #[recordingEntered "hook"]) ==
+            some (#["listing in 0", "hook 0 -"], ["", ""], #[some "listing", none])) },
+    { name :=
+        "a refused setting of a major mode, of a mode no mode is registered under or of a view with no window, runs no `Mode.Entered` value"
+      run :=
+        pure
+          (entered [(⟨0⟩, "ghost"), (⟨9⟩, "listing")]
+              (enteredRegistry #[recordingEntered "hook"]) ==
+            some (#[], ["no mode ghost", "no window 9"], #[none, none])) },
+    { name := "two `Mode.Entered` values run in registration order"
+      run :=
+        pure
+          (entered [(⟨1⟩, "listing")]
+              (enteredRegistry #[recordingEntered "first", recordingEntered "second"]) ==
+            some (#["listing in 1", "first 1 -", "second 1 -"], [""], #[none, some "listing"])) },
+    { name :=
+        "a command whose `Mode.Entered` value gives up is rolled back whole: the buffer's major mode and the value its on-enter action kept are as before"
+      run :=
+        pure <|
+          let refusing : Mode.Entered := { name := "refusing", run := fun _ => giveUp "no hook" }
+          let program : EditorM EditorState := do
+            return (←
+                  Loop.run (enterKeys (enteredRegistry #[refusing])) (← twoBuffers)
+                      (entersMode ⟨1⟩ "valued") []).state
+          match (program.runModel editorModel).1 with
+          | .ok state =>
+            state.echo == "enter: no hook" &&
+              ((state.buffer? ⟨1⟩).map fun buffer => (buffer.major, buffer.locals.size)) ==
+                some (none, 0)
+          | .error _ => false }]
 
 /-- The checks of the loop's answers to the questions to the registry and
 config (`Loop.Registered.answer`, `Editor/Command/Dispatch.lean`), and of

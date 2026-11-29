@@ -601,7 +601,12 @@ A prompt is a request for one string, with a text to show beside the input
 - **The minibuffer is a buffer and a window of the state.** The buffer is
   in the next slot, over a text the asking command made, with a name no
   buffer has (`Prompt.bufferName`, made free by `freeName`) and the major
-  mode `Prompt.mode`. The window is in `windows`, with a new view id. So
+  mode `Prompt.mode`. It starts with the asking buffer's input method, its
+  value under `InputMethod.bufferLocal` copied as it is (on, off, or none),
+  and with no other local, so a prompt opened from a buffer whose method is
+  on composes with it and a toggle in the prompt reaches only the prompt
+  (`docs/design/keymaps-and-modes.md`, "Input methods"). The window is in
+  `windows`, with a new view id. So
   what works on a buffer and a window works on them with no rule of its
   own: a committed text is inserted there, the loop keeps and restores
   its markers and its history, and the scene has its view.
@@ -611,7 +616,9 @@ A prompt is a request for one string, with a text to show beside the input
   stands there. A view id in the list was set aside: the open prompt would
   then be in two places that an invariant must keep in step.
 - `openPrompt` adds the buffer and the window, records the prompt with the
-  focused view as its asker, focuses the new view and hands it back. It
+  focused view as its asker, focuses the new view and hands it back. The
+  buffer takes the asker's buffer's `InputMethod.bufferLocal` entry, if it
+  has one, and no other local. It
   refuses, with the state as it was, `alreadyOpen` and the open prompt's
   view while one is open, `noWindow` when the focused view has no window
   to ask from (the state with nothing in it), and `notItsText` for a
@@ -4856,8 +4863,10 @@ def located (spots : Array (ViewId × Option Display.Spot)) (state : EditorState
 over `text`, whose history is `history`, with the minibuffer's mode
 (`Prompt.mode`) and a name no buffer has (`Prompt.bufferName`, made free),
 and a window on it, with a new view id and `scroll` and `selection` as its
-markers. The prompt is recorded with `label`, `continuation` and the
-focused view as its asker; the new view is focused and handed back; and
+markers. The buffer starts with the asking buffer's value under
+`InputMethod.bufferLocal`, if it has one, and no other local. The prompt is
+recorded with `label`, `continuation` and the focused view as its asker;
+the new view is focused and handed back; and
 the echo is cleared, as Vim clears it: the prompt takes the bottom row. The
 window list is as it was. Refused, with the state unchanged, with `alreadyOpen`,
 and its view, while a prompt is open, with `noWindow` when the focused view
@@ -4880,7 +4889,13 @@ def openPrompt (label : String) (continuation : Invocation) (text : TextId) (his
             state.buffers.push
               (some
                 { name := state.freeName Prompt.bufferName, text, history
-                  major := some Prompt.mode })
+                  major := some Prompt.mode
+                  -- The asker's input method, on or off, as it is: the
+                  -- prompt starts with it, and a toggle in the prompt
+                  -- writes only the minibuffer's buffer.
+                  locals :=
+                    ((state.buffer? asker.buffer).bind fun buffer =>
+                        buffer.locals.find? (·.1 == InputMethod.bufferLocal)).toArray })
           windows :=
             state.windows.push { id := view, buffer := ⟨state.buffers.size⟩, scroll, selection }
           frame := { state.frame with focused := view }

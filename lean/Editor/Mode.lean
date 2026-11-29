@@ -58,6 +58,19 @@ for a scheme are made from that (`Mode.keymaps`).
   plain `EditorM` program, and cannot write a store. One that is refused
   refuses the command that set the mode.
 
+## Something every mode entry does
+
+`Mode.Entered` is an extension point (`Editor/Extension.lean`) for what a
+package does each time any mode becomes a buffer's major mode, Emacs's
+`after-change-major-mode-hook`. It is a hook: the loop runs every value,
+in registration order, once per entry, with the buffer's id, after the
+lineage's on-enter actions, inside the command that set the mode
+(`Editor/Command/Dispatch.lean`), so its requests are guarded and rolled
+back with the command. Setting the major mode the buffer already has runs
+none, and so does a refused one. The buffer's id is given whether or not a
+window shows it. The input methods' package decides a buffer's method
+here (`packages/input-methods/InputMethods.lean`).
+
 ## A mode's keymaps for a scheme
 
 `Mode.keymaps scheme mode` is two keymaps, in precedence order: the
@@ -94,9 +107,11 @@ a strict prefix of one of theirs is not reported (the open question
 | A new kind of key a mode declares | A field of `Mode`, and its keymap in `Mode.keymaps` |
 | Something more a mode says of how its text is parsed or drawn | A field of `Mode.SyntaxTree`, and what setting the mode does with it in `Editor/Highlight.lean` |
 | A new role | `Editor/Role.lean`; nothing here |
+| Something every mode entry does, from a package | A value at `Mode.Entered` |
 | A new mistake a mode can make | A variant of `Mode.Problem`, its sentence in `describe`, and its case in `problems` (or in `check`, when it needs a scheme) |
 
-Pinned by `ModelTest.modeRecordChecks`, on the test scheme.
+Pinned by `ModelTest.modeRecordChecks`, on the test scheme; `Mode.Entered`
+by `ModelTest.modeEnterChecks`.
 -/
 
 namespace Editor
@@ -143,6 +158,18 @@ structure Mode where
   command that set the mode): the buffer's major mode may then be the
   derived one. -/
   onEnter : ViewId → EditorM Unit := fun _ => pure ()
+
+/-- What runs each time a mode becomes a buffer's major mode, from a
+package: a value registered at this extension point (`Editor/Extension.lean`,
+`Extension.add`), Emacs's `after-change-major-mode-hook` ("Something every
+mode entry does", in the module docs). It is a hook: every value runs, in
+registration order. -/
+structure Mode.Entered where
+  /-- Who registered it, for a reader. -/
+  name : String
+  /-- What runs, given the buffer whose major mode was set. -/
+  run : BufferId → EditorM Unit
+  deriving TypeName
 
 namespace Mode
 

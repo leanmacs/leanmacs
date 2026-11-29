@@ -1970,7 +1970,8 @@ no window need show, and says whether it became the major mode: `false`,
 with nothing run, when the buffer already had it. When it became it, the
 text is highlighted as the mode says and the on-enter actions of the
 mode's lineage have run, root first, once with each view that shows the
-buffer, and with none when no window shows it, before this returns
+buffer, and with none when no window shows it, then the values at
+`Mode.Entered` have run, once, with the buffer, before this returns
 (`Editor/Command/Dispatch.lean`). Refused with `noSuchBuffer` for a
 buffer there is none of, and with `noSuchMode` for a name no mode is
 registered under. -/
@@ -2316,8 +2317,9 @@ def setWanted (view : ViewId) (wanted : Option Window.Wanted) :
 /-- Makes the mode called `name` the major mode of the buffer the window of
 `view` shows, and says whether it became the major mode: `false`, with
 nothing run, when the buffer already had it. When it became it, the
-on-enter actions of the mode's lineage have run, root first, before this
-returns. Refused with `noSuchWindow` for a view with no window, and with
+on-enter actions of the mode's lineage have run, root first, then the
+values at `Mode.Entered`, once, with the buffer, before this returns.
+Refused with `noSuchWindow` for a view with no window, and with
 `noSuchMode` for a name no mode is registered under. -/
 def setMajorMode (view : ViewId) (name : String) : EditorM (Except ModeRefusal Bool) :=
   EditorState.ask (.setMajorMode view name)

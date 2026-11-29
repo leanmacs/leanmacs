@@ -20,8 +20,11 @@ in `Editor/InputMethod/Composing.lean`, below `Editor.State`.
 
 `active?` reads the buffer-local value `InputMethod.bufferLocal`: an
 `Active` when one is on, and none when it was never set or was turned off
-(`Value.null`). A toggle writes it (`BufferId.setValue`); the routing and
-the mode line's segment read it here.
+(`Value.null`). A toggle writes it (`BufferId.setValue`), and so does the
+decision made when a buffer's major mode is entered, but only into a value
+never set (`packages/input-methods`); a prompt's minibuffer buffer starts
+with its asker's, copied as it is (`EditorState.openPrompt`). The routing
+and the mode line's segment read it here.
 
 ## Which keys go to the method
 

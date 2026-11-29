@@ -23,7 +23,10 @@ it and the call a method makes are in `Editor/InputMethod.lean`, above
 - **`bufferLocal`** is the buffer-local value a method is on under: an
   `Active` kept as a plain tree (`Active.encode`). `Value.null` means the
   method was turned off, and no value that it was never set. `Active.decode?`
-  reads both as none.
+  reads both as none. The three are told apart by their readers: the
+  decision made when a buffer's major mode is entered writes only into a
+  value never set (`packages/input-methods`, `InputMethods.activate`), and a
+  prompt copies whichever its asker has (`EditorState.openPrompt`).
 - **`Composing`** is a composition in progress: the view it is in and the
   method's own state, which the core never reads. The engine encodes and
   decodes it. Because it is in the editor state, a rollback, a restart's
