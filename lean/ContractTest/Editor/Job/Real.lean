@@ -170,24 +170,33 @@ def jobWhoseChildSleepsCheck (services : Job.Services) : Check :=
 -- inferred-waits W18: stays (an adapter's contract over the real service, whose count is its subject)
 set_option linter.inferredWait false in
 /-- A check of `processChecks`, a declaration of its own so that the allow
-above it covers it alone. -/
-def runLibraryTakeIdCheck (services : Job.Services) : Check :=
+above it covers it alone.
+
+The id the job's first run is started under is occupied in the library as
+that run starts: the check's wrapper of the real service's `start` runs a
+child of its own under the id first, then hands the run on, so the library
+refuses it. The id is taken from the run itself, never guessed from the
+table of waits, which every check of the process shares. `beforeSpawn` runs
+on the check's thread just before the job is spawned. -/
+def runLibraryTakeIdCheck (services : Job.Services) (beforeSpawn : IO Unit := pure ()) : Check :=
   { name :=
       "a run the library does not take, its id being in use there, is refused at once as failed, and the job goes on to a run that ends; the refusal is gone once taken"
     run := do
       Editor.Test.Linked.withFiles services (targets := [.processes]) fun directory => do
           let refused ← Job.RefusedRuns.new
-          let services :=
-            { services with
-              processes :=
-                Job.realProcesses services.completions refused services.timers
-                  (← Job.TimedRuns.new) }
-          let (probe, _) ← services.completions.register
-          services.completions.finish probe .completed
-          let taken := probe + 1
+          let real :=
+            Job.realProcesses services.completions refused services.timers (← Job.TimedRuns.new)
+          -- The id of the first run started, and whether the library took
+          -- the child that occupies it.
+          let occupied ← IO.mkRef (none : Option (UInt64 × Bool))
+          let start : UInt64 → ProcessRequest → BaseIO Unit := fun id request => do
+            if (← occupied.get).isNone then
+              occupied.set (some (id, (← (occupy id directory).toBaseIO) matches .ok true))
+            real.start id request
+          let services := { services with processes := { real with start } }
           let before ← Ffi.processesPending
           try
-            let occupied ← occupy taken directory
+            beforeSpawn
             let handle ←
               Job.spawn services
                   (reporting fun _ => do
@@ -201,14 +210,28 @@ def runLibraryTakeIdCheck (services : Job.Services) : Check :=
             let ended ← endedAs handle (.finished #["true"])
             unless ended do
               handle.cancel
+            let some (taken, tookIt) ← occupied.get | return false
             -- Asked again, the refusal is not there: the library answers, and
             -- it has no result for its own run under the id, still sleeping.
             let again ← services.processes.take taken (.run (JobContract.sh directory "exit 0") 10)
             discard <| Ffi.processesCancel taken
             let reaped ← Editor.Test.Linked.childrenReapedTo services before
-            return occupied && ended && refusedAs Job.runNoResult again && reaped
+            return tookIt && ended && refusedAs Job.runNoResult again && reaped
           finally
-            discard <| Ffi.processesCancel taken }
+            if let some (taken, _) := (← occupied.get) then
+              discard <| Ffi.processesCancel taken }
+
+/-- `runLibraryTakeIdCheck` with a wait registered and finished on the shared
+table of waits before the job's first run, on the check's own thread, as
+another check's wait would be: the run's id is then not the one after the
+last the check could have seen. -/
+def runLibraryTakeIdUnderRegisterCheck (services : Job.Services) : Check :=
+  {
+    runLibraryTakeIdCheck services (beforeSpawn := do
+      let (id, _) ← services.completions.register
+      services.completions.finish id .completed) with
+    name :=
+      "a run the library does not take, its id being in use there, is refused at once as failed, and so when another wait is registered on the shared table of waits before the job's first run" }
 
 -- inferred-waits W18: stays (an adapter's contract over the real service, whose count is its subject)
 set_option linter.inferredWait false in
@@ -362,7 +385,8 @@ out, the child sleeps on after its failed delivery, it is still pending
 after the flush, and the check fails. -/
 def processChecks (services : Job.Services) : List Check :=
   [jobWhoseChildSleepsCheck services, runLibraryTakeIdCheck services,
-    runLibraryTakeCompletesCheck services, contentLengthReadCheck services,
+    runLibraryTakeIdUnderRegisterCheck services, runLibraryTakeCompletesCheck services,
+    contentLengthReadCheck services,
     { name :=
         "a run with a time limit that ends well inside it, once taken, leaves no run in the table of time limits and its alarm disarmed: the table of waits is as it was"
       run :=
