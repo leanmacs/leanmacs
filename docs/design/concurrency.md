@@ -1455,6 +1455,23 @@ inferred waits (`Ffi.awaitWaiting`; `lean/Editor/InferredWait.lean`).
   task's start resolves a counter; nothing is decided by a task that does
   not start.
 
+**Wait on the service's own completion, never a collaborator's record of a
+step inside it.** A test decides on the event the service under test raises
+once it has finished its own work (a flush, a reply, a job's end), not on a
+fake collaborator's record of a step inside that work. The fake process
+service records a reap inside `child.wait()`, before the service's waiter
+removes a cancelled child's run, so a test that waits on the reap can still
+find the run held (`editor-process`'s
+`a_cancelled_streaming_child_is_held_until_its_waiter_removes_it_and_a_flush_waits_for_the_removal`
+holds the waiter between the two; editor-watch's registration flush,
+a37140be and 22c98215, was the same mistake). Where the service has such an
+event, use it, adding no API: editor-ffi's content-length kill test waits on
+`Service::flush`, which completes only once the run is removed. On the
+producer's side, a wait for a post ends on the producer's last post as a
+failure naming what it saw, so a regression fails at once and not on the
+hang guard (acp's AC4, `Posts.reach`, ends on the session job's `refused …`
+or `ended …`).
+
 **What a test may still wait on time for.** Three things, each a value of
 its own type, so a bound says which it is and a bare number of
 milliseconds does not compile (AGENTS.md, "Deterministic concurrency in
