@@ -2,7 +2,9 @@ import Editor.Job.Fake
 import Editor.Job.Runner
 import Editor.RealHost
 import Editor.Test.Jobs
+import Editor.Test.Linked.Host
 import Editor.Test.Linked.Jobs
+import Editor.Test.Linked.Keys
 import Editor.Test.Linked.Services
 import Editor.Test.Models
 import Lsp.Diagnostics.Shown
@@ -10,6 +12,8 @@ import Lsp.Hover
 import Lsp.Positions
 import Lsp.Real
 import LspTest.Check
+import LspTest.Linked.Support.Scene
+import LspTest.Linked.Support.Stage
 
 /-!
 # Linked tests: lsp's library on the real `lake serve`
@@ -49,16 +53,24 @@ wrappers alone.
   row with one mark there, `i` in `diagnostic-mark.info`; and the session
   ends `shutDown`. The underline's dotted style is the theme's, held by the
   shipped themes' checks.
-- **A third check** opens `Hover.lean` (`def total : Nat := Array.foldl (·
-  + ·) 0 #[1, 2, 3]`) the same way (`lakeHoverWork`) and, once it is
-  checked, asks a hover at line 0, character 27, inside `foldl`, posts the
-  hover's number and loops until its answer, posted as `hovered <request>
-  <contents>`: the answer is not empty; the float's text rule
-  (`Lsp.Hover.floatText`) puts bytes holding `Array.foldl` and `(init : β)`,
-  its signature, under its `text.code-block` spans, whatever the width at
-  which Lean wraps it; and the session ends `shutDown`. With the stepped
-  check of `K` over the fake's answer in the same shape, it meets
-  phase 8's criterion on the real server at `floatText`.
+- **A third check** is the editor's own path, end to end: a host stepped
+  on the check's thread over the stage of
+  `LspTest/Linked/Support/Stage.lean`, whose jobs run on Lean's pool over
+  the real services (`withLakeHost`: the library's file service, the
+  services' timers and process service, and the package services the edge
+  builds, so its session is lsp's library on the real `lake serve`), with
+  a package registering `lakeServer` after lsp's, so the toolchain's server
+  wins. It opens `Hover.lean` (`def total : Nat := Array.foldl (· + ·) 0
+  #[1, 2, 3]`), reads the session's state until it is `checked`, puts the
+  cursor at byte 27, inside `foldl` (row 0, character 27, ASCII up to
+  there), presses `K` and reads the scene until a second view opens:
+  `lsp-hover` asked the server, `lsp-events` handed the answer to the
+  hover's verdict and the float opened. The float's view holds
+  `Array.foldl` and `(init : β)`, its signature, its decorations hold
+  `text.code-block`, and the stage's float probe says it is beside the
+  cursor. Each read is made again only at a post to the host's queue
+  (`lakeShown`), an event, never after a time. It meets phase 8's
+  criterion on the real server.
 - **What must hold** of the first: the start answers the encoding UTF-16, which Lean's
   server leaves to the protocol's default; some diagnostics event of
   `Main.lean` at version 1 holds one diagnostic, an error, whose range
@@ -68,8 +80,8 @@ wrappers alone.
   the library and the process service have finished what was handed to
   them.
 
-Each wait is on an event (the job's outcome, a flush's end), the kit's
-patience a hang guard. What the crate makes of each message is pinned by
+Each wait is on an event (the job's outcome, a flush's end, a post to the
+host's queue), the kit's patience or the host's guard a hang guard. What the crate makes of each message is pinned by
 its fixtures (`rust/tests/replay.rs`), which reproduce this server's shapes;
 this check shows the crate and the server the toolchain ships agree.
 -/
@@ -132,25 +144,6 @@ def lakeItems : LspApi.Event → Array String
       s!"item {path} {repr version} {Lsp.Reported.severityWord item.severity} {range.start.line} {range.start.character} {range.stop.line} {range.stop.character} {item.message.replace "\n" "\\n"}"
   | _ => #[]
 
-/-- A hover event's contents in a few words, as the session job posts them
-after the event: `hovered <request> <contents>`, the contents' line breaks
-as `\n`. -/
-def lakeHovered : LspApi.Event → Array String
-  | .hover request _ contents _ => #[s!"hovered {request} {contents.replace "\n" "\\n"}"]
-  | _ => #[]
-
-/-- The contents the words of a hover event of `request` say
-(`lakeHovered`), if they say them. -/
-def lakeHoveredOf (request : Nat) (words : String) : Option String := do
-  let head := s!"hovered {request} "
-  guard (words.startsWith head)
-  return (words.drop head.length).toString.replace "\\n" "\n"
-
-/-- Whether `event` is the answer to the hover `request`. -/
-def isHoverOf (request : Nat) : LspApi.Event → Bool
-  | .hover of .. => of == request
-  | _ => false
-
 /-- The diagnostic an item's words say (`lakeItems`), of `path` at `version`,
 if they say one. -/
 def lakeItemOf (path : String) (version : Option Nat) (words : String) : Option LspApi.Diagnostic :=
@@ -185,7 +178,7 @@ def lakeUntil (session : Nat) (stop : Array LspApi.Event → Bool) (budget : Nat
     | .ok batch =>
       for event in batch.events do
         lakeRecord (lakeSaid event)
-        for words in lakeItems event ++ lakeHovered event do
+        for words in lakeItems event do
           lakeRecord words
       modify (· ++ batch.events)
       if stop (← get) then
@@ -222,21 +215,6 @@ def lakeWork (server : LspApi.Server) (directory path text : String)
       let (last, _) ← (lakeUntil started.session (·.any (· matches .ended _)) 1024).run #[]
       return diagnosed && after && ended.toOption.isSome && last
 
-/-- The session job of the hover: `lakeWork`, which, once the document is
-checked, asks the hover of `path` at `position`, posts `asked <request>`,
-and loops until the answer of that number. -/
-def lakeHoverWork (server : LspApi.Server) (directory path text : String)
-    (position : LspApi.Position) : JobM Bool :=
-  lakeWork server directory path text fun session => do
-    match ← LspApi.Job.hover session path position with
-    | .error refusal =>
-      lakeRecord s!"refused {refusal.describe}"
-      return false
-    | .ok asked =>
-      lakeRecord s!"asked {asked.request}"
-      let (answered, _) ← (lakeUntil session (·.any (isHoverOf asked.request)) 1024).run #[]
-      return answered
-
 /-- What the session job posted, oldest first. -/
 def lakePosts (words : IO.Ref (Array String)) (invocation : Invocation) : BaseIO Unit := do
   let [.str word] := invocation.arguments | return
@@ -263,12 +241,78 @@ def copyProject (directory : System.FilePath) : IO String := do
         (← IO.FS.readFile (("tests" : System.FilePath) / "lake-project" / name))
   return (← IO.FS.realPath directory).toString
 
-/-- The checks of the crate on the real `lake serve` under `sysroot`, over
-`services`, whose pump is running, and the package services `packages`: the
-edge's for lsp's packages (`Editor.Headless.packageServices`), which the
-linked test's root hands in. -/
-def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
-    (packages : Job.PackageServices) : List Check :=
+/-- A package that registers `lakeServer` under `sysroot`, after lsp's, so
+the toolchain's `lake serve` is the server of `lean` its sessions start
+(`LspApi.Server.choose`, the latest registered winning). -/
+def lakeServerPackage (sysroot : String) : Package :=
+  { name := "lsp-test-lake", setup := Extension.add (lakeServer sysroot) }
+
+/-- The mark of `withLakeHost`: it hands a host the library's real
+services (`Editor/RealHost.lean`). -/
+def withLakeHost.realHost : RealHost :=
+  .service
+
+/-- Runs `check` against a host stepped on the check's thread over the
+stage of `LspTest/Linked/Support/Stage.lean` (`stagePackages packages
+extra`), made over `services`' table of waits, whose pump is running, and
+whose jobs run on Lean's pool over real services: the library's file
+service over the stage's own snapshots, `services`' timers and process
+service, and the package services `crates`, the edge's for lsp's packages.
+So a session is lsp's library on a real child. Its clock and watches are
+the stage's fakes, which nothing here waits on. -/
+def withLakeHost (context : Editor.Test.Linked.HostContext) (services : Editor.Test.Linked.Services)
+    (crates : Job.PackageServices) (packages extra : Array Package)
+    (check : Editor.Test.Linked.Session → IO Bool) : IO Bool := do
+  let stage ←
+    Editor.Test.Linked.Stage.new context context.elaborator (Editor.Test.Linked.memorySource [])
+        { packages := stagePackages packages extra } (waits := some services.completions)
+  let collaborators := stage.collaborators
+  let stage :=
+    { stage with
+      realServices := true
+      collaborators :=
+        { collaborators with
+          services :=
+            { collaborators.services with
+              timers := services.jobs.timers
+              files :=
+                Job.realFiles services.completions collaborators.published.reader collaborators.held
+              processes := services.jobs.processes, packages := crates } } }
+  Editor.Test.Linked.onStage stage fun drive stage =>
+      check (Editor.Test.Linked.Session.ofStage drive "/" stage)
+
+/-- Reads `read` of the host stepped on the check's thread over real
+services, and again at each post to its queue, until `done` holds of what it
+read: whether it did, and what it read last. Each read drains the queue (a
+request asked and settled), and the next is made only once a post has come
+since, an event, never after a time; at most `budget` reads. -/
+def lakeShown {α : Type} [Inhabited α] (session : Editor.Test.Linked.Session) (read : IO α)
+    (done : α → Bool) (budget : Nat := 100000) : IO (Bool × α) := do
+  let some queue := session.queue | return (false, default)
+  let mut seen := default
+  for _ in [0:budget] do
+    seen ← read
+    if done seen then
+      return (true, seen)
+    let arrived ← queue.arrived
+    -- A post that came after the read and before the wait was armed is in
+    -- the queue: the next read takes it.
+    if (← queue.size) == 0 then
+      -- hang guard: the next post to the host's queue; only a hang reaches
+      -- the bound.
+      if (← Job.awaitWithin Editor.Test.Linked.hangGuard arrived).isNone then
+        return (false, seen)
+  return (false, seen)
+
+/-- The checks of the crate on the real `lake serve` under `context`'s
+sysroot, over `services`, whose pump is running, the package services
+`crates`, the edge's for lsp's packages (`Editor.Headless.packageServices`),
+and `packages`, lsp's (`Lsp.packages`), which the linked test's root hands
+in. -/
+def lakeServeChecks (context : Editor.Test.Linked.HostContext)
+    (services : Editor.Test.Linked.Services) (crates : Job.PackageServices)
+    (packages : Array Package) : List Check :=
+  let sysroot := context.sysroot
   [{  name :=
         "the real crate on lake serve, through the process service: a didOpen of a file with one type error is answered by a diagnostics event holding that error at its line, and the end shuts the server down"
       run :=
@@ -279,7 +323,7 @@ def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
           let recorder ← Job.FakeRecorder.new
           let runner : Job.Services :=
             { services.jobs with
-              packages, recorder := recorder.recorder }
+              packages := crates, recorder := recorder.recorder }
           let words ← IO.mkRef #[]
           let session ←
             Job.spawn runner (reporting fun _ => lakeWork (lakeServer sysroot) directory path text)
@@ -312,7 +356,7 @@ def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
           let recorder ← Job.FakeRecorder.new
           let runner : Job.Services :=
             { services.jobs with
-              packages, recorder := recorder.recorder }
+              packages := crates, recorder := recorder.recorder }
           let words ← IO.mkRef #[]
           let session ←
             Job.spawn runner (reporting fun _ => lakeWork (lakeServer sysroot) directory path text)
@@ -349,48 +393,34 @@ def lakeServeChecks (sysroot : String) (services : Editor.Test.Linked.Services)
           saw (ended == .finished true && information.size == 1 && shown && shutDown)
               s!"ended {repr ended}, posts {words}, drawn {repr drawn}" },
     { name :=
-        "a session on the real lake serve answers a hover on Array.foldl with its signature, which lsp floats in text.code-block"
+        "K on Array.foldl, on a host whose session is the real lake serve, floats its signature beside the cursor in text.code-block"
       run :=
-        Editor.Test.Linked.withFiles services.jobs (targets := [.processes]) fun temporary => do
+        Editor.Test.Linked.withFiles services.jobs (targets := [.files, .processes])
+          fun temporary => do
           let directory ← copyProject temporary
           let path := s!"{directory}/Hover.lean"
-          let text ← IO.FS.readFile path
-          let recorder ← Job.FakeRecorder.new
-          let runner : Job.Services :=
-            { services.jobs with
-              packages, recorder := recorder.recorder }
-          let words ← IO.mkRef #[]
-          -- Inside `foldl`, which starts at character 25 of `def total : Nat
-          -- := Array.foldl …`, ASCII up to there.
-          let session ←
-            Job.spawn runner
-                (reporting fun _ =>
-                  lakeHoverWork (lakeServer sysroot) directory path text
-                    { line := 0, character := 27 })
-                (pure ()) (posted := lakePosts words)
-          let ended ← lakeEndedOf session
-          let words ← words.get
-          let request :=
-            words.findSome? fun (said : String) =>
-              if said.startsWith "asked " then (said.drop 6).toString.toNat? else none
-          let contents :=
-            (request.bind fun number => words.findSome? (lakeHoveredOf number)).getD ""
-          -- The real server's answer through the float's text rule: the bytes
-          -- under its code spans hold the signature, whatever the width at
-          -- which Lean wraps it.
-          let (floated, spans) := Lsp.Hover.floatText contents
-          let code :=
-            "\n".intercalate
-              (spans.toList.map fun span =>
-                (String.fromUTF8? (floated.toUTF8.extract span.start span.stop)).getD "")
-          let holds (part : String) : Bool := (code.splitOn part).length > 1
-          let shutDown := words.back? == some s!"ended {repr LspApi.Stop.shutDown}"
-          saw
-              (ended == .finished true && !contents.isEmpty &&
-                spans.all (·.face == Lsp.Hover.codeFace) &&
-                holds "Array.foldl" &&
-                holds "(init : β)" &&
-                shutDown)
-              s!"ended {repr ended}, posts {words}, code {code.quote}" }]
+          withLakeHost context services crates packages #[lakeServerPackage sysroot] fun session =>
+              do
+              session.resize shownFrame.1 shownFrame.2
+              session.ask [.reload, .open path]
+              let (checked, state) ←
+                lakeShown session (probe session) (says · s!"session lean {directory} checked")
+              unless checked do
+                return ← saw false s!"the session was never checked: {state}"
+              -- Inside `foldl`, which starts at byte 25 of `def total : Nat :=
+              -- Array.foldl …`, ASCII up to there.
+              sendEx session s!"{gotoName} 27"
+              unless ← session.settle do
+                return false
+              session.pressKeys (Editor.Test.Linked.keysOf "K")
+              let (floated, views) ← lakeShown session (viewLines session) (·.size == 2)
+              let float := views[1]?.getD ""
+              let decorations := lineOf (← session.sceneLines) s!"decorations {floatId views}: "
+              let probed ← floatProbe session
+              saw
+                  (floated && says float "Array.foldl" && says float "(init : β)" &&
+                    says decorations s!"{Lsp.Hover.codeFace.name} " &&
+                    says probed "buffer yes; minors [lsp-float]; kept yes; at 0 27; beside yes")
+                  s!"state {state}; views {views}; {decorations}; probe {probed}" }]
 
 end LspTest.Linked

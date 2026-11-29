@@ -71,7 +71,9 @@ binding (`Lsp/Real.lean`'s module docs):
   edge builds from lsp's packages (`Editor.Headless.packageServices
   Lsp.packages`, named here as only this root may import the headless
   host; `LspTest.Linked.lakeServeChecks`,
-  `LspTest/Linked/Lsp/Real/LakeServe.lean`);
+  `LspTest/Linked/Lsp/Real/LakeServe.lean`), and, handed `Lsp.packages`
+  too, `K`'s hover floated by a host stepped on the check's thread whose
+  session is that library on the real `lake serve`;
 
 and says so. Its checks are a check set (`LspTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
@@ -100,9 +102,9 @@ abbrev LspTest.Linked.Context :=
 diagnostics' checks, the navigation's checks and the hover's checks over
 `Lsp.packages` and the load's checks in a plain group each, the contract's one check in the group of
 `LspTest/Linked/Lsp/Real/Contract.lean`, and the check on `lake serve` in
-the group of `LspTest/Linked/Lsp/Real/LakeServe.lean`, over the sysroot the
-context was made with and the package services the edge builds from lsp's
-packages. -/
+the group of `LspTest/Linked/Lsp/Real/LakeServe.lean`, over the context,
+its sysroot among it, the package services the edge builds from lsp's
+packages, and `Lsp.packages`. -/
 def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTest.Check) :=
   [.plain fun (context, _) => LspTest.Linked.sessionChecks context Lsp.packages,
     .plain fun (context, _) => LspTest.Linked.diagnosticsShownChecks context Lsp.packages,
@@ -113,8 +115,8 @@ def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTe
       fun (_, services) => LspTest.Linked.contractChecks services,
     .wired "LspTest.Linked.Lsp.Real.LakeServe" wiringSet.LspTest.Linked.Lsp.Real.LakeServe
       fun (context, services) =>
-      LspTest.Linked.lakeServeChecks context.sysroot services
-        (Editor.Headless.packageServices Lsp.packages)]
+      LspTest.Linked.lakeServeChecks context services (Editor.Headless.packageServices Lsp.packages)
+        Lsp.packages]
 
 /-- Runs the checks `mode` selects from the check set
 (`Editor.CheckGroup.select`) with the hosts' context, made with
@@ -135,7 +137,7 @@ private def LspTest.Linked.runSelected (sysroot oleans : String) (mode : Editor.
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        s!"lsp linked test: the language sessions hold on the stepped host over lsp-api's fake, lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, an #eval's value among them, each request completed through the completion queue, and the diagnostics are shown, moved to and listed and the hover floated on the stepped host"
+        s!"lsp linked test: the language sessions hold on the stepped host over lsp-api's fake, lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, an #eval's value among them, each request completed through the completion queue, and the diagnostics are shown, moved to and listed and the hover floated on the stepped host and on a host whose session is the real lake serve"
   (← IO.getStdout).flush
   let stopped ← services.stop
   unless stopped do

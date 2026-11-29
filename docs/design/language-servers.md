@@ -1037,8 +1037,9 @@ cursor's UTF-16 position; an empty answer says `no information`; a move, an
 edit and the quit role close the float; and an answer after a move opens
 nothing. The real server by the wiring check on `lake serve`
 (`LspTest/Linked/Lsp/Real/LakeServe.lean`, over
-`tests/lake-project/Hover.lean`): a hover on `Array.foldl` is answered, and
-the float's text rule puts its signature in `text.code-block`. The
-criterion's "`K` on the real server shows a float" is met in those two
-pieces, which meet at `floatText`: a wired check cannot press `K`, since
-the stepped stage's service is the fake.
+`tests/lake-project/Hover.lean`), end to end: a host stepped on the check's
+thread over the same stage, whose jobs run on the real file service,
+timers, process service and lsp's library (`withLakeHost`), opens the
+file, waits for its session to be checked, presses `K` on `Array.foldl`,
+and the float opens beside the cursor holding its signature, in
+`text.code-block`.

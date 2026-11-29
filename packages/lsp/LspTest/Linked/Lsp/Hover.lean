@@ -52,13 +52,6 @@ def hoverHere (session : Session) : IO Unit := do
   session.pressKeys (keysOf "K")
   settled session
 
-/-- The id of the float's view, read from the second view line, `view <id>
-…`, or `?` with none. -/
-def floatId (views : Array String) : String :=
-  match views[1]? with
-  | some line => ((line.drop 5).takeWhile (· != ' ')).toString
-  | none => "?"
-
 /-- The checks of the hover through the stepped host, over `packages`, the
 packages the root hands in (`Lsp.packages`). -/
 def hoverShownChecks (context : HostContext) (packages : Array Package) : List Check :=
