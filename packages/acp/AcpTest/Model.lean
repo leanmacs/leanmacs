@@ -3,6 +3,7 @@ import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
 import AcpTest.Acp.Conversation.Navigate
 import AcpTest.Acp.Conversation.Redraw
+import AcpTest.Acp.Conversation.References
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.State
@@ -66,6 +67,12 @@ test modules and runs their checks:
   of one text rendered alike, what `kept` reads, and an agent's `file:`
   links made locations, never URLs for the system opener
   (`Acp/Conversation/Rendered.lean`);
+- `referencesChecks`: every URL target of an agent's description made the
+  open-url command with its destination, every other target kept; a tool
+  output row's references resolved against the root at the row's offsets,
+  a URL guarded, a relative one unlinked with no root, a bare `file:` URL
+  not linked; and the confirmation's label and the answers that confirm
+  (`Acp/Conversation/References.lean`);
 - `permissionPolicyChecks`: a policy's decisions on a batch
   (`Acp/Permissions/Policy.lean`);
 - `queueChecks`: the queue of a project's pending permission requests, its
@@ -91,6 +98,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.redrawChecks ++
     AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
+    AcpTest.referencesChecks ++
     AcpTest.claudeCodeChecks ++
     AcpTest.permissionPolicyChecks ++
     AcpTest.queueChecks ++
