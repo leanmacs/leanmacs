@@ -66,16 +66,19 @@ def eventPointerChecks : List Check :=
             (pointerAt (.wheel (.pixels 0.0 (-2.5))) 1.0 2.0 none).describe ==
               "wheel pixels 0.000000,-2.500000 - 1.000000,2.000000 -") },
     { name :=
-        "a line delta is its notches times the rows per notch, rounded and at least one row, down for a negative y, and keeps no remainder; a horizontal one is no row"
+        "a line delta is its notches times the rows per notch, rounded and at least one row, down for a negative y, and keeps no remainder; a horizontal one, or a NaN or infinite y, is no row"
       run :=
         pure
           (WheelDelta.rows (.lines 0.0 (-1.0)) 3 16 0.0 == (3, 0.0) &&
             WheelDelta.rows (.lines 0.0 1.0) 3 16 0.0 == (-3, 0.0) &&
             WheelDelta.rows (.lines 0.0 (-0.2)) 3 16 0.0 == (1, 0.0) &&
             WheelDelta.rows (.lines 0.0 (-1.0)) 3 16 7.0 == (3, 0.0) &&
-            WheelDelta.rows (.lines 5.0 0.0) 3 16 0.0 == (0, 0.0)) },
+            WheelDelta.rows (.lines 5.0 0.0) 3 16 0.0 == (0, 0.0) &&
+            WheelDelta.rows (.lines 0.0 (0.0 / 0.0)) 3 16 7.0 == (0, 0.0) &&
+            WheelDelta.rows (.lines 0.0 (1.0 / 0.0)) 3 16 7.0 == (0, 0.0) &&
+            WheelDelta.rows (.lines 0.0 (-1.0 / 0.0)) 3 16 7.0 == (0, 0.0)) },
     { name :=
-        "a pixel delta adds -y to the remainder and scrolls its whole rows of the line height, keeping the part row; a reversal cancels, and a line height of 0 is 1"
+        "a pixel delta adds -y to the remainder and scrolls its whole rows of the line height, keeping the part row; a reversal cancels, a line height of 0 is 1, and a NaN or infinite y turns no row and keeps the remainder"
       run :=
         pure
           (WheelDelta.rows (.pixels 0.0 (-10.0)) 3 16 0.0 == (0, 10.0) &&
@@ -84,7 +87,10 @@ def eventPointerChecks : List Check :=
             WheelDelta.rows (.pixels 0.0 (-40.0)) 3 16 0.0 == (2, 8.0) &&
             WheelDelta.rows (.pixels 0.0 20.0) 3 16 0.0 == (-1, -4.0) &&
             WheelDelta.rows (.pixels 0.0 (-2.0)) 3 0 0.0 == (2, 0.0) &&
-            WheelDelta.rows (.pixels 20.0 0.0) 3 16 0.0 == (0, 0.0)) },
+            WheelDelta.rows (.pixels 20.0 0.0) 3 16 0.0 == (0, 0.0) &&
+            WheelDelta.rows (.pixels 0.0 (0.0 / 0.0)) 3 16 7.0 == (0, 7.0) &&
+            WheelDelta.rows (.pixels 0.0 (1.0 / 0.0)) 3 16 7.0 == (0, 7.0) &&
+            WheelDelta.rows (.pixels 0.0 (-1.0 / 0.0)) 3 16 7.0 == (0, 7.0)) },
     { name :=
         "the wheel's keys are written <WheelDown> and <WheelUp>, parse back to them, and with control held are C-<WheelDown>"
       run :=
