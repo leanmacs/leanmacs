@@ -19,7 +19,11 @@ no `cargo` is on it (`cargoOnUserPath?`); a copy of a package's source
 build job's environment over the fixture set's build record
 (`userSetEnvironment`); and a run to its end on the real process port,
 waited for on its completion under a hang guard (`runToEnd`,
-`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`). And a
+`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`). A run
+whose output is past its limit, refused, or not done within its guard
+fails naming its command; past the limit with how it ended and the first
+and last bytes of each stream (`saidKept`, `saidBytes`), and past the
+guard once it is cancelled. And a
 config's lakefile as `install --agents` leaves one that had none
 (`installedConfigLakefile`), made by the editor's own generator and
 `:package-install`'s core-last edit, with the names of its requires
@@ -61,9 +65,57 @@ under the stress loop's load several times that; ten minutes. -/
 def userSetBuildGuard : HangGuard :=
   .on "lake's build of a user's set" 600000
 
-/-- The most bytes of a run's output kept. -/
+/-- The most bytes of a stream of a run's output kept whole. -/
 def userSetOutputLimit : Nat :=
   16777216
+
+/-- How many bytes of each end of a stream past `userSetOutputLimit` a run
+keeps for its failure's message (`runToEnd`): enough of lake's first and
+last lines to say which step it was in and how it failed, 4 KiB. -/
+def userSetOutputEnds : Nat :=
+  4096
+
+/-- A command as a failure's message names it: its program and arguments,
+and its directory. -/
+def saidCommand (command : Process.Command) : String :=
+  s!"`{" ".intercalate (command.program :: command.arguments.toList)}` in {command.directory}"
+
+/-- Where a stream's kept bytes were cut, which decides where a character
+may have been cut in two. -/
+inductive Cut where
+  /-- Not cut: a whole stream. -/
+  | whole
+  /-- A head: cut at its end. -/
+  | head
+  /-- A tail: cut at its start. -/
+  | tail
+
+/-- `bytes` as text for a failure's message, never a panic: as UTF-8 with
+up to three bytes of a character cut in two dropped where `cut` says it was
+cut, the head's end or the tail's start; bytes that still are not UTF-8 are
+said by their count. -/
+def saidBytes (bytes : ByteArray) (cut : Cut := .whole) : String :=
+  let tries : List ByteArray :=
+    match cut with
+    | .whole => [bytes]
+    | .head => (List.range 4).map fun drop => bytes.extract 0 (bytes.size - drop)
+    | .tail => (List.range 4).map fun drop => bytes.extract drop bytes.size
+  match tries.findSome? String.fromUTF8? with
+  | some text => text
+  | none => s!"({bytes.size} bytes that are not UTF-8)"
+
+/-- How a child ended, as a failure's message says it. -/
+def saidExit : Process.Exit → String
+  | .code n => s!"exited with the status {n}"
+  | .signal n => s!"was ended by the signal {n}"
+
+/-- What a run that keeps its ends kept of the stream `name`, as a failure's
+message says it: all of it, or how many bytes it wrote and its first and
+last bytes. -/
+def saidKept (name : String) : Process.Kept → String
+  | .whole bytes => s!"{name}, whole:\n{saidBytes bytes}"
+  | .ends head tail written =>
+    s!"{name}, {written} bytes; its first {head.size}:\n{saidBytes head .head}\n… its last {tail.size}:\n{saidBytes tail .tail}"
 
 /-- Copies the directory `source` into `copy`, each file's bytes, links
 followed, leaving out Lake's and the formatter's own directories. -/
@@ -137,23 +189,39 @@ def userSetEnvironment (record : String) (home : System.FilePath) : Process.Envi
   { unset := PackageSet.clearedVariables
     set := PackageSet.buildIn record ++ #[("PATH", userSetPath), ("HOME", home.toString)] }
 
-/-- Runs `command` through `services`' real process port to its end, waited
-for on its completion within `userSetBuildGuard`: what it wrote and how it
-ended, or how it failed. -/
-def runToEnd (services : Services) (command : Process.Command) : IO (Except String Process.Ran) :=
-  do
-  let request := ProcessRequest.run command userSetOutputLimit
+/-- Runs `command` through `services`' process port to its end, waited for
+on its completion within `guard`, a hang guard: what it wrote and how it
+ended, or a failure that names the command and says what it saw.
+
+It asks for a run that keeps its ends (`ProcessRequest.runEnds`), so a
+stream past `limit` bytes does not throw its output away: the child runs to
+its end, and the failure says how it ended, the limit, and each stream
+whole or by its count and its first and last `ends` bytes (`saidKept`). A
+refusal is named with the command. Such a run is not ended by its limit, so
+past the guard the run is cancelled, which kills its group, and its wait
+withdrawn, before the hang is said: no child of it outlives the check or
+holds the flush its directory waits on (`withFlushedBase`). -/
+def runToEnd (services : Services) (command : Process.Command) (limit : Nat := userSetOutputLimit)
+    (ends : Nat := userSetOutputEnds) (guard : HangGuard := userSetBuildGuard) :
+    IO (Except String Process.Ran) := do
+  let request := ProcessRequest.runEnds command limit ends
   let (id, wait) ← services.completions.register
   services.jobs.processes.start id request
   -- Waited for on the run's own completion; the bound is a hang guard.
-  let ended ← Job.awaitWithin userSetBuildGuard wait.result?
+  let ended ← Job.awaitWithin guard wait.result?
   unless ended == some (some .completed) do
-    return .error s!"the run of {command.program} did not complete: {repr ended}"
+    services.jobs.processes.cancel id
+    services.completions.finish id .cancelled
+    return .error
+        s!"the run of {saidCommand command} did not complete ({repr ended}), so it was cancelled: {guard.hang}"
   match ← services.jobs.processes.take id request with
-  | .ok ran =>
+  | .ok (.whole ran) =>
     return .ok ran
+  | .ok (.over exit stdout stderr) =>
+    return .error
+        s!"the run of {saidCommand command} wrote past its limit of {limit} bytes and {saidExit exit}\n{saidKept "its standard output" stdout}\n{saidKept "its standard error" stderr}"
   | .error error =>
-    return .error error.describe
+    return .error s!"the run of {saidCommand command} was refused: {error.describe}"
 
 /-- The lines a run wrote, standard output's then standard error's. -/
 def ranLines (ran : Process.Ran) : List String :=

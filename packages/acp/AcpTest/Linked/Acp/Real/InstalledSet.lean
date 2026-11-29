@@ -63,7 +63,13 @@ just before. Its directory is removed only once a flush of the process
 service has completed (`Editor.Test.Linked.withFlushedBase`), so nothing
 still runs in it. Each run's completion is waited for on the run itself
 (`Editor.Test.Linked.runToEnd`), the bound a hang guard
-(`Editor.Test.Linked.userSetBuildGuard`).
+(`Editor.Test.Linked.userSetBuildGuard`), past which the run is cancelled.
+A run that fails says what it saw: its command, and, for a refusal, why;
+for output past `Editor.Test.Linked.userSetOutputLimit`, which no longer
+throws the output away, how the child ended and each stream whole or by
+its count and its first and last `Editor.Test.Linked.userSetOutputEnds`
+bytes; so the check's failure (`saw`) names which of `lake update`,
+`lake build :editor` and `editor --probe` it was, and what it wrote.
 
 The linked test runs in the package's directory (`tools/package-set.sh`),
 so acp's source and the repository are found from there.
