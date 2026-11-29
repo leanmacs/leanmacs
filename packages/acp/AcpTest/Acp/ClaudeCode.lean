@@ -72,7 +72,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-follow-call and agent-show-output and no agent-toggle, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-follow-call and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-follow-call, whose next and previous item move between turns, whose localleader p, c, k, ], [ and y prompt, cancel, stop, move between code blocks and copy one, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -82,7 +82,10 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.cancelName, Acp.Conversation.stopName, Acp.Conversation.followCallName,
             Acp.Conversation.showOutputName, Acp.Conversation.openedName,
             Acp.Conversation.eventsName, Acp.Conversation.queueName,
-            Acp.Conversation.queueAnswerName, Acp.Conversation.listName, Acp.Conversation.visitName]
+            Acp.Conversation.queueAnswerName, Acp.Conversation.listName, Acp.Conversation.visitName,
+            Acp.Conversation.nextTurnName, Acp.Conversation.previousTurnName,
+            Acp.Conversation.nextCodeName, Acp.Conversation.previousCodeName,
+            Acp.Conversation.copyCodeName]
         saw
             (refused.isEmpty && commands.all (fun name => (registry.find? name).isSome) &&
               Acp.Conversation.followCallName == "agent-follow-call" &&
@@ -96,7 +99,15 @@ def claudeCodeChecks : List Check :=
                   entry.mode.locals == [("o", Acp.Conversation.visitName)]) &&
               (registry.modes.any fun entry =>
                 entry.mode.name == Acp.Conversation.modeName &&
-                  entry.mode.roles == [(Role.activate, Acp.Conversation.followCallName)]) &&
+                  entry.mode.roles ==
+                      [(Role.activate, Acp.Conversation.followCallName),
+                        (Role.nextItem, Acp.Conversation.nextTurnName),
+                        (Role.previousItem, Acp.Conversation.previousTurnName)] &&
+                    entry.mode.locals ==
+                      [("p", Acp.Conversation.promptName), ("c", Acp.Conversation.cancelName),
+                        ("k", Acp.Conversation.stopName), ("]", Acp.Conversation.nextCodeName),
+                        ("[", Acp.Conversation.previousCodeName),
+                        ("y", Acp.Conversation.copyCodeName)]) &&
               registry.modes.any fun entry =>
                 entry.mode.name == Acp.Permissions.modeName &&
                   entry.mode.locals == [("a", Acp.Conversation.queueAnswerName)])

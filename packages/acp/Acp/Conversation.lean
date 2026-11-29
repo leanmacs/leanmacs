@@ -1,4 +1,5 @@
 import Acp.ClaudeCode
+import Acp.Conversation.Navigate
 import Acp.Conversation.Redraw
 import Acp.Conversation.Rendered
 import Acp.Conversation.State
@@ -60,6 +61,19 @@ its name, so this module imports nothing of the crate's binding
   shows the call `id` of the buffer's conversation whole, for good
   (`Conversation.shownWhole`), rewriting that call's item alone; it
   refuses an id that is no tool call of the conversation.
+- **`agent-next-turn`** and **`agent-previous-turn`**, the mode's
+  `nextItem` and `previousItem`: put the cursor on the first byte of the
+  next turn, or of the one before it, a turn starting at a prompt or a
+  replayed user's message; **`agent-next-code`** and
+  **`agent-previous-code`** (localleader `]` and `[`): the same over code
+  blocks, the fenced blocks of the prompts and messages, revealing the
+  landing; **`agent-copy-code`** (localleader `y`): sets the unnamed
+  register (`Register.unnamedName`) to the code block on the cursor's row,
+  without its fence lines, line-wise, so `p` puts it. None wraps; at
+  either end each says there is no turn or code block after or before the
+  cursor, and off a block the copy says there is none at the cursor. A
+  move is no jump. Where they are is read as `agent-follow-call` reads
+  rows (`Acp/Conversation/Navigate.lean`, `Redraw.startsFor`).
 
 A tool call is folded and unfolded by the core's folds mode
 (`fold-toggle`, the `toggle` role), over the fold the view declares: that
@@ -100,7 +114,8 @@ call keeps its fold's state by its key.
 What the buffer shows is recorded as extents, the bytes and rows of the
 header and of each item (`shownStore`), which the next redraw plans from
 and `agent-follow-call` reads its map of rows from (`Redraw.rowMapFor`, a fresh
-render's when the record is missing or stale); a record that disagrees with
+render's when the record is missing or stale), and the turn and code-block
+commands their items' starts (`Redraw.startsFor`); a record that disagrees with
 the buffer is written whole again. Its prompts and messages are their
 rendered Markdown (`Acp/Conversation/Rendered.lean`): before each write the
 items it writes (`Redraw.renders`) are rendered through the core's
@@ -805,6 +820,115 @@ def showOutputCommand (call : Call) : EditorM Unit := do
   else
     message s!"{showOutputName}: no tool call {id}"
 
+/-! ## Moving around a conversation -/
+
+/-- The name of the command that moves to the next turn, the mode's
+`nextItem`. -/
+def nextTurnName : String :=
+  "agent-next-turn"
+
+/-- The name of the command that moves to the previous turn, the mode's
+`previousItem`. -/
+def previousTurnName : String :=
+  "agent-previous-turn"
+
+/-- The name of the command that moves to the next code block. -/
+def nextCodeName : String :=
+  "agent-next-code"
+
+/-- The name of the command that moves to the previous code block. -/
+def previousCodeName : String :=
+  "agent-previous-code"
+
+/-- The name of the command that copies the code block at the cursor. -/
+def copyCodeName : String :=
+  "agent-copy-code"
+
+/-- Where the turns and the code blocks of the conversation of `call`'s
+buffer are (`Acp/Conversation/Navigate.lean`): the byte each turn starts
+at and each code block's range, read from the record of what the buffer
+shows, or a fresh render's (`Redraw.startsFor`), and the documents the
+buffer keeps; or none, and what `name` says, in a buffer that is no
+conversation's. -/
+def landmarks (name : String) (call : Call) :
+    EditorM (Option (Array Nat × Array (Nat × Nat))) := do
+  let some conversation ← ofCall? name call | return none
+  let kept ←
+    match conversation.buffer with
+    | some index =>
+      Rendered.kept ⟨index⟩ conversation
+    | none =>
+      pure Rendered.none
+  let view ← chosenView
+  let starts := Redraw.startsFor view kept conversation (← shown? conversation.number)
+  return some
+      (Navigate.turnStarts conversation starts, Navigate.codeBlocks view kept conversation starts)
+
+/-- Moves the cursor of `call`'s view to `target`, the first byte of a turn
+or a code block, or says under `name` that there is no `what` `side` the
+cursor. With `reveal`, the folded ranges holding the landing are unfolded
+first. A move is no jump. -/
+def moveTo (name what side : String) (reveal : Bool) (call : Call) (target : Option Nat) :
+    EditorM Unit := do
+  match target with
+  | some offset =>
+    if reveal then
+      call.target.window.buffer.reveal offset
+    Jumps.placeCursor call.target.window.id offset
+  | none =>
+    message s!"{name}: no {what} {side} the cursor"
+
+/-- `agent-next-turn`, the mode's `nextItem`: puts the cursor on the first
+byte of the next turn, or says there is none; it never wraps. -/
+def nextTurnCommand (call : Call) : EditorM Unit := do
+  let some (turns, _) ← landmarks nextTurnName call | return
+  let some head ← Links.headOf call | return
+  moveTo nextTurnName "turn" "after" false call (Navigate.after turns head)
+
+/-- `agent-previous-turn`, the mode's `previousItem`: puts the cursor on the
+first byte of the turn before it, or says there is none. -/
+def previousTurnCommand (call : Call) : EditorM Unit := do
+  let some (turns, _) ← landmarks previousTurnName call | return
+  let some head ← Links.headOf call | return
+  moveTo previousTurnName "turn" "before" false call (Navigate.before turns head)
+
+/-- `agent-next-code`: puts the cursor on the first byte of the next code
+block, shown, or says there is none. -/
+def nextCodeCommand (call : Call) : EditorM Unit := do
+  let some (_, blocks) ← landmarks nextCodeName call | return
+  let some head ← Links.headOf call | return
+  moveTo nextCodeName "code block" "after" true call (Navigate.after (blocks.map (·.1)) head)
+
+/-- `agent-previous-code`: puts the cursor on the first byte of the code
+block before it, shown, or says there is none. -/
+def previousCodeCommand (call : Call) : EditorM Unit := do
+  let some (_, blocks) ← landmarks previousCodeName call | return
+  let some head ← Links.headOf call | return
+  moveTo previousCodeName "code block" "before" true call (Navigate.before (blocks.map (·.1)) head)
+
+/-- `agent-copy-code`: sets the unnamed register (`Register.unnamedName`) to
+the code block on the cursor's row, its rows without its fence lines and
+a final line feed, line-wise, so a put puts it; or says there is no code
+block at the cursor and leaves the register. It writes no text. -/
+def copyCodeCommand (call : Call) : EditorM Unit := do
+  let some (_, blocks) ← landmarks copyCodeName call | return
+  let some head ← Links.headOf call | return
+  let text := call.target.buffer.text
+  let row := (← text.pointOf head).row
+  let lineStart ← text.offsetOf { row, column := 0 }
+  let lineStop ←
+    if row + 1 < (← text.rowCount) then
+      pure ((← text.offsetOf { row := row + 1, column := 0 }) - 1)
+    else text.byteLength
+  match Navigate.codeAt blocks lineStart lineStop with
+  | some block =>
+    let register := Navigate.copied (← text.read) block
+    setRegister Register.unnamedName register
+    let lines := Navigate.copiedLines register
+    message s!"{copyCodeName}: copied {lines} {if lines == 1 then "line" else "lines"}"
+  | none =>
+    message s!"{copyCodeName}: no code block at the cursor"
+
 /-- What closing a buffer does: a queue buffer is dropped from the queue
 store; a conversation buffer's session's job is cancelled, which ends its
 child, its pending tickets audited closed, and its conversation dropped. -/
@@ -820,15 +944,26 @@ def closing (id : BufferId) : EditorM Unit := do
   Permissions.redrawQueues
 
 /-- The conversation buffer's major mode: `activate` follows the location of
-the tool call on the cursor's row, and the localleader's `p`, `c` and `k`
-prompt, cancel and stop. Its tool calls are folded and unfolded by the
-core's folds mode, whose `toggle` goes before this mode's keymaps in a
-buffer with foldable ranges. -/
+the tool call on the cursor's row, `nextItem` and `previousItem` move to
+the next and previous turn, the localleader's `p`, `c` and `k` prompt,
+cancel and stop, and its `]`, `[` and `y` move to the next and previous
+code block and copy the one at the cursor. Its tool calls are folded and
+unfolded by the core's folds mode, whose `toggle` goes before this mode's
+keymaps in a buffer with foldable ranges. -/
 def conversationMode : Editor.Mode :=
-  { name := modeName, roles := [(Role.activate, followCallName)]
-    locals := [("p", promptName), ("c", cancelName), ("k", stopName)]
-    roleDescs := [(Role.activate, "follow the tool call's location")]
-    localDescs := [("p", "prompt the agent"), ("c", "cancel the turn"), ("k", "stop the session")] }
+  { name := modeName
+    roles :=
+      [(Role.activate, followCallName), (Role.nextItem, nextTurnName),
+        (Role.previousItem, previousTurnName)]
+    locals :=
+      [("p", promptName), ("c", cancelName), ("k", stopName), ("]", nextCodeName),
+        ("[", previousCodeName), ("y", copyCodeName)]
+    roleDescs :=
+      [(Role.activate, "follow the tool call's location"), (Role.nextItem, "next turn"),
+        (Role.previousItem, "previous turn")]
+    localDescs :=
+      [("p", "prompt the agent"), ("c", "cancel the turn"), ("k", "stop the session"),
+        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block")] }
 
 /-- The agents list's major mode: the localleader's `o` visits the agent on
 the cursor's row. -/
@@ -864,6 +999,11 @@ def setup : SetupM Unit := do
   commandWith stopName stopCommand
   commandWith followCallName followCallCommand
   commandWith showOutputName showOutputCommand
+  commandWith nextTurnName nextTurnCommand
+  commandWith previousTurnName previousTurnCommand
+  commandWith nextCodeName nextCodeCommand
+  commandWith previousCodeName previousCodeCommand
+  commandWith copyCodeName copyCodeCommand
   commandWith openedName openedCommand
   commandWith eventsName eventsCommand
   commandWith queueName queueCommand
