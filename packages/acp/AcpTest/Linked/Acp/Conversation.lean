@@ -5,8 +5,10 @@ import AcpTest.Linked.Support.Stage
 import AcpTest.Support.View
 import AgentsApiTest.Fake
 import Editor.InputScheme.Test
+import Editor.Markdown.Doc
 import Editor.Process.Model
 import Editor.Test.Linked.Host
+import Editor.Test.Markdown
 
 /-!
 # Linked tests: `Acp/Conversation.lean`
@@ -53,6 +55,16 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   and a config view built from the default with the message field replaced
   (`styled`) renders its span, link and fold into the buffer at the
   message's offsets, restated there by a second batch.
+- **Messages rendered as Markdown** (`renderedChecks`, agent-chat-interface
+  phase 2), on a stage whose syntax tree answers the core's Markdown
+  fixtures (`withConversation`'s `markdown`): a recorded reply sent as one
+  chunk is drawn as the core renders it at the message's place
+  (`test-probe-item-parts`), its table's stops and its link to its
+  destination among it; a reply streamed chunk by chunk renders only its
+  tail, its document's count of block renders the core's chain's after
+  each batch (`test-probe-rendered`) and each batch writing the message
+  alone; and on the default stage, where the parse is refused, a message
+  is its plain text and keeps no document.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -484,6 +496,81 @@ def incrementalChecks (context : HostContext) (packages : Array Package) : List 
                 says changes s!"changes: [{start}-")
               s!"lines {lines}; parts {parts}; again {again}; shown {shown}; changes {changes}" }]
 
+/-- How many block renders the core's own chain over the stream has had
+after its head and after each later chunk: `stream-head.md` rendered from
+its canned layers, then each chunk appended with its tail's
+(`Markdown.Doc.extend`). -/
+def streamCounts : Array Nat :=
+  let head :=
+    Markdown.render {} Editor.Test.Markdown.streamHead.source Editor.Test.Markdown.streamHead.layers
+  let tails :=
+    #[Editor.Test.Markdown.streamTail1, Editor.Test.Markdown.streamTail2,
+      Editor.Test.Markdown.streamTail3]
+  (((Editor.Test.Markdown.streamChunks.extract 1 4).zip tails).foldl
+        (fun docs (chunk, tail) => docs.push (docs.back!.extend chunk tail.layers)) #[head]).map
+    (·.rendered)
+
+/-- The index of the message in a session started by `burstStarted`: after
+the start's note and the prompt. -/
+def messageIndex : Nat :=
+  2
+
+/-- The checks that a conversation's messages are rendered as Markdown in
+its buffer (agent-chat-interface phase 2's criteria 1, 3, 4 and 5 there). -/
+def renderedChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "a recorded reply sent as one chunk is drawn as the core renders it, at the message's place, with its table's stops and its link to its destination"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          let reply := Editor.Test.Markdown.agentReply.source
+          unless ← burstStarted session fake [.event (.chunk (some "msg-1") reply)] do
+            return false
+          let parts ← echoAfter session s!"{itemPartsProbe} 1 {messageIndex}"
+          let rendered ← echoAfter session s!"{renderedProbe} 1 {messageIndex}"
+          unless ← stopped session do
+            return false
+          let stops := (numberAfter parts "stops ").getD 0
+          saw
+              (says parts "item-parts: true" && says parts "url https://agentclientprotocol.com" &&
+                stops ≥ 1 &&
+                says rendered "rendered: 3")
+              s!"parts {parts}; rendered {rendered}" },
+    { name := "a reply streamed chunk by chunk re-renders only its tail"
+      run :=
+        withConversation context packages (Fake.burst 0) (markdown := true) fun session fake _ => do
+          let chunks := Editor.Test.Markdown.streamChunks
+          let some head := chunks[0]? | return false
+          unless ← burstStarted session fake [.event (.chunk (some "msg-1") head)] do
+            return false
+          let first ← echoAfter session s!"{renderedProbe} 1 {messageIndex}"
+          let mut counts := #[numberAfter first "rendered: "]
+          let mut wroteAlone := true
+          for chunk in chunks.extract 1 4 do
+            batched session fake [.event (.chunk (some "msg-1") chunk)]
+            let rendered ← echoAfter session s!"{renderedProbe} 1 {messageIndex}"
+            counts := counts.push (numberAfter rendered "rendered: ")
+            let shown ← echoAfter session s!"{shownProbe} 1"
+            wroteAlone := wroteAlone && says shown s!"wrote [{messageIndex}], header false"
+          let parts ← echoAfter session s!"{itemPartsProbe} 1 {messageIndex}"
+          unless ← stopped session do
+            return false
+          saw (counts == streamCounts.map some && wroteAlone && says parts "item-parts: true")
+              s!"counts {counts}, chain {streamCounts}, wrote alone {wroteAlone}, parts {parts}" },
+    { name :=
+        "on a stage whose parse is refused a message is shown as its plain text and keeps no document"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          unless ← burstStarted session fake (chunks 100) do
+            return false
+          let lines ← conversationLines session
+          let rendered ← echoAfter session s!"{renderedProbe} 1 {messageIndex}"
+          unless ← stopped session do
+            return false
+          saw
+              (lines[7]? == some (String.ofList (List.replicate 100 'x')) &&
+                says rendered "rendered: none")
+              s!"lines {lines}; rendered {rendered}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -671,6 +758,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ [closingCheck context packages] ++
-    incrementalChecks context packages
+    incrementalChecks context packages ++ renderedChecks context packages
 
 end AcpTest.Linked

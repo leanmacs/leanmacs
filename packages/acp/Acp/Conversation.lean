@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation.Redraw
+import Acp.Conversation.Rendered
 import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
@@ -80,7 +81,12 @@ What the buffer shows is recorded as extents, the bytes and rows of the
 header and of each item (`shownStore`), which the next redraw plans from
 and `agent-toggle` reads its map of rows from (`Redraw.rowMapFor`, a fresh
 render's when the record is missing or stale); a record that disagrees with
-the buffer is written whole again. Around each write, a view whose cursor
+the buffer is written whole again. Its prompts and messages are their
+rendered Markdown (`Acp/Conversation/Rendered.lean`): before each write the
+items it writes (`Redraw.renders`) are rendered through the core's
+rendered-markdown view, each item's document kept on the buffer under
+`item <i>` and extended on a chunk, so a streamed reply renders only its
+tail's blocks; a refused parse shows the text as it is. Around each write, a view whose cursor
 is on the last line, or the empty row after it, follows the end; every
 other keeps its cursor's row. Closing it cancels the session's job and
 drops its conversation and its record (`BuffersApi.Closing`).
@@ -228,19 +234,25 @@ def sessionKey (number : Nat) : String :=
 /-- Writes `conversation`'s buffer again (the module docs): what changed
 since `previous`, as the buffer's record says it shows it
 (`Redraw.plan`), or the whole of it with no `previous` or no record
-(`Redraw.whole`), and keeps the record of what it then shows. A view whose
-cursor is on the last line, or the empty row after it, follows the end;
-every other keeps its cursor's row, clamped to the text. -/
+(`Redraw.whole`), and keeps the record of what it then shows. The prompts
+and messages it writes (`Redraw.renders`) are rendered as Markdown first,
+each from the document the buffer keeps for it
+(`Acp/Conversation/Rendered.lean`). A view whose cursor is on the last
+line, or the empty row after it, follows the end; every other keeps its
+cursor's row, clamped to the text. -/
 def redraw (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
   let some index := conversation.buffer | return
   let id : BufferId := ⟨index⟩
   let .ok text ← id.text | return
   let heldLength ← text.byteLength
   let view ← chosenView
+  let record ← shown? conversation.number
+  let rendered ←
+    Rendered.renderItems id conversation (Redraw.renders previous record conversation heldLength)
   let made :=
-    match previous, ← shown? conversation.number with
-    | some before, some shown => Redraw.plan view Rendered.none before shown conversation heldLength
-    | _, _ => Redraw.whole view Rendered.none conversation heldLength
+    match previous, record with
+    | some before, some shown => Redraw.plan view rendered before shown conversation heldLength
+    | _, _ => Redraw.whole view rendered conversation heldLength
   Generated.splice id (made.writes.map fun write => (write.start, write.stop, write.piece))
       (follow := true)
   saveShown made.shown
@@ -722,8 +734,15 @@ def stopCommand (call : Call) : EditorM Unit := do
 def toggleCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? toggleName call | return
   let some row ← Generated.cursorRow call.target.window.id call.target.buffer.text | return
-  let map :=
-    Redraw.rowMapFor (← chosenView) Rendered.none conversation (← shown? conversation.number)
+  -- A fresh render's rows are the buffer's: its prompts and messages as
+  -- the documents its buffer keeps describe them.
+  let kept ←
+    match conversation.buffer with
+    | some index =>
+      Rendered.kept ⟨index⟩ conversation
+    | none =>
+      pure Rendered.none
+  let map := Redraw.rowMapFor (← chosenView) kept conversation (← shown? conversation.number)
   match map[row]? with
   | some (some id) =>
     update conversation.number (·.toggled id)

@@ -9,10 +9,13 @@ import BuffersApiTest.Fake
 import Editor.Api
 import Editor.File.Model
 import Editor.Jumps
+import Editor.Markdown.View
 import Editor.Process.Model
+import Editor.SyntaxTree.Model
 import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
+import Editor.Test.Markdown
 import Editor.Test.Minibuffer
 import Editor.Test.Workspace
 import FilesApiTest.Fake
@@ -164,6 +167,39 @@ def partsProbe : String :=
 def rangesText (ranges : Array (Nat × Nat)) : String :=
   s!"[{", ".intercalate (ranges.toList.map fun (start, stop) => s!"{start}-{stop}")}]"
 
+/-- The name of the check's command that says, in the echo area, how many
+block renders the document kept for the item its second word names, of the
+conversation its first names, has had (`Doc.rendered`): `rendered: <k>`,
+or `rendered: none` when its buffer keeps none. -/
+def renderedProbe : String :=
+  "test-probe-rendered"
+
+/-- The name of the check's command that says, in the echo area, whether
+the buffer's parts over the extent of the item its second word names, of
+the conversation its first names, are exactly the document its buffer
+keeps for it, lowered (`Doc.richText`), its fold keys scoped by the item
+and moved to the item's first byte (`Redraw.Shown.starts`); then the
+item's link targets and its count of stops: `item-parts: <bool>, links
+[<target>, …], stops <k>`, or `item-parts: none`. -/
+def itemPartsProbe : String :=
+  "test-probe-item-parts"
+
+/-- A link's target as a probe says it: `url <url>`, or `location <path>`. -/
+def targetText : LinkTarget → String
+  | .url url => s!"url {url}"
+  | .location path _ _ => s!"location {path}"
+  | _ => "other"
+
+/-- The parts of `rich` that lie in the bytes `start` to `stop`, the text
+left out. -/
+def partsWithin (rich : RichText) (start stop : Nat) : RichText :=
+  let within (first last : Nat) : Bool := start ≤ first && last ≤ stop
+  { spans := rich.spans.filter fun span => within span.start span.stop
+    stops := rich.stops.filter fun at_ => start ≤ at_.offset && at_.offset < stop
+    links := rich.links.filter fun link => within link.start link.stop
+    folds := rich.folds.filter fun fold => within fold.start fold.stop
+    indents := rich.indents.filter fun indent => within indent.start indent.stop }
+
 /-- A record as `test-table` says it:
 `<id>|<sessionId>|<name>|<agent>|<root>|<attention>|<activity>|<ended>`, with
 `-` for none, the attention's word and the activity `nothing`, `unknown`
@@ -190,6 +226,42 @@ def wordsOf (call : Call) : List String :=
   | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
   | _ => []
 
+/-- The conversation, its buffer and the item index the words of `call`
+name: `<conversation> <index>`. -/
+def itemOf? (call : Call) : EditorM (Option (Acp.Conversation × BufferId × Nat)) := do
+  let some [number, index] := (wordsOf call).mapM String.toNat? | return none
+  let some conversation ← Acp.Conversation.conversation? number | return none
+  let some buffer := conversation.buffer | return none
+  return some (conversation, ⟨buffer⟩, index)
+
+/-- The rendered Markdown the buffer of `conversation` keeps for it
+(`Acp.Conversation.Rendered.kept`), or none when it has no buffer. -/
+def keptOf (conversation : Acp.Conversation) : EditorM Acp.Conversation.Rendered := do
+  match conversation.buffer with
+  | some index =>
+    Acp.Conversation.Rendered.kept ⟨index⟩ conversation
+  | none =>
+    return Acp.Conversation.Rendered.none
+
+/-- What `test-probe-item-parts` says of the item at `index` of
+`conversation`, shown in the buffer `id` (`itemPartsProbe`). -/
+def itemPartsText (conversation : Acp.Conversation) (id : BufferId) (index : Nat) :
+    EditorM String := do
+  let some shown ← Acp.Conversation.shown? conversation.number | return "item-parts: none"
+  let some start := shown.starts[index]? | return "item-parts: none"
+  let some extent := shown.items[index]? | return "item-parts: none"
+  let some doc ← id.document? (Acp.Conversation.itemKey index) | return "item-parts: none"
+  let some buffer := (← editorState).buffer? id | return "item-parts: none"
+  let held : RichText :=
+    { spans := buffer.spans, stops := buffer.stops, links := buffer.links, folds := buffer.folds
+      indents := buffer.indents }
+  let within := partsWithin held start (start + extent.bytes)
+  let expected :=
+    { (ConversationView.scope (Acp.Conversation.itemKey index) doc.richText).shift start with
+      text := "" }
+  let targets := within.links.toList.map (targetText ·.target)
+  return s!"item-parts: {within == expected}, links [{", ".intercalate targets}], stops {within.stops.size}"
+
 /-- The check's own package: `test-cursor-to-call`, which reads the
 conversation from acp's store and the call's row from the map of rows
 `agent-toggle` reads (`Acp.Conversation.Redraw.rowMapFor`: the extents
@@ -202,7 +274,11 @@ focused buffer's text revision and its edits since a revision;
 `test-cursor-to-row <row|end>` and `test-probe-cursor`, which place the
 focused view's cursor on a row and say its row; `test-probe-parts [face]`,
 which says the focused buffer's spans, or those of one face, links and
-folds; `test-cursor-to-request <conversation> <ticket>`, which reads
+folds; `test-probe-rendered <n> <index>`, which says how many block
+renders the document kept for an item of the conversation `n` has had;
+`test-probe-item-parts <n> <index>`, which says whether the buffer's parts
+over that item's extent are its kept document's, scoped and moved to its
+place, with its link targets and its count of stops; `test-cursor-to-request <conversation> <ticket>`, which reads
 the focused queue's entries from acp's store and the request's row from its
 render (`Acp.Permissions.rowOf`), and places the cursor there likewise;
 `test-probe`, which says the pending tickets, the turn in flight and
@@ -235,8 +311,8 @@ def probePackage : Package :=
             Acp.Conversation.conversation? number | message "conversation: none"
           let text :=
             AcpTest.textRows
-              (Acp.Conversation.render (← Acp.Conversation.chosenView)
-                  Acp.Conversation.Rendered.none conversation).1
+              (Acp.Conversation.render (← Acp.Conversation.chosenView) (← keptOf conversation)
+                  conversation).1
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
       commandWith showConversation fun call => do
@@ -252,7 +328,7 @@ def probePackage : Package :=
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
           let view ← Acp.Conversation.chosenView
           let map :=
-            Acp.Conversation.Redraw.rowMapFor view Acp.Conversation.Rendered.none conversation
+            Acp.Conversation.Redraw.rowMapFor view (← keptOf conversation) conversation
               (← Acp.Conversation.shown? conversation.number)
           let some row := map.findIdx? (· == some "call-edit-1") | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
@@ -297,13 +373,25 @@ def probePackage : Package :=
       commandWith partsProbe fun call => do
           let some buffer := (← editorState).buffer? call.target.window.buffer
             | message "parts: none"
-          let spans :=
+          let spans : Array Decoration :=
             match wordsOf call with
-            | [face] => buffer.spans.filter (·.face == ⟨face⟩)
+            | [face] => buffer.spans.filter fun (span : Decoration) => span.face == ⟨face⟩
             | _ => buffer.spans
           message
               s!"parts: spans {rangesText (spans.map fun span => (span.start, span.stop))}, links {rangesText (buffer.links.map fun link => (link.start, link.stop))}, folds {rangesText (buffer.folds.map fun fold => (fold.start, fold.stop))}"
       exCommand partsProbe partsProbe (takes := .text)
+      commandWith renderedProbe fun call => do
+          let some (_, id, index) ← itemOf? call | message "rendered: none"
+          match ← id.document? (Acp.Conversation.itemKey index) with
+          | some doc =>
+            message s!"rendered: {doc.rendered}"
+          | none =>
+            message "rendered: none"
+      exCommand renderedProbe renderedProbe (takes := .text)
+      commandWith itemPartsProbe fun call => do
+          let some (conversation, id, index) ← itemOf? call | message "item-parts: none"
+          message (← itemPartsText conversation id index)
+      exCommand itemPartsProbe itemPartsProbe (takes := .text)
       commandWith probeName fun call => do
           let some conversation ←
             Acp.Conversation.ofBuffer? call.target.window.buffer | message "probe: none"
@@ -352,17 +440,31 @@ packages extra`, whose service `agents` is a fake over `script` and whose
 agent's child is `agentChild`. With `state`, the host has that state
 directory, its session journal the recording fake
 (`Stage.recordingJournal`), and the file fake's model holds the directory,
-so nothing real is written. `check` is handed the session, the fake and the
-stage's fakes. -/
+so nothing real is written. With `markdown`, the stage's syntax tree is the
+fake syntax service (`Stage.fakeSyntaxService`) over the model with the
+test grammars and the core's Markdown fixtures' canned answers of a text
+parsed once (`Editor.Test.Markdown.canned`), so a prompt or a message of a
+fixture's text renders as the core renders it; without it the stage's
+default, the real binding, registers no Markdown grammar, and every parse
+is refused. `check` is handed the session, the fake and the stage's
+fakes. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
-    (extra : Array Package := #[]) : IO Bool := do
+    (extra : Array Package := #[]) (markdown : Bool := false) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
         { packages := stagePackages packages extra }
   let model := (state.map files.withDirectory).getD files
   let stage ← stage.stepped model { streams := #[agentChild] } (packageFakes := #[fake.packageFake])
+  let stage ←
+    if markdown then
+      pure
+          (←
+              stage.fakeSyntaxService (model :=
+                  { SyntaxTreeModel.withTestGrammars with once := Editor.Test.Markdown.canned })).1
+    else
+      pure stage
   let stage ←
     match state with
     | some directory =>
