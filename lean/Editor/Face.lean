@@ -79,10 +79,12 @@ and the markup faces (`text.heading.1` to `text.heading.6`, `text.emphasis`,
 which markdown's captures are drawn in (`Highlight.defaultFaces`) and whose
 code faces name the monospace family over the prose face's proportional one
 (`Face.monospaceFamily`, `Face.proseFamily`).
-Layout reads four names by itself:
+Layout reads five names by itself:
 `default`, under every other face; `selection`, which the selections are
-drawn in; `mode-line`, under each field of a view's status line; and
-`echo-area`, the echo in the frame's bottom row. Any other name is whatever
+drawn in; `mode-line`, under each field of a view's status line;
+`echo-area`, the echo in the frame's bottom row; and `preedit`, the input
+method's uncommitted text at the focused view's cursor, which the built-in
+theme underlines in the text's own foreground. Any other name is whatever
 a scene names and a theme or config defines: a name nothing defines sets
 nothing. So a cursor in a face nothing defines has the default face's
 paint, and is drawn in the paper's colour on the paper: it cannot be seen.
@@ -378,7 +380,8 @@ def Palette.theme (palette : Palette) : Theme :=
       defined "mode-line"
         { foreground := some palette.strong, background := some palette.raised
           verticalPadding := some 3 },
-      defined "echo-area" { foreground := some palette.strong, verticalPadding := some 3 }] ++
+      defined "echo-area" { foreground := some palette.strong, verticalPadding := some 3 },
+      defined "preedit" { underline := some { style := .single } }] ++
     badges.map (fun (state, accent) => badge state accent) ++
     #[defined "mode-line.buffer" { foreground := some palette.strong, weight := some 700 },
       ink "mode-line.modified" palette.orange, ink "mode-line.changed" palette.red,

@@ -3,7 +3,7 @@ import Editor.Face
 /-!
 # The tests of `shipped-themes`: support: Themes
 
-The badge faces both palettes' checks read. Shared by the test modules under
+The badge, markup and preedit faces both palettes' checks read. Shared by the test modules under
 `ShippedThemesTest/ShippedThemes/`; it holds no checks of its own.
 -/
 
@@ -31,5 +31,11 @@ def markupKept (face : String → Face) : Bool :=
     (face "text.code-span").family == some Face.monospaceFamily &&
     (face "text.code-block").family == some Face.monospaceFamily &&
     face "text.prose" == { family := some Face.proseFamily }
+
+/-- Whether `face` gives the preedit, the input method's uncommitted text,
+what the shared mapping gives it and each shipped theme keeps: one
+underline in the text's own foreground. -/
+def preeditKept (face : String → Face) : Bool :=
+  (face "preedit").underline == some { style := .single }
 
 end ShippedThemesTest

@@ -97,6 +97,7 @@ a later definition's set attributes are over an earlier one's
 | `mode-line.inactive` | lavender on background | the same | Not covered: shared mapping kept |
 | `window-divider` | fg lavender | the same | Not covered: shared mapping kept |
 | `echo-area` | fg foreground, padded 3 | the same | The default face's foreground |
+| `preedit` | single underline in the text's own foreground | the same | Not covered: shared mapping kept |
 | `mode-line.state.normal` | background on renamed, bold | + background on pink (bold kept) | Not covered; pink is the lead accent. A choice |
 | `mode-line.state.insert` | background on added, bold | the same | Not covered: shared mapping kept |
 | `mode-line.state.visual`, `mode-line.state.visual-line` | background on pink, bold | + background on lavender (bold kept) | Not covered. The shared magenta is pink, normal's badge here, so visual takes lavender to differ from it. A choice |

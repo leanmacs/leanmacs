@@ -12,8 +12,9 @@ vocabulary is the list that keeps that from happening to a face the editor
 draws: every shipped theme defines every name in it, and the completeness
 check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
 
-- **What is drawn now.** The four names layout reads by itself (`default`,
-  `selection`, `mode-line`, `echo-area`; `crates/editor-layout/src/face.rs`),
+- **What is drawn now.** The five names layout reads by itself (`default`,
+  `selection`, `mode-line`, `echo-area`, `preedit`;
+  `crates/editor-layout/src/face.rs`),
   the cursor face a scheme that names none draws in (`cursor`,
   `InputScheme.Report`), the shipped Vim scheme's cursor face and mode-line
   badge face of each of its states (`Vim.cursorFace`, `Vim.stateFace`;
@@ -153,6 +154,9 @@ def vocabulary : Array Entry :=
         meaning := "Under each field of a view's status line, read by layout itself." },
       { name := ⟨"echo-area"⟩
         meaning := "The echo area in the bottom row of the frame, read by layout itself." },
+      { name := ⟨"preedit"⟩
+        meaning :=
+          "The input method's uncommitted text, drawn at the focused view's cursor, read by layout itself." },
       { name := ⟨"cursor"⟩, cursor := true
         meaning :=
           "The cursor of a scheme that names no cursor face of its own, such as the test scheme (`InputScheme.Report`)." },

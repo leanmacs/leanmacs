@@ -72,6 +72,7 @@ def solarizedChosen (theme : Theme) (c : ShippedThemes.Solarized.Colours) : Bool
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&
+    preeditKept face &&
     (face "syntax.comment").slant == some .italic &&
     (face "review-unexamined").underline == some { style := .single, color := some c.orange }
 

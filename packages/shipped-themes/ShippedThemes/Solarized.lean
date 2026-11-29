@@ -62,6 +62,7 @@ dark names, and `+` marks a definition appended after the shared ones
 | `mode-line.inactive` | base01 on base03 | + base0 on base03 | Emacs `mode-line-inactive` fg base0. Its bg base02 is not followed: here `selected` is `raised`, base02, so the selected window's bar (`mode-line.active`) would not differ, and it must (`Themes.problems`, `modeLinesAlike`). The paper, base03, is a choice |
 | `window-divider` | fg base01 | fg base01 | Neither theme is read for one. The shared mapping is kept: a faint line |
 | `echo-area` | fg base1, padded 3 | + fg base0 (padding kept) | Emacs and Vim draw messages in the default face (Vim `Normal` base0) |
+| `preedit` | single underline in the text's own foreground | the same | Neither theme has one. The shared mapping is kept |
 | `mode-line.state.normal` | base03 on blue, bold | base03 on blue, bold | lualine.nvim `solarized_dark` section `a` of `normal` (below) |
 | `mode-line.state.insert` | base03 on green, bold | base03 on green, bold | lualine.nvim `solarized_dark` `insert` |
 | `mode-line.state.visual`, `mode-line.state.visual-line` | base03 on magenta, bold | base03 on magenta, bold | lualine.nvim `solarized_dark` `visual`, which Vim's visual-line state shares |

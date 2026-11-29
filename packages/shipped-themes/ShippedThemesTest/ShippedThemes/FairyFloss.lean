@@ -74,6 +74,7 @@ def fairyFlossChosen (theme : Theme) (c : ShippedThemes.FairyFloss.Colours) : Bo
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&
+    preeditKept face &&
     (face "syntax.comment").slant == some .upright &&
     (face "syntax.type").slant == some .italic &&
     (face "review-unexamined").underline == some { style := .single, color := some c.peach }

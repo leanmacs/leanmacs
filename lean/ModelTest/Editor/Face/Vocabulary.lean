@@ -121,11 +121,14 @@ def faceVocabularyChecks : List Check :=
             ["text.emphasis", "text.strong", "text.code-span", "text.code-block", "text.link",
               "text.quote", "text.list-marker", "text.table-header", "text.prose"]
         pure (markup.all fun name => Face.vocabularyNames.contains ⟨name⟩) },
-    { name := "the vocabulary lists the four names layout reads by itself"
+    { name := "the vocabulary lists the five names layout reads by itself"
       run :=
         pure
-          (["default", "selection", "mode-line", "echo-area"].all fun name =>
+          (["default", "selection", "mode-line", "echo-area", "preedit"].all fun name =>
             Face.vocabularyNames.contains ⟨name⟩) },
+    { name :=
+        "the built-in theme underlines the preedit with a single line in the text's own foreground"
+      run := pure ((Theme.builtin.merged ⟨"preedit"⟩).underline == some { style := .single }) },
     { name :=
         "the vocabulary lists the faces declared ahead of the features that draw them: syntax captures, diff, gutter, search, review, an inactive mode line and a block header"
       run :=
