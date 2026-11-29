@@ -293,6 +293,40 @@ def runTimeLimitOutlivesCheck (services : Job.Services) : Check :=
         let reaped ← Editor.Test.Linked.childrenReapedTo services before
         return outcome == .finished true && disarmed && reaped }
 
+-- inferred-waits W18: stays (an adapter's contract over the real service, whose count is its subject)
+set_option linter.inferredWait false in
+/-- A check of `processChecks`, a declaration of its own so that the allow
+above it covers it alone. -/
+def contentLengthReadCheck (services : Job.Services) : Check :=
+  { name :=
+      "a read through the job port of a Content-Length child that wrote one message and sleeps ends it as failed, and the library has killed it at that read: once reaped, nothing is pending that was not before"
+    run := do
+      Editor.Test.Linked.withFiles services (targets := [.processes]) fun directory => do
+          let processes := services.processes
+          let before ← Ffi.processesPending
+          let start :=
+            ProcessRequest.start
+              (JobContract.sh directory s!"{JobContract.messageScript}; exec /bin/sleep 600")
+              { stdout := .contentLength, bound := 64 }
+          let (opening, opened) ← services.completions.register
+          try
+            processes.start opening start
+            discard <| hangGuarded "the open's completion" opened.result?
+            let started : Except ProcessError Process.Id ← processes.take opening start
+            let .ok child := started | return false
+            let read := ProcessRequest.read child
+            let (reading, delivered) ← services.completions.register
+            processes.start reading read
+            discard <| hangGuarded "the read's completion" delivered.result?
+            let delivery : Except ProcessError Process.Delivery ← processes.take reading read
+            let failed := delivery matches .ok { stdout := .bytes _, ended := some (.failed _), .. }
+            -- A flush waits for a child cancelled before it, never for a
+            -- live one: one the read left running is still pending.
+            let reaped ← Editor.Test.Linked.childrenReapedTo services before
+            return failed && reaped
+          finally
+            discard <| Ffi.processesCancel opening }
+
 /-- What only the real process service can show: that cancelling a job
 whose child is running kills the child, which the service then reaps; and
 that a run the library does not take is refused at once by the adapter,
@@ -318,10 +352,17 @@ limit, cancelled before it, and timed out. Seen to bite once by hand, on
 2026-11-16: without the disarming in the take, the first fails, its alarm
 left in the table of waits; without the take and disarming in `cancel`, the
 second fails; and with a timed-out run put back in the table at its take,
-the third fails. -/
+the third fails.
+
+`contentLengthReadCheck` reads a child opened with `Content-Length` framing
+through the port, as a job would, and finds the library has killed it at
+that read (`editor-ffi`'s `taken_stream`), not at the job's end. Seen to
+bite once by hand, on 2026-11-28: with the cancel in `taken_stream` taken
+out, the child sleeps on after its failed delivery, it is still pending
+after the flush, and the check fails. -/
 def processChecks (services : Job.Services) : List Check :=
   [jobWhoseChildSleepsCheck services, runLibraryTakeIdCheck services,
-    runLibraryTakeCompletesCheck services,
+    runLibraryTakeCompletesCheck services, contentLengthReadCheck services,
     { name :=
         "a run with a time limit that ends well inside it, once taken, leaves no run in the table of time limits and its alarm disarmed: the table of waits is as it was"
       run :=

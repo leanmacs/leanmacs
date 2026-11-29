@@ -26,6 +26,11 @@ init.defaultBranch=main init r`: `printf '1\n2\n3\n' > a.txt`, committed
 author `Bé Two` at `@1767312000 +0000`; `g merge --no-ff side -m 'merge
 side'` at `@1767398400 +0000`; then the line `four` added and committed
 `add four` at `@1767484800 +0000`.
+
+The full-message fixture is of that repository too: a second merge of
+`change two` and `side`, made from the merge's tree with `g commit-tree
+<tree> -p HEAD^1 -p HEAD^2 -F <file>` at `@1767398400 +0000`, the file
+holding `merge side`, an empty line, `Its body,` and `kept.`.
 -/
 
 namespace VersionControlTest
@@ -114,6 +119,17 @@ def rangeDiffFixture : String :=
     "     +8\n" ++
     "     +9\n" ++
     "-:  ------- > 3:  882f272 add y\n"
+
+/-- What `git cat-file commit <id>` printed of the full-message fixture's
+merge: its headers, two `parent` lines among them, an empty line and its
+message, a body after its subject. -/
+def commitObjectFixture : String :=
+  "tree ace8c6fae44a4a6300bd5a8ad6911ed1096057eb\n" ++ s!"parent {twoId}\n" ++
+    s!"parent {sideId}\n" ++
+    "author a <a@example.com> 1767398400 +0000\n" ++
+    "committer a <a@example.com> 1767225600 +0000\n" ++
+    "\n" ++
+    "merge side\n\nIts body,\nkept.\n"
 
 /-- The checks of the readers of git's history
 (`VersionControl/HistoryRead.lean`), on the fixtures. -/
@@ -207,6 +223,21 @@ def versionControlHistoryParserChecks : List Check :=
         pure <|
           refused
               (VersionControl.HistoryRead.parseRangeDiff "1:  5877f59 ? 1:  f96f53a p\n".toUTF8) &&
-            refused (VersionControl.HistoryRead.parseRangeDiff "what\n".toUTF8) }]
+            refused (VersionControl.HistoryRead.parseRangeDiff "what\n".toUTF8) },
+    { name :=
+        "a commit object reads as its message, everything after its first empty line, subject and body with every line feed kept, past a merge's two parent lines"
+      run :=
+        pure <|
+          let read (bytes : ByteArray) :=
+            (VersionControl.HistoryRead.parseCommitMessage bytes).toOption
+          read commitObjectFixture.toUTF8 == some "merge side\n\nIts body,\nkept.\n" &&
+            read "tree t\n\n".toUTF8 == some "" &&
+            read ("tree t\n\nnot ".toUTF8 ++ ByteArray.mk #[0xff] ++ "UTF-8\n".toUTF8) ==
+              some ("not ".push (Char.ofNat 0x10DCFF) ++ "UTF-8\n") },
+    { name := "a commit object with no empty line is refused"
+      run :=
+        pure <|
+          refused (VersionControl.HistoryRead.parseCommitMessage "tree t\nparent p\n".toUTF8) &&
+            refused (VersionControl.HistoryRead.parseCommitMessage .empty) }]
 
 end VersionControlTest

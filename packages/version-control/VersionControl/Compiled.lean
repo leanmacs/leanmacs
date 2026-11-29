@@ -1,12 +1,21 @@
 import Editor.Extension
 import Editor.Package
+import TransientApi
 import VersionControl.Blame
+import VersionControl.Branch
+import VersionControl.BranchTransient
 import VersionControl.Commit
+import VersionControl.CommitTransient
+import VersionControl.Dispatch
 import VersionControl.Gutter
 import VersionControl.Log
+import VersionControl.Remote
+import VersionControl.RemoteTransient
 import VersionControl.Review
 import VersionControl.Show
 import VersionControl.Stage
+import VersionControl.Stash
+import VersionControl.StashTransient
 import VersionControl.Status
 import VersionControl.Worktrees
 
@@ -27,16 +36,56 @@ The `version-control` package:
 - **The commands**: `vc-status`, which opens the status buffer
   of the focused buffer's workspace (`VersionControl.statusCommand`);
   `vc-status-refresh`, `vc-status-visit` and `vc-status-toggle`, the
-  status buffer's mode's `refresh`, `activate` and `toggle`; and
-  `vc-status-stage` and `vc-status-unstage`, its leader suffixes `s` and
-  `u`; `vc-show`, which opens a file at a revision as a read-only buffer
+  status buffer's mode's `refresh`, `activate` and `toggle`, the visit
+  handed the review's `startCommitReview` to open a commit row's change; and
+  `vc-status-stage`, `vc-status-unstage` and `vc-status-discard`, its
+  leader suffixes `s`, `u` and `x`, which act on the cursor's heading,
+  file, hunk or selected lines, with `vc-status-discard-confirm`, which no
+  key runs, the continuation of the question a discard asks; and
+  `vc-status-next`, `vc-status-previous` and
+  `vc-status-parent`, its leader suffixes `n`, `p` and `^`; `vc-dispatch`,
+  its leader suffix `?`, the command `TransientApi.define` registers for the
+  transient `VersionControl.dispatch` (`VersionControl/Dispatch.lean`),
+  which lists the status buffer's commands; `vc-show`, which opens a file at a revision as a read-only buffer
   (`VersionControl.showCommand`, `VersionControl/Show.lean`);
   `vc-stage-hunk` and `vc-unstage-hunk`, which stage and unstage the hunk
   on the cursor's line of a file buffer
-  (`VersionControl/Stage.lean`); and `vc-commit`, the status
-  buffer's leader suffix `c`, which opens the message buffer, with
-  `vc-commit-accept` and `vc-commit-abort`, its mode's suffixes `c` and `k`
-  (`VersionControl/Commit.lean`); and `vc-worktrees`, the status
+  (`VersionControl/Stage.lean`); and `vc-commit`, which opens the message
+  buffer, with `vc-commit-accept` and `vc-commit-abort`, its mode's
+  suffixes `c` and `k` (`VersionControl/Commit.lean`); `vc-commit-amend`,
+  `vc-commit-reword`, `vc-commit-extend`, `vc-commit-fixup` and
+  `vc-commit-squash`, the commit transient's suffixes, with
+  `vc-commit-fixup-pick`, which no key runs, the continuation of the
+  fixup's and the squash's prompt, and `vc-commit-transient`, the status
+  buffer's leader suffix `c`, the command `TransientApi.define` registers
+  for the transient `VersionControl.commitTransient`
+  (`VersionControl/CommitTransient.lean`); `vc-fetch-upstream`,
+  `vc-fetch-elsewhere` and `vc-fetch-all`, the fetch transient's
+  suffixes, with `vc-fetch-pick`, which no key runs, the continuation of
+  the fetch's prompt, and `vc-fetch-transient`, the status buffer's leader
+  suffix `f`; `vc-pull-upstream`, the pull transient's suffix, and
+  `vc-pull-transient`, its leader suffix `F`; `vc-push-upstream` and
+  `vc-push-elsewhere`, the push transient's suffixes, with `vc-push-pick`,
+  the continuation of the push's prompt, and `vc-push-transient`, its
+  leader suffix `P`, each transient's command the one `TransientApi.define`
+  registers for `VersionControl.fetchTransient`, `pullTransient` and
+  `pushTransient` (`VersionControl/RemoteTransient.lean`); `vc-branch-checkout`,
+  `vc-branch-create-checkout`, `vc-branch-create`, `vc-branch-rename`,
+  `vc-branch-delete` and `vc-branch-set-upstream`, the branch transient's
+  suffixes, with `vc-branch-pick`, which no key runs, the continuation of
+  its prompts and its delete question, `vc-branch-delete-force`, the
+  continuation of the question a delete refused as not fully merged asks,
+  and `vc-branch-transient`, the status buffer's leader suffix `b`, the
+  command `TransientApi.define` registers for
+  `VersionControl.branchTransient` (`VersionControl/BranchTransient.lean`);
+  `vc-stash-both`, `vc-stash-index`, `vc-stash-worktree`, `vc-stash-apply`,
+  `vc-stash-pop` and `vc-stash-drop`, the stash transient's suffixes, with
+  `vc-stash-message`, which no key runs, the continuation of a save's
+  message prompt, `vc-stash-drop-confirm`, the continuation of a drop's
+  question, and `vc-stash-transient`, the status buffer's leader suffix
+  `z`, the command `TransientApi.define` registers for
+  `VersionControl.stashTransient` (`VersionControl/StashTransient.lean`);
+  and `vc-worktrees`, the status
   buffer's leader suffix `w`, which opens the worktree list, with
   `vc-worktrees-refresh` and `vc-worktrees-visit`, its mode's `refresh`
   and `activate` (`VersionControl/Worktrees.lean`); and
@@ -50,12 +99,25 @@ The `version-control` package:
   `vc-blame`, which opens a file's blame, with `vc-blame-visit`, its mode's
   `activate` (`VersionControl/Blame.lean`).
 - **The jobs**: `vc-status-read`, which reads a repository's
-  status and shows it (`VersionControl.readWork`), and `vc-status-apply`,
-  which stages or unstages and then starts a read
-  (`VersionControl.applyWork`); and `vc-show-read`, which reads a file at a
+  status and shows it (`VersionControl.readWork`), and `vc-status-recent`,
+  which reads `HEAD`'s recent commits, the remotes and, with an upstream,
+  the unpulled and unpushed commits for the status buffer's commit
+  sections (`VersionControl.recentReadWork`); `vc-status-apply`,
+  which stages, unstages or discards and then starts a read
+  (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
+  which read the two sides of a file the status buffer expands and diff
+  them (`VersionControl.statusFetchWork`, `VersionControl.statusDiffWork`); and `vc-show-read`, which reads a file at a
   revision and shows it (`VersionControl.showWork`); `vc-hunk-fetch`,
   `vc-hunk-diff` and `vc-hunk-apply`, the steps of staging a hunk; and
-  `vc-commit-run`, which commits; `vc-worktrees-read`, which reads the
+  `vc-commit-run`, which commits, and `vc-commit-message-read`, which reads
+  `HEAD`'s message for an amend or a reword
+  (`VersionControl.commitMessageWork`); `vc-remote-run`, which fetches,
+  pulls or pushes (`VersionControl.remoteWork`,
+  `VersionControl/Remote.lean`), and `vc-branch-run`, which checks out,
+  makes, renames or deletes a branch or sets its upstream
+  (`VersionControl.branchWork`, `VersionControl/Branch.lean`), and
+  `vc-stash-run`, which saves, applies, pops or drops a stash
+  (`VersionControl.stashWork`, `VersionControl/Stash.lean`); `vc-worktrees-read`, which reads the
   worktree list and shows it (`VersionControl.listWork`), and
   `vc-worktree-find`, which finds a listed worktree's workspace and opens
   its status (`VersionControl.visitFindWork`); `vc-review-read` and
@@ -64,12 +126,13 @@ The `version-control` package:
   shows it (`VersionControl.logReadWork`), and `vc-blame-read`, which reads a
   blame and shows it (`VersionControl.blameReadWork`). A host that is not handed them shows no
   status, and says so when one is asked for. `vc-status-apply`,
-  `vc-hunk-apply` and `vc-commit-run` are reported: one running when the
-  process ends is said stopped by the next start's restore.
+  `vc-hunk-apply`, `vc-commit-run`, `vc-remote-run`, `vc-branch-run` and `vc-stash-run` are reported: one
+  running when the process ends is said stopped by the next start's
+  restore.
 - **Kept across a restart**: a workspace's reviews (`vc-review`), their
   rounds and decisions, the number of their review buffer dropped, which
-  means nothing in the next process. Not the status, commit, worktree and
-  log records, which hold buffer numbers.
+  means nothing in the next process. Not the status, commit, remote,
+  branch, stash, worktree and log records, which hold buffer numbers.
 - **The modes**: `vc-status`, the status buffer's major mode
   (`VersionControl.mode`), `vc-commit`, the message buffer's
   (`VersionControl.commitMode`), `vc-worktrees`, the worktree list's
@@ -101,6 +164,13 @@ The `version-control` package:
   package (`packages/ex/Ex/Compiled.lean`) for a line to run them; neither
   package names the other.
 
+It registers seven transients at `transient-api`'s point
+`TransientApi.Transient`, `vc-dispatch`, `vc-commit-transient`,
+`vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`,
+`vc-branch-transient` and `vc-stash-transient`, through
+`TransientApi.define`, which needs an implementation of `transient-open`
+(the default package `transient-menu`) to open them.
+
 It registers the git implementation as the version-control backend of the
 interface library `vc-api` (`VcApi.Backend`, named `git`, connecting with
 `Git.handler`), which working-set's write and find-in-project's jobs
@@ -123,7 +193,7 @@ Pinned by `VersionControlTest.versionControlPackageChecks` and
 namespace Editor.VersionControl
 
 /-- The package `version-control`: the status buffer's commands and those
-of the buffers it opens, their jobs, their modes, the mode line's segment
+of the buffers it opens and the transients it defines, their jobs, their modes, the mode line's segment
 `review`, the `vc-…` ex names, and the backend `git` at `VcApi.Backend`. -/
 def package : Package :=
   { name := "version-control"
@@ -131,16 +201,59 @@ def package : Package :=
       Extension.add ({ name := VcApi.gitBackendName, connect := Git.handler } : VcApi.Backend)
       commandWith statusName statusCommand
       commandWith refreshName refreshCommand
-      commandWith visitName visitCommand
+      commandWith visitName
+          (visitCommand fun read id => startCommitReview read.root read.git read.label read.view id)
       commandWith toggleName toggleCommand
       commandWith stageName stageCommand
       commandWith unstageName unstageCommand
+      commandWith discardName discardCommand
+      commandWith discardConfirmName discardConfirmCommand
+      commandWith nextName nextCommand
+      commandWith previousName previousCommand
+      commandWith parentName parentCommand
+      TransientApi.define dispatch
       commandWith showName showCommand
       commandWith stageHunkName stageHunkCommand
       commandWith unstageHunkName unstageHunkCommand
       commandWith commitName commitCommand
       commandWith acceptName acceptCommand
       commandWith abortName abortCommand
+      commandWith amendName amendCommand
+      commandWith rewordName rewordCommand
+      commandWith extendName extendCommand
+      commandWith fixupName fixupCommand
+      commandWith squashName squashCommand
+      commandWith fixupPickName fixupPickCommand
+      TransientApi.define commitTransient
+      commandWith fetchUpstreamName fetchUpstreamCommand
+      commandWith fetchElsewhereName fetchElsewhereCommand
+      commandWith fetchAllName fetchAllCommand
+      commandWith fetchPickName fetchPickCommand
+      TransientApi.define fetchTransient
+      commandWith pullUpstreamName pullUpstreamCommand
+      TransientApi.define pullTransient
+      commandWith pushUpstreamName pushUpstreamCommand
+      commandWith pushElsewhereName pushElsewhereCommand
+      commandWith pushPickName pushPickCommand
+      TransientApi.define pushTransient
+      commandWith branchCheckoutName branchCheckoutCommand
+      commandWith branchCreateCheckoutName branchCreateCheckoutCommand
+      commandWith branchCreateName branchCreateCommand
+      commandWith branchRenameName branchRenameCommand
+      commandWith deleteName branchDeleteCommand
+      commandWith branchSetUpstreamName branchSetUpstreamCommand
+      commandWith branchPickName branchPickCommand
+      commandWith deleteForceName deleteForceCommand
+      TransientApi.define branchTransient
+      commandWith stashBothName stashBothCommand
+      commandWith stashIndexName stashIndexCommand
+      commandWith stashWorktreeName stashWorktreeCommand
+      commandWith stashApplyName stashApplyCommand
+      commandWith stashPopName stashPopCommand
+      commandWith stashDropName stashDropCommand
+      commandWith stashMessageName stashMessageCommand
+      commandWith stashDropConfirmName stashDropConfirmCommand
+      TransientApi.define stashTransient
       commandWith worktreesName worktreesCommand
       commandWith worktreesRefreshName worktreesRefreshCommand
       commandWith worktreesVisitName worktreesVisitCommand
@@ -155,12 +268,19 @@ def package : Package :=
       commandWith blameName blameCommand
       commandWith blameVisitName blameVisitCommand
       workJob readJob readWork
+      workJob recentJob recentReadWork
       workJob applyJob applyWork (reported := true)
+      workJob statusFetchJob statusFetchWork
+      workJob statusDiffJob statusDiffWork
       workJob showJob showWork
       workJob hunkFetchJob hunkFetchWork
       workJob hunkDiffJob hunkDiffWork
       workJob hunkApplyJob hunkApplyWork (reported := true)
       workJob commitJob commitWork (reported := true)
+      workJob commitMessageJob commitMessageWork
+      workJob remoteJob remoteWork (reported := true)
+      workJob branchJob branchWork (reported := true)
+      workJob stashJob stashWork (reported := true)
       workJob worktreesReadJob listWork
       Extension.workJob ProjectApi.Workspaces worktreeFindJob visitFindWork
       workJob reviewReadJob reviewReadWork

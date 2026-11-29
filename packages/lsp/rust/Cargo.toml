@@ -1,0 +1,43 @@
+[package]
+name = "lsp-service"
+version = "0.1.0"
+description = "The package lsp's service: a Language Server Protocol client, its JSON-RPC loop its own, over a streaming child the core's process service opened with Content-Length framing and handed over, posting plain events and completing each request on the completion queue"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# A library of its own, loaded by the core when the editor starts
+# (docs/design/packages.md, "A package's library, staged and loaded, as
+# built"), as acp's is: the package's lakefile builds the `cdylib` (its
+# `editorLibrary` target), which the package-set build stages beside every
+# editor it links, and the glue asks the core to load it from there. `rlib`
+# is what this crate's own tests link.
+crate-type = ["cdylib", "rlib"]
+
+# Of the editor's crates, the package wrapper alone (`editor-package`): the
+# runtime the core hands the library at its init, as safe types (`Runtime`,
+# `Service`, `Completer`, `stream`, `frame`), the FFI-safe types of its
+# table (`buffer`), the macro that declares its init and table
+# (`package!`), and the fakes its tests run on (`RecordingCompleter`,
+# `ScriptedChild`, `FakeRuntime`). Nothing else of the editor's, for the
+# library or its tests, and `mise run deny` holds it twice: the root
+# `deny.toml` names this crate a wrapper of `editor-package` and of no other
+# crate of the editor's, and this crate's own `deny.toml`, over its graph
+# alone, allows the crates it names and refuses every other.
+#
+# LSP has no SDK: the JSON-RPC loop is this crate's own. The protocol's
+# types are `lsp-types`, pinned exactly and kept inside this library: the
+# root `deny.toml` names this crate its one wrapper, and no type of it is in
+# this crate's table or plain events. `serde_json` reads and writes the
+# messages, and the replay test's fixtures. No async runtime and no
+# `futures`: the connection is a state machine run under the service's lock,
+# on two plain threads a session (docs/design/language-servers.md, "The lsp
+# crate, as built"). No dev-dependency.
+[dependencies]
+editor-package = { path = "../../../crates/editor-package" }
+lsp-types = "=0.97.0"
+serde_json = "=1.0.154"
+
+[lints]
+workspace = true

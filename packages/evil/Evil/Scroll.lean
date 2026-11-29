@@ -35,7 +35,7 @@ same number of rows.
 - **The cursor** moves that many visual rows (`Display.linesFrom` from the
   head of the primary range, with no goal, so it keeps its x), stops at
   the text's first and last row, and is then rested by the rule of the
-  call's report (`rested`, `restOf`), as a motion's target is. The
+  call's report (`Vocabulary.rested`, `restOf`), as a motion's target is. The
   selection is one range of the report's shape. Its other end is kept
   where the report says a motion extends the selection, so the command
   extends a visual selection. The window then keeps no wanted column, as
@@ -168,7 +168,7 @@ def scroll (amount : Scroll.Amount) (down : Bool) (call : Call) : EditorM Unit :
             move length (-1) (some moved.goal)
           else
             pure moved
-        let head ← rested rule text moved.position
+        let head ← Vocabulary.rested rule text moved.position
         let start := if call.report.selecting then range.anchor else head
         call.target.select { ranges := #[⟨start, head⟩], shape := call.report.shape }
         discard <| call.target.window.id.setWanted none

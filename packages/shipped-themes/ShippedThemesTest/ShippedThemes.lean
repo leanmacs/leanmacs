@@ -48,6 +48,23 @@ def shippedThemesChecks : List Check :=
             (named.theme.merged ⟨"mode-line"⟩).verticalPadding == some 3 &&
               (named.theme.merged ⟨"echo-area"⟩).verticalPadding == some 3 &&
               (named.theme.merged ⟨"default"⟩).verticalPadding == some 0) },
+    { name :=
+        "every theme of shipped-themes underlines the diagnostic faces, error and warning curly and info and hint dotted, each in a colour of its own and setting no foreground, and draws the diagnostic mark faces in a foreground"
+      run :=
+        pure
+          (ShippedThemes.themes.all fun named =>
+            let face (name : String) : Face := named.theme.merged ⟨name⟩
+            -- `merged` merges a name's own definitions alone, so a face that
+            -- sets no foreground has none.
+            let underlined (name : String) (style : UnderlineStyle) : Bool :=
+              ((face name).underline.any fun line => line.style == style && line.color.isSome) &&
+                (face name).foreground.isNone
+            underlined "diagnostic-error" .curly && underlined "diagnostic-warning" .curly &&
+              underlined "diagnostic-info" .dotted &&
+              underlined "diagnostic-hint" .dotted &&
+              ["diagnostic-mark.error", "diagnostic-mark.warning", "diagnostic-mark.info"].all
+                fun name =>
+                (named.theme.find? (·.name == ⟨name⟩)).any (·.face.foreground.isSome)) },
     { name := "every theme of shipped-themes defines the tab bar's faces"
       run :=
         pure

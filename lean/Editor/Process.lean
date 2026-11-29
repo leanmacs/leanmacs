@@ -65,7 +65,8 @@ Starting, waiting for, killing and reaping a child are the library's
   as an open question.
 - **A streaming child** (`ProcessRequest.start`) is started with
   `Process.Streaming`: whether its standard input is a pipe, how each output
-  stream reaches the job, as lines or as raw bytes (`Process.Framing`), and
+  stream reaches the job, as lines, as raw bytes, or as `Content-Length`
+  messages for a child handed to a package's crate (`Process.Framing`), and
   its bound. The reply names the child (`Process.Id`) for the job that
   started it: a read, a write or a close of an id the job does not hold is
   `noSuchProcess` at once, with nothing asked of the library.
@@ -187,6 +188,14 @@ inductive Framing where
   | lines
   /-- As raw bytes, with arbitrary boundaries. -/
   | bytes
+  /-- As `Content-Length` messages, as a language server's JSON-RPC is
+  framed. It is for a child the job hands to a package's crate, which pulls
+  whole message bodies through `editor-service`'s stream port. A job that
+  reads such a child itself is not supported: the library fails that read
+  as it fails a read of the streams, killing the child's group and
+  forgetting it, and the read ends the child as `End.failed`, with words
+  naming what arrived. -/
+  | contentLength
   deriving DecidableEq, Repr
 
 /-- How a streaming child is started. -/
@@ -219,7 +228,11 @@ inductive End where
   /-- A line of `stream` was longer than `bound`, so could never be delivered
   whole, and the child's group was killed. -/
   | lineTooLong (stream : Stream) (bound : Nat)
-  /-- A read of its streams failed, and its group was killed. -/
+  /-- A read of its streams failed, and its group was killed. A job's read
+  of a child opened with `Content-Length` framing fails so too, in the
+  library: what arrived (its messages, or one too long) is not what a job
+  reads, so the library kills the child's group there and `detail` names
+  what arrived. -/
   | failed (detail : String)
   deriving DecidableEq, Repr
 

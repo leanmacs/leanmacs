@@ -3,15 +3,17 @@ import Editor.State
 /-!
 # Gutter marks, carried to the revision a view shows
 
-A buffer's gutter (`Buffer.gutter`, `Editor/State.lean`, "Buffers") holds
-marks as byte ranges of its text at one revision: the revision of the text
-its owner computed them from, which an edit made since has moved on from.
-A view shows its text at its own revision, so before the marks are drawn
-they are carried there through the text's log (`marksOf`), by a pure
-function of the patch (`carry`). The marks follow every edit at once, and
-their owner replaces them when it has computed them again (the
-version-control gutter, `packages/version-control/VersionControl/Gutter.lean`, does that off
-the editor thread).
+A buffer's layers (`Buffer.layers`, `Editor/State.lean`, "Buffers") hold
+marks and spans as byte ranges of its text at one revision: the revision of
+the text their owner computed them from, which an edit made since has moved
+on from. A view shows its text at its own revision, so before they are
+drawn they are carried there through the text's log (`Layer.marksOf`,
+`Layer.spansOf`, `Editor/Layer.lean`), by a pure function of the patch
+(`carry`, which `Layer.carryRange` applies to a span's range too). They
+follow every edit at once, and their owner replaces them when it has
+computed them again (the version-control gutter,
+`packages/version-control/VersionControl/Gutter.lean`, does that off the
+editor thread).
 
 ## The rules
 
@@ -29,7 +31,8 @@ the editor thread).
   range and dropped when nothing is left; an empty one is kept when its
   offset is in the range, its ends included.
 
-Pinned by `ModelTest.gutterCarryChecks`.
+Pinned by `ModelTest.gutterCarryChecks`, and for a layer's spans by
+`ModelTest.layerChecks`.
 -/
 
 namespace Editor.Gutter
@@ -74,24 +77,5 @@ def clipped (marks : Array GutterMark) (start stop : Nat) : Array GutterMark :=
           start := max mark.start start, stop := min mark.stop stop }
       if cut.start < cut.stop then some cut else none
     else if start ≤ mark.start && mark.start ≤ stop then some mark else none
-
-/-- The marks of `gutter`, a gutter of `text`, as `snapshot` of it shows them,
-from `start` through `stop` of it: carried from the gutter's revision to the
-snapshot's through the text's log, and clipped ("The rules", in the module
-docs). None for no gutter, for a log that cannot say what changed since, and
-for a snapshot of a revision the log does not reach. -/
-def marksOf (text : TextId) (gutter : Option Buffer.Gutter) (snapshot : SnapshotId)
-    (start stop : Nat) : TextM (Array GutterMark) := do
-  let some gutter := gutter | return #[]
-  let revision ← snapshot.revision
-  if gutter.revision == revision then
-    return clipped gutter.marks start stop
-  try
-    let patch ← text.changesSince gutter.revision
-    if patch.revision != revision then
-      return #[]
-    return clipped (gutter.marks.filterMap (carry patch)) start stop
-  catch _ =>
-    return #[]
 
 end Editor.Gutter

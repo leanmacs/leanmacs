@@ -61,7 +61,7 @@ the last scene published, on its own thread, so painting never waits on Lean
 - **A gutter mark is text only too.** A view's marks (`View.marks`) are drawn
   in a column of their own before its text, `Padding.gutter` points wide,
   beside the lines their ranges cover; which ones is the command loop's
-  (`Gutter.marksOf`). Layout draws them and every query takes the column off
+  (`Layer.marksOf`). Layout draws them and every query takes the column off
   the text's width (`crates/editor-layout/src/frame.rs`, "The gutter").
 - **A stop is a place, not a face.** A view's align-to stops
   (`View.stops`) each name the first character of a cell of a row and how
@@ -175,8 +175,8 @@ structure Block where
 (`Padding.gutter`) beside every visual row of each line its range has a byte
 in, or of the line that holds `start` when the range is empty, in its face
 over `gutter` over the default face. Like a block it is the view's and holds
-no position: the command loop moves it (`Gutter.marksOf`,
-`Editor/Gutter.lean`). -/
+no position: the command loop moves it (`Layer.marksOf`,
+`Editor/Layer.lean`). -/
 structure GutterMark where
   /-- A byte offset of the view's snapshot where its range starts. -/
   start : Nat

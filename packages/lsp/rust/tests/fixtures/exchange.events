@@ -1,0 +1,5 @@
+started	session=1	encoding=utf16	sync=incremental
+sent
+ended
+state	progress=checking
+stopped	how=shutDown

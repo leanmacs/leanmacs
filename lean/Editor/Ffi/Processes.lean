@@ -175,28 +175,49 @@ def processesRunHead (id : UInt64) (program : String) (arguments : Array String)
   let (words, strings) := runLayout program arguments clear set unset directory limit
   processesRunHeadRaw id words strings input
 
+/-- How one of a streaming child's output streams is framed, as an open
+spells it: the open table in the module docs of
+`crates/editor-ffi/src/processes.rs`. -/
+inductive StreamFraming where
+  /-- As lines: word 0. -/
+  | lines
+  /-- As bytes: word 1. -/
+  | bytes
+  /-- As `Content-Length` messages: word 2. A child opened so is meant to be
+  handed to a package's crate. A read of it by a job is the library's to
+  fail: a delivery of its messages arrives as the child's failure (end 3),
+  the child killed and forgotten, so no delivery crosses with messages. -/
+  | contentLength
+  deriving DecidableEq, Repr
+
+/-- The word a framing is in an open, by the open table in the module docs
+of `crates/editor-ffi/src/processes.rs`. -/
+def StreamFraming.word : StreamFraming → UInt64
+  | .lines => 0
+  | .bytes => 1
+  | .contentLength => 2
+
 /-- `processesOpen` as it crosses: the open's three words and a run's words,
 and one string. -/
 @[extern "editor_glue_processes_open"]
 private opaque processesOpenRaw (id : UInt64) (words : @& ByteArray) (strings : @& String) : IO Bool
 
 /-- Asks the library's process service to start `program` as a streaming
-child named `id`, its standard input piped if `input`, and each output
-stream framed as bytes if `stdoutBytes` or `stderrBytes` says so and as
-lines otherwise, holding up to `bound` bytes of each stream read and not
-taken; the rest is as `processesRun`'s. It returns at once, and whether the
+child named `id`, its standard input piped if `input`, its standard output
+framed as `stdout` says and its standard error as `stderr` says, holding up
+to `bound` bytes of each stream read and not taken; the rest is as
+`processesRun`'s. It returns at once, and whether the
 open was accepted. Its reply is taken with `processesTakeStream id` once `id`
 is completed.
 
 The words are the input and the two framings, then a run's words with the
 bound for the limit, in the layout of the module docs of
 `crates/editor-ffi/src/processes.rs`. -/
-def processesOpen (id : UInt64) (input stdoutBytes stderrBytes : Bool) (program : String)
+def processesOpen (id : UInt64) (input : Bool) (stdout stderr : StreamFraming) (program : String)
     (arguments : Array String) (clear : Bool) (set : Array (String × String)) (unset : Array String)
     (directory : String) (bound : UInt64) : IO Bool :=
   let flag (value : Bool) : UInt64 := if value then 1 else 0
-  let lead :=
-    pushWord (pushWord (pushWord .empty (flag input)) (flag stdoutBytes)) (flag stderrBytes)
+  let lead := pushWord (pushWord (pushWord .empty (flag input)) stdout.word) stderr.word
   let (words, strings) := runLayout program arguments clear set unset directory bound
   processesOpenRaw id (lead ++ words) strings
 

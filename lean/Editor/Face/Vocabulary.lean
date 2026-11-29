@@ -28,9 +28,19 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `matchFace`, `annotationFace`, `groupFace`,
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
-  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), the
-  matches of the last search (`Loop.searchMatchFace`), and the tab bar's
-  chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
+  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), a
+  run's standard error lines (`run.stderr`; `Compile.stderrSpans`), a
+  language server's diagnostics by severity, their underlines
+  (`diagnostic-error`, `diagnostic-warning`, `diagnostic-info`,
+  `diagnostic-hint`) and their gutter marks and mode-line counts
+  (`diagnostic-mark.error`, `diagnostic-mark.warning`,
+  `diagnostic-mark.info`; `packages/lsp/Lsp/Diagnostics.lean`), the
+  matches of the last search (`Loop.searchMatchFace`), the tab bar's
+  chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`), and
+  the status buffer's section headings, hunk headers and added and removed
+  lines (`vc-status.section`, `diff.hunk-header`, `diff.added`,
+  `diff.removed`; `packages/version-control/VersionControl/StatusTree.lean`),
+  the last two also the gutter's marks.
 - **The markup faces** (`markupEntries`), a group of their own beside
   `compilation.` and `cursor.`: `text.heading.1` to `text.heading.6`,
   `text.emphasis`, `text.strong`, `text.code-span`, `text.code-block`,
@@ -42,8 +52,8 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
 - **What is declared ahead.** The faces of features not built yet, so a
   shipped theme colours them before the feature lands: one `syntax.` face
   for each top-level name of tree-sitter's
-  common highlight captures; diff, gutter and review faces; and a
-  block header. A dotted capture such as `keyword.control` or
+  common highlight captures; a diff's changed text, the gutter and review
+  faces; and a block header. A dotted capture such as `keyword.control` or
   `function.builtin` is not a vocabulary face: the rule that draws it in the
   face of its first component is `Highlight.faceOf`'s
   (`Editor/Highlight.lean`), whose default mapping is computed from
@@ -239,14 +249,45 @@ def vocabulary : Array Entry :=
           "The location text of a warning in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
       { name := ⟨"compilation.note"⟩
         meaning :=
-          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." }] ++
+          "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
+      { name := ⟨"run.stderr"⟩
+        meaning :=
+          "A line a run's child wrote on standard error in the `*run*` buffer, a span the compile package's run sets (`Compile.stderrSpans`)." },
+      { name := ⟨"diagnostic-error"⟩
+        meaning :=
+          "The range of a language server's error diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-warning"⟩
+        meaning :=
+          "The range of a language server's warning diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-info"⟩
+        meaning :=
+          "The range of a language server's information diagnostic, such as an `#eval`'s value, a dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-hint"⟩
+        meaning :=
+          "The range of a language server's hint diagnostic, a faint dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-mark.error"⟩
+        meaning :=
+          "The gutter mark `E` of a row holding an error diagnostic, the mode line's error count and an error's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.warning"⟩
+        meaning :=
+          "The gutter mark `W` of a row whose most severe diagnostic is a warning, the mode line's warning count and a warning's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.info"⟩
+        meaning :=
+          "The gutter mark `i` of a row whose most severe diagnostic is information, the mode line's information count and the header of an information or a hint in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
-        meaning := "Text a diff adds: drawn by a diff view, declared ahead." },
+        meaning :=
+          "Text a diff adds: drawn by the status buffer's lines and the gutter (`packages/version-control/VersionControl/Hunk.lean`)." },
       { name := ⟨"diff.removed"⟩
-        meaning := "Text a diff removes: drawn by a diff view, declared ahead." },
+        meaning :=
+          "Text a diff removes: drawn by the status buffer's lines and the gutter (`packages/version-control/VersionControl/Hunk.lean`)." },
       { name := ⟨"diff.changed"⟩
         meaning := "Text a diff changes: drawn by a diff view, declared ahead." },
+      { name := ⟨"diff.hunk-header"⟩
+        meaning := "A diff hunk's `@@` header row, a span the status buffer sets." },
+      { name := ⟨"vc-status.section"⟩
+        meaning :=
+          "A section heading of the status buffer, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
       { name := ⟨"gutter"⟩
         meaning :=
           "The gutter beside a view's text, and its line numbers and marks: declared ahead." },

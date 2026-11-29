@@ -21,10 +21,15 @@ A motion (`Motion`) is a name and a function from where a cursor is
 (`From`) to where it goes (`To`).
 
 - **It answers the raw target**: the position the motion leads to, never
-  clamped to where a cursor may rest. Resting is a rule of the caller's
-  (`packages/evil/Evil.lean`, "Where a cursor rests"), and an operator needs the
-  raw target: a deletion to the next word's start on the last word wants
-  the text's end.
+  clamped to where a cursor may rest. Which rule a cursor rests by is the
+  caller's to choose ("Where a cursor rests", below), and an operator needs
+  the raw target: a deletion to the next word's start on the last word
+  wants the text's end.
+- **It is told the rule its cursor rests by** (`From.rest`), so that a
+  motion that chooses among places by where the cursor is can compare
+  where the cursor will rest on each: a motion to a diagnostic that starts
+  on a line break would otherwise find that start again from the cell the
+  cursor rested on. Most motions do not read it.
 - **No count is not a count of 1** (`From.count`, optional): a motion to a
   line reads a count as the line's number, so a count of 1 and no count
   differ. A motion that repeats reads none as 1.
@@ -89,6 +94,68 @@ A motion (`Motion`) is a name and a function from where a cursor is
   it back (`To.said`), and its caller says it. `Taken` carries both, and
   its default copies them from `To`.
 
+## Where a cursor rests
+
+Where the head of a selection may stay after a command is a rule
+(`Rest`), applied to a raw target (`rested`). The rule is written once,
+here, for every reader: evil's commands rest a head by it, reading which
+rule holds off what the input scheme reports of the view
+(`packages/evil/Evil.lean`, "Where a cursor rests", `restOf`), and a motion
+told the rule (`From.rest`) asks it of the places it chooses among.
+
+| Rule | Where the head may rest |
+|---|---|
+| `anywhere` | Any position, the text's end included |
+| `offLineBreak` | A cell of its line that is not the line break, or the line break of an empty line |
+| `onCell` | Any cell, a line break included |
+
+For the two rules that are not `anywhere`, in order:
+
+1. An empty text answers 0.
+2. An offset at or past the text's length goes to the start of the last
+   cell. So the head is never past the last cell, and never in the empty
+   last row of a text that ends in a line feed, which has no cell.
+3. An offset past its row's content, which is the position between a
+   carriage return and its line feed, goes to where the content ends.
+4. For `offLineBreak`, an offset on the line break of a row that has
+   content goes back one cell.
+
+The rule never moves an offset forward, and an offset it gives rests
+where it is, so a caller that rests a motion's answer again changes
+nothing. Pinned by `EvilTest.evilRestChecks`, from every position of a few
+small texts, and by `LspTest.navigateChecks` over the places a diagnostic
+starts.
+
+## A motion may be contributed
+
+`Motion` is an extension point (`Editor/Extension.lean`): a package's or
+config's `setup` registers a motion with `Extension.add`, and binds keys to
+it by its name with `bindMotion` (`Editor/Setup.lean`), which the registry
+hands the input scheme to bind (`InputScheme.motion`,
+`Editor/Config/Registry.lean`, "What a binding is bound to").
+
+- **It is a choice by name** (`docs/design/extension-points.md`, "A hook,
+  or a choice"): of the motions registered under one name, the latest is
+  the one used, so config's motion of a package's name replaces the
+  package's, and a reload that drops config's gives the package's back.
+- **Its readers put the contributed motions over their own**: evil's move
+  and operate commands look a name up among the motions registered here,
+  latest first, before evil's compiled table
+  (`packages/evil/Evil/Motions.lean`, `withContributed`), so a contributed
+  motion of a compiled name runs in its place. The table is read when the
+  command runs, so a reload's motions hold from the next key.
+- **What one can be is whatever a `Motion` says**: its reach, its `taken`,
+  whether it is a jump, what it says and whether it failed, a count from
+  `From.count`, and a place elsewhere. A key bound to it by `bindMotion` is
+  a plain motion's key to the scheme: under the Vim scheme it takes a
+  count, waits for no argument, is an operator's target and moves in the
+  visual states. A motion that takes a character or a prompt cannot be
+  bound from `setup`, and no operator or text object can be contributed.
+
+Pinned by `ModelTest.vocabularyChecks` (the point), `ModelTest.setupChecks`
+and `ModelTest.registryChecks` (the binding), and
+`EvilTest.evilContributedChecks` (what evil makes of one).
+
 ## Operators
 
 An operator (`Operator`) is a name and what it does with what it is handed
@@ -144,7 +211,7 @@ object, as Vim fails a text object.
 
 | Addition | Where |
 |---|---|
-| A new motion | An entry, a `Motion` value, in the table its command looks names up in (`packages/evil/Evil/Motions.lean`) |
+| A new motion | An entry, a `Motion` value, in the table its command looks names up in (`packages/evil/Evil/Motions.lean`); or, from a `setup`, a value at the point `Vocabulary.Motion` with its keys bound by `bindMotion` ("A motion may be contributed") |
 | Something every motion is told of where it starts | A field of `From` |
 | Something every motion says of where it leads | A field of `To`, with a default |
 | How an operator takes a motion | The motion's `reach`, or its `taken` when the position differs too |
@@ -162,6 +229,40 @@ Pinned through the motions that are entries, by
 -/
 
 namespace Editor.Vocabulary
+
+/-- Where the head of a selection may stay after a command ("Where a cursor
+rests", in the module docs). -/
+inductive Rest where
+  /-- Any position, the text's end included. -/
+  | anywhere
+  /-- Any cell, a line break included. -/
+  | onCell
+  /-- A cell of its line that is not the line break, or the line break of an
+  empty line. -/
+  | offLineBreak
+  deriving DecidableEq, Repr
+
+/-- Where a head at `offset` of `text` rests under `rest` (the rule in the
+module docs, "Where a cursor rests"). Refused with `badPosition` for an
+offset below the text's length that is not a position. -/
+def rested (rest : Rest) (text : TextId) (offset : Nat) : TextM Nat := do
+  if rest == .anywhere then
+    return offset
+  let length ← text.byteLength
+  if length == 0 then
+    return 0
+  let cell ←
+    if offset ≥ length then
+      text.motion .previousCell length
+    else
+      pure offset
+  let content ← text.motion .lineEnd cell
+  let cell := min cell content
+  -- On the line break: of a row with content when the row starts before it.
+  if rest == .offLineBreak && cell == content && (← text.motion .lineStart cell) < cell then
+    text.motion .previousCell cell
+  else
+    return cell
 
 /-- Where a motion starts, and how it was asked for. -/
 structure From where
@@ -183,6 +284,11 @@ structure From where
   /-- The argument its key gave the motion, if it takes one: a character for
   `f`, a pattern for `/`. -/
   argument : Option String := none
+  /-- The rule the caller rests the cursor by ("Where a cursor rests", in
+  the module docs): where a cursor that goes where the motion leads comes
+  to rest, which the motion may ask of the places it chooses among. Any
+  position, by default, as an exclusive cursor rests. -/
+  rest : Rest := .anywhere
   deriving DecidableEq, Repr
 
 /-- A place outside the motion's text that a motion leads to
@@ -281,6 +387,7 @@ structure Motion where
   makes it records the place it starts from in the window's jump list,
   unless it failed, with an operator or without. -/
   jumps : Bool := false
+  deriving TypeName
 
 /-- What an operator acts on. -/
 inductive Stretch where

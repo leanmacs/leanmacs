@@ -44,7 +44,7 @@ def gitHunk (reverse : Bool) (path : String) (hunk : VersionControl.LineHunk) (m
 /-- The git implementation's commit of `message` in `/r` on `model`. -/
 def gitCommit (message : String) (model : JobModel) :
     Job.Outcome (Except VersionControl.Error Unit) × JobModel :=
-  (VersionControl.Git.handler "git" "/r" (.commit message) :
+  (VersionControl.Git.handler "git" "/r" (.commit { message }) :
         JobM (Except VersionControl.Error Unit)).runModel
     model
 
@@ -234,10 +234,11 @@ def hunkChecks : List Check :=
         pure <|
           let hooked : VersionControl.Model.Repository :=
             { VersionControlContract.clean #[("a.txt", "a\n")] with hook := some "no\nnever\n" }
-          (gitCommit "m" (hooked.jobModel "git" "/r" #[.commit "m"])).1 ==
+          (gitCommit "m" (hooked.jobModel "git" "/r" #[.commit { message := "m" }])).1 ==
               .finished (.error (.failed (.code 1) "no\nnever")) &&
             (gitCommit "m"
-                  ((VersionControlContract.clean #[]).jobModel "git" "/r" #[.commit "m"])).1 ==
+                  ((VersionControlContract.clean #[]).jobModel "git" "/r"
+                    #[.commit { message := "m" }])).1 ==
               .finished (.ok ()) }]
 
 end VersionControlTest

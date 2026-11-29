@@ -31,6 +31,8 @@ In the default order (`ModeLine.Order.standard`):
 | Left | `directory` | The opened path's parent, as written | `mode-line.secondary` |
 | Right | `pending-keys` | The keys pending of a sequence begun and not completed (`Loop.pending`: `SPC f`, `d 2`, `" a`), when the window is selected | `mode-line.secondary` |
 | Right | `input-method` | The short name of the buffer's input method, while one is on (`InputMethod.active?`, `Editor/InputMethod.lean`); registered by `packages/input-methods`, not shipped here | `mode-line.secondary` |
+| Right | `diagnostics` | A language server's error, warning and information counts for the buffer, `E <n>`, `W <n>`, `i <n>`; registered by `packages/lsp`, not shipped here | `diagnostic-mark.error`, `.warning`, `.info` |
+| Right | `language-server` | The buffer's language session's language and state, `lean checking`; registered by `packages/lsp`, not shipped here | `mode-line.secondary` |
 | Right | `major-mode` | The buffer's major mode | `mode-line.secondary` |
 | Right | `line-column` | `row:column` of the cursor, each from 1, the column in the text's cells (`ColumnUnit.cells`) | `mode-line.secondary` |
 | Right | `position` | `All`, `Top`, `Bot` or a whole percentage | `mode-line.secondary` |
@@ -42,7 +44,11 @@ default order resolved over the shipped segments alone (`standard`) leaves
 it out, which `ModelTest.modeLineChecks` pins, and a host that registers
 version control's segments draws it. **`input-method`** is the same: the
 input-method package registers it (`packages/input-methods`), and it gives
-no field while no method is on, so a row with none is as it was.
+no field while no method is on, so a row with none is as it was. The same
+holds of **`diagnostics`** and **`language-server`**, which the package
+`lsp` registers (`packages/lsp/Lsp/Diagnostics/Segments.lean`): a set
+without `lsp`, which is opt-in, leaves them out, and says nothing of it,
+since only a listing config gives is checked for unknown names.
 
 A segment that has nothing to say gives no field: `directory` for a buffer
 with no file, or whose path's parent is absent, empty or `.`;
@@ -289,15 +295,20 @@ def shipped : Array Segment :=
 
 /-- The default listing: the badge, the buffer's name, the modified mark,
 the changed mark, a review's counts and the directory on the left; the
-pending keys, the input method, the major mode, line:col and the position
-on the right. `review` and `input-method` are not shipped segments: version
-control's package registers the first
-(`packages/version-control/VersionControl/Compiled.lean`) and the
-input-method package the second (`packages/input-methods`), and a mode line
-resolved over the shipped ones alone leaves them out (`standard`). -/
+pending keys, the input method, a language server's diagnostic counts and
+session state, the major mode, line:col and the position on the right.
+`review` is not a shipped segment: version control's package registers it
+(`packages/version-control/VersionControl/Compiled.lean`), nor is
+`input-method`, which the input-method package registers
+(`packages/input-methods`), and nor are `diagnostics` and
+`language-server`, which the package `lsp` registers
+(`packages/lsp/Lsp/Diagnostics/Segments.lean`); a mode line resolved over
+the shipped ones alone leaves them out (`standard`). -/
 def Order.standard : Order where
   left := #["state", "buffer", "modified", "changed", "review", "directory"]
-  right := #["pending-keys", "input-method", "major-mode", "line-column", "position"]
+  right :=
+    #["pending-keys", "input-method", "diagnostics", "language-server", "major-mode", "line-column",
+      "position"]
 
 /-- The mode line `order` names, each name the segment `segment?` finds for
 it, and the names it finds none for, in order, each once. Which segment a
@@ -318,10 +329,11 @@ def shipped? (name : String) : Option Segment :=
   shipped.find? (·.name == name)
 
 /-- The shipped mode line, in the default order, resolved over the shipped
-segments: `review`, which version control registers, and `input-method`,
-which the input-method package registers, are left out of it. A
-host draws it by resolving the order over the registry, which holds version
-control's segments (`Headless.keys`). -/
+segments: `review`, which version control registers, `input-method`, which
+the input-method package registers, and `diagnostics` and
+`language-server`, which `lsp` registers, are left out of it. A host draws
+it by resolving the order over the registry, which holds the packages'
+segments (`Headless.keys`). -/
 def standard : ModeLine :=
   (resolve Order.standard shipped?).1
 

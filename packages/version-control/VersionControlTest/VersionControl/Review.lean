@@ -336,7 +336,7 @@ def reviewBufferChecks : List Check :=
                 Option GutterMark :=
                 placed[index]?.map fun excerpt =>
                   { start := excerpt.start + start, stop := excerpt.start + stop, text, face }
-              let marks := (shown.buffer.gutter.map (·.marks)).getD #[]
+              let marks := ((gutterLayer shown.buffer).map (·.marks)).getD #[]
               -- ATest's two added lines; B's first hunk: `2` removed, `two`
               -- added, its second row.
               marks.size == 9 &&

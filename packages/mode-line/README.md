@@ -31,7 +31,10 @@ Its design record is in [packages.md](../../docs/design/packages.md),
 The segments it registers are the core's data (`ModeLine.shipped`, in
 `lean/Editor/ModeLine.lean`), with the default listing
 (`ModeLine.Order.standard`): the core's loop lists the mode line by that
-listing and its picture draws it. The package is what registers the
+listing and its picture draws it. The listing also names segments other
+packages register: version control's `review`, and the opt-in package
+`lsp`'s `diagnostics` and `language-server`, which are left out where those
+packages are not installed. The package is what registers the
 segments. Its declaration keeps its name, `Editor.ModeLine.package`, from
 when it was a module of the core.
 

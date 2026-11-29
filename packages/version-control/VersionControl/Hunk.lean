@@ -1,4 +1,5 @@
 import Editor.Diff.Script
+import Editor.Scene
 import VcApi
 
 /-!
@@ -17,11 +18,23 @@ decides beyond the port's own hunk helpers, which make a `LineHunk` of a
   that hunk's old range. So the cursor's line of a buffer is carried to a
   line of the index, to pick among the hunks of the index against
   `HEAD`.
+- **The faces of a diff's lines**: `diff.added` (`addedFace`) and
+  `diff.removed` (`removedFace`), in which the gutter draws its marks
+  (`VersionControl/Gutter.lean`) and the status buffer its hunks' lines
+  (`VersionControl/StatusTree.lean`).
 
 Pinned by `VersionControlTest.hunkChecks`.
 -/
 
 namespace Editor.VersionControl
+
+/-- The face of lines a diff adds. -/
+def addedFace : FaceName :=
+  ⟨"diff.added"⟩
+
+/-- The face of lines a diff removes. -/
+def removedFace : FaceName :=
+  ⟨"diff.removed"⟩
 
 /-- The hunk among `hunks` on the line `[start, stop)` of their new text, whose
 length is `size` ("The hunk on a line", in the module docs). -/

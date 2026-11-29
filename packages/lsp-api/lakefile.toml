@@ -1,0 +1,67 @@
+# The interface package of language sessions (docs/design/extension-points.md,
+# "Three layers"; docs/design/language-servers.md): the plain events a
+# session with a language server produces, a session's state, the
+# positions and their encoding, the server registration point
+# `LspApi.Server`, and the package service `lsp` through which a running
+# job starts a session, waits for its events, sends it a document's
+# notices, asks it a hover and ends it, with the typed wrappers a job asks
+# it through.
+# Its test library publishes the protocol's rules as a pure model with their
+# theorems (`LspApiTest/Protocol.lean`, `LspApiTest/Protocol/Theorems.lean`),
+# the fake of the service built on that model (`LspApiTest/Fake.lean`) and
+# the contract every implementation is held to (`LspApiTest/Contract.lean`),
+# and the fixture support that brings the fake to a stepped fixture of a set
+# that holds this package (`LspApiTest/FixtureSupport.lean`). The library's
+# `LspApi/Arguments.lean` writes a session's values as command arguments, for
+# a consumer's jobs. It registers no behaviour: the package `lsp`
+# (lsp-diagnostics-runner phases 4 and 5) implements the service and runs
+# the sessions.
+#
+# It is an interface package: it declares the keyword `editor-interface`
+# below, so another package may import its modules, and the three-layer
+# rule reads that keyword (.agents/rules/structure.md).
+#
+# It is opt-in (docs/design/packages.md, "The module map"): the default set
+# (packages/lakefile.toml) does not require it, as it does not require the
+# agents packages, since its implementation ships a package library and the
+# app's bundle stages none yet; only the fixture set
+# (tests/packages/lakefile.toml) does, so every package step covers it.
+#
+# - `LspApi` is the package's library: `LspApi.lean` and the modules under
+#   `LspApi/`.
+# - `LspApiTest` holds what it publishes for other packages' tests, as the
+#   owner of a port publishes its fake and its contract check (AGENTS.md,
+#   "Testing with hand-written mocks"), and its own tests.
+# - `lsp-api-test` is its test driver (`lake test`), rooted at
+#   `LspApiTest/Model.lean`. It is no default target, as the core's
+#   `model-test` is not.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/lsp-api update --keep-toolchain
+# then the same for every package and set that reaches this package
+# (tests/packages), and commit each lake-manifest.json.
+name = "lsp-api"
+keywords = ["editor-interface"]
+testDriver = "«lsp-api-test»"
+defaultTargets = ["LspApi", "LspApiTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "LspApi"
+
+[[lean_lib]]
+name = "LspApiTest"
+globs = ["LspApiTest.+"]
+
+[[lean_exe]]
+name = "lsp-api-test"
+root = "LspApiTest.Model"

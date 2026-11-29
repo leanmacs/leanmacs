@@ -1,17 +1,10 @@
 reload 1: installed, 1 files, 0 commands
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
-job 1 load-file: started
-job 1 load-file: ok
-job 2 find-workspace: started
-job 2 find-workspace: ok
-job 3 find-mode-markers: started
-job 3 find-mode-markers: ok
 scene 640x480, focused 0, echo "highlights: `code`: its tree names no highlights query", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "# Notes\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "notes.md" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "λ" +4, mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 key arrived: o KeyO -
-job 4 check-files: started
 key arrived: \ Backslash -
 key arrived: t KeyT -
 key arrived: o KeyO -
@@ -22,16 +15,10 @@ view 0 0,0 640x464: "# Notes\n→\n", scroll 0, selections 8..8, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "notes.md" +4, mode-line.modified "●" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "λ" +4, mode-line.secondary "code" +4, mode-line.secondary "2:1" +4, mode-line.secondary "Bot" +4
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
-job 5 load-file: started
-job 4 check-files: ok
-job 5 load-file: ok
-job 6 find-mode-markers: started
-job 6 find-mode-markers: ok
 scene 640x480, focused 0, echo "highlights: `code`: its tree names no highlights query", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "def f : Nat → Nat := id\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 key arrived: o KeyO -
-job 7 check-files: started
 key arrived: \ Backslash -
 key arrived: t KeyT -
 key arrived: o KeyO -
@@ -39,4 +26,3 @@ key arrived: <Escape> Escape -
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "def f : Nat → Nat := id\n\\to\n", scroll 0, selections 28..28, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.modified "●" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "code" +4, mode-line.secondary "2:3" +4, mode-line.secondary "Bot" +4
-job 7 check-files: ok

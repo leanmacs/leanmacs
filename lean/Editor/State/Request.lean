@@ -96,6 +96,11 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   list, which says why in the echo area. Each is the operation of the same
   name (`Editor/State.lean`, "Prompts"). A delivery is never wrong to
   list: it holds the candidates themselves, not indices.
+- **A key capture is set and released by two requests**: `capture`, which
+  puts one on a view of the frame and is refused `noSuchWindow`
+  (`LayoutRefusal`), the state as it was, for any other view, and
+  `releaseCapture`, never refused (`Editor/State.lean`, "A key capture").
+  Neither asks the text store anything.
 - **An invocation to run next is recorded by one request**, `invoke`: it
   is put after the invocations already recorded
   (`EditorState.Outbox.answered`), a prompt's answer among them, and the
@@ -274,6 +279,11 @@ inductive StateRequest where
   | removeWindow (view : ViewId)
   /-- Focus the window `view`. -/
   | focus (view : ViewId)
+  /-- Have `capture` take every key of its view while that view is focused,
+  in place of the capture there was. -/
+  | capture (capture : KeyCapture)
+  /-- Drop the key capture, if there is one. -/
+  | releaseCapture
   /-- Have the window `view` show the buffer `buffer`, with `scroll` and
   `selection` as its markers. -/
   | «show» (view : ViewId) (buffer : BufferId) (scroll selection : MarkerId)
@@ -326,8 +336,8 @@ inductive StateRequest where
   | setMarkdown (id : BufferId) (doc : Option Markdown.Doc)
   /-- Fold or unfold the foldable range of the buffer `id` keyed `key`. -/
   | setFolded (id : BufferId) (key : String) (folded : Bool)
-  /-- Set the gutter of the buffer `id`, or take it away. -/
-  | setGutter (id : BufferId) (gutter : Option Buffer.Gutter)
+  /-- Set the layer of `owner` of the buffer `id`, or take it away. -/
+  | setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer)
   /-- Tell the version-control gutter's state what arrived. -/
   | gutter (change : GutterChange)
   /-- Set what the session's reconciler keeps (`Editor/Restore.lean`), in
@@ -485,6 +495,8 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .tab _ => Except LayoutRefusal Unit
   | .removeWindow _ => Except LayoutRefusal Window
   | .focus _ => Except LayoutRefusal Unit
+  | .capture _ => Except LayoutRefusal Unit
+  | .releaseCapture => Unit
   | .show .. => Except LayoutRefusal Unit
   | .message _ => Unit
   | .startJob .. => Except JobRefusal Unit
@@ -504,7 +516,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .appendRichText .. => Except BufferRefusal Unit
   | .setMarkdown .. => Except BufferRefusal Unit
   | .setFolded .. => Except BufferRefusal Unit
-  | .setGutter .. => Except BufferRefusal Unit
+  | .setLayer .. => Except BufferRefusal Unit
   | .gutter _ => Unit
   | .setRestore _ => Unit
   | .restoreFrame .. => Except LayoutRefusal Unit
@@ -602,6 +614,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .tab change, state => state.changeTab change
   | .removeWindow view, state => state.removeWindow view
   | .focus view, state => state.focusWindow view
+  | .capture capture, state => state.setCapture capture
+  | .releaseCapture, state => ((), state.releaseCapture)
   | .show view buffer scroll selection, state => state.showBuffer view buffer scroll selection
   | .message text, state => ((), { state with echo := text })
   | .startJob name arguments key, state =>
@@ -622,7 +636,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .appendRichText id tail offset, state => state.appendRichText id tail offset
   | .setMarkdown id doc, state => state.setMarkdown id doc
   | .setFolded id key folded, state => state.setFolded id key folded
-  | .setGutter id gutter, state => state.setGutter id gutter
+  | .setLayer id owner layer, state => state.setLayer id owner layer
   | .gutter change, state => ((), state.changeGutter change)
   | .setRestore kept, state => ((), { state with restore := kept })
   | .restoreFrame record windows anchors next, state =>

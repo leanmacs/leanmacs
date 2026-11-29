@@ -124,14 +124,19 @@ def worktreeKeys : Loop.Keys TestScheme.scheme :=
 repository in `/r` with `feature` checked out in `/w` and `/d` detached,
 whose git in `/w` meets `featureRepository`, and whose stand-in for the
 finder's answer finds `/w`, a worktree of `/r`'s repository on `feature`
-(`openFound`), and nothing at `/d`, whose directory is gone. -/
+(`openFound`), and nothing at `/d`, whose directory is gone. The recent
+read of each runs over the model of its own repository. -/
 def worktreeDriver : Option TestDriver :=
   let repository : VersionControl.Model.Repository :=
     { VersionControlContract.clean
         #[("a.txt", "a\n")] with
       branches := #[("feature", "head")]
       linked := #[{ path := "/w", branch := some "feature" }, { path := "/d", branch := none }] }
-  (statusDriverOf repository (registered := worktreeJobs) (keys := worktreeKeys)).map fun driver =>
+  let reads (_ : String) (root : System.FilePath) : VersionControl.Handler :=
+    VersionControl.Model.readHandler (if root == "/w" then featureRepository else repository)
+  (statusDriverOf repository (registered := worktreeJobs) (keys := worktreeKeys) (reads :=
+        reads)).map
+    fun driver =>
     let extra := (featureRepository.jobModel "git" "/w").processes.scripts
     { driver with
       jobs :=
@@ -186,7 +191,9 @@ def worktreeBufferChecks : List Check :=
                   (· == Workspace.Git.revParseCommand "git" "/w")).size
             finds visited == 0 && finds again == 0 &&
               namedText visited name ==
-                some "r@feature: on feature\nunstaged: a.txt (modified)\n" &&
+                some
+                  ("r@feature: on feature\nUnstaged changes (1)\n  modified: a.txt\n" ++
+                    headRecent) &&
               (showingFocused visited).map (·.buffer.name) == some name &&
               (visited.loop.state.findBuffer name).bind
                   (fun id => (visited.loop.state.workspaceOf? id).map (·.1.location)) ==

@@ -1,7 +1,11 @@
 import VersionControlTest.Check
 import VersionControlTest.VersionControl.Blame
+import VersionControlTest.VersionControl.Branch
+import VersionControlTest.VersionControl.BranchTransient
 import VersionControlTest.VersionControl.Commit
+import VersionControlTest.VersionControl.CommitTransient
 import VersionControlTest.VersionControl.Compiled
+import VersionControlTest.VersionControl.Dispatch
 import VersionControlTest.VersionControl.Git
 import VersionControlTest.VersionControl.Git.Model
 import VersionControlTest.VersionControl.Gutter
@@ -10,13 +14,20 @@ import VersionControlTest.VersionControl.Hunk
 import VersionControlTest.VersionControl.Log
 import VersionControlTest.VersionControl.Plumbing
 import VersionControlTest.VersionControl.Porcelain
+import VersionControlTest.VersionControl.Remote
+import VersionControlTest.VersionControl.RemoteTransient
 import VersionControlTest.VersionControl.Review
 import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
 import VersionControlTest.VersionControl.Stage
+import VersionControlTest.VersionControl.Stash
+import VersionControlTest.VersionControl.StashTransient
 import VersionControlTest.VersionControl.Status
+import VersionControlTest.VersionControl.StatusAction
+import VersionControlTest.VersionControl.StatusTree
 import VersionControlTest.VersionControl.Views
 import VersionControlTest.VersionControl.Worktrees
+import VersionControlTest.VersionControlTest.FixtureSupport
 
 /-!
 # The test driver of the package `version-control`
@@ -46,13 +57,15 @@ the core's list).
 - `versionControlPackageChecks`: the two `Package` values
   (`VersionControl/Compiled.lean`): `vc-api`'s registration check and that
   it bites, the twelve `vc-` ex names, the gutter's three jobs restarted by
-  their owner, the three jobs reported, and the one codec, `vc-review`;
+  their owner, the six jobs reported, and the one codec, `vc-review`;
 - `versionControlParserChecks`: the reader of git's porcelain status
-  (`VersionControl/Porcelain.lean`), on the fixtures, and the
-  records it refuses;
+  (`VersionControl/Porcelain.lean`), on the fixtures, an upstream with
+  its counts and one not fetched among them, and the records it refuses;
 - `versionControlPlumbingChecks`: the readers of git's plumbing
   (`VersionControl/Plumbing.lean`): the worktree list, the branches,
-  a raw diff and a batch of blobs, and what each refuses;
+  a raw diff, a batch of blobs, the remotes, a branch's upstream, a
+  branch's configured upstream, the branches with their upstreams and the
+  stash list, and what each refuses;
 - `versionControlHistoryParserChecks`: the readers of git's history
   (`VersionControl/HistoryRead.lean`): a log, a blame with two
   authors and a commit named twice, and a range-diff of each relation, on
@@ -60,7 +73,13 @@ the core's list).
 - `gitModelChecks`: git's half of that model
   (`VersionControl/Git/Model.lean`): the real parser reads what its
   printer prints as the model's status, in every state and for every
-  repository of the contract;
+  repository of the contract, an upstream's among them with its remote and
+  branch as configured, through the git implementation's status read on
+  the job model, and the real readers its log range, remotes and upstream;
+  its local branches' refs, and the git implementation's branches, each
+  branch's existence read and each branch write on the job model; and its
+  stash list, read back by the real reader, and the git implementation's
+  stashes on the job model, none when the stash ref's read exits 1;
 - `versionControlGitChecks`, `versionControlWorktreeGitChecks`,
   `versionControlHistoryGitChecks` and `versionControlShowChecks`: the git
   implementation (`VersionControl/Git.lean`) on the job model: its
@@ -68,8 +87,18 @@ the core's list).
   prints it (`Repository.jobModel`), the
   command lines it runs for the status and its writes, for worktrees,
   branches and changes, for a log, a blame, a range-diff and a change
-  against no base, and for `show` and `watched`, their environments and limits, and how it
-  reads what they answer;
+  against no base, for `show` and `watched`, and for a fetch, a pull, a
+  push (each one plain run under the network environment, terminal prompts
+  off and nothing fed, within the network time limit and past the read's,
+  the reads before it keeping the read's), the remotes and a log range,
+  the branches' four reads and each branch write (a checkout and a
+  checked-out create under the commit's environment within the worktree
+  time limit, a delete refused without force read as not fully merged only
+  when the branch exists, is checked out nowhere and no worktree is
+  rebasing or bisecting), each stash save's command line by scope and
+  switch, an apply, a pop and a drop after the list's two reads, a stale
+  entry refused with no write, and the stashes with none, their
+  environments and limits, and how it reads what they answer;
 - `hunkChecks`: the pure core of staging a hunk
   (`VersionControl/Hunk.lean`) and the patch the git implementation
   feeds `git apply` (`Git.patch`);
@@ -78,13 +107,52 @@ the core's list).
   a change's hunks with their context and git's numbers, on strings; the
   order of a change's files, over the change the version-control model
   gives; and the record, its counts and the hunk at an offset;
+- `statusTreeChecks`: the status buffer's tree
+  (`VersionControl/StatusTree.lean`), on values: the sections and their
+  rows, the node of every row, the hunk headers and anchors, the spans,
+  the folds and their pruning, `toggle`, and the next, previous and parent
+  rows from every row; the Recent commits section, the upstream's head
+  row and the Unpulled and Unpushed sections, and the Stashes section, its
+  rows, stops and parent, drawn before the commit sections;
+- `statusActionChecks`: what a stage, an unstage or a discard in the status
+  buffer asks (`VersionControl/StatusAction.lean`), planned on rows of the
+  tree a model repository draws and run over the model: a heading, a file,
+  a hunk and a selection of each action, the whole-file rule, every
+  refusal and question, no file on a stash row, and running the requests
+  until one is refused;
+  with the check of the explicit stage and unstage requests' refusals,
+  which moved from `statusViewChecks` with them;
 - `statusViewChecks` and `worktreeViewChecks`: the pure views of the status
-  buffer (`VersionControl/Status.lean`) and of the worktree list
-  (`VersionControl/Worktrees.lean`), on values the model gives;
+  buffer (`VersionControl/Status.lean`), its record's codec among them,
+  with hunks read twice, a follow, an upstream, its ranges, the
+  remotes and the stashes, its write order's job arguments for
+  every kind of write and a place, and when its record is settled, and
+  of the worktree list (`VersionControl/Worktrees.lean`), on values the
+  model gives;
+- `statusSectionChecks`: the status buffer's sections on the driver below:
+  expanding and collapsing files, an untracked file, an unmerged file and a
+  section, the folds a refresh after a stage keeps, the hunks shown equal
+  to those `vc-stage-hunk` stages, the motions, a diff of an older read
+  dropped, a file the file model refuses to load, and the cursor following
+  the node a stage acted on, to its new row and, through the diff read
+  again, to the hunk that took its place, and a toggle, a motion, a diff
+  the service refuses and a status read git refuses clearing that follow;
+  the Recent commits section; and the upstream's head lines and the
+  Unpulled and Unpushed sections a branch behind, diverged from, not
+  fetched against or without an upstream draws, a refused range said;
+- `stashSectionChecks`: the Stashes section on that driver: a repository
+  with two stashes listing both, newest first, after the last file section
+  and before the commit sections, one with none drawing no heading, a
+  refused stashes read said and drawing none, and activating a stash row
+  opening its change, against the commit it was made on, in a review
+  buffer;
 - `statusBufferChecks`, `worktreeBufferChecks`, `revisionBufferChecks`
   (`vc-show`, `VersionControl/Show.lean`), `stageHunkChecks`
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
-  message buffer, `VersionControl/Commit.lean`): the commands, on
+  message buffer, `VersionControl/Commit.lean`): the commands, the status
+  buffer's stage and discard on a heading, a hunk and a selection, a
+  discard's question answered no and yes, and a staged discard git refuses
+  after its unstage succeeded, read again and shown unstaged, among them, on
   the loop's driver over the editor's models, the job model, the model of
   files and the model of a repository in `/r`, whose git answers as the
   model does; and, with no implementation of an interface they reach
@@ -93,6 +161,82 @@ the core's list).
   `vc-worktrees-visit` with no workspace implementation, each saying so and
   starting no job, and a commit made and `vc-commit-abort` with no buffers
   implementation, which keep the message buffer;
+- `dispatchChecks`: `vc-dispatch` (`VersionControl/Dispatch.lean`): the
+  transient at the point with its seven suffixes, registered right after
+  `vc-status-parent` and on the mode's `?`, and, on the status buffer's
+  driver with `transient-api`'s fake, each suffix pressed doing what its
+  command does run directly, stage running `git add` of the file at point
+  alone;
+- `commitTransientChecks`: the commit transient
+  (`VersionControl/CommitTransient.lean`), on the status buffer's driver
+  with `transient-api`'s fake: the localleader `c` opening it, commit with
+  `--signoff` and with no switch, each other switch sending its own
+  argument and the four together, amend filling the message buffer with
+  `HEAD`'s full message and sending an amend once accepted, reword, extend
+  starting the commit at once, the amending kinds, fixup and squash
+  refused on an unborn branch with no job, a fixup and a squash of the
+  commit row under the cursor and one of each picked through the prompt,
+  an author given and one refused, and the other refusals: no recent
+  commit to pick, an empty answer, a dashed revision (one that begins no
+  recent id committing as typed), a commit in flight, and a read of
+  `HEAD`'s message refused;
+- `remoteJobChecks`: the remote job (`VersionControl/Remote.lean`), on
+  the status buffer's driver with `transient-api`'s fake: a push git
+  refuses writing its output into the output buffer, shown without the
+  focus and said, a second refusal replacing its text, a success making
+  none, a pull refused after its fetch moved `origin/main` reading the
+  status buffer again, which runs whenever git ran, a run that could not
+  start said alone and reading nothing, and its order's arguments;
+- `remoteTransientChecks`: the fetch, pull and push transients
+  (`VersionControl/RemoteTransient.lean`), on that driver, its git the
+  job model's and the world after a push the model's: the localleader `P`,
+  `f` and `F` opening them with no git run, push to upstream sending the
+  push and the Unpushed section gone after it, `--force-with-lease` and
+  `--set-upstream` sent when toggled, fetch from upstream fetching its
+  remote alone, the configured one where the upstream's name would
+  mislead, pull with and without `--rebase`, fetch all and elsewhere,
+  push elsewhere's candidates and an answer naming no remote, the
+  refusals with no upstream, a second fetch replacing the first, and the
+  pure helpers;
+- `branchJobChecks`: the branch job (`VersionControl/Branch.lean`), on
+  that driver, started by a command of the checks' own: its order's
+  arguments for each branch write, a success said and the status read
+  again, a checkout git refuses writing git's whole message into the output
+  buffer, shown without the focus and said, a second refusal replacing its
+  text, a delete refused as not fully merged asking whether to force it,
+  and a run that could not start said alone and reading nothing;
+- `branchTransientChecks`: the branch transient
+  (`VersionControl/BranchTransient.lean`), on that driver, its git the job
+  model's and the world after each write the model's: the localleader `b`
+  opening it with no git run; checkout of a local branch moving the head
+  line, and of a remote-only branch picked through completion, narrowed
+  and put in the prompt, as a new branch tracking it; create and checkout
+  at the cursor's commit row, at `HEAD` from a file row, and create at
+  `HEAD`; delete confirmed, refused as not fully merged and forced once
+  confirmed again, or declined at either question; rename and set upstream
+  sending their commands; each prompt's label and exact candidates; nothing
+  picked, an unknown answer, a detached set upstream, and a create or a
+  create and checkout on an unborn branch, asking nothing; the pure helpers;
+  and the transient at the point on the mode's `b`;
+- `stashJobChecks`: the stash job (`VersionControl/Stash.lean`), on that
+  driver, started by a command of the checks' own: its order's arguments
+  for every operation, a save said and the status read again, its Stashes
+  section listing the new entry first, a pop git refuses writing git's
+  whole message into the output buffer, shown without the focus and said,
+  and a drop of a stale entry said by its place and id, running no `git
+  stash` and reading the status again;
+- `stashTransientChecks`: the stash transient
+  (`VersionControl/StashTransient.lean`), on that driver, its git the job
+  model's and the world after each write the model's: each save choice,
+  both with a message, index-only, worktree-only and with untracked files,
+  sending its command line alone of the four, said, and the Stashes section
+  gaining the entry; opening it running no git; an index-only save with
+  untracked files, a record with nothing to save and an unborn one said,
+  asking nothing; drop on a stash row asking first, accepted (the list's
+  two reads, then the drop, the section losing it) and declined (nothing
+  sent), and on a file row saying no stash; apply and pop on a stash row
+  starting at once; the pure helpers; and the transient at the point on
+  the mode's `z`;
 - `gutterChecks`: the version-control gutter
   (`VersionControl/Gutter.lean`) on that driver and the model of
   watches, whose waiting jobs it holds parked: the head fetched, the marks
@@ -114,6 +258,15 @@ the core's list).
   on values and their commands on that driver, their reads over the
   interface's model: what each lists, with each commit's author, and the
   review a row's visit opens;
+- `fixtureSupportChecks`: the package's fixture support
+  (`VersionControlTest/FixtureSupport.lean`), pure: the fixture
+  `vc-dispatch`'s setup, its directory and seeds, and its git, which
+  answers the status read before the stage, scripts the stage of the file
+  at point alone, and answers the read after it with that file staged, and
+  the remotes' reads with none; and the fixture `vc-push`'s setup, its
+  directory and seeds, and its git, whose finder names the repository's
+  root from the link, and whose status is one commit ahead before the push
+  to the upstream and even after it;
 - `versionControlViewsChecks`: what the version-control buffers share
   (`VersionControl/Views.lean`), on values: a day as the log's and
   the blame's rows show it;
@@ -133,20 +286,33 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.reviewOrderChecks ++
     VersionControlTest.reviewRecordChecks ++
     VersionControlTest.versionControlShowChecks ++
+    VersionControlTest.statusTreeChecks ++
+    VersionControlTest.statusActionChecks ++
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
+    VersionControlTest.statusSectionChecks ++
+    VersionControlTest.stashSectionChecks ++
+    VersionControlTest.dispatchChecks ++
     VersionControlTest.worktreeViewChecks ++
     VersionControlTest.worktreeBufferChecks ++
     VersionControlTest.revisionBufferChecks ++
     VersionControlTest.gutterChecks ++
     VersionControlTest.stageHunkChecks ++
     VersionControlTest.commitBufferChecks ++
+    VersionControlTest.commitTransientChecks ++
+    VersionControlTest.remoteJobChecks ++
+    VersionControlTest.remoteTransientChecks ++
+    VersionControlTest.branchJobChecks ++
+    VersionControlTest.branchTransientChecks ++
+    VersionControlTest.stashJobChecks ++
+    VersionControlTest.stashTransientChecks ++
     VersionControlTest.reviewBufferChecks ++
     VersionControlTest.logViewChecks ++
     VersionControlTest.logBufferChecks ++
     VersionControlTest.blameViewChecks ++
     VersionControlTest.blameBufferChecks ++
-    VersionControlTest.versionControlViewsChecks
+    VersionControlTest.versionControlViewsChecks ++
+    VersionControlTest.fixtureSupportChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

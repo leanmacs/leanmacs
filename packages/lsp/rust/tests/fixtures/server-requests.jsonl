@@ -1,0 +1,16 @@
+{"lean":{"start":{"root":"/work/example","language":"lean"}}}
+{"client":{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":null,"rootUri":"file:///work/example","workspaceFolders":[{"uri":"file:///work/example","name":"example"}],"capabilities":{"general":{"positionEncodings":["utf-8","utf-16"]},"textDocument":{"synchronization":{"dynamicRegistration":false,"didSave":true},"publishDiagnostics":{"versionSupport":true},"hover":{"contentFormat":["markdown","plaintext"]}},"window":{"workDoneProgress":true},"workspace":{"configuration":true,"workspaceFolders":true}}}}}
+{"server":{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}},"hoverProvider":true,"definitionProvider":true,"declarationProvider":true,"typeDefinitionProvider":true,"referencesProvider":true,"documentHighlightProvider":true,"documentSymbolProvider":true,"foldingRangeProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","variable"],"tokenModifiers":[]},"full":true,"range":true},"codeActionProvider":{"resolveProvider":true},"inlayHintProvider":{"resolveProvider":false}},"serverInfo":{"name":"Lean 4 Server","version":"0.3.0"}}}}
+{"client":{"jsonrpc":"2.0","method":"initialized","params":{}}}
+{"server":{"jsonrpc":"2.0","id":0,"method":"workspace/configuration","params":{"items":[{"section":"example.a"},{"scopeUri":"file:///work/example","section":"example.b"}]}}}
+{"client":{"jsonrpc":"2.0","id":0,"result":[null,null]}}
+{"server":{"jsonrpc":"2.0","id":"register_lean_watcher","method":"client/registerCapability","params":{"registrations":[{"id":"register_lean_watcher","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/lakefile.lean"}]}}]}}}
+{"client":{"jsonrpc":"2.0","id":"register_lean_watcher","result":null}}
+{"server":{"jsonrpc":"2.0","id":1,"method":"window/workDoneProgress/create","params":{"token":1}}}
+{"client":{"jsonrpc":"2.0","id":1,"result":null}}
+{"server":{"jsonrpc":"2.0","id":2,"method":"workspace/semanticTokens/refresh"}}
+{"client":{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"this client does not handle workspace/semanticTokens/refresh"}}}
+{"server":{"jsonrpc":"2.0","id":"example-3","method":"example/unknown","params":{"example":true}}}
+{"client":{"jsonrpc":"2.0","id":"example-3","error":{"code":-32601,"message":"this client does not handle example/unknown"}}}
+{"server":{"jsonrpc":"2.0","method":"window/logMessage","params":{"type":3,"message":"Example log line"}}}
+{"server":{"jsonrpc":"2.0","method":"telemetry/event","params":{"example":true}}}

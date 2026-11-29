@@ -40,6 +40,7 @@ import Editor.Job
 import Editor.Job.Contract
 import Editor.Job.Model
 import Editor.Key.Notation
+import Editor.KeyCapture
 import Editor.Keymap
 import Editor.Language
 import Editor.Layout
@@ -100,7 +101,7 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
 `dispatchCommandGivesUpChecks`, `dispatchCommandBreaksOffChecks`,
-`dispatchRunCommandChecks`, `dispatchChecks`, `modeDispatchChecks`,
+`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `dispatchChecks`, `modeDispatchChecks`,
 `candidateChecks`, `completionJobChecks`, `directoryChecks`,
 `laterLoopChecks`, `loopFileJobChecks`, `openFilesChecks`,
 `dispatchQuitChecks`, `systemQuitChecks`,
@@ -3590,6 +3591,95 @@ def dispatchRunCommandChecks : List Check :=
                 ("ab", s!"outer: {Loop.writesInside "writer"}",
                   some (.gaveUp (Loop.writesInside "writer"))) }]
 
+/-- `twoBuffers` with a key capture labelled `menu` on the view `view`, its
+bindings `bindings`, and the focus on `focused`. -/
+def capturedStart (view : ViewId) (bindings : List (String × Invocation))
+    (focused : ViewId := view) : TextM EditorState := do
+  let state ← twoBuffers
+  let (_, state) := state.focusWindow focused
+  let (_, state) :=
+    state.setCapture
+      { view, label := "menu",
+        bindings := bindings.map fun (text, invocation) => (keys text, invocation) }
+  return state
+
+/-- The keys of the key capture checks: the global keymap binds `C-x C-s`
+to `save` and `C-g` to `grab`, each command stamping what it was called
+with (`stamp`); `run`, `toggle` and `close`, which closes its window, are
+commands no global key reaches, and `grab` sets a capture on its window and
+then fails. -/
+def captureKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys [("C-x C-s", invoke "save"), ("C-g", invoke "grab")]
+    [("save", stamp), ("run", stamp), ("toggle", stamp),
+      ("close", fun call => do
+        discard <| call.target.window.id.close
+        return none),
+      ("grab", fun call => do
+        discard <| call.target.window.id.capture "menu" [("x", invoke "run")]
+        throw .badRange)]
+
+/-- The checks of key captures in the loop (`Editor/Loop.lean`, "Key
+captures"), on the editor's models and the test scheme, with keys fed
+through `Loop.step`. -/
+def keyCaptureLoopChecks : List Check :=
+  let menu : List (String × Invocation) :=
+    [("x", invoke "run"), ("- s", invoke "toggle"), ("q", invoke "close")]
+  [{  name :=
+        "while the focused view is captured, a key sequence the global keymap binds runs nothing: each key is said in the echo area as not bound in the capture's label, and the capture holds"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-x C-s") (capturedStart ⟨0⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            scenes.map (·.echo) == #["C-x: not bound in menu", "C-s: not bound in menu"] &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) == some "" &&
+              (loop.state.captureFor? ⟨0⟩).isSome
+          | none => false },
+    { name :=
+        "a key the capture binds runs its invocation with the capture's keys, and the scheme is not stepped: its state is at rest after each key"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "x - s") (capturedStart ⟨0⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "x- s" &&
+              (TestScheme.scheme.pending loop.input).isEmpty &&
+              (TestScheme.scheme.pending loop.atRest).isEmpty
+          | none => false },
+    { name :=
+        "the first key of a two-key binding of the capture is the scene's pending keys, and none once the binding completes"
+      run :=
+        pure (pendingShown captureKeys (presses "- s") (capturedStart ⟨0⟩ menu) == #["-", ""]) },
+    { name :=
+        "a capture of a view that is not focused does not apply: the focused view's keys reach the scheme and run the global binding"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-x C-s") (capturedStart ⟨1⟩ menu ⟨0⟩) with
+          | some (_, scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s" &&
+              scenes.back?.map (·.echo) == some ""
+          | none => false },
+    { name :=
+        "a capture set by a command that then fails is rolled back with the rest of the state: no capture holds, and the next keys reach the scheme"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-g C-x C-s") twoBuffers with
+          | some ((loop, _), scenes, model) =>
+            loop.state.capture == none &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s"
+          | none => false },
+    { name :=
+        "once the captured view is closed, by a key of the capture, the capture holds for nothing and the keys of the window focused then reach the scheme"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "q C-x C-s") (capturedStart ⟨1⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            loop.state.frame.focused == ⟨0⟩ && (loop.state.captureFor? ⟨1⟩).isNone &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s"
+          | none => false }]
+
 /-- The checks of key dispatch in the loop (`Editor/Loop.lean`), on the
 editor's models: keys through the scheme and the commands they run,
 rollback, the interrupt, the slow-command log, a command's state requests,
@@ -3611,7 +3701,8 @@ def dispatchChecks : List Check :=
     dispatchCommandBreaksOffChecks ++
     dispatchRunCommandChecks ++
     dispatchHintChecks ++
-    keyHintLoopChecks
+    keyHintLoopChecks ++
+    keyCaptureLoopChecks
 
 /-- What a step of the mode dispatch checks is handed: the active keymaps
 `registry` makes for the test scheme from the loop's state, and, for every
@@ -7264,6 +7355,18 @@ def inputMethodLoopChecks : List Check :=
                 some ("C-x", none) &&
               driver.loop.state.composing.isNone &&
               methodText driver == some "" },
+    { name :=
+        "a key capture of the focused view takes its keys ahead of the method: with the method on and a capture binding x, x runs the capture's invocation, nothing is committed and nothing composes"
+      run :=
+        pure <|
+          let start : TextM EditorState := do
+            return methodOn (← capturedStart ⟨0⟩ [("x", invoke "run")])
+          match dispatched (withMethod captureKeys) (presses "x") start with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) == some "x" &&
+              loop.state.composing.isNone &&
+              (scenes.back?.map (·.preedit)) == some none
+          | none => false },
     { name :=
         "no key goes to the method when the buffer has none on: \\ runs the command it is bound to, and a turns off typed a"
       run :=

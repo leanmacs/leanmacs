@@ -20,7 +20,13 @@
 #   root, and the library's build reaches each one. It implements the
 #   interface package `vc-api` (its backend `git`, the gutter's jobs and the
 #   segment) and reaches a path's workspace through the interface package
-#   `project-api`, both of which it requires, beside the core.
+#   `project-api`, both of which it requires, beside the core; it closes
+#   buffers through `buffers-api`, and defines its seven transients,
+#   `vc-dispatch`, the commit transient `vc-commit-transient`, the fetch,
+#   pull and push transients `vc-fetch-transient`, `vc-pull-transient` and
+#   `vc-push-transient`, the branch transient `vc-branch-transient`, and
+#   the stash transient `vc-stash-transient`, through `transient-api`,
+#   which it requires too.
 # - `version-control-test` is its test driver (`lake test`): the tests that
 #   need no Rust library, rooted at `VersionControlTest/Model.lean`. It is no
 #   default target, as the core's `model-test` is not: `mise run lean` links
@@ -33,8 +39,11 @@
 #   library. It runs version control over real git, in temporary
 #   repositories, and the gutter through the headless host.
 #
-# It has no headless fixture of its own: the core's fixture tests/headless/ex,
-# which runs on the default set's editor, lists its ex names.
+# Its headless fixture, `tests/headless/vc-dispatch`, opens `vc-dispatch` in
+# the status buffer of a repository the fixture support seeds and scripts
+# (`VersionControlTest/FixtureSupport.lean`); the core's fixture
+# tests/headless/ex, which runs on the default set's editor, lists its ex
+# names.
 #
 # Every Lean linter is on and a warning fails the build, as in the core,
 # and the build's own linters, the wait linters, are loaded as a Lean plugin
@@ -73,6 +82,14 @@ path = "../vc-api"
 [[require]]
 name = "buffers-api"
 path = "../buffers-api"
+
+# The interface package of transients: the point a transient is registered
+# at and `define`, through which `vc-dispatch`, `vc-commit-transient`, the
+# fetch, pull and push transients and the branch transient are defined, and
+# the fake its tests open them with.
+[[require]]
+name = "transient-api"
+path = "../transient-api"
 
 [[require]]
 name = "editor-core"

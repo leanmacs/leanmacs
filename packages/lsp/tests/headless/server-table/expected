@@ -1,0 +1,58 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 1 load-file: started
+job 1 load-file: ok
+job 2 find-workspace: started
+job 3 lsp-root: started
+job 3 lsp-root: ok
+job 4 lsp-session: started
+job 2 find-workspace: ok
+job 5 find-mode-markers: started
+job 4 lsp-session: ok
+job 6 lsp-send: started
+job 5 find-mode-markers: ok
+job 6 lsp-send: ok
+job 4 lsp-session: ok
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+scene 0x0, focused 0, echo "lsp-sessions: toml /work/lean checked (1 buffer)", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8 gutter 12
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "notes.toml" +4, mode-line.secondary "/work/lean" +4 | diagnostic-mark.error "E 0" +4, diagnostic-mark.warning "W 0" +4, diagnostic-mark.info "i 0" +4, mode-line.secondary "toml checked" +4, mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 7 load-file: started
+job 7 load-file: ok
+job 8 find-mode-markers: started
+job 9 lsp-root: started
+job 9 lsp-root: ok
+job 10 lsp-session: started
+job 8 find-mode-markers: ok
+job 10 lsp-session: ok
+job 11 lsp-send: started
+job 11 lsp-send: ok
+job 10 lsp-session: ok
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+scene 0x0, focused 0, echo "lsp-sessions: toml /work/lean checked (1 buffer); lean /work/lean checked (1 buffer)", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8 gutter 12
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "Main.lean" +4, mode-line.secondary "/work/lean" +4 | mode-line.secondary "λ" +4, diagnostic-mark.error "E 0" +4, diagnostic-mark.warning "W 0" +4, diagnostic-mark.info "i 0" +4, mode-line.secondary "lean checked" +4, mode-line.secondary "code" +4, mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 12 check-files: started
+job 13 lsp-send: started
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 14 lsp-send: started
+job 12 check-files: ok
+job 13 lsp-send: ok
+job 10 lsp-session: ok
+job 10 lsp-session: ok
+job 14 lsp-send: ok
+job 4 lsp-session: ok
+job 4 lsp-session: ok
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+scene 0x0, focused 0, echo "lsp-sessions: none", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4

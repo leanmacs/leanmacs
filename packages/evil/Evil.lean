@@ -35,7 +35,13 @@ registers is moved in by the same commands.
 ## The move command
 
 `move motions` is the command a move runs: it is a function of the table it
-looks the motion's name up in, so the caller supplies the vocabulary.
+looks the motion's name up in, so the caller supplies the vocabulary. The
+command evil registers (`Evil/Compiled.lean`) hands it the motions
+registered at the vocabulary's point, the latest first, then the compiled
+table (`withContributed`, `Evil/Motions.lean`), made when the command
+runs: so a motion a package contributes is moved by as a compiled one is,
+and one of a compiled name runs in its place (`Editor/Vocabulary.lean`, "A
+motion may be contributed").
 
 - **Its arguments are the name of the motion, a string, and the count**, a
   number, with 0 for none, as the Vim scheme lays a move out
@@ -278,9 +284,12 @@ Vim state. Each follows Vim 9.1 with its default options:
 
 A motion answers a position, its raw target, which the text port never
 clamps (`Editor/Text.lean`). Where the head of a selection may stay after a
-command is a rule of the view's state (`Rest`), applied to the raw target
-(`rested`). The rule is read off what the input scheme reports of the view
-(`restOf`), so nothing here names a Vim state.
+command is a rule of the view's state (`Vocabulary.Rest`), applied to the
+raw target (`Vocabulary.rested`). The rule and where each rests under it
+are the vocabulary's (`Editor/Vocabulary.lean`, "Where a cursor rests"),
+so a motion told the rule asks the same one. Which rule holds is read off
+what the input scheme reports of the view (`restOf`), so nothing here
+names a Vim state.
 
 | The report | Rule | Where the head may rest |
 |---|---|---|
@@ -288,16 +297,10 @@ command is a rule of the view's state (`Rest`), applied to the raw target
 | Not exclusive, not selecting (normal state) | `offLineBreak` | A cell of its line that is not the line break, or the line break of an empty line |
 | Not exclusive, selecting (the visual states) | `onCell` | Any cell, a line break included |
 
-For the two rules that are not `anywhere`, in order:
-
-1. An empty text answers 0.
-2. An offset at or past the text's length goes to the start of the last
-   cell. So the head is never past the last cell, and never in the empty
-   last row of a text that ends in a line feed, which has no cell.
-3. An offset past its row's content, which is the position between a
-   carriage return and its line feed, goes to where the content ends.
-4. For `offLineBreak`, an offset on the line break of a row that has
-   content goes back one cell.
+The move command and the operate command tell the motion the rule
+(`Vocabulary.From.rest`): the move command the call's, and the operate
+command that of the state the view was in before the operator's key,
+where its cursor rests when the operator is cancelled.
 
 - **A line break is a cell in a visual state**, because Vim's cursor may be
   one past the line there.
@@ -326,45 +329,12 @@ loop's driver under the Vim scheme that ships, the move command by
 
 namespace Editor.Evil
 
-/-- Where the head of a selection may stay after a command. -/
-inductive Rest where
-  /-- Any position, the text's end included. -/
-  | anywhere
-  /-- Any cell, a line break included. -/
-  | onCell
-  /-- A cell of its line that is not the line break, or the line break of an
-  empty line. -/
-  | offLineBreak
-  deriving DecidableEq, Repr
-
 /-- The resting rule of a view, read off what the input scheme reports of
 it: anywhere for an exclusive selection, on a cell where a motion extends
 the selection, and off the line break otherwise. -/
-def restOf (report : InputScheme.Report) : Rest :=
+def restOf (report : InputScheme.Report) : Vocabulary.Rest :=
   if report.shape == .exclusive then .anywhere
   else if report.selecting then .onCell else .offLineBreak
-
-/-- Where a head at `offset` of `text` rests under `rest` (the rule in the
-module docs). Refused with `badPosition` for an offset below the text's
-length that is not a position. -/
-def rested (rest : Rest) (text : TextId) (offset : Nat) : TextM Nat := do
-  if rest == .anywhere then
-    return offset
-  let length ← text.byteLength
-  if length == 0 then
-    return 0
-  let cell ←
-    if offset ≥ length then
-      text.motion .previousCell length
-    else
-      pure offset
-  let content ← text.motion .lineEnd cell
-  let cell := min cell content
-  -- On the line break: of a row with content when the row starts before it.
-  if rest == .offLineBreak && cell == content && (← text.motion .lineStart cell) < cell then
-    text.motion .previousCell cell
-  else
-    return cell
 
 /-- One range of the shape the call's report says, with both ends at
 `offset`: the cursor a command's edit carries as the one it leaves, before
@@ -376,7 +346,8 @@ def cursorAt (call : Call) (offset : Nat) : Selection :=
 call's report says, with both ends where a head at `offset` rests under the
 report's rule: where a command that edits leaves its cursor. -/
 def settle (call : Call) (offset : Nat) : TextM Unit := do
-  call.target.select (cursorAt call (← rested (restOf call.report) call.target.buffer.text offset))
+  call.target.select
+      (cursorAt call (← Vocabulary.rested (restOf call.report) call.target.buffer.text offset))
 
 /-- The count a command's key compiles to (`Evil/Vim.lean`,
 "Edits"), 0 where the call has none: the call's first argument, as the Vim
@@ -428,7 +399,8 @@ onto a match inside a fold shows it. A motion that leads out of its text
 (`Vocabulary.To.elsewhere`) is gone to as a jump (`Jumps.goTo`), which shows
 the other buffer or visits the file, and the cursor rests where it lands.
 The motion is told the call's window and its buffer (`Vocabulary.From.view`,
-`From.buffer`). A call that names no motion
+`From.buffer`), and the rule of the call's report its cursor rests by
+(`From.rest`). A call that names no motion
 (`noMotionNamed`) and a name with no motion (`noSuchMotion`) are each said
 in the echo area, and nothing moves. -/
 def move (motions : Array Vocabulary.Motion) (call : Call) : EditorM Unit := do
@@ -455,7 +427,8 @@ def move (motions : Array Vocabulary.Motion) (call : Call) : EditorM Unit := do
   let wanted := (kept.filter (·.head == range.head)).map (·.column)
   let raw ←
     motion.target text
-        { head := range.head, view, buffer := call.target.window.buffer, count, wanted, argument }
+        { head := range.head, view, buffer := call.target.window.buffer, count, wanted, argument
+          rest := restOf call.report }
   if let some elsewhere := raw.elsewhere then
     -- Out of this text: a jump to another buffer or a file, recorded once.
     Jumps.goTo view elsewhere.place elsewhere.line
@@ -473,7 +446,7 @@ def move (motions : Array Vocabulary.Motion) (call : Call) : EditorM Unit := do
   let previous ← Jumps.previousOf view
   if jumped then
     Jumps.record view
-  let head ← rested (restOf call.report) text raw.head
+  let head ← Vocabulary.rested (restOf call.report) text raw.head
   let anchor := if call.report.selecting then range.anchor else head
   call.target.select { ranges := #[⟨anchor, head⟩], shape := call.report.shape }
   if jumped then
@@ -510,10 +483,10 @@ def enterAt (place : TextId → Nat → TextM Nat) (call : Call) : EditorM Unit 
       text.motion .previousCell placed
     else
       pure placed
-  let head ← rested (restOf report) text back
+  let head ← Vocabulary.rested (restOf report) text back
   let anchor ←
     if report.selecting then
-      rested (restOf report) text range.anchor
+      Vocabulary.rested (restOf report) text range.anchor
     else
       pure head
   call.target.select { ranges := #[⟨anchor, head⟩], shape := report.shape }

@@ -1,0 +1,6 @@
+started	session=1	encoding=utf16	sync=incremental
+sent
+asked	request=1
+sent
+state	progress=checking
+state	progress=checked

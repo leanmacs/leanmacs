@@ -5,7 +5,6 @@ import Editor.ModeLine
 import Editor.Store
 import FilesApi
 import VersionControl.Git
-import VersionControl.Gutter
 import VersionControl.ReviewHunks
 import VersionControl.Stage
 import VersionControl.Status
@@ -160,7 +159,8 @@ Each review hunk (`ReviewSpan`) is one or two excerpts, each tracked
 - **The header** is on the first of the two: the path and git's numbers
   (`ReviewSpan.header`), then two spaces and `kept` or `reverted` once
   decided (`ReviewHunk.headerText`).
-- **The gutter** of the review buffer (`Buffer.gutter`) marks each added
+- **The gutter** of the review buffer, its version-control layer
+  (`Buffer.layers`, `reviewGutter`), marks each added
   line `+` in `diff.added` and each removed line `-` in `diff.removed`, in
   the review text at its revision, so a view carries them through its
   edits.
@@ -272,10 +272,6 @@ def reviewModeName : String :=
 /-- How many rounds the store keeps. -/
 def Review.keptRounds : Nat :=
   20
-
-/-- The first 8 characters of the commit id `id`, as a review names it. -/
-def shortId (id : String) : String :=
-  (id.take 8).toString
 
 /-- The name of the review buffer of `scope` in the workspace labelled
 `label`: `*vc-review: <label>*`, with ` since <c8>` for a review since a
@@ -701,10 +697,11 @@ def reviewBuild (read : Array (ReviewFile × Array ReviewSpan × FileChange)) :
           (list, hunks, marks))
     (#[], #[], #[])
 
-/-- The gutter of the review text `text`: each mark of `marks` moved from its
-source range to where its excerpt is, sorted, at the text's revision. -/
+/-- The gutter of the review text `text`, the version-control gutter's layer
+of it (`layerAt`): each mark of `marks` moved from its source range to where
+its excerpt is, sorted, at the text's revision. -/
 def reviewGutter (text : TextId) (marks : Array (Nat × Nat × Nat × GutterMark)) :
-    EditorM Buffer.Gutter := do
+    EditorM Buffer.Layer := do
   let placed ← text.excerpts
   let moved :=
     marks.filterMap fun (index, start, stop, mark) =>
@@ -712,7 +709,7 @@ def reviewGutter (text : TextId) (marks : Array (Nat × Nat × Nat × GutterMark
         { mark with
           start := start - excerpt.sourceStart + excerpt.start
           stop := stop - excerpt.sourceStart + excerpt.start }
-  return { revision := ← text.revision, marks := moved.qsort (·.start < ·.start) }
+  layerAt text (moved.qsort (·.start < ·.start))
 
 /-- What is said of the paths `missing`, whose load was refused; none when
 there are none. -/
@@ -785,7 +782,7 @@ def reviewBuilt (order : ReviewDiffOrder) (diffs : Array (Except DiffError Diff.
       discard <| id.setMajorMode reviewModeName
       pure id
   let .ok text ← id.text | return false
-  discard <| id.setGutter (some (← reviewGutter text marks))
+  discard <| id.setLayer Gutter.versionControlOwner (some (← reviewGutter text marks))
   let used := hunks.filterMap (·.oldBuffer?) ++ list.map (·.buffer.index)
   let olds := order.made.map (·.index)
   let record : ReviewRecord :=

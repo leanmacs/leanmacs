@@ -2,6 +2,7 @@ import Compile.EditorPackage
 import CompileTest.Check
 import CompileTest.Linked.Compile
 import CompileTest.Linked.Compile.Real
+import CompileTest.Linked.Compile.Run
 import CompileTest.Linked.Compile.Shipped
 import Editor
 import Editor.RealHost
@@ -39,9 +40,18 @@ under `CompileTest/Linked/`, each of which mirrors the module it tests:
   scheduler, then once the load has ended (task
   `compile-linked-next-error-settle-race`). It was the script
   `tests/linked/run/script` until host-tests-on-fakes phase 4;
+- `runHostChecks` (`CompileTest/Linked/Compile/Run.lean`): the run panel
+  through a host on a stepped stage, handed `setPackages` and the default
+  config read from `config/default`: `run-command` runs its line into
+  `*run*`, docked at the bottom; the default config's `<leader> r r`
+  reruns it, the first child killed before the second starts, and
+  `kill-run` kills the second;
 - `compileRunChecks` (`CompileTest/Linked/Compile/Real.lean`, of the wiring set): over the real process service, the
   fixture `tests/compile/three-lines` shows each of its lines in the
   compilation buffer before it ends, and its exit status in the last line;
+  and through the run panel (`runRealProcessCheck`), its standard output
+  lines with no standard error span, its standard error line with one, and
+  its exit status in the header;
 - `projectRunChecks` (`CompileTest/Linked/Compile/Shipped.lean`): the
   shipped modes on a stepped rig (`ProjectRig.stepped`), its process fake
   answering the canned output of cargo, lake and mise in
@@ -122,6 +132,7 @@ real process service, of the wiring set
 def CompileTest.Linked.checks :
     List (Editor.CheckGroup CompileTest.Linked.Context CompileTest.Check) :=
   [.plain fun (context, _, _) => CompileTest.compileHostChecks context,
+    .plain fun (context, _, _) => CompileTest.runHostChecks context,
     .wired "CompileTest.Linked.Compile.Real" wiringSet.CompileTest.Linked.Compile.Real
       fun (_, jobs, fixtures) => CompileTest.compileRunChecks jobs fixtures,
     .plain fun (_, _, fixtures) => CompileTest.projectRunChecks fixtures]

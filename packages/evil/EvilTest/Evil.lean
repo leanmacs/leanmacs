@@ -43,12 +43,13 @@ open Editor
 open Editor.Test
 
 /-- Where each of `offsets` rests in a text holding `contents` under the
-rule `rest` (`Evil.rested`), on the text model; none when one was
+rule `rest` (`Vocabulary.rested`), on the text model; none when one was
 refused. -/
-def restedIn (rest : Evil.Rest) (contents : String) (offsets : List Nat) : Option (List Nat) :=
+def restedIn (rest : Vocabulary.Rest) (contents : String) (offsets : List Nat) :
+    Option (List Nat) :=
   onTextModel do
     let text ← createText contents
-    offsets.mapM (Evil.rested rest text)
+    offsets.mapM (Vocabulary.rested rest text)
 
 /-- The checks of where a cursor rests in a state (`Evil.lean`), on
 the text model, from every position of a few small texts. -/
@@ -74,7 +75,7 @@ def evilRestChecks : List Check :=
     { name := "in the empty text every rule rests a cursor at 0"
       run :=
         pure
-          ([Evil.Rest.anywhere, .onCell, .offLineBreak].all fun rest =>
+          ([Vocabulary.Rest.anywhere, .onCell, .offLineBreak].all fun rest =>
             restedIn rest "" [0] == some [0]) },
     { name :=
         "the resting rule of a view is read off what the scheme reports of it: anywhere for an exclusive selection, on a cell where a motion extends the selection, and off the line break otherwise"

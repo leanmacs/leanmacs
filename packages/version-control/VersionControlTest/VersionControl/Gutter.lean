@@ -196,8 +196,8 @@ def gutterChecks : List Check :=
               started.contains
                 (gitRun #["cat-file", "blob", VersionControl.Model.blobId gutterHead]) &&
               ((trackedShown opened).bind (·.head)).bind (snapshotText opened) == some gutterHead &&
-              ((showing opened).bind (·.buffer.gutter)).isSome &&
-              (gutterView opened).map (·.padding.gutter) == some Buffer.Gutter.width &&
+              ((showing opened).bind (gutterLayer ·.buffer)).isSome &&
+              (gutterView opened).map (·.padding.gutter) == some Buffer.Layer.width &&
               (gutterView opened).map (·.marks) == some #[] &&
               opened.openWatches == 1 },
     { name := "a file HEAD lacks has no gutter, and its view no gutter column"
@@ -208,7 +208,7 @@ def gutterChecks : List Check :=
           | some driver =>
             let opened := settledAfter driver "C-o b"
             ((trackedShown opened).map (·.head)) == some none &&
-              ((showing opened).bind (·.buffer.gutter)).isNone &&
+              ((showing opened).bind (gutterLayer ·.buffer)).isNone &&
               (gutterView opened).map (·.padding.gutter) == some 0 },
     { name :=
         "the gutter runs the git program the workspace settings name: with /opt/git registered, its head fetch and its watch of the repository run /opt/git, as the finder does, and never git"
@@ -293,7 +293,7 @@ def gutterChecks : List Check :=
               (pendingOf moved VersionControl.headJob).isSome &&
               ((trackedShown diffed).bind (·.head)).bind (snapshotText diffed) ==
                 some "a\nB\nc\nd\n" &&
-              ((showing diffed).bind (·.buffer.gutter)).isSome &&
+              ((showing diffed).bind (gutterLayer ·.buffer)).isSome &&
               (gutterView diffed).map (·.marks) == some #[] &&
               diffed.openWatches == 1 },
     { name :=
@@ -375,9 +375,9 @@ def gutterChecks : List Check :=
             let stale := settledAfter opened "C-g h"
             (trackedShown opened).isSome && trackedShown stale == trackedShown opened &&
               ((trackedShown stale).bind (·.head)).bind (snapshotText stale) == some gutterHead &&
-              ((showing stale).bind (·.buffer.gutter)) ==
-                ((showing opened).bind (·.buffer.gutter)) &&
-              ((showing stale).bind (·.buffer.gutter)).isSome },
+              ((showing stale).bind (gutterLayer ·.buffer)) ==
+                ((showing opened).bind (gutterLayer ·.buffer)) &&
+              ((showing stale).bind (gutterLayer ·.buffer)).isSome },
     { name :=
         "the state told of the gutter changes only what its epoch's: a head or a diff of another epoch changes nothing but the diff in flight, and one of the latest holds the head or records the revision"
       run :=
@@ -454,8 +454,8 @@ def gutterChecks : List Check :=
                           stderr := "fatal: bad object HEAD\n".toUTF8 } }
               let fetched :=
                 settledOn (postDelivered (failing.touch #[("/r/.git/index", .written)])) []
-              ((showing opened).bind (·.buffer.gutter)).isSome && heads fetched == 2 &&
-                ((showing fetched).bind (·.buffer.gutter)).isNone &&
+              ((showing opened).bind (gutterLayer ·.buffer)).isSome && heads fetched == 2 &&
+                ((showing fetched).bind (gutterLayer ·.buffer)).isNone &&
                 (gutterView fetched).map (·.padding.gutter) == some 0 &&
                 (trackedShown fetched).map (·.head) == some none &&
                 (snapshotText fetched head).isNone },

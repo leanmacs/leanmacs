@@ -108,6 +108,14 @@ which opens it. Keys that are a value, shared by another module or built as
 chords, are bound with `bindKeys`, which makes the binding `bindKey` makes
 of the same keys written out and refuses no keys as it does.
 
+A key sequence is bound to a vocabulary motion's name with `bindMotion`
+(`Editor/Vocabulary.lean`, "A motion may be contributed"), for a motion a
+`setup` registers at the point `Vocabulary.Motion`: what the keys run is
+the input scheme's motion of that name (`InputScheme.motion`), so under the
+Vim scheme they take a count and an operator as `w` does. Its keys are
+written, expanded and refused as `bindKey`'s are, and a sequence bound as a
+motion and as a command is bound twice.
+
 A key string may be written with `<leader>` and `<localleader>`
 (`Editor/Key/Notation.lean`, "The placeholders"), and config may set the
 keys they stand for with `leaderKey` and `localLeaderKey`:
@@ -635,6 +643,15 @@ inductive SetupRequest where
   |
   bind (keys : List Key.Stroke) (command : String) (states : List String) (desc : Option String)
     (category : Option String)
+  /-- Bind the key sequence `keys`, as written, placeholders in place, to
+  the vocabulary motion called `motion` (`Editor/Vocabulary.lean`, "A
+  motion may be contributed"), holding in the scheme's states named in
+  `states`, or wherever the scheme holds a motion's key when it names none,
+  described by `desc` for the key hints if it is given, in the global
+  keymap. The name is looked up when the keys are typed. -/
+  |
+  bindMotion (keys : List Key.Stroke) (motion : String) (states : List String)
+    (desc : Option String)
   /-- Name the prefix `keys`, as written, placeholders in place, `name`, for
   the key hints. -/
   | prefixName (keys : List Key.Stroke) (name : String)
@@ -757,6 +774,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .keepAcrossRestart _ => Unit
   | .job .. => Unit
   | .bind .. => Unit
+  | .bindMotion .. => Unit
   | .prefixName .. => Unit
   | .leader _ => Unit
   | .localLeader _ => Unit
@@ -918,6 +936,38 @@ def bindKey (keys : String) (command : String) (states : List SchemeState := [])
     ExceptT.lift
         (Program.request (port := setupPort)
           (.bind strokes command (states.map (·.name)) desc category))
+
+/-- The message a binding of no keys to the motion called `motion` is
+refused with. -/
+def motionBoundToNoKeys (motion : String) : String :=
+  s!"the motion `{motion}` is bound to no keys"
+
+/-- Binds the key sequence the key string `keys` names to the vocabulary
+motion called `motion`, which a package's or config's `setup` registers at
+the point `Vocabulary.Motion` (`Editor/Vocabulary.lean`, "A motion may be
+contributed"). The name is looked up when the keys are typed, as a
+command's is. What the keys are bound to is the input scheme's to say
+(`InputScheme.motion`): under the Vim scheme a motion's key, which takes a
+count, is an operator's target and holds where typing is not text, and
+under a scheme that composes no motions nothing. With `states`, the
+binding holds only in the scheme's states named there. With `desc`, the
+binding is described by it in the key hints. It is never in a prompt
+category, and never a menu item's key equivalent.
+
+Refuses the `setup` for a key string that is not keys, with the key
+parser's reason, and for one that names no keys
+(`motionBoundToNoKeys`). -/
+def bindMotion (keys : String) (motion : String) (states : List SchemeState := [])
+    (desc : Option String := none) : SetupM Unit := do
+  match Key.parseStrokes keys with
+  | .error reason =>
+    throw reason
+  | .ok [] =>
+    throw (motionBoundToNoKeys motion)
+  | .ok strokes =>
+    ExceptT.lift
+        (Program.request (port := setupPort)
+          (.bindMotion strokes motion (states.map (·.name)) desc))
 
 /-- Binds the key sequence `keys`, given as values, to the command called
 `command`, as `bindKey` binds a key string: the binding is the one `bindKey`

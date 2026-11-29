@@ -741,6 +741,12 @@ def takenHead (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessErro
   | .ok none =>
     return .error runNoResult
 
+/-- How the port's framing of a stream crosses in an open. -/
+def framingOf : Process.Framing → Ffi.StreamFraming
+  | .lines => .lines
+  | .bytes => .bytes
+  | .contentLength => .contentLength
+
 /-- The port's form of a stream's frames as the library delivered them. -/
 def framesOf : Ffi.StreamFrames → Process.Frames
   | .lines lines => .lines lines
@@ -878,8 +884,8 @@ def realProcesses (completions : Completions) (refused : RefusedRuns) (timers : 
                     environment.set environment.unset command.directory.toString (word limit) input
                 | .start command streaming =>
                   let environment := command.environment
-                  Ffi.processesOpen id streaming.input (streaming.stdout == .bytes)
-                    (streaming.stderr == .bytes) command.program command.arguments environment.clear
+                  Ffi.processesOpen id streaming.input (framingOf streaming.stdout)
+                    (framingOf streaming.stderr) command.program command.arguments environment.clear
                     environment.set environment.unset command.directory.toString
                     (word streaming.bound)
                 | .read child => Ffi.processesRead (word child.number) id

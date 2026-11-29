@@ -1,12 +1,6 @@
 reload 1: installed, 1 files, 0 commands
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
-job 1 load-file: started
-job 1 load-file: ok
-job 2 find-workspace: started
-job 2 find-workspace: ok
-job 3 find-mode-markers: started
-job 3 find-mode-markers: ok
 key arrived: / Slash -
 key arrived: \ Backslash -
 key arrived: t KeyT -

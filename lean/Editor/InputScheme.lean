@@ -182,7 +182,13 @@ registry binds config's bindings under the leader or the localleader to it
 too, so they do not hold there either. And a scheme says what a key bound
 to hold only in some of its states is bound to (`stateCommand`, given the
 states' names, `SchemeState`), which is `command` for a scheme with no
-states of its own, so such a binding holds everywhere.
+states of its own, so such a binding holds everywhere. A scheme says, too,
+what a key bound to a vocabulary motion is bound to (`motion`, given the
+states' names and the motion's), or that it composes no motions, which is
+the default: such a key is then left out of its keymaps. What the key
+yields is an invocation of the scheme's own move command, which the core
+cannot name, so the scheme contract has no property for it; the Vim
+scheme's checks pin its answer.
 
 A scheme may tune keys for a mode by hand (`tuned`: a mode's name, a key
 sequence and a binding of its own type), which the mode's keymaps consult
@@ -320,6 +326,14 @@ structure InputScheme where
   own. Completing a sequence bound to it yields an invocation of that
   command. -/
   stateCommand : List String → String → Binding := fun _ name => command name
+  /-- The binding a key bound to the vocabulary motion of this name
+  (`bindMotion`, `Editor/Vocabulary.lean`, "A motion may be contributed")
+  is bound to, holding only in the scheme's states of these names, or
+  wherever the scheme holds a motion's key when none are named; `none` for
+  a scheme that composes no motions, under which the key is unbound.
+  Completing a sequence bound to it yields an invocation of the scheme's
+  own move command, which the core cannot name. -/
+  motion : List String → String → Option Binding := fun _ _ => none
   /-- The scheme's own keymaps, in precedence order (the Vim scheme's are
   every state's): what a mode's hand-tuned key is checked against for
   shadowing. -/

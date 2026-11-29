@@ -13,6 +13,7 @@ import ModelTest.Check
 import ModelTest.Editor.Api
 import ModelTest.Editor.Api.Cases
 import ModelTest.Editor.Appearance
+import ModelTest.Editor.BeforeScene
 import ModelTest.Editor.Bound
 import ModelTest.Editor.Clipboard.Contract
 import ModelTest.Editor.Clipboard.Model
@@ -93,11 +94,13 @@ import ModelTest.Editor.JumpList
 import ModelTest.Editor.Jumps
 import ModelTest.Editor.Jumps.Go
 import ModelTest.Editor.Key.Notation
+import ModelTest.Editor.KeyCapture
 import ModelTest.Editor.Keymap
 import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
 import ModelTest.Editor.Language.Grammar.Register
+import ModelTest.Editor.Layer
 import ModelTest.Editor.Layout
 import ModelTest.Editor.Link
 import ModelTest.Editor.Links
@@ -124,6 +127,7 @@ import ModelTest.Editor.Process.Model
 import ModelTest.Editor.Program
 import ModelTest.Editor.Quit
 import ModelTest.Editor.RealHost
+import ModelTest.Editor.Reconciler
 import ModelTest.Editor.Restart.Handover
 import ModelTest.Editor.Restart.Launch
 import ModelTest.Editor.Restore
@@ -156,12 +160,14 @@ import ModelTest.Editor.Test.Fixture.Setup
 import ModelTest.Editor.Test.Fixture.Support
 import ModelTest.Editor.Test.Jobs
 import ModelTest.Editor.Text
+import ModelTest.Editor.Text.Columns
 import ModelTest.Editor.Text.Contract
 import ModelTest.Editor.Text.Model
 import ModelTest.Editor.Text.Word
 import ModelTest.Editor.TypedPath
 import ModelTest.Editor.UndoTree
 import ModelTest.Editor.Version
+import ModelTest.Editor.Vocabulary
 import ModelTest.Editor.Watch.Contract
 import ModelTest.Editor.Watch.Model
 import ModelTest.Editor.Window
@@ -510,7 +516,14 @@ registered command:
   fake display chosen for `key` drawing them, the pending keys drawn
   in the selected window's status line, and the publish with no step
   (`Loop.publishHinted`) closing the hints and withdrawing their delay
-  under `.never`, and opening them and arming it under a delay.
+  under `.never`, and opening them and arming it under a delay;
+- `keyCaptureLoopChecks`: a key capture in the loop (`Loop.captured`): a
+  sequence the global keymap binds runs nothing while the focused view is
+  captured and the echo area says it is not bound in the capture, a
+  captured binding runs with the capture's keys and the scheme stays at
+  rest, the capture's pending keys are the scene's, a capture of an
+  unfocused view does not apply, a capture a failing command set is rolled
+  back, and once the captured view is closed the keys reach the scheme.
 
 What the loop does with a scheme's report of a view is checked with a
 scheme written here, `switching`: the test scheme, with a report of each
@@ -709,7 +722,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   falls through to the default face's among them; one palette mapping over
   two palettes gives two complete themes; and the built-in theme is
   complete, pads the mode line and the echo area and defines the tab bar's
-  faces.
+  faces, the compile mode's, and a language server's diagnostics', their
+  underlines curly for an error and a warning and dotted for information
+  and a hint, and their marks bold.
 
 The palettes that ship are a package outside the core
 (`packages/shipped-themes/`), and their checks are its own
@@ -1007,7 +1022,8 @@ service.
 The config session's decisions are tested here too, with no elaborator:
 
 - `setupChecks`: what a `setup` registers, commands, stores, jobs, key
-  bindings (in a prompt category too, and of keys given as values), the leader and the localleader, modes, ex bindings and faces,
+  bindings (in a prompt category too, and of keys given as values), a
+  key binding of a vocabulary motion (`bindMotion`) and its refusals, the leader and the localleader, modes, ex bindings and faces,
   a job given as its work, an ex name's fixed arguments and menus, a
   store's codec across a restart and a job reported as stopped by one,
   grammar declarations (`defineGrammar`, `defineGrammarPerPlatform`) with
@@ -1019,7 +1035,10 @@ The config session's decisions are tested here too, with no elaborator:
   bindings, its modes, its ex bindings and its faces, replaced by owner,
   and the keymap it makes, its bindings expanded against the leaders in
   force and bound by where they hold, and the bindings a scheme's leaders
-  make one sequence, which are refused; a prompt category's keymap, first
+  make one sequence, which are refused; a motion's binding, bound to what
+  the scheme binds a motion's key to, left out under a scheme that
+  composes none and of the menu bar's key equivalents, and bound twice
+  beside a command's binding of its keys; a prompt category's keymap, first
   among the open prompt's minibuffer view's active keymaps and out of the
   global keymap and the menu bar's, and a sequence bound twice in one
   category, which is refused; its menus, replaced by owner, and the
@@ -1220,6 +1239,11 @@ need no model and no fake of a collaborator:
   refused, and that the notation of a chord names it back;
 - `invocationChecks`: an invocation (`Editor/Invocation.lean`): two are
   compared by their command names and their arguments;
+- `keyCaptureChecks`: a key capture's walk (`Editor/KeyCapture.lean`): a
+  key it binds runs its invocation with its keys, the first key of a longer
+  binding is pending, a key it does not bind resets what was pending and is
+  named with the keys it ends, a shifted letter is matched as its chord, and
+  the reset is the proved one (`KeyCapture.walk_unbound`);
 - `exLineChecks`: an ex line (`Editor/Ex/Line.lean`): the name and the
   argument a typed line parses to, and the invocation an ex binding makes
   of an argument, by what the binding takes;
@@ -1227,7 +1251,8 @@ need no model and no fake of a collaborator:
   test scheme (`Editor/InputScheme/Test.lean`), with keymaps written as key
   strings: what the keys of a bound sequence yield, that an unbound key
   resets the scheme, which of two keymaps wins, the pending keys it
-  reports, its self-insert, and the leaders in force;
+  reports, its self-insert, the leaders in force, and that it composes no
+  motions;
 - `schemePackageChecks`: the scheme a package supplies (`SchemePackage`):
   none is chosen of none, with what an editor says then, the last supplied
   is chosen of two, and a scheme written by hand in the test, supplied as a
@@ -1406,7 +1431,15 @@ names a scheme's key:
   blanks and word characters, the word under the cursor by each of its
   four steps and none, its whole-word pattern, and Vim's E348 when there is
   none. Evil's `*` and `#` hold the same through the keys
-  (`evilSearchChecks`).
+  (`evilSearchChecks`);
+- `textColumnsChecks`: a row's columns in other units, the core's
+  (`Editor/Text/Columns.lean`), pure: a UTF-16 column after `→`, `×` and
+  `·` and its byte column, both ways; a character outside the Basic
+  Multilingual Plane as two units and four bytes; a unit between its two,
+  and a byte inside a character, at the character's start; a column past
+  the end clamped to the end; an empty row; and, on the text model,
+  agreement with its `pointOf` and `offsetOf` in UTF-16 code units on
+  every exact point of a table of rows.
 
 The interface library the core holds is checked with no git, on the
 core's kit (version control is the `version-control` package's,
@@ -1565,6 +1598,14 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   and the end of both texts keeping the held parts that end there;
 - `gutterCarryChecks`: carrying a buffer's gutter marks through its edits
   (`Editor/Gutter.lean`), and the gutter column in a view's padding;
+- `layerChecks`: a buffer's layers (`Editor/Layer.lean`): a span's carry
+  across an insertion above it, inside it and a deletion that removes it,
+  an empty range mapped after; one mark a row, the higher priority's, a
+  multi-row mark cut round a taken row, an empty mark on a taken row
+  dropped and list order breaking a tie; a forgotten log drawing nothing;
+  and, on the loop's driver, a layer's spans after the buffer's own and
+  before a search's matches, carried through an edit, and the gutter's
+  column while any layer is set;
 - `gutterTrackChecks`: the version-control gutter's reconciler, the core's
   (`Editor/Gutter/Track.lean`), as the pure function it is on states built
   in the test, with the gutter's job names registered and no version-control
@@ -1573,6 +1614,26 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   outside the root, a detached HEAD tracked, a diff once a head is held, a
   closed buffer's jobs cancelled and its head released, and the paths
   relative to a root;
+- `reconcilerChecks`: the packages' reconcilers (`Editor/Reconciler.lean`),
+  on the loop's driver over packages installed as a host installs them: a
+  reconciler runs once after each publish and sees the step's state; a job
+  it starts follows the step's own in the step's starts, and a key it
+  cancels is in the step's cancels; a refused one is rolled back alone, its
+  job not started, the next still runs and the echo area names it; what it
+  changed is in the loop's state and the next scene; and with none
+  registered the step is its own;
+- `beforeSceneChecks`: the packages' values before the scene
+  (`Editor/BeforeScene.lean`), on the loop's driver over packages installed
+  as a host installs them: what a value says and changes is in the same
+  step's scene, and it sees the text and echo the step left; it runs once
+  at each publish, a key release's included; a refused one is rolled back
+  alone, the next still runs and the scene names it; a job it starts
+  follows the step's own; and with none registered the step is its own;
+- `vocabularyChecks`: the vocabulary's extension point
+  (`Editor/Vocabulary.lean`, "A motion may be contributed"): a motion a
+  package registers is answered by `Extension.values Vocabulary.Motion` in
+  registration order, and config's motion of a package's name comes after
+  it and is the one chosen by name until a reload drops it;
 - `excerptViewedChecks`: what a view shows of a tracked excerpt
   (`Editor/ExcerptView.lean`) and the marking of what was viewed
   (`EditorState.markViewed`, `creditViewed`), on hand-built rows and
@@ -1833,6 +1894,7 @@ def checks : List Check :=
     blockedScrollChecks ++
     originChecks ++
     wordChecks ++
+    textColumnsChecks ++
     heightChecks ++
     layoutChecks ++
     floatChecks ++
@@ -1850,6 +1912,7 @@ def checks : List Check :=
     keymapChecks ++
     keyNotationChecks ++
     invocationChecks ++
+    keyCaptureChecks ++
     exLineChecks ++
     schemeChecks ++
     schemePackageChecks ++
@@ -1968,6 +2031,10 @@ def checks : List Check :=
     environmentApiChecks ++
     gutterCarryChecks ++
     gutterTrackChecks ++
+    layerChecks ++
+    reconcilerChecks ++
+    beforeSceneChecks ++
+    vocabularyChecks ++
     boundChecks
 
 end ModelTest

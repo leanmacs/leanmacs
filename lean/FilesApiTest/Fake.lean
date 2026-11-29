@@ -36,9 +36,12 @@ def files : FilesApi.Files :=
     save := fun id force after => Opener.save id force after }
 
 /-- The fake's `setup`: the opener with the interface's hooks as its
-runners, unless `hooks` is false; its `Files` value; and stand-ins under the
-interface's other names, but for the commands of `dropped`. -/
-def fakeSetup (dropped : List String := []) (hooks : Bool := true) : SetupM Unit := do
+runners, unless `hooks` is false; its `Files` value, unless `implements` is
+false, so that a caller of the interface finds no implementation; and
+stand-ins under the interface's other names, but for the commands of
+`dropped`. -/
+def fakeSetup (dropped : List String := []) (hooks : Bool := true) (implements : Bool := true) :
+    SetupM Unit := do
   let opened : BufferId → System.FilePath → EditorM Unit :=
     if hooks then FilesApi.runOpened else fun _ _ => pure ()
   let saved : BufferId → EditorM Unit := if hooks then FilesApi.runSaved else fun _ => pure ()
@@ -54,7 +57,8 @@ def fakeSetup (dropped : List String := []) (hooks : Bool := true) : SetupM Unit
   workJob Opener.saveJob (Opener.saveWork saved)
   for job in FilesApi.jobs do
     workJob job fun _ _ => pure (pure ())
-  Extension.add files
+  if implements then
+    Extension.add files
 
 /-- The fake: a package named `files`, over the core's test kit's opener. -/
 def fake : Package :=

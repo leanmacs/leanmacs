@@ -17,7 +17,9 @@ and in its entry here together. Nothing here names a key.
 `Editor.lean` imports this module, so config can name the entries and the
 table: a command of config's hands the move command the vocabulary that
 ships, or that vocabulary with motions of its own added
-(`EvilTest.Linked.evilChecks`). Nothing here names the registry.
+(`EvilTest.Linked.evilChecks`). Nothing here names the registry: the move
+and operate commands evil registers put the motions a `setup` contributes
+over this table (`withContributed`, `Evil/Compiled.lean`).
 
 Each entry answers the raw target, which the move command then rests by the
 view's state (`Evil.lean`, "Where a cursor rests"). What a count
@@ -762,5 +764,15 @@ def motions : Array Vocabulary.Motion :=
     findBackward, tillForward, tillBackward, findAgain, findAgainReverse, searchForward,
     searchBackward, searchNext, searchPrevious, wordSearchForward, wordSearchBackward,
     matchingBracket, markExact, markLine]
+
+/-- The table the move and operate commands look a motion's name up in when
+`contributed` are the motions registered at the vocabulary's point
+(`Editor/Vocabulary.lean`, "A motion may be contributed"), in registration
+order: the contributed motions, the latest first, then `motions`. So of two
+motions of one name the latest registered is found, config's over a
+package's, and a contributed motion of a compiled name runs in its place,
+as a later command of a name runs in place of an earlier one. -/
+def withContributed (contributed : Array Vocabulary.Motion) : Array Vocabulary.Motion :=
+  contributed.reverse ++ motions
 
 end Editor.Evil

@@ -2,7 +2,9 @@ import CompileTest.Check
 import CompileTest.Compile
 import CompileTest.Compile.Compiled
 import CompileTest.Compile.Contribution
+import CompileTest.Compile.Day
 import CompileTest.Compile.Errors
+import CompileTest.Compile.Run
 import CompileTest.Compile.Shipped
 
 /-!
@@ -67,7 +69,16 @@ were.
 - `compilePackageChecks`: the `Package` value (`Compile/Compiled.lean`):
   the ex names it binds, each to a command it registers, what the
   package registers on its own, each entry for the owner `compile`, and
-  its run, `compile-run`, reported as stopped by a restart.
+  its run, `compile-run`, reported as stopped by a restart, and the run
+  panel's commands, its clock `run-clock`, its mode `run` and its ex
+  names;
+- `compileDayChecks`: the day of a run, `{day}` and its substitution
+  (`Compile/Day.lean`), pure;
+- `runPanelChecks`: the run panel (`Compile/Run.lean`), on that driver,
+  the panel docked at the bottom under a bottom edge, `{day}` from the
+  focused buffer's file name or the last run, the header's state while the
+  child runs and once it ended, the standard error face, a run's
+  locations, `kill-run` and a run's restart; and its pure core.
 -/
 
 /-- Every check of the test driver, in the order they run. -/
@@ -81,7 +92,9 @@ def CompileTest.checks : List CompileTest.Check :=
     CompileTest.projectFormatChecks ++
     CompileTest.miseTaskChecks ++
     CompileTest.projectModeChecks ++
-    CompileTest.compilePackageChecks
+    CompileTest.compilePackageChecks ++
+    CompileTest.compileDayChecks ++
+    CompileTest.runPanelChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

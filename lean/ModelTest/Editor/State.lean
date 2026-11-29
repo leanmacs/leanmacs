@@ -21,6 +21,7 @@ import Editor.InputScheme
 import Editor.InputScheme.Test
 import Editor.Invocation
 import Editor.Job
+import Editor.KeyCapture
 import Editor.Keymap
 import Editor.Language
 import Editor.Layout
@@ -1805,6 +1806,39 @@ def floatingWindowChecks : List Check :=
 (`Editor/State.lean`), on the text model. -/
 def stateChecks : List Check :=
   [{        name :=
+              "a key capture is set on a view of the frame and released; it is refused noSuchWindow for a view that is no window, with the state as it was; captureFor? gives it for its own view only, and none once its float is closed or its window removed"
+            run :=
+              pure <|
+                match
+                  onTextModel
+                    (do
+                      withFloats (← threeWindows) [(.window ⟨0⟩, false)]) with
+                | none => false
+                | some state =>
+                  let capture : KeyCapture :=
+                    { view := ⟨3⟩, label := "menu", bindings := [(keys "x", invoke "run")] }
+                  let (set, captured) := state.setCapture capture
+                  let (refused, unchanged) := state.setCapture { capture with view := ⟨9⟩ }
+                  let released := captured.releaseCapture
+                  let closed := captured.closeFloats #[⟨3⟩]
+                  let tiled := { capture with view := ⟨2⟩ }
+                  let (_, onTwo) := state.setCapture tiled
+                  let (_, removed) := onTwo.removeWindow ⟨2⟩
+                  let isNoWindow :=
+                    match refused with
+                    | .error (.noSuchWindow ⟨9⟩) => true
+                    | _ => false
+                  set.toBool && captured.capture == some capture &&
+                    captured.captureFor? ⟨3⟩ == some capture &&
+                    captured.captureFor? ⟨0⟩ == none &&
+                    isNoWindow &&
+                    unchanged == state &&
+                    released.capture == none &&
+                    released.captureFor? ⟨3⟩ == none &&
+                    closed.captureFor? ⟨3⟩ == none &&
+                    onTwo.captureFor? ⟨2⟩ == some tiled &&
+                    removed.captureFor? ⟨2⟩ == none },
+          { name :=
               "the editor does not leave while a restart hands the session over, asked to quit with nothing unsaved and no save in flight"
             run :=
               pure <|
