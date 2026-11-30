@@ -647,7 +647,8 @@ mod tests {
     /// only a hang reaches the bound, and the check then fails as a hang. No
     /// platform that keeps the contract comes near it: a check that holds
     /// returns long before it, and one that fails for another reason does
-    /// not wait for it.
+    /// not wait for it, but for one that reports nothing or is never idle,
+    /// which the check waits out the bound for before it asks its close.
     const GENEROUS: HangGuard = HangGuard::on(
         "the run's reports and its return once asked to close",
         Duration::from_secs(5),
@@ -1008,6 +1009,18 @@ mod tests {
                 !(idle(run) || run.ended != began)
             });
             idle(&run)
+        }
+
+        /// Parks the calling thread until the run in progress has ended, or
+        /// `guard` has run out first. Returns at once with no run in
+        /// progress.
+        fn wait_end(&self, guard: HangGuard) {
+            let run = self.run();
+            if !run.running {
+                return;
+            }
+            let began = run.ended;
+            let _ = wait::wait_while(&self.changed, run, guard, |run| run.ended == began);
         }
     }
 
@@ -1712,6 +1725,166 @@ mod tests {
 
         platform.released.open();
         assert_eq!(verdict, Err(Violation::IdleAfterClose));
+    }
+
+    /// What [`DeafOnceAsked::run`] guards.
+    #[derive(Default)]
+    struct Deafness {
+        /// Whether a run is in progress.
+        running: bool,
+        /// Whether that run has reported `Opened`, and is idle unless asked
+        /// to close.
+        reported: bool,
+        /// Whether that run has been asked to close.
+        asked: bool,
+    }
+
+    /// A platform that reports `Opened` and is idle until it is asked to
+    /// close during its run; then it ignores the close and is never idle
+    /// again. Its run returns only when the test releases it, so no thread
+    /// outlives the test.
+    #[derive(Default)]
+    struct DeafOnceAsked {
+        /// Opened by the test when it is done.
+        released: Gate,
+        /// Whether a run is in progress, has reported and has been asked to
+        /// close.
+        run: Mutex<Deafness>,
+        /// Signalled when `run` changes.
+        changed: Condvar,
+    }
+
+    impl DeafOnceAsked {
+        fn run(&self) -> MutexGuard<'_, Deafness> {
+            self.run.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        /// Changes the run, and wakes the waits.
+        fn update(&self, change: impl FnOnce(&mut Deafness)) {
+            change(&mut self.run());
+            self.changed.notify_all();
+        }
+    }
+
+    impl Platform for DeafOnceAsked {
+        fn run(
+            &self,
+            _options: WindowOptions,
+            report: Report,
+            drawer: Drawer,
+        ) -> Result<(), CannotOpen> {
+            self.update(|run| run.running = true);
+            drawer(told_opened());
+            report(opened("deaf once asked"));
+            self.update(|run| run.reported = true);
+            self.released.wait();
+            self.update(|run| run.running = false);
+            drawer(Canvas::Closing);
+            Ok(())
+        }
+
+        /// A close asked during the run is ignored, and the run is never
+        /// idle again; one with no run in progress does nothing.
+        fn close(&self) {
+            self.update(|run| run.asked |= run.running);
+        }
+
+        fn request(&self, _: Request) {}
+
+        /// Idle once the run has reported, until it is asked to close; after
+        /// that, never: the wait is held on the release until the guard.
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            let run = self.run();
+            let (run, _) = wait::wait_while(&self.changed, run, guard, |run| {
+                !(run.reported || run.asked)
+            });
+            if run.reported && !run.asked {
+                return true;
+            }
+            drop(run);
+            let _ = self.released.wait_within(guard);
+            false
+        }
+    }
+
+    #[test]
+    fn a_platform_that_ignores_a_close_and_never_idles_again_is_refused_at_the_bound_and_the_check_does_not_hang()
+     {
+        let platform = Arc::new(DeafOnceAsked::default());
+        let began = Stopwatch::start("the platform's whole bound");
+
+        let verdict = check(Arc::clone(&platform), WindowOptions::default(), SHORT);
+
+        // real time under test: the platform has its whole bound, a lower
+        // bound that load only makes surer.
+        let took = began.elapsed();
+        platform.released.open();
+        assert_eq!(verdict, Err(Violation::DidNotReturn(SHORT.bound())));
+        assert!(
+            took >= SHORT.bound(),
+            "the platform had its whole bound: {took:?}"
+        );
+        // hang guard, run out on purpose: the `DeafOnceAsked` platform never
+        // returns or idles once asked to close, so the check ends at its
+        // bound; the check pins the hang.
+        assert!(
+            took < GENEROUS.bound(),
+            "the check ended at the bound: {took:?}"
+        );
+    }
+
+    /// A platform that reports `Opened`, is never idle, and returns on a
+    /// close asked during its run.
+    #[derive(Default)]
+    struct Restless {
+        /// The close the run waits for.
+        closing: Closing,
+    }
+
+    impl Platform for Restless {
+        fn run(
+            &self,
+            _options: WindowOptions,
+            report: Report,
+            drawer: Drawer,
+        ) -> Result<(), CannotOpen> {
+            self.closing.begin();
+            drawer(told_opened());
+            report(opened("never idle"));
+            self.closing.wait();
+            drawer(Canvas::Closing);
+            Ok(())
+        }
+
+        fn close(&self) {
+            self.closing.ask();
+        }
+
+        fn request(&self, _: Request) {}
+
+        /// Never idle: the guard runs out, or the run ends.
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.closing.wait_end(guard);
+            false
+        }
+    }
+
+    #[test]
+    fn a_platform_that_is_never_idle_and_returns_on_the_close_is_refused_as_never_idle() {
+        // The bound is generous, so the first input is waited for on its
+        // event; the settle guard is run out on purpose. The check then waits
+        // the bound out for a return the platform makes only on the close.
+        let check = Check::new(WindowOptions::default(), GENEROUS).settling_for(SHORT);
+        let platform = Restless::default();
+
+        let verdict = std::thread::scope(|scope| {
+            let judge = scope.spawn(|| check.verdict());
+            check.run(&platform);
+            judge.join().expect("the verdict is given")
+        });
+
+        assert_eq!(verdict, Err(Violation::NeverIdle(SHORT.bound())));
+        assert_eq!(platform.closing.run().ended, 1, "the run returned");
     }
 
     #[test]
