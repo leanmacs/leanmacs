@@ -674,13 +674,50 @@ waits for a save in flight.**
   cancelled when the loop ends. A reload that is running is abandoned.
 - **Set aside: refusing while a save is in flight.** `w` then `q` would
   then fail or pass by timing.
-- **Set aside: quitting at once.** The host cancels its jobs when its
-  loop ends, the save among them.
+- **Quitting at once is `q!`'s, asked for by name** (below). `q`, the
+  close button and the system's quit still refuse and wait.
 - **A quit that waits can wait for ever**, if a save's job never ends.
   The editor goes on answering, and a window's close request waits as `q`
-  does, so the close button no longer ends it either: the way out is the
-  system's force quit. That is the price of the close button following
-  the rule.
+  does, so the close button no longer ends it either: the way out is
+  `q!`, which leaves at once. That is the price of the close button
+  following the rule.
+
+**`q!` leaves at once, discarding** (decided and built 2026-11-30, the
+task `force-quit-command`: `lean/Editor/Quit.lean`, `Quit.command`;
+`lean/Editor/Api.lean`, `forceQuit`; `lean/Editor/State.lean`, "Quit";
+`packages/ex/Ex.lean`, "Quit").
+
+- **It is the quit command called with `true` first.** The ex name `q!`
+  binds `quit` with that fixed argument, as `w!` and `e!` bind theirs.
+  The command asks the editor to quit discarding (`forceQuit`), which is
+  never refused. Called with anything else, no arguments among them (`q`,
+  the close button, `s-q`, `window-quit`, the system's quit), it keeps the
+  rules above, so nothing that does not pass `true` can force a quit.
+- **The state is asked to quit discarding** (`EditorState.discarding`,
+  set with `quitting` by one state request). The editor then leaves
+  (`EditorState.leaves`) with unsaved changes and with a save in flight;
+  only a restart handing the session over holds it back. Neither
+  `settleQuit` nor a refused save withdraws it.
+- **The step that asked says stop**, so the editor does not wait for a
+  save in flight: the host cancels it with its other jobs when its loop
+  ends. The file port saves by a temporary file and a rename, so the file
+  holds either its old bytes or the whole saved text, never a torn write.
+- **Nothing is restored at the next start.** The step that says stop
+  hands the session restore's last orders, which remove this run's
+  journals and mark the index ended, so the unsaved text is discarded,
+  not kept for the next run.
+- **`qa!` is not bound.** `q` quits the editor, not a window, and there is
+  one window per process, so `q!` already discards every buffer's
+  changes, as Vim's `qa!` does.
+
+Pinned by `ModelTest.dispatchQuitChecks` (a discarding quit stops with a
+file's buffer modified, and with a save's job still pending),
+`ModelTest.quitChecks` (the quit command with `true` first leaves, and
+with no or other arguments refuses), `ModelTest.stateChecks` and
+`ModelTest.stateRequestChecks` (the leave and withdrawal rules),
+`ModelTest.apiStateChecks` (`forceQuit` is never refused), the session
+restore checks (the journal is removed and the index ended) and
+`ExTest.exChecks` (`q!` on the ex line).
 
 **`save-and-quit` is one command: it starts the save, and asks to quit
 only if the save started.**

@@ -5815,7 +5815,7 @@ command** (`:!` built by the shell-and-compile roadmap's phase 2,
   empty or all white space runs nothing and says nothing, as Vim's does.
 - **The argument is one string, handed on unchanged**: `e /tmp/my
   notes.txt` opens that path. Nothing is escaped or expanded.
-- **Only a leading `!` starts the bang form**, so `w!` and `e!` are still
+- **Only a leading `!` starts the bang form**, so `w!`, `e!` and `q!` are still
   names of their own. Vim's rule for a name, a run of letters and then the
   rest (`e#`, `w>>file`), is not built: a name config registers may hold
   a hyphen or a digit after its first character.
@@ -6020,6 +6020,7 @@ command an ex name runs is a step of its own.**
 | `e` | `edit-file` | Text | Opens the path the rest of the line is. With no argument, reloads the window's file (`reload-buffer`), refused while the buffer has unsaved changes; on a buffer with no file it asks for a path, by `open-file`'s own rule |
 | `e!` | `edit-file`, with `true` first | Text | As `e`, but with no argument the reload discards unsaved changes as one step `u` undoes: "take theirs" |
 | `q` | `quit` | Nothing | Quits the editor |
+| `q!` | `quit`, with `true` first | Nothing | Quits at once, discarding unsaved changes and not waiting for a save in flight: the way out of a quit that waits, in place of the system's force quit |
 | `wq` | `save-and-quit` | Nothing | Starts the save, and quits once it has ended |
 | `reload` | `reload-config` | Nothing | Reloads the config |
 | `b` | `switch-buffer` | Text | Shows the buffer the rest of the line names, exactly or by the first match of the style of the category `buffer` (the fuzzy matcher's by default). With no argument, asks with the open buffers as candidates, by `switch-buffer`'s own rule |
@@ -6044,8 +6045,11 @@ Where they differ from Vim:
   one edit made from a line diff, so the cursor and the marks stay where
   the diff kept the text, and `u` takes the reload back. On a buffer with
   no file it asks for a path.
-- **`e!` and `w!` are names of their own**, bound with a fixed argument;
-  only a leading `!` is parsed, as the shell's.
+- **`e!`, `w!` and `q!` are names of their own**, bound with a fixed
+  argument; only a leading `!` is parsed, as the shell's.
+- **`q!` is Vim's `qa!`.** `q` quits the editor, so `q!` discards every
+  buffer's changes. `qa` and `qa!` are not bound; config can bind
+  `exCommand "qa!" "quit" (arguments := [.bool true])`.
 - **`w` takes no file name.** Saving under another name is not built.
 - **`reload` is no Vim command**, nor are `compile`, `recompile`,
   `kill-compilation`, `next-error` and `previous-error`, which are
@@ -6072,7 +6076,7 @@ compile mode on the models) and `ExTest.exPackageChecks` (the names
 bound),
 `registryChecks`, `setupChecks` and `reloadChecks` (ex bindings by owner,
 from `setup`, and across an install), `exChecks` (the ex line and the
-first five names, and `bufferCommandChecks` the last three, on the loop's driver over the editor's models and the model of
+first names, `q!` among them, and `bufferCommandChecks` the last three, on the loop's driver over the editor's models and the model of
 files, with the test scheme), `ExTest.Linked.exChecks` and
 `ExTest.Linked.exScriptChecks` (through the headless host, with the real
 elaborator and the library's file service), the fixture
@@ -6664,7 +6668,7 @@ and two through the host:
 | List | Checks |
 |---|---|
 | `exLineChecks` | Pure: what a line parses to, and the invocation a binding makes of an argument, by what it takes |
-| `exChecks` | On the loop's driver over the editor's models and the model of files, with the test scheme: the ex command opens a prompt and runs the accepted line's command as a step of its own; a name nobody bound, an argument a name does not take, an empty line, a bound command that is not registered or is refused, a cancelled line; and the five names that ship, with `w` then `q` and `wq` while the save is in flight |
+| `exChecks` | On the loop's driver over the editor's models and the model of files, with the test scheme: the ex command opens a prompt and runs the accepted line's command as a step of its own; a name nobody bound, an argument a name does not take, an empty line, a bound command that is not registered or is refused, a cancelled line; and the names that ship, with `w` then `q` and `wq` while the save is in flight, and `q!` with a buffer modified and with a save in flight |
 | `ExTest.Linked.exChecks` | Through the headless host and the real elaborator, with the test scheme: the ex line `reload` reloads the config, an ex name config binds runs config's command until a reload drops the binding, config's binding of a shipped name runs in its place, and a name nobody bound is said in the scene's echo |
 | `ExTest.Linked.exScriptChecks` | Through `Headless.run` over the library's file service, on a file in a temporary directory: `e`, an edit, `w` and `q`, and the same with `wq`, leave the file with the buffer's text and end the script with no failure |
 
