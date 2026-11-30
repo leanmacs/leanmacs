@@ -122,6 +122,30 @@ def versionControlChecks (services : Job.Services) : List Check :=
                     { path := "c.txt", state := .changed none (some .added) },
                     { path := "d.txt", state := .changed none (some .added) }] } },
     { name :=
+        "a commit whose pre-commit hook this process holds open for writing while git runs it is refused with every line the hook printed on either stream, and HEAD and the index are as they were"
+      run :=
+        withConfiguredRepository services VersionControlContract.hookRefusalRepository
+          fun home config directory => do
+          -- The hook is held open for writing, appending nothing, while the
+          -- commit's git execs it: the state another lane's write of its
+          -- hook could leave it in, forced here every run. On Linux an exec
+          -- of a file open for writing is ETXTBSY.
+          let writer ← IO.FS.Handle.mk (directory / ".git" / "hooks" / "pre-commit") .append
+          let outcome ←
+            runSeenOnTimers (onIsolatedGit services home config)
+                (VersionControlContract.hookRefusalSeen.runM
+                  (VersionControl.Git.handler "git" directory))
+          -- Used once the commit has ended, so the handle, and with it the
+          -- file's open for writing, lasts until then.
+          writer.flush
+          match outcome with
+          | .finished (true, _) =>
+            return true
+          | .finished (false, said) =>
+            saw false said
+          | other =>
+            saw false s!"{repr other}" },
+    { name :=
         "a commit's message is the message given, a line that starts with # kept, under a user config whose commit.cleanup is strip"
       run :=
         withConfiguredRepository services
