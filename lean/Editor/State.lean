@@ -1067,6 +1067,10 @@ A command asks the editor to quit, and the editor quits once it can
 - **The editor leaves** (`EditorState.leaves`) when it was asked to quit,
   no buffer has unsaved changes, and no save is in flight. The loop asks
   after each scene and says stop (`Editor/Loop.lean`, "Quit").
+- **A quit that discards leaves at once** (`EditorState.discarding`, set
+  with `quitting` by `StateRequest.quitDiscarding`): `q!`'s. It leaves
+  with unsaved changes and with a save in flight, and neither place below
+  withdraws it. Only a restart handing the session over holds it back.
 - **A quit that cannot go ahead is withdrawn**, in two places, so that a
   quit that was waiting for a save is not left to fire at some later
   save:
@@ -1080,6 +1084,8 @@ A command asks the editor to quit, and the editor quits once it can
     was refused, so `settleQuit` alone would let the editor leave with
     the save's refusal unseen. The state does not keep which save a quit
     waits for: any save that is refused withdraws it.
+
+  A quit that discards is withdrawn in neither place.
 - **The system's quit is remembered until it is answered**
   (`EditorState.systemQuit`), set by the loop when the system asks
   (`Event.quitRequested`) before it runs `quit`. `answerSystemQuit` answers
@@ -2317,6 +2323,10 @@ structure EditorState where
   /-- Whether a command asked the editor to quit ("Quit", in the module
   docs). -/
   quitting : Bool := false
+  /-- Whether the quit asked was `q!`'s, one that discards ("Quit", in the
+  module docs): the editor leaves with unsaved changes and without waiting
+  for a save in flight, and nothing withdraws it. -/
+  discarding : Bool := false
   /-- Whether the system asked the program to quit and has not been
   answered (`Event.quitRequested`; "Quit", in the module docs). -/
   systemQuit : Bool := false
@@ -3540,16 +3550,20 @@ def isSaving (state : EditorState) : Bool :=
   state.buffers.any fun slot => slot.any (·.file.any (·.saving.isSome))
 
 /-- Whether the editor leaves ("Quit", in the module docs): a command asked
-it to quit, no buffer has unsaved changes, no save is in flight, and no
-restart is handing the session over (`Restore.Kept.handing`). -/
+it to quit, no restart is handing the session over
+(`Restore.Kept.handing`), and either the quit discards (`discarding`) or no
+buffer has unsaved changes and no save is in flight. -/
 def leaves (state : EditorState) : Bool :=
-  state.quitting && state.unsaved.isNone && !state.isSaving && state.restore.handing.isNone
+  state.quitting && state.restore.handing.isNone &&
+    (state.discarding || (state.unsaved.isNone && !state.isSaving))
 
 /-- `state` with a quit that cannot go ahead withdrawn: asked to quit while
-a buffer has unsaved changes, it is no longer asked. Any other state is as
-it was. -/
+a buffer has unsaved changes, it is no longer asked, unless the quit
+discards (`discarding`). Any other state is as it was. -/
 def settleQuit (state : EditorState) : EditorState :=
-  if state.quitting && state.unsaved.isSome then { state with quitting := false } else state
+  if state.quitting && !state.discarding && state.unsaved.isSome then
+    { state with quitting := false }
+  else state
 
 /-- Whether the system's quit is to be answered now, and `state` with it
 answered ("Quit", in the module docs): when the system asked and the editor
@@ -3688,8 +3702,9 @@ def endSave (id : BufferId) (snapshot : SnapshotId) (stamp : Option File.Stamp)
                 history := buffer.history.markSaved saving.state }
             | none => { buffer with file := some { file with saving := none } }
           -- A save that was refused wrote nothing: a quit that waited for
-          -- it is withdrawn ("Quit", in the module docs).
-          let state := if stamp.isNone then { state with quitting := false } else state
+          -- it is withdrawn, unless it discards ("Quit", in the module docs).
+          let state :=
+            if stamp.isNone && !state.discarding then { state with quitting := false } else state
           changeBuffer id (fun _ => ((), ended)) state
 
 /-- Records what a check of the buffer `id`'s file found ("A buffer's file",

@@ -2942,6 +2942,24 @@ def stateChecks : List Check :=
                     (asked states.saved).settleQuit == asked states.saved &&
                     states.held.settleQuit == states.held },
           { name :=
+              "a state asked to quit discarding leaves while a buffer has unsaved changes and while a save is in flight, and not while a restart hands the session over; a quit that cannot go ahead does not withdraw it"
+            run :=
+              pure <|
+                match onTextModel quitStates with
+                | none => false
+                | some states =>
+                  let discarding (state : EditorState) : EditorState :=
+                    { state with
+                      quitting := true, discarding := true }
+                  let handing (state : EditorState) : EditorState :=
+                    { state with
+                      restore :=
+                        { handing := some { plan := { record := "/s/h", handover := default } } } }
+                  let all := [states.bare, states.held, states.saving, states.moved, states.saved]
+                  all.all (fun state => (discarding state).leaves) &&
+                    all.all (fun state => !(handing (discarding state)).leaves) &&
+                    all.all fun state => (discarding state).settleQuit == discarding state },
+          { name :=
               "a view's rectangle is the one the state's rectangles give it: for each window, laid out by the frame's layout, and for the minibuffer's view while a prompt is open, in the strip its place then takes; a view with no window has none, and neither has the minibuffer's view of a prompt that is not open"
             run :=
               pure <|

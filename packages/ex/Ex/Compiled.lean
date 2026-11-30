@@ -24,7 +24,8 @@ package `ex` (`Ex/EditorPackage.lean`).
     (`packages/minibuffer/Minibuffer/Compiled.lean`) for that prompt to be answered, and
     the shell's package (`packages/shell/Shell/Compiled.lean`) for a `:!`
     line or a filter to run.
-  - `quit` asks the editor to quit, and says a refusal in the echo area
+  - `quit` asks the editor to quit, and says a refusal in the echo area;
+    called with `true` first it asks to quit discarding, never refused
     (`Ex.quitCommand`).
   - `save-and-quit` saves the buffer of the window it was called with and
     asks the editor to quit if the save started (`Ex.saveQuitCommand`). A
@@ -54,11 +55,15 @@ package `ex` (`Ex/EditorPackage.lean`).
     argument the reload is forced, the file's text taken as one step that
     `u` undoes ("take theirs"); with a path it opens it as `e` does, since
     buffers persist and nothing is discarded. Only a leading `!` is
-    parsed, as the shell's: `e!` and `w!` are names of their own
+    parsed, as the shell's: `e!`, `w!` and `q!` are names of their own
     (`lean/Editor/Ex/Line.lean`), each a binding with fixed arguments
     (`exCommand`'s `arguments`, `Binding.arguments`).
   - `q` runs `quit` and takes nothing. It quits the editor, not the
     window the line was asked from: no shipped command splits a window.
+  - `q!` runs `quit` with `true`, and takes nothing: it quits at once,
+    discarding unsaved changes and not waiting for a save in flight
+    (`Ex.lean`, "Quit"). Since `q` quits the editor, `q!` is Vim's `qa!`;
+    `qa` and `qa!` are not bound.
   - `wq` runs `save-and-quit` and takes nothing.
   - `reload` runs `reload-config` and takes nothing.
   - `b` runs `switch-buffer` (`packages/buffers/Buffers.lean`) and takes text: the
@@ -116,6 +121,7 @@ def package : Package :=
       Editor.exCommand "autoread" FilesApi.autoReloadName (arguments := [.bool true])
       Editor.exCommand "noautoread" FilesApi.autoReloadName (arguments := [.bool false])
       Editor.exCommand "q" quitName
+      Editor.exCommand "q!" quitName (arguments := [.bool true])
       Editor.exCommand "wq" saveQuitName
       Editor.exCommand "reload" reloadName
       Editor.exCommand "b" BuffersApi.switchName (takes := .text)

@@ -588,6 +588,12 @@ the loop says stop once the editor can leave, and the host ends its loop.
   a case in `Editor/Api/Cases.lean`. Its rules are pinned by
   `ModelTest.apiStateChecks`.
 
+`forceQuit` asks the editor to quit discarding (`q!`'s,
+`Editor/State.lean`, "Quit"): never refused, it leaves with unsaved changes
+and without waiting for a save in flight. It makes no text request, so it
+has no case in `Editor/Api/Cases.lean`; it is pinned by
+`ModelTest.apiStateChecks`.
+
 ## Reload
 
 `reloadConfig` asks for the config to be reloaded. The request is kept
@@ -1270,6 +1276,12 @@ def quit : EditorM (Except QuitRefusal Unit) := do
     if let .ok true← (⟨index⟩ : BufferId).hasUnsavedChanges then
       return .error (.unsaved buffer.name)
   return .ok (← EditorState.ask .quit)
+
+/-- Asks the editor to quit discarding ("Quit", in the module docs): it
+leaves with unsaved changes and without waiting for a save in flight. Never
+refused. -/
+def forceQuit : EditorM Unit :=
+  EditorState.ask .quitDiscarding
 
 /-- Asks for the config to be reloaded, once this command has run to its
 end ("Reload", in the module docs). The reload runs in the background and

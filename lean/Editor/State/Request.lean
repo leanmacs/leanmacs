@@ -122,7 +122,8 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   (`EditorState.composed`), which the loop carries out once the command
   has run to its end (`Editor/Loop.lean`, "Input methods").
 - **The editor is asked to quit by one request**, `quit`, which sets the
-  state's flag and nothing else (`Editor/State.lean`, "Quit"). The handler
+  state's flag and nothing else (`Editor/State.lean`, "Quit"), or
+  `quitDiscarding`, which also sets the flag that the quit discards. The handler
   does not judge whether the editor may quit: the command that asks
   checks first (`quit`, `Editor/Api.lean`), since that needs the text
   store, and the loop decides when the editor leaves.
@@ -438,6 +439,9 @@ inductive StateRequest where
   | invoke (invocation : Invocation)
   /-- Ask the editor to quit. -/
   | quit
+  /-- Ask the editor to quit discarding: leaving with unsaved changes and
+  without waiting for a save in flight (`EditorState.discarding`). -/
+  | quitDiscarding
   /-- Ask for the config to be reloaded. -/
   | reload
   /-- Keep `register` under `name`, in place of the register the name
@@ -551,6 +555,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .loadTheme _ => Except ThemeRefusal Unit
   | .invoke _ => Unit
   | .quit => Unit
+  | .quitDiscarding => Unit
   | .reload => Unit
   | .setRegister .. => Unit
   | .setLastFind _ => Unit
@@ -684,6 +689,10 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .invoke invocation, state =>
     ((), { state with outbox.answered := state.outbox.answered.push invocation })
   | .quit, state => ((), { state with quitting := true })
+  | .quitDiscarding, state =>
+    ((),
+      { state with
+        quitting := true, discarding := true })
   | .reload, state => ((), { state with outbox.reload := true })
   | .setRegister name register, state => ((), state.setRegister name register)
   | .setLastFind find, state => ((), state.setLastFind find)

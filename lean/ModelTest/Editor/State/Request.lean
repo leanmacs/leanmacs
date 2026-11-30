@@ -70,8 +70,8 @@ def stateRequests : List StateRequest :=
     .chooseCandidate .next, .chooseCandidate .previous,
     .setWanted ⟨0⟩ (some { column := .goal 3, head := 7 }), .setWanted ⟨1⟩ none,
     .setWanted ⟨9⟩ (some { column := .lineEnd, head := 0 }), .loadTheme "second", .invoke asked,
-    .quit, .reload, .setRegister "a" { text := "a line\n", linewise := true }, .setScrollMargin 2,
-    .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
+    .quit, .quitDiscarding, .reload, .setRegister "a" { text := "a line\n", linewise := true },
+    .setScrollMargin 2, .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
     .arrange ⟨0⟩ .promote, .arrange ⟨1⟩ (.exchange none), .arrange ⟨0⟩ .zoom, .arrange ⟨9⟩ .zoom,
     .arrange ⟨0⟩ (.mainCount true 1), .arrange ⟨1⟩ (.edge .left),
     .openWindow ⟨0⟩ (marker 0 8) (marker 0 9) .stack,
@@ -804,6 +804,22 @@ def stateRequestChecks : List Check :=
               (ends clean (some noteStamp)).quitting &&
               (ends held (some noteStamp)).quitting },
     { name :=
+        "ending a save with no stamp leaves a discarding quit asked: the state is still asked to quit, discarding, whether or not the buffer is modified"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let edited := (UndoTree.new ⟨1⟩ 0).record 3
+            let (_, clean) := state.handle (.attachFile ⟨1⟩ notePath noteStamp .crlf)
+            let (_, held) := clean.handle (.setHistory ⟨1⟩ edited)
+            let ends (held : EditorState) : EditorState :=
+              let history := ((held.buffer? ⟨1⟩).map (·.history.state)).getD ⟨0⟩
+              let (_, saving) := held.handle (.beginSave ⟨1⟩ ⟨5⟩ history)
+              let (_, asked) := saving.handle .quitDiscarding
+              (asked.handle (.endSave ⟨1⟩ ⟨5⟩ none)).2
+            [ends clean, ends held].all fun ended => ended.quitting && ended.discarding },
+    { name :=
         "ending a save is refused with notBeingSaved for a snapshot that is not the one of the save in flight, for a buffer with no save in flight and for one with no file, and with noSuchBuffer, each with the state as it was"
       run :=
         pure <|
@@ -1039,6 +1055,20 @@ def stateRequestChecks : List Check :=
             let (_, asked) := state.handle .quit
             let (_, again) := asked.handle .quit
             !state.quitting && asked.quitting && { asked with quitting := false } == state &&
+              again == asked },
+    { name :=
+        "the request to quit discarding sets the state's flags that the editor was asked to quit and that the quit discards, and changes nothing else; asked again, the state is as it was"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (_, asked) := state.handle .quitDiscarding
+            let (_, again) := asked.handle .quitDiscarding
+            !state.discarding && asked.quitting && asked.discarding &&
+              { asked with
+                  quitting := false, discarding := false } ==
+                state &&
               again == asked },
     { name :=
         "the request to reload the config sets the state's flag that a reload was asked for and changes nothing else"

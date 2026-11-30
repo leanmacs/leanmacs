@@ -14,11 +14,19 @@ package registers a command (`Editor/Loop.lean`, "Quit"):
 - **The system's quit runs the command named `quit`** (`name`), so config's
   command of that name runs in its place. The frame commands bind
   Command-Q to that name, and `window-quit` runs it on the last window.
+  Each calls it with no arguments.
+- **The quit command reads its call** (`command`): with `true` first it
+  asks the editor to quit discarding (`forceQuit`, `Editor/Api.lean`), the
+  ex name `q!`'s fixed argument; with anything else it runs the rule
+  (`closeRequested`). So nothing that does not pass `true` can force a
+  quit, and the ex package and the test kit's `quitPackage` share the one
+  rule.
 
 The command registered under the name is a package's: the ex line's
-(`packages/ex/Ex.lean`, "Quit"), whose `quit` is this rule and which binds the
-ex name `q` to it. A set with no such package has no command `quit`: the
-system's quit then says so, and the close button still quits. This is a
+(`packages/ex/Ex.lean`, "Quit"), whose `quit` is `command` and which binds
+the ex names `q` and `q!` to it. A set with no such package has no
+command `quit`: the system's quit then says so, and the close button still
+quits. This is a
 name the core itself must offer every implementation
 (`docs/design/extension-points.md`, "Reaches by name"), as the clipboard
 names are (`Editor/Clipboard.lean`).
@@ -46,5 +54,14 @@ the echo area (`notQuitting`). The loop runs it for a close request
 def closeRequested : EditorM Unit := do
   if let .error refusal← quit then
     message (notQuitting refusal)
+
+/-- The quit command as it is called: with `true` first it asks the editor
+to quit discarding (`forceQuit`, `Editor/Api.lean`), as the ex name `q!`
+calls it; with anything else, no arguments among them, it runs the rule a
+close request runs (`closeRequested`). -/
+def command (call : Call) : EditorM Unit :=
+  match call.arguments with
+  | .bool true :: _ => forceQuit
+  | _ => closeRequested
 
 end Editor.Quit

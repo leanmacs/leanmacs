@@ -103,13 +103,14 @@ def closeCommand (call : Call) : EditorM Unit := do
   discard <| id.remove
 
 /-- The commands the checks write: the close (`closeName`), and the quit
-command, under the core's name (`Quit.name`), which runs the core's quit
-rule (`Quit.closeRequested`), as the ex line's package's does. -/
+command, under the core's name (`Quit.name`), which is the core's
+(`Quit.command`), as the ex line's package's is: with `true` first it quits
+discarding, otherwise it runs the quit rule. -/
 def ownPackage : Package :=
   { name := "restore-checks"
     setup := do
       commandWith closeName closeCommand
-      commandWith Quit.name fun _ => Quit.closeRequested }
+      commandWith Quit.name Quit.command }
 
 /-- The commands every driver of the checks has: `files-api`'s fake's (the
 kit's opener, `FilesApiTest.fake`) and the checks' own (`ownPackage`). -/

@@ -706,8 +706,9 @@ request sets a flag of the editor state (`EditorState.quitting`,
 - **The step says stop once the editor can leave.** Every step that
   publishes a scene, an event's, an invocation's and a delivered
   command's, says stop when the state it left leaves
-  (`EditorState.leaves`: asked to quit, no buffer with unsaved changes, no
-  save in flight) and to go on otherwise (`Loop.nextOf`,
+  (`EditorState.leaves`: asked to quit, and either the quit discards or no
+  buffer has unsaved changes and no save is in flight) and to go on
+  otherwise (`Loop.nextOf`,
   `Stepped.published`). The scene is published first, so the scene of the
   step that says stop is the last one. A host ends its loop at a stop,
   whatever step said it; nothing else crosses to it.
@@ -728,6 +729,10 @@ request sets a flag of the editor state (`EditorState.quitting`,
   delivery's step says to go on, with the save's refusal in the echo
   area. So neither `wq`, nor `w` and then `q`, leaves when the file was
   not written.
+- **A quit that discards leaves at once** (`forceQuit`, `Editor/Api.lean`;
+  `EditorState.discarding`): `q!`'s. The step that asked says stop, with
+  unsaved changes and with a save in flight, whose job the host cancels
+  with its others when its loop ends. Neither place above withdraws it.
 - **A command that asks and does not run to its end has not asked.** The
   flag is editor state, and the loop's state is then the one from before
   the command ("Rollback").

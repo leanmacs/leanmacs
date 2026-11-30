@@ -5593,7 +5593,8 @@ ask for the theme `second` to be loaded, which the loop is told is
 registered: `pick` (`p`), and `pick-then-fail` (`k`), which asks and is then
 refused. Two ask for all of it at once, a cancel of the key `k`, `other` to
 be run after it, a reload and the theme `second`: `ask-all` (`a`), and
-`ask-all-then-fail` (`b`), which asks and is then refused. -/
+`ask-all-then-fail` (`b`), which asks and is then refused. And `discard`
+(`d`) asks the editor to quit discarding (`forceQuit`). -/
 def quitKeys : Loop.Keys TestScheme.scheme :=
   {
     dispatchKeys
@@ -5603,7 +5604,7 @@ def quitKeys : Loop.Keys TestScheme.scheme :=
         ("C-l t", invoke "hand-leave-other"), ("C-l r", invoke "again"),
         ("C-l g", invoke "again-then-fail"), ("C-l p", invoke "pick"),
         ("C-l k", invoke "pick-then-fail"), ("C-l a", invoke "ask-all"),
-        ("C-l b", invoke "ask-all-then-fail")]
+        ("C-l b", invoke "ask-all-then-fail"), ("C-l d", invoke "discard")]
       [(FileJobs.openFileCommand, fun call => do
           Opener.openCommand call
           return none),
@@ -5636,7 +5637,10 @@ def quitKeys : Loop.Keys TestScheme.scheme :=
         ("ask-all", fun call => do
           askAll call
           return none),
-        ("ask-all-then-fail", failingAfter askAll)] with
+        ("ask-all-then-fail", failingAfter askAll),
+        ("discard", fun _ => do
+          forceQuit
+          return none)] with
     registered := { themeNames := #["second"] } }
 
 /-- A driver of the quit checks over the files `files`, with the file
@@ -5669,6 +5673,34 @@ def dispatchQuitChecks : List Check :=
               left.stopped &&
               left.loop.state.quitting &&
               left.model.display.scenes.size == other.model.display.scenes.size + 2 },
+    { name :=
+        "a command that asks to quit discarding with a file's buffer modified: the step publishes a scene, the last, and says stop; the driver has stopped, no save was started and the file's bytes are as loaded"
+      run :=
+        pure <|
+          match quitDriver with
+          | none => false
+          | some driver =>
+            let (edited, _) := fedTo driver [.commit "x"]
+            let (left, steps) := fedTo edited (presses "C-l d")
+            (showing edited).map (·.buffer.isModified) == some true &&
+              next steps == #[some .continue, some .stop] &&
+              left.stopped &&
+              left.pending.isEmpty &&
+              left.model.display.scenes.size == edited.model.display.scenes.size + 2 &&
+              bytesOf left path == some (FileModel.encode FileCases.noteText) },
+    { name :=
+        "asked to quit discarding while a save is in flight: the step says stop at once and the driver has stopped, with the save's job still pending"
+      run :=
+        pure <|
+          match quitDriver with
+          | none => false
+          | some driver =>
+            let (saving, _) := fedTo driver ([.commit "x"] ++ presses "C-o w")
+            let (left, steps) := fedTo saving (presses "C-l d")
+            saving.pending.size == 1 && !saving.stopped &&
+              next steps == #[some .continue, some .stop] &&
+              left.stopped &&
+              left.pending.size == 1 },
     { name :=
         "a command that asks the editor to quit and is then refused says continue, and the state is not asked to quit"
       run :=

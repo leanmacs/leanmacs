@@ -724,6 +724,9 @@ cancels the jobs that are left, and prints nothing more.
   queue unread.
 - **A quit that is refused leaves the script running**, and so does one
   that is still waiting for a save: the loop has not ended.
+- **`q!` ends a script at once**: its step says stop whatever is unsaved
+  or in flight, so a script needs no `join` before it, and a save still
+  in flight is cancelled with the other jobs.
 - **A script waits where its commands start a job.** A script's lines are
   posted without waiting, and a job's result is queued when the job ends.
   So a script that opens a file has a `join` after that line, or the lines
