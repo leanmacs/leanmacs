@@ -1822,6 +1822,7 @@ sources a command filters by project navigation's phase 1.
 | A filtered source's candidates marked with the style's ranges, in their order, none dropped; the size that chooses inline or a match job counting them | `lean/Editor/Loop.lean` (`Candidates.listing`, `Loop.listed`, `Loop.completionJobs`), `lean/Editor/State.lean` (`Candidates.passingSize`, `Candidates.listingSize`) |
 | Sources a command filters: a lister, a filter fed its output with the typed text as an argument, the first records in one batch | `lean/Editor/Completion/Filtering.lean` |
 | A run that keeps the head of its standard output | `lean/Editor/Process.lean` (`ProcessRequest.runHead`, `Process.Head`), `lean/Editor/Job.lean` (`Process.runHead`), `crates/editor-process/src/service.rs` (`Service::start_head`, `RunResult::Cut`) |
+| A run that keeps the first and last bytes of each stream past its limit and lets its child run to its end; a linked check's run that names its command and those ends when it fails | `lean/Editor/Process.lean` (`ProcessRequest.runEnds`, `Process.Ends`, `Process.Kept`), `lean/Editor/Job.lean` (`Process.runEnds`), `crates/editor-process/src/service.rs` (`Service::start_ends`, `RunResult::Ended`, `Kept`), `lean/Editor/Test/Linked/UserSet.lean` (`runToEnd`) |
 | Displays: the interface, its model and contract, the minibuffer display and its rows; their registration and config's choice by category | `lean/Editor/Completion/Display.lean`, `packages/completion/Completion/Displays.lean`, `lean/Editor/Completion/DisplayContract.lean`, `lean/Editor/Config/Registry.lean` ("Displays"), `lean/Editor/Setup.lean` (`defineDisplay`, `useDisplay`, `useDisplayFor`) |
 | The candidate list: the sheet shown in the publish, kept on the prompt, the place that grows and never shrinks, and the list's view above the minibuffer's | `lean/Editor/State.lean` ("The minibuffer's place": `displayed`, `Prompt.tallest`, `cutStrip`, `candidateListRect?`), `lean/Editor/Loop.lean` (`Loop.candidateListView`, `Loop.Keys.displaying`) |
 | The `:!` history and the ex names as the ex line's candidates, from two sources | `packages/ex/Ex.lean` (`exCommand`, `historySource`, `namesSource`), `lean/Editor/Api.lean` (`exNames`) |
@@ -1846,7 +1847,10 @@ host over the real library and the real elaborator by
 `ContractTest.filteringChecks` over the real process service with the
 fixture `tests/completion/filter` standing in for fzf; the head run by the
 process port's contract (`JobContract.processProperties`) and the process
-service's (`editor_process::contract::RUN_HEAD`).
+service's (`editor_process::contract::RUN_HEAD`); the run that keeps its
+ends by the same two (`JobContract.processProperties`,
+`editor_process::contract::RUN_ENDS`), and what `runToEnd` says of one by
+`ContractTest.userSetChecks`, over the process service's fake.
 
 **An answer can be the input scheme's.** A key whose edit needs a text
 typed in the minibuffer, as Vim's `/` needs its pattern, cannot complete at

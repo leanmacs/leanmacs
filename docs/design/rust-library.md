@@ -212,6 +212,22 @@ job reads as it comes and whose standard input it writes to (phase 2;
   child that never stops writing, fed a few bytes, under a limit of 4,
   answers `0123` as cut, and its child and grandchild end; a group kill
   that ends only the child, and a wait that does not reap, each fail it.
+  **A run may keep the ends of its output** (`Service::start_ends`,
+  flake-root-causes phase 3): its standard input is closed and it has no
+  time limit, but past its limit no reader kills. Each keeps its stream's
+  first and last `min(ends, limit)` bytes and counts what it wrote, holding
+  at most `limit + ends` bytes of it, and reads it to its end, and the run
+  comes to `RunResult::Ended` with how the child ended and, for each
+  stream, a `Kept`: all of it, or its head, its tail and its count. A run
+  whose streams both stay within the limit is a run to its end. It is how
+  a linked check reads a build whose output may be huge and still says
+  what it saw (`lean/Editor/Test/Linked/UserSet.lean`, `runToEnd`); what
+  ends a child that never stops writing is a cancel. The contract holds it
+  to `RUN_ENDS`: a child that writes ten thousand times `0123456789`, more
+  than a pipe holds, then `end` on standard error, under a limit of 4096
+  and ends of 4, answers `0123` and `6789` of 100000 bytes, `end` whole and
+  the status 3, and has made its marker after its last write, so it was
+  not killed; a fake that drops standard error fails it.
   An id in use is refused. Cancelling kills the
   group of a running child, drops its result and never completes it.
   Shutdown refuses every later start (as shut down, completed at once),
@@ -322,12 +338,16 @@ job reads as it comes and whose standard input it writes to (phase 2;
   so neither a cancel nor shutdown can hang on a child that ignores a
   polite signal.
 - **Across the boundary**, `editor-ffi`'s `processes.rs` holds the
-  process's one service, over the real adapter, behind thirteen C functions:
+  process's one service, over the real adapter, behind fourteen C functions:
   a run (the command as words and one string, as a list of strings
   crosses), a fed run (the same, and the bytes of its input), a run that
   keeps its head (the same as a fed run; a cut run's result is status 9,
   which runs and streams leave unused, with no words and both streams in
-  the buffers), a take (a status, words, a detail and both streams), a cancel,
+  the buffers), a run that keeps its ends (a run's words and string, and
+  the ends as a word; an ended run's result is status 13, its words the
+  exit's kind and number and, for each stream, what was kept, 0 whole or 1
+  its ends, how many bytes it wrote and its head's length, each buffer all
+  of the stream or its head then its tail), a take (a status, words, a detail and both streams), a cancel,
   a shutdown and a readout of what is pending; and for a streaming child an
   open (a run's words after its input and its two framings, 0 lines, 1
   bytes, 2 Content-Length, with the bound for the limit), a read, a write, a close of its input, a take of a wait's
@@ -348,7 +368,9 @@ job reads as it comes and whose standard input it writes to (phase 2;
   a request of the job port (`lean/Editor/Process.lean`, `Process.run`),
   with a pure model that scripts commands, and a run that keeps its head
   is `ProcessRequest.runHead`, answered `Process.Head.whole` or
-  `Process.Head.cut`; cancelling a job withdraws its
+  `Process.Head.cut`, and a run that keeps its ends
+  `ProcessRequest.runEnds`, answered `Process.Ends.whole` or
+  `Process.Ends.over`; cancelling a job withdraws its
   wait, which cancels the run in the library and so kills the child. A run
   with a time limit (`Process.runWithin`) is a run here: Lean's adapter
   arms an alarm on the timer service and cancels the run when the alarm

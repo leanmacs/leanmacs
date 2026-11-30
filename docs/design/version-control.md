@@ -570,6 +570,22 @@ the repository it starts from, run three ways:
   A new property must therefore not depend on another having run, which
   it never could: each starts from its own repository. The lanes are bounded, not one per property, because each
   property's job must end within the contract test's patience.
+  A property may say what it saw (`Property.seen`, flake-root-causes phase
+  3): whether it held and a sentence, from the same run, which both
+  runners, over the model and over git, print beside its name when it
+  does not hold (`Property.failure`). The hook refusal's says how the
+  commit answered, its exit and whole message quoted or any other error
+  as it is, and both reads of `a.txt`; the others see nothing more than
+  whether they held. Beside the contract, the git implementation's own
+  linked checks (`versionControlChecks`) commit the hook refusal's
+  repository with its hook held open for writing by the test process
+  while git runs it, the state a lane's write of its hook could leave
+  another lane's exec in, and assert every line of the hook and `HEAD`
+  and the index unchanged on every platform. On Linux an exec of a file
+  open for writing is `ETXTBSY`; whether git then loses the hook's lines
+  is what that check shows on Linux, and the platform rule it asserts is
+  set from what Linux shows
+  (rdm task `vc-contract-hook-refusal-lines-flaky-on-ubuntu-ci`).
 
 Its first property is the adapter test that git and the model agree on a
 repository with a staged, an unstaged, an untracked, a renamed and a
