@@ -164,6 +164,7 @@ disallowed-methods = [
   { path = "editor_platform::scripted::ScriptedPlatform::wait_parked", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_process::service::Service::wait_held", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_package::stream::fake::ScriptedChild::wait_pulling", allow-invalid = true, reason = "a readout for tests: only its own tests and the stream contract's grounds call it, each at an `#[expect]`" },
+  { path = "editor_platform::Platform::wait_idle", allow-invalid = true, reason = "a readout the window contract waits on: only the contract, the platforms' own tests and a platform that forwards it call it, each at an `#[expect]`" },
   { path = "editor_platform_winit::probe::await_requests_handled", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_render::render_loop::RenderHandle::wait_resting", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_syntax::session::Session::wait_for", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
@@ -173,6 +174,7 @@ disallowed-methods = [
   { path = "editor_ffi::syntax::Syntaxes::settle_exact", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   # The readouts only their own crate can call, banned outside their own
   # tests and the C function Lean calls. `tests/wait-lints` cannot call them.
+  { path = "editor_platform_winit::handled::Handled::wait_idle", allow-invalid = true, reason = "a readout for tests: only its own tests and the adapter's `Platform::wait_idle` call it, each at an `#[expect]`" },
   { path = "editor_platform_winit::handled::Handled::wait_all", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_ffi::live::Live::await_at_most", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },
   { path = "editor_ffi::events::Feeds::join", allow-invalid = true, reason = "a readout for tests: only its own tests, a contract check and the C function Lean calls call it, each at an `#[expect]`" },

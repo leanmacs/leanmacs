@@ -133,7 +133,8 @@
 //!
 //! # Where an addition goes
 //!
-//! The port grows by data, not by methods. A new thing Lean asks of a
+//! What the editor asks of a window and hears from it grows by data, not by
+//! methods. A new thing Lean asks of a
 //! window crosses as a tag of `editor-ffi`'s `editor_ffi_window_request`
 //! (the title and the menu bar do not: each is a field of the scene). Each
 //! addition to what a window reports crosses to Lean as a row of the table in `editor-ffi`'s
@@ -152,6 +153,7 @@
 //! | A new named key or physical key | Nothing here: the adapter produces its W3C name in [`LogicalKey::Named`] or [`PhysicalKey::Code`] | The adapter's translation tests |
 //! | Another way to open the window | A field of [`WindowOptions`] (as [`WindowOptions::title_bar`] was) | The fake's tests: it records the options it was run with |
 //! | A rule every platform keeps | [`contract`] | Its own tests, on the fake and on platforms written to break it |
+//! | A readout the contract waits on | A method of [`Platform`] (as [`Platform::wait_idle`] was), banned outside its sites by clippy's readout list in the root `clippy.toml` | The fake's tests in [`scripted`], `editor-platform-winit`'s `handled.rs` tests, and [`contract`]'s tests |
 //!
 //! # Where the real adapter is held to the contract
 //!
@@ -180,6 +182,8 @@ use std::ffi::{c_int, c_ulong, c_void};
 use std::fmt;
 use std::ptr::NonNull;
 use std::sync::Arc;
+
+use editor_wait::HangGuard;
 
 pub use menu::Menu;
 pub use scripted::ScriptedPlatform;
@@ -684,4 +688,23 @@ pub trait Platform: Sync {
     ///
     /// It has no default, so that no adapter ignores requests unawares.
     fn request(&self, request: Request);
+
+    /// Waits until the run in progress is idle, and says whether it was.
+    ///
+    /// Idle means the run has acted on every close and request asked of it
+    /// before the wait began, has reported everything they gave it, and is
+    /// waiting for more. A run that has acted on a close is never idle
+    /// again: it returns. So a wait begun after a close says `false`.
+    ///
+    /// It says `false` at once when no run is in progress, as for a
+    /// platform that cannot open a window; `false` when the run it waits on
+    /// returns; and `false` once `guard` has run out, which names the run's
+    /// idle: only a run that never idles reaches it. It says nothing of
+    /// what the system will hand the run later: files to open, the system's
+    /// quit, a menu item chosen.
+    ///
+    /// A readout the contract waits on ([`contract`]), banned elsewhere
+    /// (the root `clippy.toml`). It may be called from any thread. It has
+    /// no default, so that no adapter leaves it out unawares.
+    fn wait_idle(&self, guard: HangGuard) -> bool;
 }

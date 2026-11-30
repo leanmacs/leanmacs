@@ -257,7 +257,7 @@ use editor_platform::{
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::WindowEvent;
+use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::run_on_demand::EventLoopExtRunOnDemand;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
@@ -429,6 +429,8 @@ impl Platform for WinitPlatform {
         // What winit's `run_app` does on macOS and on Linux, with the
         // handler borrowed so that it is still here once the loop has ended.
         let ended = event_loop.run_app_on_demand(&mut app);
+        // No wait for the run's idle sees it idle again.
+        app.handled.end();
         *self.running() = None;
         if app.window.is_some() {
             // The loop has ended and the window is still there. Whatever was
@@ -469,6 +471,25 @@ impl Platform for WinitPlatform {
             let _ = running.requests.send(request);
             running.proxy.wake_up();
         }
+    }
+
+    /// The running loop's idle (`Handled::wait_idle`): about to wait at
+    /// winit's `AboutToWait` with every request sent carried out, and no
+    /// close asked, read at each reading. False at once when no window
+    /// runs.
+    fn wait_idle(&self, guard: editor_wait::HangGuard) -> bool {
+        let Some((handled, closing)) = self
+            .running()
+            .as_ref()
+            .map(|running| (Arc::clone(&running.handled), running.closing.clone()))
+        else {
+            return false;
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the port's idle forwards to the run's own reading, `Handled::wait_idle`"
+        )]
+        handled.wait_idle(|| closing.asked(), guard)
     }
 }
 
@@ -704,6 +725,21 @@ impl App {
 }
 
 impl ApplicationHandler for App {
+    /// The loop has been woken by the system: it is not idle until it is
+    /// about to wait again.
+    fn new_events(&mut self, _: &dyn ActiveEventLoop, _: StartCause) {
+        self.handled.waiting(false);
+    }
+
+    /// The loop is about to wait for the system's next event, everything
+    /// before it handled: idle, unless a close has been asked, which the
+    /// loop acts on when it is next woken.
+    fn about_to_wait(&mut self, _: &dyn ActiveEventLoop) {
+        if !self.closing.asked() {
+            self.handled.waiting(true);
+        }
+    }
+
     /// Opens the window. winit calls this once its loop has started, on
     /// every platform, and may call it again; a window already made, or
     /// one that could not be, is not made again.

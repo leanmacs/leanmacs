@@ -153,6 +153,20 @@ struct State {
     quit_pending: bool,
     /// Whether the latest run closed with a quit pending.
     quit_let_go: bool,
+    /// How many runs have ended: a wait for a run's idle
+    /// ([`Platform::wait_idle`]) reads it as it begins, and a change in it
+    /// says that run has returned.
+    ended_runs: u64,
+}
+
+impl State {
+    /// Whether the run is idle: parked to wait for its close, with no
+    /// close asked of it and nothing a request gave it left to report. What
+    /// both waits on the park read ([`ScriptedPlatform::wait_parked`],
+    /// [`Platform::wait_idle`]).
+    fn idle(&self) -> bool {
+        self.parked && !self.close_asked && self.to_report.is_empty()
+    }
 }
 
 impl ScriptedPlatform {
@@ -324,7 +338,7 @@ impl ScriptedPlatform {
             return false;
         }
         let (_state, parked) = wait::wait_while(&self.parks, self.state(), guard, |state| {
-            let parked = state.parked && !state.close_asked && state.to_report.is_empty();
+            let parked = state.idle();
             #[cfg(test)]
             if let Some(hook) = self.awaited.get() {
                 hook(parked);
@@ -441,7 +455,13 @@ impl Platform for ScriptedPlatform {
         // made: a drawer may take its time over that, and the lock is not
         // held across it.
         drawer(Canvas::Closing);
-        self.state().running = false;
+        {
+            let mut state = self.state();
+            state.running = false;
+            state.ended_runs += 1;
+        }
+        // A wait for this run's idle ends: the run has returned.
+        self.parks.notify_all();
         Ok(())
     }
 
@@ -481,6 +501,28 @@ impl Platform for ScriptedPlatform {
             state.to_report.push_back(size);
             self.changed.notify_all();
         }
+    }
+
+    /// The run in progress parked with nothing left to report and no close
+    /// asked (`State::idle`), read under the lock that the run's park and
+    /// its end notify. Unlike [`wait_parked`](ScriptedPlatform::wait_parked)
+    /// it is of the run in progress as it begins: no run, no idle.
+    fn wait_idle(&self, guard: HangGuard) -> bool {
+        let state = self.state();
+        if !state.running {
+            return false;
+        }
+        let run = state.ended_runs;
+        let (state, _) = wait::wait_while(&self.parks, state, guard, |state| {
+            let ended = state.ended_runs != run;
+            let idle = !ended && state.idle();
+            #[cfg(test)]
+            if let Some(hook) = self.awaited.get() {
+                hook(idle);
+            }
+            !(idle || ended)
+        });
+        state.ended_runs == run && state.idle()
     }
 }
 
@@ -872,6 +914,98 @@ mod tests {
             Err(mpsc::TryRecvError::Empty),
             "nothing was read"
         );
+    }
+
+    /// [`Platform::wait_idle`] of the scripted platform, the readout these
+    /// tests are of: the one place they call it.
+    fn wait_idle(platform: &ScriptedPlatform, guard: HangGuard) -> bool {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "waits for the run in progress to be idle, on `Platform::wait_idle`, the readout these tests are of"
+        )]
+        Platform::wait_idle(platform, guard)
+    }
+
+    /// `wait_idle(&platform, PARKS)` on a thread of its own: where its
+    /// answer arrives.
+    fn start_idle_wait(platform: &Arc<ScriptedPlatform>) -> Receiver<bool> {
+        let (answer, answered) = mpsc::channel();
+        let platform = Arc::clone(platform);
+        thread::spawn(move || {
+            let _ = answer.send(wait_idle(&platform, PARKS));
+        });
+        answered
+    }
+
+    #[test]
+    fn a_wait_for_the_idle_of_a_platform_with_no_run_in_progress_says_no_at_once() {
+        let platform = ScriptedPlatform::new(Vec::new());
+        let readings = readings_awaited(&platform);
+        assert!(!wait_idle(&platform, PARKS), "no run has begun");
+        let failing = Arc::new(ScriptedPlatform::failing("no display"));
+        assert!(start(&failing, COMPOSING).result().is_err());
+        assert!(!wait_idle(&failing, PARKS), "none can be opened");
+        assert_eq!(
+            readings.try_recv(),
+            Err(mpsc::TryRecvError::Empty),
+            "nothing was read"
+        );
+    }
+
+    #[test]
+    fn a_wait_for_the_idle_of_a_parked_run_says_yes() {
+        let platform = Arc::new(ScriptedPlatform::new(vec![press("a")]));
+        let run = start(&platform, COMPOSING);
+        assert_eq!(run.next(2), [opened(), press("a")]);
+
+        assert!(wait_idle(&platform, PARKS));
+        platform.close();
+        assert_eq!(run.result(), Ok(()));
+    }
+
+    #[test]
+    fn a_wait_for_the_idle_under_way_when_its_run_returns_says_no() {
+        let platform = Arc::new(ScriptedPlatform::new(Vec::new()));
+        let (hold, held) = Hold::new();
+        before_park(&platform, held);
+        let readings = readings_awaited(&platform);
+        let run = start(&platform, COMPOSING);
+        assert_eq!(run.next(1), [opened()]);
+        hold.reached("its park");
+
+        let waited = start_idle_wait(&platform);
+        assert_eq!(
+            wait::recv(&readings, DEADLINE),
+            Ok(false),
+            "the wait reads no idle while the run is held before its park"
+        );
+        platform.close();
+        hold.release();
+
+        assert_eq!(run.result(), Ok(()));
+        assert_eq!(
+            wait::recv(&waited, DEADLINE),
+            Ok(false),
+            "the run returned, never idle"
+        );
+    }
+
+    #[test]
+    fn a_wait_for_the_idle_begun_after_a_close_says_no() {
+        let platform = Arc::new(ScriptedPlatform::new(Vec::new()));
+        let run = start(&platform, COMPOSING);
+        assert_eq!(run.next(1), [opened()]);
+        assert!(
+            wait_idle(&platform, PARKS),
+            "the run is idle before the close"
+        );
+
+        platform.close();
+        assert!(
+            !wait_idle(&platform, PARKS),
+            "a run that has acted on a close is never idle again"
+        );
+        assert_eq!(run.result(), Ok(()));
     }
 
     /// The drawer was told the window opened as the scripted platform tells

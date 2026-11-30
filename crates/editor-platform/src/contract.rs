@@ -722,6 +722,10 @@ mod tests {
         }
 
         fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.closing.wait_idle(guard)
+        }
     }
 
     /// A platform that tells the drawer its window is open and then cannot
@@ -744,6 +748,10 @@ mod tests {
         fn close(&self) {}
 
         fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, _: HangGuard) -> bool {
+            false
+        }
     }
 
     #[test]
@@ -827,13 +835,17 @@ mod tests {
 
     /// The close a run waits for, which only a close asked while the run is
     /// in progress is: one asked before the run, or after it, is forgotten.
+    /// The run is idle while it waits for it with none asked
+    /// ([`wait_idle`](Self::wait_idle)): the shared state of the test
+    /// platforms that keep the contract's idle.
     #[derive(Default)]
     struct Closing {
-        /// Whether a run is in progress, and whether it has been asked to
-        /// close.
+        /// Whether a run is in progress, whether it has been asked to
+        /// close, and whether it waits.
         run: Mutex<InProgress>,
-        /// Signalled when the run in progress is asked to close.
-        asked: Condvar,
+        /// Signalled at each change of the run: a close asked, the run's
+        /// wait begun, and its end.
+        changed: Condvar,
     }
 
     /// What [`Closing::run`] guards.
@@ -843,6 +855,10 @@ mod tests {
         running: bool,
         /// Whether that run has been asked to close.
         asked: bool,
+        /// Whether that run waits for its close.
+        waiting: bool,
+        /// How many runs have ended.
+        ended: u64,
     }
 
     impl Closing {
@@ -852,10 +868,10 @@ mod tests {
 
         /// A run begins, with no close asked of it.
         fn begin(&self) {
-            *self.run() = InProgress {
-                running: true,
-                asked: false,
-            };
+            let mut run = self.run();
+            run.running = true;
+            run.asked = false;
+            run.waiting = false;
         }
 
         /// Asks the run in progress to close, if there is one.
@@ -863,18 +879,42 @@ mod tests {
             let mut run = self.run();
             if run.running {
                 run.asked = true;
-                self.asked.notify_all();
+                self.changed.notify_all();
             }
         }
 
         /// Parks the calling thread until the run that began has been asked
-        /// to close, and ends that run.
+        /// to close, and ends that run. It is idle while it waits.
         fn wait(&self) {
             let mut run = self.run();
+            run.waiting = true;
+            self.changed.notify_all();
             while !run.asked {
-                run = self.asked.wait(run).unwrap_or_else(PoisonError::into_inner);
+                run = self
+                    .changed
+                    .wait(run)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
             run.running = false;
+            run.waiting = false;
+            run.ended += 1;
+            self.changed.notify_all();
+        }
+
+        /// The run in progress waits for its close with none asked: what
+        /// [`Platform::wait_idle`] says of the platforms built on this.
+        /// False at once with no run in progress, and once that run ends.
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            let run = self.run();
+            if !run.running {
+                return false;
+            }
+            let began = run.ended;
+            let idle = |run: &InProgress| run.ended == began && run.waiting && !run.asked;
+            let (run, _) = wait::wait_while(&self.changed, run, guard, |run| {
+                !(idle(run) || run.ended != began)
+            });
+            idle(&run)
         }
     }
 
@@ -919,6 +959,10 @@ mod tests {
         }
 
         fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.closing.wait_idle(guard)
+        }
     }
 
     /// A platform that reports `Opened` and ignores every close. Its run
@@ -928,6 +972,19 @@ mod tests {
     struct Deaf {
         /// Opened by the test when it is done.
         released: Gate,
+        /// Whether its run has reported and waits: idle, whatever it is
+        /// asked.
+        idle: Mutex<bool>,
+        /// Signalled when `idle` changes.
+        changed: Condvar,
+    }
+
+    impl Deaf {
+        /// Says whether the run is idle, and wakes the waits.
+        fn idle(&self, idle: bool) {
+            *self.idle.lock().unwrap_or_else(PoisonError::into_inner) = idle;
+            self.changed.notify_all();
+        }
     }
 
     impl Platform for Deaf {
@@ -939,7 +996,9 @@ mod tests {
         ) -> Result<(), CannotOpen> {
             drawer(told_opened());
             report(opened("deaf"));
+            self.idle(true);
             self.released.wait();
+            self.idle(false);
             drawer(Canvas::Closing);
             Ok(())
         }
@@ -947,6 +1006,11 @@ mod tests {
         fn close(&self) {}
 
         fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            let idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            *wait::wait_while(&self.changed, idle, guard, |idle| !*idle).0
+        }
     }
 
     /// A platform that keeps what it was given to report with, and reports
@@ -984,6 +1048,10 @@ mod tests {
         }
 
         fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.closing.wait_idle(guard)
+        }
     }
 
     /// A platform that remembers a close made before its run: the run
@@ -1015,6 +1083,13 @@ mod tests {
         }
 
         fn request(&self, _: Request) {}
+
+        /// It acts on the close it remembers, so it is never idle: it says
+        /// no once that close is there to act on.
+        fn wait_idle(&self, _: HangGuard) -> bool {
+            self.closed.wait();
+            false
+        }
     }
 
     #[test]
@@ -1075,6 +1150,10 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(request);
         }
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.closing.wait_idle(guard)
+        }
     }
 
     #[test]
@@ -1116,6 +1195,10 @@ mod tests {
                 self.0.request(request);
             }
         }
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.0.closing.wait_idle(guard)
+        }
     }
 
     #[test]
@@ -1156,6 +1239,10 @@ mod tests {
             if matches!(request, Request::Menu(_)) {
                 self.0.request(request);
             }
+        }
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.0.closing.wait_idle(guard)
         }
     }
 

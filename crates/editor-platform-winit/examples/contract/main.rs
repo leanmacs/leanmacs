@@ -297,6 +297,14 @@ impl Platform for Probed {
     fn request(&self, request: Request) {
         self.platform.request(request);
     }
+
+    fn wait_idle(&self, guard: HangGuard) -> bool {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the platform the check runs forwards the port's idle to the window it wraps"
+        )]
+        self.platform.wait_idle(guard)
+    }
 }
 
 /// Ends the process with status 1 unless the verdict is ending it: AppKit
