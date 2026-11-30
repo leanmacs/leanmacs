@@ -702,47 +702,47 @@ its wait completed. -/
 def runNoResult : ProcessError :=
   .failed "the process service kept no result for the request"
 
-/-- The reply to the run that was started as the wait `id`, which has
-completed: the refusal the adapter kept for a run that never reached the
-library, or else what the library hands over for it, once. A result the
-bindings cannot read is a failure that says so. -/
-def takenRun (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessError Process.Ran) := do
+/-- What the library hands over, through `take`, for the request that was
+started as the wait `id`, which has completed, once: the refusal the
+adapter kept for a request that never reached the library, a take that
+threw as a failure in its words, and no result as `runNoResult`. The one
+prelude of `takenRun`, `takenHead`, `takenEnds` and `takenStream`, which
+each say only what the result is as their request's reply. -/
+def takenWith (refused : RefusedRuns) (id : UInt64) (take : IO (Option α)) :
+    BaseIO (Except ProcessError α) := do
   let refusal? ← refused.refused.modifyGet fun refused => (refused[id]?, refused.erase id)
   if let some refusal := refusal? then
     return .error refusal
   let taken ←
-    (return .ok (← Ffi.processesTake id) :
-            IO (Except ProcessError (Option Ffi.ProcessResult))).catchExceptions
-        fun error => pure (.error (.failed (toString error)))
+    (return .ok (← take) : IO (Except ProcessError (Option α))).catchExceptions fun error =>
+        pure (.error (.failed (toString error)))
   match taken with
   | .error refusal =>
     return .error refusal
   | .ok (some result) =>
-    return runReplyOf result
+    return .ok result
   | .ok none =>
     return .error runNoResult
+
+/-- The reply to the run that was started as the wait `id`, which has
+completed: the refusal the adapter kept for a run that never reached the
+library, or else what the library hands over for it, once (`takenWith`). A
+result the bindings cannot read is a failure that says so. -/
+def takenRun (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessError Process.Ran) := do
+  return (← takenWith refused id (Ffi.processesTake id)).bind runReplyOf
 
 /-- The reply to the run that keeps its head that was started as the wait
 `id`, which has completed, as `takenRun` takes a run's: a cut run is
 `Process.Head.cut`, and one that ran to its end `Process.Head.whole`. -/
 def takenHead (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessError Process.Head) :=
   do
-  let refusal? ← refused.refused.modifyGet fun refused => (refused[id]?, refused.erase id)
-  if let some refusal := refusal? then
-    return .error refusal
-  let taken ←
-    (return .ok (← Ffi.processesTake id) :
-            IO (Except ProcessError (Option Ffi.ProcessResult))).catchExceptions
-        fun error => pure (.error (.failed (toString error)))
-  match taken with
+  match ← takenWith refused id (Ffi.processesTake id) with
   | .error refusal =>
     return .error refusal
-  | .ok (some (.cut stdout stderr)) =>
+  | .ok (.cut stdout stderr) =>
     return .ok (.cut stdout stderr)
-  | .ok (some result) =>
+  | .ok result =>
     return (runReplyOf result).map .whole
-  | .ok none =>
-    return .error runNoResult
 
 /-- The port's form of what the library kept of a stream of a run that keeps
 its ends. -/
@@ -756,22 +756,13 @@ def keptOf : Ffi.ProcessKept → Process.Kept
 `Process.Ends.whole`. -/
 def takenEnds (refused : RefusedRuns) (id : UInt64) : BaseIO (Except ProcessError Process.Ends) :=
   do
-  let refusal? ← refused.refused.modifyGet fun refused => (refused[id]?, refused.erase id)
-  if let some refusal := refusal? then
-    return .error refusal
-  let taken ←
-    (return .ok (← Ffi.processesTake id) :
-            IO (Except ProcessError (Option Ffi.ProcessResult))).catchExceptions
-        fun error => pure (.error (.failed (toString error)))
-  match taken with
+  match ← takenWith refused id (Ffi.processesTake id) with
   | .error refusal =>
     return .error refusal
-  | .ok (some (.ended exit stdout stderr)) =>
+  | .ok (.ended exit stdout stderr) =>
     return .ok (.over (exitOf exit) (keptOf stdout) (keptOf stderr))
-  | .ok (some result) =>
+  | .ok result =>
     return (runReplyOf result).map .whole
-  | .ok none =>
-    return .error runNoResult
 
 /-- How the port's framing of a stream crosses in an open. -/
 def framingOf : Process.Framing → Ffi.StreamFraming
@@ -806,21 +797,8 @@ def streamRefusalOf : Ffi.StreamReply → ProcessError
 which has completed: the refusal the adapter kept for a request that never
 reached the library, or else what the library hands over, once. -/
 def takenStream (refused : RefusedRuns) (id : UInt64) :
-    BaseIO (Except ProcessError Ffi.StreamReply) := do
-  let refusal? ← refused.refused.modifyGet fun refused => (refused[id]?, refused.erase id)
-  if let some refusal := refusal? then
-    return .error refusal
-  let taken ←
-    (return .ok (← Ffi.processesTakeStream id) :
-            IO (Except ProcessError (Option Ffi.StreamReply))).catchExceptions
-        fun error => pure (.error (.failed (toString error)))
-  match taken with
-  | .error refusal =>
-    return .error refusal
-  | .ok (some reply) =>
-    return .ok reply
-  | .ok none =>
-    return .error runNoResult
+    BaseIO (Except ProcessError Ffi.StreamReply) :=
+  takenWith refused id (Ffi.processesTakeStream id)
 
 /-- A run with a time limit while its alarm is armed: the alarm's wait, and
 whether the alarm has ended the run. -/
