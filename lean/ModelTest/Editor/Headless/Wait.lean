@@ -236,11 +236,12 @@ def Probe.armedFirst (probe : Probe) (epoch : Nat) : IO Bool := do
 
 /-- A block of the probe's from `epoch` while the value is true, on a
 dedicated task, with the end it also waits on, which the check resolves once
-it is done, and its guard far longer than any check. -/
-def Probe.block (probe : Probe) (epoch : Nat) :
+it is done, and its guard `guard`: by default far longer than any check. -/
+def Probe.block (probe : Probe) (epoch : Nat)
+    (guard : HangGuard := HangGuard.on "the block's end, once its value is not busy" 130000) :
     IO (Task (Except IO.Error Unblocked) × IO.Promise Unit) := do
   let ended : IO.Promise Unit ← IO.Promise.new
-  let deadline ← (HangGuard.on "the block's end, once its value is not busy" 130000).deadline
+  let deadline ← guard.deadline
   let block ←
     IO.asTask (prio := .dedicated)
         (probe.watched.blockWhile epoch pure (ended.result?.map (sync := true) fun _ => ())
@@ -308,7 +309,27 @@ def watchedProperties (what : String) (make : IO WatchedSource) : List Check :=
         let probe ← Probe.over source epoch
         let (block, ended) ← probe.block epoch
         let answer ← Probe.answer block ended
-        return answer == some .notBusy && (← probe.reads.get) == #[epoch + 1] }]
+        return answer == some .notBusy && (← probe.reads.get) == #[epoch + 1] },
+    { name :=
+        s!"{what}: a block armed at its epoch ends when the loop ends, with no publish and no read"
+      run := do
+        let source ← make
+        let (_, epoch) ← source.watched.seen
+        let probe ← Probe.over source epoch
+        let (block, ended) ← probe.block epoch
+        let armed ← probe.armedFirst epoch
+        ended.resolve ()
+        let answer ← Probe.answer block ended
+        return armed && answer == some .ended && (← probe.reads.get) == #[] },
+    { name := s!"{what}: a block whose guard has already run out answers the guard, with no read"
+      run := do
+        let source ← make
+        let (_, epoch) ← source.watched.seen
+        let probe ← Probe.over source epoch
+        let (block, ended) ←
+          probe.block epoch (HangGuard.held "a block's guard, run out before the block begins" 0)
+        let answer ← Probe.answer block ended
+        return answer == some .guard && (← probe.reads.get) == #[] }]
 
 /-- The checks of the untracked block and of the real host's published
 progress, one contract over the fake and over `Published`. -/

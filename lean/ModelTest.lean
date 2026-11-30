@@ -939,8 +939,10 @@ The job system is tested here with no Rust library:
   wait armed for the next change, and a wait armed at an epoch already
   moved ends at once; the block reads the value only once its epoch has
   changed, arming at each epoch it knows; a publish made while it is armed
-  wakes it, with no time passing; and a publish between the reading a
-  round judged and its block is not missed;
+  wakes it, with no time passing; a publish between the reading a
+  round judged and its block is not missed; the loop's end wakes a block
+  armed with no publish, which reads nothing; and a block whose guard has
+  run out answers the guard;
 - `handleContractChecks`: the contract of a file request's handle
   (`Editor/Job/HandleContract.lean`) on the fake file service, held by its
   held completions: a held request's handle has not ended until it is let
