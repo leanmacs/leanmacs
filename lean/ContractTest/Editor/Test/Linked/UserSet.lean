@@ -148,6 +148,39 @@ def runToEndChecks : List Check :=
           unless says said "its standard output, 8 bytes; its first 3:\nα\n… its last 3:\nδ\n" do
             throw (IO.userError s!"saw {said}")
           return true },
+    { name := "a run past its output limit that a signal ended says the signal"
+      run := do
+        let (services, _) ←
+          userSetServices
+              {
+                scripts :=
+                  #[{ command := userSetCommand,
+                      reply := .ok { userSetRan with exit := .signal 9 } }] }
+        match ← Test.Linked.runToEnd services userSetCommand (limit := 4) (ends := 2) with
+        | .ok _ =>
+          return false
+        | .error said =>
+          unless
+            says said "`/usr/bin/lake build :editor` in /set" &&
+              says said "limit of 4 bytes and was ended by the signal 9" do
+            throw (IO.userError s!"saw {said}")
+          return true },
+    { name := "a refused run fails naming its command and why it was refused"
+      run := do
+        let (services, _) ←
+          userSetServices
+              {
+                scripts :=
+                  #[{ command := userSetCommand, reply := .error (.denied "Permission denied") }] }
+        match ← Test.Linked.runToEnd services userSetCommand with
+        | .ok _ =>
+          return false
+        | .error said =>
+          unless
+            says said
+              "the run of `/usr/bin/lake build :editor` in /set was refused: the system does not allow it: Permission denied" do
+            throw (IO.userError s!"saw {said}")
+          return true },
     { name := "a run within its limit is its output whole"
       run := do
         let (services, _) ←
