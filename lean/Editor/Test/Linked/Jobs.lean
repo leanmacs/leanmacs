@@ -19,7 +19,8 @@ outcome as a check compares it (`texts`), a job that reports its value,
 whether a job ended as expected, and a run of jobs on the runner over the
 library's timer service (`runOnTimers`, and `runSeenOnTimers` for a job that
 also says what it saw). Shared by several test modules; it holds no checks of
-its own.
+its own. What `runSeenOnTimers` brings back is pinned in its mirror,
+`ContractTest/Editor/Test/Linked/Jobs.lean` (`ContractTest.linkedJobsChecks`).
 
 Published for a package's linked test: it is a module of the core's linked
 test kit, in the namespace `Editor.Test.Linked`, which the root of a
@@ -132,24 +133,24 @@ def runOnTimers (services : Job.Services) (job : JobM Bool) : IO (Job.Outcome Bo
 
 /-- Runs `job`, which says whether what it checks held and what it saw, as
 `runOnTimers` runs one that says only whether: how it ended, and, if it
-finished, both. -/
+finished, both. A job's value never leaves it: it finishes with a command
+(`Work`), so its two halves come back as the two texts that command makes,
+whether it held and then what it saw, each whole, with nothing to split. -/
 def runSeenOnTimers (services : Job.Services) (job : JobM (Bool × String)) :
     IO (Job.Outcome (Bool × String)) := do
   let handle ←
     Job.spawn services
-        (Work.of (fun _ => job) fun (held, saw) => discard <| createText s!"{held}\n{saw}")
+        (Work.of (fun _ => job) fun (held, saw) => do
+          discard <| createText (toString held)
+          discard <| createText saw)
         (pure ())
   if (← Job.awaitWithin patience handle.outcome.result?).isNone then
     handle.cancel
     return .failed s!"a hang: the job had not ended within {patience.ms} ms"
   handle.settle
   match (← handle.outcome?).map texts with
-  | some (.finished #[text]) =>
-    match text.splitOn "\n" with
-    | held :: saw =>
-      return .finished (held == "true", "\n".intercalate saw)
-    | [] =>
-      return .failed "the job said nothing"
+  | some (.finished #[held, saw]) =>
+    return .finished (held == toString true, saw)
   | some (.finished texts) =>
     return .failed s!"the job said {texts}"
   | some (.failed message) =>
