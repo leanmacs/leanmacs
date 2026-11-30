@@ -1492,10 +1492,16 @@ built"):
   before anything is reported, so that whoever learns of the window finds
   what draws in it made; it is told the window is closing once, last,
   before the run returns; and a platform that cannot open tells it
-  nothing. The check asks for a close before the run and then leaves the
-  open window alone for a settling time, so a run that an earlier close
-  ends returns with no close asked of it and is refused. It is shown to
-  refuse platforms that break each rule.
+  nothing. The check asks for a close before the run and judges it by the
+  run's idle (`Platform::wait_idle`, the scripted run's park, winit's
+  `AboutToWait` with every request carried out and no close asked), never
+  by time: it asks its own close only once the run is idle, so a run that
+  acts on the earlier close returns with no close asked of it and is
+  refused however late; and after its close a run that returns before it
+  is next idle passes however long that takes, while one still running at
+  that idle is refused. Its bounds are hang guards. The idle does not rule
+  out what the system asks later by itself, such as AppKit's second
+  `terminate:`. It is shown to refuse platforms that break each rule.
 - **The adapter** is `editor-platform-winit`, over winit, pinned exactly
   (`=0.31.0-beta.4`, the newest 0.31 on 2026-11-15; 0.31.0 was not out).
   The gate opens no window, so it covers the adapter's translation, on

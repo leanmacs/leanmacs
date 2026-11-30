@@ -11,7 +11,9 @@
 //!   ([`Violation::FirstInputNotOpened`]).
 //! - **A close ends the run.** Once [`Platform::close`] has been called, from
 //!   a thread other than the one in [`Platform::run`], the run returns `Ok`
-//!   within a bound. The check asks the system for no quit, so its close
+//!   before it is next idle ([`Platform::wait_idle`]): one still running at
+//!   that idle has not acted on the close
+//!   ([`Violation::IdleAfterClose`]). The check asks the system for no quit, so its close
 //!   comes with none pending; a close with one pending may end the process
 //!   instead ([`Platform::close`]), which no check inside the process can
 //!   see. [`ScriptedPlatform`](crate::ScriptedPlatform) models it, and the
@@ -51,13 +53,27 @@
 //! native window in it: the verdict is taken on another thread, and a
 //! native window is the telling thread's.
 //!
-//! Whether a run ends by itself can only be seen by leaving it alone for a
-//! while. The check asks a platform to close before its run, and then leaves
-//! the run alone for a settling time ([`SETTLE`], or what
-//! [`Check::settling_for`] says) after its first input. A run that returns
-//! in that time returned with no close asked of it, which is
-//! [`Violation::ReturnedBeforeClose`]. A check that holds therefore takes
-//! the settling time.
+//! Whether a close made before the run is remembered is judged by the run's
+//! idle ([`Platform::wait_idle`]), never by time. The check asks a platform
+//! to close before its run, and once the run has reported its first input
+//! it waits for the run's first idle: the run has acted on everything asked
+//! of it and waits for more. A run that acts on that early close is never
+//! idle, and returns with no close asked of it, however late:
+//! [`Violation::ReturnedBeforeClose`]. Only once the run is idle, and has
+//! not returned, does the check ask its own close. After that close it
+//! waits for the run's idle again: a run that returns first passes however
+//! long that takes, and one still running at that idle fails
+//! ([`Violation::IdleAfterClose`]). Time is only a hang guard: [`SETTLE`],
+//! or what [`Check::settling_for`] says, on the first idle, and the check's
+//! bound on the run's opening and its return
+//! ([`Violation::NeverIdle`], [`Violation::DidNotReturn`], each a hang).
+//!
+//! What the idle does not rule out: an ask the system makes later and by
+//! itself, as AppKit's second `terminate:` may come after the run's idle
+//! (`editor-platform-winit`'s `terminate.rs`); and a run that would return
+//! by itself after its first idle, which passes if the check's close comes
+//! first. Neither is the platform's doing a check inside the process can
+//! tell apart from a close.
 //!
 //! There are two ways to run the check, and they judge the same things.
 //! [`check`] runs the platform on a new thread and is for a platform that
@@ -101,8 +117,16 @@ pub enum Violation {
     /// The run returned `Ok` with no close asked of it while it ran: a
     /// close made before the run ended it, or it ended by itself.
     ReturnedBeforeClose,
-    /// The run had not returned this long after it was asked to close.
+    /// A hang: the run had not returned this long after it was asked to
+    /// close, and was not idle either.
     DidNotReturn(Duration),
+    /// The run was still running when it was idle after it was asked to
+    /// close: it had not acted on the close.
+    IdleAfterClose,
+    /// A hang: the run was not idle within this long of its first input,
+    /// so the check could not tell whether a close made before it was
+    /// remembered.
+    NeverIdle(Duration),
     /// This was reported after the run had returned.
     ReportedAfterReturn(Input),
     /// The first thing the drawer was told was this, by its variant's name,
@@ -141,7 +165,17 @@ impl fmt::Display for Violation {
                 f.write_str("the run returned before it was asked to close")
             }
             Self::DidNotReturn(bound) => {
-                write!(f, "the run had not returned {bound:?} after the close")
+                write!(
+                    f,
+                    "a hang: the run had not returned {bound:?} after the close"
+                )
+            }
+            Self::IdleAfterClose => f.write_str("the run was idle after the close, still running"),
+            Self::NeverIdle(bound) => {
+                write!(
+                    f,
+                    "a hang: the run was not idle within {bound:?} of its first input"
+                )
             }
             Self::ReportedAfterReturn(input) => {
                 write!(f, "{input:?} was reported after the run had returned")
@@ -194,16 +228,14 @@ fn name(canvas: &Canvas) -> &'static str {
     }
 }
 
-/// hang guard, run out on purpose: the run left alone, which a platform that
-/// keeps the contract does not end; the check pins the hang. It is how long a
-/// run is left alone after its first input, before it is asked to close,
-/// unless [`Check::settling_for`] says otherwise. A run that a close made
-/// before it would end returns in this time. Deciding that by a window and
-/// not by an idle notification from the port is follow-up
-/// `platform-contract-settle-window-on-time`.
-pub const SETTLE: HangGuard = HangGuard::held(
-    "the run left alone, which a platform that keeps the contract does not end",
-    Duration::from_millis(50),
+/// hang guard: the run's first idle after its first input
+/// ([`Platform::wait_idle`]), which the check waits for before it asks its
+/// close, unless [`Check::settling_for`] says another; only a run that never
+/// idles reaches it, and the check then fails as a hang
+/// ([`Violation::NeverIdle`]).
+pub const SETTLE: HangGuard = HangGuard::on(
+    "the run's first idle after its first input",
+    Duration::from_secs(20),
 );
 
 /// The title the check asks for with no run in progress, before the run and
@@ -219,10 +251,9 @@ pub struct Check {
     /// How the window is opened.
     options: WindowOptions,
     /// How long the platform has to report [`Input::Opened`], and then to
-    /// return once it is asked to close.
+    /// return once it is asked to close: a hang guard.
     bound: HangGuard,
-    /// How long the run is left alone after its first input, before it is
-    /// asked to close: a guard run out on purpose.
+    /// The hang guard on the run's first idle after its first input.
     settle: HangGuard,
     /// What the run has done so far.
     progress: Arc<Shared>,
@@ -249,6 +280,11 @@ struct Progress {
     /// When the run was asked to close, from the other thread. It is set
     /// only while the run has not returned.
     close_asked: Option<Instant>,
+    /// Whether the run's first idle did not come within the settle guard,
+    /// so the close was asked all the same.
+    never_idle: bool,
+    /// Whether the run was idle after the close, still running.
+    idle_after_close: bool,
     /// When the run returned, and what it returned.
     returned: Option<(Instant, Result<(), CannotOpen>)>,
     /// The first input reported after the run had returned.
@@ -318,8 +354,8 @@ impl Shared {
 
     /// Parks the calling thread until `ready` holds of the progress or
     /// `guard` has run out, and returns the progress, locked. `ready` is
-    /// read at each change of the progress, which notifies it; the
-    /// settling time runs out on purpose ([`SETTLE`]).
+    /// read at each change of the progress, which notifies it; `guard` is a
+    /// hang guard.
     fn wait(
         &self,
         guard: HangGuard,
@@ -333,14 +369,14 @@ impl Shared {
 }
 #[expect(
     clippy::disallowed_methods,
-    reason = "the window contract's own measurements on the real clock: when the run started, was asked to close and returned, which a return is judged by"
+    reason = "the window contract's own readings of the real clock: when the run started, was asked to close and returned, which its hang guards are taken from"
 )]
 impl Check {
     /// A check that opens the window as `options` say, and gives the
     /// platform `bound` to report [`Input::Opened`] and `bound` again to
     /// return once it is asked to close: a hang guard, which only a
-    /// platform that hangs reaches. It leaves the run alone for [`SETTLE`]
-    /// after its first input.
+    /// platform that hangs reaches. It guards the run's first idle by
+    /// [`SETTLE`].
     pub fn new(options: WindowOptions, bound: HangGuard) -> Self {
         Self {
             options,
@@ -350,9 +386,8 @@ impl Check {
         }
     }
 
-    /// The same check, leaving the run alone for `settle` after its first
-    /// input, before it is asked to close. Give a platform that is slow to
-    /// act on a close longer than [`SETTLE`].
+    /// The same check, with `settle` the hang guard on the run's first idle
+    /// after its first input, in place of [`SETTLE`].
     #[must_use]
     pub fn settling_for(mut self, settle: HangGuard) -> Self {
         self.settle = settle;
@@ -361,17 +396,19 @@ impl Check {
 
     /// Runs `platform` on the calling thread, under the check: asks it to
     /// close before the run, from another thread once it has reported its
-    /// first input and been left alone for the settling time, and again
-    /// after the run. It returns when the platform's run does, which for a
-    /// platform that ignores the close is never: take the
-    /// [`verdict`](Self::verdict) on another thread.
+    /// first input and been idle, and again after the run; and after its
+    /// own close waits, on that thread, for the run's return or its next
+    /// idle. It returns when the platform's run does, which for a platform
+    /// that ignores the close is never: take the [`verdict`](Self::verdict)
+    /// on another thread.
     ///
-    /// A platform that has reported nothing by the bound is asked to close
-    /// all the same, so that the run can end.
+    /// A platform that has reported nothing by the bound, or not been idle
+    /// by the settle guard, is asked to close all the same, so that the
+    /// run can end.
     pub fn run(&self, platform: &impl Platform) {
         // With no run in progress these must do nothing: were the close
         // remembered, the run below would end before the close that is
-        // meant for it, which the settling time below is there to see; were
+        // meant for it, which the wait for its idle below is there to see; were
         // the request, the run would report it before `Opened`. A title is
         // asked because it is harmless on a real desktop; keeping running
         // is asked because it answers a quit, and none is pending; a menu
@@ -394,8 +431,19 @@ impl Check {
         };
         thread::scope(|scope| {
             scope.spawn(|| {
-                if self.ask_to_close() {
+                if self.ask_to_close(platform) {
                     platform.close();
+                    // A run that acts on the close returns, and is never
+                    // idle again: one idle now has not.
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "the contract waits on the run's idle after its close, the readout it judges a return by"
+                    )]
+                    let idle = platform.wait_idle(self.bound);
+                    if idle {
+                        self.progress
+                            .update(|progress| progress.idle_after_close = true);
+                    }
                 }
             });
             let result = platform.run(self.options, report, drawer);
@@ -412,11 +460,13 @@ impl Check {
     }
 
     /// Waits until the run is due its close, and records that it is asked
-    /// for: once the run has reported its first input and been left alone
-    /// for the settling time, or at the bound if it has reported nothing.
-    /// Returns whether the close is to be made; it is not when the run has
-    /// returned already.
-    fn ask_to_close(&self) -> bool {
+    /// for: once the run has reported its first input and been idle, or at
+    /// the bound if it has reported nothing. A run that was not idle by the
+    /// settle guard has returned, or is waited for to return under the
+    /// bound; one that has not by then is asked to close all the same, its
+    /// never being idle recorded. Returns whether the close is to be made;
+    /// it is not when the run has returned already.
+    fn ask_to_close(&self, platform: &impl Platform) -> bool {
         let returned = |progress: &Progress| progress.returned.is_some();
         let reported = self
             .progress
@@ -425,18 +475,25 @@ impl Check {
             })
             .first
             .is_some();
-        let settle = if reported {
-            self.settle
-        } else {
-            self.settle.with_bound(Duration::ZERO)
-        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the contract waits on the run's first idle, the readout it judges a remembered close by"
+        )]
+        let idle = reported && platform.wait_idle(self.settle);
+        // A run that was not idle returned, or ran out the settle guard: the
+        // run's own return, which its thread records, tells them apart.
         // The lock is held from seeing that the run has not returned to
         // recording the close, so a close is recorded only of a run that
         // was still going.
-        let mut progress = self.progress.wait(settle, returned);
+        let mut progress = if idle || !reported {
+            self.progress.progress()
+        } else {
+            self.progress.wait(self.bound, returned)
+        };
         if returned(&progress) {
             return false;
         }
+        progress.never_idle = reported && !idle;
         progress.close_asked = Some(Instant::now());
         drop(progress);
         self.progress.changed.notify_all();
@@ -450,42 +507,59 @@ impl Check {
     }
 
     /// What the check found. It waits for [`run`](Self::run) to start and
-    /// then to finish, but for a run that has started no longer than the
-    /// bound allows the platform: a run that has not returned by then is a
-    /// [`Violation::DidNotReturn`].
+    /// then to finish, or for the run to be idle after the check's close
+    /// with no return, which is [`Violation::IdleAfterClose`]. Its guards
+    /// are hang guards: a run that has done neither by them is a
+    /// [`Violation::NeverIdle`] if it was never idle, and a
+    /// [`Violation::DidNotReturn`] otherwise.
     pub fn verdict(&self) -> Result<(), Violation> {
         // Each wait below is cut to the bound, so the loop looks again at how
         // long the platform still has.
         loop {
-            let progress = self.progress.wait(self.bound, |progress| progress.finished);
+            let progress = self.progress.wait(self.bound, |progress| {
+                progress.finished || (progress.idle_after_close && progress.returned.is_none())
+            });
             if progress.finished || progress.returned.is_some() {
                 return self.judge(&progress);
             }
-            // The platform has the bound to report, and then the bound to
-            // return once it has been asked to close, which is the settling
-            // time after it reported.
+            if progress.idle_after_close {
+                return Err(Violation::IdleAfterClose);
+            }
+            // hang guard: the platform has the bound to report, then the
+            // settle guard to be idle and the bound to return if it is not,
+            // and then the bound once it has been asked to close; only a
+            // hang reaches them, and the check then fails as a hang.
             let allowed_until = match (progress.close_asked, progress.started) {
                 (Some(asked), _) => asked + self.bound.bound(),
                 (None, Some(started)) => {
-                    started + self.bound.bound() + self.settle.bound() + self.bound.bound()
+                    started
+                        + self.bound.bound()
+                        + self.settle.bound()
+                        + self.bound.bound()
+                        + self.bound.bound()
                 }
                 (None, None) => continue,
             };
-            // hang guard: the run's return, which the progress notifies;
-            // only a hang reaches the bound, and the check then fails as a
-            // hang. That a loaded machine can take longer than the bound
-            // and be judged so is follow-up
-            // `platform-contract-settle-window-on-time`.
             if Instant::now() >= allowed_until {
-                return Err(Violation::DidNotReturn(self.bound.bound()));
+                return Err(self.hang(&progress));
             }
+        }
+    }
+
+    /// The hang a run that has not returned by its guards is: never idle,
+    /// or not returned after the close.
+    fn hang(&self, progress: &Progress) -> Violation {
+        if progress.never_idle {
+            Violation::NeverIdle(self.settle.bound())
+        } else {
+            Violation::DidNotReturn(self.bound.bound())
         }
     }
 
     /// The rules, held against a run that has returned.
     fn judge(&self, progress: &Progress) -> Result<(), Violation> {
-        let Some((returned_at, result)) = &progress.returned else {
-            return Err(Violation::DidNotReturn(self.bound.bound()));
+        let Some((_, result)) = &progress.returned else {
+            return Err(self.hang(progress));
         };
         if let Err(cannot_open) = result {
             return Err(match progress.first_told {
@@ -509,14 +583,16 @@ impl Check {
         if progress.reported_untold {
             return Err(Violation::ReportedBeforeTold);
         }
-        let Some(asked) = progress.close_asked else {
+        // A return is judged by order alone: after the check's close, and
+        // before the run was idle again.
+        if progress.close_asked.is_none() {
             return Err(Violation::ReturnedBeforeClose);
-        };
-        // hang guard: the run's return after the close; only a hang takes
-        // longer than the bound. Judging it on elapsed time, which load can
-        // stretch, is follow-up `platform-contract-settle-window-on-time`.
-        if returned_at.saturating_duration_since(asked) > self.bound.bound() {
-            return Err(Violation::DidNotReturn(self.bound.bound()));
+        }
+        if progress.idle_after_close {
+            return Err(Violation::IdleAfterClose);
+        }
+        if progress.never_idle {
+            return Err(Violation::NeverIdle(self.settle.bound()));
         }
         if let Some(late) = &progress.late {
             return Err(Violation::ReportedAfterReturn(late.clone()));
@@ -597,6 +673,13 @@ mod tests {
         fn open(&self) {
             *self.open.lock().unwrap_or_else(PoisonError::into_inner) = true;
             self.opened.notify_all();
+        }
+
+        /// Parks the calling thread until the gate is open, or `guard` has
+        /// run out first; says whether it opened.
+        fn wait_within(&self, guard: HangGuard) -> bool {
+            let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+            *wait::wait_while(&self.opened, open, guard, |open| !*open).0
         }
 
         /// Parks the calling thread until the gate is open.
@@ -874,6 +957,16 @@ mod tests {
             run.waiting = false;
         }
 
+        /// Whether a run is in progress.
+        fn running(&self) -> bool {
+            self.run().running
+        }
+
+        /// Whether the run in progress has been asked to close.
+        fn asked(&self) -> bool {
+            self.run().asked
+        }
+
         /// Asks the run in progress to close, if there is one.
         fn ask(&self) {
             let mut run = self.run();
@@ -1095,14 +1188,189 @@ mod tests {
     #[test]
     fn a_platform_that_remembers_a_close_made_before_its_run_is_refused() {
         let platform = Arc::new(Remembers::default());
-        // The settling time is one this run cannot outlast, however slowly
-        // its thread is scheduled; the check ends when the run returns.
-        let check = Check::new(WindowOptions::default(), GENEROUS).settling_for(GENEROUS);
+        let check = Check::new(WindowOptions::default(), GENEROUS);
 
         let runner = check.clone();
         thread::spawn(move || runner.run(&*platform));
 
         assert_eq!(check.verdict(), Err(Violation::ReturnedBeforeClose));
+    }
+
+    /// A platform that remembers a close made before its run, as
+    /// [`Remembers`] does, and acts on it however late: its run reports
+    /// `Opened` and holds its return at a gate, which opens at the first
+    /// wait for its idle or at a close asked during its run, whichever comes
+    /// first; then the run returns.
+    #[derive(Default)]
+    struct RemembersSlowly {
+        /// The run's return, held until it opens.
+        gate: Gate,
+        /// The run in progress, which waits on `gate` rather than on its
+        /// close.
+        closing: Closing,
+    }
+
+    impl Platform for RemembersSlowly {
+        fn run(
+            &self,
+            _options: WindowOptions,
+            report: Report,
+            drawer: Drawer,
+        ) -> Result<(), CannotOpen> {
+            self.closing.begin();
+            drawer(told_opened());
+            report(opened("remembers slowly"));
+            self.gate.wait();
+            self.closing.ask();
+            self.closing.wait();
+            drawer(Canvas::Closing);
+            Ok(())
+        }
+
+        fn close(&self) {
+            if self.closing.running() {
+                self.gate.open();
+            }
+        }
+
+        fn request(&self, _: Request) {}
+
+        /// It acts on the close it remembers, so it is never idle: the gate
+        /// opens, and the wait says no once the run has returned.
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            self.gate.open();
+            self.closing.wait_idle(guard)
+        }
+    }
+
+    #[test]
+    fn a_platform_that_acts_on_a_close_made_before_its_run_is_refused_however_late_it_returns() {
+        assert_eq!(
+            check(
+                Arc::new(RemembersSlowly::default()),
+                WindowOptions::default(),
+                GENEROUS
+            ),
+            Err(Violation::ReturnedBeforeClose)
+        );
+    }
+
+    /// A platform that keeps the contract slowly: once asked to close, its
+    /// run holds its return until a wait for its idle is begun after the
+    /// close, which then says no as the run returns.
+    #[derive(Default)]
+    struct SlowToClose {
+        /// The close the run waits for.
+        closing: Closing,
+        /// The run's return after the close, held until it opens.
+        gate: Gate,
+    }
+
+    impl Platform for SlowToClose {
+        fn run(
+            &self,
+            _options: WindowOptions,
+            report: Report,
+            drawer: Drawer,
+        ) -> Result<(), CannotOpen> {
+            self.closing.begin();
+            drawer(told_opened());
+            report(opened("slow to close"));
+            self.closing.wait();
+            self.gate.wait();
+            drawer(Canvas::Closing);
+            Ok(())
+        }
+
+        fn close(&self) {
+            self.closing.ask();
+        }
+
+        fn request(&self, _: Request) {}
+
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            if self.closing.asked() {
+                self.gate.open();
+            }
+            self.closing.wait_idle(guard)
+        }
+    }
+
+    #[test]
+    fn a_platform_that_returns_after_the_close_before_it_is_idle_passes_however_long_it_takes() {
+        assert_eq!(
+            check(
+                Arc::new(SlowToClose::default()),
+                WindowOptions::default(),
+                GENEROUS
+            ),
+            Ok(())
+        );
+    }
+
+    /// A platform that reports `Opened` and is never idle, whatever it is
+    /// asked: its run is busy until the test releases it, so no thread
+    /// outlives the test.
+    #[derive(Default)]
+    struct Busy {
+        /// Opened by the test when it is done.
+        released: Gate,
+    }
+
+    impl Platform for Busy {
+        fn run(
+            &self,
+            _options: WindowOptions,
+            report: Report,
+            drawer: Drawer,
+        ) -> Result<(), CannotOpen> {
+            drawer(told_opened());
+            report(opened("busy"));
+            self.released.wait();
+            drawer(Canvas::Closing);
+            Ok(())
+        }
+
+        fn close(&self) {}
+
+        fn request(&self, _: Request) {}
+
+        /// Never idle: the guard runs out, or the run is released.
+        fn wait_idle(&self, guard: HangGuard) -> bool {
+            let _ = self.released.wait_within(guard);
+            false
+        }
+    }
+
+    #[test]
+    fn a_platform_that_never_returns_or_idles_is_refused_at_its_guard() {
+        let platform = Arc::new(Busy::default());
+        let check = Check::new(WindowOptions::default(), SHORT).settling_for(SHORT);
+        let began = Stopwatch::start("the platform's guards");
+
+        let runner = check.clone();
+        {
+            let platform = Arc::clone(&platform);
+            thread::spawn(move || runner.run(&*platform));
+        }
+        let verdict = check.verdict();
+
+        // real time under test: the platform has its whole guard, a lower
+        // bound that load only makes surer.
+        let took = began.elapsed();
+        platform.released.open();
+        assert_eq!(verdict, Err(Violation::NeverIdle(SHORT.bound())));
+        assert!(
+            took >= SHORT.bound(),
+            "the platform had its whole guard: {took:?}"
+        );
+        // hang guard, run out on purpose: the `Busy` platform never idles
+        // or returns, so the check ends at its guards; the check pins the
+        // hang.
+        assert!(
+            took < GENEROUS.bound(),
+            "the check ended at its guards: {took:?}"
+        );
     }
 
     /// A platform that remembers a request made with no run in progress,
@@ -1258,23 +1526,6 @@ mod tests {
                 ScriptedPlatform::SIZE
             )))
         );
-    }
-
-    #[test]
-    fn a_check_that_holds_leaves_the_run_alone_for_the_settling_time() {
-        let platform = Arc::new(ScriptedPlatform::sample());
-        let settle = HangGuard::held("the run left alone", Duration::from_millis(30));
-        let check = Check::new(WindowOptions::default(), GENEROUS).settling_for(settle);
-        let began = Stopwatch::start("the settling time");
-
-        let runner = check.clone();
-        thread::spawn(move || runner.run(&*platform));
-
-        assert_eq!(check.verdict(), Ok(()));
-        // real time under test: the settling time, a lower bound that load
-        // only makes surer.
-        let took = began.elapsed();
-        assert!(took >= settle.bound(), "the run was left alone: {took:?}");
     }
 
     #[test]
@@ -1452,27 +1703,15 @@ mod tests {
     }
 
     #[test]
-    fn a_platform_that_ignores_a_close_is_refused_at_the_bound_and_the_check_does_not_hang() {
+    fn a_platform_still_running_at_its_idle_after_the_close_is_refused_at_that_idle() {
+        // It ignores the close and is idle: refused at that idle, with no
+        // time measured.
         let platform = Arc::new(Deaf::default());
-        let began = Stopwatch::start("the platform's whole bound");
 
-        let verdict = check(Arc::clone(&platform), WindowOptions::default(), SHORT);
+        let verdict = check(Arc::clone(&platform), WindowOptions::default(), GENEROUS);
 
-        // real time under test: the platform has its whole bound, a lower
-        // bound that load only makes surer.
-        let took = began.elapsed();
         platform.released.open();
-        assert_eq!(verdict, Err(Violation::DidNotReturn(SHORT.bound())));
-        assert!(
-            took >= SHORT.bound(),
-            "the platform had its whole bound: {took:?}"
-        );
-        // hang guard, run out on purpose: the `Deaf` platform never
-        // returns, so the check ends at its bound; the check pins the hang.
-        assert!(
-            took < GENEROUS.bound(),
-            "the check ended at the bound: {took:?}"
-        );
+        assert_eq!(verdict, Err(Violation::IdleAfterClose));
     }
 
     #[test]
