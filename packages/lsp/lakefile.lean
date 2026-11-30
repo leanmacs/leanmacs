@@ -94,7 +94,7 @@ which the core's staging reports naming lsp and cargo. Only the
 package-set build reaches this target, never the package's test driver, so
 `mise run lean-test`'s failing `cargo` never runs it. acp's second form, a
 library already built in the package's `lib/` for a user's set, is left
-out: it exists for `install --agents`, which does not install lsp, and
+out: it exists for `install`, which does not install lsp, and
 without it no stale `lib/` can be loaded.
 
 Its content is the trace. -/

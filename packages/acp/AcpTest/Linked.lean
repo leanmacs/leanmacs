@@ -61,7 +61,7 @@ pump, one pump a process, which only the wired groups use, and runs:
   (`Editor.Headless.packageServices Acp.packages`, named here as only this
   root may import the headless host; `AcpTest.Linked.sessionChecks`,
   `AcpTest/Linked/Acp/Real/Session.lean`);
-- a config laid out as `install --agents` leaves it, with acp's library
+- a config laid out as `install` leaves it, with acp's library
   already built in its `lib/`, built with the toolchain's `lake` under the
   sysroot it is handed, through the real process port, with no `cargo` on
   the child's `PATH`, and its editor's probe, which passes only once acp's

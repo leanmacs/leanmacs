@@ -20,7 +20,7 @@ build job's environment over the fixture set's build record
 (`userSetEnvironment`); and a run to its end on the real process port,
 waited for on its completion under a hang guard (`runToEnd`,
 `lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`). And a
-config's lakefile as `install --agents` leaves one that had none
+config's lakefile as `install` leaves one that had none
 (`installedConfigLakefile`), made by the editor's own generator and
 `:package-install`'s core-last edit, with the names of its requires
 (`requireNames`, `lastRequireName?`), so no package module imports the
@@ -187,7 +187,7 @@ def cargoOnUserPath? : IO (Option String) := do
           s!"{cargo} is on the PATH the check builds with ({userSetPath}), so this machine cannot show a build with no Cargo"
   return none
 
-/-- The lakefile of the config directory `config` as `install --agents`
+/-- The lakefile of the config directory `config` as `install`
 leaves one that had none: the editor's generated lakefile for the set at
 `set` and the core at `core` (`Config.LakePackage.lakefile`), then each
 package of `added`, a name and a directory, required by path through the
