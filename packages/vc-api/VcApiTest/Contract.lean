@@ -135,9 +135,7 @@ real git, which cannot be stepped through, says which conjunct failed and
 what git answered. The hook refusal's says how the commit answered, its
 exit and whole message or any other error (a run that could not start or
 ran past its time limit among them), and both reads of `a.txt`
-(`hookRefusalSeen`); its parts (`hookSays`, `hookRefusalRepository`,
-`hookRefusal`, `answered`) are shared with version control's held-hook
-check over real git. A property with no `seen` sees nothing more than
+(`hookRefusalSeen`). A property with no `seen` sees nothing more than
 whether it held.
 
 ## Adding to this
@@ -294,14 +292,6 @@ def hookRefusalRepository : Model.Repository :=
     worktree := #[("a.txt", "two\n")]
     hook := some hookSays }
 
-/-- The hook refusal's program: a commit, then `a.txt` read at `HEAD` and in
-the index. What the property holds of, and what the held-hook check over
-real git runs. -/
-def hookRefusal :
-    VersionControlM (Except Error Unit × Except Error (Option String) × Option String) := do
-  let committed ← commit { message := "refused\n" }
-  return (committed, ← fileAt "HEAD" "a.txt", ← indexOf "a.txt")
-
 /-- How a commit answered, for a failure's message: `ok`; a refusal's exit
 and its whole message, quoted, never only its first line
 (`Error.describe`); and any other error as it is, so a run that could not
@@ -311,12 +301,14 @@ def answered : Except Error Unit → String
   | .error (.failed exit message) => s!"{repr exit} with the message {repr message}"
   | .error error => s!"{repr error}"
 
-/-- The hook refusal's program and its three conjuncts: the commit fails with
-every line of `hookSays`, `HEAD`'s `a.txt` is `one` and the index's is `two`.
-Whether they held, and what it saw: how the commit answered, and both
-reads. -/
+/-- The hook refusal's program, a commit, then `a.txt` read at `HEAD` and in
+the index, and its three conjuncts: the commit fails with every line of
+`hookSays`, `HEAD`'s `a.txt` is `one` and the index's is `two`. Whether they
+held, and what it saw: how the commit answered, and both reads. -/
 def hookRefusalSeen : VersionControlM (Bool × String) := do
-  let (committed, head, index) ← hookRefusal
+  let committed ← commit { message := "refused\n" }
+  let head ← fileAt "HEAD" "a.txt"
+  let index ← indexOf "a.txt"
   let held := saidEach hookSays committed && head == .ok (some "one\n") && index == some "two\n"
   return (held,
       s!"the commit answered {answered committed}; HEAD's a.txt is {repr head}; the index's a.txt is {repr index}")
