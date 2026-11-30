@@ -931,6 +931,16 @@ The job system is tested here with no Rust library:
   caller's thread, and the hang once its guard has run out; and otherwise
   the wait's idle outcome at once, `working` for a wait with none, never a
   hang. Each is a pure verdict;
+- `untrackedWaitChecks`: the untracked block on a watched value
+  (`Watched.blockWhile`, `Editor/Headless/Wait.lean`), the window mode's
+  wait on its host's progress, as one contract over a hand-written fake of
+  `Watched` and over the real host's published progress (`Published`),
+  each through a probe that records every read and arm: a publish wakes a
+  wait armed for the next change, and a wait armed at an epoch already
+  moved ends at once; the block reads the value only once its epoch has
+  changed, arming at each epoch it knows; a publish made while it is armed
+  wakes it, with no time passing; and a publish between the reading a
+  round judged and its block is not missed;
 - `handleContractChecks`: the contract of a file request's handle
   (`Editor/Job/HandleContract.lean`) on the fake file service, held by its
   held completions: a held request's handle has not ended until it is let
@@ -1841,6 +1851,7 @@ def checks : List Check :=
     queueMemoryChecks ++
     waitRoundChecks ++
     restVerdictChecks ++
+    untrackedWaitChecks ++
     fixtureDiscoverChecks ++
     fixtureSetupChecks ++
     supportChecks ++

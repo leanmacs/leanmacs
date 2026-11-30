@@ -2769,7 +2769,8 @@ cancels every job and waits for the reload job it started, if that has not
 ended, after telling `Collaborators.endWaits`: no reload outlives its
 loop. -/
 def loop {β σ : Type} {scheme : InputScheme} (collaborators : Collaborators β σ scheme)
-    (progress : IO.Ref Progress) (reached : IO.Ref (Option (Nat × IO.Promise Unit))) : IO Unit := do
+    (progress : Published Progress) (reached : IO.Ref (Option (Nat × IO.Promise Unit))) : IO Unit :=
+  do
   collaborators.loopStarted
   discard <| Event.setInterruptKey (some collaborators.interruptKey)
   let mut running ← Running.new collaborators
@@ -2781,7 +2782,7 @@ def loop {β σ : Type} {scheme : InputScheme} (collaborators : Collaborators β
     running ← running.turn collaborators event
     if running.stopped then
       break
-    progress.set (← running.publishedProgress)
+    progress.publish (← running.publishedProgress)
     -- A marker or a probe the driver waits on is answered once the progress
     -- it reads has been published: one look at the armed marker, and only
     -- after an event that moved the count of markers.
@@ -2809,8 +2810,9 @@ structure Host where private mk ::
   requests : UInt64
   /-- How many markers the driver has posted. -/
   posted : IO.Ref Nat
-  /-- How far the loop has got. -/
-  progress : IO.Ref Progress
+  /-- How far the loop has got: published by the loop at each event, with an
+  epoch a wait blocks on (`Published`, `Editor/Headless/Wait.lean`). -/
+  progress : Published Progress
   /-- The marker the driver waits for, if it waits for one: its number, and
   the promise the loop resolves once it has reached it and published the
   progress after it. -/
@@ -2865,7 +2867,7 @@ private def start {β σ : Type} {scheme : InputScheme} (collaborators : Collabo
         IO.userError
           "a real host's queue must be the library's: its collaborators' queue is pulled by a stepper"
   let collaborators ← collaborators.prepared
-  let progress ← IO.mkRef {}
+  let progress ← Published.new {}
   let reached ← IO.mkRef none
   let thread ← IO.asTask (prio := .dedicated) (loop collaborators progress reached)
   return {
@@ -3179,9 +3181,12 @@ script's `line`), and ends: `unanswered` at the answer's, and the kind's
 `advance`). A guard is never a result: it fails the run as a hang.
 
 A host that keeps no count (`Job.Activity.tracked` false, the window
-mode's) is never idle: once the editor thread has answered, its wait looks
-at what it waits for again as the progress changes, until it no longer
-holds or the guard.
+mode's) is never idle: once the editor thread has answered, its wait blocks
+on the progress (`Watched.blockWhile` over `Host.progress`, a `Published`),
+from the epoch the round read it at. It wakes at each publish the loop makes
+after that epoch, reads the progress only then, and goes on to the next
+round once what it waits for no longer holds, the loop has ended or the
+guard has run out. It reads nothing while the progress stands still.
 
 A loop that has ended, or ends while the wait runs, is answered `ended` as
 soon as it is seen: its task has finished, so nothing it was waited for
@@ -3215,10 +3220,11 @@ def waitWhile (host : Host) (waitGuard : HangGuard) (kind : Wait.Kind)
     unless ← answered.isResolved do
       waitHung (waitHangLine s!"answer to the {kind.what}" line answer)
       return .unanswered
+    -- The progress and its epoch, read in one step: a block on work still
+    -- running goes on from this epoch, so no publish after it is missed.
+    let (progress, epoch) ← host.progress.seen
     match
-      ←
-        kind.judge (← host.progress.get) host.activity host.clock before deadline waitGuard line
-            waitHung with
+      ← kind.judge progress host.activity host.clock before deadline waitGuard line waitHung with
     | .answer wait | .hang wait =>
       return wait
     | .again =>
@@ -3228,12 +3234,11 @@ def waitWhile (host : Host) (waitGuard : HangGuard) (kind : Wait.Kind)
       if host.activity.tracked then
         discard <| awaitAnyWithin (← deadline.rest) [← host.activity.changedSince since, thread]
       else
-        -- No count to wait on: a block on the host's progress
-        -- (`Watched.blockWhile`), until what the wait is for no longer holds
-        -- of it, the loop's end or the guard.
-        let watched : Watched Progress :=
-          { seen := return (← host.progress.get, 0), changedSince := fun _ => pure (Task.pure ()) }
-        discard <| watched.blockWhile 0 kind.busy thread deadline
+        -- No count to wait on: a block on the host's progress from the
+        -- epoch the round read (`Watched.blockWhile`), woken by each
+        -- publish, until what the wait is for no longer holds of it, the
+        -- loop's end or the guard.
+        discard <| host.progress.watched.blockWhile epoch kind.busy thread deadline
   return .ended
 
 /-- A `settle`'s wait (`waitWhile` of `Wait.Kind.settle`): until the editor

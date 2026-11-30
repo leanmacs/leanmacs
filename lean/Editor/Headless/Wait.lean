@@ -207,28 +207,103 @@ inductive Unblocked where
   | guard
   deriving DecidableEq, Repr
 
-/-- The poll of a block on a watched value: what the block is for is looked
-at again each millisecond, until the guard (follow-up
-window-mode-waits-poll-progress). -/
-def untrackedPoll : RealTime :=
-  .under "the poll of a wait on a host that keeps no count" 1
+/-- A task that ends once any of `tasks` has. Each map runs on the thread
+that ends its task. -/
+private def firstOf (tasks : List (Task Unit)) : BaseIO (Task Unit) := do
+  let first : IO.Promise Unit ← IO.Promise.new
+  for task in tasks do
+    discard <| BaseIO.mapTask (fun _ => first.resolve ()) task (sync := true)
+  return first.result?.map (sync := true) fun _ => ()
 
 /-- Blocks while `busy` holds of `watched`'s value, from `epoch`, the epoch
 of the reading the caller judged busy: until it no longer holds
 (`notBusy`), `ended` has ended (`ended`), or the guard of `deadline` has
-run out (`guard`). -/
+run out (`guard`). It waits on the first change after the epoch it knows
+(`changedSince`) or `ended`, and reads the value only once woken by a
+change, so it reads nothing while the value stands still, and misses no
+publish made after the caller's reading. -/
 def Watched.blockWhile {α : Type} (watched : Watched α) (epoch : Nat) (busy : α → IO Bool)
     (ended : Task Unit) (deadline : HangGuard.Deadline) : IO Unblocked := do
-  let _ := epoch
+  let mut epoch := epoch
   repeat
     if ← IO.hasFinished ended then
       return .ended
-    let (value, _) ← watched.seen
+    let changed ← watched.changedSince epoch
+    if (← (← deadline.rest).within (← firstOf [changed, ended])).isNone then
+      return .guard
+    if ← IO.hasFinished ended then
+      return .ended
+    let (value, now) ← watched.seen
+    epoch := now
     unless ← busy value do
       return .notBusy
-    if ← deadline.expired then
-      return .guard
-    RealTime.sleep untrackedPoll
   return .ended
+
+/-- What `Published` holds. -/
+structure Published.State (α : Type) where
+  /-- The value. -/
+  value : α
+  /-- How many times it has been published. -/
+  epoch : Nat := 0
+  /-- The waiter the next publish wakes, if one is armed. -/
+  waiter : Option (IO.Promise Unit) := none
+
+/-- A value one thread publishes and others read and wait on: one reference
+of the value, its epoch and at most one waiter, written as the activity
+count is (`Job.Activity.counting`). A publish is one atomic change that
+moves the epoch and takes the waiter, which it wakes outside the change; a
+promise is made only when a wait is armed. Only `new` makes one. -/
+structure Published (α : Type) where private mk ::
+  /-- The value, its epoch and its waiter. -/
+  state : IO.Ref (Published.State α)
+
+namespace Published
+
+/-- `value`, published at epoch 0, with no waiter. -/
+def new {α : Type} (value : α) : BaseIO (Published α) :=
+  return ⟨← IO.mkRef { value }⟩
+
+/-- Changes the value by `change`: the epoch moved, a waiter woken. -/
+def modify {α : Type} (published : Published α) (change : α → α) : BaseIO Unit := do
+  let waiter ←
+    published.state.modifyGet fun held =>
+        (held.waiter, { value := change held.value, epoch := held.epoch + 1, waiter := none })
+  Job.Activity.wake waiter
+
+/-- Publishes `value`: the epoch moved, a waiter woken. -/
+def publish {α : Type} (published : Published α) (value : α) : BaseIO Unit :=
+  published.modify fun _ => value
+
+/-- The value. -/
+def get {α : Type} (published : Published α) : BaseIO α :=
+  return (← published.state.get).value
+
+/-- The value and its epoch, read in one step. -/
+def seen {α : Type} (published : Published α) : BaseIO (α × Nat) := do
+  let held ← published.state.get
+  return (held.value, held.epoch)
+
+/-- A task that ends at the first publish after `epoch`, or at once if the
+epoch has already moved past it. Arms the one waiter, or shares it. -/
+def changedSince {α : Type} (published : Published α) (epoch : Nat) : BaseIO (Task Unit) := do
+  let fresh ← IO.Promise.new
+  let armed ←
+    published.state.modifyGet fun held =>
+        if held.epoch != epoch then (none, held)
+        else
+          match held.waiter with
+          | some waiter => (some waiter, held)
+          | none => (some fresh, { held with waiter := some fresh })
+  match armed with
+  | none =>
+    return Task.pure ()
+  | some waiter =>
+    return waiter.result?.map (sync := true) fun _ => ()
+
+/-- The value as a block watches it (`Watched.blockWhile`). -/
+def watched {α : Type} (published : Published α) : Watched α :=
+  { seen := published.seen, changedSince := published.changedSince }
+
+end Published
 
 end Editor.Headless
