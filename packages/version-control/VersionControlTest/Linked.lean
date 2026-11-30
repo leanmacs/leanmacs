@@ -35,10 +35,7 @@ modules of the core:
   with intent to add, what to watch in a linked worktree, a commit's
   message under a config that strips one, and a delete of a branch a
   linked worktree is rebasing or bisecting read as git's refusal, not as
-  not fully merged; and the contract's hook refusal committed with its
-  hook held open for writing by the test process while git runs it, which
-  on Linux makes the hook's exec `ETXTBSY`, the commit still refused with
-  every line the hook printed and `HEAD` and the index unchanged.
+  not fully merged.
 
 The buffers' checks over real git (`statusBufferChecks`,
 `reviewBufferChecks`, `historyBufferChecks`) and the gutter's through a

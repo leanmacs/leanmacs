@@ -576,16 +576,7 @@ the repository it starts from, run three ways:
   does not hold (`Property.failure`). The hook refusal's says how the
   commit answered, its exit and whole message quoted or any other error
   as it is, and both reads of `a.txt`; the others see nothing more than
-  whether they held. Beside the contract, the git implementation's own
-  linked checks (`versionControlChecks`) commit the hook refusal's
-  repository with its hook held open for writing by the test process
-  while git runs it, the state a lane's write of its hook could leave
-  another lane's exec in, and assert every line of the hook and `HEAD`
-  and the index unchanged on every platform. On Linux an exec of a file
-  open for writing is `ETXTBSY`; whether git then loses the hook's lines
-  is what that check shows on Linux, and the platform rule it asserts is
-  set from what Linux shows
-  (rdm task `vc-contract-hook-refusal-lines-flaky-on-ubuntu-ci`).
+  whether they held.
 
 Its first property is the adapter test that git and the model agree on a
 repository with a staged, an unstaged, an untracked, a renamed and a
