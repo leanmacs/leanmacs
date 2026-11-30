@@ -1439,10 +1439,11 @@ inferred waits (`Ffi.awaitWaiting`; `lean/Editor/InferredWait.lean`).
   `Ffi.awaitWaiting`), **a streaming child held** (`Service::wait_held`,
   `editor_ffi_processes_await_held`, `Ffi.processesAwaitHeld`) and **the
   scripted window's run parked** (`ScriptedPlatform::wait_parked`,
-  `editor_ffi_window_await_parked`, `Ffi.windowAwaitParked`): the pull, the
-  reader or the run notifies a Condvar of its own as it parks, under the lock
-  its wait then releases, so a test that has seen it knows the thing is in its
-  wait. The scripted window's record keeps the close in its place
+  `editor_ffi_window_await_parked`, `Ffi.windowAwaitParked`, which reaches
+  across a run's start; and the run in progress idle, `Platform::wait_idle`,
+  read off the same park): the pull, the reader or the run notifies a
+  Condvar of its own as it parks, under the lock its wait then releases, so
+  a test that has seen it knows the thing is in its wait. The scripted window's record keeps the close in its place
   (`WindowAsked.close`), so a check asserts an order instead of sleeping to
   make one.
 - **A fake reaching a state** (`FakeClock.arrivedAt`, `FakeFiles.takesArrivedAt`,
@@ -1450,7 +1451,9 @@ inferred waits (`Ffi.awaitWaiting`; `lean/Editor/InferredWait.lean`).
   its ground's `ends`): resolved in the same step that makes the state, or at
   once if it already holds.
 - **The winit loop's requests carried out** (`probe::await_requests_handled`),
-  counted on the main thread.
+  counted on the main thread, and its idle (`Platform::wait_idle`): about to
+  wait at winit's `AboutToWait`, every request carried out and no close
+  asked.
 - **The pool held** (`Pool.holdAll expected guard`, `Pool.expected`): each
   task's start resolves a counter; nothing is decided by a task that does
   not start.
@@ -1471,6 +1474,33 @@ producer's side, a wait for a post ends on the producer's last post as a
 failure naming what it saw, so a regression fails at once and not on the
 hang guard (acp's AC4, `Posts.reach`, ends on the session job's `refused …`
 or `ended …`).
+
+**A port that publishes state publishes its change.** State that one
+thread writes and another waits on is published as versioned state (the
+value and an epoch that moves at each change, read in one step) with a wait
+for the next change after an epoch, which ends at once when the epoch has
+already moved. A waiter reads the state, judges it, and blocks from the
+epoch it read, so it reads nothing while the state stands still and misses
+no change made after its reading; no wait polls the state or waits out a
+time. Each port has its own form of it:
+
+- the host's activity count, `Job.Activity.changedSince`;
+- a real host's progress (`Host.progress`), a `Headless.Published`: one
+  reference of the progress, its epoch and at most one waiter, so a publish
+  makes no promise unless a wait is armed; the window mode's waits block on
+  it (`Watched.blockWhile`, `lean/Editor/Headless/Wait.lean`), held to one
+  contract with a hand-written fake (`ModelTest.untrackedWaitChecks`);
+- the keyboard check's time limit, an alarm on the window's clock
+  (`WindowCheck.Window.alarm`), the clock form: the fake window rings it as
+  its clock moves, so the model tests decide the limit on the fake's clock,
+  and the real window rings it by `RealTime.alarm`; the check withdraws it
+  and waits for the limit's task before it stops its loop;
+- the window port's idle (`Platform::wait_idle`): the run has acted on
+  everything asked of it before the wait and waits for more, the scripted
+  run's park and winit's `AboutToWait`. The window contract judges a close
+  by it, never by a settling time. An idle says nothing of what the system
+  hands the run later by itself, such as AppKit's second `terminate:`, or a
+  file to open: those stay beyond any barrier or idle.
 
 **What a test may still wait on time for.** Three things, each a value of
 its own type, so a bound says which it is and a bare number of
@@ -1507,7 +1537,8 @@ result: the auto-reload's one second is a measurement (`config-bench`'s
 with a count of its own (`Headless.start`), so a late step of an earlier
 host's job on a shared stage cannot reach a later host's. The window mode
 tracks nothing: it carries `Activity.untracked`, whose steps do nothing, and
-its waits look at the progress again as it changes, as they always did.
+its waits wake on its progress's epoch (`Headless.Published`), reading the
+progress only once a publish has moved it.
 
 **The driver's wait** (`Host.waitWhile`, `lean/Editor/Headless.lean`) goes in
 rounds. A round reads the count, posts a marker and waits on the marker's
