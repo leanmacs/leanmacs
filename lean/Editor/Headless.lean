@@ -3147,12 +3147,6 @@ def resize (_ : Host) (width height : Nat) : IO Unit := do
   unless ← Event.post (.resize { width, height, scale := 1.0 }) do
     throw (IO.userError "the editor queue refused a resize: it has been quit")
 
-/-- The poll of a wait on a host that keeps no count (the window mode's):
-what the wait is for is looked at again each millisecond as the progress
-changes, until the guard (follow-up window-mode-waits-poll-progress). -/
-def untrackedPoll : RealTime :=
-  .under "the poll of a wait on a host that keeps no count" 1
-
 /-- Waits until the editor thread has handled everything sent so far and
 what `kind` waits for no longer holds of its progress (`Wait.Kind`), and
 says what the wait came to. Every wait in it is on an event, and each is
@@ -3234,16 +3228,12 @@ def waitWhile (host : Host) (waitGuard : HangGuard) (kind : Wait.Kind)
       if host.activity.tracked then
         discard <| awaitAnyWithin (← deadline.rest) [← host.activity.changedSince since, thread]
       else
-        -- No count to wait on: what the wait is for is looked at again,
-        -- every millisecond, as the progress changes, until the guard. A
-        -- poll, because the window mode keeps no count (follow-up
-        -- window-mode-waits-poll-progress).
-        repeat
-          if (← IO.hasFinished host.thread) || !(← kind.busy (← host.progress.get)) then
-            break
-          if ← deadline.expired then
-            break
-          RealTime.sleep untrackedPoll
+        -- No count to wait on: a block on the host's progress
+        -- (`Watched.blockWhile`), until what the wait is for no longer holds
+        -- of it, the loop's end or the guard.
+        let watched : Watched Progress :=
+          { seen := return (← host.progress.get, 0), changedSince := fun _ => pure (Task.pure ()) }
+        discard <| watched.blockWhile 0 kind.busy thread deadline
   return .ended
 
 /-- A `settle`'s wait (`waitWhile` of `Wait.Kind.settle`): until the editor

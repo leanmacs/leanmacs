@@ -1,3 +1,4 @@
+import Editor.Bound
 import Editor.Job.Activity
 
 /-!
@@ -55,6 +56,14 @@ until a round moves nothing. That is the **rest**, and what it found is a
   `settle`'s), and never a hang.
 
 `Rest` has no field for the count, so the verdict cannot read it.
+
+## A block on a watched value
+
+A host that keeps no count (the window mode's) blocks on its progress
+instead, which it reads as a watched value (`Watched`): the value with the
+epoch it was read at, and a wait for the next change. `Watched.blockWhile`
+blocks until what the wait is for no longer holds of the value, the loop
+ends or the guard runs out.
 
 This module imports nothing that imports `Editor.Ffi`, so the model
 tests pin both verdicts (`ModelTest/Editor/Headless/Wait.lean`).
@@ -172,5 +181,54 @@ def Rest.judge (rest : Rest) : Rest.Verdict :=
   else
     if rest.offThread then if rest.remaining == 0 then .hang rest.hung else .blockOnReload
     else .answer (rest.still.getD .working)
+
+/-! ## A watched value, and the block on it
+
+A value one thread publishes and another waits on, such as a real host's
+progress, is watched through a `Watched`: the value with the epoch it was
+read at, and a wait for the first change after an epoch. A wait on a host
+that keeps no activity count blocks on it (`Watched.blockWhile`). -/
+
+/-- A value one thread publishes and another watches. -/
+structure Watched (α : Type) where
+  /-- The value and its epoch, read in one step. -/
+  seen : IO (α × Nat)
+  /-- A task that ends at the first change after `epoch`, or at once if the
+  epoch has already moved past it. -/
+  changedSince : Nat → BaseIO (Task Unit)
+
+/-- What ended a block on a watched value (`Watched.blockWhile`). -/
+inductive Unblocked where
+  /-- What the wait was for no longer holds of the value. -/
+  | notBusy
+  /-- The task the block was also waiting on (the loop's) has ended. -/
+  | ended
+  /-- The block's guard ran out first. -/
+  | guard
+  deriving DecidableEq, Repr
+
+/-- The poll of a block on a watched value: what the block is for is looked
+at again each millisecond, until the guard (follow-up
+window-mode-waits-poll-progress). -/
+def untrackedPoll : RealTime :=
+  .under "the poll of a wait on a host that keeps no count" 1
+
+/-- Blocks while `busy` holds of `watched`'s value, from `epoch`, the epoch
+of the reading the caller judged busy: until it no longer holds
+(`notBusy`), `ended` has ended (`ended`), or the guard of `deadline` has
+run out (`guard`). -/
+def Watched.blockWhile {α : Type} (watched : Watched α) (epoch : Nat) (busy : α → IO Bool)
+    (ended : Task Unit) (deadline : HangGuard.Deadline) : IO Unblocked := do
+  let _ := epoch
+  repeat
+    if ← IO.hasFinished ended then
+      return .ended
+    let (value, _) ← watched.seen
+    unless ← busy value do
+      return .notBusy
+    if ← deadline.expired then
+      return .guard
+    RealTime.sleep untrackedPoll
+  return .ended
 
 end Editor.Headless
