@@ -18,9 +18,11 @@ Jobs on the real runner: what a check waits on (a task or promise,
 outcome as a check compares it (`texts`), a job that reports its value,
 whether a job ended as expected, and a run of jobs on the runner over the
 library's timer service (`runOnTimers`, and `runSeenOnTimers` for a job that
-also says what it saw). Shared by several test modules; it holds no checks of
-its own. What `runSeenOnTimers` brings back is pinned in its mirror,
-`ContractTest/Editor/Test/Linked/Jobs.lean` (`ContractTest.linkedJobsChecks`).
+also says what it saw, with `seenFailure`, what a runner says of how it
+ended). Shared by several test modules; it holds no checks of its own. What
+`runSeenOnTimers` brings back, and what `seenFailure` says of it, is pinned
+in its mirror, `ContractTest/Editor/Test/Linked/Jobs.lean`
+(`ContractTest.linkedJobsChecks`).
 
 Published for a package's linked test: it is a module of the core's linked
 test kit, in the namespace `Editor.Test.Linked`, which the root of a
@@ -157,5 +159,15 @@ def runSeenOnTimers (services : Job.Services) (job : JobM (Bool × String)) :
     return .failed message
   | _ =>
     return .cancelled
+
+/-- What a runner of checks says of how `runSeenOnTimers` ran the check named
+`name`: nothing when it held; `failure saw`, the check's own message of what
+it saw, when it finished and did not hold; its name and how it ended when it
+did not finish. -/
+def seenFailure (name : String) (failure : String → String) :
+    Job.Outcome (Bool × String) → Option String
+  | .finished (true, _) => none
+  | .finished (false, saw) => some (failure saw)
+  | other => some s!"{name} ({repr other})"
 
 end Editor.Test.Linked

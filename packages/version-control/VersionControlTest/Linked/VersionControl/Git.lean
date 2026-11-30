@@ -210,10 +210,7 @@ def versionControlContractChecks (services : Job.Services) : List Check :=
                   let outcome ←
                     runSeenOnTimers (onIsolatedGit services home config)
                         (property.seen.runM (VersionControl.Git.handler "git" directory))
-                  return match outcome with
-                    | .finished (true, _) => none
-                    | .finished (false, saw) => some (property.failure saw)
-                    | other => some s!"{property.name} ({repr other})"
+                  return seenFailure property.name property.failure outcome
                 catch error =>
                   return some s!"{property.name} (writing its repository: {error})"
         let failed := outcomes.filterMap id
