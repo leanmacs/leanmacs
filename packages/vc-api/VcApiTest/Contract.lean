@@ -128,6 +128,18 @@ shows in the status. A working file is read the one way the interface can
 for no untracked files, which `--include-untracked` does not read: the
 untracked file's property shows it.
 
+A property may say what it saw (`Property.seen`): whether it held and a
+sentence, from one run of its program, which every runner prints beside
+its name when it does not hold (`Property.failure`), so a failure over
+real git, which cannot be stepped through, says which conjunct failed and
+what git answered. The hook refusal's says how the commit answered, its
+exit and whole message or any other error (a run that could not start or
+ran past its time limit among them), and both reads of `a.txt`
+(`hookRefusalSeen`); its parts (`hookSays`, `hookRefusalRepository`,
+`hookRefusal`, `answered`) are shared with version control's held-hook
+check over real git. A property with no `seen` sees nothing more than
+whether it held.
+
 ## Adding to this
 
 A new request's behaviour is a new property here, with the repository that
@@ -148,6 +160,15 @@ structure Property where
   repository : Model.Repository
   /-- Observes the behaviour; `true` when it holds. -/
   holds : VersionControlM Bool
+  /-- Whether it held, and what the program saw, from the same run: what a
+  runner says when it does not hold. A property whose failure needs no
+  more than its name keeps the default, which sees nothing. -/
+  seen : VersionControlM (Bool × String) := (fun held => (held, "")) <$> holds
+
+/-- What a runner says of `property` when it does not hold, having seen
+`saw`: its name alone when it saw nothing, else its name and what it saw. -/
+def Property.failure (property : Property) (saw : String) : String :=
+  if saw.isEmpty then property.name else s!"{property.name}: {saw}"
 
 /-- The status, or `none` when the read failed. -/
 def statusOf : VersionControlM (Option Status) := do
@@ -259,6 +280,46 @@ def saidEach (printed : String) : Except Error Unit → Bool
   | .error (.failed _ message) =>
     (linesOf printed).all fun line => (message.splitOn line.trimAsciiEnd.toString).length > 1
   | _ => false
+
+/-- What the hook of the hook refusal prints: its first line on its standard
+output, its second on its standard error. -/
+def hookSays : String :=
+  "the hook says no on its output\nthe hook says no on its error\n"
+
+/-- The repository of the hook refusal: `a.txt` committed as `one`, staged and
+written as `two`, and a pre-commit hook that refuses every commit, printing
+`hookSays`. -/
+def hookRefusalRepository : Model.Repository :=
+  { committed := #[("a.txt", "one\n")], index := #[("a.txt", .file "two\n")]
+    worktree := #[("a.txt", "two\n")]
+    hook := some hookSays }
+
+/-- The hook refusal's program: a commit, then `a.txt` read at `HEAD` and in
+the index. What the property holds of, and what the held-hook check over
+real git runs. -/
+def hookRefusal :
+    VersionControlM (Except Error Unit × Except Error (Option String) × Option String) := do
+  let committed ← commit { message := "refused\n" }
+  return (committed, ← fileAt "HEAD" "a.txt", ← indexOf "a.txt")
+
+/-- How a commit answered, for a failure's message: `ok`; a refusal's exit
+and its whole message, quoted, never only its first line
+(`Error.describe`); and any other error as it is, so a run that could not
+start or ran past its time limit (`couldNotRun`) shows. -/
+def answered : Except Error Unit → String
+  | .ok () => "ok"
+  | .error (.failed exit message) => s!"{repr exit} with the message {repr message}"
+  | .error error => s!"{repr error}"
+
+/-- The hook refusal's program and its three conjuncts: the commit fails with
+every line of `hookSays`, `HEAD`'s `a.txt` is `one` and the index's is `two`.
+Whether they held, and what it saw: how the commit answered, and both
+reads. -/
+def hookRefusalSeen : VersionControlM (Bool × String) := do
+  let (committed, head, index) ← hookRefusal
+  let held := saidEach hookSays committed && head == .ok (some "one\n") && index == some "two\n"
+  return (held,
+      s!"the commit answered {answered committed}; HEAD's a.txt is {repr head}; the index's a.txt is {repr index}")
 
 /-- The interface's properties of hunks and commits (phase 3). -/
 def hunkProperties : List Property :=
@@ -386,16 +447,9 @@ def hunkProperties : List Property :=
             (← statusOf) == before },
     { name :=
         "a commit a hook refuses fails with every line the hook printed on either stream, and HEAD and the index are as they were"
-      repository :=
-        { committed := #[("a.txt", "one\n")], index := #[("a.txt", .file "two\n")]
-          worktree := #[("a.txt", "two\n")]
-          hook := some "the hook says no on its output\nthe hook says no on its error\n" }
-      holds := do
-        let committed ← commit { message := "refused\n" }
-        return saidEach "the hook says no on its output\nthe hook says no on its error\n"
-              committed &&
-            (← fileAt "HEAD" "a.txt") == .ok (some "one\n") &&
-            (← indexOf "a.txt") == some "two\n" }]
+      repository := hookRefusalRepository
+      holds := (·.1) <$> hookRefusalSeen
+      seen := hookRefusalSeen }]
 
 /-- The directory named `name` beside `path`: in the directory that holds
 `path`, spelled with one separator under the root. -/

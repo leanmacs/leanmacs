@@ -50,13 +50,21 @@ support, `VcApiTest/Fake.lean` and `VcApiTest/Contract.lean`, in
   from the model; and its registration check holds of a package that
   registers the backend `git`, the gutter jobs and the segment, and fails
   one that leaves any of them out;
+- `versionControlContractReportChecks`: what a property of the
+  version-control contract says when it does not hold: the hook refusal,
+  over a model whose hook prints something else, says the commit's exit
+  and whole message and both reads of `a.txt` (`Property.seen`), and a
+  property is named with what it saw, or by its name alone
+  (`Property.failure`);
 - `versionControlContractFailures`: the version-control contract
-  (`VcApiTest/Contract.lean`) against the model.
+  (`VcApiTest/Contract.lean`) against the model, each failure with what its
+  property saw.
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def VcApiTest.checks : List VcApiTest.Check :=
-  VcApiTest.versionControlModelChecks ++ VcApiTest.vcApiChecks
+  VcApiTest.versionControlModelChecks ++ VcApiTest.vcApiChecks ++
+    VcApiTest.versionControlContractReportChecks
 
 /-- Runs the checks and the contract's failure list, and prints each that
 failed; the exit status is 1 when one did. -/

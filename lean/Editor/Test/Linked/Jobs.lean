@@ -17,7 +17,8 @@ Jobs on the real runner: what a check waits on (a task or promise,
 `untilIdle`) and the hang guard that bounds it (`patience`), a job's
 outcome as a check compares it (`texts`), a job that reports its value,
 whether a job ended as expected, and a run of jobs on the runner over the
-library's timer service. Shared by several test modules; it holds no checks of
+library's timer service (`runOnTimers`, and `runSeenOnTimers` for a job that
+also says what it saw). Shared by several test modules; it holds no checks of
 its own.
 
 Published for a package's linked test: it is a module of the core's linked
@@ -124,6 +125,33 @@ def runOnTimers (services : Job.Services) (job : JobM Bool) : IO (Job.Outcome Bo
   match (← handle.outcome?).map texts with
   | some (.finished texts) =>
     return .finished (texts == #["true"])
+  | some (.failed message) =>
+    return .failed message
+  | _ =>
+    return .cancelled
+
+/-- Runs `job`, which says whether what it checks held and what it saw, as
+`runOnTimers` runs one that says only whether: how it ended, and, if it
+finished, both. -/
+def runSeenOnTimers (services : Job.Services) (job : JobM (Bool × String)) :
+    IO (Job.Outcome (Bool × String)) := do
+  let handle ←
+    Job.spawn services
+        (Work.of (fun _ => job) fun (held, saw) => discard <| createText s!"{held}\n{saw}")
+        (pure ())
+  if (← Job.awaitWithin patience handle.outcome.result?).isNone then
+    handle.cancel
+    return .failed s!"a hang: the job had not ended within {patience.ms} ms"
+  handle.settle
+  match (← handle.outcome?).map texts with
+  | some (.finished #[text]) =>
+    match text.splitOn "\n" with
+    | held :: saw =>
+      return .finished (held == "true", "\n".intercalate saw)
+    | [] =>
+      return .failed "the job said nothing"
+  | some (.finished texts) =>
+    return .failed s!"the job said {texts}"
   | some (.failed message) =>
     return .failed message
   | _ =>

@@ -208,10 +208,12 @@ def versionControlContractChecks (services : Job.Services) : List Check :=
                   let config := home / "gitconfig"
                   IO.FS.writeFile config pinnedAwayConfig
                   let outcome ←
-                    runOnTimers (onIsolatedGit services home config)
-                        (property.holds.runM (VersionControl.Git.handler "git" directory))
-                  return if outcome == .finished true then none
-                    else some s!"{property.name} ({repr outcome})"
+                    runSeenOnTimers (onIsolatedGit services home config)
+                        (property.seen.runM (VersionControl.Git.handler "git" directory))
+                  return match outcome with
+                    | .finished (true, _) => none
+                    | .finished (false, saw) => some (property.failure saw)
+                    | other => some s!"{property.name} ({repr other})"
                 catch error =>
                   return some s!"{property.name} (writing its repository: {error})"
         let failed := outcomes.filterMap id
