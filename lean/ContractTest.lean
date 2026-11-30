@@ -196,9 +196,12 @@ only `main`, which runs them in the order its doc gives.
 - A linked check's run to its end (`Editor/Test/Linked/UserSet.lean`,
   `userSetChecks`), over the process service's fake: a run past its output
   limit fails naming its command, the limit, how it ended and the first
-  and last bytes of each stream; one within it is its output whole; and one
-  whose completion never comes is cancelled at its guard, its wait
-  withdrawn, and named.
+  and last bytes of each stream, an end that cuts a character in two said
+  without the character's kept bytes; one within it is its output whole;
+  and one whose completion never comes is cancelled at its guard, its wait
+  withdrawn, and named. Beside them, how its message says a stream's kept
+  bytes (`saidBytes`): a head or a tail without a character it cut in two,
+  whole text whole, and bytes that are not UTF-8 by their count.
 
 `jobChecks` then pins what only the real service can show: that a job in a
 real wait holds no thread, that cancelling a job takes its timer out of the

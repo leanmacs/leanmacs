@@ -12,8 +12,9 @@ import Editor.Test.Linked.UserSet
 
 What a run of `Linked.runToEnd` fails with, over the process service's fake
 (`Job.FakeProcesses`), which answers from the process model at once, in a
-`Linked.Services` of a fresh table of waits: `userSetChecks`. No real
-service runs, and no process is started: the real request beneath it is
+`Linked.Services` of a fresh table of waits, and how its message says a
+stream's kept bytes (`Linked.saidBytes`), which is pure: `userSetChecks`. No
+real service runs, and no process is started: the real request beneath it is
 pinned by `JobContract.processProperties`, on the model and on the real
 service, and by the library's `RUN_ENDS`. The root module `ContractTest`
 runs them, beside the bracket's checks (`linkedServicesChecks`), since
@@ -49,8 +50,73 @@ def userSetServices (model : ProcessModel) : IO (Test.Linked.Services × Job.Fak
 def says (text part : String) : Bool :=
   (text.splitOn part).length > 1
 
+/-- `"a𝄞b"`'s bytes: its second character is four bytes long (`F0 9D 84 9E`),
+so a head or a tail of them can cut it in two after any of its first three
+bytes. -/
+def userSetFourByte : ByteArray :=
+  "a𝄞b".toUTF8
+
+/-- `count` bytes, as a check's name says it. -/
+def userSetBytes (count : Nat) : String :=
+  if count == 1 then "1 byte" else s!"{count} bytes"
+
+/-- Each place a stream's kept bytes may be cut, with how a check's name
+says it. -/
+def userSetCuts : List (Test.Linked.Cut × String) :=
+  [(.whole, "as a whole stream"), (.head, "as a head"), (.tail, "as a tail")]
+
+/-- A check that `Linked.saidBytes` says `bytes` cut at `cut` as `expected`,
+named `name`. -/
+def saidBytesCheck (name : String) (bytes : ByteArray) (cut : Test.Linked.Cut) (expected : String) :
+    Check :=
+  { name
+    run := do
+      let said := Test.Linked.saidBytes bytes cut
+      unless said == expected do
+        throw (IO.userError s!"saw {repr said}")
+      return true }
+
+/-- The checks of `Linked.saidBytes`, which is pure: a head or a tail that
+cuts a character in two is said without the character's bytes it kept, and
+no more; whole text is said whole at any cut; and bytes that are not UTF-8,
+or a character cut in two where nothing was cut, are said by their count. -/
+def saidBytesChecks : List Check :=
+  (List.range 3).map
+      (fun kept =>
+        saidBytesCheck
+          s!"a head that keeps {userSetBytes (kept + 1)} of a four-byte character is said without them"
+          (userSetFourByte.extract 0 (2 + kept)) .head "a") ++
+    (List.range 3).map
+      (fun kept =>
+        saidBytesCheck
+          s!"a tail that keeps {userSetBytes (kept + 1)} of a four-byte character is said without them"
+          (userSetFourByte.extract (4 - kept) userSetFourByte.size) .tail "b") ++
+    [saidBytesCheck "a head whose last character is whole is said whole" "ab€".toUTF8 .head "ab€",
+      saidBytesCheck "a tail whose first character is whole is said whole" "€ab".toUTF8 .tail
+        "€ab"] ++
+    userSetCuts.map
+      (fun (cut, place) =>
+        saidBytesCheck s!"whole ASCII {place} is said whole" "0123456789".toUTF8 cut
+          "0123456789") ++
+    userSetCuts.map
+      (fun (cut, place) =>
+        saidBytesCheck s!"bytes that are not UTF-8 {place} are said by their count"
+          (ByteArray.mk #[0x61, 0xFF, 0xFE, 0xFF, 0x62]) cut "(5 bytes that are not UTF-8)") ++
+    [saidBytesCheck "a character cut in two where nothing was cut is said by the count of the bytes"
+        (userSetFourByte.extract 0 4) .whole "(4 bytes that are not UTF-8)",
+      saidBytesCheck "a head that starts partway through a character is said by its count"
+        (userSetFourByte.extract 2 userSetFourByte.size) .head "(4 bytes that are not UTF-8)",
+      saidBytesCheck "a tail that ends partway through a character is said by its count"
+        (userSetFourByte.extract 0 4) .tail "(4 bytes that are not UTF-8)"]
+
+/-- What the command is scripted to answer with text of two-byte characters
+on standard output, eight bytes, so a head or a tail of three cuts one in
+two: `αβ` then `γδ`. -/
+def userSetGreekRan : Process.Ran :=
+  { exit := .code 1, stdout := "αβγδ".toUTF8, stderr := "e".toUTF8 }
+
 /-- The checks of `Linked.runToEnd`. -/
-def userSetChecks : List Check :=
+def runToEndChecks : List Check :=
   [{  name :=
         "a run past its output limit fails naming its command, the limit, how it ended and the first and last bytes of each stream"
       run := do
@@ -67,6 +133,19 @@ def userSetChecks : List Check :=
               says said "10 bytes" &&
               says afterHead "89" &&
               says said "its standard error, whole:\ne" do
+            throw (IO.userError s!"saw {said}")
+          return true },
+    { name :=
+        "a run past its output limit whose ends cut a character in two says each end without the character's kept bytes"
+      run := do
+        let (services, _) ←
+          userSetServices
+              { scripts := #[{ command := userSetCommand, reply := .ok userSetGreekRan }] }
+        match ← Test.Linked.runToEnd services userSetCommand (limit := 3) (ends := 3) with
+        | .ok _ =>
+          return false
+        | .error said =>
+          unless says said "its standard output, 8 bytes; its first 3:\nα\n… its last 3:\nδ\n" do
             throw (IO.userError s!"saw {said}")
           return true },
     { name := "a run within its limit is its output whole"
@@ -98,5 +177,10 @@ def userSetChecks : List Check :=
           return true
         | .ok _ =>
           return false }]
+
+/-- The checks of `Linked.runToEnd`, then those of `Linked.saidBytes`, which
+its failure's message says each stream's kept bytes with. -/
+def userSetChecks : List Check :=
+  runToEndChecks ++ saidBytesChecks
 
 end ContractTest
