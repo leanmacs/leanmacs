@@ -774,7 +774,8 @@ The job system is tested here with no Rust library:
   ended task is its value with no clock read, one on a task that ends is
   its value, and one on a promise nobody resolves runs out to `none`; a
   deadline of 0 ms has expired and what is left of it is a guard on the
-  same event. The module's `fail_if_success` examples show that a number,
+  same event; an alarm withdrawn before its span has ended `false` when the
+  withdrawal returns, and a short one rings `true`. The module's `fail_if_success` examples show that a number,
   an anonymous constructor and a structure instance are not a bound. They
   run last;
 - the wait linters' fixtures (`ModelTest/Lint/Wait.lean` and the modules

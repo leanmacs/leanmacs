@@ -64,6 +64,12 @@ def real (platform : Ffi.Platform) (emit : String → IO Unit) : Window :=
       let event ← Ffi.nextEvent .editor
       return (decode event, event.stamp.toNat)
     clock := return (← Ffi.inputClock).toNat
+    alarm := fun instant => do
+      let now := (← Ffi.inputClock).toNat
+      -- The rest of the span, in whole milliseconds, rounded up.
+      let ms := (instant - now + 999999) / 1000000
+      let alarm ← RealTime.alarm (.under "the keyboard check's time limit on the real window" ms)
+      return { rang := alarm.rang, withdraw := alarm.withdraw }
     serviceOnMain := Ffi.mainThreadProbe
     run := fun composition => return (← Ffi.windowRun platform composition).map fun _ => ()
     close := Ffi.windowClose platform
@@ -77,8 +83,7 @@ status is 0 when the window ran and at least one key event reached its loop,
 1 when it could not be opened or no key reached it (`status`), and 2 when the
 arguments are not understood.
 
-It quits the queues and exits explicitly: the task that enforces the time
-limit may still be running. -/
+It quits the queues and exits explicitly. -/
 def main (arguments : List String) : IO UInt32 := do
   let status ← withArguments (real .winit IO.println) arguments IO.eprintln
   (← IO.getStdout).flush

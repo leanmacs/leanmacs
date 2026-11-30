@@ -81,6 +81,15 @@ structure FakeWindow where
   of it to begin: a close that came too early, which it forgets as every
   window does. -/
   slowToBegin : Bool := false
+  /-- What the clock reads once the window is asked to run, if it moves
+  then: a window slow to start, whose start takes the clock past a limit. -/
+  clockAtRun : Option Nat := none
+  /-- Whether the window's run, once it has been closed, holds before it
+  returns: until the check withdraws its alarm, or a second close is asked
+  of it, or the drive ends (`FakeWindow.drive`). It stands for a main
+  thread held after the close, where a time limit that kept closing would
+  close again. -/
+  holdReturn : Bool := false
 
 /-- What a fake window has been asked and has said. -/
 structure FakeWindowState where
@@ -102,6 +111,35 @@ structure FakeWindowState where
   /-- How many closes were asked for while the window was not running, and
   so forgotten. -/
   forgotten : Nat := 0
+  /-- The alarms armed and not yet rung or withdrawn: each instant and what
+  rings it. -/
+  alarms : Array (Nat × IO.Promise Bool) := #[]
+  /-- How many alarms have been armed. -/
+  armed : Nat := 0
+  /-- How many calls had been made of the window (the size of `calls`) when
+  an alarm was first withdrawn. -/
+  withdrawnAt : Option Nat := none
+
+/-- The state with the clock at `now`, and the alarms that are due at it,
+taken out of the state for the caller to ring: the one step every move of
+the fake's clock goes through. -/
+def FakeWindowState.moveTo (state : FakeWindowState) (now : Nat) :
+    Array (IO.Promise Bool) × FakeWindowState :=
+  let (due, rest) := state.alarms.partition (·.1 <= now)
+  (due.map (·.2),
+    { state with
+      now, alarms := rest })
+
+/-- What a fake window's held return waits on (`FakeWindow.holdReturn`):
+an alarm's withdrawal, a close asked after the one that ended the run, and
+the drive's end. -/
+structure FakeWindowHold where
+  /-- Resolved when an alarm is withdrawn. -/
+  withdrawn : IO.Promise Unit
+  /-- Resolved when a close is asked after the run has been closed. -/
+  secondClose : IO.Promise Unit
+  /-- Resolved when the drive ends, so a held run is never left behind. -/
+  released : IO.Promise Unit
 
 /-- Resolves the promise in `changed` and puts a fresh one in its place: what
 a wait of the fake for its own state wakes on. -/
@@ -114,40 +152,67 @@ def bumped (changed : IO.Ref (IO.Promise Unit)) : BaseIO Unit := do
 close asked for while the window is running, and ends the run. A close asked
 for at any other time is forgotten, as the window port's contract has it.
 
+Its clock moves only when the loop pulls an input, or when the window is
+asked to run (`clockAtRun`), each time through `FakeWindowState.moveTo`,
+which rings the alarms then due: an alarm rings on the fake's clock, never on
+real time.
+
 The fake waits for its own state on events, never by time: each change a
 wait looks for (the run's start, a stop, a forgotten close) resolves the
 promise in `changed` (`bumped`), and a wait reads that promise before it
 looks at the state, so a change between the two still wakes it. -/
 def FakeWindow.window (fake : FakeWindow) (state : IO.Ref FakeWindowState)
-    (closed : IO.Promise Unit) (changed : IO.Ref (IO.Promise Unit)) : WindowCheck.Window :=
+    (closed : IO.Promise Unit) (changed : IO.Ref (IO.Promise Unit)) (hold : FakeWindowHold) :
+    WindowCheck.Window :=
   let called (call : String) : IO Unit :=
     state.modify fun state => { state with calls := state.calls.push call }
+  let ring (due : Array (IO.Promise Bool)) : BaseIO Unit := due.forM fun alarm => alarm.resolve true
   { next := do
       repeat
         let wake ← changed.get
-        let pulled ←
+        let (pulled, due) ←
           state.modifyGet fun state =>
               match state.pending with
               | arrival :: rest =>
-                (some (arrival.input, arrival.arrived),
-                  { state with
-                    pending := rest, now := arrival.handled })
+                let (due, state) := { state with pending := rest }.moveTo arrival.handled
+                ((some (arrival.input, arrival.arrived), due), state)
               | [] =>
-                if state.stopped then (some (.stop, 0), state)
+                if state.stopped then ((some (.stop, 0), #[]), state)
                 else
-                  if state.running then (none, { state with now := fake.idleAt.getD state.now })
-                  else (none, state)
+                  if state.running then
+                    let (due, state) := state.moveTo (fake.idleAt.getD state.now)
+                    ((none, due), state)
+                  else ((none, #[]), state)
+        ring due
         if let some input := pulled then
           return input
         -- Nothing to give until the run starts or the loop is stopped.
         discard <| IO.wait wake.result?
       return (.stop, 0)
     clock := return (← state.get).now
+    alarm := fun instant => do
+      let rings : IO.Promise Bool ← IO.Promise.new
+      let due ←
+        state.modifyGet fun state =>
+            { state with
+                  armed := state.armed + 1, alarms := state.alarms.push (instant, rings) }.moveTo
+              state.now
+      ring due
+      -- A withdrawn alarm stays among `alarms` until it is due, and is rung
+      -- then to no effect: a promise keeps the first value it was given.
+      let withdraw : IO Unit := do
+        state.modify fun state =>
+            { state with withdrawnAt := state.withdrawnAt.orElse fun _ => some state.calls.size }
+        rings.resolve false
+        hold.withdrawn.resolve ()
+      return { rang := rings.result?.map (sync := true) (·.getD false), withdraw }
     serviceOnMain := do
       called "probe"
       return fake.serviceOnMain
     run := fun composition => do
       called s!"run {composition}"
+      if let some now := fake.clockAtRun then
+        ring (← state.modifyGet (·.moveTo now))
       if let some reason := fake.cannotOpen then
         return .error reason
       if fake.slowToBegin then
@@ -161,6 +226,9 @@ def FakeWindow.window (fake : FakeWindow) (state : IO.Ref FakeWindowState)
             pending := fake.arrivals, running := true }
       bumped changed
       discard <| IO.wait closed.result?
+      if fake.holdReturn then
+        discard <|
+            IO.waitAny [hold.withdrawn.result?, hold.secondClose.result?, hold.released.result?]
       state.modify fun state => { state with running := false }
       return .ok ()
     close := do
@@ -170,6 +238,8 @@ def FakeWindow.window (fake : FakeWindow) (state : IO.Ref FakeWindowState)
             (state.running,
               if state.running then state else { state with forgotten := state.forgotten + 1 })
       if running then
+        if ← closed.isResolved then
+          hold.secondClose.resolve ()
         closed.resolve ()
       else
         bumped changed
@@ -191,20 +261,28 @@ structure Checked where
   said : List String
   /-- How many closes it asked for while the window was not running. -/
   forgotten : Nat
+  /-- How many alarms it armed. -/
+  armed : Nat
+  /-- How many calls it had made of the window when it first withdrew an
+  alarm: the index its next call has in `calls`. -/
+  withdrawnAt : Option Nat
 
 /-- Runs `act` on `fake`'s window and on somewhere to say a line, and returns
 what it did. It runs on a dedicated task that this waits for, bounded by the
 kit's `patience`, a hang guard, so one that never ends fails here instead of
-hanging the executable; and the fake's window is closed whatever happened,
-so its run is not left behind. -/
+hanging the executable; and the fake's window is closed and its held return
+released whatever happened, so its run is not left behind. -/
 def FakeWindow.drive (fake : FakeWindow)
     (act : WindowCheck.Window → (String → IO Unit) → IO UInt32) : IO Checked := do
   let state ← IO.mkRef { now := fake.askedAt }
   let closed ← IO.Promise.new
   let changed ← IO.mkRef (← IO.Promise.new)
+  let hold : FakeWindowHold :=
+    { withdrawn := ← IO.Promise.new, secondClose := ← IO.Promise.new
+      released := ← IO.Promise.new }
   let say (line : String) : IO Unit :=
     state.modify fun state => { state with said := state.said.push line }
-  let task ← IO.asTask (prio := .dedicated) (act (fake.window state closed changed) say)
+  let task ← IO.asTask (prio := .dedicated) (act (fake.window state closed changed hold) say)
   let status ←
     match ← Job.awaitWithin patience task with
     | some ran =>
@@ -212,10 +290,12 @@ def FakeWindow.drive (fake : FakeWindow)
     | none =>
       pure none
   closed.resolve ()
+  hold.released.resolve ()
   let state ← state.get
   return {
       lines := state.lines.toList, calls := state.calls.toList, status
-      said := state.said.toList, forgotten := state.forgotten }
+      said := state.said.toList, forgotten := state.forgotten, armed := state.armed
+      withdrawnAt := state.withdrawnAt }
 
 /-- Runs the keyboard check on `fake`, with `options`. -/
 def FakeWindow.check (fake : FakeWindow) (options : WindowCheck.Options := {}) : IO Checked :=
@@ -247,6 +327,21 @@ def typed : FakeWindow :=
         { input := .commit "é", arrived := 10800000, handled := 10800000 },
         { input := .closeRequested, arrived := 10900000, handled := 10900000 },
         { input := pressed "z", arrived := 11000000, handled := 11050000 }] }
+
+/-- A window that opens and that nobody closes or types into: its clock
+reads 3 s once the loop has pulled the opening, past a limit of 2 s from
+when it was asked for, at 1 s. -/
+def idle : FakeWindow :=
+  { askedAt := 1000000000
+    arrivals := [{ input := .opened "fake", arrived := 1000000001, handled := 1000000002 }]
+    idleAt := some 3000000000 }
+
+/-- Whether the check armed one alarm and had withdrawn it, its time limit's
+task ended, before it stopped its loop: the alarm was withdrawn when the
+next call made of the window was the stop. -/
+def Checked.limitEndedBeforeStop (checked : Checked) : Bool :=
+  checked.armed == 1 && checked.withdrawnAt.isSome &&
+    checked.withdrawnAt == checked.calls.findIdx? (· == "stop")
 
 /-- The report of the check on `typed`. -/
 def typedReport : List String :=
@@ -508,16 +603,13 @@ def windowLoopChecks : List Check :=
         "a window that runs and never says that it opened is closed by the time limit, and gives the eight lines of a window that could not open, with that reason in the second, and status 1"
       run := do
         let silent : FakeWindow := { arrivals := [], idleAt := some 3000000000 }
-        -- hang guard: the run's end, once the limit's close has come; the
-        -- limit looks at the clock on real ticks (`limitPoll`), so the count
-        -- of closes is tolerated; follow-up window-check-limit-polls-the-clock.
         let checked ← silent.check { seconds := 2 }
         return checked.lines ==
               ["window-check: composition on, limit 2 s; the main-thread service is on the process's main thread: yes",
                   "window: could not open: the window ran and did not say that it opened"] ++
                 nothingArrived &&
             checked.status == some 1 &&
-            checked.calls.eraseReps == ["probe", "run true", "close", "stop"] },
+            checked.calls == ["probe", "run true", "close", "stop"] },
     { name := "what the fake says of the main-thread service is what the first line says"
       run := do
         let checked ← ({ typed with serviceOnMain := false } : FakeWindow).check
@@ -527,33 +619,37 @@ def windowLoopChecks : List Check :=
     { name :=
         "a window nobody closes is closed by the check once the time limit has passed on the clock, and the report says so"
       run := do
-        let idle : FakeWindow :=
-          { askedAt := 1000000000
-            arrivals := [{ input := .opened "fake", arrived := 1000000001, handled := 1000000002 }]
-            idleAt := some 3000000000 }
         let checked ← idle.check { seconds := 2 }
-        -- The limit asks again at every look until the run has ended, so
-        -- there is one close or several in a row.
-        -- hang guard: the run's end, once the limit's close has come; the
-        -- limit looks on real ticks (`limitPoll`); follow-up
-        -- window-check-limit-polls-the-clock.
         -- No key reached the loop, so the status is 1.
-        return checked.calls.eraseReps == ["probe", "run true", "close", "stop"] &&
+        return checked.calls == ["probe", "run true", "close", "stop"] &&
             checked.lines.getLast? == some "ended: the time limit" &&
             checked.status == some 1 },
     { name :=
-        "a time limit that has passed before the window's run has begun still ends the run: the close that came too early is forgotten, and the check asks again"
+        "a run held after the time limit's close, where a limit that kept closing would close again, still makes exactly one close"
+      run := do
+        let checked ← ({ idle with holdReturn := true } : FakeWindow).check { seconds := 2 }
+        return checked.calls == ["probe", "run true", "close", "stop"] &&
+            checked.lines.getLast? == some "ended: the time limit" },
+    { name :=
+        "the time limit's task has ended, its alarm withdrawn, before the check stops its loop: on a window the user closed, one closed at the limit and one that could not open"
+      run := do
+        let closedByUser ← typed.check
+        let atTheLimit ← idle.check { seconds := 2 }
+        let unopened ← ({ cannotOpen := some "no display" } : FakeWindow).check
+        return closedByUser.limitEndedBeforeStop && atTheLimit.limitEndedBeforeStop &&
+            unopened.limitEndedBeforeStop },
+    { name :=
+        "a time limit that has passed before the window's run has begun still ends the run: the close that came too early is forgotten, and the check closes once more when the window says that it opened"
       run := do
         let slow : FakeWindow :=
-          { arrivals := [{ input := .opened "fake", arrived := 1, handled := 2 }]
-            slowToBegin := true }
-        let checked ← slow.check { seconds := 0 }
-        -- hang guard: the run's end, once a close the run kept has come; the
-        -- limit asks on real ticks (`limitPoll`), so how many closes were
-        -- forgotten first is tolerated; follow-up
-        -- window-check-limit-polls-the-clock.
+          { arrivals := [{ input := .opened "fake", arrived := 2000000001, handled := 2000000002 }]
+            slowToBegin := true
+            clockAtRun := some 2000000000 }
+        let checked ← slow.check { seconds := 1 }
         -- No key reached the loop, so the status is 1.
-        return checked.forgotten >= 1 && checked.status == some 1 &&
+        return checked.calls == ["probe", "run true", "close", "close", "stop"] &&
+            checked.forgotten == 1 &&
+            checked.status == some 1 &&
             checked.lines[1]?.any (·.startsWith "window: opened by fake ") &&
             checked.lines.getLast? == some "ended: the time limit" },
     { name := "a window that is closed before the time limit is not said to have reached it"

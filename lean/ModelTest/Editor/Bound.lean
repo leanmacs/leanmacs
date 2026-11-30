@@ -13,7 +13,8 @@ namespace ModelTest
 open Editor
 
 /-- The checks of the typed time bounds (`Editor/Bound.lean`). None waits
-on time to pass but the one whose guard is 0 ms, held for good on purpose. -/
+on time to pass but the one whose guard is 0 ms, held for good on purpose,
+and the short alarm, whose 1 ms is the subject. -/
 def boundChecks : List Check :=
   [{  name := "a hang guard's message names the event it waited for and its bound"
       run := do
@@ -55,7 +56,19 @@ def boundChecks : List Check :=
       run := do
         let deadline ← (HangGuard.on "the event" 0).deadline
         let rest ← deadline.rest
-        return (← deadline.expired) && rest.what == "the event" && rest.ms == 0 }]
+        return (← deadline.expired) && rest.what == "the event" && rest.ms == 0 },
+    { name :=
+        "an alarm withdrawn before its span has passed has ended false when the withdrawal returns"
+      run := do
+        let alarm ← RealTime.alarm (.under "an alarm withdrawn long before it rings" 130000)
+        alarm.withdraw
+        return (← IO.hasFinished alarm.rang) && !alarm.rang.get },
+    { name := "a short alarm rings true"
+      run := do
+        let alarm ← RealTime.alarm (.under "a short alarm" 1)
+        let rang ← (HangGuard.on "the short alarm's ring" 130000).within alarm.rang
+        alarm.withdraw
+        return rang == some true }]
 
 /-! A number of milliseconds is not a hang guard, nor real time under test,
 and their constructors are the module's: a bound says which kind it is. -/

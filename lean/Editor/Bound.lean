@@ -21,7 +21,7 @@ type, not a comment.
 The module owns the clock reads a bound needs: the guard's expiry (`expiry`,
 which `within` races against a task), a deadline and what is left of it
 (`deadline`, `Deadline.expired`, `Deadline.rest`), and real time's sleep
-(`RealTime.sleep`). It is the one module the raw-clock linter
+and alarm (`RealTime.sleep`, `RealTime.alarm`). It is the one module the raw-clock linter
 (`linter.rawClock`, `Lint/Wait.lean`) lets read the clock.
 
 Its checks are `ModelTest.boundChecks` (`ModelTest/Editor/Bound.lean`).
@@ -123,5 +123,36 @@ def RealTime.under (timing : String) (ms : Nat) : RealTime :=
 /-- Sleeps for `span`: the one sleep of the core and its tests. -/
 def RealTime.sleep (span : RealTime) : BaseIO Unit :=
   IO.sleep span.ms.toUInt32
+
+/-- An alarm on the real clock: a task that ends `true` once `span` has
+passed, or `false` once withdrawn before then; and its withdrawal, which
+returns only once the task has ended. -/
+structure RealTime.Alarm where
+  /-- Ends `true` once the span has passed, `false` once withdrawn first. -/
+  rang : Task Bool
+  /-- Withdraws the alarm, and returns once `rang` has ended. -/
+  withdraw : BaseIO Unit
+
+/-- An alarm that rings once `span` has passed (`RealTime.Alarm`). Like a
+guard's expiry (`HangGuard.expiry`), it reads the clock in steps of 10 ms on
+a dedicated thread; the withdrawal sets a flag the task reads at each step
+and waits for the task, so it returns within one step. -/
+def RealTime.alarm (span : RealTime) : BaseIO RealTime.Alarm := do
+  let withdrawn ← IO.mkRef false
+  let rang ←
+    BaseIO.asTask (prio := .dedicated) do
+        let deadline := (← IO.monoMsNow) + span.ms
+        repeat
+          if ← withdrawn.get then
+            return false
+          if (← IO.monoMsNow) >= deadline then
+            return true
+          IO.sleep 10
+        return false
+  return {
+      rang
+      withdraw := do
+        withdrawn.set true
+        discard <| IO.wait rang }
 
 end Editor
