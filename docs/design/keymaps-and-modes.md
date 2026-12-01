@@ -6351,6 +6351,15 @@ under the default config).
     `<name>: no such command`;
     [language-servers.md](language-servers.md), "Diagnostics shown, as
     built" and "Getting to diagnostics, as built");
+    `SPC g` git, the default package `version-control`'s commands that
+    act on the focused buffer's workspace (`g g` the status buffer, whose
+    localleader keys stage, commit, fetch, pull, push, branch and stash;
+    `g c` commit; `g l` log; `g B` the file's blame; `g w` worktrees;
+    `g s` and `g u` stage and unstage the hunk at the cursor; `g r` review
+    the branch's change, `g R` the change since the last review;
+    [version-control.md](version-control.md)). The fetch, pull, push,
+    branch and stash transients stay on the status buffer's localleader:
+    they read the status buffer's record of the upstream and branches;
     `SPC f` file (`f f` open, `f s` save); `SPC b` buffer (`b`, `i`, `k`,
     `d`, `s`, `r`); `SPC w` window, Vim's `C-w` keys with `n`, `p`, `c`
     and `w` given back their window meanings; `SPC TAB` tab, Doom's

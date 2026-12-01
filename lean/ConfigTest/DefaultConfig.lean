@@ -84,7 +84,11 @@ config binds under `<leader> TAB`: `tab-switch`, `tab-new`, `tab-close`,
 the config binds under `<leader> w`, and the default package `compile`'s
 run panel commands, `run`, `run-command` and `kill-run`, bound under
 `<leader> r` (`packages/compile/Compile/Run.lean`; that `<leader> r r`
-reruns into the docked panel is `CompileTest.runHostChecks`'). That the default editor runs the first fourteen
+reruns into the docked panel is `CompileTest.runHostChecks`'), and the
+default package `version-control`'s nine bound under `<leader> g`,
+`vc-status`, `vc-commit`, `vc-log`, `vc-blame`, `vc-worktrees`,
+`vc-stage-hunk`, `vc-unstage-hunk`, `vc-review` and `vc-review-since`
+(`packages/version-control/VersionControl/Compiled.lean`). That the default editor runs the first fourteen
 for their keys under the Vim scheme's leader (`SPC :`, `SPC ?`, `SPC f f`,
 `SPC p f`, `SPC SPC`, `SPC p p`, `SPC s p`, `SPC /`, `SPC *`, `SPC k a`,
 `SPC k o`) is the headless fixture
@@ -103,7 +107,8 @@ def defaultPackageCommands : Array String :=
     "window-taller", "window-shorter", "window-wider", "window-narrower", "window-zoom",
     "window-promote", "window-demote", "window-main-more", "window-main-fewer", "window-edge-left",
     "window-edge-bottom", "window-edge-top", "window-edge-right", "window-float", "run",
-    "run-command", "kill-run"]
+    "run-command", "kill-run", "vc-status", "vc-commit", "vc-log", "vc-blame", "vc-worktrees",
+    "vc-stage-hunk", "vc-unstage-hunk", "vc-review", "vc-review-since"]
 
 /-- The commands of opt-in packages (not in the default set) the default
 config binds, by name: the package `lsp`'s `diagnostic-show`, bound to
@@ -134,7 +139,7 @@ def defaultConfigChecks (context : Context) : List Check :=
             let clean := !output.any (·.startsWith "diagnostic:")
             return installed && clean },
     { name :=
-        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d and <leader> c x to the opt-in diagnostic-show and diagnostics-list (optInPackageCommands), described Show diagnostic and List diagnostics"
+        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d and <leader> c x to the opt-in diagnostic-show and diagnostics-list (optInPackageCommands), described Show diagnostic and List diagnostics, and <leader> g g, c, l, B, w, s, u, r and R to vc-status, vc-commit, vc-log, vc-blame, vc-worktrees, vc-stage-hunk, vc-unstage-hunk, vc-review and vc-review-since"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -200,13 +205,21 @@ def defaultConfigChecks (context : Context) : List Check :=
             [("<leader> r r", "run", "Run"), ("<leader> r c", "run-command", "Run command"),
                   ("<leader> r k", "kill-run", "Kill run"),
                   ("<leader> c d", "diagnostic-show", "Show diagnostic"),
-                  ("<leader> c x", "diagnostics-list", "List diagnostics")].all
+                  ("<leader> c x", "diagnostics-list", "List diagnostics"),
+                  ("<leader> g g", "vc-status", "Git status"),
+                  ("<leader> g c", "vc-commit", "Commit"), ("<leader> g l", "vc-log", "Log"),
+                  ("<leader> g B", "vc-blame", "Blame"),
+                  ("<leader> g w", "vc-worktrees", "Worktrees"),
+                  ("<leader> g s", "vc-stage-hunk", "Stage hunk"),
+                  ("<leader> g u", "vc-unstage-hunk", "Unstage hunk"),
+                  ("<leader> g r", "vc-review", "Review branch"),
+                  ("<leader> g R", "vc-review-since", "Review since last review")].all
               fun (keys, command, desc) =>
               registrations.bindings.any fun binding =>
                 Key.strokeNotations binding.keys == keys && binding.command == command &&
                   binding.desc == some desc },
     { name :=
-        "the default config: every prefix it binds under the leader has a prefix name, and those prefixes are <leader> f, <leader> b, <leader> w, <leader> TAB, <leader> h, <leader> p, <leader> s, <leader> k, <leader> r and <leader> c, the last five named project, search, working set, run and code"
+        "the default config: every prefix it binds under the leader has a prefix name, and those prefixes are <leader> f, <leader> b, <leader> w, <leader> TAB, <leader> h, <leader> p, <leader> s, <leader> k, <leader> r, <leader> c and <leader> g, the last six named project, search, working set, run, code and git"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -232,13 +245,14 @@ def defaultConfigChecks (context : Context) : List Check :=
             []
         let expected :=
           ["<leader> f", "<leader> b", "<leader> w", "<leader> TAB", "<leader> h", "<leader> p",
-                "<leader> s", "<leader> k", "<leader> r", "<leader> c"].map
+                "<leader> s", "<leader> k", "<leader> r", "<leader> c", "<leader> g"].map
             under
         return prefixes.size == expected.length && expected.all prefixes.contains &&
             registry.prefixName? TestScheme.scheme (under "<leader> p") == some "project" &&
             registry.prefixName? TestScheme.scheme (under "<leader> s") == some "search" &&
             registry.prefixName? TestScheme.scheme (under "<leader> k") == some "working set" &&
             registry.prefixName? TestScheme.scheme (under "<leader> r") == some "run" &&
-            registry.prefixName? TestScheme.scheme (under "<leader> c") == some "code" }]
+            registry.prefixName? TestScheme.scheme (under "<leader> c") == some "code" &&
+            registry.prefixName? TestScheme.scheme (under "<leader> g") == some "git" }]
 
 end ConfigTest

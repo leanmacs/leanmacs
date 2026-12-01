@@ -19,7 +19,15 @@
 -- `SPC c x` lists the workspace's diagnostics in `*diagnostics*`: the
 -- opt-in package `lsp`'s `diagnostic-show` and `diagnostics-list`, which an
 -- editor without `lsp` answers with `<name>: no such command`. `]d`, `[d`,
--- `]e` and `[e` are bound by `lsp` itself.
+-- `]e` and `[e` are bound by `lsp` itself. `SPC g` is git, over the
+-- default package `version-control`'s commands that act on the focused
+-- buffer's workspace: `SPC g g` opens the status buffer (its own keys, under
+-- the localleader, stage, commit, fetch, pull, push, branch and stash),
+-- `SPC g c` the commit message buffer, `SPC g l` the log, `SPC g B` the
+-- buffer's file's blame and `SPC g w` the worktree list; `SPC g s` and
+-- `SPC g u` stage and unstage the hunk on the cursor's line, and `SPC g r`
+-- and `SPC g R` review the branch's change and the change since the last
+-- review.
 --
 -- The map is `leaderMap`, in a config file of its own, apart from the root's
 -- `setup` (in `init.lean`), so it can be dropped into a config of your own:
@@ -46,6 +54,7 @@ def leaderMap : SetupM Unit := do
   prefixName "<leader> k" "working set"
   prefixName "<leader> r" "run"
   prefixName "<leader> c" "code"
+  prefixName "<leader> g" "git"
   -- Top level.
   bindKey "<leader> ." "open-file" (desc := "Find file")
   bindKey "<leader> ," "switch-buffer" (desc := "Switch buffer")
@@ -70,6 +79,17 @@ def leaderMap : SetupM Unit := do
   -- code: the opt-in package lsp's diagnostics.
   bindKey "<leader> c d" "diagnostic-show" (desc := "Show diagnostic")
   bindKey "<leader> c x" "diagnostics-list" (desc := "List diagnostics")
+  -- git: the default package version-control's commands that act on the
+  -- focused buffer's workspace (Doom's `SPC g`, magit's and git-gutter's).
+  bindKey "<leader> g g" "vc-status" (desc := "Git status")
+  bindKey "<leader> g c" "vc-commit" (desc := "Commit")
+  bindKey "<leader> g l" "vc-log" (desc := "Log")
+  bindKey "<leader> g B" "vc-blame" (desc := "Blame")
+  bindKey "<leader> g w" "vc-worktrees" (desc := "Worktrees")
+  bindKey "<leader> g s" "vc-stage-hunk" (desc := "Stage hunk")
+  bindKey "<leader> g u" "vc-unstage-hunk" (desc := "Unstage hunk")
+  bindKey "<leader> g r" "vc-review" (desc := "Review branch")
+  bindKey "<leader> g R" "vc-review-since" (desc := "Review since last review")
   -- file
   bindKey "<leader> f f" "open-file" (desc := "Find file")
   bindKey "<leader> f s" "save-buffer" (desc := "Save file")
