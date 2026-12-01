@@ -228,7 +228,7 @@ beside every editor it links and the glue (`ffi/glue.c`) asks the core to
 load when the editor starts ([packages.md](packages.md), "A package's
 library, staged and loaded, as built"). Its lakefile builds the library
 with Cargo alone (`editorLibrary`); acp's second form, a library already
-built in the package's `lib/`, exists for `install --agents`, which does not
+built in the package's `lib/`, exists for `install`, which does not
 install `lsp`, so it is left out until a phase installs it. The package is
 opt-in like `lsp-api`: the default set leaves both out, and the fixture set
 requires `lsp` after `lsp-api`. Consumers import `lsp-api` alone, and the

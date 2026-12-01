@@ -468,22 +468,23 @@ keeps no backups, since any commit's app can be rebuilt, and deletes the
 `Leanmacs.app.backup-*` and `~/.config/leanmacs.backup-*` directories the
 earlier install script left. It opens, registers or runs nothing.
 
-```sh
-mise run install -- --agents
-```
-
-first builds `acp`'s library from this checkout with your own Cargo
-(`cargo build --release --locked --lib -p acp-service`, the command the
-`.cargo` form of acp's `editorLibrary` target runs) and places it in
-`packages/acp/lib/libacp_service.dylib` (gitignored), before the app is
-replaced, so a missing or failing Cargo exits 1 and changes nothing. It
-then adds the opt-in agent packages, `agents-api` and `acp`
-([agent-hosting.md](../design/agent-hosting.md)), to
+Before replacing the app, it builds `acp`'s library from this checkout
+with your own Cargo (`cargo build --release --locked --lib -p
+acp-service`, the command the `.cargo` form of acp's `editorLibrary`
+target runs) and places it in `packages/acp/lib/libacp_service.dylib`
+(gitignored), so a missing or failing Cargo exits 1 and changes nothing.
+After installing the app and the config, it adds the agent packages,
+`agents-api` and `acp` ([agent-hosting.md](../design/agent-hosting.md)), to
 `~/.config/leanmacs/lakefile.toml` by this checkout's `packages/` paths,
-ahead of its `editor-core` require, skipping any already required. With no
-lakefile it writes the one the editor would generate
-(`lean/Editor/Config/LakePackage.lean`) with the two added; a
-`lakefile.lean` it refuses, as the package commands do. `default-set` and
+ahead of its `editor-core` require, skipping any already required, so an
+existing config without them gains them and running the install again
+changes nothing. With no lakefile, as in a freshly installed default
+config, it writes the one the editor would generate
+(`lean/Editor/Config/LakePackage.lean`) with the two added. A
+`lakefile.lean` it never edits, as the package commands never do: it
+prints a note saying to require the two by hand, and the install still
+succeeds. The script takes no flags; the old `--agents` is refused with a
+one-line note that acp is now always installed. `default-set` and
 `editor-core` stay at the bundle. The editor's next `:reload` builds the
 set with acp's library from its `lib/` and runs no Cargo: for a set
 outside the repository acp's `editorLibrary` takes the library already
@@ -502,7 +503,7 @@ library, in a scratch prefix, so nothing outside the checkout is touched:
 ```sh
 mise run app
 tmp=$(mktemp -d)
-LEANMACS_APPLICATIONS=$tmp/apps LEANMACS_CONFIG_DIR=$tmp/config tools/install-app.sh packages --agents
+LEANMACS_APPLICATIONS=$tmp/apps LEANMACS_CONFIG_DIR=$tmp/config tools/install-app.sh packages
 lake=$tmp/apps/Leanmacs.app/Contents/Resources/lean/toolchain/bin/lake
 mkdir -p "$tmp/home"
 env -i HOME=$tmp/home PATH=/usr/bin:/bin "$lake" -d "$tmp/config" update --keep-toolchain
@@ -519,7 +520,7 @@ build, placement and edit of the config. The gate's
 `AcpTest.Linked.acpInstalledSetChecks` holds the config the install
 leaves, built with the checkout's toolchain.
 
-The owner's check follows landing: `mise run install -- --agents`,
+The owner's check follows landing: `mise run install`,
 `:reload` in the installed app (the `*package-build*` buffer shows no
 Cargo), then `:agent-start`, which talks to Claude Code.
 

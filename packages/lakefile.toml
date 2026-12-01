@@ -55,7 +55,7 @@
 # which the package-set build stages beside the editor, and nothing is
 # folded into any Rust archive; but the app's bundle stages no package's
 # library yet (`editorShipped`), so this set leaves them out.
-# `mise run install -- --agents` adds both to a user's config, with acp's
+# `mise run install` adds both to a user's config, with acp's
 # library built from the checkout into the package's `lib/`, so that
 # config's `:reload` builds with no Cargo.
 # Nor are the language sessions' two required: lsp-api/, their interface,

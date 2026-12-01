@@ -8,9 +8,9 @@ import Editor.Test.Linked.Trees
 import Editor.Test.Linked.UserSet
 
 /-!
-# Linked tests: a config laid out as `install --agents` leaves it builds with no Cargo, and its editor loads acp's library
+# Linked tests: a config laid out as `install` leaves it builds with no Cargo, and its editor loads acp's library
 
-`mise run install -- --agents` builds acp's library from the checkout into
+`mise run install` builds acp's library from the checkout into
 the package's `lib/` and adds `agents-api` and `acp`, by the checkout's
 paths, to the config's lakefile, ahead of `editor-core`
 (`tools/install-app.sh`). The installed app's `:reload` then builds that
@@ -84,7 +84,7 @@ so acp's source and the repository are found from there.
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
 def wiringSet.AcpTest.Linked.Acp.Real.InstalledSet : Editor.WiringSet :=
   .wiring
-    "the toolchain's lake and the editor it builds, run through the real process port on a config laid out as install --agents leaves it, in a temporary directory of its own"
+    "the toolchain's lake and the editor it builds, run through the real process port on a config laid out as install leaves it, in a temporary directory of its own"
     "only a real build shows which tools a set's build runs, and only a real executable loads acp's staged library; no fake builds a set or starts an editor"
 
 namespace AcpTest.Linked
@@ -120,14 +120,14 @@ def copyAcp (checkout repo : System.FilePath) (library : String) : IO System.Fil
   IO.FS.writeBinFile (copy / "lib" / acpLibraryFile) (← IO.FS.readBinFile library)
   return copy
 
-/-- The check of a config laid out as `install --agents` leaves it, built
+/-- The check of a config laid out as `install` leaves it, built
 with the toolchain's `lake` under `sysroot` through `services`' real
 process port, in a temporary directory of its own. -/
 def acpInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Services) :
     List Check :=
   let lake := (System.FilePath.mk sysroot / "bin" / "lake").toString
   [{  name :=
-        "a config laid out as install --agents leaves it, with acp's library already built in its lib/, builds with the toolchain's lake and no cargo on PATH, and its editor loads acp's library from the set's build once acp's source is removed"
+        "a config laid out as install leaves it, with acp's library already built in its lib/, builds with the toolchain's lake and no cargo on PATH, and its editor loads acp's library from the set's build once acp's source is removed"
       run :=
         Editor.Test.Linked.withFlushedBase services.jobs fun tmp => do
           if let some reason← cargoOnUserPath? then

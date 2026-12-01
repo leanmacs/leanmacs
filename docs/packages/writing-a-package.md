@@ -889,7 +889,7 @@ At start, from the core (`lean/Editor/PackageLibrary.lean`,
 | 5, failed init | `<package>: the library <library> failed its init` | The library's init refused for a reason of its own: report it to the author |
 | 6, no declaration | `<package>: the library <library> exports no editor_package_declaration, so it says neither the runtime nor the interface it was built for; rebuild it against this editor's package runtime` | The author rebuilds the library against this editor's runtime (`package! { interface N; … }`, or `EDITOR_PACKAGE_DECLARE`) |
 | 7, newer runtime | `<package>: the library <library> was built for a newer package runtime than this editor's: it needs <needs> bytes of runtime, and this editor's is <has>; update the editor, or use a build of <package> for this one` | Update the editor, or use a build of the package for this one |
-| 8, another interface | `<package>: the library <library> has interface version <declared>, and this editor's <package> expects <expected>; rebuild the package set so the library and its package match` | Rebuild the set so the library and its glue match. For acp from a checkout, run `mise run install -- --agents` again after updating it |
+| 8, another interface | `<package>: the library <library> has interface version <declared>, and this editor's <package> expects <expected>; rebuild the package set so the library and its package match` | Rebuild the set so the library and its glue match. For acp from a checkout, run `mise run install` again after updating it |
 
 #### Shipping it
 

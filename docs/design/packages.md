@@ -3123,7 +3123,7 @@ The linked kit:
 | `Editor.Test.Linked.Frames` | Added in phase 7: a host that draws on the display's real binding over the library's layout, handed to a check with the frames it compares (`withFramedHost`): the host's frame of the last scene it published, and the frame a second display over the same snapshots lays out of that scene in a theme the check writes. The themes' linked check of a theme switched by its command is written on it: a module under a linked root may import neither the real bindings nor the raw ones |
 | `Editor.Test.Linked.Rig` | The loop over the real services, as a check drives it: its jobs, commands and keys, runs settled until every job has run, and a child's `PATH` |
 | `Editor.Test.Linked.Services` | New: the library's real job services over one table of waits, that table with the completion pump started, the shutdown, and how many children are not yet reaped. `contract-test`'s `main` held the first three inline, and the compile checks read the last from the raw binding |
-| `Editor.Test.Linked.UserSet` | Added in package-native-libraries phase 5, moved from echo's user-set check: what a check needs to build a user's set with the toolchain's `lake` and no `cargo` on the child's `PATH`: that `PATH` and the check that no `cargo` is on it, a copy of a package with its requires pointed at absolute directories (`repointRequires`), a set's lakefile, the build job's environment, and a run to its end on the real process port under a hang guard; and a config's lakefile as `install --agents` leaves it (`installedConfigLakefile`, the editor's generated lakefile with packages added by `:package-install`'s core-last edit) with its requires' names (`requireNames`, `lastRequireName?`), so no package module imports the config session |
+| `Editor.Test.Linked.UserSet` | Added in package-native-libraries phase 5, moved from echo's user-set check: what a check needs to build a user's set with the toolchain's `lake` and no `cargo` on the child's `PATH`: that `PATH` and the check that no `cargo` is on it, a copy of a package with its requires pointed at absolute directories (`repointRequires`), a set's lakefile, the build job's environment, and a run to its end on the real process port under a hang guard; and a config's lakefile as `install` leaves it (`installedConfigLakefile`, the editor's generated lakefile with packages added by `:package-install`'s core-last edit) with its requires' names (`requireNames`, `lastRequireName?`), so no package module imports the config session |
 
 - **The rig names no feature outside the core.** Its default keys and jobs
   are the file commands' and the workspace's, with no contribution told to
@@ -4481,7 +4481,7 @@ only in copies outside the repository; acp's `lib/` is put inside the
 checkout by the install, and without the rule the gate would load a stale
 library after an edit to acp's Rust.
 
-**The install.** `mise run install -- --agents` builds acp's library with
+**The install.** `mise run install` builds acp's library with
 the developer's Cargo (the same command as the target's Cargo form) and
 places it in `packages/acp/lib/` (gitignored), copied beside it and renamed
 over it, before the app is replaced; then it adds `agents-api` and `acp` to
@@ -4729,8 +4729,8 @@ for now.** `acp` and `agents-api` stayed out of the default set, and a user
 built acp's crate with rustup's Cargo (`cargoRequired`), with loading a
 library at run time named as the later capability. `package-native-libraries`
 phase 5 superseded it: acp's library is built ahead, at install time, with
-the developer's Cargo (`mise run install -- --agents`), and never at
-`:reload`. The agents packages stay opt-in because the app's bundle stages
+the developer's Cargo (`mise run install`), and never at
+`:reload`. The agents packages stay out of the default set because the app's bundle stages
 no default package's library yet (`stage-bundle`; the gap in "Where it is
 staged", "A package's library, staged and loaded, as built").
 
@@ -4789,7 +4789,7 @@ staged", "A package's library, staged and loaded, as built").
 **From the app, a package's Rust reaches the editor as its library.** The
 installed app's `:reload` stages each package's library, already built or
 built by the package's own target with the user's tooling, beside the new
-editor. `mise run install -- --agents` builds acp's library from the
+editor. `mise run install` builds acp's library from the
 checkout into the package's `lib/`, so the config it leaves builds with no
 Cargo ("acp, ported, as built").
 
@@ -5007,7 +5007,7 @@ stages no package's library yet, and the language sessions' two,
 `lsp` ships a package library ([language-servers.md](language-servers.md),
 "The lsp crate, as built"). acp ships its Rust as a package library
 loaded at run time ("acp, ported, as built"), built at install time by
-`mise run install -- --agents`, which builds it from the checkout with the
+`mise run install`, which builds it from the checkout with the
 developer's Cargo into the package's `lib/` and adds both agents packages
 to a user's config, whose `:reload` then runs no Cargo. The fixture set
 requires all four, so the gate covers them.
