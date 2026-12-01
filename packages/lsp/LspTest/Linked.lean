@@ -10,6 +10,7 @@ import LspTest.Linked.Lsp.Diagnostics
 import LspTest.Linked.Lsp.Hover
 import LspTest.Linked.Lsp.Navigation
 import LspTest.Linked.Lsp.Real.Contract
+import LspTest.Linked.Lsp.Real.InstalledSet
 import LspTest.Linked.Lsp.Real.LakeServe
 import LspTest.Linked.Lsp.Real.Load
 import LspTest.Linked.Lsp.Session
@@ -74,13 +75,20 @@ binding (`Lsp/Real.lean`'s module docs):
   `LspTest/Linked/Lsp/Real/LakeServe.lean`), and, handed `Lsp.packages`
   too, `K`'s hover floated by a host stepped on the check's thread whose
   session is that library on the real `lake serve`;
+- a config laid out as `install` leaves it, with lsp's library already
+  built in its `lib/`, built with the toolchain's `lake` under the sysroot
+  it is handed, through the real process port, with no `cargo` on the
+  child's `PATH`, and its editor's probe, which passes only once lsp's
+  library loaded from the config's build
+  (`LspTest.Linked.lspInstalledSetChecks`,
+  `LspTest/Linked/Lsp/Real/InstalledSet.lean`);
 
 and says so. Its checks are a check set (`LspTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
 set runs"): the sessions' checks, the diagnostics' checks, the
 navigation's checks, the hover's checks and the load's checks in a plain
-group each, then two
-groups, of its two
+group each, then three
+groups, of its three
 modules of the wiring set, which the build's `linter.wiringSet` holds true
 and complete. With `--wiring` after the three arguments it runs those
 groups alone, the stress loop's `linked-wiring` suite
@@ -104,7 +112,9 @@ diagnostics' checks, the navigation's checks and the hover's checks over
 `LspTest/Linked/Lsp/Real/Contract.lean`, and the check on `lake serve` in
 the group of `LspTest/Linked/Lsp/Real/LakeServe.lean`, over the context,
 its sysroot among it, the package services the edge builds from lsp's
-packages, and `Lsp.packages`. -/
+packages, and `Lsp.packages`, and the installed config's build in the
+group of `LspTest/Linked/Lsp/Real/InstalledSet.lean`, over the sysroot the
+context was made with. -/
 def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTest.Check) :=
   [.plain fun (context, _) => LspTest.Linked.sessionChecks context Lsp.packages,
     .plain fun (context, _) => LspTest.Linked.diagnosticsShownChecks context Lsp.packages,
@@ -116,7 +126,9 @@ def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTe
     .wired "LspTest.Linked.Lsp.Real.LakeServe" wiringSet.LspTest.Linked.Lsp.Real.LakeServe
       fun (context, services) =>
       LspTest.Linked.lakeServeChecks context services (Editor.Headless.packageServices Lsp.packages)
-        Lsp.packages]
+        Lsp.packages,
+    .wired "LspTest.Linked.Lsp.Real.InstalledSet" wiringSet.LspTest.Linked.Lsp.Real.InstalledSet
+      fun (context, services) => LspTest.Linked.lspInstalledSetChecks context.sysroot services]
 
 /-- Runs the checks `mode` selects from the check set
 (`Editor.CheckGroup.select`) with the hosts' context, made with
