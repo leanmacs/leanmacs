@@ -6,13 +6,15 @@
 # built. This script then:
 #
 # 1. refuses unless this is macOS on arm64, as the bundle is;
-# 2. before anything is replaced, builds acp's library
+# 2. before anything is replaced, builds acp's and lsp's libraries
 #    from this checkout with the developer's Cargo (`cargo build --release
-#    --locked --lib -p acp-service`, the same command as the `.cargo` form
-#    of acp's `editorLibrary` target, packages/acp/lakefile.lean) and places
-#    it in the package's `lib/` (gitignored): copied beside it and renamed
+#    --locked --lib -p acp-service`, and `-p lsp-service`, the same commands
+#    as the `.cargo` form of each package's `editorLibrary` target,
+#    packages/acp/lakefile.lean and packages/lsp/lakefile.lean) and places
+#    each in its package's `lib/` (gitignored): copied beside it and renamed
 #    over it, so the file is a new one, as the core's `stageLibrary` makes
-#    it. No Cargo, or a failed build, exits 1 with nothing changed;
+#    it. No Cargo, or a failed build, exits 1 with the app and the config
+#    unchanged;
 # 3. replaces `$apps/Leanmacs.app` with the built bundle (`ditto`) and
 #    verifies the installed copy with `codesign --verify --strict --deep`.
 #    `$apps` is `/Applications`, or `$LEANMACS_APPLICATIONS` (for testing on
@@ -23,23 +25,27 @@
 #    scratch prefix only), only when that directory does not exist; when
 #    it does, it only says where the default config is, so an existing
 #    config is never touched;
-# 5. adds the agent packages, `agents-api` and `acp`, by this checkout's
-#    paths, to the config's `lakefile.toml`, just ahead of its `editor-core`
-#    require, skipping any already there, so an existing config without them
-#    gains them and running the install again changes nothing. With no
-#    lakefile (a fresh default config has none) it writes the one the editor
-#    would generate (`lean/Editor/Config/LakePackage.lean`) with the two
-#    added, and the editor still writes `lean-toolchain` itself. A
-#    `lakefile.lean` is never edited, as the editor's package commands never
-#    edit one: the script prints a note saying to require the two by hand,
-#    and the install still succeeds.
+# 5. adds the opt-in packages, the agent packages `agents-api` and `acp`
+#    and the language-session packages `lsp-api` and `lsp`, by this
+#    checkout's paths, to the config's `lakefile.toml`, in that order, just
+#    ahead of its `editor-core` require, skipping any already there, so an
+#    existing config without them gains them and running the install again
+#    changes nothing. With no lakefile (a fresh default config has none) it
+#    writes the one the editor would generate
+#    (`lean/Editor/Config/LakePackage.lean`) with the four added, and the
+#    editor still writes `lean-toolchain` itself. A `lakefile.lean` is never
+#    edited, as the editor's package commands never edit one: the script
+#    prints a note saying to require the four by hand, and the install
+#    still succeeds.
 #    `default-set` and `editor-core` stay at the bundle, since the installed
 #    app refuses any other core. The editor's next `:reload` builds the set
-#    with acp's library from its `lib/` and runs no Cargo (acp's
-#    `editorLibrary` takes the library already built for a set outside the
-#    repository). After updating the checkout, run the install again, so
-#    the core, acp's Lean, read from the checkout at `:reload`, and its
-#    library agree (docs/packages/installing-packages.md);
+#    with acp's and lsp's libraries from their `lib/` and runs no Cargo
+#    (each package's `editorLibrary` takes the library already built for a
+#    set outside the repository: `acpLibraryForm` and `acpInRepository` in
+#    acp's lakefile, `lspLibraryForm` and `lspInRepository` in lsp's). After
+#    updating the checkout, run the install again, so the core, acp's and
+#    lsp's Lean, read from the checkout at `:reload`, and their libraries
+#    agree (docs/packages/installing-packages.md);
 # 6. deletes the `Leanmacs.app.backup-*` and `leanmacs.backup-*` directories
 #    the earlier install script left beside them.
 #
@@ -48,8 +54,8 @@
 #
 # `$1` is the default package set's directory, `packages/`, whose build
 # directory holds the bundle. The script takes no flags. There is no opt-out
-# of the agent packages: their only extra tool is Cargo, and `install`
-# depends on `mise run app`, which already runs Cargo. `--agents`, which
+# of the agent or language-session packages: their only extra tool is
+# Cargo, and `install` depends on `mise run app`, which already runs Cargo. `--agents`, which
 # once opted in, is refused with a note that acp is now always installed.
 set -euo pipefail
 
@@ -85,17 +91,25 @@ if [ ! -d "$built" ]; then
 fi
 
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "install: building acp's library needs Cargo, which is not on PATH: install it with rustup (https://rustup.rs)" >&2
+  echo "install: building acp's and lsp's libraries needs Cargo, which is not on PATH: install it with rustup (https://rustup.rs)" >&2
   exit 1
 fi
-# The same command as the `.cargo` form of acp's `editorLibrary` target
-# (packages/acp/lakefile.lean).
-cargo build --release --locked --lib -p acp-service --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
-lib="$repo/packages/acp/lib"
-mkdir -p "$lib"
-cp "$repo/target/release/libacp_service.dylib" "$lib/libacp_service.dylib.new"
-mv "$lib/libacp_service.dylib.new" "$lib/libacp_service.dylib"
-echo "install: built acp's library from this checkout into $lib"
+
+# Builds the crate `$1` with the same command as the `.cargo` form of the
+# package `$2`'s `editorLibrary` target (packages/$2/lakefile.lean), and
+# places its library, `$3`, in the package's `lib/`: copied beside it and
+# renamed over it. `set -e` exits on a failed build.
+build_library() {
+  cargo build --release --locked --lib -p "$1" --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
+  lib="$repo/packages/$2/lib"
+  mkdir -p "$lib"
+  cp "$repo/target/release/$3" "$lib/$3.new"
+  mv "$lib/$3.new" "$lib/$3"
+  echo "install: built $2's library from this checkout into $lib"
+}
+
+build_library acp-service acp libacp_service.dylib
+build_library lsp-service lsp liblsp_service.dylib
 
 rm -rf "$app"
 ditto "$built" "$app"
@@ -113,7 +127,7 @@ fi
 
 lakefile="$cfg/lakefile.toml"
 if [ -e "$cfg/lakefile.lean" ]; then
-  echo "install: $cfg/lakefile.lean is a program and is never edited; to use acp, require agents-api and acp from $repo/packages in it by hand"
+  echo "install: $cfg/lakefile.lean is a program and is never edited; to use acp and lsp, require agents-api, acp, lsp-api and lsp from $repo/packages in it by hand"
 else
   if [ ! -e "$lakefile" ]; then
     # The lakefile the editor generates for the app's set and core.
@@ -134,7 +148,7 @@ globs = ["Config.+"]
 EOF
     echo "install: wrote $lakefile, the lakefile the editor would generate"
   fi
-  for pkg in agents-api acp; do
+  for pkg in agents-api acp lsp-api lsp; do
     if grep -Eq "^name *= *\"$pkg\"" "$lakefile"; then
       echo "install: $lakefile already requires $pkg"
       continue
@@ -155,7 +169,7 @@ EOF
     mv "$lakefile.new" "$lakefile"
     echo "install: $lakefile now requires $pkg from $repo/packages/$pkg"
   done
-  echo "install: :reload in the editor builds the set with acp's library, built now from this checkout, and runs no Cargo; after updating the checkout, run \`mise run install\` again"
+  echo "install: :reload in the editor builds the set with acp's and lsp's libraries, built now from this checkout, and runs no Cargo; after updating the checkout, run \`mise run install\` again"
 fi
 
 for old in "$apps"/Leanmacs.app.backup-* "$cfg".backup-*; do

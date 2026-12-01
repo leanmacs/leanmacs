@@ -25,3 +25,7 @@
 # acp's library, built from the checkout by `mise run install`
 # and placed in the package for a user's config (tools/install-app.sh).
 /packages/acp/lib/
+
+# lsp's library, likewise built from the checkout by `mise run install` and
+# placed in the package for a user's config (tools/install-app.sh).
+/packages/lsp/lib/
