@@ -1483,8 +1483,11 @@ program's output only to know when to type:
    is waited on with `tail --pid` under a 60-second hang guard. Nothing
    between the focus and the keys waits on time: `windowfocus --sync`
    returns once the focus is the window's, the keys queue in order behind
-   the editor's starts, and a `:q` waits for a save in flight. A window
-   not found fails the part, naming it.
+   the editor's starts, and a `:q` waits for a save in flight. Once the
+   editor has started, a step that fails (no window found, no focus, a
+   key not sent, the hang guard) stops the editor, prints its stderr and
+   fails the part naming the step: a window not found most likely means
+   the editor ended at startup, which only its own output explains.
 
    This part failed on every run from 71898b09 (2026-11-15), which made
    the editor ask for its buffer's name as the window's title, until

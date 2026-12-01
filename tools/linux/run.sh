@@ -213,6 +213,15 @@ inside_typed_check() {
   [ "$typed" -eq 0 ] || die "xdotool could not find or type into the keyboard check's window: the typist exited $typed"
 }
 
+# Stops the editor `$1` of `inside_editor_session`, prints its stderr log
+# `$2`, and fails the run with `$3`, the step that failed.
+editor_failed() {
+  kill "$1" 2>/dev/null || true
+  wait "$1" 2>/dev/null || true
+  cat "$2"
+  die "the editor on a file: $3"
+}
+
 # The editor on a file under the display (`editor <file>`,
 # lean/Editor/Window/Real.lean): a copy of `tests/window/session.txt` in a
 # temporary directory, opened with `--report` and no toolchain, so no config
@@ -237,28 +246,36 @@ inside_typed_check() {
 # --pid`, which returns when the editor's process ends, under `timeout 60`:
 # a hang guard, which only an editor that never quits reaches, and the run
 # then fails as a hang.
+#
+# Once the editor has started, a step that fails (no window found, no
+# focus, a key not sent, the hang guard) stops the editor, prints its
+# stderr and fails the run naming the step: a window not found most likely
+# means the editor ended at startup, which only its own output explains.
 inside_editor_session() {
-  local dir log=/tmp/editor-session.log pid window status=0 ended=0
+  local dir log=/tmp/editor-session.log pid window status=0
   dir=$(mktemp -d)
   cp /work/tests/window/session.txt "$dir/session.txt"
   : >"$log"
   /work/packages/.lake/build/bin/editor --report "$dir/session.txt" 2>"$log" &
   pid=$!
-  window=$(window_of "the editor on a file" --pid "$pid")
-  timeout 5 xdotool windowfocus --sync "$window"
-  xdotool type --delay 50 'ihello '
-  xdotool key Escape
-  xdotool type --delay 50 ':w'
-  xdotool key Return
-  xdotool type --delay 50 ':q'
-  xdotool key Return
-  timeout 60 tail --pid="$pid" -f /dev/null || ended=$?
-  if [ "$ended" -ne 0 ]; then
-    kill "$pid" 2>/dev/null || true
-    wait "$pid" 2>/dev/null || true
-    cat "$log"
-    die "the editor did not quit within 60 seconds (hang guard)"
-  fi
+  window=$(window_of "the editor on a file" --pid "$pid") ||
+    editor_failed "$pid" "$log" "no window found for the editor (pid $pid)"
+  timeout 5 xdotool windowfocus --sync "$window" ||
+    editor_failed "$pid" "$log" "xdotool could not give the editor's window the focus"
+  xdotool type --delay 50 'ihello ' ||
+    editor_failed "$pid" "$log" "xdotool could not type 'ihello ' into the editor's window"
+  xdotool key Escape ||
+    editor_failed "$pid" "$log" "xdotool could not send <Escape> to the editor's window"
+  xdotool type --delay 50 ':w' ||
+    editor_failed "$pid" "$log" "xdotool could not type ':w' into the editor's window"
+  xdotool key Return ||
+    editor_failed "$pid" "$log" "xdotool could not send <Return> after ':w' to the editor's window"
+  xdotool type --delay 50 ':q' ||
+    editor_failed "$pid" "$log" "xdotool could not type ':q' into the editor's window"
+  xdotool key Return ||
+    editor_failed "$pid" "$log" "xdotool could not send <Return> after ':q' to the editor's window"
+  timeout 60 tail --pid="$pid" -f /dev/null ||
+    editor_failed "$pid" "$log" "the editor did not quit within 60 seconds (hang guard)"
   wait "$pid" || status=$?
   cat "$log"
   [ "$status" -eq 0 ] || die "the editor exited $status"
