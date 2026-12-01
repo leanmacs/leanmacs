@@ -42,9 +42,15 @@ directory of its own, with no `cargo` on the child's `PATH`
    text, that the requires are `default-set`, `agents-api`, `acp`,
    `editor-core` in that order, the core last, as `coreRefusal?` and the
    install require.
-4. It runs `lake update --keep-toolchain`, then `lake build :editor`, both
-   exiting 0: any Cargo run, for the core's archive, for acp's library or
-   for a package's grammars, fails to spawn and fails the build. The config
+4. It runs `lake update --keep-toolchain`, then `lake build -v :editor`,
+   both exiting 0: any Cargo run, for the core's archive, for acp's library
+   or for a package's grammars, fails to spawn and fails the build. The
+   build registers each job once and prints no wait from a sync task
+   (`Editor.Test.Linked.lakeBuildsOnce`): a job registered twice is a
+   build key a lakefile facet fetched inside a job's continuation, which
+   lets Lake 4.35.0's `computeExportInfo` await a job not yet done and
+   flood the output with Lean's panic (docs/design/packages.md, "The
+   build, as a job"). The config
    requires the checkout's default set, whose `languages` takes its grammar
    libraries from its build directory, which `mise run lean` filled
    (`grammarSourceForm`'s built branch, `lean/lakefile.lean`).
@@ -69,7 +75,7 @@ for output past `Editor.Test.Linked.userSetOutputLimit`, which no longer
 throws the output away, how the child ended and each stream whole or by
 its count and its first and last `Editor.Test.Linked.userSetOutputEnds`
 bytes; so the check's failure (`saw`) names which of `lake update`,
-`lake build :editor` and `editor --probe` it was, and what it wrote.
+`lake build -v :editor` and `editor --probe` it was, and what it wrote.
 
 The linked test runs in the package's directory (`tools/package-set.sh`),
 so acp's source and the repository are found from there.
@@ -154,7 +160,7 @@ def acpInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Serv
               lakeSucceeds services lake environment config #["update", "--keep-toolchain"] then
             return ← saw false how
           if let .error how←
-              lakeSucceeds services lake environment config #["build", ":editor"] then
+              lakeBuildsOnce services lake environment config #["build", "-v", ":editor"] then
             return ← saw false how
           IO.FS.removeDirAll acp
           let editor := config / ".lake" / "build" / "bin" / "editor"

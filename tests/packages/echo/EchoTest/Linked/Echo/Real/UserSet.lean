@@ -28,8 +28,14 @@ built"):
   so its `editorLibrary` target answers it and runs no process; its core
   require names the repository's core. A set requiring the default set,
   the copy and the core last, as a user's config does, resolves with
-  `lake update --keep-toolchain` and builds with `lake build :editor`,
+  `lake update --keep-toolchain` and builds with `lake build -v :editor`,
   both exiting 0: any Cargo run would fail to spawn and fail the build.
+  The build registers each job once and prints no wait from a sync task
+  (`Editor.Test.Linked.lakeBuildsOnce`): a job registered twice is a build
+  key a lakefile facet fetched inside a job's continuation, which lets
+  Lake 4.35.0's `computeExportInfo` await a job not yet done and flood the
+  output with Lean's panic (docs/design/packages.md, "The build, as a
+  job").
   Then the copy, the package's whole source directory, is removed, the
   set's `editor.libraries` names the library staged under the set's build
   directory, and that editor's `--probe` passes the build's own judgement
@@ -138,7 +144,8 @@ def echoUserSetChecks (sysroot : String) (services : Editor.Test.Linked.Services
           if let .error how←
               lakeSucceeds services lake environment set #["update", "--keep-toolchain"] then
             return ← saw false how
-          if let .error how← lakeSucceeds services lake environment set #["build", ":editor"] then
+          if let .error how←
+              lakeBuildsOnce services lake environment set #["build", "-v", ":editor"] then
             return ← saw false how
           IO.FS.removeDirAll echo
           let editor := set / ".lake" / "build" / "bin" / "editor"

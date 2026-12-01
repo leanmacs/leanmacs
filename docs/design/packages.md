@@ -2728,6 +2728,29 @@ lines; no pause on the job clock, which the headless mode's is fake) and
 ends with
 `Package build finished after <t>` or the failure.
 
+**Each build key is fetched once, on Lake's fetch thread.** Every facet a
+set's build reaches (`editor`, `editorInstall`, `editorShipped` and what they
+fetch, in `lean/lakefile.lean`) fetches its keys in `FetchM`, never inside a
+job's continuation (a `bindM`, `mapM` or `Job.async` body). Lake 4.35.0
+memoises a key with a look-up, a create and a store that are not atomic
+together, on a store every thread shares, so a key fetched in a
+continuation at once with the fetch thread's own fetch of it gets two
+jobs. A module then has two chains of build jobs, and
+`Module.computeExportInfo` can await, inside a `(sync := true)`
+continuation, the other chain's job before it is done: Lean's runtime
+prints "`Task.get` called from a `(sync := true)` task" with a backtrace,
+the build still succeeds, and Lake's logs copy the text into every module
+that imports that one. A user's set wrote 27 MB to 216 MB of it per
+`lake build :editor`, past the job's own output limit (`runLimit`, 1 MiB),
+so a `:package-install` could fail at random. Where a key depends on a
+job's value, such as a library's module list, the value is awaited in
+`FetchM` and the keys fetched there (`coreIdentity`, `editorShipped`); the
+rule is written beside `lintShared` in the lakefile, whose plugin met the
+same trap first. The linked checks that build a user's set run
+`lake build -v :editor` and fail when it registers a job twice or prints
+that panic (`Editor.Test.Linked.lakeBuildsOnce`, in echo's user-set and
+acp's installed-set checks).
+
 ### Where per-user editors live
 
 ```
