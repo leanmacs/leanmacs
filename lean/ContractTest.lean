@@ -203,7 +203,13 @@ only `main`, which runs them in the order its doc gives.
   output whole; and one whose completion never comes is cancelled at its guard, its wait
   withdrawn, and named. Beside them, how its message says a stream's kept
   bytes (`saidBytes`): a head or a tail without a character it cut in two,
-  whole text whole, and bytes that are not UTF-8 by their count.
+  whole text whole, and bytes that are not UTF-8 by their count. And what
+  a set's build's checks read of lake's `-v` output: the job captions it
+  registered more than once (`registeredTwice`), a build time and an
+  optional mark set aside, and the waits from a sync task it said
+  (`syncTaskWaits`); and a set's build held to them (`lakeBuildsOnce`),
+  which fails on a status other than 0, a job registered twice, naming
+  it, or a wait from a sync task.
 - A linked check's job that says whether what it checks held and what it
   saw (`Editor/Test/Linked/Jobs.lean`, `linkedJobsChecks`), over the job
   clock's fake: it comes back with both, whatever the verdict, a text of

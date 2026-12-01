@@ -211,9 +211,157 @@ def runToEndChecks : List Check :=
         | .ok _ =>
           return false }]
 
+/-- A run of lake's that exited 0 having written `lines` on standard output
+and nothing on standard error. -/
+def lakeRan (lines : List String) : Process.Ran :=
+  { exit := .code 0, stdout := ("\n".intercalate lines ++ "\n").toUTF8, stderr := .empty }
+
+/-- A check that `Linked.registeredTwice` says `expected` of a run that
+wrote `lines`, named `name`. -/
+def registeredTwiceCheck (name : String) (lines : List String) (expected : List String) : Check :=
+  { name
+    run := do
+      let said := Test.Linked.registeredTwice (lakeRan lines)
+      unless said == expected do
+        throw (IO.userError s!"saw {said}")
+      return true }
+
+/-- The checks of `Linked.registeredTwice`, which is pure, over canned lines
+of Lake's `-v` progress (`<mark> [<i>/<n>] <verb> <caption>`, with an
+optional ` (<time>)`): a caption once each is no repeat; one at two
+indices is, once; a job's caption with its build time and without it is
+the same caption; captions that share a prefix, or differ only in a
+facet's note such as ` (with exports)`, are not repeats; and lines that
+are not progress, a log's `info:` or `trace:` entry, are none. -/
+def registeredTwiceChecks : List Check :=
+  [registeredTwiceCheck "a build whose captions each appear once registered no job twice"
+      ["✔ [1/3] Replayed Editor", "✔ [2/3] Built Editor.Core (90ms)", "✔ [3/3] Ran «set»:editor"]
+      [],
+    registeredTwiceCheck "a caption at two indices was registered twice, and is said once"
+      ["ℹ [271/731] Replayed Editor", "ℹ [272/731] Replayed Editor", "✔ [273/731] Replayed Other"]
+      ["Editor"],
+    registeredTwiceCheck "a caption with its build time and without it is the same caption"
+      ["✔ [1/2] Built X (90ms)", "✔ [2/2] Replayed X"] ["X"],
+    registeredTwiceCheck "a caption with a build time in seconds is the same caption"
+      ["✔ [1/2] Built X (1.2s)", "⚠ [2/2] Built X (12s)"] ["X"],
+    registeredTwiceCheck "an optional job's caption is its caption"
+      ["✔ [1/2] (Optional) Fetched X", "✔ [2/2] Fetched X"] ["X"],
+    registeredTwiceCheck "captions that share a prefix are not repeats"
+      ["✔ [1/2] Replayed Editor", "✔ [2/2] Replayed Editor.Core"] [],
+    registeredTwiceCheck "a facet's note is part of its caption, not a build time"
+      ["✔ [1/2] Replayed Editor:c.o", "✔ [2/2] Replayed Editor:c.o (with exports)"] [],
+    registeredTwiceCheck "lines that are not progress are not captions"
+      ["✔ [1/1] Replayed Editor", "info: [1/1] Replayed Editor", "trace: .> lean Editor.lean",
+        "trace: .> lean Editor.lean"]
+      [],
+    registeredTwiceCheck "repeats are said in the order each caption is first said again"
+      ["✔ [1/4] Replayed B", "✔ [2/4] Replayed A", "✔ [3/4] Replayed A", "✔ [4/4] Replayed B"]
+      ["A", "B"]]
+
+/-- The checks of `Linked.syncTaskWaits`, which is pure: Lean's panic at a
+wait inside a `(sync := true)` task, as Lake's log replays it, is counted
+once per time it was said, and a build that said none counts none. -/
+def syncTaskWaitsChecks : List Check :=
+  [{  name := "a build that said no wait from a sync task counts none"
+      run := do
+        let said := Test.Linked.syncTaskWaits (lakeRan ["✔ [1/1] Replayed Editor"])
+        unless said == 0 do
+          throw (IO.userError s!"saw {said}")
+        return true },
+    { name := "each wait from a sync task a build said is counted"
+      run := do
+        let said :=
+          Test.Linked.syncTaskWaits
+            (lakeRan
+              ["ℹ [234/969] Replayed Editor.Language.Grammar", "info: stdout/stderr:",
+                "`Task.get` called from a `(sync := true)` task", "backtrace:",
+                "ℹ [243/969] Replayed Editor.Setup", "info: stdout/stderr:",
+                "`Task.get` called from a `(sync := true)` task"])
+        unless said == 2 do
+          throw (IO.userError s!"saw {said}")
+        return true }]
+
+/-- The command `Linked.lakeBuildsOnce`'s checks run: lake's verbose build
+of the editor. -/
+def lakeVerboseCommand : Process.Command :=
+  { userSetCommand with arguments := #["build", "-v", ":editor"] }
+
+/-- Runs `Linked.lakeBuildsOnce` over the fake scripted to answer
+`lakeVerboseCommand` with `ran`. -/
+def lakeBuildsOnceOf (ran : Process.Ran) : IO (Except String Unit) := do
+  let (services, _) ←
+    userSetServices { scripts := #[{ command := lakeVerboseCommand, reply := .ok ran }] }
+  Test.Linked.lakeBuildsOnce services lakeVerboseCommand.program lakeVerboseCommand.environment
+      lakeVerboseCommand.directory lakeVerboseCommand.arguments
+
+/-- The checks of `Linked.lakeBuildsOnce`, over the process service's fake: a
+build that exits 0 having registered each job once and said no wait from a
+sync task passes; one that exits non-zero fails with its status and its
+last lines; one that registered a job twice fails naming the caption and
+saying a key was fetched twice inside a job's continuation; and one that
+said a wait from a sync task fails saying how many times. -/
+def lakeBuildsOnceChecks : List Check :=
+  [{  name := "a build that exits 0, each job registered once, passes"
+      run := do
+        return (←
+              lakeBuildsOnceOf
+                  (lakeRan ["✔ [1/2] Replayed Editor", "✔ [2/2] Ran «set»:editor"])) matches
+            .ok () },
+    { name := "a build that exits non-zero fails with its status and its last lines"
+      run := do
+        match
+          ←
+            lakeBuildsOnceOf
+                { lakeRan ["✖ [1/1] Running «set»:editor", "error: build failed"] with
+                  exit := .code 1 } with
+        | .ok () =>
+          return false
+        | .error said =>
+          unless says said "lake build -v :editor in /set" && says said "error: build failed" do
+            throw (IO.userError s!"saw {said}")
+          return true },
+    { name :=
+        "a build that registered a job twice fails naming its caption and a key fetched in a job's continuation"
+      run := do
+        match
+          ←
+            lakeBuildsOnceOf
+                (lakeRan
+                  ["ℹ [271/731] Replayed Editor", "ℹ [272/731] Replayed Editor",
+                    "✔ [273/731] Ran «set»:editor"]) with
+        | .ok () =>
+          return false
+        | .error said =>
+          unless
+            says said "lake build -v :editor in /set" &&
+              says said "registered jobs more than once (1 captions; the first 20: Editor)" &&
+              says said "inside a job's continuation" do
+            throw (IO.userError s!"saw {said}")
+          return true },
+    { name := "a build that said a wait from a sync task fails saying how many times"
+      run := do
+        match
+          ←
+            lakeBuildsOnceOf
+                (lakeRan
+                  ["ℹ [1/1] Replayed Editor", "info: stdout/stderr:",
+                    "`Task.get` called from a `(sync := true)` task"]) with
+        | .ok () =>
+          return false
+        | .error said =>
+          unless
+            says said "lake build -v :editor in /set" &&
+              says said "printed Lean's panic at a wait from a `(sync := true)` task (1 lines" do
+            throw (IO.userError s!"saw {said}")
+          return true }]
+
 /-- The checks of `Linked.runToEnd`, then those of `Linked.saidBytes`, which
-its failure's message says each stream's kept bytes with. -/
+its failure's message says each stream's kept bytes with, then those of
+what a set's build's checks read of lake's output (`Linked.registeredTwice`
+and `Linked.syncTaskWaits`), then those of `Linked.lakeBuildsOnce`, which
+holds a set's build to them. -/
 def userSetChecks : List Check :=
-  runToEndChecks ++ saidBytesChecks
+  runToEndChecks ++ saidBytesChecks ++ registeredTwiceChecks ++ syncTaskWaitsChecks ++
+    lakeBuildsOnceChecks
 
 end ContractTest

@@ -19,7 +19,10 @@ no `cargo` is on it (`cargoOnUserPath?`); a copy of a package's source
 build job's environment over the fixture set's build record
 (`userSetEnvironment`); and a run to its end on the real process port,
 waited for on its completion under a hang guard (`runToEnd`,
-`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`). A run
+`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`); and a
+set's verbose build held to registering each job once and printing no wait
+from a sync task (`lakeBuildsOnce`, over `registeredTwice` and
+`syncTaskWaits`). A run
 whose output is past its limit, refused, or not done within its guard
 fails naming its command; past the limit with how it ended and the first
 and last bytes of each stream (`saidKept`, `saidBytes`), and past the
@@ -231,6 +234,110 @@ def ranLines (ran : Process.Ran) : List String :=
 def ranTail (ran : Process.Ran) (count : Nat := 30) : String :=
   let lines := (ranLines ran).filter (!·.isEmpty)
   "\n".intercalate (lines.drop (lines.length - count))
+
+/-- The verbs Lake's progress lines name a job's action with
+(`Lake.JobAction.verb`, done or failed, and `Canceled`). -/
+def lakeVerbs : List String :=
+  ["Ran", "Reused", "Replayed", "Unpacked", "Fetched", "Built", "Running", "Reusing", "Replaying",
+    "Unpacking", "Fetching", "Building", "Canceled"]
+
+/-- Whether `word` is a job's build time as a progress line ends with it:
+`(90ms)`, `(1.2s)` or `(12s)`. -/
+def isBuildTime (word : String) : Bool :=
+  match word.toList with
+  | '(' :: rest =>
+    match rest.reverse with
+    | ')' :: 's' :: 'm' :: number => isNumber number
+    | ')' :: 's' :: number => isNumber number
+    | _ => false
+  | _ => false
+where isNumber (chars : List Char) : Bool :=
+    !chars.isEmpty && chars.all fun c => c.isDigit || c == '.'
+
+/-- Whether `word` is a progress line's counter, `[<i>/<n>]`. -/
+def isJobCounter (word : String) : Bool :=
+  match word.toList with
+  | '[' :: rest =>
+    match rest.reverse with
+    | ']' :: inner =>
+      match (String.ofList inner.reverse).splitOn "/" with
+      | [index, total] => index.isNat && total.isNat
+      | _ => false
+    | _ => false
+  | _ => false
+
+/-- The job's caption a line of Lake's progress says, as `lake build -v`
+prints one for each job it registered: `<mark> [<i>/<n>] <verb> <caption>`,
+with `(Optional)` before the verb for an optional job and ` (<time>)` after
+the caption for one that took time. None for any other line. -/
+def progressCaption? (line : String) : Option String :=
+  match line.splitOn " " with
+  | mark :: counter :: rest =>
+    if mark.length != 1 || !isJobCounter counter then none
+    else
+      let rest := if rest.head? == some "(Optional)" then rest.drop 1 else rest
+      match rest with
+      | verb :: caption@(_ :: _) =>
+        if !lakeVerbs.contains verb then none
+        else
+          let caption :=
+            if caption.length > 1 && caption.getLast?.any isBuildTime then caption.dropLast
+            else caption
+          some (" ".intercalate caption)
+      | _ => none
+  | _ => none
+
+/-- The captions of the jobs a run of `lake build -v` said more than once,
+each once, in the order each is first said again. Lake registers a build key's job
+once when the key is fetched once, so a caption said twice is a key fetched
+twice at once, and two jobs for it (`docs/design/packages.md`, "The build,
+as a job"). -/
+def registeredTwice (ran : Process.Ran) : List String :=
+  let captions := (ranLines ran).filterMap progressCaption?
+  let (_, repeated) :=
+    captions.foldl
+      (fun (seen, repeated) caption =>
+        if seen.contains caption then
+          (seen, if repeated.contains caption then repeated else repeated.push caption)
+        else (seen.insert caption, repeated))
+      ((∅ : Std.HashSet String), (#[] : Array String))
+  repeated.toList
+
+/-- How many times a run said Lean's panic at a wait inside a
+`(sync := true)` task, "`Task.get` called from a `(sync := true)` task",
+which Lake 4.35.0's `Module.computeExportInfo` raises when the job it
+awaits is not yet done, and which Lake's logs copy into every module that
+imports that one. -/
+def syncTaskWaits (ran : Process.Ran) : Nat :=
+  ((ranLines ran).filter fun line =>
+      (line.splitOn "called from a `(sync := true)` task").length > 1).length
+
+/-- Runs `lake` at `lake` with `arguments` in `directory`, with
+`environment`, a build with `-v` among its arguments, and passes when it
+exits 0 having registered each job once (`registeredTwice`) and said no wait
+from a sync task (`syncTaskWaits`). A job registered twice is a build key
+fetched inside a job's continuation, at once with Lake's own fetch of it,
+which is what lets `computeExportInfo` await a job not yet done and print
+its panic, once per module that imports it; the failure names the first 20
+captions. -/
+def lakeBuildsOnce (services : Services) (lake : String) (environment : Process.Environment)
+    (directory : System.FilePath) (arguments : Array String) : IO (Except String Unit) := do
+  let said := s!"lake {" ".intercalate arguments.toList} in {directory}"
+  match ← runToEnd services { program := lake, arguments, environment, directory } with
+  | .error how =>
+    return .error how
+  | .ok ran =>
+    unless ran.exit == .code 0 do
+      return .error s!"{said} ended {repr ran.exit}:\n{ranTail ran}"
+    let repeated := registeredTwice ran
+    unless repeated.isEmpty do
+      return .error
+          s!"{said} registered jobs more than once ({repeated.length} captions; the first 20: {", ".intercalate (repeated.take 20)}): a module's jobs were fetched twice, so a lakefile facet fetches a build key inside a job's continuation"
+    let waits := syncTaskWaits ran
+    unless waits == 0 do
+      return .error
+          s!"{said} printed Lean's panic at a wait from a `(sync := true)` task ({waits} lines; Lake's `computeExportInfo` awaited a job not yet done):\n{ranTail ran}"
+    return .ok ()
 
 /-- Runs `lake` at `lake` with `arguments` in `directory`, with
 `environment`, and passes when it exits 0. -/
