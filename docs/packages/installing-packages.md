@@ -435,12 +435,14 @@ errors in `*package-build*`.
   compiler) at `:reload`, which is the fallback, and its documentation
   says which. A package's C glue that includes only `lean/lean.h` builds
   from the app; other C needs the Xcode command line tools.
-- **The agents packages** (`agents-api` and `acp`) are left out of the
-  default set and come from a checkout of the editor: `mise run install`
-  builds acp's library with your Cargo, there, and adds both to your
-  config (a `lakefile.lean` config gets a note to add them by hand), whose
-  `:reload` then needs no Cargo. Run it again after updating the
-  checkout.
+- **The agents packages** (`agents-api` and `acp`) and **the
+  language-session packages** (`lsp-api` and `lsp`, which bring the
+  diagnostics, their motions and list, and `K`'s hover) are left out of
+  the default set and come from a checkout of the editor: `mise run
+  install` builds acp's and lsp's libraries with your Cargo, there, and
+  adds all four to your config (a `lakefile.lean` config gets a note to
+  add them by hand), whose `:reload` then needs no Cargo. Run it again
+  after updating the checkout.
 
 ## Where builds live
 

@@ -468,37 +468,41 @@ keeps no backups, since any commit's app can be rebuilt, and deletes the
 `Leanmacs.app.backup-*` and `~/.config/leanmacs.backup-*` directories the
 earlier install script left. It opens, registers or runs nothing.
 
-Before replacing the app, it builds `acp`'s library from this checkout
-with your own Cargo (`cargo build --release --locked --lib -p
-acp-service`, the command the `.cargo` form of acp's `editorLibrary`
-target runs) and places it in `packages/acp/lib/libacp_service.dylib`
-(gitignored), so a missing or failing Cargo exits 1 and changes nothing.
-After installing the app and the config, it adds the agent packages,
-`agents-api` and `acp` ([agent-hosting.md](../design/agent-hosting.md)), to
+Before replacing the app, it builds `acp`'s and `lsp`'s libraries from
+this checkout with your own Cargo (`cargo build --release --locked --lib
+-p acp-service`, then `-p lsp-service`, the commands the `.cargo` form of
+each package's `editorLibrary` target runs) and places them in
+`packages/acp/lib/libacp_service.dylib` and
+`packages/lsp/lib/liblsp_service.dylib` (gitignored), so a missing or
+failing Cargo exits 1 with the app and the config unchanged. After
+installing the app and the config, it adds the agent packages,
+`agents-api` and `acp` ([agent-hosting.md](../design/agent-hosting.md)),
+and the language-session packages, `lsp-api` and `lsp`
+([language-servers.md](../design/language-servers.md)), to
 `~/.config/leanmacs/lakefile.toml` by this checkout's `packages/` paths,
-ahead of its `editor-core` require, skipping any already required, so an
-existing config without them gains them and running the install again
-changes nothing. With no lakefile, as in a freshly installed default
-config, it writes the one the editor would generate
-(`lean/Editor/Config/LakePackage.lean`) with the two added. A
+in that order, ahead of its `editor-core` require, skipping any already
+required, so an existing config without them gains them and running the
+install again changes nothing. With no lakefile, as in a freshly installed
+default config, it writes the one the editor would generate
+(`lean/Editor/Config/LakePackage.lean`) with the four added. A
 `lakefile.lean` it never edits, as the package commands never do: it
-prints a note saying to require the two by hand, and the install still
+prints a note saying to require the four by hand, and the install still
 succeeds. The script takes no flags; the old `--agents` is refused with a
 one-line note that acp is now always installed. `default-set` and
 `editor-core` stay at the bundle. The editor's next `:reload` builds the
-set with acp's library from its `lib/` and runs no Cargo: for a set
-outside the repository acp's `editorLibrary` takes the library already
-built ([packages.md](../design/packages.md), "acp, ported, as built").
-After updating the checkout, run the install again, so the core, acp's
-Lean and its library agree. `LEANMACS_APPLICATIONS` and
+set with acp's and lsp's libraries from their `lib/` and runs no Cargo:
+for a set outside the repository each package's `editorLibrary` takes the
+library already built ([packages.md](../design/packages.md), "acp, ported,
+as built"). After updating the checkout, run the install again, so the
+core, acp's and lsp's Lean and their libraries agree. `LEANMACS_APPLICATIONS` and
 `LEANMACS_CONFIG_DIR` point the script at a scratch prefix and config
 directory instead of `/Applications` and `~/.config/leanmacs`, for testing
 only.
 
-## The agents packages, installed, on demand
+## The opt-in packages, installed, on demand
 
-On macOS on arm64, once on a head that changes the install or acp's
-library, in a scratch prefix, so nothing outside the checkout is touched:
+On macOS on arm64, once on a head that changes the install or acp's or
+lsp's library, in a scratch prefix, so nothing outside the checkout is touched:
 
 ```sh
 mise run app
@@ -511,18 +515,22 @@ env -i HOME=$tmp/home PATH=/usr/bin:/bin "$lake" -d "$tmp/config" build :editor
 "$tmp/config/.lake/build/bin/editor" --probe
 ```
 
-The install exits 0 and leaves `packages/acp/lib/libacp_service.dylib`;
-both `lake` runs exit 0, with the bundle's own `lake`, `clang` and link
-stubs, as the app's build job runs them, and no cargo on the `PATH`; and
-the probe prints `probe: ok`. It covers what the gate does not: the app's
-own `clang` and link stubs compiling acp's glue, and the script's real
-build, placement and edit of the config. The gate's
-`AcpTest.Linked.acpInstalledSetChecks` holds the config the install
-leaves, built with the checkout's toolchain.
+The install exits 0 and leaves `packages/acp/lib/libacp_service.dylib`
+and `packages/lsp/lib/liblsp_service.dylib`; both `lake` runs exit 0, with
+the bundle's own `lake`, `clang` and link stubs, as the app's build job
+runs them, and no cargo on the `PATH`; and the probe, which loads both
+libraries, prints `probe: ok`. Run the install a second time: it says the
+config already requires each of the four packages and adds nothing. It
+covers what the gate does not: the app's own `clang` and link stubs
+compiling acp's and lsp's glue, and the script's real builds, placement
+and edit of the config. The gate's `AcpTest.Linked.acpInstalledSetChecks`
+and `LspTest.Linked.lspInstalledSetChecks` hold the config the install
+leaves, for each package, built with the checkout's toolchain.
 
 The owner's check follows landing: `mise run install`,
 `:reload` in the installed app (the `*package-build*` buffer shows no
-Cargo), then `:agent-start`, which talks to Claude Code.
+Cargo), then `:agent-start`, which talks to Claude Code, and, in a `.lean`
+file of a Lean workspace, `SPC c x`, which lists its diagnostics.
 
 ## The job benchmark, on demand
 

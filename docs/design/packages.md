@@ -4479,14 +4479,20 @@ above acp holds a `Cargo.toml` and the workspace's root package is in it
 is a user's. echo's target has no such rule, since echo's `lib/` exists
 only in copies outside the repository; acp's `lib/` is put inside the
 checkout by the install, and without the rule the gate would load a stale
-library after an edit to acp's Rust.
+library after an edit to acp's Rust. lsp's `editorLibrary` has the same two
+forms and rule (`lspLibraryForm`, `lspInRepository`, with `#guard`s of
+their own), copied, since one lakefile cannot import another's
+definitions, for the same reason: the install puts lsp's `lib/` inside the
+checkout too.
 
 **The install.** `mise run install` builds acp's library with
 the developer's Cargo (the same command as the target's Cargo form) and
 places it in `packages/acp/lib/` (gitignored), copied beside it and renamed
-over it, before the app is replaced; then it adds `agents-api` and `acp` to
-the config's lakefile ahead of `editor-core`, which stays at the bundle, as
-`coreRefusal?` requires. The installed app's `:reload` copies the library
+over it, before the app is replaced, and lsp's the same way into
+`packages/lsp/lib/`; then it adds `agents-api`, `acp`, `lsp-api` and `lsp`
+to the config's lakefile, in that order, ahead of `editor-core`, which
+stays at the bundle, as `coreRefusal?` requires. What follows holds for
+lsp's library as for acp's. The installed app's `:reload` copies the library
 into `<data>/editors/staging-<k>/libraries/acp/`, so the editor never loads
 it from the checkout, and runs no Cargo. Each install rebuilds the library
 and installs the app from the same checkout, so the core, acp's Lean, read
@@ -4522,7 +4528,8 @@ repository alone, and `coreArchive` matches on it.
   acp), in acp's linked test, whose executable links no acp symbol;
   echo's `echoProbeChecks` and acp's headless fixture, over the fixture
   set's editor, which loads acp's library.
-- The forms: the `#guard`s on `acpLibraryForm` and `acpInRepository`.
+- The forms: the `#guard`s on `acpLibraryForm` and `acpInRepository`,
+  and on lsp's `lspLibraryForm` and `lspInRepository`.
 - The installed config: `AcpTest.Linked.acpInstalledSetChecks`, a config
   laid out as the install leaves it (the editor's generated lakefile with
   the two packages added by `:package-install`'s core-last edit, acp's
@@ -4531,8 +4538,10 @@ repository alone, and `coreArchive` matches on it.
   once acp's source is removed. Its no-Cargo build covers a package's
   grammars too: the config requires the checkout's default set, whose
   `languages` takes the built branch (`grammarSourceForm`, "A package's
-  grammars"). On demand, the install itself:
-  "The agents packages, installed, on demand"
+  grammars"). lsp's installed config, the same way:
+  `LspTest.Linked.lspInstalledSetChecks`, a config requiring `lsp-api`
+  and a copy of lsp with its library in `lib/`. On demand, the install
+  itself: "The opt-in packages, installed, on demand"
   (`docs/dev-practices/on-demand-checks.md`).
 - The retirement: `ModelTest.packageSetBuildChecks` ("a set's build runs
   no lake query and no cargo"); the refusal: its guard,
@@ -5009,7 +5018,8 @@ stages no package's library yet, and the language sessions' two,
 loaded at run time ("acp, ported, as built"), built at install time by
 `mise run install`, which builds it from the checkout with the
 developer's Cargo into the package's `lib/` and adds both agents packages
-to a user's config, whose `:reload` then runs no Cargo. The fixture set
+to a user's config, whose `:reload` then runs no Cargo; it does the same
+for `lsp`'s library and adds `lsp-api` and `lsp` too. The fixture set
 requires all four, so the gate covers them.
 
 | Package | Layer | Requires, beside the core | Extension points it registers at | Extension points it reads | Names it declares, or reaches |

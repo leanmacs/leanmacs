@@ -226,12 +226,20 @@ crate `lsp-service` (`packages/lsp/rust/`) ships as a library of its own,
 `liblsp_service.dylib` (`.so` off macOS), which the package-set build stages
 beside every editor it links and the glue (`ffi/glue.c`) asks the core to
 load when the editor starts ([packages.md](packages.md), "A package's
-library, staged and loaded, as built"). Its lakefile builds the library
-with Cargo alone (`editorLibrary`); acp's second form, a library already
-built in the package's `lib/`, exists for `install`, which does not
-install `lsp`, so it is left out until a phase installs it. The package is
-opt-in like `lsp-api`: the default set leaves both out, and the fixture set
-requires `lsp` after `lsp-api`. Consumers import `lsp-api` alone, and the
+library, staged and loaded, as built"). Its lakefile's `editorLibrary` has
+acp's two forms ([packages.md](packages.md), "acp, ported, as built"): the
+library already built in the package's `lib/` for a set outside the
+repository, a user's, and the crate's `cdylib` built by Cargo otherwise,
+the checkout's own sets among them even with `lib/` present
+(`lspLibraryForm`, `lspInRepository`, copies of acp's, since one lakefile
+cannot import another's definitions). `mise run install` builds the
+library from the checkout with the developer's Cargo into
+`packages/lsp/lib/` and adds `lsp-api` and `lsp` to a user's config, ahead
+of `editor-core`, so the installed app's `:reload` runs no Cargo and its
+editor has `diagnostic-show`, `diagnostics-list`, the motions to a
+diagnostic and `K`'s hover. The package is opt-in like `lsp-api`: the
+default set leaves both out, and the fixture set requires `lsp` after
+`lsp-api`. Consumers import `lsp-api` alone, and the
 package registers nothing but its service.
 
 Why the stream is parsed in Rust is [rust-library.md](rust-library.md)'s,
