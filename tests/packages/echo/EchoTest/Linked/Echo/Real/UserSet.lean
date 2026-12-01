@@ -56,6 +56,19 @@ built"):
   the build job's reading of its lines (`PackageSet.failureReason?`)
   answers the core's refusal for echo (`rustCrateRefusal` in
   `lean/lakefile.lean`).
+- **What an app bundle ships of a set is listed with each job registered
+  once.** A fourth copy of echo, its library prebuilt in `lib/`, placed
+  under the set's own directory, since `editorShipped` refuses a package
+  outside it (`shippedPlace`), in a set requiring only it and the core:
+  `lake build -v :editorShipped :editor` passes `lakeBuildsOnce`. The
+  first check's `:editor` reaches `coreIdentity` but not `editorShipped`,
+  which only `editorApp` fetches, and that never runs in the gate (it
+  signs, and needs an arm64 Mac). `editorShipped` comes first so that
+  `:editor`'s fetch of the same modules on the fetch thread runs while
+  any fetch the facet left in a job's continuation does: with its
+  `oExport` fetches moved back into a `bindM`, this build registered
+  about 585 captions twice in each run, where `:editor` first, or
+  `:editorShipped` alone, registered none.
 
 **The child's environment** is the build job's shape
 (`PackageSet.Order.environmentOf`): the user's Lean, Lake and compiler
@@ -235,6 +248,35 @@ def echoUserSetChecks (sysroot : String) (services : Editor.Test.Linked.Services
           | .ok ran =>
             let said := (ranLines ran).findSome? PackageSet.failureReason?
             saw (ran.exit != .code 0 && said == some echoRustCrateRefusal)
-                s!"the build ended {repr ran.exit} and said {repr said}:\n{ranTail ran}" }]
+                s!"the build ended {repr ran.exit} and said {repr said}:\n{ranTail ran}" },
+    { name :=
+        "a user's set holding echo under its own directory lists what an app bundle ships of it and links its editor in one verbose build, each job registered once"
+      run :=
+        Editor.Test.Linked.withFlushedBase services.jobs fun tmp => do
+          if let some reason← cargoOnUserPath? then
+            return ← saw false reason
+          let repo ← IO.FS.realPath (".." / ".." / "..")
+          let record ←
+            IO.FS.readFile
+                (repo / "tests" / "packages" / ".lake" / "build" / "bin" / "editor.build")
+          let home := tmp / "home"
+          IO.FS.createDirAll home
+          let environment := userSetEnvironment record home
+          let set := tmp / "set"
+          let echo := set / "echo"
+          copyEcho echo (repo / "lean") (some (← Editor.PackageLibrary.staged "echo" "echo"))
+          IO.FS.writeFile (set / "lakefile.toml")
+              (userSetLakefile "user-set" [("echo", echo), ("editor-core", repo / "lean")])
+          if let .error how←
+              lakeSucceeds services lake environment set #["update", "--keep-toolchain"] then
+            return ← saw false how
+          match
+            ←
+              lakeBuildsOnce services lake environment set
+                  #["build", "-v", ":editorShipped", ":editor"] with
+          | .error how =>
+            saw false how
+          | .ok () =>
+            saw true "" }]
 
 end EchoTest.Linked

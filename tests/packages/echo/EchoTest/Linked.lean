@@ -57,7 +57,9 @@ test kit's services and pump, and runs:
   `cargo` on the child's `PATH`: with the library already built it builds
   and its editor loads the library from the set's build once the copy is
   gone; with the library to build, it stops naming echo and cargo; and
-  with an `editorRustCrate` target, it is refused naming echo
+  with an `editorRustCrate` target, it is refused naming echo; and
+  with echo under the set's directory, what an app bundle ships of it is
+  listed and its editor linked with each job registered once
   (`EchoTest.Linked.echoUserSetChecks`,
   `EchoTest/Linked/Echo/Real/UserSet.lean`);
 

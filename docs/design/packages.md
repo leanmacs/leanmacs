@@ -2749,7 +2749,13 @@ rule is written beside `lintShared` in the lakefile, whose plugin met the
 same trap first. The linked checks that build a user's set run
 `lake build -v :editor` and fail when it registers a job twice or prints
 that panic (`Editor.Test.Linked.lakeBuildsOnce`, in echo's user-set and
-acp's installed-set checks).
+acp's installed-set checks). `:editor` reaches `coreIdentity` but not
+`editorShipped`, which only `editorApp` fetches, and the gate never builds
+an app; so echo's user-set checks also build a set holding echo under its
+own directory with `lake build -v :editorShipped :editor`, the facet first
+so the link's fetches of the same modules run alongside it, through the
+same check. With the facet's fetches moved back into a `bindM`, that build
+registered about 585 jobs twice in each run.
 
 ### Where per-user editors live
 
