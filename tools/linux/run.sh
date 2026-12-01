@@ -30,11 +30,12 @@
 # example, which holds that display's clipboard to the clipboard port's
 # contract; text written to it by one process, read by another; and the
 # editor on a file, `editor --report <file>`, with xdotool typing an edit,
-# `:w` and `:q`, after which the editor must exit 0: `:q` leaves only when no
-# buffer has unsaved changes, so the exit shows that the `:w` ran; what the
-# file holds is not checked. The editor's window is found by its process, not
-# by its title: the editor retitles its window to its buffer's name as soon
-# as it opens. Its input is synthetic, and its output says so. The clipboard is the
+# `:w` and `:q`, after which the editor must exit 0. The keys are typed only
+# once the editor's window, found by its process, has the file's name as its
+# title, which the editor gives it once the file's buffer is on screen; so
+# they edit that buffer, and as `:q` leaves only when no buffer has unsaved
+# changes, the exit shows that the `:w` saved it. What the file holds is not
+# checked. Its input is synthetic, and its output says so. The clipboard is the
 # container's own: nothing of the host's is read or written. `render` runs
 # the renderer's example there (`crates/editor-render-wgpu/examples/gpu.rs`):
 # the wgpu
@@ -231,26 +232,36 @@ editor_failed() {
 # closed, is printed: its figures are Xvfb's and llvmpipe's, not milestone
 # figures.
 #
-# The window is found by the editor's process (`_NET_WM_PID`, which winit
-# sets), not by a title: the window opens as `editor: window check`
-# (`WinitPlatform::TITLE`) and the editor retitles it to its buffer's name
-# as soon as it opens, so a search by that title finds nothing. So the
-# editor is started on its own, not under `timeout`, for `$!` to be its pid
-# and not the wrapper's.
+# The keys wait for the file's buffer to be on screen. `open-file` only
+# starts the file's load, a job; the buffer is made and shown when the
+# load's result reaches the loop (packages/files/Files.lean, "Open"), and
+# keys that came before it would edit the startup buffer, which has no
+# file: `:w` would fail there and `:q` would still exit 0, since a buffer
+# with no file never blocks a quit (lean/Editor/Api.lean, "Quit"). The
+# editor titles its window with the selected view's buffer's name
+# (`EditorState.title`); the window opens as `editor: window check`
+# (`WinitPlatform::TITLE`) and becomes `session.txt` once the file's buffer
+# is shown. So the window is searched for by the editor's process
+# (`_NET_WM_PID`, which winit sets) and that exact title together:
+# `--all`, since xdotool's default, `--any`, reports a window that matches
+# either. The editor is started on its own, not under `timeout`, for `$!`
+# to be its pid and not the wrapper's. The search's 10-second hang guard
+# bounds the window's opening and the file's load together.
 #
 # Nothing waits on time. `windowfocus --sync` returns once the X server
 # reports the focus; the keys then queue in order, on the window's X
-# connection and then on the loop's queue, behind the editor's starts
-# (`open-file`), which are posted before its first event; and a `:q` with a
-# save in flight waits for that save. The quit is waited on with `tail
-# --pid`, which returns when the editor's process ends, under `timeout 60`:
-# a hang guard, which only an editor that never quits reaches, and the run
-# then fails as a hang.
+# connection and then on the loop's queue; and a `:q` with a save in
+# flight waits for that save. The quit is waited on with `tail --pid`,
+# which returns when the editor's process ends, under `timeout 60`: a hang
+# guard, which only an editor that never quits reaches, and the run then
+# fails as a hang. Exit 0 shows that the edit was made in the file's
+# buffer and saved; what the file holds is not checked, a gap.
 #
 # Once the editor has started, a step that fails (no window found, no
 # focus, a key not sent, the hang guard) stops the editor, prints its
 # stderr and fails the run naming the step: a window not found most likely
-# means the editor ended at startup, which only its own output explains.
+# means the editor ended at startup or its file did not load, which only its
+# own output explains.
 inside_editor_session() {
   local dir log=/tmp/editor-session.log pid window status=0
   dir=$(mktemp -d)
@@ -258,8 +269,8 @@ inside_editor_session() {
   : >"$log"
   /work/packages/.lake/build/bin/editor --report "$dir/session.txt" 2>"$log" &
   pid=$!
-  window=$(window_of "the editor on a file" --pid "$pid") ||
-    editor_failed "$pid" "$log" "no window found for the editor (pid $pid)"
+  window=$(window_of "the editor on a file" --all --pid "$pid" --name '^session\.txt$') ||
+    editor_failed "$pid" "$log" "no window of the editor (pid $pid) titled session.txt: the window did not open or the file's buffer was not shown"
   timeout 5 xdotool windowfocus --sync "$window" ||
     editor_failed "$pid" "$log" "xdotool could not give the editor's window the focus"
   xdotool type --delay 50 'ihello ' ||

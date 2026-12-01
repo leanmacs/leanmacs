@@ -1475,19 +1475,31 @@ program's output only to know when to type:
    glyph was rasterised: why (whether the container's fonts give the
    editor's `monospace` anything) was not looked into.
 
-   xdotool finds the editor's window by the editor's process
-   (`_NET_WM_PID`, which winit sets), not by its title: the window opens
-   as `editor: window check` and the editor retitles it to its buffer's
-   name as soon as it opens. So the editor is started on its own, not
-   under `timeout`, for its pid to be the one searched for, and its quit
-   is waited on with `tail --pid` under a 60-second hang guard. Nothing
-   between the focus and the keys waits on time: `windowfocus --sync`
-   returns once the focus is the window's, the keys queue in order behind
-   the editor's starts, and a `:q` waits for a save in flight. Once the
+   The keys wait for the file's buffer to be on screen. `open-file` only
+   starts the file's load, a job, and the buffer is made and shown when
+   its result reaches the loop (packages/files/Files.lean, "Open"); keys
+   that came first would edit the startup buffer, which has no file, so
+   `:w` would fail and `:q` would still exit 0 (a buffer with no file
+   never blocks a quit). The editor titles its window with the selected
+   view's buffer's name (`EditorState.title`): the window opens as
+   `editor: window check` and becomes `session.txt` once the file's
+   buffer is shown. So xdotool searches for the window by the editor's
+   process (`_NET_WM_PID`, which winit sets) and the title
+   `^session\.txt$` together, with `--all`: its default, `--any`, reports
+   a window that matches either. The search's 10-second hang guard bounds
+   the window's opening and the file's load. The editor is started on its
+   own, not under `timeout`, for its pid to be the one searched for, and
+   its quit is waited on with `tail --pid` under a 60-second hang guard.
+   Nothing between the focus and the keys waits on time: `windowfocus
+   --sync` returns once the focus is the window's, the keys queue in
+   order, and a `:q` waits for a save in flight. So exit 0 shows that the
+   edit was made in the file's buffer and `:w` saved it; what the file
+   then holds is not checked (above). Once the
    editor has started, a step that fails (no window found, no focus, a
    key not sent, the hang guard) stops the editor, prints its stderr and
    fails the part naming the step: a window not found most likely means
-   the editor ended at startup, which only its own output explains.
+   the editor ended at startup or its file did not load, which only its
+   own output explains.
 
    This part failed on every run from 71898b09 (2026-11-15), which made
    the editor ask for its buffer's name as the window's title, until
