@@ -30,8 +30,11 @@
 # example, which holds that display's clipboard to the clipboard port's
 # contract; text written to it by one process, read by another; and the
 # editor on a file, `editor --report <file>`, with xdotool typing an edit,
-# `:w` and `:q`, after which the file must hold the edit. Its input is
-# synthetic, and its output says so. The clipboard is the
+# `:w` and `:q`, after which the editor must exit 0: `:q` leaves only when no
+# buffer has unsaved changes, so the exit shows that the `:w` ran; what the
+# file holds is not checked. The editor's window is found by its process, not
+# by its title: the editor retitles its window to its buffer's name as soon
+# as it opens. Its input is synthetic, and its output says so. The clipboard is the
 # container's own: nothing of the host's is read or written. `render` runs
 # the renderer's example there (`crates/editor-render-wgpu/examples/gpu.rs`):
 # the wgpu
@@ -89,6 +92,20 @@ usage() {
 }
 
 # ---- Inside the container ----
+
+# Prints the first window `xdotool search --sync` finds for the rest of the
+# arguments, and fails the run, naming `$1`, when it finds none: an empty id
+# carried on would be taken by `xdotool windowfocus --sync ''`, which exits
+# 0, and the keys would then go to no window. The `timeout 10` is a hang
+# guard: only a window that never appears reaches it. Called as
+# `window=$(window_of …)`, where `set -e` ends the run on the failure.
+window_of() {
+  local what=$1 window
+  shift
+  window=$(timeout 10 xdotool search --sync "$@" | head -n 1) || true
+  [ -n "$window" ] || die "$what: no window found (xdotool search --sync $*)"
+  printf '%s\n' "$window"
+}
 
 # Points the copy's `target/` at the volume, makes the copy a git repository
 # of its own (the `c-fmt` task lists files with `git ls-files`) and installs
@@ -172,25 +189,28 @@ inside_stress() {
 # window the focus and typing into it: synthetic keys, sent through the X
 # server, so they take the real window library's path. Fails, by the
 # check's exit status, if the window did not run or no key reached the Lean
-# loop. `$1` is a label and the rest are the tool's own arguments.
+# loop, and, by the typist's, if xdotool found no window or could not type.
+# `$1` is a label and the rest are the tool's own arguments.
 inside_typed_check() {
   local label=$1
   shift
   echo "linux-window: $label, on keys typed by xdotool under Xvfb: synthetic, nobody at a keyboard"
   (
     # The window, once it is there; then the focus; then the keys: a
-    # sentence, and a dead key followed by a letter.
-    window=$(timeout 10 xdotool search --sync --name 'editor: window check' | head -n 1)
+    # sentence, and a dead key followed by a letter. `editor window-check`
+    # keeps the title it opens with.
+    window=$(window_of "$label" --name 'editor: window check')
     timeout 5 xdotool windowfocus --sync "$window"
     sleep 0.3
     xdotool type --delay 20 'the quick brown fox'
     xdotool key dead_acute e
   ) &
-  local typist=$! report status=0
+  local typist=$! report status=0 typed=0
   report=$(/work/packages/.lake/build/bin/editor window-check --seconds 5 "$@") || status=$?
-  wait "$typist" || true
+  wait "$typist" || typed=$?
   printf '%s\n' "$report"
   [ "$status" -eq 0 ] || die "the keyboard check exited $status"
+  [ "$typed" -eq 0 ] || die "xdotool could not find or type into the keyboard check's window: the typist exited $typed"
 }
 
 # The editor on a file under the display (`editor <file>`,
@@ -201,35 +221,44 @@ inside_typed_check() {
 # exit 0 within 60 seconds. The report, on stderr once the window has
 # closed, is printed: its figures are Xvfb's and llvmpipe's, not milestone
 # figures.
+#
+# The window is found by the editor's process (`_NET_WM_PID`, which winit
+# sets), not by a title: the window opens as `editor: window check`
+# (`WinitPlatform::TITLE`) and the editor retitles it to its buffer's name
+# as soon as it opens, so a search by that title finds nothing. So the
+# editor is started on its own, not under `timeout`, for `$!` to be its pid
+# and not the wrapper's.
+#
+# Nothing waits on time. `windowfocus --sync` returns once the X server
+# reports the focus; the keys then queue in order, on the window's X
+# connection and then on the loop's queue, behind the editor's starts
+# (`open-file`), which are posted before its first event; and a `:q` with a
+# save in flight waits for that save. The quit is waited on with `tail
+# --pid`, which returns when the editor's process ends, under `timeout 60`:
+# a hang guard, which only an editor that never quits reaches, and the run
+# then fails as a hang.
 inside_editor_session() {
-  local dir log=/tmp/editor-session.log pid status=0 waited=0
+  local dir log=/tmp/editor-session.log pid window status=0 ended=0
   dir=$(mktemp -d)
   cp /work/tests/window/session.txt "$dir/session.txt"
   : >"$log"
   /work/packages/.lake/build/bin/editor --report "$dir/session.txt" 2>"$log" &
   pid=$!
-  (
-    window=$(timeout 10 xdotool search --sync --name 'editor: window check' | head -n 1)
-    timeout 5 xdotool windowfocus --sync "$window"
-    sleep 1
-    xdotool type --delay 50 'ihello '
-    xdotool key Escape
-    sleep 0.5
-    xdotool type --delay 50 ':w'
-    xdotool key Return
-    sleep 1
-    xdotool type --delay 50 ':q'
-    xdotool key Return
-  ) || die "xdotool could not type into the editor's window: $(cat "$log")"
-  while kill -0 "$pid" 2>/dev/null; do
-    waited=$((waited + 1))
-    if [ "$waited" -ge 600 ]; then
-      kill "$pid" 2>/dev/null || true
-      cat "$log"
-      die "the editor did not quit within 60 seconds"
-    fi
-    sleep 0.1
-  done
+  window=$(window_of "the editor on a file" --pid "$pid")
+  timeout 5 xdotool windowfocus --sync "$window"
+  xdotool type --delay 50 'ihello '
+  xdotool key Escape
+  xdotool type --delay 50 ':w'
+  xdotool key Return
+  xdotool type --delay 50 ':q'
+  xdotool key Return
+  timeout 60 tail --pid="$pid" -f /dev/null || ended=$?
+  if [ "$ended" -ne 0 ]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    cat "$log"
+    die "the editor did not quit within 60 seconds (hang guard)"
+  fi
   wait "$pid" || status=$?
   cat "$log"
   [ "$status" -eq 0 ] || die "the editor exited $status"
@@ -343,7 +372,7 @@ inside_drawing_window() {
     fi
     sleep 0.1
   done
-  window=$(timeout 10 xdotool search --sync --name 'editor: window check' | head -n 1)
+  window=$(window_of "the window that draws, at scale $scale" --name 'editor: window check')
   timeout 5 xdotool windowfocus --sync "$window"
   sleep 0.3
   xdotool key a

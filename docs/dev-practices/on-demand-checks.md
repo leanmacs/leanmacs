@@ -1475,6 +1475,24 @@ program's output only to know when to type:
    glyph was rasterised: why (whether the container's fonts give the
    editor's `monospace` anything) was not looked into.
 
+   xdotool finds the editor's window by the editor's process
+   (`_NET_WM_PID`, which winit sets), not by its title: the window opens
+   as `editor: window check` and the editor retitles it to its buffer's
+   name as soon as it opens. So the editor is started on its own, not
+   under `timeout`, for its pid to be the one searched for, and its quit
+   is waited on with `tail --pid` under a 60-second hang guard. Nothing
+   between the focus and the keys waits on time: `windowfocus --sync`
+   returns once the focus is the window's, the keys queue in order behind
+   the editor's starts, and a `:q` waits for a save in flight. A window
+   not found fails the part, naming it.
+
+   This part failed on every run from 71898b09 (2026-11-15), which made
+   the editor ask for its buffer's name as the window's title, until
+   2026-12-01: the harness searched for the window by the title it opens
+   with, found none once it had changed, and typed into no window, and an
+   empty window id was not caught (`xdotool windowfocus --sync ''` exits
+   0), so the part waited out its 60 seconds.
+
 Its input is synthetic. It goes through the X server and the real window
 library, so it shows the path a key and the pointer take on Linux, but
 nobody typed it: it is not the keyboard check above, and its output says
