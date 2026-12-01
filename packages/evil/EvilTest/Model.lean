@@ -7,6 +7,7 @@ import EvilTest.Evil.Marks
 import EvilTest.Evil.Motions
 import EvilTest.Evil.Objects
 import EvilTest.Evil.Operators
+import EvilTest.Evil.Pointer
 import EvilTest.Evil.Registers
 import EvilTest.Evil.Repeat
 import EvilTest.Evil.Scroll
@@ -54,7 +55,11 @@ scheme, with no model:
   equality: the checks compare records by their fields (`vimSeen`);
 - `vimGrammarChecks`: the grammar: which keymaps a key is looked up in,
   and what a key sequence parses to and yields, a command that takes a
-  character (`m`) among them;
+  character (`m`) among them, and what the scheme binds a key bound to a
+  vocabulary motion to, which a registry's keymap gives the grammar as a
+  move, a counted move, an operator's target, a move in visual state, and
+  typed text in insert state; and that a pointer press and a wheel begin
+  afresh, whatever edit was begun;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
@@ -79,7 +84,11 @@ scheme, with no model:
   after it. They restate no table and name no vocabulary or command name.
   The scheme lists the cursor face of each of its states, each is a cursor
   face of the face vocabulary, which every shipped theme is held to, and
-  every face it reports, with each state's badge, is in that vocabulary;
+  every face it reports, with each state's badge, is in that vocabulary.
+  A primary press runs the command evil registers for it in each state but
+  the minibuffer's, and an active binding of it runs in its place; the
+  wheel's keys run evil's wheel commands in the same states, keeping each,
+  and insert state's restart the last change;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -131,6 +140,13 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
 - `evilSearchChecks`: the searches, `/`, `?`, `n`, `N`, `*` and `#`, as moves
   and under each operator (`searchOperatorRows`, held to the default
   tables), the text model answering the searches of literal patterns;
+- `evilContributedChecks`: motions a package written there contributes at
+  the vocabulary's point and binds with `bindMotion`, typed under the Vim
+  scheme that ships: alone, counted, wrapping with what it says in the
+  echo area and failing with why, under operators by their reach, in
+  visual state, as a jump that `C-o` comes back from, giving an operator
+  up, repeated by `.`, one of a compiled name in place of evil's, and the
+  order `withContributed` puts them in;
 - `evilSelectionChecks`: the operators over a `v` and a `V` selection, by
   the same rows, and that the operator's key leaves one cursor;
 - `evilObjectChecks`: the text objects (`Evil/Objects.lean`), by key: what
@@ -197,6 +213,16 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   `:lockmarks` and `:keepmarks` on the ex line, global marks
   kept in the session alone, a lowercase mark with its buffer closed, and
   `` ` ` `` after a jump into another buffer;
+- `evilPointerChecks`: a primary press (`Evil/Pointer.lean`), fed as a
+  window reports one at a cell of the published scene: where the cursor
+  rests in normal state past a line's end, on an empty line and on the
+  last line, that insert state keeps it after the line's last character
+  and that dot after it replays only what was typed after the press, that
+  it ends a visual and a visual-line selection in normal state, that it
+  cancels an operator and a count, that it is no jump, no change and
+  keeps no wanted column, that a press on a fold's placeholder lands on
+  the fold's start and leaves it folded, and that the command run with no
+  press gives up;
 - `clipboardCommandChecks`: the Edit menu's Cut, Copy, Paste and Select
   All (`Evil/Clipboard.lean`), each by its chord and by its menu
   item (`clipRan`), in each Vim state, on the clipboard model; and evil
@@ -205,8 +231,12 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   frames a few rows tall, and the scroll margin after every motion of the
   vocabulary: keys are pressed, and what the next scene shows of a view is
   asked of the driver's models (the core kit's `viewSeen`,
-  `Editor/Test/Views.lean`); and the scroll commands over the header blocks
-  of an excerpt buffer;
+  `Editor/Test/Views.lean`); the scroll commands over the header blocks
+  of an excerpt buffer; and the wheel's commands, fed as a window reports
+  a wheel (`evilWheeled`): the anchor by three rows a notch, the cursor
+  pulled inside the margin and rested by the state's rule, nothing at the
+  text's start and end, giving up when run by name, the restart in insert
+  state, the wanted column, and the interrupt's rollback;
 - `treeObjectRuleChecks`: the syntax tree's text-object rule
   (`Evil.TreeObjects.choose`, `Evil/TreeObjects.lean`), pure, over
   hand-built rows;
@@ -241,6 +271,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilOperatorChecks ++
     EvilTest.evilFindChecks ++
     EvilTest.evilSearchChecks ++
+    EvilTest.evilContributedChecks ++
     EvilTest.evilSelectionChecks ++
     EvilTest.evilObjectChecks ++
     EvilTest.evilRegisterChecks ++
@@ -250,6 +281,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++
     EvilTest.evilMarkChecks ++
+    EvilTest.evilPointerChecks ++
     EvilTest.evilScrollChecks ++
     EvilTest.clipboardCommandChecks
 

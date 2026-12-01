@@ -44,10 +44,11 @@ def realRunnerChecks (context : Context) : List Check :=
       run := do
         let stage ←
           Stage.new context context.elaborator (memorySource [("init", helloText ++ setupText)])
-        let failure ←
-          Headless.run stage.collaborators
-              #[⟨1, .request .reload⟩, ⟨2, .settle⟩, ⟨3, .request .show⟩] hangGuard (grace :=
-              some hangGuard)
+        let (failure, _) ←
+          leavingLibraryQueueReal (hostSources stage.collaborators) <|
+              Headless.run stage.collaborators
+                #[⟨1, .request .reload⟩, ⟨2, .settle⟩, ⟨3, .request .show⟩] hangGuard (grace :=
+                some hangGuard)
         let output ← stage.output.get
         saw
             (failure.isNone && output.any (·.startsWith "reload 1: installed") &&
@@ -59,11 +60,12 @@ def realRunnerChecks (context : Context) : List Check :=
         IO.FS.withTempDir fun directory => do
           writeConfig directory jobsConfig
           let stage ← Stage.new context context.elaborator (Config.Directory.source directory)
-          let (failure, _) ←
-            Headless.runAndDispose stage.collaborators
-                #[⟨1, .request .reload⟩, ⟨2, .settle⟩, ⟨3, .request (.spawn "count")⟩,
-                  ⟨4, .advance 10⟩, ⟨5, .join⟩]
-                hangGuard (grace := some hangGuard)
+          let ((failure, _), _) ←
+            leavingLibraryQueueReal (hostSources stage.collaborators) <|
+                Headless.runAndDispose stage.collaborators
+                  #[⟨1, .request .reload⟩, ⟨2, .settle⟩, ⟨3, .request (.spawn "count")⟩,
+                    ⟨4, .advance 10⟩, ⟨5, .join⟩]
+                  hangGuard (grace := some hangGuard)
           let output ← stage.output.get
           return failure.isNone && output.contains "job 1 count: ok" &&
               (← stage.disposed.get) == #[output.size] },
@@ -84,21 +86,16 @@ def realRunnerChecks (context : Context) : List Check :=
           let (failure, left) ←
             holdingUntil fun hold letGo =>
                 withdrawingHeld stage hold withdrew order fun collaborators => do
-                  let (failure, _) ←
-                    Headless.runAndDispose collaborators jobScript hangGuard (grace :=
-                        some hangGuard) (guard := heldAtOnce) (hung := fun _ => letGo)
-                  -- The loop has ended: nothing of the cancelled job is
-                  -- still to come, its wake-up is on the editor queue, since
-                  -- the loop's end waited for it (`withdrawingHeld`, which
-                  -- holds the post until then and lets it go only after
-                  -- this). What the queue holds is taken off it, since no
-                  -- loop pulls it and no later host is to take it;
-                  -- `takeQueued` never parks.
-                  let mut left := #[]
-                  for _ in [0:(← Ffi.queued .editor).toNat] do
-                    let some event ← Ffi.takeQueued .editor | break
-                    left := left.push (event.source.id, event.code)
-                  return (failure, left)
+                  -- The loop has ended when the run returns: nothing of the
+                  -- cancelled job is still to come, its wake-up is on the
+                  -- editor queue, since the loop's end waited for it
+                  -- (`withdrawingHeld`, which holds the post until then).
+                  -- The bracket takes it off the queue as the host's own.
+                  let ((failure, _), taken) ←
+                    leavingLibraryQueueReal (hostSources collaborators) <|
+                        Headless.runAndDispose collaborators jobScript hangGuard (grace :=
+                          some hangGuard) (guard := heldAtOnce) (hung := fun _ => letGo)
+                  return (failure, taken.map fun event => (event.source.id, event.code))
           let woke := left.contains (stage.collaborators.jobs, 1)
           let withdrawn ← stage.clock.withdrawn
           let disposed ← stage.disposed.get

@@ -1,4 +1,5 @@
 import Editor.Command
+import Editor.Config.Packages
 import Editor.Event
 import Editor.InputScheme
 import Editor.Invocation
@@ -11,6 +12,7 @@ import Editor.Test.Config
 import Editor.Test.Keys
 import Editor.Text
 import Evil.Vim
+import Evil.Vim.Default
 import EvilTest.Check
 import EvilTest.Support.Vim
 
@@ -300,6 +302,19 @@ state's own type. -/
 def vimInvoked (state : Vim.State) (invocation : Invocation) : Vim.State × Invocation :=
   (Vim.scheme vimRunStates).invoked ⟨0⟩ state invocation
 
+/-- What the Vim scheme that ships binds a key bound to the vocabulary
+motion `m` to, in every state and in `visual` alone, at its own type. -/
+def vimMotionBindings : Option Vim.Bound × Option Vim.Bound :=
+  (Vim.Default.scheme.motion [] "m", Vim.Default.scheme.motion ["visual"] "m")
+
+/-- The active keymaps, for every view, a registry makes under the Vim
+scheme that ships of `] x` bound to the vocabulary motion `m` with
+`bindMotion`'s binding (`KeyBinding.motion`), in every state. -/
+def vimMotionMaps (_ : ViewId) : List (Keymap Vim.Bound) :=
+  [(({} : Config.Registry).replaceBindings .compiled
+          #[{ binding "] x" "m" with motion := true }]).keymap
+      Vim.Default.scheme]
+
 /-- The checks of the Vim scheme's grammar (`Evil/Vim.lean`),
 on the registry written here: the keymaps a key is looked up in, and what a
 key sequence parses to. -/
@@ -323,6 +338,37 @@ def vimGrammarChecks : List Check :=
         pure
           ((vimFed "u").2 == [some { command := "undo", arguments := [.nat 0, .str ""] }] &&
             (vimParsed "u").2 == [.edit (.run { name := "undo" } none none)]) },
+    { name :=
+        "a pointer press begins afresh: after an operator, a count, a register, a count around an operator, a motion that waits for its character and a prefix, the press yields its command with no count and no register and leaves nothing pending; an unbound press with control held resets and yields nothing"
+      run :=
+        let active (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [vimKeymap [("<PrimaryPress>", .command { name := "point" }), ("f", .charMotion "find")]]
+        let point : Invocation := { command := "point", arguments := [.nat 0, .str ""] }
+        pure
+          ((["<PrimaryPress>", "d <PrimaryPress>", "2 <PrimaryPress>", "\" a <PrimaryPress>",
+                  "2 d 3 <PrimaryPress>", "f <PrimaryPress>", "g <PrimaryPress>"].all
+              fun text =>
+              (vimFed text active).2.getLast? == some (some point) &&
+                vimPending text active == []) &&
+            (vimFed "d C-<PrimaryPress>" active).2 == [none, none] &&
+            vimPending "d C-<PrimaryPress>" active == [] &&
+            decide ((vimFed "d C-<PrimaryPress>" active).1 = vimInit)) },
+    { name :=
+        "a wheel begins afresh: after an operator, a count, a register, a count around an operator, a motion that waits for its character and the prefixes g and z, <WheelDown> and <WheelUp> yield their commands with no count and no register and leave nothing pending; an unbound wheel with control held resets and yields nothing"
+      run :=
+        let active (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [vimKeymap
+              [("<WheelDown>", .command { name := "down" }),
+                ("<WheelUp>", .command { name := "up" }), ("f", .charMotion "find")]]
+        let ran (name : String) : Invocation := { command := name, arguments := [.nat 0, .str ""] }
+        pure
+          ((["", "d ", "2 ", "\" a ", "2 d 3 ", "f ", "g ", "z "].all fun before =>
+              (vimFed s!"{before}<WheelDown>" active).2.getLast? == some (some (ran "down")) &&
+                (vimFed s!"{before}<WheelUp>" active).2.getLast? == some (some (ran "up")) &&
+                vimPending s!"{before}<WheelDown>" active == []) &&
+            (vimFed "d C-<WheelDown>" active).2 == [none, none] &&
+            vimPending "d C-<WheelDown>" active == [] &&
+            decide ((vimFed "d C-<WheelDown>" active).1 = vimInit)) },
     { name :=
         "a key bound to a motion that takes a character is pending alone; the key after it names the character, a digit and TAB included, and completes the move, or the operator waiting over the motion with that argument, with the counts multiplied; any other key resets"
       run :=
@@ -843,7 +889,24 @@ def vimGrammarChecks : List Check :=
         let (inInsert, yields) := vimFed "i C-w x" active ⟨0⟩ states
         pure
           (yields.drop 1 == [none, ran "t-exchange"] && inInsert.stateOf states ⟨0⟩ == "insert" &&
-            (vimFed "i C-w" vimNoMaps ⟨0⟩ states).2.drop 1 == [ran "t-delete-word"]) }]
+            (vimFed "i C-w" vimNoMaps ⟨0⟩ states).2.drop 1 == [ran "t-delete-word"]) },
+    { name :=
+        "the Vim scheme binds a key bound to a vocabulary motion as a mode's motion, which holds where typing is not text, and one given states as a motion within them"
+      run :=
+        pure
+          (vimMotionBindings ==
+            (some (.mode (.motion "m")), some (.within ["visual"] (.motion "m")))) },
+    { name :=
+        "a key a registry binds to a vocabulary motion, under the Vim scheme that ships, moves by that motion in normal state, with a count, is an operator's target, moves in visual state, and is typed text in insert state"
+      run :=
+        let fed (text : String) : List (Option Invocation) :=
+          (vimFed text vimMotionMaps (states := Vim.Default.states)).2
+        pure
+          (fed "] x" == [none, some (vimMove "m")] &&
+            fed "2 ] x" == [none, none, some (vimMove "m" 2)] &&
+            fed "d ] x" == [none, none, some (vimOperate "delete" "motion" "m")] &&
+            ((fed "v ] x").getLast?).join == some (vimMove "m") &&
+            (fed "i ] x").drop 1 == [some (Vim.selfInsert "]"), some (Vim.selfInsert "x")]) }]
 
 /-- `vimStates` with a state the checks register, `test`, whose keymap
 binds `m` to a motion and whose cursor is an underline, and with `q` bound

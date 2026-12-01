@@ -392,6 +392,28 @@ def evilFolded (driver : EvilDriver) : Option (List Bool) := do
   let target ← driver.loop.state.target? ⟨0⟩
   return target.buffer.folds.toList.map (·.folded)
 
+/-- `driver` with a scene published, so that the last scene names the text
+its views show: a parse delivered, which changes no state and steps no
+scheme. -/
+def evilPublished (driver : EvilDriver) : EvilDriver :=
+  (driver.feed { event := .parsed, stamp := 0 }).1
+
+/-- `driver` fed a wheel that turned `delta`, with `modifiers` held, over the
+second pixel of the rectangle of view `view` as the last scene drew it, once
+a scene is published (`evilPublished`), unless `publish` is false, for a
+driver whose last scene is already its state's. As it was when no scene
+shows the view. -/
+def evilWheeled (driver : EvilDriver) (delta : WheelDelta) (view : ViewId := ⟨0⟩)
+    (modifiers : Modifiers := {}) (publish : Bool := true) : EvilDriver :=
+  let published := if publish then evilPublished driver else driver
+  match published.model.display.scenes.back?.bind (·.views.find? (·.id == view)) with
+  | some shown =>
+    let pointer : Pointer :=
+      { action := .wheel delta, x := Float.ofNat (shown.rect.x + 1)
+        y := Float.ofNat (shown.rect.y + 1), button := none, modifiers }
+    (published.feed { event := .pointer pointer, stamp := 0 }).1
+  | none => published
+
 /-- The placeholder texts of the folds of view 0 in the last scene `driver`
 published. -/
 def evilSceneFolds (driver : EvilDriver) : Option (List String) :=

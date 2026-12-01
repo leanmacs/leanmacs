@@ -455,6 +455,38 @@ def exChecks : List Check :=
                 promptEcho refused == Ex.noArgument "q" && !refused.stopped &&
                   !refused.loop.state.quitting },
         { name :=
+            "the ex name q! while a file's buffer is modified stops the driver and writes nothing: no save is pending and the file's bytes are as loaded"
+          run :=
+            pure <|
+              match exNoteOpen with
+              | none => false
+              | some opened =>
+                let path := inFiles "note.txt"
+                let (left, _) := fedTo opened ([.commit "x"] ++ exLine "q!")
+                left.stopped && left.pending.isEmpty && (heldFile left).bind (·.saving) == none &&
+                  bytesOf left path == some FileCases.noteBytes &&
+                  (showing left).map (·.buffer.isModified) == some true },
+        { name :=
+            "w and then q! with the save not yet finished stops the driver at once, with the save's job still pending"
+          run :=
+            pure <|
+              match exNoteOpen with
+              | none => false
+              | some opened =>
+                let (saving, _) := fedTo opened ([.commit "x"] ++ exLine "w")
+                let (left, _) := fedTo saving (exLine "q!")
+                saving.pending.size == 1 && !saving.stopped && left.stopped &&
+                  left.pending.size == 1 },
+        { name := "the ex name q! with an argument says it takes none and does not stop the driver"
+          run :=
+            pure <|
+              match exNoteOpen with
+              | none => false
+              | some opened =>
+                let (refused, _) := fedTo opened ([.commit "x"] ++ exLine "q! now")
+                promptEcho refused == Ex.noArgument "q!" && !refused.stopped &&
+                  !refused.loop.state.quitting },
+        { name :=
             "criterion 2 on the models: the ex name wq on a modified buffer of a file starts the save and asks to quit: the driver has not stopped while the save is not finished, and once it is finished the file holds the buffer's text and the driver has stopped"
           run :=
             pure <|

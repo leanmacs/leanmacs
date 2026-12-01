@@ -1,0 +1,7 @@
+# lean-fmt's config for this package (`mise run lean-fmt`, through
+# tools/package-set.sh fmt). The Lean files under `tests/` are no modules of
+# this package and are not built with it: the fixture Lake project the
+# wiring check runs the real `lake serve` on, whose `Main.lean` holds a type
+# error on purpose. Everything else is checked with the defaults, as the
+# core is.
+exclude = ["tests/**"]

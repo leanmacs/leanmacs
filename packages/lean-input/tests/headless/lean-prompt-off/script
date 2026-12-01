@@ -1,0 +1,36 @@
+# A prompt opened from a buffer whose method is toggled off types `\to` as
+# typed (docs/design/keymaps-and-modes.md, "Which buffers and prompts start
+# with a method on"), under the Vim scheme with no config. `arrows.lean` is
+# copied to `@DIR@` (LeanInputTest.FixtureSupport) and opened by `:e`, its
+# path committed.
+reload
+settle
+resize 640 480
+key : Semicolon shift
+commit e @DIR@/arrows.lean
+key <Enter> Enter -
+join
+
+# The Lean buffer started with `lean` on; the toggle turns it off.
+run toggle-input-method
+scene
+
+# The search prompt takes the buffer's method, off: `\to` is its text, with
+# no preedit.
+key / Slash -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+scene
+
+# <Escape> cancels it, and the buffer is as it was.
+key <Escape> Escape -
+scene
+
+# The ex line follows the same rule.
+key : Semicolon shift
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+scene
+key <Escape> Escape -

@@ -57,7 +57,8 @@ refusal: an `Except ProcessError`, a value, which the job matches on.
 `Process.runWithin` does so under a time limit, and `Process.runWithInput`
 also feeds the child its standard input, then end of file, as a filter
 does (`packages/shell/Shell.lean`); `Process.runHead` keeps only the head of what a
-fed child writes, and ends it there. `Process.start` starts a streaming child, which the job then reads
+fed child writes, and ends it there; `Process.runEnds` keeps the head and the
+tail of each stream past its limit, and lets the child run to its end. `Process.start` starts a streaming child, which the job then reads
 (`Process.read`, a delivery of lines or bytes at a time), writes to
 (`Process.write`, `Process.writeLine`) and closes the input of
 (`Process.closeInput`). A cancelled job's child is killed, with its process
@@ -710,6 +711,17 @@ refusal. `Editor/Process.lean` has the rules. -/
 def Process.runHead (command : Process.Command) (input : ByteArray) (limit : Nat) (time : Nat) :
     JobM (Except ProcessError Process.Head) := do
   Process.request (.runHead (← Process.prepared command) input limit time)
+
+/-- Runs `command` to its end as `Process.run` does, keeping the ends of each
+stream past `limit`: the child is not killed there, both streams are read
+to their end, and the reply is `Process.Ends.over` with how it ended and
+each stream's first and last `min ends limit` bytes and how many it wrote,
+instead of a refusal. It has no time limit. The child gets the environment
+its layers give it (`Process.prepared`). `Editor/Process.lean` has the
+rules. -/
+def Process.runEnds (command : Process.Command) (limit ends : Nat) :
+    JobM (Except ProcessError Process.Ends) := do
+  Process.request (.runEnds (← Process.prepared command) limit ends)
 
 /-- Starts `command` as a streaming child, as `streaming` says, and waits for
 it to start: the child, named for this job, or why it was refused. The child

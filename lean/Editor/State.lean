@@ -7,8 +7,10 @@ import Editor.File
 import Editor.Floating
 import Editor.Fold
 import Editor.GeneratedView
+import Editor.InputMethod.Composing
 import Editor.Invocation
 import Editor.JumpList
+import Editor.KeyCapture
 import Editor.Language.Grammar.Answer
 import Editor.Layout
 import Editor.Link
@@ -606,7 +608,12 @@ A prompt is a request for one string, with a text to show beside the input
 - **The minibuffer is a buffer and a window of the state.** The buffer is
   in the next slot, over a text the asking command made, with a name no
   buffer has (`Prompt.bufferName`, made free by `freeName`) and the major
-  mode `Prompt.mode`. The window is in `windows`, with a new view id. So
+  mode `Prompt.mode`. It starts with the asking buffer's input method, its
+  value under `InputMethod.bufferLocal` copied as it is (on, off, or none),
+  and with no other local, so a prompt opened from a buffer whose method is
+  on composes with it and a toggle in the prompt reaches only the prompt
+  (`docs/design/keymaps-and-modes.md`, "Input methods"). The window is in
+  `windows`, with a new view id. So
   what works on a buffer and a window works on them with no rule of its
   own: a committed text is inserted there, the loop keeps and restores
   its markers and its history, and the scene has its view.
@@ -616,7 +623,9 @@ A prompt is a request for one string, with a text to show beside the input
   stands there. A view id in the list was set aside: the open prompt would
   then be in two places that an invariant must keep in step.
 - `openPrompt` adds the buffer and the window, records the prompt with the
-  focused view as its asker, focuses the new view and hands it back. It
+  focused view as its asker, focuses the new view and hands it back. The
+  buffer takes the asker's buffer's `InputMethod.bufferLocal` entry, if it
+  has one, and no other local. It
   refuses, with the state as it was, `alreadyOpen` and the open prompt's
   view while one is open, `noWindow` when the focused view has no window
   to ask from (the state with nothing in it), and `notItsText` for a
@@ -775,6 +784,29 @@ candidate list with no typed text (`EditorState.keyHints`, a
   the category `key` (`KeyHintList.category`), handed their listing with
   nothing chosen.
 
+
+## A key capture
+
+At most one key capture (`EditorState.capture`, a `KeyCapture`,
+`Editor/KeyCapture.lean`): a keymap that takes every key of one view while
+that view is focused, which the loop walks ahead of the input scheme
+(`Editor/Loop.lean`, "Key captures"). A package's menu sets one on its own
+float (`ViewId.capture`, `Editor/Api.lean`).
+
+- **Set on a view of the frame.** `setCapture` puts it in place of the one
+  there was, and is refused `noSuchWindow`, the state as it was, for a view
+  that is no window of the tab in view. `releaseCapture` drops it, and is
+  never refused.
+- **Read lazily** (`captureFor? view`): it holds for `view` only while it is
+  that view's and the view is still a window of the frame. So a capture
+  whose view was closed, by `closeFloats`, `removeWindow` or any other
+  path, counts as none, and no close path needs to drop it; a view's id is
+  never used again, so no later window picks it up. The minibuffer's view
+  is in no tab, so while a prompt asked from the captured view is focused,
+  the capture does not hold, and it holds again once the focus is back.
+- **Rolled back with the rest.** It is a field of the state, so a command
+  that sets one and then fails leaves the capture as it was.
+
 ## Buffers
 
 - `addBuffer` gives a new buffer the next slot. It refuses `nameTaken` for
@@ -908,14 +940,18 @@ candidate list with no typed text (`EditorState.keyHints`, a
   message). Unlike `markdown` no rich-text write drops them, since none
   claims to describe the buffer's whole text; they live as long as the
   buffer, in process, and are never encoded.
-- A buffer may have a **gutter** (`Buffer.gutter`, set by `setGutter`,
-  which refuses `noSuchBuffer`): marks, each a byte range of its text at
-  the gutter's revision with a short text and a face, which every window
-  of it draws in a column `Buffer.Gutter.width` points wide before its text
-  (`paddingOf`). Unlike spans they follow the edits made since: a view
-  carries them to the revision it shows through the text's log
-  (`Gutter.marksOf`). The version-control gutter is their owner
-  (`packages/version-control/VersionControl/Gutter.lean`).
+- A buffer may have **layers** (`Buffer.layers`, each set whole by its
+  owner with `setLayer`, which refuses `noSuchBuffer`): at most one for
+  each owner, each holding spans and gutter marks as byte ranges of its
+  text at the layer's revision, and a priority. Every window of a buffer
+  with a layer draws a column `Buffer.Layer.width` points wide before its
+  text (`paddingOf`), whatever its marks. Unlike `Buffer.spans`, a layer
+  follows the edits made since: a view carries it to the revision it shows
+  through the text's log (`Layer.spansOf`, `Layer.marksOf`,
+  `Editor/Layer.lean`), and draws one mark a row, the higher priority's
+  first. Version control is one owner
+  (`packages/version-control/VersionControl/Gutter.lean`), and the
+  package `lsp`'s diagnostics another.
 
 ### Excerpt buffers
 
@@ -1081,6 +1117,10 @@ A command asks the editor to quit, and the editor quits once it can
 - **The editor leaves** (`EditorState.leaves`) when it was asked to quit,
   no buffer has unsaved changes, and no save is in flight. The loop asks
   after each scene and says stop (`Editor/Loop.lean`, "Quit").
+- **A quit that discards leaves at once** (`EditorState.discarding`, set
+  with `quitting` by `StateRequest.quitDiscarding`): `q!`'s. It leaves
+  with unsaved changes and with a save in flight, and neither place below
+  withdraws it. Only a restart handing the session over holds it back.
 - **A quit that cannot go ahead is withdrawn**, in two places, so that a
   quit that was waiting for a save is not left to fire at some later
   save:
@@ -1094,6 +1134,8 @@ A command asks the editor to quit, and the editor quits once it can
     was refused, so `settleQuit` alone would let the editor leave with
     the save's refusal unseen. The state does not keep which save a quit
     waits for: any save that is refused withdraws it.
+
+  A quit that discards is withdrawn in neither place.
 - **The system's quit is remembered until it is answered**
   (`EditorState.systemQuit`), set by the loop when the system asks
   (`Event.quitRequested`) before it runs `quit`. `answerSystemQuit` answers
@@ -1147,7 +1189,20 @@ generation it is told, to resolve the tree of the buffer's language
   title (`EditorState.title`) is its buffer's name, so it does not become
   the minibuffer's while a prompt is typed into.
 - The preedit is the text an input method is composing in the focused
-  window; `none` when it is composing nothing.
+  window; `none` when it is composing nothing. Two sources write it: an
+  input method of the operating system (`Event.preedit`) and one the
+  editor runs itself (`composing`, `Editor/InputMethod.lean`). While
+  `composing` is `some` the preedit is the editor's method's: an event of
+  the system's method drops the composition first, and the system turning
+  composition off leaves it (`Editor/Loop.lean`, "Input methods"). Each
+  composes only from keys the other did not see, so at most one composes
+  at a time, and the later writer wins.
+- `composing` is the composition of the input method the editor runs, if
+  one is in progress (`InputMethod.Composing`): the view and the method's
+  own state, which the core never reads. `composed` is a one-shot, as
+  `retyped` is: what the method's command answered the key with
+  (`InputMethod.compose`), which the loop carries out once the command has
+  run to its end.
 - No ambient context: a handler is given the window it acts on and its
   buffer, as a `Target`, never "the current buffer".
 - `EditorState.none` is an editor with no buffer and no window. It is not
@@ -1252,7 +1307,7 @@ and moving are `Editor/JumpList.lean`'s and `Editor/Jumps.lean`'s.
 | Something a command asks the loop to hand its host once it has run to its end (a job to start or cancel, an invocation to run next, a reload, a theme) | A field of `EditorState.Outbox` (`Editor/State/Outbox.lean`, "Where a new entry goes"), which the loop empties whole after each command |
 | What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
 | What the host knew at start (the working directory, the home, the state directory, how the run was launched, its package set) | A field of `EditorState` beside `workingDirectory`, `home`, `stateDirectory`, `launch` and `packageSet`, set once by `hostedBy` |
-| The whole editor, set and read on its own (the scroll margin, the pending key prefix, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
+| The whole editor, set and read on its own (the scroll margin, the pending key prefix, the key capture, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
 | What the last publish was handed or measured, or drew itself (the row heights, the padding, when the tab bar shows, the tab bar's and the candidate list's views) | A field of `EditorState`, set by a publish (`Loop.publish`, `Editor/Loop.lean`) |
 | What a reconciler of the loop keeps in step after each publish (the files followed for auto-reload, the gutter's tracked files and watched repositories, the open prompt's job keys, the session's journals) | A field of `EditorState` beside `following`, `tracked`, `refWatches`, `completionKeys` and `restore`, written by that reconciler; its type plain data here, or in a leaf module this one imports (`Editor/Restore/Kept.lean`) |
 | One checkout or one codebase (compilation state, command history) | A value in a workspace's or a project's store (`Workspace.Table`) |
@@ -1375,20 +1430,28 @@ structure Buffer.Excerpts where
   entries : Array Buffer.ExcerptEntry := #[]
   deriving DecidableEq, Repr
 
-/-- A buffer's gutter: the marks its views draw in a gutter column, as byte
-ranges of its text at `revision` ("Buffers", in the module docs). Its owner
-sets it; a view carries the marks to the revision it shows through the
-text's log (`Gutter.marksOf`, `Editor/Gutter.lean`). -/
-structure Buffer.Gutter where
-  /-- The revision of the text the marks are ranges of. -/
+/-- One owner's layer of a buffer: spans drawn over its text and marks drawn
+in its gutter column, as byte ranges of its text at `revision` ("Buffers",
+in the module docs). Its owner sets it whole; a view carries it to the
+revision it shows through the text's log (`Layer.spansOf`,
+`Layer.marksOf`, `Editor/Layer.lean`). -/
+structure Buffer.Layer where
+  /-- Who sets it: a buffer has at most one layer of each owner. -/
+  owner : String
+  /-- The revision of the text its spans and marks are ranges of. -/
   revision : Nat
-  /-- The marks. -/
+  /-- The spans, each with a face, drawn after the buffer's own spans. -/
+  spans : Array Decoration := #[]
+  /-- The marks, drawn in the gutter column. -/
   marks : Array GutterMark := #[]
+  /-- Its priority: on a row two layers mark, the higher one's mark is drawn,
+  and its spans are drawn over a lower one's. -/
+  priority : Nat := 0
   deriving DecidableEq, Repr
 
 /-- The width of a gutter column, in points: a named constant of policy, the
-padding of a window whose buffer has a gutter (`EditorState.paddingOf`). -/
-def Buffer.Gutter.width : Nat :=
+padding of a window whose buffer has a layer (`EditorState.paddingOf`). -/
+def Buffer.Layer.width : Nat :=
   12
 
 /-- A buffer: a text and what the editor keeps about it. -/
@@ -1453,9 +1516,10 @@ structure Buffer where
   /-- For an excerpt buffer, what its edits reached ("Excerpt buffers", in
   the module docs); `none` for any other buffer. -/
   excerpts : Option Buffer.Excerpts := none
-  /-- Its gutter, which every window of it draws in a column before its text
-  ("Buffers", in the module docs); `none`, no column, by default. -/
-  gutter : Option Buffer.Gutter := none
+  /-- Its layers, at most one of each owner, whose marks every window of it
+  draws in a column before its text ("Buffers", in the module docs); none,
+  no column, by default. -/
+  layers : Array Buffer.Layer := #[]
   /-- Its marks, Vim's lowercase marks: each letter with the anchor marker
   of its text it is held by ("The jump list and marks", in the module
   docs). No letter is here twice. -/
@@ -2285,8 +2349,17 @@ structure EditorState where
   frame : Frame
   /-- The echo area's text. -/
   echo : String := ""
-  /-- The text an input method is composing in the focused window, if any. -/
+  /-- The text an input method is composing in the focused window, if any:
+  the editor's own method's while `composing` is `some`, and otherwise the
+  operating system's. -/
   preedit : Option String := none
+  /-- The composition of the input method the editor runs, if one is in
+  progress (`Editor/InputMethod.lean`). -/
+  composing : Option InputMethod.Composing := none
+  /-- What the input method's command answered the key it was handed with
+  (`InputMethod.compose`), which the loop has not yet carried out: a
+  one-shot, as `retyped` is. -/
+  composed : Option InputMethod.Outcome := none
   /-- The id the next new window gets, unless a window already has one as
   great: an id is never used again. -/
   nextView : Nat := 1
@@ -2308,6 +2381,10 @@ structure EditorState where
   each and never used again, so a delay armed for hints since closed
   fires for nothing. -/
   keyHintGeneration : Nat := 0
+  /-- The key capture, if one is set ("A key capture", in the module docs):
+  it holds only while its view is focused and still a window of the frame
+  (`captureFor?`). -/
+  capture : Option KeyCapture := none
   /-- What commands typed in place of typed text, each with its view, in
   order, which the loop has not yet told the input scheme: backspace
   characters for the cells a command removed, then what it inserted, as the
@@ -2316,6 +2393,10 @@ structure EditorState where
   /-- Whether a command asked the editor to quit ("Quit", in the module
   docs). -/
   quitting : Bool := false
+  /-- Whether the quit asked was `q!`'s, one that discards ("Quit", in the
+  module docs): the editor leaves with unsaved changes and without waiting
+  for a save in flight, and nothing withdraws it. -/
+  discarding : Bool := false
   /-- Whether the system asked the program to quit and has not been
   answered (`Event.quitRequested`; "Quit", in the module docs). -/
   systemQuit : Bool := false
@@ -2775,6 +2856,24 @@ def candidateSheet? (state : EditorState) : Option (Completion.Sheet × Nat) :=
   | none, some session => some (session.sheet, session.tallest)
   | none, none => state.hinting?.map fun hints => (hints.sheet, hints.tallest)
 
+/-- The key capture that holds for `view` ("A key capture", in the module
+docs): the state's, when it is `view`'s and `view` is a window of the frame;
+none otherwise. -/
+def captureFor? (view : ViewId) (state : EditorState) : Option KeyCapture :=
+  state.capture.filter fun capture => capture.view == view && state.frame.contains view
+
+/-- `state` with `capture` as its key capture, in place of the one it had.
+Refused, with the state unchanged, with `noSuchWindow` for a view that is
+no window of the frame. -/
+def setCapture (capture : KeyCapture) (state : EditorState) :
+    Except LayoutRefusal Unit × EditorState :=
+  if state.frame.contains capture.view then (.ok (), { state with capture := some capture })
+  else (.error (.noSuchWindow capture.view), state)
+
+/-- `state` with no key capture. Never refused. -/
+def releaseCapture (state : EditorState) : EditorState :=
+  { state with capture := none }
+
 /-- `state` with its key hints due, when they are of `generation`: a delay
 that fires for hints since closed, or for others, changes nothing. -/
 def keyHintsDue (generation : Nat) (state : EditorState) : EditorState :=
@@ -2911,6 +3010,19 @@ minibuffer's view have none. -/
 def dividers (state : EditorState) : Array Rect :=
   state.carved.2
 
+/-- The window under the point `(x, y)` of the frame, in the frame's
+physical pixels: the last view of `rects` whose rectangle holds it, so in
+drawing order a float over a tile wins, leaving out the minibuffer's view,
+which is no window. A point on a divider is held by no rectangle, since the
+dividers are carved out of the tiles (`Layout.carve`), and the tab bar's and
+the candidate list's views are not among `rects`, so a point in any of them
+answers none. A pointer's position comes as a `Float`; flooring it to whole
+pixels is the caller's. -/
+def windowAt? (state : EditorState) (x y : Nat) : Option ViewId :=
+  let minibuffer := state.minibufferView?
+  (state.rects.reverse.find? fun (view, rect) => some view != minibuffer && rect.holds x y).map
+    (·.1)
+
 /-- How far the frame's bottom row, where the echo and a prompt are drawn,
 is inset from the frame's left and right edges, in points: the frame
 padding, and at least the window's corner clearance outside fullscreen, so
@@ -2983,9 +3095,9 @@ def paddingOf (state : EditorState) (id : ViewId) : Padding :=
       let top := if (state.rect? id).any (·.y == 0) then state.topInset else 0
       let gutter :=
         if
-            ((state.window? id).bind fun window =>
-                (state.buffer? window.buffer).bind (·.gutter)).isSome then
-          Buffer.Gutter.width
+            ((state.window? id).bind fun window => state.buffer? window.buffer).any
+              (!·.layers.isEmpty) then
+          Buffer.Layer.width
         else 0
       { across := state.padding, down := state.padding, top, gutter }
 
@@ -3508,16 +3620,20 @@ def isSaving (state : EditorState) : Bool :=
   state.buffers.any fun slot => slot.any (·.file.any (·.saving.isSome))
 
 /-- Whether the editor leaves ("Quit", in the module docs): a command asked
-it to quit, no buffer has unsaved changes, no save is in flight, and no
-restart is handing the session over (`Restore.Kept.handing`). -/
+it to quit, no restart is handing the session over
+(`Restore.Kept.handing`), and either the quit discards (`discarding`) or no
+buffer has unsaved changes and no save is in flight. -/
 def leaves (state : EditorState) : Bool :=
-  state.quitting && state.unsaved.isNone && !state.isSaving && state.restore.handing.isNone
+  state.quitting && state.restore.handing.isNone &&
+    (state.discarding || (state.unsaved.isNone && !state.isSaving))
 
 /-- `state` with a quit that cannot go ahead withdrawn: asked to quit while
-a buffer has unsaved changes, it is no longer asked. Any other state is as
-it was. -/
+a buffer has unsaved changes, it is no longer asked, unless the quit
+discards (`discarding`). Any other state is as it was. -/
 def settleQuit (state : EditorState) : EditorState :=
-  if state.quitting && state.unsaved.isSome then { state with quitting := false } else state
+  if state.quitting && !state.discarding && state.unsaved.isSome then
+    { state with quitting := false }
+  else state
 
 /-- Whether the system's quit is to be answered now, and `state` with it
 answered ("Quit", in the module docs): when the system asked and the editor
@@ -3656,8 +3772,9 @@ def endSave (id : BufferId) (snapshot : SnapshotId) (stamp : Option File.Stamp)
                 history := buffer.history.markSaved saving.state }
             | none => { buffer with file := some { file with saving := none } }
           -- A save that was refused wrote nothing: a quit that waited for
-          -- it is withdrawn ("Quit", in the module docs).
-          let state := if stamp.isNone then { state with quitting := false } else state
+          -- it is withdrawn, unless it discards ("Quit", in the module docs).
+          let state :=
+            if stamp.isNone && !state.discarding then { state with quitting := false } else state
           changeBuffer id (fun _ => ((), ended)) state
 
 /-- Records what a check of the buffer `id`'s file found ("A buffer's file",
@@ -3936,12 +4053,24 @@ def changeGutter (change : GutterChange) (state : EditorState) : EditorState :=
         state.refWatches.map fun watch =>
           if watch.root == root then { watch with refused := true } else watch }
 
-/-- Sets the gutter of the buffer `id`, or takes it away with `none`
-("Buffers", in the module docs). Refused with `noSuchBuffer` for a buffer
-there is none of. -/
-def setGutter (id : BufferId) (gutter : Option Buffer.Gutter) (state : EditorState) :
+/-- Sets the layer of `owner` of the buffer `id` to `layer`, replacing that
+owner's layer whole, or takes it away with `none` ("Buffers", in the module
+docs). A new owner's layer goes after the others. Refused with
+`noSuchBuffer` for a buffer there is none of. -/
+def setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
-  changeBuffer id (fun buffer => ((), { buffer with gutter })) state
+  changeBuffer id
+    (fun buffer =>
+      let layers :=
+        match layer with
+        | none => buffer.layers.filter (·.owner != owner)
+        | some layer =>
+          let layer := { layer with owner }
+          if buffer.layers.any (·.owner == owner) then
+            buffer.layers.map fun was => if was.owner == owner then layer else was
+          else buffer.layers.push layer
+      ((), { buffer with layers }))
+    state
 
 /-- The read-only buffer over the text `text` that refuses an edit whose
 changed ranges, in the text before it, start at `starts`, with its name
@@ -4992,8 +5121,10 @@ def located (spots : Array (ViewId × Option Display.Spot)) (state : EditorState
 over `text`, whose history is `history`, with the minibuffer's mode
 (`Prompt.mode`) and a name no buffer has (`Prompt.bufferName`, made free),
 and a window on it, with a new view id and `scroll` and `selection` as its
-markers. The prompt is recorded with `label`, `continuation` and the
-focused view as its asker; the new view is focused and handed back; and
+markers. The buffer starts with the asking buffer's value under
+`InputMethod.bufferLocal`, if it has one, and no other local. The prompt is
+recorded with `label`, `continuation` and the focused view as its asker;
+the new view is focused and handed back; and
 the echo is cleared, as Vim clears it: the prompt takes the bottom row. The
 window list is as it was. Refused, with the state unchanged, with `alreadyOpen`,
 and its view, while a prompt is open, with `noWindow` when the focused view
@@ -5016,7 +5147,13 @@ def openPrompt (label : String) (continuation : Invocation) (text : TextId) (his
             state.buffers.push
               (some
                 { name := state.freeName Prompt.bufferName, text, history
-                  major := some Prompt.mode })
+                  major := some Prompt.mode
+                  -- The asker's input method, on or off, as it is: the
+                  -- prompt starts with it, and a toggle in the prompt
+                  -- writes only the minibuffer's buffer.
+                  locals :=
+                    ((state.buffer? asker.buffer).bind fun buffer =>
+                        buffer.locals.find? (·.1 == InputMethod.bufferLocal)).toArray })
           windows :=
             state.windows.push { id := view, buffer := ⟨state.buffers.size⟩, scroll, selection }
           frame := { state.frame with focused := view }
@@ -5057,16 +5194,19 @@ a zoom has that edge and in the stack otherwise, and `float` a float
 anchored to the frame, of the rule's share, pinned when the rule says,
 and `newTab` the only window of a new tab after the one in view
 (`WindowSpot.tab`). The window that shows the buffer already is looked
-for in the tab in view only. `focus` is the caller's
-default: the fallback's focus when no rule matches. -/
+for in the tab in view only. `focus` and `fallback` are the caller's
+defaults: the fallback's focus and target when no rule matches, so a
+fallback of `edge side` under a layout with no edge there opens in the
+stack too. -/
 def displaying (state : EditorState) (rules : Array DisplayRule) (buffer : BufferId)
-    (asking : ViewId) (opener : String) (focus : Bool := true) : Displaying × Bool :=
+    (asking : ViewId) (opener : String) (focus : Bool := true)
+    (fallback : DisplayTarget := .stack) : Displaying × Bool :=
   let held := state.buffer? buffer
   let facts : DisplayRule.Facts :=
     { name := (held.map (·.name)).getD ""
       modes := (held.map fun buffer => buffer.major.toList ++ buffer.minors.toList).getD []
       opener }
-  let rule := DisplayRule.choose rules facts focus
+  let rule := DisplayRule.choose rules facts focus fallback
   match state.frame.all.find? fun view => (state.window? view).any (·.buffer == buffer) with
   | some view => (.shown view, rule.focus)
   | none =>
@@ -5408,6 +5548,12 @@ def retakeAtPoint (text : String) (state : EditorState) :
 (`retyped`). -/
 def retype (view : ViewId) (text : String) (state : EditorState) : EditorState :=
   { state with retyped := state.retyped.push (view, text) }
+
+/-- Records what the input method's command answered the key it was handed
+with (`composed`), in place of what it answered before, for the loop to
+carry out. -/
+def compose (outcome : InputMethod.Outcome) (state : EditorState) : EditorState :=
+  { state with composed := some outcome }
 
 end EditorState
 

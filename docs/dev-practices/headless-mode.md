@@ -420,6 +420,8 @@ edits, undoes, repeats and scrolls with no config.
 | `repeat` | `.` | Makes the last change again at the cursor, with the text typed in it. A count before `.` replaces the change's count. It runs the command that is registered under the change's name when `.` is pressed, so config's command of that name is what it replays. Run by its name, which hands it no change, it gives up. |
 | `scroll-down`, `scroll-up` | `C-d`, `C-u`, in normal state and the visual states | Scrolls the view and moves the cursor by half the rows the view fits, or by a count of rows. The cursor keeps its column. At the text's end the last row stays the last row shown and the cursor goes on to the last line. |
 | `scroll-page-down`, `scroll-page-up` | `C-f`, `C-b` | The same, by the rows the view fits, or a count of that many. |
+| `pointer-set-cursor` | `<PrimaryPress>`, a click of the primary button (`pointer press primary …`) | Focuses the window clicked and puts its cursor at the click: on the line's last character past its end in normal state, after it in insert state, which it keeps, and ending a visual selection in normal state. It cancels a count or an operator typed before it, records no jump, keeps no wanted column and is no change `.` repeats. Run by its name, with no click, it gives up. |
+| `wheel-scroll-down`, `wheel-scroll-up` | `<WheelDown>` and `<WheelUp>`, a turn of the mouse wheel or a trackpad's scroll (`wheel lines …`, `wheel pixels …`) | Scrolls the window under the pointer, which keeps the focus where it was, by the rows the wheel turned: three a notch, or config's `wheelRows`, and a trackpad's pixels in rows of the default face's line height. Its cursor stays unless the scroll leaves it outside the scroll margin; then it is pulled to the nearest row that holds the margin, at its own x, and rested by the state's rule. At the text's start going up, or where its last row is shown going down, nothing changes. It cancels a count or an operator typed before it, and is no change `.` repeats; in insert state it restarts the change. Run by its name, with no wheel, it gives up. |
 | `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | `z t`, `z z`, `z b` | Scrolls the view so that the cursor's row is the first row shown, the middle one or the last. The cursor does not move. |
 
 **Scrolling needs a frame with a height.** The headless frame is made 0 by
@@ -591,7 +593,9 @@ timers.
 | `highlights` | Waits as `settle` does, then for the library to deliver the tree of the snapshot the focused view of the last scene shows (`Progress.focused`), a wait in the library, never for time, then has the editor thread print `highlights <view>: <face> <start>..<stop> …`: the captures over the whole text of the view's buffer's highlights query (its resolved tree's), each capture's face by the mode's mapping, faceless ones left out (`Highlight.capturedFaces`). It prints `highlights <view>: none` for a buffer with no syntax tree or a text the library has not attached, which it does not wait for, and `highlights: no focused view` when the last scene has none (or none was published) and `highlights: the focused view's snapshot is not published` when the table of snapshots holds none of its id, each in place of the faces. An attached text whose tree is not delivered within the run's patience is a hang: its hang line, with the line number, and the run fails (`Failure.undelivered`). The library tells these apart, never the time a wait took. Anything after it is refused. Its subject is the library's real parse, so a fixture whose script holds it is refused stepped; the install check reads it (`on-demand-checks.md`, "A package's grammar, installed, on demand"). |
 | `abort` | Ends the process at once with the status 134 and no shutdown, as an abort would, once what was printed is flushed: no job is cancelled and no file request waited for. It is not the signal SIGABRT, which on a macOS desktop raises the crash reporter. |
 | `restarted [<seconds>]` | Waits, for up to 30 seconds, or for up to the seconds given, until the loop has ended with the session handed over (a `:restart` the script asked for): the script stops in this process, which prints `restart: the session is handed over`, shuts down and execs the plan. The next process, started with `--resume`, runs the script from the line after. With no hand-over within the wait, the run fails, naming the line, and with seconds, them, in milliseconds. |
-| `key <logical> <physical> <modifiers>` | Sends a press of a key, with no text, as the window would report it: through the library's window input, in order with what was asked before. `<logical>` is one character (`a`) or a named key in angle brackets (`<Escape>`, a W3C UI Events `key` name); `<physical>` is a W3C UI Events `code` (`KeyA`) or `-`; `<modifiers>` is `shift`, `control`, `alt` and `super` joined with `+`, or `-`. The editor prints `key arrived:` with the three. The editor loop steps the key through its input scheme, and runs the command a completed sequence is bound to. |
+| `key <logical> <physical> <modifiers>` | Sends a press of a key, with no text, as the window would report it: through the library's window input, in order with what was asked before. `<logical>` is one character (`a`), `SPC` for the space character `" "` (what a window reports for Space, as the key notation writes it), or a named key in angle brackets (`<Escape>`, a W3C UI Events `key` name; `<Space>` is the named key, not the character); `<physical>` is a W3C UI Events `code` (`KeyA`) or `-`; `<modifiers>` is `shift`, `control`, `alt` and `super` joined with `+`, or `-`. The editor prints `key arrived:` with the three. The editor loop steps the key through its input scheme, and runs the command a completed sequence is bound to. |
+| `pointer <action> <button> <x> <y> <modifiers>` | Sends a pointer event as the window would report it, the same way as `key`. `<action>` is `press`, `drag` or `release` (a wheel is refused, naming the three and the `wheel` directive); `<button>` is `primary`, `secondary`, `middle`, `back`, `forward` or a number; `<x>` and `<y>` are whole numbers of the frame's physical pixels; `<modifiers>` are as `key` takes them. The editor prints `pointer arrived:` with the event. A primary press over a window's text is stepped through the input scheme as the key `<PrimaryPress>` for that window, and the command it is bound to runs there with the position under the pointer; every other pointer event changes nothing (`lean/Editor/Loop.lean`, "A pointer press"). |
+| `wheel <lines\|pixels> <dx> <dy> <x> <y> <modifiers>` | Sends a wheel as the window would report it, with no button, the same way as `key`: in `lines`, a mouse's notches, or `pixels`, a trackpad's, by `<dx>` across and `<dy>` down, each a signed decimal (an optional `-`, digits, and an optional `.` and digits), a negative `<dy>` bringing later rows into view; at `<x>` and `<y>`, whole numbers of the frame's physical pixels; with `<modifiers>` as `key` takes them. A unit that is neither, a delta that is no signed decimal and a bad modifier are refused, each naming what it expects. The editor prints `pointer arrived: wheel <lines\|pixels> <dx>,<dy> - <x>,<y> <modifiers>`. A wheel over a window that turns a whole row is stepped as `<WheelDown>` or `<WheelUp>` for that window, and the command it is bound to runs there with the rows (`lean/Editor/Loop.lean`, "A wheel"). |
 | `commit <text>` | Sends the rest of the line, trimmed, as an input method's composition would end with it, the same way as `key`. The editor loop inserts it at the focused window's cursors where the view takes typed text: under the Vim scheme, in insert state and in the minibuffer. In normal state it is dropped. A `commit` with no text is refused. |
 | `resize <width> <height>` | Sends a resize of the frame to that many physical pixels across and down, at a scale of 1, the same way as `key`. The next scene's frame has that size and its views are laid out in it. Anything but two numbers is refused. Until a script resizes, the frame is 0 by 0, no view shows a row, and nothing scrolls (above). |
 | `scene` | Prints the last scene the editor loop published: the frame, then each view and the text its snapshot holds, then, for a view that has any, a line `decorations <view>: <face> <start>..<stop> ...` (the matches of the last search, in `search-match`), and after each view its status line: the mode line's left fields, then ` \| ` and its right ones, each with its face, its text and its padding. Under the default order that is the view's Vim state as a badge, its buffer's name, a modified mark while the buffer is modified, a changed mark while a check has found its file changed on disk, and the directory its file was opened in, then its line:col and its position. While a prompt is open the minibuffer's view is printed after the windows', with the prompt text as its status line. |
@@ -605,20 +609,20 @@ $ ../packages/.lake/build/bin/editor headless "$(lean --print-prefix)" .lake/bui
 reload 1: installed, 2 files, 1 commands
 run greet: ok
 run missing: no such command
-commands: move normal visual visual-line insert append insert-line-start append-line-end self-insert operate select-object delete-char put-after put-before open-below open-above undo redo repeat scroll-down scroll-up scroll-page-down scroll-page-up scroll-line-to-top scroll-line-to-center scroll-line-to-bottom insert-delete-backward insert-delete-word-backward insert-newline insert-tab insert-left insert-right insert-up insert-down clipboard-cut clipboard-copy clipboard-paste select-all jump-backward jump-forward set-mark ex quit save-and-quit reload-config toggle-fullscreen minimise-window window-split window-split-vertically window-new window-close window-quit window-only window-focus-left window-focus-down window-focus-up window-focus-right window-focus-next window-focus-previous window-focus-top window-focus-bottom window-focus-last window-exchange window-rotate window-rotate-back window-balance window-taller window-shorter window-wider window-narrower window-zoom window-promote window-demote window-main-more window-main-fewer window-edge-left window-edge-bottom window-edge-top window-edge-right window-float tab-new tab-close tab-next tab-previous tab-switch tab-rename tab-move-right tab-move-left tab-select-1 tab-select-2 tab-select-3 tab-select-4 tab-select-5 tab-select-6 tab-select-7 tab-select-8 tab-select-9 load-theme restore-modes restart restart-abandon package-install package-remove package-update package-build-started package-build-output open-file save-buffer edit-file reload-buffer auto-reload-mode switch-buffer list-buffers close-buffer workspace-current find-file-in-workspace find-file-in-project find-file-in-another-workspace project-search project-search-found project-search-symbol project-search-visit working-set-add working-set-open working-set-visit working-set-remove working-set-note working-set-refresh shell-command shell-filter keyboard-quit vc-status vc-status-refresh vc-status-visit vc-status-toggle vc-status-stage vc-status-unstage vc-show vc-stage-hunk vc-unstage-hunk vc-commit vc-commit-accept vc-commit-abort vc-worktrees vc-worktrees-refresh vc-worktrees-visit vc-review vc-review-refresh vc-review-keep vc-review-revert vc-review-since vc-log vc-log-visit vc-log-refresh vc-blame vc-blame-visit vc-gutter-moved minibuffer-accept minibuffer-cancel minibuffer-next minibuffer-previous minibuffer-insert minibuffer-delete-backward minibuffer-delete-to-start minibuffer-ask minibuffer-candidates execute-command search-bindings compile compile-command recompile compile-confirm kill-compilation compilation-output next-error previous-error compile-goto-error compile-visit at-point-complete at-point-next at-point-previous at-point-tab at-point-backtab at-point-return at-point-quit at-point-triggered at-point-paused greet
+commands: move normal visual visual-line insert append insert-line-start append-line-end self-insert operate select-object delete-char put-after put-before open-below open-above undo redo repeat scroll-down scroll-up scroll-page-down scroll-page-up scroll-line-to-top scroll-line-to-center scroll-line-to-bottom insert-delete-backward insert-delete-word-backward insert-newline insert-tab insert-left insert-right insert-up insert-down clipboard-cut clipboard-copy clipboard-paste select-all jump-backward jump-forward set-mark ex quit save-and-quit reload-config toggle-fullscreen minimise-window window-split window-split-vertically window-new window-close window-quit window-only window-focus-left window-focus-down window-focus-up window-focus-right window-focus-next window-focus-previous window-focus-top window-focus-bottom window-focus-last window-exchange window-rotate window-rotate-back window-balance window-taller window-shorter window-wider window-narrower window-zoom window-promote window-demote window-main-more window-main-fewer window-edge-left window-edge-bottom window-edge-top window-edge-right window-float tab-new tab-close tab-next tab-previous tab-switch tab-rename tab-move-right tab-move-left tab-select-1 tab-select-2 tab-select-3 tab-select-4 tab-select-5 tab-select-6 tab-select-7 tab-select-8 tab-select-9 load-theme restore-modes restart restart-abandon package-install package-remove package-update package-build-started package-build-output open-file save-buffer edit-file reload-buffer auto-reload-mode switch-buffer list-buffers close-buffer workspace-current find-file-in-workspace find-file-in-project find-file-in-another-workspace project-search project-search-found project-search-symbol project-search-visit working-set-add working-set-open working-set-visit working-set-remove working-set-note working-set-refresh shell-command shell-filter keyboard-quit transient-open transient-infix transient-option transient-suffix transient-quit vc-status vc-status-refresh vc-status-visit vc-status-toggle vc-status-stage vc-status-unstage vc-status-discard vc-status-discard-confirm vc-status-next vc-status-previous vc-status-parent vc-dispatch vc-show vc-stage-hunk vc-unstage-hunk vc-commit vc-commit-accept vc-commit-abort vc-commit-amend vc-commit-reword vc-commit-extend vc-commit-fixup vc-commit-squash vc-commit-fixup-pick vc-commit-transient vc-fetch-upstream vc-fetch-elsewhere vc-fetch-all vc-fetch-pick vc-fetch-transient vc-pull-upstream vc-pull-transient vc-push-upstream vc-push-elsewhere vc-push-pick vc-push-transient vc-branch-checkout vc-branch-create-checkout vc-branch-create vc-branch-rename vc-branch-delete vc-branch-set-upstream vc-branch-pick vc-branch-delete-force vc-branch-transient vc-stash-both vc-stash-index vc-stash-worktree vc-stash-apply vc-stash-pop vc-stash-drop vc-stash-message vc-stash-drop-confirm vc-stash-transient vc-worktrees vc-worktrees-refresh vc-worktrees-visit vc-review vc-review-refresh vc-review-keep vc-review-revert vc-review-since vc-log vc-log-visit vc-log-refresh vc-blame vc-blame-visit vc-gutter-moved minibuffer-accept minibuffer-cancel minibuffer-next minibuffer-previous minibuffer-insert minibuffer-delete-backward minibuffer-delete-to-start minibuffer-ask minibuffer-candidates execute-command search-bindings compile compile-command recompile compile-confirm kill-compilation compilation-output next-error previous-error compile-goto-error compile-visit at-point-complete at-point-next at-point-previous at-point-tab at-point-backtab at-point-return at-point-quit at-point-triggered at-point-paused greet
 text 0: ""
 text 1: "hello, world"
 spawn count: job 1
 job 1 count: ok
-commands: move normal visual visual-line insert append insert-line-start append-line-end self-insert operate select-object delete-char put-after put-before open-below open-above undo redo repeat scroll-down scroll-up scroll-page-down scroll-page-up scroll-line-to-top scroll-line-to-center scroll-line-to-bottom insert-delete-backward insert-delete-word-backward insert-newline insert-tab insert-left insert-right insert-up insert-down clipboard-cut clipboard-copy clipboard-paste select-all jump-backward jump-forward set-mark ex quit save-and-quit reload-config toggle-fullscreen minimise-window window-split window-split-vertically window-new window-close window-quit window-only window-focus-left window-focus-down window-focus-up window-focus-right window-focus-next window-focus-previous window-focus-top window-focus-bottom window-focus-last window-exchange window-rotate window-rotate-back window-balance window-taller window-shorter window-wider window-narrower window-zoom window-promote window-demote window-main-more window-main-fewer window-edge-left window-edge-bottom window-edge-top window-edge-right window-float tab-new tab-close tab-next tab-previous tab-switch tab-rename tab-move-right tab-move-left tab-select-1 tab-select-2 tab-select-3 tab-select-4 tab-select-5 tab-select-6 tab-select-7 tab-select-8 tab-select-9 load-theme restore-modes restart restart-abandon package-install package-remove package-update package-build-started package-build-output open-file save-buffer edit-file reload-buffer auto-reload-mode switch-buffer list-buffers close-buffer workspace-current find-file-in-workspace find-file-in-project find-file-in-another-workspace project-search project-search-found project-search-symbol project-search-visit working-set-add working-set-open working-set-visit working-set-remove working-set-note working-set-refresh shell-command shell-filter keyboard-quit vc-status vc-status-refresh vc-status-visit vc-status-toggle vc-status-stage vc-status-unstage vc-show vc-stage-hunk vc-unstage-hunk vc-commit vc-commit-accept vc-commit-abort vc-worktrees vc-worktrees-refresh vc-worktrees-visit vc-review vc-review-refresh vc-review-keep vc-review-revert vc-review-since vc-log vc-log-visit vc-log-refresh vc-blame vc-blame-visit vc-gutter-moved minibuffer-accept minibuffer-cancel minibuffer-next minibuffer-previous minibuffer-insert minibuffer-delete-backward minibuffer-delete-to-start minibuffer-ask minibuffer-candidates execute-command search-bindings compile compile-command recompile compile-confirm kill-compilation compilation-output next-error previous-error compile-goto-error compile-visit at-point-complete at-point-next at-point-previous at-point-tab at-point-backtab at-point-return at-point-quit at-point-triggered at-point-paused greet
+commands: move normal visual visual-line insert append insert-line-start append-line-end self-insert operate select-object delete-char put-after put-before open-below open-above undo redo repeat scroll-down scroll-up scroll-page-down scroll-page-up scroll-line-to-top scroll-line-to-center scroll-line-to-bottom insert-delete-backward insert-delete-word-backward insert-newline insert-tab insert-left insert-right insert-up insert-down clipboard-cut clipboard-copy clipboard-paste select-all jump-backward jump-forward set-mark ex quit save-and-quit reload-config toggle-fullscreen minimise-window window-split window-split-vertically window-new window-close window-quit window-only window-focus-left window-focus-down window-focus-up window-focus-right window-focus-next window-focus-previous window-focus-top window-focus-bottom window-focus-last window-exchange window-rotate window-rotate-back window-balance window-taller window-shorter window-wider window-narrower window-zoom window-promote window-demote window-main-more window-main-fewer window-edge-left window-edge-bottom window-edge-top window-edge-right window-float tab-new tab-close tab-next tab-previous tab-switch tab-rename tab-move-right tab-move-left tab-select-1 tab-select-2 tab-select-3 tab-select-4 tab-select-5 tab-select-6 tab-select-7 tab-select-8 tab-select-9 load-theme restore-modes restart restart-abandon package-install package-remove package-update package-build-started package-build-output open-file save-buffer edit-file reload-buffer auto-reload-mode switch-buffer list-buffers close-buffer workspace-current find-file-in-workspace find-file-in-project find-file-in-another-workspace project-search project-search-found project-search-symbol project-search-visit working-set-add working-set-open working-set-visit working-set-remove working-set-note working-set-refresh shell-command shell-filter keyboard-quit transient-open transient-infix transient-option transient-suffix transient-quit vc-status vc-status-refresh vc-status-visit vc-status-toggle vc-status-stage vc-status-unstage vc-status-discard vc-status-discard-confirm vc-status-next vc-status-previous vc-status-parent vc-dispatch vc-show vc-stage-hunk vc-unstage-hunk vc-commit vc-commit-accept vc-commit-abort vc-commit-amend vc-commit-reword vc-commit-extend vc-commit-fixup vc-commit-squash vc-commit-fixup-pick vc-commit-transient vc-fetch-upstream vc-fetch-elsewhere vc-fetch-all vc-fetch-pick vc-fetch-transient vc-pull-upstream vc-pull-transient vc-push-upstream vc-push-elsewhere vc-push-pick vc-push-transient vc-branch-checkout vc-branch-create-checkout vc-branch-create vc-branch-rename vc-branch-delete vc-branch-set-upstream vc-branch-pick vc-branch-delete-force vc-branch-transient vc-stash-both vc-stash-index vc-stash-worktree vc-stash-apply vc-stash-pop vc-stash-drop vc-stash-message vc-stash-drop-confirm vc-stash-transient vc-worktrees vc-worktrees-refresh vc-worktrees-visit vc-review vc-review-refresh vc-review-keep vc-review-revert vc-review-since vc-log vc-log-visit vc-log-refresh vc-blame vc-blame-visit vc-gutter-moved minibuffer-accept minibuffer-cancel minibuffer-next minibuffer-previous minibuffer-insert minibuffer-delete-backward minibuffer-delete-to-start minibuffer-ask minibuffer-candidates execute-command search-bindings compile compile-command recompile compile-confirm kill-compilation compilation-output next-error previous-error compile-goto-error compile-visit at-point-complete at-point-next at-point-previous at-point-tab at-point-backtab at-point-return at-point-quit at-point-triggered at-point-paused greet
 text 0: ""
 text 1: "hello, world"
 text 2: "counted 42"
 ```
 
 Text 0 is the scratch buffer's: the editor loop makes its frame, and that
-buffer, for the first command it runs. Evil's forty-one, from `move` to
-`set-mark`, the ex line's four, from `ex` to `reload-config`, the frame's
+buffer, for the first command it runs. Evil's forty-four, from `move` to
+`wheel-scroll-up`, the ex line's four, from `ex` to `reload-config`, the frame's
 two, `toggle-fullscreen` and `minimise-window`, the window and tab
 commands, `load-theme`, and the rest to `package-build-output` are the
 core's commands; the default packages' follow, in the order they
@@ -1810,6 +1814,47 @@ view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, pad
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 ```
 
+A twenty-fifth, `tests/headless/click/`, shows a click (mouse support's
+phase 2) on the config in `tests/headless/click/config`, which sets
+nothing, under the Vim scheme that ships. Its `script` types `hello`, a
+line feed and `ab`, splits with `C-w v` (view 0 at `0,0 318x464`, view 1
+at `320,0 320x464`, focused), and sends `pointer` lines at the centres of
+characters of the recorder's cells of 8 by 16 with a padding of 8 (row
+`r`, column `c` of view 0 is centred on `(12 + 8c, 16 + 16r)`): a press on
+the unfocused view focuses it with its cursor on the character, one past
+a line's end rests on its last character in normal state and after it in
+insert state, one in visual state ends the selection in normal state, one
+after `d` or a count cancels it, and a secondary press, a release, a drag
+and presses on a status row and on the divider change nothing. Its
+`tab-bar-script` presses on the tab bar's view of a second tab, which
+changes nothing; its `scrolled-script` types ten lines in a frame of 640
+by 128, whose view shows five, so the view is scrolled to `l5`, and
+presses on its first row, which puts the cursor on `l5`, not `l0`: the
+press is read from the view's scroll anchor; and its `rebind-script`, on
+`rebind-config`, which binds `<PrimaryPress>` to `window-close`, presses
+over the unfocused view, which closes it: the press runs what it is bound
+to, on the window under the pointer. Each output must be exactly its
+expected file (`expected`, `tab-bar-expected`, `scrolled-expected`,
+`rebind-expected`).
+
+A twenty-sixth, `tests/headless/wheel/`, shows the mouse wheel and the
+trackpad (mouse support's phase 3) under the Vim scheme that ships. Each
+of its scripts types twenty lines, `l0` to `l19`, in a frame of 640 by 208,
+whose view, `0,0 640x192`, shows ten rows, and sends `wheel` lines at
+`(100, 50)` over view 0 and `(400, 50)` over view 1 of a split. Its
+`script`, on `config`, which sets nothing: a notch up at the text's start
+changes nothing; 16 pixels scroll one row; a notch down moves the anchor
+three rows and pulls the cursor from above to the first row shown; pixels
+of 10 and 5 scroll nothing and 2 more scroll one row, and after a key 15
+more scroll nothing; and a notch over the unfocused view of a split
+scrolls it, the focus staying. Its `margin-script`, on `margin-config`,
+whose `<F5>` sets the scroll margin to two: a notch from the text's start
+pulls the cursor to the third row shown, and in a split two notches over
+the unfocused view scroll it, the second pulling its cursor, the focus
+staying. Its `notch-script`, on `notch-config`, which sets `wheelRows 1`:
+one notch scrolls one row. Each output must be exactly its expected file
+(`expected`, `margin-expected`, `notch-expected`).
+
 Two more fixtures are on a file, and so on a script that cannot be checked
 in whole: the file port takes absolute paths only. Each is a template in
 which `@FILE@` stands for the file's path, and the fixture harness runs it
@@ -2295,7 +2340,14 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   `packages/execute-command/tests/headless/command-prompt` and
   `packages/binding-search/tests/headless/binding-search`, written on the
   editor with both features in the core and moved with their config's
-  import changed (`import ExecuteCommand`, `import BindingSearch`).
+  import changed (`import ExecuteCommand`, `import BindingSearch`). The
+  command prompt lists every registered command, and the fixture set
+  registers more than `Loop.inlineMatches` while the default set
+  registers fewer, so on one the prompt is matched by a `completion-match`
+  job and on the other inline: its script `join`s after the typed text,
+  which waits for that job or for nothing, and its setup
+  (`ExecuteCommandTest.FixtureSupport`) drops the `job ` lines, so one
+  expected file holds on both.
 - **The fixtures of the three features that moved in its phase 4 are
   their packages'**: `packages/minibuffer/tests/headless/prompt` and
   `candidates`, and `packages/at-point/tests/headless/at-point`, the
@@ -2325,10 +2377,11 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   one on a stepped stage, the child the stage's process fake
   (`CompileTest.compileHostChecks`).
 - **The conversation's fixture is `acp`'s**:
-  `packages/acp/tests/headless/conversation`, in which `:e` opens the
-  working directory's marker, `:agent-start` starts a session in its
-  workspace, the view's cursor at the start of the input region,
-  `:agent-prompt Read notes.txt.` and an `advance 50` past the
+  `packages/acp/tests/headless/conversation`, in which `:e` opens a text
+  file beside the working directory's marker (a text file of no language,
+  so `lsp`, also in the fixture set, follows no buffer), `:agent-start`
+  starts a session in its workspace, the view's cursor at the start of the
+  input region, `:agent-prompt Read notes.txt.` and an `advance 50` past the
   session job's pause show the reply, the tool call with its final diff
   (its rows are in the buffer under a fold of the core's, which a scene
   does not print), the usage, the
@@ -2342,6 +2395,67 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   its agent's child the process fake's, paused for ever, from `acp`'s. It
   is stepped only: through the CLI it would start the user's real
   `claude-agent-acp`.
+- **The server-table fixture is `lsp`'s**:
+  `packages/lsp/tests/headless/server-table`, whose config registers a
+  TOML server, `taplo lsp stdio` rooted at `taplo.toml`, beside the Lean
+  server `lsp` ships. `:e notes.toml` and an `advance 50` past the session
+  job's pause start that command in the working directory and check the
+  session, which `:lsp-sessions` says; `:e Main.lean` then starts Lean's
+  `lake serve` there, a second session; and `:bd` twice ends both, so
+  `:lsp-sessions` says `none`. Its service is `lsp-api`'s fake over the
+  canonical script, from `lsp-api`'s fixture support, and its servers'
+  children the process fake's, paused for ever, from `lsp`'s, which also
+  lays out the working directory's files. It is stepped only: through the
+  CLI it would start the user's real `taplo` and `lake serve`.
+- **The transient's fixture is `transient-menu`'s**:
+  `packages/transient-menu/tests/headless/transient`, whose config defines
+  the transient `test-transient` through the interface package
+  `transient-api` (`import TransientApi`, a module of the set, which the
+  base reaches through `transient-menu`'s entry module) and binds `<F2>` to
+  it: `<F2>` opens its float, listing each key, its description and its
+  value; `- s` toggles the switch to on; `- o` asks `An option: `, and the
+  answer `v` is shown in its row with the focus back on the float; `x` runs
+  config's recorder with exactly `[--switch, --option=v]`, closes the float
+  and gives the focus back; reopening shows those values; `- s` and
+  `<Escape>` run nothing and keep them, as the next opening shows; `z`
+  says `z: not bound in test-transient` with the menu open; and `q`
+  closes it.
+- **`vc-dispatch`'s fixture is `version-control`'s**:
+  `packages/version-control/tests/headless/vc-dispatch`, whose setup is the
+  package's fixture support (`VersionControlTest.FixtureSupport`): a
+  repository `@DIR@/r` with no commit yet, `a.txt` added and changed since
+  and `b.txt` untracked, so the `.git` marker finds its workspace and the
+  gutter tracks nothing. `:e` opens `a.txt`, `vc-status` shows the status
+  and the cursor goes to `a.txt`'s Unstaged row; `SPC m ?`, run from the
+  binding search as its keys would run, opens the `vc-dispatch` float
+  listing its ten commands; and `s` stages `a.txt`, the float closes, and
+  the status read after the stage shows `a.txt` staged alone. Each read is
+  followed by `vc-status-recent`, the read of `HEAD`'s recent commits and
+  the remotes, which finds no commit and no remote, so the buffer draws no
+  Recent commits section and says nothing. Its git
+  answers are built from version control's command lines and the
+  repository model, the read after the stage answered only once the stage
+  has run (`Process.Script.after`), as real git's was when the CLI made its
+  expected file, run in a repository made with `mktemp -d
+  /private/tmp/vc-dispatch.XXXXXXXX`.
+- **`vc-push`'s fixture is `version-control`'s too**:
+  `packages/version-control/tests/headless/vc-push`, whose setup is the
+  same support's (`FixtureSupport.pushProcesses`): a repository with
+  commits, `main` one commit ahead of its upstream `main` of `origin`, a
+  bare repository beside it. A born repository's file would be tracked by
+  the gutter, whose watch a `join` would wait on for good, so `:e` opens
+  `a.txt` through `@DIR@/link`, a link to the repository in the CLI's run:
+  its path is not under the workspace's root, which git's finder names with
+  links resolved, and the gutter tracks nothing. `vc-status` shows the
+  upstream line, ahead 1, and the Unpushed section; `SPC m P`, run from the
+  binding search, opens the push transient's float; and `u` pushes to the
+  upstream: the push is said, and the status read after it shows the
+  branch even with its upstream and no Unpushed section. Its git answers
+  are the finder's in the link and the repository model's, every answer
+  after the push the model's own once the push has started
+  (`Process.Script.after`), the ids those real git gave the commits made
+  with a fixed author and time, as the script's comment says, in a
+  repository made with `mktemp -d /private/tmp/vc-push.XXXXXXXX`.
 - **An editor without the compile package**: a host of the core alone is
   handed no package, so it has nothing of the compile mode and `compile`
   as an ex name is not bound there (`ModelTest.packageChecks` and

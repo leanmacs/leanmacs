@@ -108,6 +108,14 @@ which opens it. Keys that are a value, shared by another module or built as
 chords, are bound with `bindKeys`, which makes the binding `bindKey` makes
 of the same keys written out and refuses no keys as it does.
 
+A key sequence is bound to a vocabulary motion's name with `bindMotion`
+(`Editor/Vocabulary.lean`, "A motion may be contributed"), for a motion a
+`setup` registers at the point `Vocabulary.Motion`: what the keys run is
+the input scheme's motion of that name (`InputScheme.motion`), so under the
+Vim scheme they take a count and an operator as `w` does. Its keys are
+written, expanded and refused as `bindKey`'s are, and a sequence bound as a
+motion and as a command is bound twice.
+
 A key string may be written with `<leader>` and `<localleader>`
 (`Editor/Key/Notation.lean`, "The placeholders"), and config may set the
 keys they stand for with `leaderKey` and `localLeaderKey`:
@@ -383,6 +391,12 @@ is not a delay (`keyHintDelay 0.5`, `keyHintDelay "fast"`) does not
 elaborate, a delay over a minute is refused
 (`Completion.Keys.keyHintDelayTooLong`), and so is setting it twice.
 
+Config sets how many rows a notch of the mouse wheel scrolls with
+`wheelRows 1`; with none it is 3 (`Loop.wheelRows`), and a reload changes
+it with no restart. A trackpad's pixels are not counted in notches, so it
+does not change them (`Editor/Loop.lean`, "A wheel"). 0 is refused
+(`wheelRowsZero`), and so is setting it twice.
+
 Config chooses the window layout (`layout`, `Editor/Layout.lean`), as a
 value with its parameters, the way it sets the frame padding:
 `layout (.masterStack { share := 60, side := .right })`, with main's count
@@ -574,8 +588,8 @@ for the same reasons. Two things differ, both said in
 `Editor/Config/Packages.lean`:
 
 - **A package may not set what only config chooses**: `useTheme`,
-  `modeLine`, `framePadding`, `keyHintDelay`, `layout`, `tabBar`,
-  `titleBar`, `autoReload`, `workspace`,
+  `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
+  `tabBar`, `titleBar`, `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. A package that calls one is
@@ -635,6 +649,15 @@ inductive SetupRequest where
   |
   bind (keys : List Key.Stroke) (command : String) (states : List String) (desc : Option String)
     (category : Option String)
+  /-- Bind the key sequence `keys`, as written, placeholders in place, to
+  the vocabulary motion called `motion` (`Editor/Vocabulary.lean`, "A
+  motion may be contributed"), holding in the scheme's states named in
+  `states`, or wherever the scheme holds a motion's key when it names none,
+  described by `desc` for the key hints if it is given, in the global
+  keymap. The name is looked up when the keys are typed. -/
+  |
+  bindMotion (keys : List Key.Stroke) (motion : String) (states : List String)
+    (desc : Option String)
   /-- Name the prefix `keys`, as written, placeholders in place, `name`, for
   the key hints. -/
   | prefixName (keys : List Key.Stroke) (name : String)
@@ -669,6 +692,9 @@ inductive SetupRequest where
   /-- Set how long a prefix is pending before its key hints are shown, once
   the config is installed (`Editor/Completion/Keys.lean`). -/
   | keyHintDelay (delay : Completion.Keys.Delay)
+  /-- Set how many rows a notch of the mouse wheel scrolls, once the config
+  is installed (`Editor/Loop.lean`, "A wheel"). -/
+  | wheelRows (rows : Nat)
   /-- Choose the layout the frame's windows are arranged by, once the config
   is installed (`Editor/Layout.lean`). -/
   | layout (chosen : Layout)
@@ -757,6 +783,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .keepAcrossRestart _ => Unit
   | .job .. => Unit
   | .bind .. => Unit
+  | .bindMotion .. => Unit
   | .prefixName .. => Unit
   | .leader _ => Unit
   | .localLeader _ => Unit
@@ -769,6 +796,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .modeLine _ => Unit
   | .framePadding _ => Unit
   | .keyHintDelay _ => Unit
+  | .wheelRows _ => Unit
   | .layout _ => Unit
   | .tabBar _ => Unit
   | .titleBar _ => Unit
@@ -918,6 +946,38 @@ def bindKey (keys : String) (command : String) (states : List SchemeState := [])
     ExceptT.lift
         (Program.request (port := setupPort)
           (.bind strokes command (states.map (·.name)) desc category))
+
+/-- The message a binding of no keys to the motion called `motion` is
+refused with. -/
+def motionBoundToNoKeys (motion : String) : String :=
+  s!"the motion `{motion}` is bound to no keys"
+
+/-- Binds the key sequence the key string `keys` names to the vocabulary
+motion called `motion`, which a package's or config's `setup` registers at
+the point `Vocabulary.Motion` (`Editor/Vocabulary.lean`, "A motion may be
+contributed"). The name is looked up when the keys are typed, as a
+command's is. What the keys are bound to is the input scheme's to say
+(`InputScheme.motion`): under the Vim scheme a motion's key, which takes a
+count, is an operator's target and holds where typing is not text, and
+under a scheme that composes no motions nothing. With `states`, the
+binding holds only in the scheme's states named there. With `desc`, the
+binding is described by it in the key hints. It is never in a prompt
+category, and never a menu item's key equivalent.
+
+Refuses the `setup` for a key string that is not keys, with the key
+parser's reason, and for one that names no keys
+(`motionBoundToNoKeys`). -/
+def bindMotion (keys : String) (motion : String) (states : List SchemeState := [])
+    (desc : Option String := none) : SetupM Unit := do
+  match Key.parseStrokes keys with
+  | .error reason =>
+    throw reason
+  | .ok [] =>
+    throw (motionBoundToNoKeys motion)
+  | .ok strokes =>
+    ExceptT.lift
+        (Program.request (port := setupPort)
+          (.bindMotion strokes motion (states.map (·.name)) desc))
 
 /-- Binds the key sequence `keys`, given as values, to the command called
 `command`, as `bindKey` binds a key string: the binding is the one `bindKey`
@@ -1203,6 +1263,22 @@ def keyHintDelay (delay : Completion.Keys.Delay) : SetupM Unit := do
     if ms > Completion.Keys.longest then
       throw (Completion.Keys.keyHintDelayTooLong ms)
   ExceptT.lift (Program.request (port := setupPort) (.keyHintDelay delay))
+
+/-- What a `setup` that sets the wheel's rows per notch to 0 is refused
+with. -/
+def wheelRowsZero : String :=
+  "the wheel's rows per notch must be at least 1"
+
+/-- Sets how many rows a notch of the mouse wheel scrolls, once the config
+is installed: `wheelRows 1` scrolls one row a notch. A config that sets none
+has the editor's 3 (`Loop.wheelRows`). A reload changes it with no restart.
+A trackpad's pixels are not counted in notches, so it does not change them
+(`Editor/Loop.lean`, "A wheel"). The editor refuses the `setup` for 0
+(`wheelRowsZero`) and for setting it twice. -/
+def wheelRows (rows : Nat) : SetupM Unit := do
+  if rows == 0 then
+    throw wheelRowsZero
+  ExceptT.lift (Program.request (port := setupPort) (.wheelRows rows))
 
 /-- Chooses the layout the frame's windows are arranged by once the config
 is installed: master-and-stack with main's share, in percent, its side and

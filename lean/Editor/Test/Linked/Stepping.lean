@@ -17,7 +17,10 @@ service's fakes once a maker has added them), one piece of their work
 of them still holds work (`unquiet`), and the loop's end that steps them
 until each job it cancelled has ended (`endCancelled`); the guard that a
 stepped run leaves the library's editor queue as it found it
-(`leavingLibraryQueue`); and the elaborator that shares one base between
+(`leavingLibraryQueue`), with the description of a queued event a failure
+gives (`describeQueued`) and the drain of the queue (`takeLibraryQueue`),
+which the real hosts' bracket (`leavingLibraryQueueReal`,
+`Editor/Test/Linked/Host.lean`) uses too; and the elaborator that shares one base between
 every host of a process (`sharing`).
 
 The kit's stage (`Editor.Test.Linked.Host`, `Stage.Fakes`, `Stage.stepped`)
@@ -118,9 +121,24 @@ def endCancelled (fakes : SteppedFakes) (cancelled : Array (Task Unit)) : IO Uni
 
 end SteppedFakes
 
+/-- An event of the library's editor queue as a failure names it: its
+source's kind and id, its kind, its code and its text. -/
+def describeQueued (event : Ffi.Event) : String :=
+  s!"{repr event.source.kind} {event.source.id} {repr event.kind} {event.code} {event.text.quote}"
+
+/-- Takes every event the library's editor queue holds off it, oldest
+first: a pull that never parks (`Ffi.takeQueued`), for a check's bracket
+while no loop pulls the queue. -/
+def takeLibraryQueue : IO (Array Ffi.Event) := do
+  let mut taken := #[]
+  for _ in [0:(← Ffi.queued .editor).toNat] do
+    let some event ← Ffi.takeQueued .editor | break
+    taken := taken.push event
+  return taken
+
 /-- The number of events the library's editor queue holds, before and after
 `body`: a stepped host's check must leave none there, where the next real
-host would take them. Throws, naming them, when the queue grew, and takes
+host's bracket would fail on them (`leavingLibraryQueueReal`). Throws, naming them, when the queue grew, and takes
 every event the queue held off it, so no later host takes them. -/
 def leavingLibraryQueue {α : Type} (body : IO α) : IO α := do
   let before ← Ffi.queued .editor
@@ -128,13 +146,8 @@ def leavingLibraryQueue {α : Type} (body : IO α) : IO α := do
   let after ← Ffi.queued .editor
   if after > before then
     -- Taken off the queue, so the failure says what they were and no later
-    -- host takes them; `takeQueued` never parks.
-    let mut held := #[]
-    for _ in [0:after.toNat] do
-      let some event ← Ffi.takeQueued .editor | break
-      held :=
-        held.push
-          s!"{repr event.source.kind} {event.source.id} {repr event.kind} {event.code} {event.text.quote}"
+    -- host takes them; `takeLibraryQueue` never parks.
+    let held := (← takeLibraryQueue).map describeQueued
     throw <|
         IO.userError
           s!"a stepped host's check posted to the library's editor queue: it held {before} events and then {after}: {held}"

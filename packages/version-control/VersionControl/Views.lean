@@ -1,5 +1,6 @@
 import Editor.Api
 import Editor.Command.Call
+import VcApi
 
 /-!
 # What the version-control buffers share
@@ -21,6 +22,11 @@ way, kept once so that no buffer's module reaches into another's for them:
 - **Showing it** (`displayFor`): where the display rules say for an opener,
   asked from the view that started the read, or from the focused one when
   that view is gone.
+- **A snapshot of a string** (`snapshotOf`): a new text holding it,
+  snapshotted, and the text released; and **a snapshot's lines**
+  (`snapshotLines`), as `LineHunk.locate` reads them. Staging a hunk
+  (`VersionControl/Stage.lean`) and the status buffer's diffs
+  (`VersionControl/Status.lean`) both locate hunks over them.
 
 Written over the editor API (`Editor/Api.lean`). `dayOf` is pinned by
 `VersionControlTest.versionControlViewsChecks` on values; the rest by the checks of
@@ -65,5 +71,20 @@ def displayFor (id : BufferId) (view : ViewId) (opener : String) (focus : Bool :
   let state ← editorState
   let asking := if (state.window? view).isSome then view else state.frame.focused
   discard <| id.display asking opener (focus := focus)
+
+/-- The text of `snapshot` as `LineHunk.locate` reads it. -/
+def snapshotLines (snapshot : SnapshotId) : TextM (Lines TextM) := do
+  return {
+      size := ← snapshot.byteLength, rows := ← snapshot.rowCount
+      rowOf := fun offset => do
+        return (← snapshot.pointOf offset).row
+      rowStart := fun row => snapshot.offsetOf ⟨row, 0⟩, slice := snapshot.slice }
+
+/-- A snapshot of a new text holding `content`, the text released. -/
+def snapshotOf (content : String) : EditorM SnapshotId := do
+  let text ← createText content
+  let snapshot ← text.snapshot
+  text.release
+  return snapshot
 
 end Editor.VersionControl

@@ -117,7 +117,13 @@
 //!    ([`Service::start_head`]), whose reader, once the stream goes past
 //!    `limit` bytes, keeps exactly the first `limit`, kills the group, and
 //!    the run comes to [`RunResult::Cut`] with them and what was read of
-//!    standard error;
+//!    standard error; and except for a run that keeps its ends
+//!    ([`Service::start_ends`]), whose readers, once a stream goes past
+//!    `limit` bytes, do not kill: each keeps its stream's first and last
+//!    `min(ends, limit)` bytes, counts what it wrote and reads it to its
+//!    end, holding at most `limit + ends` bytes of it, and the run comes
+//!    to [`RunResult::Ended`] with how the child ended and, for each
+//!    stream, all of it or its ends ([`Kept`]);
 //! 4. waits for the child, which ends what is left of its group and reaps
 //!    it ([`Child::wait`]);
 //! 5. waits for both readers to reach their stream's end, so the streams
@@ -197,7 +203,7 @@
 //!   that needs the service to have finished waits on a flush.
 
 use editor_wait::HangGuard;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
@@ -246,6 +252,36 @@ pub enum RunResult {
         /// Its standard error, as far as it was read before the group was
         /// killed.
         stderr: Vec<u8>,
+    },
+    /// A run that keeps its ends ([`Service::start_ends`]): a stream went
+    /// past the run's limit, the child was not killed, and both streams
+    /// were read to their end. A run whose streams both stay within the
+    /// limit comes to [`RunResult::Ran`].
+    Ended {
+        /// How the child ended.
+        exit: Exit,
+        /// What was kept of its standard output.
+        stdout: Kept,
+        /// What was kept of its standard error.
+        stderr: Kept,
+    },
+}
+
+/// What a run that keeps its ends kept of one stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// The stream stayed within the limit: every byte of it.
+    Whole(Vec<u8>),
+    /// The stream went past the limit: its first and last `min(ends,
+    /// limit)` bytes, which overlap when it wrote fewer than twice that,
+    /// and how many bytes it wrote in all.
+    Ends {
+        /// Its first bytes.
+        head: Vec<u8>,
+        /// Its last bytes.
+        tail: Vec<u8>,
+        /// How many bytes it wrote.
+        written: u64,
     },
 }
 
@@ -611,7 +647,10 @@ struct Inner<P: Processes> {
     #[cfg(test)]
     before_write_wait: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// Called by a streaming child's waiter once it has recorded the exit
-    /// and told `changed`. Set once, by a test.
+    /// and told `changed`, with no lock held: after the child's `wait`
+    /// (where the fake records its reap) and before the waiter removes a
+    /// cancelled child's run and ends its ticket, so a test may hold the
+    /// waiter in it. Set once, by a test.
     #[cfg(test)]
     exit_recorded: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -639,6 +678,16 @@ enum Read {
     /// More than the limit, of a stream whose head is kept: its first
     /// `limit` bytes.
     Cut(Vec<u8>),
+    /// More than the limit, of a stream whose ends are kept, read to its
+    /// end: its first and last bytes, and how many it wrote.
+    Ends {
+        /// Its first bytes.
+        head: Vec<u8>,
+        /// Its last bytes.
+        tail: Vec<u8>,
+        /// How many bytes it wrote.
+        written: u64,
+    },
     /// A read failed.
     Failed(Refusal),
 }
@@ -650,6 +699,10 @@ enum Overflow {
     Refuse,
     /// Keeps its first `limit` bytes: the run comes to [`RunResult::Cut`].
     Keep,
+    /// Keeps its first and last `min(ends, limit)` bytes, counts the rest
+    /// and reads it to its end, the child not killed: the run comes to
+    /// [`RunResult::Ended`].
+    Ends(u64),
 }
 
 /// What a run's two readers have read, shared between them and the run.
@@ -819,6 +872,19 @@ impl<P: Processes + 'static> Service<P> {
         limit: u64,
     ) -> bool {
         self.begin(id, command, input, limit, Overflow::Keep)
+    }
+
+    /// Starts `command` as the run `id`, its standard input closed, as
+    /// [`start`](Self::start) does, keeping the ends of each stream past
+    /// `limit`: the child is not killed, both streams are read to their
+    /// end, and the run comes to [`RunResult::Ended`] with each stream's
+    /// first and last `min(ends, limit)` bytes and how many it wrote. The
+    /// service holds at most `limit + ends` bytes of a stream. A run whose
+    /// streams both stay within the limit comes to [`RunResult::Ran`]. It
+    /// has no time limit: what ends a child that never stops writing is a
+    /// cancel.
+    pub fn start_ends(&self, id: u64, command: Command, limit: u64, ends: u64) -> bool {
+        self.begin(id, command, None, limit, Overflow::Ends(ends))
     }
 
     /// Starts a run, its standard output past `limit` handled as `overflow`
@@ -1135,6 +1201,17 @@ impl<P: Processes + 'static> Service<P> {
         true
     }
 
+    /// The child whose read the wait `wait` is, while that read is not yet
+    /// taken: `None` for any other wait, and for one the service does not
+    /// know. It tells a caller of [`Service::take_stream`] which child the
+    /// delivery it takes is of.
+    pub fn reading(&self, wait: u64) -> Option<u64> {
+        match self.inner.state().waits.get(&wait)? {
+            Wait::Reading(child) => Some(*child),
+            Wait::Writing(_) | Wait::Kept(_) | Wait::Flush { .. } => None,
+        }
+    }
+
     /// The reply of the wait `wait`, once: an open's, a write's, or a
     /// read's delivery, drained at the moment it is taken. `None` while it
     /// is not answered, once it was taken, and for a wait the service does
@@ -1380,7 +1457,8 @@ impl<P: Processes + 'static> Inner<P> {
     /// cancelled meanwhile, feeds it `input`, reads its streams, waits for
     /// it and says what the run came to: `None` if it was cancelled before
     /// its streams reached their end. Standard output past `limit` is
-    /// handled as `overflow` says; standard error is always refused.
+    /// handled as `overflow` says; standard error is refused, but for a run
+    /// that keeps its ends, whose streams both keep them.
     fn own(
         &self,
         id: u64,
@@ -1419,10 +1497,10 @@ impl<P: Processes + 'static> Inner<P> {
         let [out, err] = outputs;
         for (slot, output) in [out, err].into_iter().enumerate() {
             let (killed, delivered) = (Arc::clone(&child), Arc::clone(&reads));
-            let overflow = if slot == 0 {
-                overflow
-            } else {
-                Overflow::Refuse
+            let overflow = match overflow {
+                Overflow::Ends(_) => overflow,
+                Overflow::Refuse | Overflow::Keep if slot == 0 => overflow,
+                Overflow::Refuse | Overflow::Keep => Overflow::Refuse,
             };
             // The reader's thread is detached: a run that stops waiting for
             // it leaves it to end when its stream closes.
@@ -1458,10 +1536,22 @@ impl<P: Processes + 'static> Inner<P> {
         }
         let streams = [Stream::Out, Stream::Err].into_iter().zip(streams);
         let mut whole = [Vec::new(), Vec::new()];
+        let mut ends = [None, None];
         let mut failed = None;
         let mut cut = false;
         for (stream, read) in streams {
             match read {
+                Read::Ends {
+                    head,
+                    tail,
+                    written,
+                } => {
+                    ends[usize::from(stream == Stream::Err)] = Some(Kept::Ends {
+                        head,
+                        tail,
+                        written,
+                    });
+                }
                 Read::TooLarge => return Some(RunResult::OutputTooLarge { stream, limit }),
                 Read::Failed(refusal) => {
                     failed.get_or_insert(refusal);
@@ -1479,6 +1569,14 @@ impl<P: Processes + 'static> Inner<P> {
         let [stdout, stderr] = whole;
         if cut {
             return Some(RunResult::Cut { stdout, stderr });
+        }
+        if ends.iter().any(Option::is_some) {
+            let [out, err] = ends;
+            return Some(RunResult::Ended {
+                exit,
+                stdout: out.unwrap_or(Kept::Whole(stdout)),
+                stderr: err.unwrap_or(Kept::Whole(stderr)),
+            });
         }
         Some(RunResult::Ran {
             exit,
@@ -1970,7 +2068,8 @@ fn malformed(words: String) -> Refusal {
 /// Reads `output` to its end, keeping up to `limit` bytes. Past the limit,
 /// or when a read fails, it kills `child`'s group and stops: past the
 /// limit it refuses the stream, or keeps its first `limit` bytes, as
-/// `overflow` says.
+/// `overflow` says; or, for a run that keeps its ends, goes on without a
+/// kill ([`read_ends`]).
 fn read(mut output: impl Output, limit: u64, overflow: Overflow, child: &impl Child) -> Read {
     let mut kept = Vec::new();
     let mut buffer = [0; 8192];
@@ -1980,6 +2079,9 @@ fn read(mut output: impl Output, limit: u64, overflow: Overflow, child: &impl Ch
             Ok(count) => {
                 let count = count.min(buffer.len());
                 if (kept.len() as u64).saturating_add(count as u64) > limit {
+                    if let Overflow::Ends(ends) = overflow {
+                        return read_ends(output, kept, &buffer[..count], limit.min(ends), child);
+                    }
                     child.kill();
                     if overflow == Overflow::Refuse {
                         return Read::TooLarge;
@@ -1989,6 +2091,57 @@ fn read(mut output: impl Output, limit: u64, overflow: Overflow, child: &impl Ch
                     return Read::Cut(kept);
                 }
                 kept.extend_from_slice(&buffer[..count]);
+            }
+            Err(refusal) => {
+                child.kill();
+                return Read::Failed(refusal);
+            }
+        }
+    }
+}
+
+/// Reads the rest of `output` to its end, once `kept` and then `first`
+/// went past the run's limit, keeping the first and last `keep` bytes of
+/// the stream, `keep` at most the limit, and counting every byte. The
+/// child is not killed unless a read fails. It holds at most the limit
+/// and `keep` bytes.
+fn read_ends(
+    mut output: impl Output,
+    mut kept: Vec<u8>,
+    first: &[u8],
+    keep: u64,
+    child: &impl Child,
+) -> Read {
+    let keep = usize::try_from(keep).unwrap_or(usize::MAX);
+    let mut tail = VecDeque::new();
+    let push = |tail: &mut VecDeque<u8>, bytes: &[u8]| {
+        let bytes = &bytes[bytes.len().saturating_sub(keep)..];
+        let over = (tail.len() + bytes.len()).saturating_sub(keep);
+        tail.drain(..over);
+        tail.extend(bytes);
+    };
+    let mut written = (kept.len() as u64).saturating_add(first.len() as u64);
+    push(&mut tail, &kept);
+    push(&mut tail, first);
+    let from_first = keep.saturating_sub(kept.len()).min(first.len());
+    kept.truncate(keep);
+    kept.extend_from_slice(&first[..from_first]);
+    kept.shrink_to_fit();
+    let head = kept;
+    let mut buffer = [0; 8192];
+    loop {
+        match output.read(&mut buffer) {
+            Ok(0) => {
+                return Read::Ends {
+                    head,
+                    tail: tail.into(),
+                    written,
+                };
+            }
+            Ok(count) => {
+                let count = count.min(buffer.len());
+                written = written.saturating_add(count as u64);
+                push(&mut tail, &buffer[..count]);
             }
             Err(refusal) => {
                 child.kill();
@@ -2833,6 +2986,94 @@ mod tests {
         assert!(!fake.alive(child) && !fake.alive(child + 1));
         assert!(completed.try_recv().is_err());
         assert_eq!(service.take(6), None);
+    }
+
+    /// `count` bytes that never repeat within 251 of each other, so a head
+    /// or a tail taken from the wrong place is seen.
+    fn patterned(count: usize) -> Vec<u8> {
+        (0..count).map(|at| (at % 251) as u8).collect()
+    }
+
+    #[test]
+    fn an_ends_run_past_its_limit_keeps_the_first_and_last_bytes_of_each_stream_and_its_child_runs_to_its_end()
+     {
+        // The tail spans several of the reader's 8192-byte reads, and the
+        // pipe holds less than the child writes: a kill at the limit would
+        // end it before it wrote the rest, as signal 9.
+        let (out, err) = (patterned(20_000), patterned(300));
+        let fake = FakeProcesses::scripted([(
+            command("x"),
+            Ok(Script::ends(Exit::Code(3))
+                .stdout(out.clone())
+                .stderr(err.clone())
+                .pipe_capacity(4096)),
+        )]);
+        let (service, completed) = service(&fake);
+
+        assert!(service.start_ends(1, command("x"), 100, 7));
+
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(1));
+        assert_eq!(
+            service.take(1),
+            Some(RunResult::Ended {
+                exit: Exit::Code(3),
+                stdout: Kept::Ends {
+                    head: out[..7].to_vec(),
+                    tail: out[out.len() - 7..].to_vec(),
+                    written: 20_000,
+                },
+                stderr: Kept::Ends {
+                    head: err[..7].to_vec(),
+                    tail: err[err.len() - 7..].to_vec(),
+                    written: 300,
+                },
+            })
+        );
+        assert_eq!(fake.record().killed, []);
+        let child = fake.record().spawned[0].0;
+        assert_eq!(fake.record().children[&child].input, Input::Closed);
+        assert!(flushed(&service, &completed));
+    }
+
+    #[test]
+    fn an_ends_run_within_its_limit_comes_to_ran() {
+        let fake = FakeProcesses::scripted([(
+            command("x"),
+            Ok(Script::ends(Exit::Code(1)).stdout("0123").stderr("ab")),
+        )]);
+        let (service, completed) = service(&fake);
+
+        assert!(service.start_ends(1, command("x"), 4, 2));
+
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(1));
+        assert_eq!(service.take(1), Some(ran(Exit::Code(1), b"0123", b"ab")));
+        assert_eq!(fake.record().killed, []);
+    }
+
+    #[test]
+    fn an_ends_run_keeps_ends_no_longer_than_its_limit() {
+        let fake = FakeProcesses::scripted([(
+            command("x"),
+            Ok(Script::ends(Exit::Code(0)).stdout("0123456789").stderr("e")),
+        )]);
+        let (service, completed) = service(&fake);
+
+        assert!(service.start_ends(1, command("x"), 3, 100));
+
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(1));
+        assert_eq!(
+            service.take(1),
+            Some(RunResult::Ended {
+                exit: Exit::Code(0),
+                stdout: Kept::Ends {
+                    head: b"012".to_vec(),
+                    tail: b"789".to_vec(),
+                    written: 10,
+                },
+                stderr: Kept::Whole(b"e".to_vec()),
+            })
+        );
+        assert_eq!(fake.record().killed, []);
     }
 }
 
@@ -4051,6 +4292,78 @@ mod streaming {
                 == [true, true])
         );
         assert!(completed.try_recv().is_err());
+    }
+
+    /// Holds `service`'s streaming waiters in `exit_recorded`, after the
+    /// fake's reap and before the run's removal: the receiver is told as
+    /// each one enters, and each waits there until the sender is told or
+    /// dropped.
+    fn holding_exit(service: &Service<FakeProcesses>) -> (Receiver<()>, mpsc::Sender<()>) {
+        let (began, entered) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let began = Mutex::new(began);
+        let gate = Mutex::new(gate);
+        let hook: Box<dyn Fn() + Send + Sync> = Box::new(move || {
+            began
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .send(())
+                .ok();
+            gate.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv()
+                .ok();
+        });
+        assert!(service.inner.exit_recorded.set(hook).is_ok(), "set once");
+        (entered, release)
+    }
+
+    #[test]
+    fn a_cancelled_streaming_child_is_held_until_its_waiter_removes_it_and_a_flush_waits_for_the_removal()
+     {
+        let fake = FakeProcesses::scripted([(
+            command("x"),
+            Ok(Script::ends(Exit::Code(0))
+                .stdout("Content-Length: 2\r\n\r\nhi")
+                .hold(Hold::UntilKilled)),
+        )]);
+        let (service, completed) = service(&fake);
+        let (entered, release) = holding_exit(&service);
+        opened(
+            &service,
+            &completed,
+            5,
+            command("x"),
+            lines_with(Input::Closed, ROOMY),
+        );
+        let child = fake.record().spawned[0].0;
+
+        assert!(service.cancel(5));
+        // The waiter is in the hook, past the fake's reap and before the
+        // run's removal, every run.
+        assert_eq!(editor_wait::recv(&entered, DEADLINE), Ok(()));
+        // Read while held, asserting only after the release, so a failure
+        // cannot leave the service's drop waiting on the held waiter.
+        let reaped = fake.record().reaped;
+        let during = service.held(5);
+        let asked = service.flush(FLUSH);
+        let early = completed.try_recv().ok();
+        drop(release);
+
+        // The fake has reaped the child, but the service still holds its
+        // run: a wait on the reap is a wait on a step inside the service's
+        // work. Written first with the wait on the fake's reap
+        // (`fake.until(.. reaped == [child])`) and `held(5) == None` after
+        // it, this failed every run with `Some(false)`.
+        assert_eq!(reaped, [child]);
+        assert!(during.is_some(), "held while its waiter is held");
+        // The flush, the service's own completion, comes only once the
+        // waiter has removed the run.
+        assert!(asked, "the flush's id is free");
+        assert_eq!(early, None, "not completed while the waiter is held");
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(FLUSH));
+        assert_eq!(service.held(5), None);
+        assert_eq!(service.pending(), 0);
     }
 
     #[test]

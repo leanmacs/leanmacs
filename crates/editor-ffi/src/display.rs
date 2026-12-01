@@ -61,6 +61,12 @@
 //! - where a position is drawn in a view ([`editor_ffi_display_spot`]):
 //!   whether the view shows it, then its x, its y and its row's height,
 //!   in whole pixels;
+//! - the position at a point of a view ([`editor_ffi_display_hit`]), the
+//!   spot's inverse, which a click lands on: one word, the position, the
+//!   point in whole pixels from the view's top left, its padding included,
+//!   hit at the pixel's centre, with the same view, blocks and folds as a
+//!   spot
+//!   ([`Layout::position_at`]);
 //! - how wide a run is in its faces ([`editor_ffi_display_measure`]): one
 //!   word, its width in whole points rounded up ([`Layout::measure`]),
 //!   which is what Lean computes a view's align-to stops from. The run
@@ -95,9 +101,22 @@
 //! ([`editor_ffi_display_frame_rows`]), for tests.
 //!
 //! Pixels cross as whole numbers, as Lean's are; a goal x is passed back
-//! rounded down, and so are a spot's x and y, while its row's height is
-//! rounded up, so a float placed below the row never covers any of it. What the answers are is layout's rule, pinned by
-//! `editor-layout`'s tests; this module converts and forwards.
+//! rounded down, and a spot's row's height rounded up, so a float placed
+//! below the row never covers any of it. A spot's x and y and a hit's
+//! point cross by one rule, so the two agree where layout's edges are
+//! fractions of a pixel, as a real font's advances and line heights and a
+//! padding at a scale are: **a whole pixel belongs to what holds its
+//! centre.** A hit asks at the centre of the pixel it is handed, `x + ½`
+//! and `y + ½` (`centre`), and a spot's x and y are the first pixels
+//! whose centres are at or past its left edge and its row's top, each edge
+//! rounded to the nearest pixel, a half down (`first_pixel`). So the
+//! position at a position's spot is that position for every position a
+//! view shows, at any scale, as long as a character is a pixel wide and a
+//! row a pixel tall; flooring each edge instead would hand the first pixel
+//! of a box whose edge is 7.5 to the character before it. With every edge
+//! whole, as in cells at scale 1, both are the plain pixel. What the
+//! answers are is layout's rule, pinned by `editor-layout`'s tests; this
+//! module converts and forwards.
 //!
 //! One lock is held for a call. Lean calls the display from the editor
 //! thread only, so it is never contended there; it is a lock because a
@@ -109,7 +128,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use editor_layout::Layout;
 use editor_layout::face::FaceDef;
 use editor_layout::frame::{Frame, Heights};
-use editor_layout::query::{Around, Moved, QueryError, RowRange, Spot};
+use editor_layout::query::{Around, Moved, Point, QueryError, RowRange, Spot};
 use editor_layout::scene::{
     Block, Changes, Decoration, Fold, Padding, Scene, TextKey, TextRef, TextSpans,
 };
@@ -260,6 +279,21 @@ trait Lays: Send {
         position: usize,
         around: Around<'_>,
     ) -> Result<Option<Spot>, QueryError>;
+    /// [`Layout::position_at_with_blocks`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "it stands for `Layout::position_at_with_blocks`, whose arguments it takes one for one"
+    )]
+    fn position_at(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError>;
     /// [`Layout::heights`].
     fn heights(&mut self) -> Heights;
     /// [`Layout::define`].
@@ -316,6 +350,19 @@ where
         around: Around<'_>,
     ) -> Result<Option<Spot>, QueryError> {
         Layout::spot_with_blocks(self, text, width, height, padding, anchor, position, around)
+    }
+
+    fn position_at(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError> {
+        Layout::position_at_with_blocks(self, text, width, height, padding, anchor, point, around)
     }
 
     fn heights(&mut self) -> Heights {
@@ -602,12 +649,64 @@ impl Display {
         )
     }
 
+    /// The position of `snapshot` at the point `x`, `y` (whole pixels from
+    /// the view's top left, its padding included, each pixel hit at its
+    /// centre) of a view `width` pixels
+    /// wide and `height` tall, padded `padding` points, with `around`'s
+    /// blocks between its rows and its folds each one row, that shows from
+    /// `anchor` ([`Layout::position_at_with_blocks`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the view's geometry and the point, each as the C function is handed it"
+    )]
+    pub fn position_at(
+        &self,
+        snapshot: &Snapshot,
+        width: u64,
+        height: u64,
+        padding: Padding,
+        anchor: usize,
+        x: u64,
+        y: u64,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError> {
+        self.layout().position_at(
+            &text_ref(snapshot),
+            width as f32,
+            height as f32,
+            padding,
+            anchor,
+            Point {
+                x: centre(x),
+                y: centre(y),
+            },
+            around,
+        )
+    }
+
     /// How wide `block`'s text is in its decorations' faces over the
     /// default face, in whole points ([`Layout::measure`]), at the scale
     /// the display lays out at. Its `before` is not looked at.
     pub fn measure(&self, block: &Block) -> u32 {
         self.layout().measure(&block.text, &block.decorations)
     }
+}
+
+/// The first whole pixel from `edge` (in pixels, a fraction or not) whose
+/// centre is at or past it: `edge` rounded to the nearest pixel, a half
+/// down, and 0 for one before 0. A spot's x and y cross as this, so the
+/// pixel they name is the first whose centre the spot's box holds, which
+/// is a pixel `centre` hits that box at (the module docs).
+fn first_pixel(edge: f32) -> u64 {
+    (edge.max(0.0) - 0.5).ceil().max(0.0) as u64
+}
+
+/// The centre of the whole pixel `pixel`, which is the point a hit asks
+/// at: a pixel is the character's whose drawn box holds its centre, so a
+/// box's edge between two pixels gives each of them to the box that
+/// covers more of it (the module docs).
+fn centre(pixel: u64) -> f32 {
+    pixel as f32 + 0.5
 }
 
 /// The `u32` of a padding in points, the largest for one no `u32` holds.
@@ -1076,7 +1175,8 @@ pub unsafe extern "C" fn editor_ffi_display_move(
 /// between its rows and the folds that `fold_words` and `fold_text` spell
 /// ([`decode_folds`]) each one row ([`Display::spot`]): four words,
 /// whether the view shows it (1 or 0), then the x and the y of it from the
-/// view's top left, rounded down, and its row's height, rounded up (all 0
+/// view's top left, each the first pixel whose centre is at or past the
+/// edge (`first_pixel`), and its row's height, rounded up (all 0
 /// when it is not shown); or with [`DisplayStatus::BadPosition`], which
 /// also refuses block or fold words that spell none.
 ///
@@ -1126,8 +1226,8 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
         |spot, writer| match spot {
             Some(spot) => {
                 writer.word(1);
-                writer.word(spot.x.max(0.0).floor() as u64);
-                writer.word(spot.y.max(0.0).floor() as u64);
+                writer.word(first_pixel(spot.x));
+                writer.word(first_pixel(spot.y));
                 writer.word(spot.height.max(0.0).ceil() as u64);
             }
             None => {
@@ -1136,6 +1236,66 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
                 }
             }
         },
+    );
+    // SAFETY: the caller guarantees `out` is writable.
+    unsafe { out.write(raw) };
+}
+
+/// Fills `out` with the position of `snapshot` at the point `x`, `y`, in
+/// whole pixels from the view's top left, its padding included, each
+/// pixel hit at its centre (`centre`), of a view
+/// `width` pixels wide and `height` tall, padded as for
+/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
+/// and the folds as for [`editor_ffi_display_spot`]
+/// ([`Display::position_at`]): one word, the position; or with
+/// [`DisplayStatus::BadPosition`], which also refuses block or fold words
+/// that spell none.
+///
+/// # Safety
+///
+/// As [`editor_ffi_display_rows`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn editor_ffi_display_hit(
+    display: *const Display,
+    snapshot: *const Snapshot,
+    width: u64,
+    height: u64,
+    across: u64,
+    down: u64,
+    top: u64,
+    gutter: u64,
+    anchor: usize,
+    x: u64,
+    y: u64,
+    block_words: *const u8,
+    block_words_len: usize,
+    block_text: *const u8,
+    block_text_len: usize,
+    fold_words: *const u8,
+    fold_words_len: usize,
+    fold_text: *const u8,
+    fold_text_len: usize,
+    out: *mut RawWords,
+) {
+    // SAFETY: the caller guarantees both handles are live.
+    let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    let padding = Padding {
+        gutter: points(gutter),
+        ..Padding::new(points(across), points(down), points(top))
+    };
+    // SAFETY: the caller guarantees the blocks' and the folds' buffers.
+    let blocks = unsafe { blocks_of(block_words, block_words_len, block_text, block_text_len) };
+    let folds = unsafe { folds_of(fold_words, fold_words_len, fold_text, fold_text_len) };
+    let raw = answered(
+        blocks.and_then(|blocks| {
+            let folds = folds?;
+            let around = Around {
+                blocks: &blocks,
+                folds: &folds,
+            };
+            display.position_at(snapshot, width, height, padding, anchor, x, y, around)
+        }),
+        |position, writer| writer.size(position),
     );
     // SAFETY: the caller guarantees `out` is writable.
     unsafe { out.write(raw) };

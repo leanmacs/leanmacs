@@ -76,7 +76,7 @@ interface, and **`acp`** (`packages/acp/`), its implementation, whose crate
 package-set build stages beside the editor and acp's glue loads when the
 editor starts ([packages.md](packages.md), "acp, ported, as built"). The
 default set requires neither (owner decision, 2026-11-26), since the
-bundle stages no package's library yet. `mise run install -- --agents`
+bundle stages no package's library yet. `mise run install`
 builds acp's library from the checkout into the package's `lib/` and adds
 both to the user's config, whose `:reload` in the installed app then runs
 no Cargo; after updating the checkout, run it again. The fixture set

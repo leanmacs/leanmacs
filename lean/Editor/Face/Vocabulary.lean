@@ -12,8 +12,9 @@ vocabulary is the list that keeps that from happening to a face the editor
 draws: every shipped theme defines every name in it, and the completeness
 check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
 
-- **What is drawn now.** The four names layout reads by itself (`default`,
-  `selection`, `mode-line`, `echo-area`; `crates/editor-layout/src/face.rs`),
+- **What is drawn now.** The five names layout reads by itself (`default`,
+  `selection`, `mode-line`, `echo-area`, `preedit`;
+  `crates/editor-layout/src/face.rs`),
   the cursor face a scheme that names none draws in (`cursor`,
   `InputScheme.Report`), the shipped Vim scheme's cursor face and mode-line
   badge face of each of its states (`Vim.cursorFace`, `Vim.stateFace`;
@@ -27,15 +28,25 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `matchFace`, `annotationFace`, `groupFace`,
   `packages/completion/Completion/Displays.lean`), the
   compile mode's locations by severity (`compilation.error`,
-  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), an
+  `compilation.warning`, `compilation.note`; `Compile.Severity.face`), a
+  run's standard error lines (`run.stderr`; `Compile.stderrSpans`), a
+  language server's diagnostics by severity, their underlines
+  (`diagnostic-error`, `diagnostic-warning`, `diagnostic-info`,
+  `diagnostic-hint`) and their gutter marks and mode-line counts
+  (`diagnostic-mark.error`, `diagnostic-mark.warning`,
+  `diagnostic-mark.info`; `packages/lsp/Lsp/Diagnostics.lean`), an
   agent conversation's header fields, turn markers and tool output
   (`agent.header.agent`, `agent.header.root`, `agent.header.title`,
   `agent.header.mode`, `agent.header.usage`, `agent.turn-marker`,
   `agent.tool-output`; acp's default view,
   `packages/acp/Acp/Conversation/View.lean`) and a tool call's diff
   (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), the
-  matches of the last search (`Loop.searchMatchFace`), and the tab bar's
-  chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`).
+  matches of the last search (`Loop.searchMatchFace`), the tab bar's
+  chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`), and
+  the status buffer's section headings, hunk headers and added and removed
+  lines (`vc-status.section`, `diff.hunk-header`, `diff.added`,
+  `diff.removed`; `packages/version-control/VersionControl/StatusTree.lean`),
+  the last two also the gutter's marks.
 - **The markup faces** (`markupEntries`), a group of their own beside
   `compilation.` and `cursor.`: `text.heading.1` to `text.heading.6`,
   `text.emphasis`, `text.strong`, `text.code-span`, `text.code-block`,
@@ -47,8 +58,8 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
 - **What is declared ahead.** The faces of features not built yet, so a
   shipped theme colours them before the feature lands: one `syntax.` face
   for each top-level name of tree-sitter's
-  common highlight captures; `diff.changed`, gutter and review faces; and a
-  block header. A dotted capture such as `keyword.control` or
+  common highlight captures; a diff's changed text, the gutter and review
+  faces; and a block header. A dotted capture such as `keyword.control` or
   `function.builtin` is not a vocabulary face: the rule that draws it in the
   face of its first component is `Highlight.faceOf`'s
   (`Editor/Highlight.lean`), whose default mapping is computed from
@@ -159,6 +170,9 @@ def vocabulary : Array Entry :=
         meaning := "Under each field of a view's status line, read by layout itself." },
       { name := ⟨"echo-area"⟩
         meaning := "The echo area in the bottom row of the frame, read by layout itself." },
+      { name := ⟨"preedit"⟩
+        meaning :=
+          "The input method's uncommitted text, drawn at the focused view's cursor, read by layout itself." },
       { name := ⟨"cursor"⟩, cursor := true
         meaning :=
           "The cursor of a scheme that names no cursor face of its own, such as the test scheme (`InputScheme.Report`)." },
@@ -242,6 +256,30 @@ def vocabulary : Array Entry :=
       { name := ⟨"compilation.note"⟩
         meaning :=
           "The location text of a note in a compilation buffer, a span the compile mode sets (`Compile.Severity.face`)." },
+      { name := ⟨"run.stderr"⟩
+        meaning :=
+          "A line a run's child wrote on standard error in the `*run*` buffer, a span the compile package's run sets (`Compile.stderrSpans`)." },
+      { name := ⟨"diagnostic-error"⟩
+        meaning :=
+          "The range of a language server's error diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-warning"⟩
+        meaning :=
+          "The range of a language server's warning diagnostic, a curly underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-info"⟩
+        meaning :=
+          "The range of a language server's information diagnostic, such as an `#eval`'s value, a dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-hint"⟩
+        meaning :=
+          "The range of a language server's hint diagnostic, a faint dotted underline the package `lsp` draws in its layer (`Lsp.Diagnostics.Severity.face`)." },
+      { name := ⟨"diagnostic-mark.error"⟩
+        meaning :=
+          "The gutter mark `E` of a row holding an error diagnostic, the mode line's error count and an error's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.warning"⟩
+        meaning :=
+          "The gutter mark `W` of a row whose most severe diagnostic is a warning, the mode line's warning count and a warning's header in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
+      { name := ⟨"diagnostic-mark.info"⟩
+        meaning :=
+          "The gutter mark `i` of a row whose most severe diagnostic is information, the mode line's information count and the header of an information or a hint in the diagnostics float, drawn by the package `lsp` (`Lsp.Diagnostics.Severity.markFace`)." },
       { name := ⟨"agent.header.agent"⟩
         meaning :=
           "The agent's name on the first row of an agent conversation's header, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `agentFace`)." },
@@ -266,15 +304,20 @@ def vocabulary : Array Entry :=
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning :=
-          "A line a diff adds, from its `+` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `addedFace`), and in the gutter's added mark by version control." },
+          "A line a diff adds, from its `+` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `addedFace`), and by the status buffer's lines and the gutter's added mark by version control (`packages/version-control/VersionControl/Hunk.lean`)." },
       { name := ⟨"diff.removed"⟩
         meaning :=
-          "A line a diff removes, from its `-` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `removedFace`), and in the gutter's removed mark by version control." },
+          "A line a diff removes, from its `-` mark: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `removedFace`), and by the status buffer's lines and the gutter's removed mark by version control (`packages/version-control/VersionControl/Hunk.lean`)." },
       { name := ⟨"diff.changed"⟩
         meaning := "Text a diff changes: drawn by a diff view, declared ahead." },
       { name := ⟨"diff.header"⟩
         meaning :=
           "The path a diff changes, on the row above its lines: drawn over a tool call's diff by acp's default view (`packages/acp/Acp/Conversation/View.lean`, `diffHeaderFace`)." },
+      { name := ⟨"diff.hunk-header"⟩
+        meaning := "A diff hunk's `@@` header row, a span the status buffer sets." },
+      { name := ⟨"vc-status.section"⟩
+        meaning :=
+          "A section heading of the status buffer, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
       { name := ⟨"gutter"⟩
         meaning :=
           "The gutter beside a view's text, and its line numbers and marks: declared ahead." },

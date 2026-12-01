@@ -16,6 +16,7 @@ import Editor.InputScheme.Test
 import Editor.Invocation
 import Editor.Job
 import Editor.Keymap
+import Editor.Layout
 import Editor.Link
 import Editor.Loop.Driver
 import Editor.Mode
@@ -115,6 +116,66 @@ def linesSteps (lines : List String) : Array Process.Step :=
 def placeR : Compile.Place :=
   .workspace (.local "/r")
 
+/-- The jobs of the run checks that tick the header: the compile checks'
+(`compileJobs`), whose run job runs a run too, and the run's clock,
+`run-clock`. A check that has it delivers posts by key (`postedOf`), never
+with `drained`, which delivers posts first and would not reach a run's
+end. -/
+def clockedJobs (name : String) : Option (List Argument → Work) :=
+  if name == Compile.clockJob then some Compile.clockWork else compileJobs name
+
+/-- The files of the run checks, besides the compile checks': three files
+of day 3, one of day 4, and none of them in `src`. -/
+def runFiles : List (String × String) :=
+  [("/r/Day3.lean", "d3"), ("/r/Day03.lean", "d03"), ("/r/2024Day03.lean", "y3"),
+    ("/r/Day04.lean", "d4")]
+
+/-- What a pausing child of the run checks writes: `first`, a pause of
+100 ms, `second`, a pause, and `third`, each on standard output, so each is
+delivered, and posted, alone and the last with the end. -/
+def pausingSteps (first second third : String) : Array Process.Step :=
+  #[.write .out (first ++ "\n").toUTF8, .pause 100, .write .out (second ++ "\n").toUTF8, .pause 100,
+    .write .out (third ++ "\n").toUTF8]
+
+/-- The streaming children of the run checks, each in `/r`: the day's input
+of day 3 and of day 4, each one line that arrives with the child's end; a
+pausing child `pausing` that exits 0 and `failing` that exits 1;
+`streams`, which writes `out1` on standard output and `err1` on standard
+error in one delivery, pauses and writes `done`; `boom`, which writes a
+location on standard error and ends, so its one line arrives with its end;
+and `slow-a`, pausing, and `fast-b`, one line, for the restart. -/
+def runStreams : Array Process.StreamScript :=
+  #[{ command := shellCommand "/r" "cat inputs/03.txt", steps := #[.write .out "day 3\n".toUTF8] },
+    { command := shellCommand "/r" "cat inputs/04.txt", steps := #[.write .out "day 4\n".toUTF8] },
+    { command := shellCommand "/r" "pausing", steps := pausingSteps "p1" "p2" "p3" },
+    { command := shellCommand "/r" "failing", steps := pausingSteps "f1" "f2" "f3",
+      exit := .code 1 },
+    { command := shellCommand "/r" "streams"
+      steps :=
+        #[.write .out "out1\n".toUTF8, .write .err "err1\n".toUTF8, .pause 100,
+          .write .out "done\n".toUTF8] },
+    { command := shellCommand "/r" "boom"
+      steps := #[.write .err "src/main.rs:12:5: error: boom\n".toUTF8] },
+    { command := shellCommand "/r" "slow-a", steps := pausingSteps "a1" "a2" "a3" },
+    { command := shellCommand "/r" "fast-b", steps := linesSteps ["b1"] }]
+
+/-- The bindings of the run checks: `C-r r` (`run`), `C-r c`
+(`run-command`), `C-r k` (`kill-run`), `C-r z` (a stale `run-output` of
+`/r`'s first run, one line of standard output), `C-r o` (`focus-run`, which
+focuses the first view that shows `*run*`), `C-r s` (`squat-run`, which
+makes a buffer `*run: r@feature*` no run made), and `C-o 5`, `C-o 6`, `C-o 7`,
+`C-o 8` and `C-o 9`, which open `/r/Day3.lean`, `/r/Day03.lean`,
+`/r/2024Day03.lean`, `/r/Day04.lean` and `/r/src/main.rs`. -/
+def runBindings : List (String × Invocation) :=
+  [("C-r r", invoke Compile.runName), ("C-r c", invoke Compile.runCommandName),
+    ("C-r k", invoke Compile.killRunName),
+    ("C-r z",
+      { command := Compile.runOutputName
+        arguments := placeR.arguments ++ [.nat 1, .nat 1, .str "stale"] }),
+    ("C-r o", invoke "focus-run"), ("C-r s", invoke "squat-run"), ("C-o 5", opens "/r/Day3.lean"),
+    ("C-o 6", opens "/r/Day03.lean"), ("C-o 7", opens "/r/2024Day03.lean"),
+    ("C-o 8", opens "/r/Day04.lean"), ("C-o 9", opens "/r/src/main.rs")]
+
 /-- The bindings of the compile checks that answer a prompt and work on
 windows and buffers, by the shell checks' keys: `C-e e` opens the ex line
 (`ExLine.name`, the kit's ex line's command), `C-e y` accepts the
@@ -167,11 +228,11 @@ below view 0). For stepping: `C-k n` (`next-error`), `C-k p`
 2, column 0), `C-k w` (`to-point` at row 1, column 20, past a location's
 text on its row), `C-k b` (`zero-base`, which has every location `/r` keeps
 count its columns from 0, as those of a format whose `columnBase` is 0
-do), and `C-k l` (`relink`, which replaces the links of the window's buffer
+do), `C-k l` (`relink`, which replaces the links of the window's buffer
 with one over the byte at its cursor naming `compile-visit` for `/r`'s
-location 3). -/
+location 3). Then the run checks' (`runBindings`). -/
 def compileBindings : List (String × Invocation) :=
-  openBindings ++ windowBindings ++
+  openBindings ++ windowBindings ++ runBindings ++
     [("C-k c", invoke Compile.compileName),
       ("C-k m", { command := Compile.compileName, arguments := [.str "make"] }),
       ("C-k r", invoke "recompile"), ("C-k k", invoke Compile.killName),
@@ -204,8 +265,18 @@ def compileCommands : List (String × Dispatched) :=
     if let some window := state.windows.find? shows then
       discard <| window.id.focus
     return none
+  let focusRun : Dispatched := fun _ => do
+    let state ← editorState
+    let shows (window : Window) : Bool :=
+      (state.buffer? window.buffer).any (·.name == Compile.runBufferName)
+    if let some window := state.windows.find? shows then
+      discard <| window.id.focus
+    return none
   let squat : Dispatched := fun _ => do
     discard <| createBuffer "*compilation: r@main (clone)*"
+    return none
+  let squatRun : Dispatched := fun _ => do
+    discard <| createBuffer "*run: r@feature*"
     return none
   let toPoint : Dispatched := fun call => do
     if let .nat row :: .nat column :: _ := call.arguments then
@@ -233,7 +304,8 @@ def compileCommands : List (String × Dispatched) :=
         Compile.package.registered.commands) ++
     windowCommands ++
     [("insert-x", insertX), ("to-start", toStart), ("focus-compilation", focusCompilation),
-      ("squat-clone", squat), ("to-point", toPoint), ("zero-base", zeroBase), ("relink", relink)]
+      ("focus-run", focusRun), ("squat-clone", squat), ("squat-run", squatRun),
+      ("to-point", toPoint), ("zero-base", zeroBase), ("relink", relink)]
 
 /-- The ex bindings of the compile checks: the kit's ex line's
 (`Editor.Test.exLinePackage`, standing in for the `ex` package, whose module
@@ -288,6 +360,31 @@ def drained (driver : TestDriver) : TestDriver :=
 /-- `driver` once `keys` are pressedOn, with nothing settled. -/
 def pressedOn (driver : TestDriver) (keys : String) : TestDriver :=
   (fedTo driver (presses keys)).1
+
+/-- `driver` once `run-command` is run with `line` by the ex line,
+`:run-command <line>`: its prompt would hold the last line already. -/
+def ranLine (driver : TestDriver) (line : String) : TestDriver :=
+  (fedTo driver (exLine s!"run-command {line}")).1
+
+/-- `driver` with config's layout a bottom edge of 30 percent over the
+default layout, as the default config chooses (`config/default/init.lean`),
+published by one step, as a reload publishes it. -/
+def withBottomEdge (driver : TestDriver) : TestDriver :=
+  (fedTo
+      { driver with keys := { driver.keys with layout := some (.edge .bottom 30 Layout.default) } }
+      [.preedit ""]).1
+
+/-- The text of `*run*` in `driver`. -/
+def runText (driver : TestDriver) : Option String :=
+  namedText driver Compile.runBufferName
+
+/-- Row 0 of `*run*` in `driver`: its header. -/
+def runHeaderOf (driver : TestDriver) : Option String :=
+  (runText driver).bind fun text => (text.splitOn "\n").head?
+
+/-- The run record of `/r` in `driver`. -/
+def runRecordOf (driver : TestDriver) : Compile.Record :=
+  Compile.recordOf driver.loop.state placeR .run
 
 /-- The format `t-lead` of the lead checks: a location line `  at
 <file>:<line>`, maybe followed by ` note`, its severity, after a lead line

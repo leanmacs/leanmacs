@@ -79,10 +79,12 @@ and the markup faces (`text.heading.1` to `text.heading.6`, `text.emphasis`,
 which markdown's captures are drawn in (`Highlight.defaultFaces`) and whose
 code faces name the monospace family over the prose face's proportional one
 (`Face.monospaceFamily`, `Face.proseFamily`).
-Layout reads four names by itself:
+Layout reads five names by itself:
 `default`, under every other face; `selection`, which the selections are
-drawn in; `mode-line`, under each field of a view's status line; and
-`echo-area`, the echo in the frame's bottom row. Any other name is whatever
+drawn in; `mode-line`, under each field of a view's status line;
+`echo-area`, the echo in the frame's bottom row; and `preedit`, the input
+method's uncommitted text at the focused view's cursor, which the built-in
+theme underlines in the text's own foreground. Any other name is whatever
 a scene names and a theme or config defines: a name nothing defines sets
 nothing. So a cursor in a face nothing defines has the default face's
 paint, and is drawn in the paper's colour on the paper: it cannot be seen.
@@ -338,8 +340,15 @@ first match face and `completions-common-part`; its annotations faint and
 italic, as `completions-annotations`; and its group headers strong and
 bold, as `vertico-group-title`. The compile mode's locations are bold, an error red, a warning orange
 and a note green, as Emacs's `compilation-error`, `-warning` and `-info`
-inherit `error`, `warning` and `success`. An agent conversation's header
-and turn faces (`agent.`) set no family, so its header stays in the
+inherit `error`, `warning` and `success`. A run's standard error lines
+(`run.stderr`) are red and not bold, so a location's bold face still reads
+over one. A language server's diagnostics take the same colours by
+severity: an error's range a curly red underline and a warning's a curly
+orange one, an information's a dotted green one and a hint's a dotted faint
+one, each setting nothing else, so the syntax colours under them stay; and
+their gutter marks and mode-line counts are bold in the same red, orange and
+green (`diagnostic-mark.error`, `.warning`, `.info`). An agent conversation's
+header and turn faces (`agent.`) set no family, so its header stays in the
 default monospace: the agent's name is bold in the strong ink, the root and
 the usage faint, the title bold, the mode cyan, and a turn's end faint and
 italic; its tool output (`agent.tool-output`) sets the monospace family and
@@ -363,6 +372,8 @@ def Palette.theme (palette : Palette) : Theme :=
   let defined (name : String) (face : Face) : FaceDefinition := { name := ⟨name⟩, face }
   let bold (name : String) (foreground : Color) : FaceDefinition :=
     { name := ⟨name⟩, face := { foreground := some foreground, weight := some 700 } }
+  let underlined (name : String) (style : UnderlineStyle) (color : Color) : FaceDefinition :=
+    { name := ⟨name⟩, face := { underline := some { style, color := some color } } }
   let cursors := #["cursor"] ++ Theme.cursorStates.map (s!"cursor.{·}")
   let badge (state : String) (accent : Color) : FaceDefinition :=
     { name := ⟨s!"mode-line.state.{state}"⟩
@@ -386,7 +397,8 @@ def Palette.theme (palette : Palette) : Theme :=
       defined "mode-line"
         { foreground := some palette.strong, background := some palette.raised
           verticalPadding := some 3 },
-      defined "echo-area" { foreground := some palette.strong, verticalPadding := some 3 }] ++
+      defined "echo-area" { foreground := some palette.strong, verticalPadding := some 3 },
+      defined "preedit" { underline := some { style := .single } }] ++
     badges.map (fun (state, accent) => badge state accent) ++
     #[defined "mode-line.buffer" { foreground := some palette.strong, weight := some 700 },
       ink "mode-line.modified" palette.orange, ink "mode-line.changed" palette.red,
@@ -404,9 +416,15 @@ def Palette.theme (palette : Palette) : Theme :=
         { foreground := some palette.strong, background := some palette.selected
           weight := some 700 },
       bold "compilation.error" palette.red, bold "compilation.warning" palette.orange,
-      bold "compilation.note" palette.green, bold "agent.header.agent" palette.strong,
-      ink "agent.header.root" palette.faint, defined "agent.header.title" { weight := some 700 },
-      ink "agent.header.mode" palette.cyan, ink "agent.header.usage" palette.faint,
+      bold "compilation.note" palette.green, ink "run.stderr" palette.red,
+      underlined "diagnostic-error" .curly palette.red,
+      underlined "diagnostic-warning" .curly palette.orange,
+      underlined "diagnostic-info" .dotted palette.green,
+      underlined "diagnostic-hint" .dotted palette.faint, bold "diagnostic-mark.error" palette.red,
+      bold "diagnostic-mark.warning" palette.orange, bold "diagnostic-mark.info" palette.green,
+      bold "agent.header.agent" palette.strong, ink "agent.header.root" palette.faint,
+      defined "agent.header.title" { weight := some 700 }, ink "agent.header.mode" palette.cyan,
+      ink "agent.header.usage" palette.faint,
       defined "agent.turn-marker" { foreground := some palette.faint, slant := some .italic },
       defined "agent.tool-output" { family := some Face.monospaceFamily },
       ink "syntax.attribute" palette.yellow,
@@ -420,6 +438,7 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "syntax.type" palette.yellow, ink "syntax.variable" palette.ink,
       ink "diff.added" palette.green, ink "diff.removed" palette.red,
       ink "diff.changed" palette.yellow, bold "diff.header" palette.strong,
+      on "diff.hunk-header" palette.cyan palette.raised, bold "vc-status.section" palette.strong,
       on "gutter" palette.faint palette.raised, on "search-match" palette.paper palette.yellow,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },

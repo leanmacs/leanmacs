@@ -1,0 +1,95 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `config/`, which keeps the default layout and the Vim scheme
+# that ships. It shows a click of the primary button: it focuses the window
+# under it and puts its cursor there, by evil's rules in each Vim state; and
+# the pointer events that do nothing. What it prints must be exactly
+# `expected`. It touches no file.
+
+reload
+settle
+
+# A frame of 640 by 480, in the recorder's cells of 8 by 16, with a padding
+# of 8: the tiled area is 640 by 464, above the bottom row.
+resize 640 480
+
+# `hello`, a line feed and `ab` typed in insert state, and `<Escape>`: the
+# buffer is `hello\nab`, the cursor on the `b`, at 7.
+key i KeyI -
+commit hello
+key <Enter> Enter -
+commit ab
+key <Escape> Escape -
+
+# `C-w v` splits: view 0 at 0,0 318x464 on the left, and view 1 at 320,0
+# 320x464, focused, its cursor where view 0's is. With the padding of 8, the
+# character at row r and column c of view 0 is the pixel (8 + 8c, 8 + 16r)
+# to (15 + 8c, 23 + 16r), and its centre is (12 + 8c, 16 + 16r).
+key w KeyW control
+key v KeyV -
+scene
+
+# A press over the first `l` of `hello`, row 0 and column 2 of view 0:
+# view 0 is focused and its cursor is on that `l`, at 2. View 1's cursor
+# stays at 7.
+pointer press primary 28 16 -
+scene
+
+# A press over view 1's first `l`: view 1 is focused again, its cursor at
+# 2.
+pointer press primary 348 16 -
+scene
+
+# A press past the end of `ab`, row 1 of view 0, in normal state: the
+# cursor rests on the line's last character, the `b`, at 7.
+pointer press primary 200 32 -
+scene
+
+# `i`, then the same press in insert state: the cursor rests after the
+# `b`, at 8, still in insert state. `<Escape>` steps back onto the `b`.
+key i KeyI -
+pointer press primary 200 32 -
+scene
+key <Escape> Escape -
+scene
+
+# `v h` selects the `a` and the `b` in visual state; a press over the first
+# `l` ends the selection, in normal state, one cell at 2.
+key v KeyV -
+key h KeyH -
+scene
+pointer press primary 28 16 -
+scene
+
+# A press of the secondary button, a release and a drag of the primary
+# change nothing.
+pointer press secondary 36 16 -
+pointer release primary 36 16 -
+pointer drag primary 36 16 -
+scene
+
+# A press on view 0's status row, its bottom row, changes nothing: it is
+# the window's chrome.
+pointer press primary 100 460 -
+scene
+
+# A press on the divider between the two views changes nothing.
+pointer press primary 318 100 -
+scene
+
+# `d`, then a press over the second `l`, at 3: the operator is cancelled,
+# the text is as it was, and the cursor is at 3 in normal state.
+key d KeyD -
+pointer press primary 36 16 -
+scene
+
+# `x` deletes the one character under the cursor: no operator waited.
+key x KeyX -
+scene
+
+# `3`, a press over the first `l`, and `x`: the count was cancelled, so one
+# character goes, not three.
+key 3 Digit3 -
+pointer press primary 28 16 -
+key x KeyX -
+scene

@@ -222,23 +222,30 @@ def treeObjectsEditedCheck (grammars : TestGrammars) (syntaxFixtures : System.Fi
   { name :=
       "the tree's text objects of the Rust fixture, through the Lean editor API, cover the ranges written by hand, and still do after a function is inserted above and a line added inside a method's body"
     run := do
-      let source ← IO.FS.readFile (syntaxFixtures / "rust" / "objects.rs")
-      let some held ← SyntaxText.over grammars source "rust" | return false
-      let before ← objectRowsWrong held source id objectRows
-      let line := "        let add = |v| v + extra;\n"
-      let added := line ++ "        let unused = 1;\n"
-      let inserted := "fn inserted() {}\n\n"
-      let some at_ := offsetOfNeedle source line | return false
-      let some () ←
-        held.run fun text => do
-            text.insert (at_ + line.utf8ByteSize) "        let unused = 1;\n"
-            text.insert 0 inserted | return false
-      let edited := inserted ++ source.replace line added
-      let after ← objectRowsWrong held edited (·.replace line added) objectRows
-      let some now ← held.run fun text => text.read | return false
-      unless before.isEmpty && after.isEmpty do
-        throw (IO.userError ("; ".intercalate (before ++ after)))
-      return now == edited }
+      -- Each delivery of the check's own text pushes the library's
+      -- `parsed` notice onto its editor queue, which no loop pulls here:
+      -- the bracket takes them off it, so the next real host starts on an
+      -- empty queue (`leavingLibraryQueueReal`), and fails this check on
+      -- any other event (`Headless.parsedNotice` says which is the notice).
+      Prod.fst <$>
+          leavingLibraryQueueReal Headless.parsedNotice do
+            let source ← IO.FS.readFile (syntaxFixtures / "rust" / "objects.rs")
+            let some held ← SyntaxText.over grammars source "rust" | return false
+            let before ← objectRowsWrong held source id objectRows
+            let line := "        let add = |v| v + extra;\n"
+            let added := line ++ "        let unused = 1;\n"
+            let inserted := "fn inserted() {}\n\n"
+            let some at_ := offsetOfNeedle source line | return false
+            let some () ←
+              held.run fun text => do
+                  text.insert (at_ + line.utf8ByteSize) "        let unused = 1;\n"
+                  text.insert 0 inserted | return false
+            let edited := inserted ++ source.replace line added
+            let after ← objectRowsWrong held edited (·.replace line added) objectRows
+            let some now ← held.run fun text => text.read | return false
+            unless before.isEmpty && after.isEmpty do
+              throw (IO.userError ("; ".intercalate (before ++ after)))
+            return now == edited }
 
 /-- The mark of `registeredGrammars`: it runs a real background service
 (`Editor/RealHost.lean`). -/

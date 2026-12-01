@@ -30,6 +30,31 @@ inductive ProcessStream where
   | err
   deriving DecidableEq, Repr
 
+/-- What a run that keeps its ends kept of a stream, as the library hands it
+over. -/
+inductive ProcessKept where
+  /-- The stream stayed within the limit: every byte of it. -/
+  | whole (bytes : ByteArray)
+  /-- The stream went past the limit: its first and last bytes, and how many
+  it wrote. -/
+  | ends (head tail : ByteArray) (written : UInt64)
+  deriving DecidableEq
+
+/-- What a stream's three words of status 13 spell over its buffer: what was
+kept (0 whole, 1 its ends), how many bytes it wrote, and its head's length,
+the buffer being all of it or its head then its tail. An error for a kind
+that is neither and for a head longer than the buffer. -/
+def ProcessKept.decode (kind written head : UInt64) (buffer : ByteArray) :
+    Except String ProcessKept :=
+  if head.toNat > buffer.size then
+    throw s!"a head of {head} bytes is longer than its buffer of {buffer.size}"
+  else
+    match kind with
+    | 0 => return .whole buffer
+    | 1 =>
+      return .ends (buffer.extract 0 head.toNat) (buffer.extract head.toNat buffer.size) written
+    | kind => throw s!"the kept kind {kind} is neither whole (0) nor its ends (1)"
+
 /-- What a run of the process service came to. Every refusal carries the
 platform's words, naming the program and the directory. -/
 inductive ProcessResult where
@@ -55,6 +80,10 @@ inductive ProcessResult where
   its first `limit` bytes, `stderr` what was read of standard error by then.
   Output of exactly `limit` bytes is not cut: the run answers `ran`. -/
   | cut (stdout stderr : ByteArray)
+  /-- A run that keeps its ends (`processesRunEnds`): a stream went past the
+  limit, the child was not killed, and both streams were read to their end:
+  how it ended, and what was kept of each stream. -/
+  | ended (exit : ProcessExit) (stdout stderr : ProcessKept)
   deriving DecidableEq
 
 /-- The result a status, words, a detail and the two streams spell, by the
@@ -90,6 +119,12 @@ def ProcessResult.decode (status : UInt64) (words : ByteArray) (detail : String)
     return .failed detail
   | 9, [] =>
     return .cut stdout stderr
+  | 13, [0, code, outKind, outWritten, outHead, errKind, errWritten, errHead] =>
+    return .ended (.code code) (← ProcessKept.decode outKind outWritten outHead stdout)
+        (← ProcessKept.decode errKind errWritten errHead stderr)
+  | 13, [1, signal, outKind, outWritten, outHead, errKind, errWritten, errHead] =>
+    return .ended (.signal signal) (← ProcessKept.decode outKind outWritten outHead stdout)
+        (← ProcessKept.decode errKind errWritten errHead stderr)
   | status, words =>
     throw s!"the status {status} with the words {words} is no process result"
 
@@ -175,28 +210,67 @@ def processesRunHead (id : UInt64) (program : String) (arguments : Array String)
   let (words, strings) := runLayout program arguments clear set unset directory limit
   processesRunHeadRaw id words strings input
 
+/-- `processesRunEnds` as it crosses: a run's words and string, and how many
+bytes of each end of a stream to keep. -/
+@[extern "editor_glue_processes_run_ends"]
+private opaque processesRunEndsRaw (id : UInt64) (words : @& ByteArray) (strings : @& String)
+    (ends : UInt64) : IO Bool
+
+/-- Asks the library's process service to run a command as `processesRun`
+does, its standard input closed, keeping the ends of each stream past
+`limit`: the child is not killed there, both streams are read to their end,
+and the run answers `ProcessResult.ended` with how it ended and each
+stream's first and last `min ends limit` bytes and how many it wrote. A run
+whose streams both stay within the limit answers `ran`. -/
+def processesRunEnds (id : UInt64) (program : String) (arguments : Array String) (clear : Bool)
+    (set : Array (String × String)) (unset : Array String) (directory : String) (limit : UInt64)
+    (ends : UInt64) : IO Bool :=
+  let (words, strings) := runLayout program arguments clear set unset directory limit
+  processesRunEndsRaw id words strings ends
+
+/-- How one of a streaming child's output streams is framed, as an open
+spells it: the open table in the module docs of
+`crates/editor-ffi/src/processes.rs`. -/
+inductive StreamFraming where
+  /-- As lines: word 0. -/
+  | lines
+  /-- As bytes: word 1. -/
+  | bytes
+  /-- As `Content-Length` messages: word 2. A child opened so is meant to be
+  handed to a package's crate. A read of it by a job is the library's to
+  fail: a delivery of its messages arrives as the child's failure (end 3),
+  the child killed and forgotten, so no delivery crosses with messages. -/
+  | contentLength
+  deriving DecidableEq, Repr
+
+/-- The word a framing is in an open, by the open table in the module docs
+of `crates/editor-ffi/src/processes.rs`. -/
+def StreamFraming.word : StreamFraming → UInt64
+  | .lines => 0
+  | .bytes => 1
+  | .contentLength => 2
+
 /-- `processesOpen` as it crosses: the open's three words and a run's words,
 and one string. -/
 @[extern "editor_glue_processes_open"]
 private opaque processesOpenRaw (id : UInt64) (words : @& ByteArray) (strings : @& String) : IO Bool
 
 /-- Asks the library's process service to start `program` as a streaming
-child named `id`, its standard input piped if `input`, and each output
-stream framed as bytes if `stdoutBytes` or `stderrBytes` says so and as
-lines otherwise, holding up to `bound` bytes of each stream read and not
-taken; the rest is as `processesRun`'s. It returns at once, and whether the
+child named `id`, its standard input piped if `input`, its standard output
+framed as `stdout` says and its standard error as `stderr` says, holding up
+to `bound` bytes of each stream read and not taken; the rest is as
+`processesRun`'s. It returns at once, and whether the
 open was accepted. Its reply is taken with `processesTakeStream id` once `id`
 is completed.
 
 The words are the input and the two framings, then a run's words with the
 bound for the limit, in the layout of the module docs of
 `crates/editor-ffi/src/processes.rs`. -/
-def processesOpen (id : UInt64) (input stdoutBytes stderrBytes : Bool) (program : String)
+def processesOpen (id : UInt64) (input : Bool) (stdout stderr : StreamFraming) (program : String)
     (arguments : Array String) (clear : Bool) (set : Array (String × String)) (unset : Array String)
     (directory : String) (bound : UInt64) : IO Bool :=
   let flag (value : Bool) : UInt64 := if value then 1 else 0
-  let lead :=
-    pushWord (pushWord (pushWord .empty (flag input)) (flag stdoutBytes)) (flag stderrBytes)
+  let lead := pushWord (pushWord (pushWord .empty (flag input)) stdout.word) stderr.word
   let (words, strings) := runLayout program arguments clear set unset directory bound
   processesOpenRaw id (lead ++ words) strings
 

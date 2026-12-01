@@ -27,8 +27,9 @@
 # with its interface package project-search-api/, which it requires), the
 # working sets (working-set/,
 # with its interface package working-set-api/, which it requires), the
-# shell (shell/), version control (version-control/, both of its
-# packages), the completion styles and displays
+# shell (shell/), transients (transient-menu/, with its interface package
+# transient-api/, which it and version-control/ require), version control
+# (version-control/, both of its packages), the completion styles and displays
 # (completion/, with its interface package completion-api/, which it
 # requires), the mode line's segments (mode-line/), the minibuffer's
 # commands and its mode (minibuffer/, with minibuffer-api/), the shipped
@@ -54,11 +55,15 @@
 # which the package-set build stages beside the editor, and nothing is
 # folded into any Rust archive; but the app's bundle stages no package's
 # library yet (`editorShipped`), so this set leaves them out.
-# `mise run install -- --agents` adds both to a user's config, with acp's
+# `mise run install` adds both to a user's config, with acp's
 # library built from the checkout into the package's `lib/`, so that
 # config's `:reload` builds with no Cargo.
-# The fixture set (tests/packages/) requires them, so every package step
-# covers them.
+# Nor are the language sessions' two required: lsp-api/, their interface,
+# and lsp/, its implementation over a language server's JSON-RPC. They are
+# opt-in for the same reason: `lsp` ships a package library of its own, as
+# `acp` does, and the bundle stages none yet.
+# The fixture set (tests/packages/) requires all four, so every package
+# step covers them.
 #
 # After changing a `require`, run in lean/:
 #   lake -d ../packages update --keep-toolchain
@@ -235,6 +240,17 @@ path = "working-set"
 name = "shell"
 path = "shell"
 
+# Transients, magit's menus of arguments and commands: `transient-open`,
+# which draws a transient's menu in a float and takes its keys, and the four
+# commands its keys run (magit-porcelain phase 3). It implements its
+# interface package, transient-api, which so is in the set too and
+# registers nothing; version control defines its `vc-dispatch` through that
+# interface. It registers right before version control, so its five
+# commands come after the shell's and before `vc-status`.
+[[require]]
+name = "transient-menu"
+path = "transient-menu"
+
 # Version control, as two packages, `version-control` and
 # `version-control-gutter`: git's implementation of the core's interface
 # library vc-api, the status, commit, review, log and blame buffers and the
@@ -354,3 +370,25 @@ path = "link-commands"
 [[require]]
 name = "fold-commands"
 path = "fold-commands"
+
+# The input methods the editor runs itself, after Emacs's Quail: the
+# engine, `toggle-input-method` and the mode line's `input-method`
+# segment (unicode-input phase 2), over the interface package
+# input-methods-api, whose extension point a method is registered at. The
+# core declares the name its loop runs a key routed to the buffer's method
+# under (lean/Editor/InputMethod.lean), and this package registers it.
+# Leaving it out leaves no key routed: they reach the input scheme as
+# before. It registers last, so no earlier package's order moves.
+[[require]]
+name = "input-methods"
+path = "input-methods"
+
+# Lean's abbreviation table, vendored at a pinned commit, as the input
+# method `lean` with the leader `\` (unicode-input phase 3), registered at
+# input-methods-api's extension point. It registers no command and no
+# segment. It registers last, so no earlier package's order moves, and so
+# `lean` is the latest method registered, the one `toggle-input-method`
+# turns on with no config.
+[[require]]
+name = "lean-input"
+path = "lean-input"

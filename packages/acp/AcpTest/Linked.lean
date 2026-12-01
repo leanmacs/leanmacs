@@ -66,9 +66,10 @@ pump, one pump a process, which only the wired groups use, and runs:
   running jobs through `agents-api`'s wrappers alone, given the package
   services the program's edge builds from acp's packages
   (`Editor.Headless.packageServices Acp.packages`, named here as only this
-  root may import the headless host; `AcpTest.Linked.sessionChecks`,
-  `AcpTest/Linked/Acp/Real/Session.lean`);
-- a config laid out as `install --agents` leaves it, with acp's library
+  root may import the headless host), and AC4's waits for a post ending at
+  once on the session job's refusal, on an agent that exits at initialize
+  (`AcpTest.Linked.sessionChecks`, `AcpTest/Linked/Acp/Real/Session.lean`);
+- a config laid out as `install` leaves it, with acp's library
   already built in its `lib/`, built with the toolchain's `lake` under the
   sysroot it is handed, through the real process port, with no `cargo` on
   the child's `PATH`, and its editor's probe, which passes only once acp's

@@ -60,6 +60,21 @@ the text port: the undo tree (`lean/Editor/UndoTree.lean`, decided
   Lean's policy. An offset inside a character or past the end has no point.
   A point in a row the text does not have, past the end of its row, inside
   a character or between the two code units of one has no offset.
+- Lean's policy for a language server's position is the protocol's: a
+  character past its line's end is the line's end. The core's pure
+  `Editor.Text.Columns` (`lean/Editor/Text/Columns.lean`) converts a row's
+  columns between UTF-16 code units and bytes with that clamp, a unit
+  between the two of one character reading as its start, over a row the
+  client has read (`SnapshotId.rowContent`), and agrees with the port on
+  every exact point (`ModelTest.textColumnsChecks`). A client converts an
+  edit's points, which count bytes, and a server's positions with it,
+  against the snapshot of the revision each belongs to: the edit's old
+  points over the rows of the revision before it, a server's report over
+  the revision of the version it names (the package `lsp`,
+  [language-servers.md](language-servers.md), "Sessions from Lean, as
+  built"). So the edit log keeps its one pair of points in bytes (decided
+  in lsp-diagnostics-runner phase 5, the open question "Points in UTF-16
+  in an edit").
 - There is no character index. Nothing at the boundary counts in
   characters.
 
@@ -1514,6 +1529,32 @@ a scene carries, and a text's own spans, a syntax's highlights, which the
 text carries through a port of layout's (`TextSpans`, on a `TextRef`; "The
 scene", as built). The rest are not.
 
+**The preedit** (built by the unicode-input roadmap's phase 1;
+`crates/editor-layout/src/preedit.rs`; `crates/editor-layout/src/frame.rs`,
+"The preedit") is the one inline insertion built, and it is not a source
+or a display layer: layout alone draws it, in the focused view only. The
+frame lays out a composed view in the focused view's place, the view's
+snapshot with the preedit inserted at its primary cursor under a text key
+of its own, every offset of the view moved through the insertion as a typed
+insertion moves it, and the preedit in a decoration of the face `preedit`
+over the view's own decorations and under the selection. So it wraps,
+breaks and pushes the rest of its row on as typed text would, with the
+cursor after it. The frame's rows' bytes are mapped back to the view's
+snapshot, the queries are never given it and answer for the buffer, and
+the buffer's text is never touched. **Two input methods write it**: the
+operating system's (`Event.preedit`) and the one the editor runs itself
+(`EditorState.composing`, `lean/Editor/InputMethod.lean`;
+[keymaps-and-modes.md](keymaps-and-modes.md), "Input methods"). While the
+editor's method is composing the preedit is its: a preedit or a commit of
+the system's drops the composition first, the system turning composition
+off leaves it, and the publish drops it when its view loses the focus or
+stops taking text, or the buffer's method is turned off. Each composes only
+from keys the other did not see, so at most one composes at a time, and
+the later writer wins. General inline virtual text (type
+hints, a pending-operator hint) is not built: it would be a display layer
+between the buffer and the tab layer (`crates/editor-layout/src/layer.rs`,
+"Adding a layer").
+
 **Gutter marks** (built by the version-control roadmap's phase 2;
 `crates/editor-layout/src/frame.rs`, "The gutter"; `lean/Editor/Gutter.lean`):
 a view's marks are short texts drawn in a column of their own before its
@@ -1528,8 +1569,9 @@ and `-`, [version-control.md](version-control.md), "Gutter marks").
   alike: they cannot disagree. The column's paper is the face `gutter`'s
   only behind a mark's glyphs, the rest of it the view's background: a
   fill of the whole column would need a fill a view, and frame fills are
-  drawn before views. A window has the column while its buffer has a
-  gutter (`EditorState.paddingOf`), `Buffer.Gutter.width` points.
+  drawn before views. A window has the column while its buffer has any
+  layer (`EditorState.paddingOf`), whatever its marks, `Buffer.Layer.width`
+  points.
 - **A mark is a row.** It is a row of the frame, `FrameRow::mark` naming
   it, pushed after each text row it is drawn beside: on every visual line
   of each buffer row its range has a byte in, or of the row that holds its
@@ -1547,14 +1589,14 @@ and `-`, [version-control.md](version-control.md), "Gutter marks").
 - **It holds no position.** Its offsets are moved back to a character
   boundary, and past the end to the end, as a block's are; marks beside
   rows not shown draw nothing.
-- **Carried through edits.** A buffer's gutter is marks at one revision of
-  its text (`Buffer.gutter`). A view carries them to the revision it shows
-  through the text's log (`Gutter.marksOf`): a start maps after an
+- **Carried through edits.** A buffer's marks are its layers', each at one
+  revision of its text (`Buffer.layers`, "Layers" above). A view carries
+  them to the revision it shows through the text's log (`Layer.marksOf`): a start maps after an
   insertion at it and a stop before, so a mark grows only by what is put
   inside it; a mark whose bytes were all deleted is dropped; an empty one
   maps its offset after; and a forgotten log draws none until the owner
   sets them again. They are clipped to the view's range as its
-  decorations are.
+  decorations are, and kept one a row by priority (`Layer.resolve`).
 
 **Blocks** (built by the excerpts roadmap's phase 3;
 `crates/editor-layout/src/query.rs`, "Blocks"; `lean/Editor/Display.lean`,
@@ -1616,17 +1658,37 @@ spans, as built"); a buffer's own spans, byte ranges each with a face that
 the buffer's owner sets (`Buffer.spans`, `lean/Editor/State.lean`,
 "Buffers"), such as the compile mode's locations in a compilation buffer
 and a rendered Markdown document's faces ("Rendered markdown, as built");
-then, over each tracked excerpt no scene has shown, a span in
-`review-unexamined` ("As built: the review buffer"); then the matches of
-the last search, in the face `search-match`. A later decoration is drawn
-over an earlier one, so a span is over a link, a match is over a span, and
-the mark of what was
-not examined is over the buffer's own spans. Each view but the minibuffer's covers the range from the
+then its layers' spans (below), layer by layer in ascending priority, such
+as the package `lsp`'s diagnostics; then, over each tracked excerpt no
+scene has shown, a span in `review-unexamined` ("As built: the review
+buffer"); then the matches of the last search, in the face `search-match`.
+A later decoration is drawn over an earlier one, so a span is over a link,
+a match is over a span, the mark of what was not examined is over the
+buffer's own spans and its layers', and a layer's span is over the buffer's
+own. An excerpt buffer's sources' layers are not drawn in it, so a review
+buffer draws no diagnostics. Each view but the minibuffer's covers the range from the
 start of its scroll anchor's row through as many text rows as it has
 display rows, and one more, which covers every visible row however the rows
 wrap; the loop reads it after the follow has placed the anchor. The spans
-that meet the range are kept, clipped to it; nothing moves a span on an
-edit, so spans are for a buffer its owner alone writes. Its snapshot is
+that meet the range are kept, clipped to it; nothing moves a buffer's own
+span on an edit, so those are for a buffer its owner alone writes.
+
+**Layers** (`Buffer.layers`, `lean/Editor/Layer.lean`, lsp-diagnostics-runner
+phase 6) are what several owners draw over a buffer that is edited: each
+owner's spans and gutter marks as byte ranges at one revision of its text,
+with the owner's priority, set whole by the owner (`EditorState.setLayer`).
+Version control's gutter is one owner, at priority 0, and the package
+`lsp`'s diagnostics another, at 10. A view carries each layer to the
+revision it shows through the text's log by the gutter's rule (a start maps
+after an insertion at it and a stop before, a range whose bytes were all
+deleted is dropped, an empty one maps after, and a forgotten log draws
+nothing of the layer), then clips its spans as a buffer's own and its marks
+as the gutter's. Its marks are kept one a row (`Layer.resolve`): taken
+highest priority first, then in list order within a layer, each keeps only
+the rows no mark before it took, a mark of several rows cut into one for
+each run it keeps, and an empty mark on a taken row dropped. So a
+diagnostic's mark wins its row, and Rust still gets at most one mark a
+row. Its snapshot is
 asked the matches of the pattern in the range. An empty match is not
 drawn, and a pattern the syntax refuses draws nothing. They are always
 drawn, where Vim's default is `nohlsearch`, and `:nohlsearch` is not
@@ -1727,9 +1789,11 @@ pt" font in another app is 14 × 96/72 pixels at scale 1.
 
 **Themes and config.** `Theme.builtin` defines every face of the face
 vocabulary (below), `default` first, which sets every attribute; its
-colours are placeholders. Layout reads four names by itself: `default`,
-`selection`, `mode-line`, and `echo-area`, the echo in the frame's bottom
-row. Any other name is one a scene names and a theme or config defines,
+colours are placeholders. Layout reads five names by itself: `default`,
+`selection`, `mode-line`, `echo-area`, the echo in the frame's bottom
+row, and `preedit`, the input method's uncommitted text at the focused
+view's cursor, which every shipped theme underlines once in the text's own
+foreground. Any other name is one a scene names and a theme or config defines,
 with no change to layout. A cursor face nothing defines has the default
 face's paint, the paper's colour on the paper, and is not seen: so each
 state the shipped scheme has gets its cursor face in every shipped theme,
@@ -1767,7 +1831,17 @@ family and nothing else, so tool output stays monospace over prose); a
 tool call's diff (`diff.header` over its path, `diff.removed` and
 `diff.added` over its removed and added lines, drawn by the same view,
 agent-chat-interface phase 3; version control's gutter marks draw
-`diff.added`, `diff.removed` and `diff.changed`); `search-match`, the matches of the last search; the tab
+`diff.added`, `diff.removed` and `diff.changed`, and its status buffer's
+hunk lines `diff.added` and `diff.removed`, beside the status buffer's own
+`vc-status.section` and `diff.hunk-header`,
+[version-control.md](version-control.md), "The status buffer"); a language
+server's diagnostics by severity, their
+underlines (`diagnostic-error` and `diagnostic-warning` curly,
+`diagnostic-info` and `diagnostic-hint` dotted, each setting its underline
+alone) and their gutter marks, mode-line counts and float headers
+(`diagnostic-mark.error`, `.warning`, `.info`, bold), which the package
+`lsp` draws ([language-servers.md](language-servers.md), "Diagnostics
+shown, as built"); `search-match`, the matches of the last search; the tab
 bar's (`tab-bar` for each chip and `tab-bar.selected` for the tab in view's,
 window management phase 5); and the markup faces, `text.heading.1` to
 `text.heading.6`, `text.emphasis`, `text.strong`, `text.code-span`,
@@ -2692,7 +2766,10 @@ list order, the third. An edge layout wraps any of them and gives the
 windows docked at one edge a strip, so a sidebar is an ordinary window
 that happens to be docked. Floating windows are kept apart from both, in
 a stacking order above the tiles, each placed against a position of a
-buffer, a window or the frame, transient or pinned. The window commands
+buffer, a window or the frame, transient or pinned. A transient's menu is
+a transient float anchored to the window it was opened from, its keys taken
+by a key capture ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"). The window commands
 split, close, focus, reorder, zoom and resize the windows as the layout
 defines, dock them at an edge and back, float them and back, and the Vim
 scheme binds them under `C-w`
@@ -3014,6 +3091,14 @@ echo area, the preedit, and the prompt that is open, if one is.
   `EditorState.rects` is the layout's rectangles in the tiled area with the
   dividers taken out, then the floats' in stacking order, then the
   minibuffer's view in the lower part of the strip while a prompt is open.
+- **The window under a frame point** is `EditorState.windowAt?` (mouse
+  support's phase 1), plain Lean over `rects` with no display round trip:
+  the topmost of `rects` whose rectangle holds the point, so a float over a
+  tile wins. A point on a divider is in no window, since the dividers are
+  carved out of the tiles, and nor is one in the minibuffer's view, the tab
+  bar's or the candidate list's. The point is in the frame's physical
+  pixels; flooring a pointer's position to whole pixels is the caller's,
+  the loop's for a press (`Pointer.pixels?`, mouse support's phase 2).
 - **A divider separates two tiled windows** (decided 2026-11-17, task
   `window-divider-and-selected-window`). It is 2 physical pixels wide
   (`EditorState.dividerWidth`), one point on the owner's display of scale
@@ -3469,14 +3554,63 @@ definitions again as no change. `ConfigTest.faceChecks` checks it: after
 a reload that makes `mode-line` taller, `agree`, with no event between,
 finds the rows query and the frame agree.
 
-Lean publishes the scene and asks layout's three questions through the
+Lean publishes the scene and asks layout's four questions through the
 display interface (`lean/Editor/Display.lean`): the rows a view shows from
 its scroll anchor, the position some visual lines above or below a
-position, with the x it aimed for passed back for the next move, and
+position, with the x it aimed for passed back for the next move,
 where a position is drawn in a view (the spot query, `Display.spotOf`:
 the x of its left edge and the top of its row from the view's top left,
 padding included, and the row's height, or none when the view does not
-show it; window management's phase 4). Its model
+show it; window management's phase 4), and the position at a point of a
+view (`Display.positionAt`, `DisplayRequest.hit`; mouse support's phase
+1), which is what a click lands on. A primary press is resolved with it
+(`Loop.hitAt`, mouse support's phase 2): in the window under the pointer,
+from its scroll anchor, with the snapshot of its text the last scene named,
+so the position is the one the user clicked on. A trackpad's wheel is
+measured in the text row of the display's heights (`Display.heights`, which
+`EditorState.heights` keeps from the last publish): its pixels scroll one
+row each time they add up to that row's height (`WheelDelta.rows`; mouse
+support's phase 3).
+
+The position at a point is the spot's inverse, in the same pixels from the
+view's top left, padding included. The row under the point is the first of
+the rows the rows query shows whose bottom is below it, each row and each
+block line counted at the height it is drawn at, so a point on a block
+falls to the text row the block is drawn above, one above the first row
+answers on the first and one below the last on the last. On that row it is
+the character whose drawn box holds the point's x, its right half
+included, so the cursor lands on what was clicked: the row's start left of
+its first character (the padding, the gutter or a wrap indent), and past
+its last character the end of its line on the row that holds it and the
+row's last character on an earlier wrapped row, the boundary at a wrap
+being the next row's (Rust's `LineEntry::offset_at`, the move's rule). A
+fold's placeholder answers the fold's start, and a view shorter than a row
+its anchor. The contract ties it to the spot: at every position a view
+shows, the position at its spot is the position (`hitAgrees`), and
+`crates/editor-layout/tests/hit.rs` pins the same at scale 2 and with a
+taller row.
+
+**A whole pixel belongs to what holds its centre** (decided 2026-11-29,
+mouse support's phase 1, on review). Layout's edges are fractions of a
+pixel where a real font's advances or line heights are (a 7.5 pixel cell,
+a 16.4 pixel row) and where a padding in points meets a scale, while the
+spot and the point cross as whole pixels. Flooring the spot's edges and
+hitting at the pixel's corner broke the round trip there: a cell whose
+left edge is 7.5 was reported at 7, and the hit at 7 answered the
+character before, and a row whose top is 16.4 answered the row above; a
+real click on the first pixel column or row of such a box did the same.
+So both directions take one rule at the whole-pixel boundary
+(`crates/editor-ffi/src/display.rs`): a hit asks at the pixel's centre,
+`x + ½` and `y + ½`, and a spot's x and y are the first pixels whose
+centres are at or past its edges, each edge rounded to the nearest pixel,
+a half down. The pixel a spot names then has its centre in
+`[edge, edge + 1)`, inside the box for any character at least a pixel
+wide and row a pixel tall. Layout itself takes and answers fractional
+pixels and is unchanged; the Lean model's edges are whole, where the
+centre and the corner fall in the same cell, so the contract needs no
+change. `editor-ffi`'s test of the round trip runs at scales 1.1, 1.5 and
+1.3, padded and not, with a block, through the C functions. Hit-testing
+inside a block and the gutter's own content are not built. Its model
 (`lean/Editor/Display/Model.lean`) lays text out in fixed-size cells, for
 tests. Its contract (`lean/Editor/Display/Contract.lean`) holds the
 model and the real binding to the same properties, the real binding over a
@@ -3526,7 +3660,9 @@ command loop's phase 16, for evil's `j` and `k`).
   more down along the title bar; and each visual line has its own height,
   so the k-th row shown is not `k` text rows down where a face sets a size
   or a line height. Layout answers it on the walker the rows query walks
-  (`Layout::spot`), and it crosses as whole pixels, x and y rounded down
+  (`Layout::spot`), and it crosses as whole pixels, x and y each the
+  first pixel whose centre is at or past the edge (rounded to the nearest
+  pixel, a half down; it was rounded down until mouse support's phase 1)
   and the height up. The contract ties it to the other two, so it cannot
   drift: in cells, a spot's y is the padding and `k` rows for the `k`-th
   row `rowsShown` answers, its x the padding and the goal a move of no
@@ -5132,9 +5268,6 @@ frame journal and the renderer's counters.
   transaction carried no selection, none is handed back, though a later one
   did. Taking a later one back through the transactions before it is one
   function in the library and one in the model if a caller needs it.
-- **Points in UTF-16 in an edit.** An edit's points count columns in bytes.
-  A language server client converts with the snapshots of the two
-  revisions, or the log grows a second pair of points.
 - **Extended grapheme clusters as the cell.** A cursor should rest on a
   cluster, and a cell here is a character: a letter and a combining mark
   after it are two. `unicode-segmentation` (1.13.3) was not added because
@@ -5230,8 +5363,13 @@ frame journal and the renderer's counters.
   key hint delay (leader-and-key-hints phase 4). Neither uses the bottom
   row's right end: `Scene.pending` does not cross to Rust, so drawing it
   there would need a wire field and layout work, where a segment is
-  Lean-only and config may move or drop it. The preedit is still drawn
-  nowhere: task `draw-input-method-preedit`.
+  Lean-only and config may move or drop it. The preedit is drawn at the
+  focused view's cursor, as if it were typed there, in the face `preedit`
+  ("Decorations", as built). Each composing keystroke is a new composed
+  text, so the rows the focused view shows are shaped again on each one; a
+  frame with the preedit unchanged shapes nothing, and the frame after it
+  ends shapes nothing new. What a composing keystroke costs is not
+  measured.
 - **The height of a view's text area, for the rows query** (answered, as
   built): the display answers one more question, `heights` (text, status
   and message, each a whole number of physical pixels rounded up, at the
@@ -5368,9 +5506,11 @@ frame journal and the renderer's counters.
   strike-through sit (the frame carries no metric for either), and the
   default atlas budget and page size. The order of a display's colour
   stripes is a setting nobody sets yet.
-- **What the frame does not carry is not drawn.** The echo area and the
-  input method's preedit are in no frame; the pending key prefix is, as a
-  field of the selected window's status row (the `pending-keys` segment).
+- **What the frame does not carry is not drawn.** The input method's
+  preedit is drawn as the text of the focused view's rows, which layout
+  lays out with it, so the renderer draws it as any row; the pending key
+  prefix is a field of the selected window's status row (the
+  `pending-keys` segment).
   Boxes, images and gutter marks are not in the frame either. A curly
   underline is a stepped line.
 - **The whole frame is drawn on every draw.** Quads are kept per row,

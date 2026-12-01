@@ -212,10 +212,11 @@ def highlightsDirectiveCheck (context : Context) : Check :=
               ((Headless.script
                     "reload\nresize 160 64\nsettle\nhighlights\nrun open-toml\nsettle\nhighlights\n").mapError
                 IO.userError)
-        let (failure, _) ←
-          Headless.runOn
-              (Headless.Hosting.real hangGuard (some hangGuard) IO.eprintln fun _ => pure ())
-              collaborators script hangGuard
+        let ((failure, _), _) ←
+          leavingLibraryQueueReal (hostSources collaborators) <|
+              Headless.runOn
+                (Headless.Hosting.real hangGuard (some hangGuard) IO.eprintln fun _ => pure ())
+                collaborators script hangGuard
         let lines := (← stage.output.get).filter (·.startsWith "highlights ")
         saw
             (failure.isNone &&

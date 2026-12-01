@@ -425,6 +425,23 @@ def journalReconcileChecks : List Check :=
               journalText edited 1 index 1 == some (aText.drop 1).toString &&
               journalFiles saved == #[] &&
               (liveOf saved index).isNone },
+    { name :=
+        "a quit that discards with unsaved text journalled ends the run: the driver stops, the index says ended, the buffer's journal is removed and the file is as it was; the quit with no arguments is refused and keeps the journal"
+      run :=
+        pure <|
+          match driver with
+          | none => false
+          | some begun =>
+            let edited := keysFed (opened begun "a.txt") "<Delete>"
+            let index := indexNamed edited "a.txt"
+            let discarded := invoked edited Quit.name [.bool true]
+            let refused := invoked edited Quit.name
+            journalFiles edited == filesOf index 1 && discarded.stopped &&
+              journalFiles discarded == #[] &&
+              (indexOf discarded 1).map (·.ended) == some true &&
+              bytesAt discarded (root / "a.txt") == some aText.toUTF8 &&
+              !refused.stopped &&
+              journalFiles refused == filesOf index 1 },
     { name := "undo back to the saved state removes the journal"
       run :=
         pure <|

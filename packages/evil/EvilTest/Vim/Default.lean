@@ -14,6 +14,7 @@ import Editor.Test.Minibuffer
 import Editor.Text
 import Editor.Theme.Check
 import Evil.Compiled
+import Evil.Pointer
 import Evil.Vim
 import Evil.Vim.Default
 import EvilTest.Check
@@ -66,6 +67,46 @@ def vimDefaultChecks : List Check :=
         pure
           (!states.isEmpty &&
             Vim.Default.scheme.cursorFaces == states.map (Vim.cursorFace ·.name)) },
+    { name :=
+        "a primary press runs the command evil registers for it (Evil.pointerSetCursorName) in normal, insert, visual and visual-line state, keeping normal and insert state and entering normal from the visual states; an active binding of <PrimaryPress> runs in its place in each"
+      run :=
+        let scheme := Vim.Default.scheme
+        let noMaps (_ : ViewId) : List (Keymap Vim.Bound) := []
+        let other (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [Keymap.ofList [(keys "<PrimaryPress>", scheme.command "other")]]
+        let pressed (before : String) (maps : ViewId → List (Keymap Vim.Bound)) :
+          Option String × String :=
+          let text := if before.isEmpty then "<PrimaryPress>" else s!"{before} <PrimaryPress>"
+          let (state, yields) := scheme.feed maps ⟨0⟩ scheme.init (keys text)
+          ((yields.getLast?.join).map (·.command), Vim.State.stateOf Vim.Default.states state ⟨0⟩)
+        let name := Evil.pointerSetCursorName
+        pure
+          (["", "i", "v", "V"].map (pressed · noMaps) ==
+              [(some name, "normal"), (some name, "insert"), (some name, "normal"),
+                (some name, "normal")] &&
+            ["", "i", "v"].all fun before => (pressed before other).1 == some "other") },
+    { name :=
+        "the wheel's keys run the commands evil registers for them (Evil.wheelScrollDownName, Evil.wheelScrollUpName) in normal, insert, visual and visual-line state, each keeping its state, and insert state's restart the last change as i"
+      run :=
+        let scheme := Vim.Default.scheme
+        let noMaps (_ : ViewId) : List (Keymap Vim.Bound) := []
+        let wheeled (before key : String) : Option String × String :=
+          let text := if before.isEmpty then key else s!"{before} {key}"
+          let (state, yields) := scheme.feed noMaps ⟨0⟩ scheme.init (keys text)
+          ((yields.getLast?.join).map (·.command), Vim.State.stateOf Vim.Default.states state ⟨0⟩)
+        let down := Evil.wheelScrollDownName
+        let up := Evil.wheelScrollUpName
+        pure
+          (["", "i", "v", "V"].map (wheeled · "<WheelDown>") ==
+              [(some down, "normal"), (some down, "insert"), (some down, "visual"),
+                (some down, "visual-line")] &&
+            ["", "i", "v", "V"].map (wheeled · "<WheelUp>") ==
+              [(some up, "normal"), (some up, "insert"), (some up, "visual"),
+                (some up, "visual-line")] &&
+            Vim.Default.insertCommands.lookup "<WheelDown>" ==
+              some (.command { name := down, restarts := some "insert" }) &&
+            Vim.Default.insertCommands.lookup "<WheelUp>" ==
+              some (.command { name := up, restarts := some "insert" })) },
     { name :=
         "every cursor face the Vim scheme draws is a cursor face of the vocabulary, which every shipped theme is held to"
       run := pure ((Themes.cursorFaces Vim.Default.scheme).all Face.cursorNames.contains) },

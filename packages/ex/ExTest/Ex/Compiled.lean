@@ -23,14 +23,14 @@ of `ex-api` (`ExApiTest.contractChecks`) over it, with a check that the
 contract bites. -/
 def exPackageChecks : List Check :=
   [{    name :=
-          "the package ex binds the files', its own and the buffers' ex names, w, w!, e, e!, autoread, noautoread, q, wq, reload, b, ls and bd, in that order, and no other"
+          "the package ex binds the files', its own and the buffers' ex names, w, w!, e, e!, autoread, noautoread, q, q!, wq, reload, b, ls and bd, in that order, and no other"
         run :=
           pure
             (Ex.package.registered.ex.map (·.name) ==
-              #["w", "w!", "e", "e!", "autoread", "noautoread", "q", "wq", "reload", "b", "ls",
-                "bd"]) },
+              #["w", "w!", "e", "e!", "autoread", "noautoread", "q", "q!", "wq", "reload", "b",
+                "ls", "bd"]) },
       { name :=
-          "the ex package registers its four commands, ex, quit, save-and-quit and reload-config, each its own; its twelve ex names, in the order they are bound, b, ls and bd to switch-buffer, list-buffers and close-buffer and q to quit; and its two sources, the ex line's history then its names, each its own, so config can ask for each by name, and the sources of the category ex-line in the order of the ex prompt's defaults; and nothing else: no binding, job, mode, menu, theme or store kept across a restart"
+          "the ex package registers its four commands, ex, quit, save-and-quit and reload-config, each its own; its thirteen ex names, in the order they are bound, b, ls and bd to switch-buffer, list-buffers and close-buffer, q to quit, and q! to quit with true and taking nothing; and its two sources, the ex line's history then its names, each its own, so config can ask for each by name, and the sources of the category ex-line in the order of the ex prompt's defaults; and nothing else: no binding, job, mode, menu, theme or store kept across a restart"
         run :=
           let registry := hostedRegistry #[Ex.package]
           let modes := (Package.registered Ex.package).modes
@@ -40,8 +40,8 @@ def exPackageChecks : List Check :=
                 #["ex", "quit", "save-and-quit", "reload-config"] &&
               registry.entries.all (·.owner == Ex.package.owner) &&
               registry.exNames ==
-                #["w", "w!", "e", "e!", "autoread", "noautoread", "q", "wq", "reload", "b", "ls",
-                  "bd"] &&
+                #["w", "w!", "e", "e!", "autoread", "noautoread", "q", "q!", "wq", "reload", "b",
+                  "ls", "bd"] &&
               registry.sources.map (·.source.name) == #["ex-history", "ex-names"] &&
               registry.sources.all (·.owner == Ex.package.owner) &&
               (registry.source? Ex.historySource.name).isSome &&
@@ -51,6 +51,9 @@ def exPackageChecks : List Check :=
               [("b", "switch-buffer"), ("ls", "list-buffers"), ("bd", "close-buffer"),
                     ("q", "quit")].all
                 (fun (name, command) => (registry.ex? name).map (·.command) == some command) &&
+              (registry.ex? "q!").map
+                  (fun binding => (binding.command, binding.arguments, binding.takes)) ==
+                some ("quit", [.bool true], .nothing) &&
               registry.bindings.isEmpty &&
               registry.jobs.isEmpty &&
               registry.menus.isEmpty &&

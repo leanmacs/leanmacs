@@ -1,0 +1,110 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: w KeyW control
+key arrived: v KeyV -
+scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 7..7, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "2:2" +4, mode-line.inactive "Bot" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 7..7, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:2" +4, mode-line.secondary "Bot" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 28.000000,16.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 7..7, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "2:2" +4, mode-line.inactive "Bot" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 348.000000,16.000000 -
+scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 200.000000,32.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 7..7, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:2" +4, mode-line.secondary "Bot" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: i KeyI -
+pointer arrived: press primary 200.000000,32.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 8..8, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:3" +4, mode-line.secondary "Bot" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: <Escape> Escape -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 7..7, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:2" +4, mode-line.secondary "Bot" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: v KeyV -
+key arrived: h KeyH -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 7..6, padding 8 8
+status 0 in mode-line.active: mode-line.state.visual "VISUAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:1" +4, mode-line.secondary "Bot" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 28.000000,16.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press secondary 36.000000,16.000000 -
+pointer arrived: release primary 36.000000,16.000000 -
+pointer arrived: drag primary 36.000000,16.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 100.000000,460.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+pointer arrived: press primary 318.000000,100.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: d KeyD -
+pointer arrived: press primary 36.000000,16.000000 -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "hello\nab", scroll 0, selections 3..3, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:4" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "hello\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: x KeyX -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "helo\nab", scroll 0, selections 3..3, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:4" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "helo\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider
+key arrived: 3 Digit3 -
+pointer arrived: press primary 28.000000,16.000000 -
+key arrived: x KeyX -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 318x464: "heo\nab", scroll 0, selections 2..2, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:3" +4, mode-line.secondary "Top" +4
+view 1 320,0 320x464: "heo\nab", scroll 0, selections 2..2, padding 8 8
+status 1 in mode-line.inactive: mode-line.inactive "scratch" +4, mode-line.inactive "●" +4 | mode-line.inactive "1:3" +4, mode-line.inactive "Top" +4
+divider 318,0 2x464 in window-divider

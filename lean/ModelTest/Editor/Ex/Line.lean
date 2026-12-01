@@ -66,7 +66,8 @@ def exLineChecks : List Check :=
             forced.invocation? none == some { command := "edit", arguments := [.bool true] } &&
             write.invocation? none == some { command := "write", arguments := [.bool true] } &&
             write.invocation? (some "x") == none &&
-            (Ex.parse "e! /tmp/a").map (·.name) == some "e!") },
+            (Ex.parse "e! /tmp/a").map (·.name) == some "e!" &&
+            (Ex.parse "q!").map (·.name) == some "q!") },
     { name :=
         "criterion 1: an ex line whose first non-blank after its range is `!` is the bang form, named `!`, with the rest as its argument: `!echo hi` has no range, `%!sort` the range 1,$, `.,$!sort` the range .,$ and `3,5!sort` the range 3,5; `w!` is still the name `w!`, with no range and no bang"
       run :=

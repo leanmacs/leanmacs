@@ -1016,6 +1016,11 @@ run that keeps its head cuts. -/
 def headScript : String :=
   "while :; do printf 0123456789; done"
 
+/-- The script of the run that keeps its ends: ten bytes on standard output,
+eight on standard error, and the status 3. -/
+def endsScript : String :=
+  "printf 0123456789; printf abcdefgh >&2; exit 3"
+
 /-- `/bin/cat` in `directory`. -/
 def cat (directory : System.FilePath) : Process.Command :=
   { program := "/bin/cat", directory }
@@ -1168,6 +1173,15 @@ def pausingStream (root : System.FilePath) : Process.StreamScript :=
   { command := pausing root
     steps := #[.write .out "one\n".toUTF8, .pause 500, .write .out "two\n".toUTF8] }
 
+/-- The script of a child that writes one `Content-Length` message, `hi`,
+and exits. -/
+def messageScript : String :=
+  "printf 'Content-Length: 2\\r\\n\\r\\nhi'"
+
+/-- What `messageScript` writes. -/
+def messageBytes : ByteArray :=
+  "Content-Length: 2\r\n\r\nhi".toUTF8
+
 /-- The properties every implementation of the job port's streaming process
 requests has. -/
 def streamProperties : List ProcessProperty :=
@@ -1278,7 +1292,23 @@ def streamProperties : List ProcessProperty :=
         return first.stdout == .lines (linesFrom ["one"]) && first.stderr == .lines #[] &&
             first.ended.isNone &&
             linesOf rest .out == linesFrom ["two"] &&
-            endOf rest == some (.exited (.code 0)) }]
+            endOf rest == some (.exited (.code 0)) },
+    -- Seen to bite once by hand, on 2026-11-28: with `editor-ffi`'s
+    -- `encoded_stream` sending the delivery's messages as framing word 2,
+    -- not as the child's failure, the bindings refuse the read, since a
+    -- delivery's framing 2 spells no frames, and the property fails on the
+    -- real service.
+    { name :=
+        "a child opened with Content-Length framing that its job reads itself ends as failed, its stream's frames empty"
+      streams := fun root => #[writes (sh root messageScript) messageBytes]
+      holds := fun root => do
+        let child ← started (sh root messageScript) { stdout := .contentLength, bound := 64 }
+        let all ← toTheEnd child
+        return (endOf all matches some (.failed _)) && all.all (·.stdout == .bytes .empty) }]
+
+/-- A script that says whether the file `made` is in its directory. -/
+def madeScript : String :=
+  "test -e made && echo yes || echo no"
 
 /-- The properties every implementation of the job port's process requests
 has. -/
@@ -1430,6 +1460,35 @@ def processProperties : List ProcessProperty :=
               | .error (.timedOut 50) => true
               | _ => false) &&
               after.exit == .code 0 },
+      { name :=
+          "a run that keeps its ends answers the first and last bytes of each stream past its limit, how many bytes it wrote, and how its child ended"
+        scripts := fun root =>
+          #[{ command := sh root endsScript
+              reply :=
+                .ok
+                  { exit := .code 3, stdout := "0123456789".toUTF8, stderr := "abcdefgh".toUTF8 } }]
+        holds := fun root => do
+          -- Exit 3, not a signal: the child was not killed at its limit.
+          match ← Process.runEnds (sh root endsScript) 4 2 with
+          | .ok (.over exit stdout stderr) =>
+            return exit == .code 3 && stdout == .ends "01".toUTF8 "89".toUTF8 10 &&
+                stderr == .ends "ab".toUTF8 "gh".toUTF8 8
+          | _ =>
+            return false },
+      { name := "a run that keeps its ends and stays within its limit answers whole"
+        scripts := fun root =>
+          #[{ command := sh root runScript
+              reply :=
+                .ok
+                  { exit := .code 3, stdout := "out\n".toUTF8,
+                    stderr := ByteArray.mk #[101, 114, 114, 255] } }]
+        holds := fun root => do
+          match ← Process.runEnds (sh root runScript) roomyOutput 2 with
+          | .ok (.whole ran) =>
+            return ran.exit == .code 3 && ran.stdout == "out\n".toUTF8 &&
+                ran.stderr == ByteArray.mk #[101, 114, 114, 255]
+          | _ =>
+            return false },
       { name := "output past the limit is refused as too large, with the stream and the limit"
         scripts := fun root =>
           #[{ command := sh root "printf 0123456789"
@@ -1439,7 +1498,23 @@ def processProperties : List ProcessProperty :=
           | .error (.outputTooLarge .out 4) =>
             return true
           | _ =>
-            return false }] ++
+            return false },
+      -- The world changes under a command: a real one sees the file the
+      -- other made, and the model answers by the script whose command has
+      -- started (`Process.Script.after`).
+      { name :=
+          "a command answers as the world is when it runs: before another command has made a file, and after it"
+        scripts := fun root =>
+          #[{ command := sh root madeScript, reply := wrote "yes\n",
+              after := some (sh root "touch made") },
+            { command := sh root madeScript, reply := wrote "no\n" },
+            { command := sh root "touch made"
+              reply := .ok { exit := .code 0, stdout := .empty, stderr := .empty } }]
+        holds := fun root => do
+          let before ← ranOk (sh root madeScript)
+          discard <| ranOk (sh root "touch made")
+          let after ← ranOk (sh root madeScript)
+          return before.stdout == "no\n".toUTF8 && after.stdout == "yes\n".toUTF8 }] ++
     streamProperties
 
 /-- Runs each of `properties` with `run`, which makes the property's files in a

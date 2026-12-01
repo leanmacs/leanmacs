@@ -409,7 +409,7 @@ def windowHostConfigScenario (sysroot oleanDir configDir : String) : IO UInt8 :=
         (.load configDir) (← Editor.Ffi.Display.newCells 8 16)
         -- hang guard: none of its own; the start-up reload's end, which the window
         -- mode's `awaitConfig` waits for over `Host.waitWhile`'s untracked branch
-        -- (follow-up window-mode-waits-poll-progress); only a hang reaches the
+        -- (which wakes on its progress's epoch); only a hang reaches the
         -- task's time limit, and the scenario then fails as a hang.
         (← Editor.Clipboard.InProcess.new).handle #[] Editor.Window.shutdown .headless (patience :=
         none)
@@ -450,7 +450,7 @@ def windowHostBaseScenario (sysroot oleanDir configDir : String) : IO UInt8 := d
         options (.load configDir) (← Editor.Ffi.Display.newCells 8 16)
         -- hang guard: none of its own; the start-up reload's end, which the window
         -- mode's `awaitConfig` waits for over `Host.waitWhile`'s untracked branch
-        -- (follow-up window-mode-waits-poll-progress); only a hang reaches the
+        -- (which wakes on its progress's epoch); only a hang reaches the
         -- task's time limit, and the scenario then fails as a hang.
         (← Editor.Clipboard.InProcess.new).handle #[] Editor.Window.shutdown .headless (patience :=
         none)
@@ -496,7 +496,7 @@ def windowHostGenerateScenario (sysroot oleanDir configDir : String) : IO UInt8 
         (.load configDir) (← Editor.Ffi.Display.newCells 8 16)
         -- hang guard: none of its own; the start-up reload's end, which the window
         -- mode's `awaitConfig` waits for over `Host.waitWhile`'s untracked branch
-        -- (follow-up window-mode-waits-poll-progress); only a hang reaches the
+        -- (which wakes on its progress's epoch); only a hang reaches the
         -- task's time limit, and the scenario then fails as a hang.
         (← Editor.Clipboard.InProcess.new).handle #[] Editor.Window.shutdown .headless (patience :=
         none) (generator := some generator)
@@ -559,7 +559,7 @@ def windowHostDirectScenario (editorPath sysroot configDir : String) (home : Sys
         (← Editor.Ffi.Display.newCells 8 16) (← Editor.Clipboard.InProcess.new).handle #[]
         -- hang guard: none of its own; the start-up reload's end, which the window
         -- mode's `awaitConfig` waits for over `Host.waitWhile`'s untracked branch
-        -- (follow-up window-mode-waits-poll-progress); only a hang reaches the
+        -- (which wakes on its progress's epoch); only a hang reaches the
         -- task's time limit, and the scenario then fails as a hang.
         (fun drained => do
           -- The journal writes under `home`, removed once this returns: its
@@ -701,7 +701,7 @@ def windowHostRestartScenario (sysroot oleanDir configDir : String) : IO UInt8 :
           (.load configDir) (← Editor.Ffi.Display.newCells 8 16)
           -- hang guard: none of its own; the start-up reload's end, which the window
           -- mode's `awaitConfig` waits for over `Host.waitWhile`'s untracked branch
-          -- (follow-up window-mode-waits-poll-progress); only a hang reaches the
+          -- (which wakes on its progress's epoch); only a hang reaches the
           -- task's time limit, and the scenario then fails as a hang.
           (← Editor.Clipboard.InProcess.new).handle #[] shutdown .headless (patience := none)
           (afterRestore := #[.run Editor.restartName]) (replace := replace) (say := fun line =>

@@ -439,7 +439,7 @@ report : State → ViewId → InputScheme.Report   -- defaults to the default re
 | `shape : Shape` | `exclusive` | The first window's selection, and a command that places one |
 | `selecting : Bool` | `false` | A command: a motion moves the head and keeps the anchor |
 | `session : Bool` | `false` | The loop: the view is in an insert session ("Insert sessions") |
-| `takesText : Bool` | `true` | The loop: a committed text is inserted in the view |
+| `takesText : Bool` | `true` | The loop: a committed text is inserted in the view, and a key may go to the buffer's input method ("Input methods") |
 
 - **The defaults are what the loop does with no report**, so a scheme that
   says nothing of a view, as the test scheme does, changes nothing.
@@ -683,6 +683,58 @@ Pinned by `ModelTest.keyHintSourceChecks`, `keyHintStateChecks`,
 checks, and by `config-test`'s `keyHintChecks`, on the headless host with
 the fake clock and the recorder.
 
+#### A key capture (built)
+
+A key capture takes every key of one view, ahead of the input scheme,
+while that view is focused (`lean/Editor/KeyCapture.lean`). It is the one
+mechanism the core adds for transients ("Transients (built)", below), and
+it names no feature: the menu itself is a package pair.
+
+- **Why the core.** Under the Vim scheme a key the active tier does not bind
+  falls through to the Vim state's own tables (`Keymap.walkOver`, "Which
+  keymaps a key is looked up in"), so a mode's keymap cannot refuse `j`: it
+  would move the cursor in the menu. A mode binds roles, localleader
+  suffixes and scheme-tuned keys, never plain letters for every scheme, and
+  a prompt category's keymap holds only in the minibuffer. Emacs's transient
+  does this with `overriding-terminal-local-map` and a catch-all that warns;
+  here the catch-all is the core's echo message.
+- **It holds invocations, not a scheme's binding**, so it names no scheme:
+  each binding is a key sequence, as chords, and the invocation it runs.
+  A package sets one on a view of its own (`ViewId.capture view label
+  bindings`, refused as a value for a key string that is not keys, one that
+  names none, and a view that is no window), and drops it with
+  `releaseCapture`. The state holds at most one (`EditorState.capture`).
+- **Walked by the loop before the scheme** (`Loop.key`, `Loop.captured`),
+  and before the input method the editor runs ("Input methods"): while a
+  capture holds for the focused view, no method composes the key and the
+  scheme is not stepped, so
+  its state stays at rest: no Vim state changes and no key hints show. A
+  bound sequence runs its invocation with the capture's keys; a prefix of
+  one is pending, and the scene's pending keys are the capture's
+  (`Loop.pending`); any other key is said as `<keys>: not bound in
+  <label>` (`KeyCapture.notBound`), and the capture stays. An unbound key
+  resets what was pending, `Keymap.walk_unbound`'s reset, proved of the
+  capture too (`KeyCapture.walk_unbound`).
+- **Read lazily.** A capture holds only while it is the focused view's and
+  that view is still a window of the frame (`EditorState.captureFor?`). So
+  no close path needs a hook to drop it, and since a view's id is never
+  used again, no later window inherits it. While a prompt asked from the
+  captured view is focused, the capture does not hold, the minibuffer's
+  view being no window of a tab; the focus comes back to the view when the
+  prompt closes, and the capture holds again ("Opening and closing a prompt
+  is no move", `lean/Editor/State.lean`).
+- **Rolled back with the rest**: a command that sets one and then fails
+  leaves the capture as it was.
+
+Pinned by `ModelTest.keyCaptureChecks` (the walk), `stateChecks` and
+`stateRequestChecks` (set, refused, released, and none once the view is
+closed), `apiStateChecks` (`ViewId.capture`'s refusals) and
+`keyCaptureLoopChecks` (in the loop: a global binding runs nothing and the
+echo says so, a captured binding runs with its keys and the scheme stays at
+rest, the pending keys shown, an unfocused view's capture not applying, a
+failed command's capture rolled back, and the keys reaching the scheme once
+the captured view is closed).
+
 ### Vocabulary
 
 Status: motions, operators and text objects are built
@@ -702,6 +754,7 @@ structure Vocabulary.From where
   head   : Nat                          -- where the cursor is
   count  : Option Nat := none           -- none is not a count of 1
   wanted : Option WantedColumn := none  -- the kept column, when it still holds
+  rest   : Vocabulary.Rest := .anywhere -- the rule the caller rests the cursor by
 
 structure Vocabulary.To where
   head    : Nat                          -- the raw target
@@ -768,10 +821,45 @@ structure Vocabulary.Motion where
   over that vocabulary with motions of its own added
   (`Evil.move (Evil.motions.push mine)`), without registering anything
   (`EvilTest.Linked.evilChecks`).
-- **Not built: registering a motion from `setup`.** Nothing needs it yet.
-  When it is built, the registry holds motions by owner and hands the move
-  command the table as it is when the command is looked up, which is how a
-  command over a store is made today.
+- **Registering a motion from `setup`, as built (lsp-diagnostics-runner
+  phase 7).** The core's `Vocabulary.Motion` is an extension point
+  (`Editor/Vocabulary.lean`, "A motion may be contributed"): a package's
+  or config's `setup` registers one with `Extension.add`, kept by owner and
+  replaced as a set on a reload, and it is a choice by name, so config's
+  motion of a package's name replaces the package's. Its keys are bound
+  with `bindMotion keys motion (states) (desc)` (`Editor/Setup.lean`),
+  which refuses a key string as `bindKey` does and no keys with
+  `motionBoundToNoKeys`; the registry collects it as a `KeyBinding` with
+  `motion` set, compared with every other binding for being bound twice and
+  never a menu item's key equivalent. What such a key is bound to is the
+  scheme's to say (`InputScheme.motion`, none by default, so under the test
+  scheme the key is unbound); the Vim scheme binds it to `.mode (.motion
+  name)` with no states, which holds where typing is not text, and
+  `.within states (.motion name)` with some. The grammar reaches it as a
+  plain `Bound.motion`, so the key takes a count, is a waiting operator's
+  target and moves in the visual states with nothing new in the grammar.
+  Evil's `move` and `operate` commands look a name up in
+  `Evil.withContributed (← Extension.values Vocabulary.Motion)`: the
+  contributed motions, the latest first, then `Evil.motions`, made when the
+  command runs, so a reload's motions hold from the next key, `.` replays
+  `d]d` as it replays `dw`, and a contributed motion of a compiled name
+  (`word-forward`) runs in its place. A contributed motion may be anything
+  a `Motion` says: any reach, a `taken` of its own, a jump, a count, a
+  `said`, a failure that cancels an operator, a place elsewhere. **Not
+  built:** binding a key to a motion that takes a character or a prompt
+  (`Bound.charMotion`, `promptMotion`), contributing an operator or a text
+  object, and a contributed motion on insert state's arrow keys, which keep
+  `Evil.motions`. lsp's `]d [d ]e [e` are the first
+  (`packages/lsp/Lsp/Diagnostics/Motions.lean`;
+  [language-servers.md](language-servers.md), "Getting to diagnostics, as
+  built"). Pinned by `ModelTest.vocabularyChecks` (the point),
+  `ModelTest.setupChecks`, `ModelTest.registryChecks` and
+  `ModelTest.schemeChecks` (the binding), `EvilTest.vimGrammarChecks`
+  (what the Vim scheme binds such a key to and what the grammar makes of
+  it) and `EvilTest.evilContributedChecks` (what evil's commands make of a
+  contributed motion, typed alone, counted, wrapping with its `said`,
+  failing, under each reach, in visual state, as a jump, repeated, in
+  place of a compiled one).
 - **A motion says how an operator takes it.** `reach` is one of three:
   up to its target (`exclusive`), through the cell at its target
   (`inclusive`), or the whole lines of both ends (`lines`). `taken` is
@@ -840,11 +928,93 @@ structure Vocabulary.Operator where
   sequence and a command name. A reload replaces config's and never a
   package's, so the packages' bindings run when config fails to load.
 - Vocabulary. Motions and operators each have a type and a compiled table
-  (`Evil.motions`, `Evil.operators`, "Vocabulary" above). A registry of
-  them by owner (entries replaced as a set, the latest wins), and text
-  objects, are not built.
+  (`Evil.motions`, `Evil.operators`, "Vocabulary" above). Motions are also
+  registered by owner at the extension point `Vocabulary.Motion` (entries
+  replaced as a set, the latest of a name wins), with their keys bound by
+  `bindMotion` ("Registering a motion from `setup`, as built"). Operators
+  and text objects are not.
 - The role set and the leader convention described under Modes, with each
   scheme's role table and leader as fields of the scheme.
+
+### The pointer press (built)
+
+Status: built by mouse support's phase 2 (`lean/Editor/Event.lean`, "The
+pointer as a key"; `lean/Editor/Loop.lean`, "A pointer press").
+
+- **A press of the primary button is a key**, the named key
+  `<PrimaryPress>` (`NamedKey.primaryPress`), with the modifiers the
+  pointer reports held (`Pointer.key?`), so `C-<PrimaryPress>` is a chord
+  of its own. It is no W3C UI Events name, so no keyboard key is it, and it
+  is no new kind of logical key: it never travels on the queue as a key.
+  Key strings write and read it, so config binds it as any key
+  (`bindKey "<PrimaryPress>" "<name>"`). Of the presses only the primary
+  button's is a key; releases, drags and the other buttons are none. A
+  wheel is two keys of its own ("The wheel (built)", below).
+- **It is stepped for the window under the pointer**, not the focused one:
+  that window's keymaps, the scheme's state of it, and its report. The
+  invocation it yields runs with that window as its target (`Call.target`)
+  and the position under the pointer (`Call.pressedAt`), guarded and
+  rolled back as every command is. The position is not an argument: a
+  scheme's layout of the arguments is its own.
+- **The pixel is the floor of each coordinate**, the pixel whose box holds
+  the point; a negative or NaN coordinate is in none. The position is the
+  one under that pixel in the last scene (`Loop.hitAt`, over
+  `Display.positionAt`).
+- **The core focuses nothing and moves no cursor for a press**: the command
+  bound to it does, as Emacs binds `down-mouse-1` to `mouse-set-point`.
+  Another scheme binds it as it likes.
+- **Dropped**: a press over no window (the tab bar's view, the candidate
+  list's, the minibuffer's, a divider, outside the frame), on a window's
+  status row, while a prompt is open, while a key capture holds for the
+  focused view, while a restart hands the session over, and over a window
+  whose text the last scene named no snapshot of or whose hit the display
+  refuses. Each publishes a scene with nothing changed.
+- **Whether a key is a press is the same for every scheme**
+  (`Key.isPrimaryPress`, `lean/Editor/InputScheme.lean`), as whether it
+  prints is.
+
+### The wheel (built)
+
+Status: built by mouse support's phase 3 (`lean/Editor/Event.lean`, "The
+pointer as a key"; `lean/Editor/Loop.lean`, "A wheel").
+
+- **A wheel is a key**, `<WheelDown>` when later rows come into view and
+  `<WheelUp>` when earlier ones do (`NamedKey.wheelDown`,
+  `NamedKey.wheelUp`), with the pointer's modifiers held, so
+  `C-<WheelDown>` is a chord of its own, unbound by default. Neither is a
+  W3C name nor a new kind of logical key. Config binds each direction on
+  its own, as Emacs binds `wheel-down` and `wheel-up`.
+- **The sign.** A delta is positive when the content moves right and down
+  (`crates/editor-platform/src/lib.rs`), so a positive `y` is `<WheelUp>`
+  and a negative one `<WheelDown>`. The OS has applied natural scrolling;
+  nothing flips it. Only `y` is read: a horizontal delta turns nothing.
+- **The rows.** A mouse's line delta is `round(|y| × rows per notch)` rows,
+  at least one. A trackpad's pixel delta is added to a signed remainder
+  the loop keeps per window (`Loop.wheel`), and the whole rows of the
+  default face's line height (`EditorState.heights.text`, as the last
+  publish had the display answer it) are turned; the pixels left are
+  kept, and a reversal cancels against them (`WheelDelta.rows`).
+- **The remainder** is input state, not editor state: no command reads it
+  and rollback does not restore it. Every key event clears it, and so does
+  every line delta.
+- **Rows per notch** are config's (`wheelRows 1`, `lean/Editor/Setup.lean`),
+  3 with none (`Loop.wheelRows`); a package may not set them, 0 and
+  setting them twice are refused, and a reload changes them.
+- **It is stepped for the window under the pointer**, its status row
+  included (the mode line is the window's, as Emacs scrolls a window
+  wheeled over its mode line); no position is resolved. The invocation
+  runs with that window as its target and the rows in `Call.wheelRows`,
+  guarded and rolled back.
+- **The core scrolls nothing, focuses nothing and moves no cursor for a
+  wheel**: the command bound to it does. Evil's pulls the cursor inside the
+  scroll margin (`Scroll.pull`), so the follow before the next scene keeps
+  the anchor it placed ("Scrolling as built", "The wheel").
+- **Dropped**, as a press is: over no window, while a prompt is open, while
+  a key capture holds for the focused view, while a restart hands the
+  session over, and a wheel that turns no whole row.
+- **Whether a key is a wheel's is the same for every scheme**
+  (`Key.isWheel`), and a scheme that binds one reads its rows from the
+  call, never from the key.
 
 ## The Vim scheme
 
@@ -1703,6 +1873,11 @@ character widths are layout's, and Lean keeps no copy of layout.
 
 Status: decided 2026-11-14 and built, by the command loop's phase 11
 (`Evil.Rest`, `Evil.restOf` and `Evil.rested`, `packages/evil/Evil.lean`;
+the rule and `rested` moved to the core's vocabulary,
+`Vocabulary.Rest` and `Vocabulary.rested` in `lean/Editor/Vocabulary.lean`,
+by lsp-diagnostics-runner phase 7, so a motion told the rule
+(`Vocabulary.From.rest`) asks the one evil rests by; `Evil.restOf` reads
+which rule holds off the scheme's report;
 pinned by `evilRestChecks` from every position of a few small texts, and
 by the sweep of `evilMotionChecks`, which runs every motion of the table
 from every resting position of the sample texts, with no count and with
@@ -1711,8 +1886,12 @@ break of a line with content).
 
 A motion answers a position, its raw target, which the text port never
 clamps. Where the head of a selection may stay after a command is a rule
-of the view's state, applied to the raw target. The rule is evil's and is
-in Lean.
+of the view's state, applied to the raw target. The rule is in Lean, in
+the core's vocabulary, and evil picks which one a view's state rests by.
+The move and operate commands tell a motion that rule (`From.rest`: the
+move command the call's, the operate command that of the state before the
+operator's key), so a motion that chooses among places by where the
+cursor is, as lsp's `]d` does, compares where the cursor will rest.
 
 | The state's report | Rule | Where the head may rest |
 |---|---|---|
@@ -1843,6 +2022,242 @@ report says the view takes text** (`InputScheme.Report.takesText`,
   (`InputScheme.committed`), in both states of it the loop keeps, and not
   of one that is dropped: it is typed text that no key printed ("The last
   change").
+
+### Input methods
+
+Status: the core's stage built by the unicode-input roadmap's phase 2
+(`lean/Editor/InputMethod.lean`, `lean/Editor/InputMethod/Composing.lean`,
+`lean/Editor/Loop.lean`, "Input methods"; pinned by
+`ModelTest.inputMethodChecks` and `ModelTest.inputMethodLoopChecks`); Lean's
+table, config's additions and the cursor marker by its phase 3; which
+buffers and prompts start with a method on by its phase 4 (2026-11-29).
+
+An input method the editor runs itself, as Emacs runs a Quail package,
+turns a run of typed keys into text (`\to` into `→`). Its keys are seen
+before the scheme's, as Emacs's command loop calls `input-method-function`
+before it looks a key up.
+
+- **The routing is the core's, and the method is a package's command.** A
+  package cannot see a key before the scheme, and a scheme's `step` is pure
+  and cannot read an extension point. So the core holds the stage, and a
+  package fills it by registering a command under the name the core
+  declares, `InputMethod.keyCommand` (`input-method-key`), as completion at
+  point's `at-point-triggered` is filled. The command is handed each routed
+  key, with the method's name as its argument, and answers with an
+  `InputMethod.Outcome` (`InputMethod.compose`): a text to commit, a
+  preedit, guidance for the echo area, the method's state to compose with
+  next, and whether the key is handed on to the scheme.
+- **Which keys go to the method** (`InputMethod.routes?`): a key for the
+  focused view whose buffer has a method on, where the scheme reports the
+  view takes text (`takesText`: under the Vim scheme, insert state and the
+  minibuffer) and has nothing pending, a command is registered under
+  `input-method-key`, and the key prints, or the method is composing in the
+  view, when every key goes to it. It sits in front of insert state's
+  printable keys only: `C-n` with nothing composing still reaches evil and
+  completion at point, and with no package that registers the command keys
+  reach the scheme as they always have.
+- **The loop carries the answer out through the paths it already has**: the
+  commit is a committed text (`Loop.commitText`), told to the scheme
+  (`InputScheme.committed`), so `.` replays it and an insert session holds
+  it in its one undo step with no change to evil; the preedit is the
+  state's (`EditorState.preedit`); a key handed on is stepped through the
+  scheme in the same step, with one scene.
+- **The composition is in the editor state** (`EditorState.composing`,
+  opaque to the core), so a rollback, a restart's dropped input and the
+  publish's reconciler cover it with no code of their own.
+- **The method and the system's input method share the preedit.** A
+  system's preedit or commit drops the method's composition first, with
+  nothing of it committed; the system turning its composition off leaves
+  it; the publish drops it when its view loses the focus, stops taking text
+  or is closed, or the buffer's method is turned off.
+- **On and off is a buffer-local value** the core names,
+  `InputMethod.bufferLocal` (`input-method`): an `InputMethod.Active`
+  (the method's name and short name) when on, `Value.null` once turned
+  off, and nothing when never set.
+
+**The methods are a package's** (`packages/input-methods`, over the
+interface package `packages/input-methods-api`; pinned by
+`InputMethodsTest.quailChecks` and `InputMethodsTest.inputMethodsChecks`,
+and by the headless fixture `packages/input-methods/tests/headless/quail-repeat`
+under the Vim scheme). A method is a value registered at the extension
+point `InputMethodsApi.Method`: a name, a short name and a table, each
+entry a key sequence, as the text its keys print, with one or more
+translations. It is a hook merged by name (`Method.resolve`), so config
+extends or overrides a package's method. Each value carries the trie of
+its entries (`Method.table`, `InputMethodsApi/Table.lean`), built once,
+when the value is made (at a package's registration, or at the config
+reload that runs the `setup`), so a key press walks one node per key
+character and merges nothing. Resolving layers the values' tries, latest
+first (`Method.Resolved`): a lookup is answered by the first layer with an
+entry of the keys, and keys extend when any layer has a longer entry,
+which is exactly the merge (a later entry of the same keys replaces an
+earlier one, new keys join), held to it by a model check. A value with an
+empty short name is entries-only: it adds to a method and names none. The
+resolved short name is the latest non-empty one, and the toggle's method
+(`Method.latest?`) is the latest value's with a non-empty short name, so an
+abbreviation in config neither blanks the mode line nor changes what the
+toggle turns on. The key command is a thin
+adapter: it resolves the method its argument names, decodes what it
+composes in the view, makes one call into the pure engine
+(`InputMethods.Quail.feed`) and hands the answer to the loop. The argument
+is the core's: the loop names the buffer's method, the one it read to
+route the key, so which method a key goes to is decided once, in the
+core, and the command reads no buffer of its own.
+
+The engine follows Quail's rules, with these fixed where the phase left
+them open:
+
+- **Nothing is committed eagerly.** A complete match stays pending until a
+  key extends nothing, or `<Space>` or `<Tab>` commits it, so `\to` waits
+  for the space.
+- **A key that extends nothing** commits the longest complete match among
+  the prefixes of the pending keys (its first translation on the page
+  shown), and the rest of the pending keys are fed again from nothing: with
+  `\a` and `\and`, `\an` then `x` commits `αn` and hands `x` on. If no
+  prefix matches, the pending keys are committed as the text they print.
+  The new key is then fed after what is left: pending with it if it
+  extends it to the start of an entry; otherwise what is left is settled
+  in turn and the key is handled afresh, pending if it starts an entry and
+  handed on to the scheme otherwise.
+- **`<Space>` and `<Tab>`** end a complete match by committing it, and are
+  not typed; with no complete match they commit the pending keys as typed
+  and are handed on. `<Space>` is the key whose logical key is the
+  character `" "`, what a window reports for Space and what `Key.printed?`
+  prints, written `SPC` in the notation; `<Tab>` is the named key `Tab`.
+- **Candidates** are shown in the echo area when the pending keys' complete
+  match has several translations, or has one and also starts a longer
+  entry: `<pending> [<page>/<pages>] 1.<t> 2.<t> …`, nine a page
+  (`\v [1/1] 1.a 2.b 3.c`). `C-n` and `C-p` move a page and wrap. A digit
+  picks from the page shown only where it extends nothing, so every entry
+  stays typable (`\_1`). Both act only while candidates are shown: with
+  none shown, `C-n`, `C-p` and a digit extend nothing, so with `\to` alone
+  `\to` then `1` types `→1`, and `C-n` commits `→` and reaches the scheme.
+- **`<Escape>`** drops the pending keys and is handed on, so the scheme
+  leaves insert state; **`<Backspace>`** drops the last pending key, and
+  with none left the composition ends with nothing deleted.
+
+**A translation may leave the cursor inside it.** A translation's text may
+hold the marker `$CURSOR` (`InputMethodsApi.cursorMarker`): committing it
+commits the text without the marker and leaves the cursor where the marker
+was. The trie holds each text parsed once (`Translation.ofText`: `⟨⟩` with
+`back` 1 for `⟨$CURSOR⟩`), so no key press parses a marker; of several
+markers the first is the cursor. A method cannot commit the literal text
+`$CURSOR`. The engine's answer carries `cursorBack`, the `back` of the
+commit's last translation when nothing follows it in the same commit, and
+the loop, once the commit is inserted, moves every cursor of the focused
+window back by that many characters' bytes (`Loop.leaveCursor`), before any
+key handed on is stepped. So `\<>` then `a` types `⟨a⟩`, and `\<>` then
+Space leaves `⟨|⟩`. A dropped commit moves nothing. Evil is told of the
+committed text alone, so `.` repeats `⟨⟩` without the cursor move, as
+Vim's `.` does after a cursor move in insert state; that is recorded here
+and not tested.
+
+**Lean's table is a package's** (`packages/lean-input`; pinned by
+`LeanInputTest.abbreviationsChecks` and the headless fixtures under
+`packages/lean-input/tests/headless`). It vendors the abbreviations file of
+the Lean 4 VS Code extension (`leanprover/vscode-lean4`,
+`lean4-unicode-input/src/abbreviations.json`, Apache-2.0) at a pinned
+commit (`packages/lean-input/upstream/README.md`), reads it at build time
+with `include_str` and the core's `Editor.Json`, and registers it as the
+method `lean`, shown as `λ`, with the leader `\` in front of every key.
+It is data, not a Lean literal, so a bump is a file replacement. The
+default set requires it last, so `lean` is the latest method registered,
+the one `toggle-input-method` turns on with no config. Every vendored entry
+keeps its own translation, so `\l` commits `←` and `λ` is `\la` (or `\lam`,
+`\lambda`, `\fun`), as upstream maps them and as Lean users type them.
+Upstream's key `+ ` holds a space and cannot be typed: Space ends a match
+before it could extend one.
+
+**Config adds and overrides entries** with `inputMethodAbbrev method keys
+translation` (`input-methods-api`'s, `InputMethodsApi.lean`): one
+entries-only value of the method, its keys the full key sequence, leader
+included (`inputMethodAbbrev "lean" "\\N" "ℕ"`). Config's values come
+after every package's, so its entry overrides the shipped one of the same
+keys, and a later call for the same keys replaces an earlier one. It
+refuses the `setup`, and so the reload, with a diagnostic naming the entry
+(`the input method abbreviation lean "" "ℕ" is refused: its keys are
+empty`), for an empty method name, empty keys, a translation empty once its
+marker is removed, and one holding the marker more than once.
+
+**Evil needs no change for `.` and `u`.** A method's commit goes through
+the committed-text path, which tells the scheme of it as typed text, so
+evil records it for `.` ("The last change"); and it is made inside the
+insert session, so it is in the session's one undo step.
+
+**The toggle** (`toggle-input-method`) is Emacs's: it turns on in the
+buffer the method the table chooses for it ("Which buffers and prompts
+start with a method on", below), else, as `default-input-method`, the
+latest method registered with a short name (`Method.latest?`),
+saying `input method <name> on`,
+or the buffer's method off, saying `input method <name> off`; with none
+registered it gives up with `no input method is registered`. Turning off
+while composing drops the composition, committing nothing. No key is bound
+to it: it is reached by name, from the command prompt or a binding of
+config's. The mode line's `input-method` segment shows the method's short
+name while one is on.
+
+#### Which buffers and prompts start with a method on
+
+Built by the unicode-input roadmap's phase 4. Lean buffers, and the
+prompts opened from them, start with the method `lean` on; config chooses
+the rest. Pinned by `InputMethodsApiTest.activationChecks` (the decision),
+`InputMethodsTest.inputMethodsChecks` (applying it, on the hosted driver),
+`ModelTest.modeEnterChecks` (the hook), the `openPrompt` checks of
+`ModelTest.stateChecks` (the prompt), and the headless fixtures
+`lean-on`, `lean-search`, `lean-prompt-off` and `activation-config` under
+`packages/lean-input/tests/headless`.
+
+- **The table's key is a typed scope, not a mode name.** There is no Lean
+  major mode: every buffer with a language has the major mode `code`, and
+  a `.lean` file is `code` of the language `lean`. So an entry of the table
+  (`InputMethodsApi.Activation`, an extension point of `input-methods-api`)
+  is a scope, `.mode m` (a buffer whose major mode is `m`) or `.language l`
+  (a buffer whose language is `l`), and the method it turns on there, or
+  none. The shipped entry is `lean-input`'s, `.language "lean"` to `lean`.
+  A `lean` major mode derived from `code` was set aside: it would change
+  every Lean buffer's `major-mode` segment, and one mode serves every
+  language. Keying on `.mode "code"` alone would turn the method on in Rust
+  buffers.
+- **The latest matching entry decides** (`Activation.chosen`): every entry
+  is read, in registration order, and the latest whose scope matches the
+  buffer gives the answer, its method or none. Config's entries come after
+  every package's, so config wins: `inputMethodIn (.language "markdown")
+  "lean"` turns `lean` on in Markdown buffers, and `noInputMethodIn
+  (.language "lean")` turns none on in Lean buffers, which is how config
+  removes the shipped entry. Each refuses the `setup` for an empty name
+  (`the input method entry language "" "lean" is refused: its scope names
+  nothing`). The whole decision is pure, `Activation.decide`: a toggle's
+  value, when the buffer has one, wins, and the chosen name is resolved
+  over the registered methods, with the resolved short name.
+- **It is decided when the buffer's major mode is entered**, which is "when
+  it is first shown" for a file: a file's open records its language and
+  then its mode in the command that shows it. The core's hook
+  `Mode.Entered` (`lean/Editor/Mode.lean`, Emacs's
+  `after-change-major-mode-hook`) runs each value after the lineage's
+  on-enter actions, once, with the buffer's id, inside the command; the
+  package `input-methods` registers one (`InputMethods.activate`). It
+  writes the buffer's `input-method` value only while it was never set: a
+  value already there, a toggle's on or off or an earlier decision, wins
+  until the buffer is closed, and a later mode change does not decide
+  again, as Emacs's `current-input-method` is permanent-local. A decision
+  of none writes nothing, so a later mode entry can still decide. Deciding
+  lazily on each read was set aside: the routing, the segment and the
+  publish are pure and cannot read an extension point.
+- **A prompt takes its asker's value.** `EditorState.openPrompt` gives the
+  minibuffer's buffer the asking buffer's `input-method` value as it is,
+  on, off or none, and no other local. The minibuffer's mode is set
+  directly, not through a mode entry, so the table does not override what
+  was copied. Every prompt opens this way, the search prompts `/` and `?`
+  and the ex line `:` among them, so `/` then `	o` and a key that extends
+  nothing searches for `→`. A toggle in the prompt writes the minibuffer's
+  buffer, so it lasts while the prompt is open and never reaches the asker.
+- **The toggle turns the table's method on first**: off to on, it turns on
+  the method the table chooses for the buffer, and only where that is none
+  the latest registered. So in a Lean buffer off then on gives `lean`,
+  whatever was registered later.
+- **Open question: a mode's lineage.** `.mode m` matches the major mode `m`
+  alone, not a mode derived from it. No reader needs that yet, and the hook
+  would have to be handed the lineage.
 
 ### Insert state
 
@@ -2794,8 +3209,46 @@ it was not read again for this, and no check runs Vim.
 | A count before `z t`, `z z`, `z b` | A line number | Ignored |
 | After a far jump | Centres the cursor's line | The least movement: the cursor is at the edge it came in by |
 
+**The wheel.** Built by mouse support's phase 3
+(`packages/evil/Evil/Scroll.lean`, "Scrolling by the wheel"; pinned by
+`EvilTest.evilScrollChecks`, `ModelTest.scrollChecks` and
+`tests/headless/wheel/`). `<WheelDown>` and `<WheelUp>` run
+`wheel-scroll-down` and `wheel-scroll-up` (`Evil.wheelScroll`) on the
+window under the pointer, by the rows the wheel turned (`Call.wheelRows`),
+which need not be the focused window, and the focus stays.
+
+- **The anchor alone moves**, by the scroll-by-rows rule (`Scroll.down`,
+  `Scroll.up`): no further than where the text's last row is the last row
+  shown going down, nor than its first row going up. Where it stays,
+  nothing changes and nothing is said.
+- **The cursor is pulled only where the scroll leaves it outside the scroll
+  margin**: to the nearest row that holds the margin in force, row `m` of
+  the rows shown for a cursor too high and row `size - 1 - m` for one too
+  low, at its own x (`Scroll.pull`, `lean/Editor/Scroll.lean`, "Pulling the
+  cursor after a scroll"). The pull shares the follow's reading of the
+  margin in force (`Scroll.held`), so the follow before the next scene
+  keeps the anchor the wheel placed. The pulled position is rested by the
+  report's rule; in a visual state the selection extends, as `C-d` does
+  there; the window then keeps no wanted column. A cursor not pulled keeps
+  its selection and wanted column.
+- **Its rows are the call's**: a count and a register are ignored, and the
+  grammar resets the edit begun before a wheel, so `d` then a wheel
+  cancels the `d`. Run by name, with no wheel, it gives up (`wheel-scroll-down:
+  no wheel turn to scroll by`).
+- **Insert state restarts the last change** at a wheel, as at an arrow key.
+
+| | Vim | Here |
+|---|---|---|
+| The unit | Lines of the buffer, three a notch (`'mousescroll'`) | Visual rows, three a notch unless config sets `wheelRows` |
+| The pulled cursor's column | `curswant` | Its own x; no wanted column kept after a pull |
+| Insert state | Restarts the change only when the cursor moved | Restarts it always: a binding cannot depend on whether the cursor moved |
+| A trackpad | Its pixel deltas, as the GUI reports them | Whole rows of the default face's line height, the part row kept until a key or a line wheel |
+
+`C-e` and `C-y` would be the same command with the count for its rows.
+
 Not built: `C-e` and `C-y`; `z<CR>`, `z.` and `z-`; `H`, `M` and `L`; `gj`
-and `gk`; the mouse wheel; smooth scrolling; `scrolljump` and `sidescroll`.
+and `gk`; horizontal wheel scrolling; smooth scrolling, which would need an
+anchor finer than a row; `scrolljump` and `sidescroll`.
 
 ### Window commands as built
 
@@ -2906,9 +3359,10 @@ table `windowCommands`):
   `C-w o` from a tile closes every other window, the floats first, so a
   transient float that closes with the tile it is anchored to does not
   stop it. A transient float also closes when the focus moves from it, or
-  from the window it was opened from, to another window. No key closes a
-  transient float by itself yet (`<Escape>`, `q`), and none changes the
-  stacking order.
+  from the window it was opened from, to another window. A transient's
+  menu float closes on `<Escape>` and `q`, which its key capture binds
+  ("Transients (built)"); no key closes another transient float by
+  itself, and none changes the stacking order.
 
 The Vim 9.1 behaviours pinned (`:help windows`, with the defaults
 `nosplitbelow`, `nosplitright`, `equalalways`, `eadirection=both`), each by
@@ -2978,7 +3432,10 @@ file has its places dropped.
 
 **The jump motions** record the place the cursor starts from when they do
 not fail, with an operator or without (`Vocabulary.Motion.jumps`): `G`,
-`gg`, `/`, `?`, `n`, `N`, `*`, `#`, `%`, `` ` `` and `'`. `gg`, `*` and `#`
+`gg`, `/`, `?`, `n`, `N`, `*`, `#`, `%`, `` ` `` and `'`, and the package
+`lsp`'s contributed motions `]d`, `[d`, `]e` and `[e`, as Neovim's `]d` is
+in the jump list ([language-servers.md](language-servers.md), "Getting to
+diagnostics, as built"). `gg`, `*` and `#`
 are not in `:help jump-motions`' list, and Vim 9.1's `nv_goto` and
 `normal_search` set the previous-context mark for them all the same. So do
 the commands that start editing another file: opening a file
@@ -3227,6 +3684,51 @@ table `edmacs` settled on (`tabKeys`, the table `tabCommands`):
   nor is moving a window to another tab, or selecting a tab by clicking
   its chip in the tab bar.
 
+### Clicks as built
+
+Status: built by mouse support's phase 2
+(`packages/evil/Evil/Pointer.lean`, `packages/evil/Evil/Vim.lean`,
+`packages/evil/Evil/Vim/Default.lean`). The default tables bind
+`<PrimaryPress>` ("The pointer press (built)", under The core) in normal,
+insert and the two visual states to evil's `pointer-set-cursor`, which
+focuses the window clicked and rests its cursor at the click by the
+report's rule (`Evil.settle`). The rules come from what each binding says
+and the resting rule, never from a state's name:
+
+- **Normal state**: the binding enters no state; the cursor rests off the
+  line break, so a click past a line's end lands on its last character,
+  and one on an empty line at its start.
+- **Insert state**: the binding enters no state and restarts the last
+  change as `i` (`Command.restarts`), as the arrow keys do (Vim 9.1's
+  `ins-special-special`). The selection is exclusive, so a click past a
+  line's end stays after its last character. Text typed after the click
+  is what `.` replays, not the text from before it, as Vim does after a
+  click in insert mode.
+- **The visual states**: the binding enters `normal`, so the selection
+  ends there, one cell at the click.
+- **The edit begun is reset before a press is walked** (`Vim.parse`,
+  `Key.isPrimaryPress`): the count, the register, the operator waiting, a
+  prefix, and a motion or command waiting for its character. So `d` then a
+  click cancels the `d` and places the cursor, and `3` then a click
+  cancels the count. The click as an operator's motion (Vim's
+  `d<LeftMouse>`) is not built.
+- **A click is no jump and keeps no wanted column**: it records nothing in
+  the jump list, and clears the window's wanted column
+  (`ViewId.setWanted none`), as Vim's click resets `curswant` to the
+  clicked column. It changes no text, so it is never the last change.
+- **A click on a fold's placeholder** lands on the fold's start, which is
+  what the display answers there, and leaves the fold folded.
+- **There is no replace state at this point**: the default registry holds
+  normal, insert, visual, visual-line and minibuffer, and no key is bound to
+  `R`. The phase's rule that replace state keeps its state, as insert does,
+  holds by construction for every state that inserts text: such a state
+  binds the press as insert state's table does, entering no state.
+- **The minibuffer's state binds no press**: the loop drops a press while a
+  prompt is open.
+- **Run with no press** (by name, from a key string, from the command
+  prompt), `pointer-set-cursor` gives up with `no pointer press to place
+  the cursor at`, and nothing changes.
+
 ### Default bindings
 
 `Vim.Default` holds the scheme's default keys as data: tables of key string
@@ -3272,6 +3774,10 @@ Which names have something behind them:
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
+| `wheel-scroll-down`, `wheel-scroll-up`, bound to `<WheelDown>` and `<WheelUp>` | Built and registered (the `evil` package, `packages/evil/Evil/Scroll.lean`; "Scrolling as built", "The wheel") |
+| The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
+| `lsp-hover`, which no table names | Built and registered by the opt-in package `lsp` (`packages/lsp/Lsp/Session.lean`, `Lsp/Hover.lean`). `lsp` binds `K` in normal state to it itself, Vim's keyword lookup, so with `lsp` `K` floats the language server's hover beside the cursor; without it `K` stays unbound in normal state, since no table names it ([language-servers.md](language-servers.md), "The type under the cursor, as built") |
 | `clipboard-cut`, `clipboard-copy`, `clipboard-paste`, `select-all`, which the run tables name and the Edit menu's items and `s-x`, `s-c`, `s-v`, `s-a` run | Built and registered (the `evil` package, `packages/evil/Evil/Clipboard.lean`), under the names the core gives the Edit menu's clipboard items (`Clipboard.cutName` and the other three, `lean/Editor/Clipboard.lean`), which the menu names; the operator `replace`, which `visualRuns` names, is an entry of `Evil.operators` that no key binds |
 
 | Table | Keys |
@@ -3279,12 +3785,12 @@ Which names have something behind them:
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
-| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix |
-| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit (each enters no state, and none is a change dot repeat replays) |
-| `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"` |
-| `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"` |
+| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
+| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
+| `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
-| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom (each changes no text and enters no state) |
+| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |
 | `tabCommands` | `tabKeys` as normal state's table, tmux's tab keys under `C-w`, each running its tab command, which changes no text and enters no state: the table under "Tab commands as built" (window management's phase 5) |
 
@@ -3396,6 +3902,13 @@ structure Mode.SyntaxTree where
   place of one of the mode's own: the `code` mode's ("Languages and the
   code mode"). In a lineage the nearest mode that has its own tree, or
   takes the language's and the buffer has one, says.
+- **`Mode.Entered` is what every mode entry does, from a package**: an
+  extension point of the core (`lean/Editor/Mode.lean`), Emacs's
+  `after-change-major-mode-hook`. Each value runs once, with the buffer's
+  id, after the lineage's on-enter actions, inside the command that set the
+  mode (`lean/Editor/Command/Dispatch.lean`), so its requests are guarded
+  and rolled back with the command. The input methods decide a buffer's
+  method there ("Which buffers and prompts start with a method on").
 
 No `Key` for a top-level binding and no scheme's `Binding` type appears in
 `Mode`. A mode cannot name the binding type of a scheme it has never heard
@@ -3893,6 +4406,10 @@ As built. The global keymap is every owner's key bindings
 one sequence the later wins. Under the Vim scheme the state's keymaps are
 walked after the active ones ("Which keymaps a key is looked up in").
 
+- **A key capture is above every tier**: while one holds for the focused
+  view, its keys are walked in the capture alone, and none of the active
+  keymaps nor the Vim state's tables is consulted ("A key capture
+  (built)").
 - **A mode's lineage** is the mode, then its parent, and so on, stopping at
   a name with no registered mode or one already in the lineage (so a cycle
   ends), bounded by the registry's size.
@@ -5091,6 +5608,34 @@ buffer while editing goes on.
   `activate` with `compile-goto-error`. It leaves `next-item` and
   `previous-item` unfilled, so under the Vim scheme `j` and `k` stay
   motions in a compilation buffer.
+- **The run panel** (`packages/compile/Compile/Run.lean`, the
+  lsp-diagnostics-runner roadmap's phase 1): a program's run on its input,
+  over and over, into `*run*`, docked at the bottom edge. It is a second
+  kind of the scope's record (`Compile.Kind`), on compile's job
+  (`compile-run`), with its own store, history (`run-history`), job key
+  (`run <location>`, so a compile and a run of one workspace run at once)
+  and list of locations. `run-command` asks for the workspace's run line,
+  `Run command: `, with the run history and the active modes' commands as
+  candidates, keeps it and runs it; `run` reruns it from any buffer of the
+  workspace, asking only when none is kept; `kill-run` kills it. A run
+  while one is going kills the old child before the new one starts, with
+  no prompt. A `{day}` in the line is the last run of digits in the
+  focused buffer's file name, padded to two digits (`Day3.lean` and
+  `2024Day03.lean` give `03`), else the day of the workspace's last run;
+  with neither the run is refused, naming `{day}`. The panel's first row is
+  its header, `<label>: <line> · <state> · run <n>`, rewritten on output,
+  at the end, at a kill and every second while the child runs (the job
+  `run-clock`): `running <elapsed>`, then `exit N after <duration>`,
+  `signal N after …`, `killed after …`, `stopped after …: <why>` or `could
+  not start: <why>`. Standard error lines are drawn in `run.stderr`, and a
+  location in either stream is one `next-error` and `RET` reach. With no
+  display rule that matches, the panel docks at the bottom edge when the
+  layout has one and opens in the stack when it has none (the fallback
+  target of `BufferId.display`, `Editor/DisplayRules.lean`). From `*run*`
+  or the compilation buffer `next-error` steps that buffer's own list; from
+  any other buffer, the list of whichever got the child's output last, as
+  Emacs's `next-error-last-buffer` (`Compile.stepKind`). The header shows
+  no clock time: task `run-header-wall-clock`.
 - **Not built here**: turning a buffer's on-modes on again after a
   reload, make's directory tracking (`Entering directory`), and resolving a
   mise task's output against a directory its commands `cd` to; cargo's
@@ -5107,14 +5652,16 @@ Pinned, in the package's test driver (`compile-test`,
 `packages/compile/CompileTest/Model.lean`), by `CompileTest.compileChecks`,
 `compileErrorChecks`, `compileLocationChecks`, `compileHookChecks`,
 `projectFormatChecks`, `miseTaskChecks`, `compileListedChecks`,
-`compileOfferChecks`, `projectModeChecks` and `compilePackageChecks`, on
+`compileOfferChecks`, `projectModeChecks`, `compilePackageChecks`,
+`compileDayChecks` and `runPanelChecks`, on
 the models, through the core's test kit; in the core's `model-test`, by
 `ModelTest.jsonChecks`, `modeMarkerChecks` and `readOnlyChecks`, of what
 stays the core's, and in `compile-api`'s test driver by
 `CompileApiTest.listingChecks`, `contributionChecks` and
 `formatDataChecks`, of the vocabulary and the listing, which are that
 interface package's since the features-as-packages roadmap's phase 8; by the package's headless fixtures, on the editor built from a
-set that holds it: `ex-names`, each of its six ex names reaching its
+set that holds it: `ex-names`, each of its nine ex names, the run
+panel's three among them, reaching its
 command, `config`, a real config that overrides a field of a shipped
 contribution and builds a format of its own (what the hook makes of such a
 config is `compileHookChecks`'), and `shipped-formats`, the shipped modes'
@@ -5137,6 +5684,105 @@ host handed no package starts from a registry that holds nothing
 `core-ex-names`, which showed it on an editor built without the package,
 was retired when evil became a package and that editor lost its input
 scheme.
+
+## Transients (built)
+
+magit's operations are reached through transients: a prefix key opens a
+menu whose infixes, switches (`--amend`) and options (`--author=`), are set
+before a suffix runs a command with them. The editor has them as a generic
+facility any package can define, built in the magit porcelain's phase 3,
+with version control as its first user.
+
+- **Three layers** ([extension-points.md](extension-points.md), "Three
+  layers"). The interface package `transient-api` declares a transient as
+  plain data (`TransientApi.Transient`: a name, a title and groups of
+  infixes and suffixes, all strings) at a point that is a choice by name,
+  the arguments codec (`TransientApi.Chosen`), the name `transient-open`
+  and `TransientApi.define`, the setup operation a defining package runs.
+  The implementation package `transient-menu` registers `transient-open`,
+  draws the menu and keeps the values. The core adds the one mechanism no
+  package can build, the key capture ("A key capture (built)").
+- **Defining one.** `TransientApi.define t` refuses a malformed transient
+  (an empty name, a key that is not keys, a key used twice, a key that is
+  a prefix of another, a quit key), registers `t` at the point and a
+  command under `t.name` that runs `transient-open` with the name. The
+  prefix key is an ordinary binding, or a mode's suffix, to that command.
+- **The arguments travel on the suffix's call.** A suffix's command is
+  handed the values chosen as its call's arguments, strings in the order
+  the infixes are declared: `--switch` for a switch that is on,
+  `--option=<value>` for an option that is set. Nothing is global state.
+  A suffix decodes them with `Chosen.ofCall`, `switchOn` and
+  `optionValue?`.
+- **The menu is a transient float**, anchored to the window the prefix was
+  pressed in, focused, showing a read-only buffer the transient keeps for
+  the session (`*transient: <name>*`): the title, each group's title and
+  its rows, each infix's key, description and value, `--switch (on)` or
+  `(off)`, `--option=v` or `--option= (unset)`, then each suffix's key and
+  description (`TransientMenu.render`). The values are text: no face is
+  added to the core's vocabulary or to the themes for them.
+- **Its keys are a key capture of the float.** An infix's key changes the
+  values and redraws; an option's asks for its value through the prompt,
+  labelled with its description, the float kept and the focus back on it
+  once answered. A suffix's key remembers the values, closes the float,
+  focuses the window it was opened from and runs the command there with
+  the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
+  or suffix may use) close it and run nothing. Any other key is said as
+  `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
+  are key strings: magit's `-s` is the two strokes `- s`.
+- **Remembered for the session.** The values a suffix ran with are the
+  values the transient opens with next, in an unscoped store with no
+  codec. Closing with a quit key keeps the values from before the menu
+  opened. Values kept across a restart are left for later.
+- **The first user**, `vc-dispatch`, lists the status buffer's existing
+  commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
+  scheme ([version-control.md](version-control.md), "The dispatch
+  transient").
+- **The second user**, `vc-commit-transient`, is magit's commit transient
+  on the status buffer's localleader suffix `c`, `SPC m c` under the Vim
+  scheme: the first with infixes, four switches (`- a` `--all`, `- e`
+  `--allow-empty`, `- n` `--no-verify`, `- s` `--signoff`) and an option
+  (`- A` `--author=`), which its suffixes read from their call's arguments
+  and send as the commit request's data ([version-control.md](version-control.md),
+  "The commit transient and the message buffer").
+- **The third to fifth users**, `vc-fetch-transient`, `vc-pull-transient`
+  and `vc-push-transient`, are magit's fetch, pull and push transients on
+  the status buffer's localleader `f`, `F` and `P` and on `vc-dispatch`'s
+  group Remote: the pull's switch `--rebase` and the push's
+  `--force-with-lease` and `--set-upstream` are fields of the interface's
+  specs, handed to the suffixes as arguments, and the suffixes that pick a
+  remote or a branch ask through the prompt with the remotes the status
+  buffer last read as candidates ([version-control.md](version-control.md),
+  "Fetch, pull and push").
+- **The sixth user**, `vc-branch-transient`, is magit's branch transient on
+  the status buffer's localleader `b`, `SPC m b` under the Vim scheme: it
+  has no infixes; its suffixes check out, create, rename and delete a
+  branch and set its upstream, each picking a branch through the prompt
+  with the branches and remotes the status buffer last read as candidates,
+  and one continuation command serves every prompt and question
+  ([version-control.md](version-control.md), "Branches").
+- **The seventh user**, `vc-stash-transient`, is magit's stash transient
+  on the status buffer's localleader `z`, `SPC m z` under the Vim scheme:
+  one switch (`- u` `--include-untracked`), three suffixes that save (both,
+  the index alone, or both keeping the index), each asking a message
+  through the prompt, and three that apply, pop and drop the stash of the
+  cursor's row of the Stashes section, the drop confirmed first
+  ([version-control.md](version-control.md), "Stashes").
+- **Departures from magit.** `vc-dispatch` is on `?` alone, not on `h`,
+  which is a motion under the Vim scheme; keys are written in key notation
+  (`- s`, not `-s`); the values are text, with no faces of their own.
+
+Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
+`define`, and the contract holding of the fake and failing where it must),
+`TransientMenuTest.menuChecks` (the menu's text), `commandChecks` (opening,
+toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
+and reopening, on the loop's driver), `compiledChecks` (the contract over
+the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
+and the headless fixture `packages/transient-menu/tests/headless/transient`,
+a transient config defines through the interface, driven by its keys on
+the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
+and the fixture `packages/version-control/tests/headless/vc-dispatch`;
+`vc-commit-transient` by `VersionControlTest.commitTransientChecks`; the
+fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`.
 
 ## The ex command line
 
@@ -5175,7 +5821,7 @@ command** (`:!` built by the shell-and-compile roadmap's phase 2,
   empty or all white space runs nothing and says nothing, as Vim's does.
 - **The argument is one string, handed on unchanged**: `e /tmp/my
   notes.txt` opens that path. Nothing is escaped or expanded.
-- **Only a leading `!` starts the bang form**, so `w!` and `e!` are still
+- **Only a leading `!` starts the bang form**, so `w!`, `e!` and `q!` are still
   names of their own. Vim's rule for a name, a run of letters and then the
   rest (`e#`, `w>>file`), is not built: a name config registers may hold
   a hyphen or a digit after its first character.
@@ -5380,6 +6026,7 @@ command an ex name runs is a step of its own.**
 | `e` | `edit-file` | Text | Opens the path the rest of the line is. With no argument, reloads the window's file (`reload-buffer`), refused while the buffer has unsaved changes; on a buffer with no file it asks for a path, by `open-file`'s own rule |
 | `e!` | `edit-file`, with `true` first | Text | As `e`, but with no argument the reload discards unsaved changes as one step `u` undoes: "take theirs" |
 | `q` | `quit` | Nothing | Quits the editor |
+| `q!` | `quit`, with `true` first | Nothing | Quits at once, discarding unsaved changes and not waiting for a save in flight: the way out of a quit that waits, in place of the system's force quit |
 | `wq` | `save-and-quit` | Nothing | Starts the save, and quits once it has ended |
 | `reload` | `reload-config` | Nothing | Reloads the config |
 | `b` | `switch-buffer` | Text | Shows the buffer the rest of the line names, exactly or by the first match of the style of the category `buffer` (the fuzzy matcher's by default). With no argument, asks with the open buffers as candidates, by `switch-buffer`'s own rule |
@@ -5404,8 +6051,11 @@ Where they differ from Vim:
   one edit made from a line diff, so the cursor and the marks stay where
   the diff kept the text, and `u` takes the reload back. On a buffer with
   no file it asks for a path.
-- **`e!` and `w!` are names of their own**, bound with a fixed argument;
-  only a leading `!` is parsed, as the shell's.
+- **`e!`, `w!` and `q!` are names of their own**, bound with a fixed
+  argument; only a leading `!` is parsed, as the shell's.
+- **`q!` is Vim's `qa!`.** `q` quits the editor, so `q!` discards every
+  buffer's changes. `qa` and `qa!` are not bound; config can bind
+  `exCommand "qa!" "quit" (arguments := [.bool true])`.
 - **`w` takes no file name.** Saving under another name is not built.
 - **`reload` is no Vim command**, nor are `compile`, `recompile`,
   `kill-compilation`, `next-error` and `previous-error`, which are
@@ -5432,7 +6082,7 @@ compile mode on the models) and `ExTest.exPackageChecks` (the names
 bound),
 `registryChecks`, `setupChecks` and `reloadChecks` (ex bindings by owner,
 from `setup`, and across an install), `exChecks` (the ex line and the
-first five names, and `bufferCommandChecks` the last three, on the loop's driver over the editor's models and the model of
+first names, `q!` among them, and `bufferCommandChecks` the last three, on the loop's driver over the editor's models and the model of
 files, with the test scheme), `ExTest.Linked.exChecks` and
 `ExTest.Linked.exScriptChecks` (through the headless host, with the real
 elaborator and the library's file service), the fixture
@@ -5688,6 +6338,19 @@ under the default config).
     opens one, as `SPC RET` does, as an excerpt buffer of its ranges;
     [review-and-navigation.md](review-and-navigation.md), "Working
     sets");
+    `SPC r` run (`r c` asks for the workspace's run command and runs it,
+    `r r` reruns it from any buffer of the workspace, `r k` kills it, into
+    the `*run*` panel docked at the bottom edge, "The compile mode, as
+    built", "The run panel"); the default config also chooses a layout with
+    a bottom edge, `layout (.edge .bottom 30 Layout.default)`, where the
+    panel docks (`config/default/init.lean`);
+    `SPC c` code (`c d` floats every diagnostic at the cursor in full,
+    beside it, and `c x` lists the workspace's diagnostics in
+    `*diagnostics*`: the opt-in package `lsp`'s `diagnostic-show` and
+    `diagnostics-list`, which an editor without `lsp` answers
+    `<name>: no such command`;
+    [language-servers.md](language-servers.md), "Diagnostics shown, as
+    built" and "Getting to diagnostics, as built");
     `SPC f` file (`f f` open, `f s` save); `SPC b` buffer (`b`, `i`, `k`,
     `d`, `s`, `r`); `SPC w` window, Vim's `C-w` keys with `n`, `p`, `c`
     and `w` given back their window meanings; `SPC TAB` tab, Doom's
@@ -5710,6 +6373,17 @@ under the default config).
     the nearest thing it has to a named, kept collection of places, so it
     opens a working set here (checked against Doom's
     `modules/config/default/+evil-bindings.el`, which binds no `SPC k`).
+    `SPC r` (run) is a prefix of this editor's own, for the run panel
+    (the lsp-diagnostics-runner roadmap's phase 1), not Doom's. `SPC c`
+    is Doom's code prefix, and `SPC c d` its key in the sketch of the
+    roadmap's phase 6 (Doom's own `SPC c d` jumps to a definition, and
+    `SPC c x` lists errors, as it does here). Where `lsp` is installed it
+    also binds `<Escape>` in normal state to `lsp-float-close`, as Doom's
+    `doom/escape` closes popups; with no float open the key does what any
+    invocation does, clearing the echo area. And it binds `]d`, `[d`, `]e`
+    and `[e` itself, to its four motions to a diagnostic, as motion keys
+    (`bindMotion`), which hold where typing is not text and take a count
+    and an operator ("Vocabulary", "Registering a motion from `setup`").
   - **Pinned** by `ConfigTest.defaultConfigChecks`: a reload installs it
     with no diagnostic, `SPC f f` asks for a path to open and, once that
     is cancelled, `SPC :` opens the command prompt and, once that is
@@ -5718,10 +6392,16 @@ under the default config).
     cancelled, `SPC p p` runs `find-file-in-project`; every binding names a
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
     `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
-    `<leader> *`, `<leader> k a`, `<leader> k o` and `<leader> RET` among
+    `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
+    `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
+    `<leader> c d` and `<leader> c x` (`ConfigTest.optInPackageCommands`), among
     them with their descriptions; `SPC k o` runs `working-set-open`; and
     every prefix under the leader has a name, `SPC p` named `project`,
-    `SPC s` `search` and `SPC k` `working set`.
+    `SPC s` `search`, `SPC k` `working set`, `SPC r` `run` and `SPC c`
+    `code`. That the
+    default config's `<leader> r r` reruns the run line into the docked
+    panel is `CompileTest.runHostChecks`', through a host handed the
+    default config.
 - Built: completion at point from config ("Completion at point").
   `defineAtPoint` registers an at-point source by its name, and config's of
   a shipped name replaces it, so `defineAtPoint (Completion.AtPoint.words
@@ -5994,7 +6674,7 @@ and two through the host:
 | List | Checks |
 |---|---|
 | `exLineChecks` | Pure: what a line parses to, and the invocation a binding makes of an argument, by what it takes |
-| `exChecks` | On the loop's driver over the editor's models and the model of files, with the test scheme: the ex command opens a prompt and runs the accepted line's command as a step of its own; a name nobody bound, an argument a name does not take, an empty line, a bound command that is not registered or is refused, a cancelled line; and the five names that ship, with `w` then `q` and `wq` while the save is in flight |
+| `exChecks` | On the loop's driver over the editor's models and the model of files, with the test scheme: the ex command opens a prompt and runs the accepted line's command as a step of its own; a name nobody bound, an argument a name does not take, an empty line, a bound command that is not registered or is refused, a cancelled line; and the names that ship, with `w` then `q` and `wq` while the save is in flight, and `q!` with a buffer modified and with a save in flight |
 | `ExTest.Linked.exChecks` | Through the headless host and the real elaborator, with the test scheme: the ex line `reload` reloads the config, an ex name config binds runs config's command until a reload drops the binding, config's binding of a shipped name runs in its place, and a name nobody bound is said in the scene's echo |
 | `ExTest.Linked.exScriptChecks` | Through `Headless.run` over the library's file service, on a file in a temporary directory: `e`, an edit, `w` and `q`, and the same with `wq`, leave the file with the buffer's text and end the script with no failure |
 

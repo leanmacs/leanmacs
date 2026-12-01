@@ -134,6 +134,11 @@ pub fn readouts(
     let _ = scripted.wait_parked(GUARD);
     #[expect(
         clippy::disallowed_methods,
+        reason = "shows the ban on `editor_platform::Platform::wait_idle` bites"
+    )]
+    let _ = editor_platform::Platform::wait_idle(scripted, GUARD);
+    #[expect(
+        clippy::disallowed_methods,
         reason = "shows the ban on `editor_process::service::Service::wait_held` bites"
     )]
     let _ = processes.wait_held(1, GUARD);

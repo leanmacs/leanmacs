@@ -62,6 +62,7 @@ dark names, and `+` marks a definition appended after the shared ones
 | `mode-line.inactive` | base01 on base03 | + base0 on base03 | Emacs `mode-line-inactive` fg base0. Its bg base02 is not followed: here `selected` is `raised`, base02, so the selected window's bar (`mode-line.active`) would not differ, and it must (`Themes.problems`, `modeLinesAlike`). The paper, base03, is a choice |
 | `window-divider` | fg base01 | fg base01 | Neither theme is read for one. The shared mapping is kept: a faint line |
 | `echo-area` | fg base1, padded 3 | + fg base0 (padding kept) | Emacs and Vim draw messages in the default face (Vim `Normal` base0) |
+| `preedit` | single underline in the text's own foreground | the same | Neither theme has one. The shared mapping is kept |
 | `mode-line.state.normal` | base03 on blue, bold | base03 on blue, bold | lualine.nvim `solarized_dark` section `a` of `normal` (below) |
 | `mode-line.state.insert` | base03 on green, bold | base03 on green, bold | lualine.nvim `solarized_dark` `insert` |
 | `mode-line.state.visual`, `mode-line.state.visual-line` | base03 on magenta, bold | base03 on magenta, bold | lualine.nvim `solarized_dark` `visual`, which Vim's visual-line state shares |
@@ -79,6 +80,10 @@ dark names, and `+` marks a definition appended after the shared ones
 | `tab-bar` | base01 on base02 | + base0 on base02 | Vim `TabLine` fg base0 bg base02; its underline is not followed |
 | `tab-bar.selected` | base1 on base02, bold | + base2 on base01, bold | Vim `TabLineSel` (fg base01 bg base2 reversed, bold); its underline is not followed |
 | `compilation.error`, `compilation.warning`, `compilation.note` | fg red, orange, green, bold | fg red, orange, green, bold | Emacs `compilation-error`, `-warning`, `-info` inherit `error`, `warning`, `success`: the shared mapping's red, orange and green are kept |
+| `run.stderr` | fg red | fg red | Neither theme has one. The shared mapping is kept |
+| `diagnostic-error`, `diagnostic-warning` | curly underline red, orange | curly underline red, orange | Emacs `flymake-error`, `-warning` and `-note` underline in the `error`, `warning` and `success` colours, wavy: the shared mapping's red, orange and green are kept, and a hint's base01 |
+| `diagnostic-info`, `diagnostic-hint` | dotted underline green, base01 | dotted underline green, base01 | Emacs `flymake-note` underlines in `success` green; neither theme has a hint. The shared mapping is kept |
+| `diagnostic-mark.error`, `diagnostic-mark.warning`, `diagnostic-mark.info` | fg red, orange, green, bold | fg red, orange, green, bold | Emacs flymake's fringe bitmaps take `compilation-error`, `-warning`, `-info`: the shared mapping's red, orange and green are kept |
 | `text.heading.1` to `text.heading.6` | blue, bold; 24, 20 and 18 points for levels 1 to 3 | the same | Neither theme draws markdown headings by level. The shared mapping is kept |
 | `text.emphasis`, `text.strong` | italic; bold | the same | Not covered: shared mapping kept |
 | `text.code-span` | green, monospace | the same | Not covered: shared mapping kept |
@@ -105,6 +110,8 @@ dark names, and `+` marks a definition appended after the shared ones
 | `syntax.type` | yellow | yellow | Vim `Type`; Emacs `font-lock-type-face` |
 | `syntax.variable` | base0 | + blue | Vim `Identifier`; Emacs `font-lock-variable-name-face` |
 | `diff.added/removed/changed` | fg green/red/yellow | + green/red/yellow on base02 | Vim `DiffAdd`/`DiffDelete`/`DiffChange`, the default diffmode "normal" (non-GUI branch) |
+| `diff.hunk-header` | cyan on base02 | cyan on base02 | Not covered: shared mapping kept |
+| `vc-status.section` | base1, bold | base1, bold | Not covered: shared mapping kept |
 | `gutter` | base01 on base02 | base01 on base02 | Vim `LineNr`; Emacs `fringe` |
 | `search-match` | base03 on yellow | base03 on yellow | Vim `Search` and Emacs `isearch`: yellow reversed |
 | `review-unexamined` | orange single underline | orange single underline | Neither theme has one. The shared mapping is kept |

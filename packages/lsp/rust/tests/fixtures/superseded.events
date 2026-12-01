@@ -1,0 +1,6 @@
+started	session=1	encoding=utf16	sync=incremental
+sent
+sent
+state	progress=checking
+diagnostics	path=/work/example/Other.lean	version=1	encoding=utf16
+diagnostics	path=/work/example/Main.lean	version=1	encoding=utf16	item.severity=error	item.startLine=0	item.startCharacter=15	item.stopLine=0	item.stopCharacter=18	item.message=type mismatch	item.source=Lean 4

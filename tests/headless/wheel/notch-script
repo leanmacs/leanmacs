@@ -1,0 +1,63 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `notch-config/`, which sets the wheel's rows per notch to 1
+# (`wheelRows 1`). It shows that one notch then scrolls one row. What it
+# prints must be exactly `notch-expected`. It touches no file.
+
+reload
+settle
+
+# The geometry of `script`: a frame of 640 by 208, whose one view is 0,0
+# 640x192 and shows ten rows; row k of the text starts at 3k for k under 10.
+resize 640 208
+
+# Twenty lines, `l0` to `l19`, with no final line feed, `<Escape>` and
+# `g g`: the cursor and the anchor are at 0.
+key i KeyI -
+commit l0
+key <Enter> Enter -
+commit l1
+key <Enter> Enter -
+commit l2
+key <Enter> Enter -
+commit l3
+key <Enter> Enter -
+commit l4
+key <Enter> Enter -
+commit l5
+key <Enter> Enter -
+commit l6
+key <Enter> Enter -
+commit l7
+key <Enter> Enter -
+commit l8
+key <Enter> Enter -
+commit l9
+key <Enter> Enter -
+commit l10
+key <Enter> Enter -
+commit l11
+key <Enter> Enter -
+commit l12
+key <Enter> Enter -
+commit l13
+key <Enter> Enter -
+commit l14
+key <Enter> Enter -
+commit l15
+key <Enter> Enter -
+commit l16
+key <Enter> Enter -
+commit l17
+key <Enter> Enter -
+commit l18
+key <Enter> Enter -
+commit l19
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+
+# One notch down: the anchor moves one row, to `l1` at 3, and the cursor,
+# above it, is pulled to it.
+wheel lines 0 -1 100 50 -
+scene

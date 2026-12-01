@@ -108,10 +108,11 @@ made of, its parts, its ranges and a name's binding, stays the core's
 ## Quit
 
 - **`quit`** (`quitName`, `quitCommand`) asks the editor to quit (`quit`,
-  `lean/Editor/Api.lean`; `docs/design/concurrency.md`, "Quit"). The ex name
-  `q` is bound to it. The name and the rule are the core's
-  (`lean/Editor/Quit.lean`), since the loop runs both; `quitName`, `notQuitting`
-  and `closeRequested` here are defined from them.
+  `lean/Editor/Api.lean`; `docs/design/concurrency.md`, "Quit"). The ex names
+  `q` and `q!` are bound to it. The name, the rule and the command are the
+  core's (`lean/Editor/Quit.lean`), since the loop runs the name and the
+  rule; `quitName`, `notQuitting`, `closeRequested` and `quitCommand` here
+  are defined from them.
 - **It is refused while a buffer that holds a file has unsaved changes**,
   and says so in the echo area (`notQuitting`): `quit: <name> has unsaved
   changes`, with the first such buffer's name. The editor goes on.
@@ -133,12 +134,21 @@ made of, its parts, its ranges and a name's binding, stays the core's
   which runs the command named `quit` by these rules (`lean/Editor/Loop.lean`,
   "Quit"). When it does not quit, the system is told to keep the editor
   running.
+- **`q!` quits at once, discarding.** It calls `quit` with `true` first,
+  which asks the editor to quit discarding (`forceQuit`,
+  `lean/Editor/Api.lean`): never refused, it leaves with unsaved changes and
+  without waiting for a save in flight, and the session restore ends the
+  run, so nothing is restored at the next start. It is the way out of a
+  quit that waits for ever. Only a call with `true` first forces: `q`, the
+  close button and the system's quit call `quit` with no arguments and
+  keep the rules above. Since `q` quits the editor, `q!` is Vim's `qa!`.
 
 ## A window's close request
 
 - **A close request is a quit by `q`'s rule.** The rule is one program,
-  `closeRequested`, which `quitCommand` is, and which the loop runs itself
-  for a window's close request (`lean/Editor/Loop.lean`, "Quit"): refused with
+  `closeRequested`, which `quitCommand` runs when not called with `true`,
+  and which the loop runs itself for a window's close request
+  (`lean/Editor/Loop.lean`, "Quit"): refused with
   `notQuitting` while a buffer that holds a file has unsaved changes,
   waiting for a save in flight, and withdrawn by a save that is refused.
 - **The loop runs the rule, not the command registered as `quit`**, so a
@@ -337,12 +347,14 @@ close request (`lean/Editor/Loop.lean`, "Quit"). -/
 def closeRequested : EditorM Unit :=
   Quit.closeRequested
 
-/-- The quit command as it is called: asks the editor to quit (`quit`,
-`lean/Editor/Api.lean`), and says a refusal in the echo area (`notQuitting`), by
-the rule a close request runs (`closeRequested`). It reads nothing of its
-call. -/
-def quitCommand (_ : Call) : EditorM Unit :=
-  closeRequested
+/-- The quit command as it is called, the core's (`Quit.command`,
+`lean/Editor/Quit.lean`): with `true` first, as `q!` calls it, it asks the
+editor to quit discarding (`forceQuit`, `lean/Editor/Api.lean`); with
+anything else it asks the editor to quit (`quit`) and says a refusal in the
+echo area (`notQuitting`), by the rule a close request runs
+(`closeRequested`). -/
+def quitCommand (call : Call) : EditorM Unit :=
+  Quit.command call
 
 /-- The name the save-and-quit command is registered under. -/
 def saveQuitName : String :=

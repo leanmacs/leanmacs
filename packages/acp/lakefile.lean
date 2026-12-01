@@ -16,7 +16,7 @@ keyword, and no package imports it (owner decision): consumers import
 `agents-api` alone. It is opt-in (docs/design/packages.md, "The module
 map"): the default set does not require it, since the bundle stages no
 package's library yet; the fixture set (tests/packages) does, and
-`mise run install -- --agents` adds it to a user's config with its library
+`mise run install` adds it to a user's config with its library
 built from the checkout.
 
 Its lakefile is Lean and not TOML, as echo's is: a TOML lakefile cannot
@@ -24,7 +24,7 @@ declare a target that compiles C, a library's `moreLinkObjs`, or the target
 that builds the library.
 
 - `editorLibrary` is the package's library: for a user's set, the one
-  already built in its `lib/`, which `install --agents` places there; for
+  already built in its `lib/`, which `install` places there; for
   the repository's own sets, or with no `lib/`, the crate's `cdylib` built
   by Cargo (`acpLibraryForm`, `acpInRepository`). The core's package-set
   build stages it beside every editor it links, and writes where in
@@ -124,7 +124,7 @@ directory two above the package, `repo`, holds a `Cargo.toml`
 (`hasManifest`), and the workspace's root package, the set being built,
 is in `repo` or under it (`workspaceRoot`); all paths resolved. A config
 that requires acp from the checkout's own `packages/acp`, as
-`install --agents` leaves it, has a `Cargo.toml` two above acp, so only the
+`install` leaves it, has a `Cargo.toml` two above acp, so only the
 workspace's root, outside the checkout, says it is a user's set. -/
 def acpInRepository (hasManifest : Bool) (repo workspaceRoot : String) : Bool :=
   hasManifest && acpIsUnder repo workspaceRoot
@@ -152,7 +152,7 @@ macOS), in one of two forms (`acpLibraryForm`):
 
 - **Already built**, for a set outside the repository, a user's
   (`acpInRepository`), when the package holds `lib/libacp_service.dylib`:
-  that is the library, and no process runs. `mise run install -- --agents`
+  that is the library, and no process runs. `mise run install`
   builds it from the checkout and places it there, so the installed app's
   `:reload` of the config it leaves runs no Cargo.
 - **Built with Cargo** otherwise, the checkout's own sets among them even

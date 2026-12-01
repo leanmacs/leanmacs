@@ -14,7 +14,8 @@ command (`packages/evil/Evil/Vim/Default.lean`), so `evil` requires this
 package.
 
 - **`name`** (`ex`) is the command that asks for a line and runs it.
-- **`quitName`** (`quit`) is the command the ex name `q` runs. The name is
+- **`quitName`** (`quit`) is the command the ex names `q` and `q!` run
+  (`q!` with `true` first, `Editor.Quit.command`). The name is
   the core's (`Editor.Quit.name`, `lean/Editor/Quit.lean`): the loop runs
   the command registered under it for the system's quit, and the frame
   commands' `s-q` and the window commands' `window-quit` name it. It is
@@ -39,7 +40,7 @@ def name : String :=
   "ex"
 
 /-- The name of the command that asks the editor to quit, which the ex
-name `q` runs: the core's (`Editor.Quit.name`). -/
+names `q` and `q!` run: the core's (`Editor.Quit.name`). -/
 def quitName : String :=
   Editor.Quit.name
 

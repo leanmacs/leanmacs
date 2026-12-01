@@ -96,6 +96,11 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   list, which says why in the echo area. Each is the operation of the same
   name (`Editor/State.lean`, "Prompts"). A delivery is never wrong to
   list: it holds the candidates themselves, not indices.
+- **A key capture is set and released by two requests**: `capture`, which
+  puts one on a view of the frame and is refused `noSuchWindow`
+  (`LayoutRefusal`), the state as it was, for any other view, and
+  `releaseCapture`, never refused (`Editor/State.lean`, "A key capture").
+  Neither asks the text store anything.
 - **An invocation to run next is recorded by one request**, `invoke`: it
   is put after the invocations already recorded
   (`EditorState.Outbox.answered`), a prompt's answer among them, and the
@@ -112,9 +117,13 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   (`ControlRequest.askAtPoint`, `Editor/Command/Control.lean`). `retype`
   records what a command typed in
   place of typed text (`EditorState.retyped`), which the loop tells the
-  input scheme once the command has run to its end.
+  input scheme once the command has run to its end. `compose` records
+  what the input method's command answers a key with
+  (`EditorState.composed`), which the loop carries out once the command
+  has run to its end (`Editor/Loop.lean`, "Input methods").
 - **The editor is asked to quit by one request**, `quit`, which sets the
-  state's flag and nothing else (`Editor/State.lean`, "Quit"). The handler
+  state's flag and nothing else (`Editor/State.lean`, "Quit"), or
+  `quitDiscarding`, which also sets the flag that the quit discards. The handler
   does not judge whether the editor may quit: the command that asks
   checks first (`quit`, `Editor/Api.lean`), since that needs the text
   store, and the loop decides when the editor leaves.
@@ -271,6 +280,11 @@ inductive StateRequest where
   | removeWindow (view : ViewId)
   /-- Focus the window `view`. -/
   | focus (view : ViewId)
+  /-- Have `capture` take every key of its view while that view is focused,
+  in place of the capture there was. -/
+  | capture (capture : KeyCapture)
+  /-- Drop the key capture, if there is one. -/
+  | releaseCapture
   /-- Have the window `view` show the buffer `buffer`, with `scroll` and
   `selection` as its markers. -/
   | «show» (view : ViewId) (buffer : BufferId) (scroll selection : MarkerId)
@@ -336,8 +350,8 @@ inductive StateRequest where
   | keepDocument (id : BufferId) (key : String) (doc : Option Markdown.Doc)
   /-- Fold or unfold the foldable range of the buffer `id` keyed `key`. -/
   | setFolded (id : BufferId) (key : String) (folded : Bool)
-  /-- Set the gutter of the buffer `id`, or take it away. -/
-  | setGutter (id : BufferId) (gutter : Option Buffer.Gutter)
+  /-- Set the layer of `owner` of the buffer `id`, or take it away. -/
+  | setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer)
   /-- Tell the version-control gutter's state what arrived. -/
   | gutter (change : GutterChange)
   /-- Set what the session's reconciler keeps (`Editor/Restore.lean`), in
@@ -415,6 +429,9 @@ inductive StateRequest where
   /-- Record that this command typed `text` in `view` in place of typed
   text, for the input scheme. -/
   | retype (view : ViewId) (text : String)
+  /-- Record what the input method's command answers the key it was handed
+  with (`InputMethod.compose`, `Editor/InputMethod.lean`). -/
+  | compose (outcome : InputMethod.Outcome)
   /-- Have the window `view` keep `wanted` as its wanted column, or none. -/
   | setWanted (view : ViewId) (wanted : Option Window.Wanted)
   /-- Have the window `view` keep `jumps` as its jump list and
@@ -435,6 +452,9 @@ inductive StateRequest where
   | invoke (invocation : Invocation)
   /-- Ask the editor to quit. -/
   | quit
+  /-- Ask the editor to quit discarding: leaving with unsaved changes and
+  without waiting for a save in flight (`EditorState.discarding`). -/
+  | quitDiscarding
   /-- Ask for the config to be reloaded. -/
   | reload
   /-- Keep `register` under `name`, in place of the register the name
@@ -492,6 +512,8 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .tab _ => Except LayoutRefusal Unit
   | .removeWindow _ => Except LayoutRefusal Window
   | .focus _ => Except LayoutRefusal Unit
+  | .capture _ => Except LayoutRefusal Unit
+  | .releaseCapture => Unit
   | .show .. => Except LayoutRefusal Unit
   | .message _ => Unit
   | .startJob .. => Except JobRefusal Unit
@@ -515,7 +537,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .setMarkdown .. => Except BufferRefusal Unit
   | .keepDocument .. => Except BufferRefusal Unit
   | .setFolded .. => Except BufferRefusal Unit
-  | .setGutter .. => Except BufferRefusal Unit
+  | .setLayer .. => Except BufferRefusal Unit
   | .gutter _ => Unit
   | .setRestore _ => Unit
   | .restoreFrame .. => Except LayoutRefusal Unit
@@ -541,6 +563,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .retypeAtPoint .. => Except AtPointRefusal Unit
   | .retakeAtPoint _ => Except AtPointRefusal Unit
   | .retype .. => Unit
+  | .compose _ => Unit
   | .setWanted .. => Except LayoutRefusal Unit
   | .setJumps .. => Except LayoutRefusal Unit
   | .setLocalMark .. => Except BufferRefusal Unit
@@ -549,6 +572,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .loadTheme _ => Except ThemeRefusal Unit
   | .invoke _ => Unit
   | .quit => Unit
+  | .quitDiscarding => Unit
   | .reload => Unit
   | .setRegister .. => Unit
   | .setLastFind _ => Unit
@@ -612,6 +636,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .tab change, state => state.changeTab change
   | .removeWindow view, state => state.removeWindow view
   | .focus view, state => state.focusWindow view
+  | .capture capture, state => state.setCapture capture
+  | .releaseCapture, state => ((), state.releaseCapture)
   | .show view buffer scroll selection, state => state.showBuffer view buffer scroll selection
   | .message text, state => ((), { state with echo := text })
   | .startJob name arguments key, state =>
@@ -636,7 +662,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .setMarkdown id doc, state => state.setMarkdown id doc
   | .keepDocument id key doc, state => state.keepDocument id key doc
   | .setFolded id key folded, state => state.setFolded id key folded
-  | .setGutter id gutter, state => state.setGutter id gutter
+  | .setLayer id owner layer, state => state.setLayer id owner layer
   | .gutter change, state => ((), state.changeGutter change)
   | .setRestore kept, state => ((), { state with restore := kept })
   | .restoreFrame record windows anchors next, state =>
@@ -674,6 +700,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .retypeAtPoint shown previewed, state => state.retypeAtPoint shown previewed
   | .retakeAtPoint text, state => state.retakeAtPoint text
   | .retype view text, state => ((), state.retype view text)
+  | .compose outcome, state => ((), state.compose outcome)
   | .setWanted view wanted, state => state.setWanted view wanted
   | .setJumps view jumps, state => state.setJumps view jumps
   | .setLocalMark id char marker, state => state.setLocalMark id char marker
@@ -683,6 +710,10 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .invoke invocation, state =>
     ((), { state with outbox.answered := state.outbox.answered.push invocation })
   | .quit, state => ((), { state with quitting := true })
+  | .quitDiscarding, state =>
+    ((),
+      { state with
+        quitting := true, discarding := true })
   | .reload, state => ((), { state with outbox.reload := true })
   | .setRegister name register, state => ((), state.setRegister name register)
   | .setLastFind find, state => ((), state.setLastFind find)

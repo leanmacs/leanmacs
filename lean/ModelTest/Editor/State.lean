@@ -21,6 +21,7 @@ import Editor.InputScheme
 import Editor.InputScheme.Test
 import Editor.Invocation
 import Editor.Job
+import Editor.KeyCapture
 import Editor.Keymap
 import Editor.Language
 import Editor.Layout
@@ -1563,6 +1564,61 @@ def floatingWindowChecks : List Check :=
               asking.dividers == #[rect 318 0 2 asking.tiled.height]
           | _, _ => false },
     { name :=
+        "the window under a frame point is the topmost view whose rectangle holds it: in a split of two the left or the right window, none on the divider or outside the frame, a float over the tiles where it is, and none in the minibuffer's view"
+      run :=
+        pure <|
+          match onTextModel (windowsUnder 2 Layout.default), floating 2 [(.frame, true)] with
+          | some two, some floated =>
+            let (_, asking) := prompted two
+            let minibuffer := asking.cutFrame.2
+            two.windowAt? 100 100 == some ⟨0⟩ && two.windowAt? 400 100 == some ⟨1⟩ &&
+              two.windowAt? 317 100 == some ⟨0⟩ &&
+              two.windowAt? 318 100 == none &&
+              two.windowAt? 319 100 == none &&
+              two.windowAt? 320 100 == some ⟨1⟩ &&
+              two.windowAt? 640 0 == none &&
+              floated.windowAt? 200 200 == some ⟨2⟩ &&
+              floated.windowAt? 100 100 == some ⟨0⟩ &&
+              (asking.minibufferView?.bind asking.rect?) == some minibuffer &&
+              minibuffer.width > 1 &&
+              minibuffer.height > 1 &&
+              asking.windowAt? (minibuffer.x + 1) (minibuffer.y + 1) == none
+          | _, _ => false },
+    { name :=
+        "a point in the tab bar's strip, shown with two tabs, or in the candidate list's, drawn under a prompt that lists candidates, is in no window, though each is the rectangle of its own view; a point just above either strip is in the window there"
+      run :=
+        pure <|
+          match onTextModel (EditorState.initial ⟨640, 480⟩) with
+          | none => false
+          | some one =>
+            let generated (index : Nat) : GeneratedView :=
+              { view := ⟨index⟩, text := ⟨index⟩, scroll := ⟨⟨index⟩, 0⟩, content := "" }
+            let bar := generated 90
+            let list := generated 91
+            let two :=
+              { one with
+                frame := { one.frame with tabsAfter := #[{ windows := #[⟨0⟩], focused := ⟨0⟩ }] }
+                tabBar := some bar }
+            let (_, asking) := prompted two
+            let listing :=
+              { (listingIn asking #["a", "b", "c"] #[0, 1, 2]).displayed windowedDisplaying with
+                candidateList := some list }
+            let inside (rect : Rect) : Bool := rect.width > 1 && rect.height > 1
+            match two.tabBarRect?, listing.tabBarRect?, listing.candidateListRect? with
+            | some shown, some barRect, some listRect =>
+              inside shown && inside barRect && inside listRect &&
+                two.rect? bar.view == some shown &&
+                two.windowAt? (shown.x + 1) (shown.y + 1) == none &&
+                two.windowAt? (shown.x + 1) (shown.y - 1) == some ⟨0⟩ &&
+                listing.rect? bar.view == some barRect &&
+                listing.windowAt? (barRect.x + 1) (barRect.y + 1) == none &&
+                listing.rect? list.view == some listRect &&
+                listing.isCandidateList list.view &&
+                listing.windowAt? (listRect.x + 1) (listRect.y + 1) == none &&
+                listing.windowAt? (listRect.x + 1) (listRect.y + listRect.height - 1) == none &&
+                listing.windowAt? (barRect.x + 1) (barRect.y - 1) == some ⟨0⟩
+            | _, _, _ => false },
+    { name :=
         "a float is refused a split, a demote, a rotate and an exchange with floating, the state as it was; promote makes it main, the edge command docks it, refused with noSuchEdge where the layout has no edge, and resize steps its share by 5 percent on the axis; zoom from a float anchored to the frame shows the window focused before it under it"
       run :=
         pure <|
@@ -1805,6 +1861,39 @@ def floatingWindowChecks : List Check :=
 (`Editor/State.lean`), on the text model. -/
 def stateChecks : List Check :=
   [{        name :=
+              "a key capture is set on a view of the frame and released; it is refused noSuchWindow for a view that is no window, with the state as it was; captureFor? gives it for its own view only, and none once its float is closed or its window removed"
+            run :=
+              pure <|
+                match
+                  onTextModel
+                    (do
+                      withFloats (← threeWindows) [(.window ⟨0⟩, false)]) with
+                | none => false
+                | some state =>
+                  let capture : KeyCapture :=
+                    { view := ⟨3⟩, label := "menu", bindings := [(keys "x", invoke "run")] }
+                  let (set, captured) := state.setCapture capture
+                  let (refused, unchanged) := state.setCapture { capture with view := ⟨9⟩ }
+                  let released := captured.releaseCapture
+                  let closed := captured.closeFloats #[⟨3⟩]
+                  let tiled := { capture with view := ⟨2⟩ }
+                  let (_, onTwo) := state.setCapture tiled
+                  let (_, removed) := onTwo.removeWindow ⟨2⟩
+                  let isNoWindow :=
+                    match refused with
+                    | .error (.noSuchWindow ⟨9⟩) => true
+                    | _ => false
+                  set.toBool && captured.capture == some capture &&
+                    captured.captureFor? ⟨3⟩ == some capture &&
+                    captured.captureFor? ⟨0⟩ == none &&
+                    isNoWindow &&
+                    unchanged == state &&
+                    released.capture == none &&
+                    released.captureFor? ⟨3⟩ == none &&
+                    closed.captureFor? ⟨3⟩ == none &&
+                    onTwo.captureFor? ⟨2⟩ == some tiled &&
+                    removed.captureFor? ⟨2⟩ == none },
+          { name :=
               "the editor does not leave while a restart hands the session over, asked to quit with nothing unsaved and no save in flight"
             run :=
               pure <|
@@ -2389,6 +2478,49 @@ def stateChecks : List Check :=
                       after.wellFormed
                   | _ => false },
           { name :=
+              "a prompt's minibuffer buffer starts with the asking buffer's `input-method` value as it is: an `Active`'s encoding, `Value.null`, and no value when the asker has none"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let minibufferLocals (asking : EditorState) : Option (Array (String × Value)) :=
+                    ((prompted asking).2.buffer? ⟨1⟩).map (·.locals)
+                  minibufferLocals (state.setValue ⟨0⟩ InputMethod.bufferLocal on).2 ==
+                      some #[(InputMethod.bufferLocal, on)] &&
+                    minibufferLocals (state.setValue ⟨0⟩ InputMethod.bufferLocal .null).2 ==
+                      some #[(InputMethod.bufferLocal, .null)] &&
+                    minibufferLocals state == some #[] },
+          { name := "no other local of the asker is copied into the prompt's minibuffer buffer"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let asking :=
+                    (((state.setValue ⟨0⟩ "fill-column" (.nat 80)).2.setValue ⟨0⟩
+                            InputMethod.bufferLocal on).2.setValue
+                        ⟨0⟩ "other" (.str "x")).2
+                  ((prompted asking).2.buffer? ⟨1⟩).map (·.locals) ==
+                    some #[(InputMethod.bufferLocal, on)] },
+          { name :=
+              "a value set on the minibuffer's buffer while the prompt is open leaves the asker's as it was, and after `closePrompt` the asker's value is unchanged"
+            run :=
+              pure <|
+                match onTextModel (EditorState.initial ⟨640, 480⟩) with
+                | none => false
+                | some state =>
+                  let on := ({ name := "lean", short := "λ" } : InputMethod.Active).encode
+                  let asking := (state.setValue ⟨0⟩ InputMethod.bufferLocal on).2
+                  let asker (s : EditorState) := (s.buffer? ⟨0⟩).map (·.locals)
+                  let toggled := ((prompted asking).2.setValue ⟨1⟩ InputMethod.bufferLocal .null).2
+                  ((toggled.buffer? ⟨1⟩).map (·.locals)) ==
+                      some #[(InputMethod.bufferLocal, .null)] &&
+                    asker toggled == asker asking &&
+                    asker (toggled.closePrompt none).2 == some #[(InputMethod.bufferLocal, on)] },
+          { name :=
               "a second prompt is refused with alreadyOpen and the open prompt's view, a history or a marker of another text than the minibuffer's with notItsText, and a prompt asked for with no window focused with noWindow, each with the state as it was"
             run :=
               pure <|
@@ -2809,6 +2941,24 @@ def stateChecks : List Check :=
                     (asked states.bare).settleQuit == asked states.bare &&
                     (asked states.saved).settleQuit == asked states.saved &&
                     states.held.settleQuit == states.held },
+          { name :=
+              "a state asked to quit discarding leaves while a buffer has unsaved changes and while a save is in flight, and not while a restart hands the session over; a quit that cannot go ahead does not withdraw it"
+            run :=
+              pure <|
+                match onTextModel quitStates with
+                | none => false
+                | some states =>
+                  let discarding (state : EditorState) : EditorState :=
+                    { state with
+                      quitting := true, discarding := true }
+                  let handing (state : EditorState) : EditorState :=
+                    { state with
+                      restore :=
+                        { handing := some { plan := { record := "/s/h", handover := default } } } }
+                  let all := [states.bare, states.held, states.saving, states.moved, states.saved]
+                  all.all (fun state => (discarding state).leaves) &&
+                    all.all (fun state => !(handing (discarding state)).leaves) &&
+                    all.all fun state => (discarding state).settleQuit == discarding state },
           { name :=
               "a view's rectangle is the one the state's rectangles give it: for each window, laid out by the frame's layout, and for the minibuffer's view while a prompt is open, in the strip its place then takes; a view with no window has none, and neither has the minibuffer's view of a prompt that is not open"
             run :=

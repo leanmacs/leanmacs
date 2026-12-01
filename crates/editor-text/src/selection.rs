@@ -226,13 +226,54 @@ impl Selection {
         })
     }
 
+    /// This selection in the text `changes` makes, as [`map`](Self::map)
+    /// gives it, but with the head of the primary range mapped with `head`
+    /// in place of the bias its shape gives it; every other end, the
+    /// primary's anchor included, maps as `map` maps it. A range whose
+    /// ends are equal is mapped with `head` at both.
+    ///
+    /// It is the selection as text typed at the primary head would leave
+    /// it, with `head` [`Bias::After`]: the cursor after what was typed,
+    /// and a range whose head is there grown over it, where `map` keeps a
+    /// non-empty exclusive range's end before text inserted at it. Layout
+    /// draws an input method's uncommitted text so, as if it were typed.
+    pub fn map_primary_head(&self, changes: &ChangeSet, head: Bias) -> Option<Self> {
+        let mut mapper = changes.mapper();
+        self.moved_by(
+            |index, range| {
+                let (start, end) = self.shape.biases(range);
+                if index != self.primary {
+                    (start, end)
+                } else if range.anchor == range.head {
+                    (head, head)
+                } else if range.is_backward() {
+                    (head, end)
+                } else {
+                    (start, head)
+                }
+            },
+            |offset, bias| mapper.map(offset, bias),
+        )
+    }
+
     /// This selection with each end where `map` puts it. `map` is asked
     /// for the ends in the order of [`ends`](Self::ends), with the same
     /// biases. `None` when `map` answers nothing for an end.
-    pub(crate) fn moved(&self, mut map: impl FnMut(usize, Bias) -> Option<usize>) -> Option<Self> {
+    pub(crate) fn moved(&self, map: impl FnMut(usize, Bias) -> Option<usize>) -> Option<Self> {
+        self.moved_by(|_, range| self.shape.biases(range), map)
+    }
+
+    /// This selection with each end where `map` puts it, the start and the
+    /// end of the range at each index mapped with the biases `biases`
+    /// gives for it. `None` when `map` answers nothing for an end.
+    fn moved_by(
+        &self,
+        biases: impl Fn(usize, &SelectionRange) -> (Bias, Bias),
+        mut map: impl FnMut(usize, Bias) -> Option<usize>,
+    ) -> Option<Self> {
         let mut ranges = Vec::with_capacity(self.ranges.len());
-        for range in &self.ranges {
-            let (start_bias, end_bias) = self.shape.biases(range);
+        for (index, range) in self.ranges.iter().enumerate() {
+            let (start_bias, end_bias) = biases(index, range);
             let start = map(range.start(), start_bias)?;
             let end = map(range.end(), end_bias)?;
             // Ends of two biases can pass each other: the range is then a
@@ -543,6 +584,64 @@ mod tests {
         assert_eq!(
             moved(Shape::Exclusive, &[(2, 5)], 0, 3..3, "XY").0,
             [(2, 7)]
+        );
+    }
+
+    /// The ranges, as anchor and head, of the exclusive selection of
+    /// `ranges`, whose primary is `primary`, mapped through `XY` inserted
+    /// at `at` of a text of ten bytes with the primary head's bias `head`
+    /// ([`Selection::map_primary_head`]).
+    fn moved_primary_head(
+        ranges: &[(usize, usize)],
+        primary: usize,
+        at: usize,
+        head: Bias,
+    ) -> Vec<(usize, usize)> {
+        let ranges = ranges
+            .iter()
+            .map(|&(anchor, head)| SelectionRange::new(anchor, head))
+            .collect();
+        let selection = Selection::new(ranges, primary).expect("a primary among them");
+        let changes = ChangeSet::replacing(10, at..at, "XY").expect("a range within ten");
+        let mapped = selection
+            .map_primary_head(&changes, head)
+            .expect("ends within ten");
+        mapped
+            .ranges()
+            .iter()
+            .map(|range| (range.anchor, range.head))
+            .collect()
+    }
+
+    #[test]
+    fn the_primary_head_mapped_after_text_inserted_at_it_is_after_the_text() {
+        // A forward range whose head is where the text goes grows over it,
+        // as text typed at its head extends it; `map` keeps it as it was.
+        assert_eq!(moved_primary_head(&[(2, 5)], 0, 5, Bias::After), [(2, 7)]);
+        assert_eq!(
+            moved(Shape::Exclusive, &[(2, 5)], 0, 5..5, "XY").0,
+            [(2, 5)]
+        );
+        // A backward one whose head is there: its head after the text, its
+        // anchor moved on.
+        assert_eq!(moved_primary_head(&[(5, 2)], 0, 2, Bias::After), [(7, 4)]);
+        // A cursor there is after the text, as `map` puts it.
+        assert_eq!(moved_primary_head(&[(5, 5)], 0, 5, Bias::After), [(7, 7)]);
+        // A cursor mapped with `Before` stays before it, both of its ends.
+        assert_eq!(moved_primary_head(&[(5, 5)], 0, 5, Bias::Before), [(5, 5)]);
+    }
+
+    #[test]
+    fn every_end_but_the_primary_head_maps_as_map_maps_it() {
+        // A secondary range ending where the text goes does not grow, and
+        // the primary's anchor at it stays outside.
+        assert_eq!(
+            moved_primary_head(&[(0, 2), (2, 4)], 1, 2, Bias::After),
+            [(0, 2), (4, 6)]
+        );
+        assert_eq!(
+            moved_primary_head(&[(0, 2), (6, 4)], 0, 2, Bias::After),
+            [(0, 4), (8, 6)]
         );
     }
 

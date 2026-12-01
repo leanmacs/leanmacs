@@ -113,6 +113,13 @@ def faceVocabularyChecks : List Check :=
             [TabBar.face, TabBar.selectedFace].all fun name =>
               Theme.builtin.any (·.name == name)) },
     { name :=
+        "the vocabulary lists the status buffer's faces, its section headings' vc-status.section and its hunk headers' diff.hunk-header, and the built-in theme defines both"
+      run :=
+        let names : List FaceName := [⟨"vc-status.section"⟩, ⟨"diff.hunk-header"⟩]
+        pure
+          (names.all Face.vocabularyNames.contains &&
+            names.all fun name => Theme.builtin.any (·.name == name)) },
+    { name :=
         "the vocabulary lists the markup faces: a heading face for each level 1 to 6, emphasis, strong, code span, code block, link, quote, list marker, table header, and the prose face"
       run :=
         let headings := (List.range 6).map fun level => s!"text.heading.{level + 1}"
@@ -121,11 +128,14 @@ def faceVocabularyChecks : List Check :=
             ["text.emphasis", "text.strong", "text.code-span", "text.code-block", "text.link",
               "text.quote", "text.list-marker", "text.table-header", "text.prose"]
         pure (markup.all fun name => Face.vocabularyNames.contains ⟨name⟩) },
-    { name := "the vocabulary lists the four names layout reads by itself"
+    { name := "the vocabulary lists the five names layout reads by itself"
       run :=
         pure
-          (["default", "selection", "mode-line", "echo-area"].all fun name =>
+          (["default", "selection", "mode-line", "echo-area", "preedit"].all fun name =>
             Face.vocabularyNames.contains ⟨name⟩) },
+    { name :=
+        "the built-in theme underlines the preedit with a single line in the text's own foreground"
+      run := pure ((Theme.builtin.merged ⟨"preedit"⟩).underline == some { style := .single }) },
     { name :=
         "the vocabulary lists the faces declared ahead of the features that draw them: syntax captures, diff, gutter, search, review, an inactive mode line and a block header"
       run :=
@@ -228,6 +238,41 @@ def faceVocabularyChecks : List Check :=
                     (entry.meaning.splitOn s!"`{value}`").length > 1) &&
             (Theme.builtin.filter (·.name == ⟨"diff.header"⟩)).map (·.face) ==
               #[{ foreground := some palette.strong, weight := some 700 }]) },
+    { name :=
+        "the run's standard error face, run.stderr, is in the vocabulary with a meaning, and the built-in theme defines it once, in its palette's red, setting no weight, so a location's bold face reads over it"
+      run :=
+        let face : FaceName := ⟨"run.stderr"⟩
+        pure
+          ((Face.vocabulary.find? (·.name == face)).any (!·.meaning.isEmpty) &&
+            (Theme.builtin.filter (·.name == face)).map (·.face.weight) == #[none] &&
+            (Theme.builtin.merged face).foreground == some Palette.placeholder.red) },
+    { name :=
+        "the diagnostic faces are in the vocabulary, each with a meaning, and the built-in theme defines each once, setting only an underline: error and warning curly in red and orange, info and hint dotted in green and faint"
+      run :=
+        let palette := Palette.placeholder
+        let faces :=
+          [("diagnostic-error", UnderlineStyle.curly, palette.red),
+            ("diagnostic-warning", .curly, palette.orange),
+            ("diagnostic-info", .dotted, palette.green),
+            ("diagnostic-hint", .dotted, palette.faint)]
+        pure
+          (faces.all fun (name, style, colour) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any (!·.meaning.isEmpty) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) ==
+                #[{ underline := some { style, color := some colour } }]) },
+    { name :=
+        "the diagnostic mark faces are in the vocabulary, each with a meaning, and the built-in theme defines each once, bold, in its palette's red, orange and green"
+      run :=
+        let palette := Palette.placeholder
+        let faces :=
+          [("diagnostic-mark.error", palette.red), ("diagnostic-mark.warning", palette.orange),
+            ("diagnostic-mark.info", palette.green)]
+        pure
+          (faces.all fun (name, colour) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any (!·.meaning.isEmpty) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).size == 1 &&
+              (Theme.builtin.merged ⟨name⟩).foreground == some colour &&
+              (Theme.builtin.merged ⟨name⟩).weight == some 700) },
     { name := "the built-in theme has no problem the check finds"
       run := pure (Themes.problems Theme.builtin == #[]) },
     { name :=
@@ -354,6 +399,33 @@ def faceVocabularyChecks : List Check :=
         pure
           (dark != pale && dark.map (·.name) == pale.map (·.name) && Themes.problems dark == #[] &&
             Themes.problems pale == #[]) },
+    { name :=
+        "the diagnostic faces are in the vocabulary, each with a meaning, and the built-in theme defines each once, setting only an underline: error and warning curly in red and orange, info and hint dotted in green and faint"
+      run :=
+        let palette := Palette.placeholder
+        let faces :=
+          [("diagnostic-error", UnderlineStyle.curly, palette.red),
+            ("diagnostic-warning", .curly, palette.orange),
+            ("diagnostic-info", .dotted, palette.green),
+            ("diagnostic-hint", .dotted, palette.faint)]
+        pure
+          (faces.all fun (name, style, colour) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any (!·.meaning.isEmpty) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) ==
+                #[{ underline := some { style, color := some colour } }]) },
+    { name :=
+        "the diagnostic mark faces are in the vocabulary, each with a meaning, and the built-in theme defines each once, bold, in its palette's red, orange and green"
+      run :=
+        let palette := Palette.placeholder
+        let faces :=
+          [("diagnostic-mark.error", palette.red), ("diagnostic-mark.warning", palette.orange),
+            ("diagnostic-mark.info", palette.green)]
+        pure
+          (faces.all fun (name, colour) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any (!·.meaning.isEmpty) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).size == 1 &&
+              (Theme.builtin.merged ⟨name⟩).foreground == some colour &&
+              (Theme.builtin.merged ⟨name⟩).weight == some 700) },
     { name := "the built-in theme has no problem the check finds"
       run := pure (Themes.problems Theme.builtin == #[]) }]
 

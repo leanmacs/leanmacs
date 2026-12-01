@@ -1,0 +1,18 @@
+# Config's additions to `lean` under the Vim scheme, on `config/`: `\to`
+# commits config's `⟶` in place of the shipped `→`, and `\ok`, a key config
+# adds, commits `✓`.
+reload
+settle
+resize 640 480
+run toggle-input-method
+key i KeyI -
+key \ Backslash -
+key t KeyT -
+key o KeyO -
+key SPC Space -
+key \ Backslash -
+key o KeyO -
+key k KeyK -
+key SPC Space -
+key <Escape> Escape -
+scene

@@ -231,6 +231,46 @@ extension points is:
   A reader that ranks config's values before the packages' asks for
   config's apart (`configValues`): they are the tail of `values`, so the
   packages' are the values before it.
+  `input-methods-api`'s `InputMethodsApi.Method` is a hook merged by name
+  (`Method.resolve`): every value of a method's name contributes its
+  table, in registration order, a later value's entry for the same keys
+  replacing an earlier one, so config extends or overrides a package's
+  method with no mechanism of its own
+  ([keymaps-and-modes.md](keymaps-and-modes.md), "Input methods"). Each
+  value carries its own trie, built once when it is made, and resolving
+  layers those tries, latest first, building nothing. A value with an
+  empty short name is entries-only: it names no method, the short name is
+  the latest non-empty one, and the toggle passes over it. Its setup
+  operation is `inputMethodAbbrev`, which registers one such value of one
+  entry and refuses a malformed one.
+  `InputMethodsApi.Activation`, the table of which buffers start with a
+  method on, is a hook where the latest match wins
+  (`Activation.chosen`): every value is read, and the latest whose scope
+  (a major mode or a language) matches the buffer decides its method, or
+  none, so config's entry wins over a package's and an entry of none
+  removes one. Its setup operations are `inputMethodIn` and
+  `noInputMethodIn` ([keymaps-and-modes.md](keymaps-and-modes.md), "Which
+  buffers and prompts start with a method on").
+  The core declares three hooks of its own. `Mode.Entered`
+  (`lean/Editor/Mode.lean`) is one a change of mode runs: every value, in
+  registration order, each time a mode becomes a buffer's major mode,
+  after the lineage's on-enter actions, as Emacs runs
+  `after-change-major-mode-hook`.
+  The core's `Editor.Reconciler` is one the loop itself runs: every value,
+  in registration order, as a command after each publish, so a package
+  keeps something in step with which buffers are shown, edited and gone
+  (`lean/Editor/Reconciler.lean`; `lean/Editor/Loop.lean`, "Reconcilers
+  from packages"). `lsp` registers one, which follows the shown buffers of
+  a language with a server ([language-servers.md](language-servers.md),
+  "Sessions from Lean, as built").
+  The core's `Editor.BeforeScene` is the loop's other: every value, in
+  registration order, as a command at each publish before the scene is
+  made, so what it changes and says is in the scene of the step that
+  called for it (`lean/Editor/BeforeScene.lean`; `lean/Editor/Loop.lean`,
+  "Before the scene"). `lsp` registers one, which echoes the diagnostic
+  under the cursor and closes its float when the cursor leaves
+  ([language-servers.md](language-servers.md), "Diagnostics shown, as
+  built").
 - **A choice** uses one value, by name (`named`), as Emacs uses
   `completing-read-function` and as the editor uses `useStyle`. The latest
   registration of a name wins, so config's value replaces a package's value
@@ -268,7 +308,28 @@ extension points is:
   `PermissionPolicy.choose`): what answers a permission request, chosen by
   the name `default`, whose type admits only one of the request's own
   options or "ask" ([agent-hosting.md](agent-hosting.md), "Permissions, as
-  built").
+  built"). `lsp-api`'s server registration point, `LspApi.Server`, is a
+  choice by language (`LspApi.Server.named`, the pure choice
+  `LspApi.Server.choose`): a language server is chosen by the editor's name
+  of the language it serves, so config's server of a language replaces a
+  package's, and config can add a language
+  ([language-servers.md](language-servers.md), "The language session
+  interface, as built"). The core's `Editor.Vocabulary.Motion` is a choice
+  by name too: a motion a `setup` contributes, with its keys bound by
+  `bindMotion`, which evil's `move` and `operate` read when they run, the
+  latest of a name first and before evil's compiled table, so config's
+  motion of a name replaces a package's and a contributed motion of a
+  compiled name replaces evil's (`lean/Editor/Vocabulary.lean`, "A motion
+  may be contributed"; [keymaps-and-modes.md](keymaps-and-modes.md),
+  "Vocabulary"). `lsp` contributes four, `]d`, `[d`, `]e` and `[e`
+  ([language-servers.md](language-servers.md), "Getting to diagnostics,
+  as built"). `transient-api`'s `TransientApi.Transient` is a choice whose
+  values are plain data, no functions: a transient's name, title and groups
+  of infixes and suffixes, all strings (`TransientApi.Transient.choose`, the
+  pure choice). The implementation reads the transient of the name its
+  command is handed, so config's transient of a package's transient's name
+  replaces the package's ([keymaps-and-modes.md](keymaps-and-modes.md),
+  "Transients (built)").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")
@@ -640,7 +701,20 @@ and it is not routed through an extension point.**
   and `project-search-api` (`ProjectSearchApi.searchName`, `symbolName`:
   `SPC /`, `SPC s p`, `SPC *`), each with a fake and a contract check its
   implementation runs ([packages.md](packages.md), "The interface packages
-  `project-search-api` and `working-set-api`").
+  `project-search-api` and `working-set-api`"). The magit porcelain's phase 3 built `transient-api`
+  (`packages/transient-api/`): it declares the point
+  `TransientApi.Transient` and the name `transient-open`
+  (`TransientApi.openName`, in `TransientApi.names`), which the default
+  package `transient-menu` registers; its fake (`TransientApiTest.fake`)
+  opens a transient with no float, and its contract check
+  (`TransientApiTest.contractChecks`) holds an implementation to argument
+  delivery, closing and where a suffix runs. A transient is defined by a
+  setup operation of the interface, `TransientApi.define`, which the
+  defining package runs, as `compile-api`'s `compileContribution` is: it
+  registers the value at the point and a command of the transient's name
+  that runs `transient-open` by name ([packages.md](packages.md), "The
+  interface package `transient-api` and the default package
+  `transient-menu`").
 
 ## Open questions
 

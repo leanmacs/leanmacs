@@ -131,11 +131,55 @@ def versionControlChecks (services : Job.Services) : List Check :=
           let committed : JobM Bool := do
             return (←
                   Program.runM (VersionControl.Git.handler "git" directory)
-                      (VersionControl.commit message)) matches
+                      (VersionControl.commit { message })) matches
                 .ok ()
           let ran ← runOnTimers (onIsolatedGit services home config) committed
           let object ← gitIn home directory #["cat-file", "commit", "HEAD"]
-          return ran == .finished true && object.endsWith s!"\n\n{message}" }]
+          return ran == .finished true && object.endsWith s!"\n\n{message}" },
+    { name :=
+        "a delete without force of a branch a linked worktree is rebasing, with either backend, or bisecting, which git refuses as used by that worktree though the worktree list shows it detached, is git's refusal and not not fully merged; once that worktree is detached with nothing in progress, the same delete is not fully merged"
+      run :=
+        withRepository services fun home directory => do
+          writeGitRepository home directory (VersionControlContract.clean #[("a.txt", "1\n")])
+          let linked := directory.parent.getD directory / "topic"
+          let own := directory / ".git" / "worktrees" / "topic"
+          let commitIn (root : System.FilePath) (content message : String) : IO Unit := do
+            writeMaking (root / "a.txt") content
+            discard <|
+                gitIn home root #["-c", "commit.gpgsign=false", "commit", "-q", "-am", message]
+          discard <| gitIn home directory #["worktree", "add", "-q", "-b", "topic", linked.toString]
+          commitIn linked "topic\n" "topic"
+          commitIn directory "main\n" "main"
+          let delete : JobM (Except VersionControl.Error Unit) :=
+            Program.runM (VersionControl.Git.handler "git" directory)
+              (VersionControl.deleteBranch { name := "topic" })
+          let refusedByGit : JobM Bool := do
+            return (← delete) matches .error (.failed (.code 1) _)
+          let notMerged : JobM Bool := do
+            return (← delete) matches .error (.notMerged "topic" _)
+          let held (job : JobM Bool) : IO Bool := do
+            return (← runOnTimers (onIsolatedGit services home) job) == .finished true
+          -- Each rebase stops on a.txt's conflict, which git exits with.
+          let rebasing (backend : String) (switches : Array String) : IO Bool := do
+            try
+              discard <| gitIn home linked (#["rebase"] ++ switches ++ #["main"])
+            catch _ =>
+              pure ()
+            let busy ← (own / backend).pathExists
+            let refused ← held refusedByGit
+            discard <| gitIn home linked #["rebase", "--abort"]
+            return busy && refused
+          let merge ← rebasing "rebase-merge" #["--merge"]
+          let apply ← rebasing "rebase-apply" #["--apply"]
+          discard <| gitIn home linked #["bisect", "start"]
+          discard <| gitIn home linked #["switch", "-q", "--detach"]
+          let bisected ← (own / "BISECT_START").pathExists
+          let bisecting ← held refusedByGit
+          discard <| gitIn home linked #["bisect", "reset"]
+          discard <| gitIn home linked #["switch", "-q", "--detach"]
+          let idle ← held notMerged
+          saw (merge && apply && bisected && bisecting && idle)
+              s!"{merge} {apply} {bisected} {bisecting} {idle}" }]
 
 /-- The version-control contract's properties
 (`VersionControl/Contract.lean`) against the git implementation over the
@@ -164,10 +208,9 @@ def versionControlContractChecks (services : Job.Services) : List Check :=
                   let config := home / "gitconfig"
                   IO.FS.writeFile config pinnedAwayConfig
                   let outcome ←
-                    runOnTimers (onIsolatedGit services home config)
-                        (property.holds.runM (VersionControl.Git.handler "git" directory))
-                  return if outcome == .finished true then none
-                    else some s!"{property.name} ({repr outcome})"
+                    runSeenOnTimers (onIsolatedGit services home config)
+                        (property.seen.runM (VersionControl.Git.handler "git" directory))
+                  return seenFailure property.name property.failure outcome
                 catch error =>
                   return some s!"{property.name} (writing its repository: {error})"
         let failed := outcomes.filterMap id

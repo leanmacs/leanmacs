@@ -1,0 +1,28 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `rebind-config/`, which binds `<PrimaryPress>` to
+# `window-close`. It shows that a click runs what the press is bound to, on
+# the window under the pointer: the core places no cursor and focuses no
+# window of its own. What it prints must be exactly `expected`. It touches
+# no file.
+
+reload
+settle
+
+# A frame of 640 by 480.
+resize 640 480
+
+# `hello` typed, and `C-w v`: view 0 at 0,0 318x464 on the left, and view 1
+# at 320,0 320x464, focused.
+key i KeyI -
+commit hello
+key <Escape> Escape -
+key w KeyW control
+key v KeyV -
+scene
+
+# A press over view 0's text while view 1 is focused: `window-close` runs
+# with view 0 as its target, so view 0 is closed and view 1 is left alone,
+# still focused, its cursor where it was.
+pointer press primary 28 16 -
+scene

@@ -4,14 +4,18 @@ import Editor.Command.Call
 import Editor.Command.Model
 import Editor.Display
 import Editor.Display.Model
+import Editor.Extension
 import Editor.InputScheme
 import Editor.Invocation
 import Editor.Job
 import Editor.Loop.Driver
 import Editor.Menu
+import Editor.Package
 import Editor.Program
 import Editor.Scene
+import Editor.Setup
 import Editor.State
+import Editor.Test.Hosted
 import Editor.Test.Loop
 import Editor.Test.Models
 import Editor.Text
@@ -32,8 +36,8 @@ import EvilTest.Support.OperatorRows
 # Model tests: `Evil/Motions.lean`
 
 The model tests of `Evil/Motions.lean`: `evilMotionChecks`,
-`evilFindChecks` and `evilSearchChecks`. The root module `EvilTest.Model` runs them;
-its module doc says what each shows.
+`evilFindChecks`, `evilSearchChecks` and `evilContributedChecks`. The root
+module `EvilTest.Model` runs them; its module doc says what each shows.
 -/
 
 namespace EvilTest
@@ -1107,5 +1111,146 @@ def evilSearchChecks : List Check :=
                 (fun driver =>
                   (evilSearchedBy driver "search-backward" "foo").loop.state.lastSearch) ==
               some (some { pattern := "foo", forward := false })) }]
+
+/-- The offsets of the `x`s of `text`, in order. -/
+def contributedXs (text : TextId) : EditorM (Array Nat) := do
+  let bytes := (← text.read).toUTF8
+  return ((List.range bytes.size).filter fun index => bytes[index]! == 120).toArray
+
+/-- The target of the contributed checks' motion to the next `x`: the
+count's `x` after the head, going on from the text's first `x` past its
+last and saying `wrapped` when it did; with no `x` in the text it fails
+where it is, saying `no x`. -/
+def toNextX (text : TextId) (origin : Vocabulary.From) : EditorM Vocabulary.To := do
+  let xs ← contributedXs text
+  let some first := xs[0]? | return { head := origin.head, failed := true, said := some "no x" }
+  let step (at_ : Nat × Bool) : Nat × Bool :=
+    match xs.find? (· > at_.1) with
+    | some offset => (offset, at_.2)
+    | none => (first, true)
+  let (head, wrapped) :=
+    (List.range (origin.count.getD 1)).foldl (fun at_ _ => step at_) (origin.head, false)
+  return { head, said := if wrapped then some "wrapped" else none }
+
+/-- The target of the contributed checks' line-wise motion: the start of
+the next line; with none it fails where it is. -/
+def toNextLine (text : TextId) (origin : Vocabulary.From) : EditorM Vocabulary.To := do
+  let bytes := (← text.read).toUTF8
+  match (List.range bytes.size).find? fun index => index ≥ origin.head && bytes[index]! == 10 with
+  | some index =>
+    return { head := index + 1 }
+  | none =>
+    return { head := origin.head, failed := true }
+
+/-- A package written as one that contributes motions would be: it
+registers three motions at the vocabulary's point and binds keys to them
+with `bindMotion`. `test-next-x` is to the next `x` (`toNextX`), exclusive
+and a jump, on `] x`; `test-next-x-inclusive` the same, inclusive and no
+jump, on `] X`; and `test-next-line` to the next line's start
+(`toNextLine`), line-wise, on `] l`. -/
+def contributedPackage : Package :=
+  { name := "contributed"
+    setup := do
+      Extension.add
+          ({ name := "test-next-x", target := toNextX, jumps := true } : Vocabulary.Motion)
+      Extension.add
+          ({ name := "test-next-x-inclusive", target := toNextX, reach := .inclusive } :
+            Vocabulary.Motion)
+      Extension.add
+          ({ name := "test-next-line", target := toNextLine, reach := .lines } : Vocabulary.Motion)
+      bindMotion "] x" "test-next-x"
+      bindMotion "] X" "test-next-x-inclusive"
+      bindMotion "] l" "test-next-line" }
+
+/-- A package that contributes a motion of the compiled name `word-forward`,
+`w`'s, which goes to the text's last byte. -/
+def contributedWord : Package :=
+  { name := "contributed-word"
+    setup :=
+      Extension.add
+        ({  name := Evil.wordForward.name
+            target := fun text _ => do
+              return { head := (← text.byteLength) - 1 } } :
+          Vocabulary.Motion) }
+
+/-- What a step of the contributed checks is handed: evil's commands, with
+the extension points answered and the active keymaps made as a host
+installs `packages`. -/
+def contributedHanded (packages : Array Package) : Loop.Keys Vim.Default.scheme :=
+  { withExtensionsOf evilHanded packages with
+    maps := (hostedRegistry packages).activeMaps Vim.Default.scheme }
+
+/-- The driver of the contributed checks over the fixture `fixture`, with
+`packages` installed, after the keys `typed`. -/
+def contributedFed (fixture typed : String) (packages : Array Package := #[contributedPackage]) :
+    Option EvilDriver :=
+  (evilDriver fixture (contributedHanded packages)).map (evilFed · typed)
+
+/-- What the keys `typed`, pressed from `fixture` with `packages`
+installed, leave: what view 0 shows and what the echo area says. -/
+def contributedLeft (fixture typed : String) (packages : Array Package := #[contributedPackage]) :
+    Option (String × String) :=
+  (contributedFed fixture typed packages).map fun driver =>
+    (evilShown driver, driver.loop.state.echo)
+
+/-- The checks of motions a package contributes (`Editor/Vocabulary.lean`,
+"A motion may be contributed"): registered at the point and bound with
+`bindMotion` by a package written here, typed under the Vim scheme that
+ships, with evil's move and operate commands reading the point when they
+run (`Evil/Compiled.lean`, `withContributed`). -/
+def evilContributedChecks : List Check :=
+  [{  name := "a contributed motion's key, typed alone, moves to its target, and with a count"
+      run :=
+        pure
+          (contributedLeft "|ab x cd" "] x" == some ("ab |x cd", "") &&
+            contributedLeft "|a x b x" "2 ] x" == some ("a x b |x", "")) },
+    { name :=
+        "a contributed motion typed alone that succeeds and hands back what to say has evil's move say it in the echo area; one that fails says why and moves nothing"
+      run :=
+        pure
+          (contributedLeft "ab x c|d" "] x" == some ("ab |x cd", "wrapped") &&
+            contributedLeft "ab c|d" "] x" == some ("ab c|d", "no x")) },
+    { name :=
+        "an operator takes a contributed motion by its reach: exclusive up to the target, inclusive through it, line-wise both lines"
+      run :=
+        pure
+          ((contributedLeft "|ab x cd" "d ] x").map (·.1) == some "|x cd" &&
+            (contributedLeft "|ab x cd" "d ] X").map (·.1) == some "| cd" &&
+            (contributedLeft "a|b\ncd\nef" "d ] l").map (·.1) == some "|ef") },
+    { name := "in visual state a contributed motion's key extends the selection to its target"
+      run :=
+        pure <|
+          ((contributedFed "|ab x cd" "v ] x").bind evilSeen).map
+              (fun seen => (seen.selection.ranges.map fun range => (range.anchor, range.head))) ==
+            some #[(0, 3)] },
+    { name :=
+        "a contributed motion that is a jump records where it started, so C-o comes back; one that is no jump records nothing"
+      run :=
+        pure
+          ((contributedLeft "|ab x cd" "] x C-o").map (·.1) == some "|ab x cd" &&
+            (contributedLeft "|ab x cd" "] X C-o").map (·.1) == some "ab |x cd") },
+    { name :=
+        "an operator over a contributed motion that fails gives up: the text is as it was and the echo area says the motion's reason"
+      run :=
+        pure
+          (contributedLeft "|ab cd" "d ] x" == some ("|ab cd", s!"{Vim.operateCommand}: no x")) },
+    { name := ". after an operator over a contributed motion repeats it"
+      run := pure ((contributedLeft "|ab x cd x ef" "d ] x .").map (·.1) == some "|x ef") },
+    { name :=
+        "a contributed motion of a compiled motion's name runs in its place: w goes where the package's motion leads"
+      run :=
+        pure
+          ((contributedLeft "|ab cd ef" "w" #[contributedWord]).map (·.1) == some "ab cd e|f" &&
+            (contributedLeft "|ab cd ef" "w" #[]).map (·.1) == some "ab |cd ef") },
+    { name :=
+        "withContributed puts the contributed motions first, the latest of a name first, and the compiled table last"
+      run :=
+        pure <|
+          let held (name : String) (reach : Vocabulary.Reach) : Vocabulary.Motion :=
+            { name, reach, target := fun _ origin => pure { head := origin.head } }
+          let table :=
+            Evil.withContributed #[held "m" .exclusive, held "n" .inclusive, held "m" .lines]
+          (table.map (·.name)).toList == ["m", "n", "m"] ++ (Evil.motions.map (·.name)).toList &&
+            (table.find? (·.name == "m")).map (·.reach) == some .lines }]
 
 end EvilTest

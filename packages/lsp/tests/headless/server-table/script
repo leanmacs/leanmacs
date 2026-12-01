@@ -1,0 +1,61 @@
+# The language-to-server table read from config, run stepped by the fixture
+# harness (`fixture-test`; docs/dev-practices/headless-mode.md, "A package's
+# fixtures"): its service is lsp-api's fake over the canonical script
+# (`LspApiTest.FixtureSupport`), and its servers' children the process
+# fake's, paused for ever (`LspTest.FixtureSupport`), so no real server is
+# started. It is stepped only: through the CLI it would start the user's
+# real `taplo` and `lake serve`. What it prints must be exactly `expected`.
+#
+# The config registers `taplo lsp stdio` for TOML. Opening `notes.toml`
+# starts that command in `/work/lean`, the directory holding `taplo.toml`,
+# and its session is checked; opening `Main.lean` then starts the Lean
+# server lsp ships in the same root, a session of its own; and closing both
+# buffers ends both sessions. Each followed buffer's view has the gutter
+# column, since its session's first report, empty here, sets lsp's layer,
+# and its mode line the report's counts, all 0, and the session's language
+# and state, after `Main.lean`'s `λ`, since the fixture set holds
+# lean-input, whose method Lean buffers start with; the scratch buffer left
+# after the closes has neither.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.toml
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key : Semicolon shift
+commit lsp-sessions
+key <Enter> Enter -
+settle
+scene
+
+key : Semicolon shift
+commit e /work/lean/Main.lean
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key : Semicolon shift
+commit lsp-sessions
+key <Enter> Enter -
+settle
+scene
+
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit lsp-sessions
+key <Enter> Enter -
+settle
+scene

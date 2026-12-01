@@ -137,9 +137,9 @@ the name the refusal gives it. -/
 def configOnlySettings : List (SetupM Unit × String) :=
   [(useTheme "default", "useTheme"), (modeLine ["state"] [], "modeLine"),
     (framePadding 4, "framePadding"), (keyHintDelay 250, "keyHintDelay"),
-    (layout .monocle, "layout"), (tabBar .never, "tabBar"), (titleBar .standard, "titleBar"),
-    (autoReload true, "autoReload"), (workspace "/w", "workspace"),
-    (workspaceLister "/w" "fd", "workspaceLister"),
+    (wheelRows 1, "wheelRows"), (layout .monocle, "layout"), (tabBar .never, "tabBar"),
+    (titleBar .standard, "titleBar"), (autoReload true, "autoReload"),
+    (workspace "/w", "workspace"), (workspaceLister "/w" "fd", "workspaceLister"),
     (projectLister (.remote "github.com/o/r") "fd", "projectLister"),
     (displayRule { target := .newTab }, "displayRule"), (shellTimeLimit 5, "shellTimeLimit"),
     (syntaxRefreshDelay 5, "syntaxRefreshDelay"), (leaderKey "SPC", "leaderKey"),

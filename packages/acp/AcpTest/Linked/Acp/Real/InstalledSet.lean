@@ -8,9 +8,9 @@ import Editor.Test.Linked.Trees
 import Editor.Test.Linked.UserSet
 
 /-!
-# Linked tests: a config laid out as `install --agents` leaves it builds with no Cargo, and its editor loads acp's library
+# Linked tests: a config laid out as `install` leaves it builds with no Cargo, and its editor loads acp's library
 
-`mise run install -- --agents` builds acp's library from the checkout into
+`mise run install` builds acp's library from the checkout into
 the package's `lib/` and adds `agents-api` and `acp`, by the checkout's
 paths, to the config's lakefile, ahead of `editor-core`
 (`tools/install-app.sh`). The installed app's `:reload` then builds that
@@ -42,9 +42,15 @@ directory of its own, with no `cargo` on the child's `PATH`
    text, that the requires are `default-set`, `agents-api`, `acp`,
    `editor-core` in that order, the core last, as `coreRefusal?` and the
    install require.
-4. It runs `lake update --keep-toolchain`, then `lake build :editor`, both
-   exiting 0: any Cargo run, for the core's archive, for acp's library or
-   for a package's grammars, fails to spawn and fails the build. The config
+4. It runs `lake update --keep-toolchain`, then `lake build -v :editor`,
+   both exiting 0: any Cargo run, for the core's archive, for acp's library
+   or for a package's grammars, fails to spawn and fails the build. The
+   build registers each job once and prints no wait from a sync task
+   (`Editor.Test.Linked.lakeBuildsOnce`): a job registered twice is a
+   build key a lakefile facet fetched inside a job's continuation, which
+   lets Lake 4.35.0's `computeExportInfo` await a job not yet done and
+   flood the output with Lean's panic (docs/design/packages.md, "The
+   build, as a job"). The config
    requires the checkout's default set, whose `languages` takes its grammar
    libraries from its build directory, which `mise run lean` filled
    (`grammarSourceForm`'s built branch, `lean/lakefile.lean`).
@@ -63,7 +69,13 @@ just before. Its directory is removed only once a flush of the process
 service has completed (`Editor.Test.Linked.withFlushedBase`), so nothing
 still runs in it. Each run's completion is waited for on the run itself
 (`Editor.Test.Linked.runToEnd`), the bound a hang guard
-(`Editor.Test.Linked.userSetBuildGuard`).
+(`Editor.Test.Linked.userSetBuildGuard`), past which the run is cancelled.
+A run that fails says what it saw: its command, and, for a refusal, why;
+for output past `Editor.Test.Linked.userSetOutputLimit`, which no longer
+throws the output away, how the child ended and each stream whole or by
+its count and its first and last `Editor.Test.Linked.userSetOutputEnds`
+bytes; so the check's failure (`saw`) names which of `lake update`,
+`lake build -v :editor` and `editor --probe` it was, and what it wrote.
 
 The linked test runs in the package's directory (`tools/package-set.sh`),
 so acp's source and the repository are found from there.
@@ -72,7 +84,7 @@ so acp's source and the repository are found from there.
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
 def wiringSet.AcpTest.Linked.Acp.Real.InstalledSet : Editor.WiringSet :=
   .wiring
-    "the toolchain's lake and the editor it builds, run through the real process port on a config laid out as install --agents leaves it, in a temporary directory of its own"
+    "the toolchain's lake and the editor it builds, run through the real process port on a config laid out as install leaves it, in a temporary directory of its own"
     "only a real build shows which tools a set's build runs, and only a real executable loads acp's staged library; no fake builds a set or starts an editor"
 
 namespace AcpTest.Linked
@@ -108,14 +120,14 @@ def copyAcp (checkout repo : System.FilePath) (library : String) : IO System.Fil
   IO.FS.writeBinFile (copy / "lib" / acpLibraryFile) (← IO.FS.readBinFile library)
   return copy
 
-/-- The check of a config laid out as `install --agents` leaves it, built
+/-- The check of a config laid out as `install` leaves it, built
 with the toolchain's `lake` under `sysroot` through `services`' real
 process port, in a temporary directory of its own. -/
 def acpInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Services) :
     List Check :=
   let lake := (System.FilePath.mk sysroot / "bin" / "lake").toString
   [{  name :=
-        "a config laid out as install --agents leaves it, with acp's library already built in its lib/, builds with the toolchain's lake and no cargo on PATH, and its editor loads acp's library from the set's build once acp's source is removed"
+        "a config laid out as install leaves it, with acp's library already built in its lib/, builds with the toolchain's lake and no cargo on PATH, and its editor loads acp's library from the set's build once acp's source is removed"
       run :=
         Editor.Test.Linked.withFlushedBase services.jobs fun tmp => do
           if let some reason← cargoOnUserPath? then
@@ -148,7 +160,7 @@ def acpInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Serv
               lakeSucceeds services lake environment config #["update", "--keep-toolchain"] then
             return ← saw false how
           if let .error how←
-              lakeSucceeds services lake environment config #["build", ":editor"] then
+              lakeBuildsOnce services lake environment config #["build", "-v", ":editor"] then
             return ← saw false how
           IO.FS.removeDirAll acp
           let editor := config / ".lake" / "build" / "bin" / "editor"

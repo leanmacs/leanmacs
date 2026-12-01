@@ -282,7 +282,9 @@ def withShippedHost (scheme : InputScheme) (context : HostContext) (files : List
         (fakes := stage.fakes)
 
 /-- A real host over `staged`, in its bracket (`Headless.withHost`), which
-returns once its loop has ended. -/
+returns once its loop has ended, inside the bracket that leaves the
+library's editor queue as it found it (`leavingLibraryQueueReal`), as
+`hostingReal`'s does. -/
 private def realShipped {scheme : InputScheme}
     (staged :
       IO
@@ -291,10 +293,13 @@ private def realShipped {scheme : InputScheme}
     (directory : System.FilePath) (check : RealSession → IO Bool) : IO Bool := do
   let (stage, collaborators) ← staged
   refuseFakes stage "withRealSyntaxHost"
-  Headless.withHost collaborators (guard := hangGuard) (grace := some hangGuard) fun host => do
-      let held ← check (RealSession.ofStage host directory stage)
-      let wait ← host.await hangGuard
-      return held && (wait == .settled || wait == .ended)
+  return (←
+        leavingLibraryQueueReal (hostSources collaborators) <|
+            Headless.withHost collaborators (guard := hangGuard) (grace := some hangGuard)
+              fun host => do
+              let held ← check (RealSession.ofStage host directory stage)
+              let wait ← host.await hangGuard
+              return held && (wait == .settled || wait == .ended)).1
 
 /-- `withRealSyntaxHost` is an inferred wait (`Editor/InferredWait.lean`):
 its host's syntax tree is the real binding (`shippedStagedReal`). -/

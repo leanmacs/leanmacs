@@ -1,0 +1,39 @@
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 1 load-file: started
+job 1 load-file: ok
+job 2 find-workspace: started
+job 2 find-workspace: ok
+job 3 find-mode-markers: started
+job 3 find-mode-markers: ok
+run vc-status: ok
+job 4 vc-status-read: started
+job 4 vc-status-read: ok
+job 5 vc-status-recent: started
+job 5 vc-status-recent: ok
+scene 0x0, focused 3, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/link" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
+view 3 0,0 0x0: "remote@main: on main\nUpstream: origin/main, ahead 1, behind 0\nno changes\nUnpushed to origin/main (1)\n  3bb6fdbb local\nRecent commits\n  3bb6fdbb local\n  bd225252 head\n", scroll 0, selections 0..0, padding 8 8
+status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: remote@main*" +4, mode-line.modified "●" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 0x0, focused 5, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/link" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
+view 3 0,0 0x0: "remote@main: on main\nUpstream: origin/main, ahead 1, behind 0\nno changes\nUnpushed to origin/main (1)\n  3bb6fdbb local\nRecent commits\n  3bb6fdbb local\n  bd225252 head\n", scroll 0, selections 0..0, padding 8 8
+status 3 in mode-line.inactive: mode-line.inactive "*vc-status: remote@main*" +4, mode-line.inactive "●" +4 | mode-line.inactive "vc-status" +4, mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
+view 5 0,0 0x0: "Push\nArguments\n  - f  Force with lease  --force-with-lease (off)\n  - u  Set upstream      --set-upstream (off)\nPush to\n  u    upstream\n  e    elsewhere\n", scroll 0, selections 0..0, padding 8 8
+status 5 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: vc-push-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+key arrived: u KeyU -
+job 6 vc-remote-run: started
+job 6 vc-remote-run: ok
+job 7 vc-status-read: started
+job 7 vc-status-read: ok
+job 8 vc-status-recent: started
+job 8 vc-status-recent: ok
+scene 0x0, focused 3, echo "vc-push: pushed main to origin/main", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/link" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
+view 3 0,0 0x0: "remote@main: on main\nUpstream: origin/main, ahead 0, behind 0\nno changes\nRecent commits\n  3bb6fdbb local\n  bd225252 head\n", scroll 0, selections 0..0, padding 8 8
+status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: remote@main*" +4, mode-line.modified "●" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4

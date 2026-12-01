@@ -216,9 +216,9 @@ pub fn reported(record: &Record, count: usize, after: &str) -> Result<(), String
         ));
     }
     // A barrier, not a window: the main queue's round trip. A duplicate
-    // AppKit asks of its own later still cannot be ruled out by any
-    // barrier; that needs the loop's idle notification, follow-up
-    // `platform-contract-settle-window-on-time`.
+    // AppKit asks of its own later, by itself, is beyond any barrier or
+    // idle (`Platform::wait_idle` says nothing of what the system hands the
+    // run later), so it is not ruled out here.
     dispatch2::run_on_main(|_| ());
     let seen = quits(&record.inputs());
     if seen != count {

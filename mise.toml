@@ -68,7 +68,7 @@ run = [
 ]
 
 [tasks.deny]
-description = "cargo-deny's bans over the dependency graph (deny.toml), stale `wrappers` errors; and over echo's and acp's crates' own graphs and that of the languages package's grammar-source crate, each of which may hold only the crates its deny.toml allows"
+description = "cargo-deny's bans over the dependency graph (deny.toml), stale `wrappers` errors; and over echo's, acp's and lsp's crates' own graphs and that of the languages package's grammar-source crate, each of which may hold only the crates its deny.toml allows"
 run = [
   "cargo deny --locked check -D unused-wrapper bans",
   # echo's library is built from the package wrapper and nothing else of
@@ -86,6 +86,10 @@ run = [
   # grammars and their trees, and nothing else
   # (packages/languages/rust/deny.toml).
   "cargo deny --locked --manifest-path packages/languages/rust/Cargo.toml check --config packages/languages/rust/deny.toml -D unused-wrapper bans",
+  # lsp's library as acp's is: the package wrapper, lsp-types, serde_json
+  # and their tree, and nothing else of the editor's
+  # (packages/lsp/rust/deny.toml).
+  "cargo deny --locked --manifest-path packages/lsp/rust/Cargo.toml check --config packages/lsp/rust/deny.toml -D unused-wrapper bans",
 ]
 
 [tasks.doc]
@@ -302,7 +306,7 @@ dir = "lean"
 # the whole task took 126 s and echo's wiring groups alone 12.6 s, the
 # user-set check about 10 s of that, on the same machine; the limit is
 # raised by more than that check's share under load. On 2026-11-27, with
-# acp's installed-set wiring check (a config laid out as `install --agents`
+# acp's installed-set wiring check (a config laid out as `install`
 # leaves it, built with the toolchain's lake and no cargo,
 # packages/acp/AcpTest/Linked/Acp/Real/InstalledSet.lean), the task alone
 # took 86 s on an idle machine and acp's wiring groups 9.2 s, the check
@@ -605,15 +609,15 @@ run = "cargo run --quiet --locked -p editor-config-migrate-std --bin config-migr
 # bundle, installs the default config config/default (a starter SPC map) to
 # ~/.config/leanmacs only when no config is there, otherwise only saying
 # where the default config is, and deletes the backups
-# the earlier install script left. `mise run install -- --agents` first
-# builds acp's library with the developer's Cargo into packages/acp/lib/
-# (gitignored), then requires agents-api and acp from this checkout in the
-# config's lakefile, so the installed app's `:reload` builds that config
-# with no Cargo. `LEANMACS_APPLICATIONS` and `LEANMACS_CONFIG_DIR` point it
+# the earlier install script left. It first builds acp's library with the
+# developer's Cargo into packages/acp/lib/ (gitignored), before the app is
+# replaced, and after installing the app requires agents-api and acp from
+# this checkout in the config's lakefile, so the installed app's `:reload`
+# builds that config with no Cargo. `LEANMACS_APPLICATIONS` and `LEANMACS_CONFIG_DIR` point it
 # at a scratch prefix, for testing only. It keeps no backups and opens,
 # registers or runs nothing.
 [tasks.install]
-description = "Opt-in, never part of ci; macOS on arm64 only: build Leanmacs.app and install it to /Applications, replacing the old one and deleting leftover backups (tools/install-app.sh); `-- --agents` also builds acp's library with the developer's Cargo into packages/acp/lib/ and adds agents-api and acp to ~/.config/leanmacs/lakefile.toml, whose :reload then runs no Cargo"
+description = "Opt-in, never part of ci; macOS on arm64 only: build Leanmacs.app and install it to /Applications, replacing the old one and deleting leftover backups (tools/install-app.sh); also builds acp's library with the developer's Cargo into packages/acp/lib/ and adds agents-api and acp to ~/.config/leanmacs/lakefile.toml, whose :reload then runs no Cargo"
 depends = ["app"]
 run = "tools/install-app.sh packages"
 
@@ -1011,17 +1015,21 @@ run = "cargo run --release --locked -p editor-syntax-treesitter --example round 
 # It runs the renderer's example (`crates/editor-render-wgpu/examples/
 # reference.rs`): the fixture frame of real text, drawn by the headless
 # adapter at scale 1 with subpixel antialiasing, written to
-# `tests/render/frame.png`. That file is the reference image the gate's
-# test compares the same frame with (`crates/editor-render-wgpu/tests/
-# reference.rs`). The gate builds the example and never runs it.
+# `tests/render/frame.png`, and its preedit variant, written to
+# `tests/render/preedit.png`. Those files are the reference images the
+# gate's test compares the same frames with (`crates/editor-render-wgpu/
+# tests/reference.rs`). The gate builds the example and never runs it.
 #
 # Run it when the picture is meant to change: the fixture frame, the
 # painter, the blend, or the pin of Parley or of swash. Then look at the
 # file before committing it: a reference nobody looked at pins whatever
 # was drawn. `tests/render/README.md` says what it should show.
 [tasks.render-reference]
-description = "Opt-in, never part of ci: draw the renderer's fixture frame with the headless adapter and write it to tests/render/frame.png, the reference image. Look at the file before committing it"
-run = "cargo run --locked --package editor-render-wgpu --example reference -- tests/render/frame.png"
+description = "Opt-in, never part of ci: draw the renderer's fixture frame and its preedit variant with the headless adapter and write them to tests/render/frame.png and tests/render/preedit.png, the reference images. Look at the files before committing them"
+run = [
+  "cargo run --locked --package editor-render-wgpu --example reference -- frame tests/render/frame.png",
+  "cargo run --locked --package editor-render-wgpu --example reference -- preedit tests/render/preedit.png",
+]
 
 # Opt-in: run it by hand, and do not add it to `ci` or to hk.pkl. It
 # writes files of the repository, which no gate may do.

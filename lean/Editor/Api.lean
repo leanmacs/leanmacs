@@ -1,5 +1,6 @@
 import Editor.Completion
 import Editor.ExcerptView
+import Editor.InputMethod
 import Editor.Marks.Follow
 import Editor.Scroll
 import Editor.Store
@@ -351,6 +352,20 @@ a value, with their `LayoutRefusal`.
 
 A view's id is never used again (`Editor/State.lean`).
 
+## A key capture
+
+- `ViewId.capture view label bindings` has every key of a view taken by
+  `bindings`, each a key string and the invocation it runs, while the view
+  is focused, ahead of the input scheme (`Editor/KeyCapture.lean`;
+  `Editor/State.lean`, "A key capture"): a key it binds runs its
+  invocation, and any other is said in the echo area as not bound in
+  `label`. It replaces the capture there was. It is refused, as a value
+  (`CaptureRefusal`), with `unreadable` for a key string that is not keys,
+  naming it and the parser's reason, with `noKeys` for one that names none,
+  and with `noSuchWindow` for a view that is no window of the frame.
+- `releaseCapture` drops the capture. Closing the captured view drops it
+  too, with no call: a capture whose view is gone holds for nothing.
+
 ## Scrolling
 
 A window's scroll position is an anchor marker of its buffer's text
@@ -607,6 +622,12 @@ the loop says stop once the editor can leave, and the host ends its loop.
 - It makes one text request for each buffer that holds a file, so it has
   a case in `Editor/Api/Cases.lean`. Its rules are pinned by
   `ModelTest.apiStateChecks`.
+
+`forceQuit` asks the editor to quit discarding (`q!`'s,
+`Editor/State.lean`, "Quit"): never refused, it leaves with unsaved changes
+and without waiting for a save in flight. It makes no text request, so it
+has no case in `Editor/Api/Cases.lean`; it is pinned by
+`ModelTest.apiStateChecks`.
 
 ## Reload
 
@@ -1219,14 +1240,15 @@ def BufferId.reveal (id : BufferId) (offset : Nat) : EditorM Unit := do
     if range.folded then
       discard <| id.setFolded range.key false
 
-/-- Sets the gutter of the buffer `id`, marks at a revision of its text that
-every window of it draws in a column before its text, carried through the
-edits made since; or takes it away, and the column with it, with `none`
+/-- Sets the layer of `owner` of the buffer `id`, spans and gutter marks at a
+revision of its text, carried through the edits made since, that every
+window of it draws, the marks in a column before its text; or takes it
+away with `none`, and the column with it when it was the buffer's last
 (`Editor/State.lean`, "Buffers"). Refused with `noSuchBuffer` for a buffer
 there is none of. -/
-def BufferId.setGutter (id : BufferId) (gutter : Option Buffer.Gutter) :
+def BufferId.setLayer (id : BufferId) (owner : String) (layer : Option Buffer.Layer) :
     EditorM (Except BufferRefusal Unit) :=
-  EditorState.ask (.setGutter id gutter)
+  EditorState.ask (.setLayer id owner layer)
 
 /-- Runs `action` with the buffer `id` writable, as Emacs's
 `inhibit-read-only` does, for the command that owns a read-only buffer: a
@@ -1299,6 +1321,12 @@ def quit : EditorM (Except QuitRefusal Unit) := do
     if let .ok true← (⟨index⟩ : BufferId).hasUnsavedChanges then
       return .error (.unsaved buffer.name)
   return .ok (← EditorState.ask .quit)
+
+/-- Asks the editor to quit discarding ("Quit", in the module docs): it
+leaves with unsaved changes and without waiting for a save in flight. Never
+refused. -/
+def forceQuit : EditorM Unit :=
+  EditorState.ask .quitDiscarding
 
 /-- Asks for the config to be reloaded, once this command has run to its
 end ("Reload", in the module docs). The reload runs in the background and
@@ -2079,7 +2107,8 @@ no window need show, and says whether it became the major mode: `false`,
 with nothing run, when the buffer already had it. When it became it, the
 text is highlighted as the mode says and the on-enter actions of the
 mode's lineage have run, root first, once with each view that shows the
-buffer, and with none when no window shows it, before this returns
+buffer, and with none when no window shows it, then the values at
+`Mode.Entered` have run, once, with the buffer, before this returns
 (`Editor/Command/Dispatch.lean`). Refused with `noSuchBuffer` for a
 buffer there is none of, and with `noSuchMode` for a name no mode is
 registered under. -/
@@ -2305,7 +2334,53 @@ def insertCandidate : EditorM (Except PromptRefusal Unit) := do
     replaceMinibuffer minibuffer text candidate.text
   return .ok ()
 
+/-- Why a key capture was refused (`ViewId.capture`). -/
+inductive CaptureRefusal where
+  /-- The view is no window of the frame. -/
+  | noSuchWindow (view : ViewId)
+  /-- The key string `keys` is not keys, for `reason`. -/
+  | unreadable (keys reason : String)
+  /-- A key string names no keys. -/
+  | noKeys
+  deriving DecidableEq, Repr
+
+/-- The refusal as a sentence, for the echo area. -/
+def CaptureRefusal.describe : CaptureRefusal → String
+  | .noSuchWindow view => s!"there is no window {view.index}"
+  | .unreadable keys reason => s!"`{keys}` is not keys: {reason}"
+  | .noKeys => "a key string names no keys"
+
+/-- Drops the key capture, if there is one ("A key capture", in the module
+docs). -/
+def releaseCapture : EditorM Unit :=
+  EditorState.ask .releaseCapture
+
 namespace ViewId
+
+/-- Has every key of `view` taken by `bindings` while `view` is focused,
+ahead of the input scheme, in place of the capture there was ("A key
+capture", in the module docs): each binding a key string, read with no
+leaders (`Key.parse`), and the invocation its keys run. A key the capture
+does not bind is said in the echo area as not bound in `label`. Refused,
+with nothing set, with `unreadable` for a key string that is not keys,
+with `noKeys` for one that names none, and with `noSuchWindow` for a view
+that is no window of the frame. -/
+def capture (view : ViewId) (label : String) (bindings : List (String × Invocation)) :
+    EditorM (Except CaptureRefusal Unit) := do
+  let mut chords := []
+  for (text, invocation) in bindings do
+    match Key.parse text with
+    | .error reason =>
+      return .error (.unreadable text reason)
+    | .ok [] =>
+      return .error .noKeys
+    | .ok keys =>
+      chords := chords ++ [(keys.map Key.chord, invocation)]
+  match ← EditorState.ask (.capture { view, label, bindings := chords }) with
+  | .ok () =>
+    return .ok ()
+  | .error _ =>
+    return .error (.noSuchWindow view)
 
 /-- The window of `view` and its buffer. Refused with `noSuchWindow` for a
 view with no window. -/
@@ -2425,8 +2500,9 @@ def setWanted (view : ViewId) (wanted : Option Window.Wanted) :
 /-- Makes the mode called `name` the major mode of the buffer the window of
 `view` shows, and says whether it became the major mode: `false`, with
 nothing run, when the buffer already had it. When it became it, the
-on-enter actions of the mode's lineage have run, root first, before this
-returns. Refused with `noSuchWindow` for a view with no window, and with
+on-enter actions of the mode's lineage have run, root first, then the
+values at `Mode.Entered`, once, with the buffer, before this returns.
+Refused with `noSuchWindow` for a view with no window, and with
 `noSuchMode` for a name no mode is registered under. -/
 def setMajorMode (view : ViewId) (name : String) : EditorM (Except ModeRefusal Bool) :=
   EditorState.ask (.setMajorMode view name)
@@ -2468,18 +2544,20 @@ anchor at the buffer's start and one cursor at its start, of the shape the
 asking view's selection has, marked on its text, and is opened
 (`EditorState.openWindow`). The window is focused when the rule that
 matched says so, and, when none matched, when `focus` does: the caller's
-default, the fallback's focus. Refused with `ofMinibuffer`, and the
+default, the fallback's focus. With no rule that matches, the buffer goes
+where `fallback` says, the caller's default target, the stack unless it
+says another. Refused with `ofMinibuffer`, and the
 minibuffer's view, for the minibuffer's buffer, and with `noSuchBuffer`
 for a buffer there is none of, each with no marker made. -/
-def BufferId.display (buffer : BufferId) (asking : ViewId) (opener : String)
-    (focus : Bool := true) : EditorM (Except LayoutRefusal ViewId) := do
+def BufferId.display (buffer : BufferId) (asking : ViewId) (opener : String) (focus : Bool := true)
+    (fallback : DisplayTarget := .stack) : EditorM (Except LayoutRefusal ViewId) := do
   let state ← editorState
   if let some minibuffer := state.minibufferView? then
     if state.minibufferBuffer? == some buffer then
       return .error (.ofMinibuffer minibuffer)
   let some shown := state.buffer? buffer | return .error (.noSuchBuffer buffer)
   let rules ← RegistryRequest.ask .displayRules
-  let (decided, focus) := state.displaying rules buffer asking opener focus
+  let (decided, focus) := state.displaying rules buffer asking opener focus fallback
   let placed : Except LayoutRefusal ViewId ←
     match decided with
     | .shown view =>

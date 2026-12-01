@@ -9,8 +9,8 @@
 # package-set build generates is built against, and so that the gate's
 # fmt, clippy, doc, test and cargo-deny cover it. The fixture set's packages
 # hold Rust (`tests/packages/*/rust`), and so do the first-party packages
-# under `packages/` that a user opts into, `acp` among them, which no
-# default package requires (`packages/*/rust`). A glob that matches nothing
+# under `packages/` that a user opts into, `acp` and `lsp` among them,
+# which no default package requires (`packages/*/rust`). A glob that matches nothing
 # fails to load.
 members = ["crates/*", "tests/packages/*/rust", "packages/*/rust"]
 # A vendored crate (vendor/README.md) is a path dependency, not a member: its

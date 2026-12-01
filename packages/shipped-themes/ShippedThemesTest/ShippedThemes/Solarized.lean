@@ -51,7 +51,11 @@ def solarizedChoices (c : ShippedThemes.Solarized.Colours) :
       ("gutter", some c.base01, some c.base02), ("search-match", some c.base03, some c.yellow),
       ("review-unexamined", none, none), ("block-header", some c.base1, some c.base02),
       ("compilation.error", some c.red, none), ("compilation.warning", some c.orange, none),
-      ("compilation.note", some c.green, none)] ++
+      ("compilation.note", some c.green, none), ("diagnostic-mark.error", some c.red, none),
+      ("diagnostic-mark.warning", some c.orange, none),
+      ("diagnostic-mark.info", some c.green, none), ("diagnostic-error", none, none),
+      ("diagnostic-warning", none, none), ("diagnostic-info", none, none),
+      ("diagnostic-hint", none, none)] ++
     markupHeadings.map (·, some c.blue, none) ++
     [("text.emphasis", none, none), ("text.strong", none, none),
       ("text.code-span", some c.green, none), ("text.code-block", none, some c.base02),
@@ -68,12 +72,18 @@ def solarizedChosen (theme : Theme) (c : ShippedThemes.Solarized.Colours) : Bool
         (face name).foreground == foreground && (face name).background == background) &&
     (badgeFaces ++
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
-            "compilation.warning", "compilation.note", "text.strong", "text.table-header"] ++
+            "compilation.warning", "compilation.note", "diagnostic-mark.error",
+            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong",
+            "text.table-header"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&
+    preeditKept face &&
     (face "syntax.comment").slant == some .italic &&
-    (face "review-unexamined").underline == some { style := .single, color := some c.orange }
+    (face "review-unexamined").underline == some { style := .single, color := some c.orange } &&
+    [("diagnostic-error", UnderlineStyle.curly, c.red), ("diagnostic-warning", .curly, c.orange),
+          ("diagnostic-info", .dotted, c.green), ("diagnostic-hint", .dotted, c.base01)].all
+      fun (name, style, colour) => (face name).underline == some { style, color := some colour }
 
 /-- The checks of the Solarized themes (`ShippedThemes/Solarized.lean`):
 the sixteen colours are Solarized's published values, the light colours

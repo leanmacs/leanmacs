@@ -18,7 +18,9 @@
 #   need no Rust library, rooted at `ExecuteCommandTest/Model.lean`. It is
 #   no default target, as the core's `model-test` is not: `mise run lean`
 #   links with the system compiler, which this executable has no flags for.
-# - `ExecuteCommandTest` holds the test modules.
+# - `ExecuteCommandTest` holds the test modules, and the fixture support
+#   (`ExecuteCommandTest/FixtureSupport.lean`), which the set's fixture
+#   harness alone imports: the headless fixture's setup.
 # - `tests/headless/` holds its headless fixture.
 #
 # Every Lean linter is on and a warning fails the build, as in the core,

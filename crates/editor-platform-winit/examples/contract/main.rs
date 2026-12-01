@@ -56,21 +56,12 @@ use editor_platform_winit::WinitPlatform;
 
 /// hang guard: the window's opening, and then its return once it is asked
 /// to close; only a hang reaches the bound, and the check then fails as a
-/// hang. The contract judges a return later than it on elapsed time, which
-/// load can stretch: follow-up `platform-contract-settle-window-on-time`.
+/// hang. The contract judges the return by the loop's idle, not by time;
+/// the loop's first idle has the contract's own guard
+/// (`editor_platform::contract::SETTLE`).
 pub const BOUND: HangGuard = HangGuard::on(
     "the window's opening, then its return once asked to close",
     Duration::from_secs(20),
-);
-
-/// hang guard, run out on purpose: the open window left alone, which a loop
-/// that keeps the contract does not end; the check pins the hang. A loop
-/// that an earlier close would end has turned many times by then. Deciding
-/// that by a window and not by the loop's idle notification is follow-up
-/// `platform-contract-settle-window-on-time`.
-const SETTLE: HangGuard = HangGuard::held(
-    "the open window left alone, which a loop that keeps the contract does not end",
-    Duration::from_millis(500),
 );
 
 /// hang guard: the scenarios finishing, which the check's close waits for;
@@ -297,6 +288,14 @@ impl Platform for Probed {
     fn request(&self, request: Request) {
         self.platform.request(request);
     }
+
+    fn wait_idle(&self, guard: HangGuard) -> bool {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the platform the check runs forwards the port's idle to the window it wraps"
+        )]
+        self.platform.wait_idle(guard)
+    }
 }
 
 /// Ends the process with status 1 unless the verdict is ending it: AppKit
@@ -345,7 +344,7 @@ fn main() {
         pending::main();
     }
 
-    let check = Check::new(WindowOptions::default(), BOUND).settling_for(SETTLE);
+    let check = Check::new(WindowOptions::default(), BOUND);
     let outcome = Arc::new(Outcome::default());
 
     #[cfg(target_os = "macos")]

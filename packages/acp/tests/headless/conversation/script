@@ -6,8 +6,10 @@
 # It is stepped only: through the CLI it would start the user's real
 # `claude-agent-acp`. What it prints must be exactly `expected`.
 #
-# The file opened is the working directory's marker, so its buffer is in
-# the workspace `/work/lean`, where the session starts. The prompt's reply,
+# The file opened is a text file beside the working directory's marker, so
+# its buffer is in the workspace `/work/lean`, where the session starts, and
+# no other package of the set follows it (in the fixture set, `lsp` starts a
+# Lean server for a shown `.lean` file). The prompt's reply,
 # the tool call with its final diff, the usage, the title and the mode the
 # session reports are shown: the call's rows are in the buffer from the
 # first batch, under a fold of the core's that the scene does not print;
@@ -23,7 +25,7 @@ reload
 settle
 
 key : Semicolon shift
-commit e /work/lean/lakefile.lean
+commit e /work/lean/notes.txt
 key <Enter> Enter -
 settle
 

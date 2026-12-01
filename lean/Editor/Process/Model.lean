@@ -19,6 +19,12 @@ runner's process service is this model behind a reference
   program that names a directory and is not absolute; a command with no
   script, as `notFound`, as a program that is not there would be. None of
   them starts anything.
+- **A run is answered by the first script of its command** that holds:
+  one with no `after`, or one whose `after` command was started before
+  (`Process.Script.after`). So a script with an `after`, put before the
+  plain one of its command, answers as the world is once that other
+  command has run, as git's status does once a file is staged; the model
+  keeps no other state of the world.
 - **A scripted run** is recorded as started, and moves the job clock on by
   the script's `takes`, in milliseconds: so a job model whose cancellation
   falls inside the run sees it there, as it sees one inside a wait. Then the
@@ -39,6 +45,13 @@ runner's process service is this model behind a reference
   recorded as killed, which is what the library does to it. Standard error
   over the limit is still `outputTooLarge`, and output within it answers
   `Process.Head.whole`.
+- **A run that keeps its ends** (`runEnds`) is answered as a run, except
+  that a scripted stream over the limit is not refused: the run answers
+  `Process.Ends.over` with the script's exit and, for each stream, the
+  script's bytes whole, or, past the limit, their first and last
+  `min ends limit` bytes and their count (`kept`). It is not recorded as
+  killed, which the library does not do to it. Output within the limit
+  answers `Process.Ends.whole`.
 
 - **A streaming child that pauses** (`Process.Step.pause`) stops for that
   many milliseconds of the job clock from when it begins the step. A read
@@ -49,6 +62,16 @@ runner's process service is this model behind a reference
   So a job sees a child's first line, alone and with no end, before its
   second. The fake process service, which asks at 0 every time, delivers
   through a pause at once.
+- **A child opened with `Content-Length` framing** (`Process.Framing.contentLength`)
+  on either stream is admitted at open, but the model does not frame
+  messages: such a child is for a package's crate to take over, and a job
+  does not read it. Any read of it that finds something held on a stream,
+  or finds it done, answers its `Content-Length` streams' frames as empty
+  bytes, its other stream's frames as usual, and the end `failed`, as the
+  library answers a job's read of such a child. It is the child's last
+  delivery: the child is forgotten, and recorded as killed if it was still
+  running, as the library kills its group at that read. A read that finds
+  nothing waits by the usual rules.
 
 The contract (`JobContract.processProperties`, `Editor/Job/Contract.lean`)
 is what says the model, the fake and the library agree: each property
@@ -77,6 +100,10 @@ structure Process.Script where
   reply : Except ProcessError Process.Ran
   /-- How long a run of it takes, in milliseconds on the job clock. -/
   takes : Nat := 0
+  /-- A command that must have been started before this script answers: the
+  world as it is after that command ran, such as git's status once a file is
+  staged. None answers whatever ran before. -/
+  after : Option Process.Command := none
   deriving DecidableEq
 
 /-- One thing a scripted streaming child does. -/
@@ -273,6 +300,7 @@ def deliverable (child : Child) (stream : Process.Stream) : Bool :=
   match child.framing stream with
   | .bytes => held.size > 0
   | .lines => hasLineFeed held || (child.done && held.size > 0)
+  | .contentLength => held.size > 0
 
 /-- Whether `stream` holds a partial line that alone fills the bound and
 `child` has more of it to write, so the line is longer than the bound and
@@ -301,6 +329,7 @@ def take (child : Child) (stream : Process.Stream) : Process.Frames × ByteArray
   let held := child.held stream
   match child.framing stream with
   | .bytes => (.bytes held, .empty)
+  | .contentLength => (.bytes .empty, .empty)
   | .lines =>
     let (lines, rest) := splitLines held
     if child.done && rest.size > 0 then (.lines (lines.push rest), .empty) else (.lines lines, rest)
@@ -310,6 +339,12 @@ def none (child : Child) (stream : Process.Stream) : Process.Frames :=
   match child.framing stream with
   | .bytes => .bytes .empty
   | .lines => .lines #[]
+  | .contentLength => .bytes .empty
+
+/-- Whether either of `child`'s streams is framed as `Content-Length`
+messages, which a job does not read. -/
+def messages (child : Child) : Bool :=
+  child.framing .out == .contentLength || child.framing .err == .contentLength
 
 /-- Whether a read of `child` is answered as it is: it has something to
 deliver, a line too long, or it is done. -/
@@ -336,6 +371,11 @@ end ProcessModel.Child
 
 namespace ProcessModel
 
+/-- The failure a read of a child opened with `Content-Length` framing
+answers: the model does not frame messages, and a job does not read them. -/
+def contentLengthUnread : String :=
+  "the model's child was opened with Content-Length framing, which a job does not read"
+
 /-- What a run of `command` under `limit` answers when the command is
 scripted to answer `reply`: a stream past the limit, standard output first,
 is too large. -/
@@ -356,6 +396,25 @@ def headed (limit : Nat) : Except ProcessError Process.Ran → Except ProcessErr
       else .ok (.whole ran)
   | .error error => .error error
 
+/-- What a run that keeps its ends under `limit` keeps of a stream that
+wrote `bytes`: all of it within the limit, and past it its first and last
+`min ends limit` bytes and how many it wrote. -/
+def kept (limit ends : Nat) (bytes : ByteArray) : Process.Kept :=
+  if bytes.size > limit then
+    let keep := min ends limit
+    .ends (bytes.extract 0 keep) (bytes.extract (bytes.size - keep) bytes.size) bytes.size
+  else .whole bytes
+
+/-- What a run that keeps its ends under `limit` answers when its command is
+scripted to answer `reply`: a stream past the limit is kept by its ends,
+and the run answers how the child ended. -/
+def endsOf (limit ends : Nat) : Except ProcessError Process.Ran → Except ProcessError Process.Ends
+  | .ok ran =>
+    if ran.stdout.size > limit || ran.stderr.size > limit then
+      .ok (.over ran.exit (kept limit ends ran.stdout) (kept limit ends ran.stderr))
+    else .ok (.whole ran)
+  | .error error => .error error
+
 /-- `model` with `child` in place of its child of the same id. -/
 def put (model : ProcessModel) (child : Child) : ProcessModel :=
   { model with
@@ -372,7 +431,9 @@ def runFor {α : Type} (model : ProcessModel) (now : Nat) (cancelAt : Option Nat
   else
     if command.namesRelative then (.error .relativeProgram, model, now)
     else
-      match model.scripts.find? (·.command == command) with
+      match
+        model.scripts.find? fun script =>
+          script.command == command && script.after.all model.started.contains with
       | none =>
         (.error
             (.notFound
@@ -421,6 +482,7 @@ def handle (model : ProcessModel) (now : Nat) (cancelAt : Option Nat) :
       | .ok (.cut ..) => after.killed.size == model.killed.size
       | _ => false
     (reply, if cut then { after with killed := after.killed.push command } else after, now')
+  | .runEnds command limit ends => model.runFor now cancelAt command (endsOf limit ends) none
   | .start command streaming =>
     if !command.directory.isAbsolute then (.error .relativeDirectory, model, now)
     else
@@ -453,34 +515,46 @@ def handle (model : ProcessModel) (now : Nat) (cancelAt : Option Nat) :
       let forget (model : ProcessModel) :=
         { model with children := model.children.filter (·.id != child.id) }
       let put (child : Child) := model.put child
-      if child.deliverable .out || child.deliverable .err then
-        let (stdout, outRest) := child.take .out
-        let (stderr, errRest) := child.take .err
-        let child :=
-          { child with
-            stdout := outRest, stderr := errRest }
-        if child.done && outRest.size == 0 && errRest.size == 0 then
-          (.ok { stdout, stderr, ended := some (.exited child.script.exit) }, forget model, now)
-        else (.ok { stdout, stderr }, put (child.advance now), now)
-      else
-        match [Process.Stream.out, .err].find? child.tooLong with
-        | some stream =>
-          (.ok {
-                stdout := child.none .out, stderr := child.none .err
-                ended := some (.lineTooLong stream child.streaming.bound) },
+      if child.messages && child.answerable then
+        -- A job does not read messages: the read answers the child's
+        -- failure, its last delivery, and a running child is killed.
+        let (stdout, _) := child.take .out
+        let (stderr, _) := child.take .err
+        let ended := some (.failed contentLengthUnread)
+        if child.done then (.ok { stdout, stderr, ended }, forget model, now)
+        else
+          (.ok { stdout, stderr, ended },
             { forget model with killed := model.killed.push child.script.command }, now)
-        | none =>
-          if child.done then
+      else
+        if child.deliverable .out || child.deliverable .err then
+          let (stdout, outRest) := child.take .out
+          let (stderr, errRest) := child.take .err
+          let child :=
+            { child with
+              stdout := outRest, stderr := errRest }
+          if child.done && outRest.size == 0 && errRest.size == 0 then
+            (.ok { stdout, stderr, ended := some (.exited child.script.exit) }, forget model, now)
+          else (.ok { stdout, stderr }, put (child.advance now), now)
+        else
+          match [Process.Stream.out, .err].find? child.tooLong with
+          | some stream =>
             (.ok {
                   stdout := child.none .out, stderr := child.none .err
-                  ended := some (.exited child.script.exit) }, forget model, now)
-          else
-            -- Nothing can ever answer this read: only a cancel ends it.
-            match cancelAt with
-            | some instant => (.error (.failed "the job was cancelled"), put child, max now instant)
-            | none =>
-              (.error (.failed "the model's child waits for input that is never written"),
-                put child, now)
+                  ended := some (.lineTooLong stream child.streaming.bound) },
+              { forget model with killed := model.killed.push child.script.command }, now)
+          | none =>
+            if child.done then
+              (.ok {
+                    stdout := child.none .out, stderr := child.none .err
+                    ended := some (.exited child.script.exit) }, forget model, now)
+            else
+              -- Nothing can ever answer this read: only a cancel ends it.
+              match cancelAt with
+              | some instant =>
+                (.error (.failed "the job was cancelled"), put child, max now instant)
+              | none =>
+                (.error (.failed "the model's child waits for input that is never written"),
+                  put child, now)
   | .write process bytes =>
     match model.children.find? (·.id == process.number) with
     | none => (.error .noSuchProcess, model, now)

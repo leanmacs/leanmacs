@@ -1,3 +1,4 @@
+import ContractTest.Check
 import ContractTest.Support.Displays
 import ContractTest.Support.Files
 import Editor.Clipboard
@@ -92,27 +93,51 @@ def caseLeakName : String :=
 set_option linter.inferredWait false in
 /-- The names of the cases across the text port and the job port that do not
 hold of the real binding and the library's file service, each with what
-went wrong. `caseLeakName` is among them if the library's counts are not
-then what they were. -/
-def caseFailures (completions : Job.Completions) : IO (List String) := do
+went wrong. `caseLeakName` is among them if the library then holds more
+documents or snapshots than before, or the file service has a request
+left. `cases` are the cases played, all of them by default,
+and `during` runs once after the counts before are read and before the cases
+are played: for a check that frees a snapshot there. -/
+def caseFailures (completions : Job.Completions) (cases := FileCases.cases)
+    (during : IO Unit := pure ()) : IO (List String) := do
   let before := (← Ffi.Document.live, ← Ffi.Snapshot.live, ← Ffi.filesPending)
+  during
   let failed ←
-    FileCases.cases.filterMapM fun case => do
+    cases.filterMapM fun case => do
         return (← playOnLibrary completions case).map fun reason =>
             s!"the real text binding and the file service: {case.name} ({reason})"
   -- The file service has worked what it was handed once a flush of it is
   -- completed, and its count is read once then. The live documents and
   -- snapshots are freed by finalisers on other threads: each is waited for
   -- on the frees themselves (`awaitLive`), `patience` a hang guard, and the
-  -- counts are read once then.
+  -- counts are read once then. Other checks' finalisers can only lower the
+  -- counts, so each is judged as no more than before.
   let flushed ← Editor.Test.Linked.filesFlushed completions
   let requests ← Ffi.filesPending
   let documentsFreed ← Ffi.Document.awaitLive before.1 patience
   let snapshotsFreed ← Ffi.Snapshot.awaitLive before.2.1 patience
-  let freed :=
-    documentsFreed && snapshotsFreed &&
-      (← Ffi.Document.live, ← Ffi.Snapshot.live) == (before.1, before.2.1)
+  let after := (← Ffi.Document.live, ← Ffi.Snapshot.live)
+  let freed := documentsFreed && snapshotsFreed && after.1 <= before.1 && after.2 <= before.2.1
   let freed := flushed && freed && requests == before.2.2
-  return failed ++ if freed then [] else [caseLeakName]
+  return failed ++
+      if freed then []
+      else
+        [s!"{caseLeakName} ({before.1} documents, {before.2.1} snapshots and {before.2.2} requests before, {after.1}, {after.2} and {requests} after)"]
+
+/-- The checks of `caseFailures`' judgement of the library's counts: a
+snapshot an earlier check held, freed while the cases are played, is no leak
+of theirs. -/
+def caseLeakChecks (completions : Job.Completions) : List Check :=
+  [{  name :=
+        "a snapshot held across the file cases' baseline read and freed while they are played is no leak: the live count ends below the baseline, and caseFailures names nothing"
+      run := do
+        let heldSnapshot ← IO.mkRef (some (← (← Ffi.Document.new "held").snapshot))
+        let baseline ← Ffi.Snapshot.live
+        let failed ←
+          caseFailures completions (cases := FileCases.cases.take 1) (during :=
+              heldSnapshot.set none)
+        -- The count went below the baseline `caseFailures` read: the scenario
+        -- was forced. Waited for on the free, `patience` a hang guard.
+        return failed.isEmpty && (← Ffi.Snapshot.awaitLive (baseline - 1) patience) }]
 
 end ContractTest

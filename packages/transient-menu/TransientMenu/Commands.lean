@@ -1,0 +1,325 @@
+import Editor.Api
+import Editor.Command.Call
+import Editor.Extension
+import Editor.Store
+import TransientApi
+import TransientMenu.Menu
+
+/-!
+# The transient's commands
+
+The implementation of `transient-api`: the command `transient-open`
+(`TransientApi.openName`) and the four the open menu's keys run, over the
+editor API (`Editor/Api.lean`) and the core's key capture
+(`Editor/KeyCapture.lean`).
+
+## The commands
+
+- **`transient-open`**, handed a transient's name, reads the transient at
+  the point (`Extension.named`); a name nobody registered is said,
+  `transient-open: no transient named <name>`. It closes a float a transient
+  left open, takes the values remembered for the name, or none, writes the
+  menu (`Menu.render`) into the transient's own buffer, made once,
+  read-only, under the first free name of `*transient: <name>*` and kept
+  for the session, and opens it in a transient float anchored to the
+  window it was called in, the origin, focused. It then captures the
+  float's keys (`ViewId.capture`, labelled with the transient's name): each
+  infix's key runs `transient-infix` with its index, each suffix's
+  `transient-suffix` with its index, and the quit keys
+  (`TransientApi.quitKeys`) `transient-quit`. Any other key is said by the
+  core as not bound in the transient, and the menu stays.
+- **`transient-infix`**, with an infix's index: a switch is toggled and the
+  menu redrawn; an option asks for its value through the prompt, labelled
+  with its description and holding its value, with `transient-option` as
+  the continuation. The prompt is asked from the float, which stays open
+  ("Opening and closing a prompt is no move", `Editor/State.lean`), and the
+  focus comes back to it.
+- **`transient-option`**, with the answer and the option's index: the value
+  is set, the empty answer unsetting it, and the menu redrawn.
+- **`transient-suffix`**, with a suffix's index: the values chosen are
+  remembered for the transient's name, the float is closed, which drops the
+  capture with its view, the origin is focused, and the suffix's command
+  runs there (`runCommand`) with the values chosen as its call's arguments
+  (`Chosen.callArguments`); a command of no registered name is said,
+  `<command>: no such command`. It is one command, so a refusal rolls it
+  back to the open menu.
+- **`transient-quit`**: the float is closed and the origin focused, nothing
+  runs, and nothing is remembered: the values from before the menu opened
+  stay.
+
+Each but `transient-open` acts only on the menu open in the window it is
+called in, and says `<name>: no transient is open` otherwise.
+
+## The record
+
+What the commands keep (`Record`), in an unscoped store with no codec
+(`recordStore`), so for the session alone: the values each transient's
+last suffix ran with (`remembered`), each transient's buffer (`buffers`),
+and the menu open (`open?`): its name, its origin, its float, its buffer
+and the values chosen so far.
+
+Pinned by `TransientMenuTest.commandChecks` on the loop's driver, and by
+the interface's contract (`TransientMenuTest.compiledChecks`).
+-/
+
+namespace TransientMenu
+
+open Editor
+open TransientApi
+
+/-- The name of the command an infix's key runs. -/
+def infixName : String :=
+  "transient-infix"
+
+/-- The name of the command an option's prompt answers. -/
+def optionName : String :=
+  "transient-option"
+
+/-- The name of the command a suffix's key runs. -/
+def suffixName : String :=
+  "transient-suffix"
+
+/-- The name of the command a quit key runs. -/
+def quitName : String :=
+  "transient-quit"
+
+/-- The menu open: the transient's name, the window it was opened from,
+its float, its buffer and the values chosen so far. -/
+structure Open where
+  /-- The transient's name. -/
+  name : String
+  /-- The window it was opened from. -/
+  origin : ViewId
+  /-- The float its menu is drawn in. -/
+  float : ViewId
+  /-- The buffer its menu is written in. -/
+  buffer : BufferId
+  /-- The values chosen so far. -/
+  chosen : Chosen
+  deriving DecidableEq, Repr
+
+/-- What the commands keep for the session ("The record", in the module
+docs). -/
+structure Record where
+  /-- The values each transient's last suffix ran with, by name. -/
+  remembered : Array (String × Array String) := #[]
+  /-- Each transient's buffer, by name. -/
+  buffers : Array (String × BufferId) := #[]
+  /-- The menu open, if one is. -/
+  open? : Option Open := none
+  deriving DecidableEq, Repr
+
+namespace Record
+
+/-- The strings of a tree of strings; `none` for any other tree. -/
+def stringsOf : Value → Option (Array String)
+  | .list items =>
+    items.toArray.mapM fun
+      | .str text => some text
+      | _ => none
+  | _ => none
+
+/-- The tree of strings `texts`. -/
+def strings (texts : Array String) : Value :=
+  .list (texts.toList.map Value.str)
+
+/-- `record` as a tree. -/
+def encode (record : Record) : Value :=
+  .record
+    [("remembered",
+        .list
+          (record.remembered.toList.map fun (name, chosen) => .list [.str name, strings chosen])),
+      ("buffers",
+        .list
+          (record.buffers.toList.map fun (name, buffer) => .list [.str name, .nat buffer.index])),
+      ("open",
+        match record.open? with
+        | none => .null
+        | some opened =>
+          .list
+            [.str opened.name, .nat opened.origin.index, .nat opened.float.index,
+              .nat opened.buffer.index, strings opened.chosen.arguments])]
+
+/-- The record a tree stands for; `none` for a tree no record makes. -/
+def decode? : Value → Option Record
+  | .record [("remembered", .list remembered), ("buffers", .list buffers), ("open", opened)] => do
+    let remembered ←
+      remembered.toArray.mapM fun
+          | .list [.str name, chosen] => (stringsOf chosen).map (name, ·)
+          | _ => none
+    let buffers ←
+      buffers.toArray.mapM fun
+          | .list [.str name, .nat buffer] => some (name, ⟨buffer⟩)
+          | _ => none
+    let open? ←
+      match opened with
+      | .null =>
+        some none
+      | .list [.str name, .nat origin, .nat float, .nat buffer, chosen] =>
+        (stringsOf chosen).map fun arguments =>
+            some
+              { name, origin := ⟨origin⟩, float := ⟨float⟩, buffer := ⟨buffer⟩
+                chosen := { arguments } }
+      | _ =>
+        none
+    return { remembered, buffers, open? }
+  | _ => none
+
+end Record
+
+/-- The store of the record: unscoped, with no codec, so it is kept for the
+session alone. -/
+def recordStore : Store Record :=
+  { name := "transient-menu", version := 1, initial := {}, encode := Record.encode
+    decode := Record.decode? }
+
+/-- The record as the state holds it. -/
+def record : EditorM Record :=
+  return (← editorState).workspaces.getUnscoped recordStore
+
+/-- Writes `record` as the record. -/
+def keep (record : Record) : EditorM Unit :=
+  Workspace.setUnscoped recordStore record
+
+/-- The value kept under `name` in `entries`, if one is. -/
+def lookup {α : Type} (entries : Array (String × α)) (name : String) : Option α :=
+  (entries.find? (·.1 == name)).map (·.2)
+
+/-- `entries` with `value` kept under `name`, in place of what was there. -/
+def kept {α : Type} (entries : Array (String × α)) (name : String) (value : α) :
+    Array (String × α) :=
+  (entries.filter (·.1 != name)).push (name, value)
+
+/-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its cursor
+at its start in `float`. -/
+def redraw (t : Transient) (chosen : Chosen) (buffer : BufferId) (float : ViewId) : EditorM Unit :=
+  do
+  let .ok text ← buffer.text | return
+  buffer.writing do
+      text.replaceRange 0 (← text.byteLength) (render t chosen)
+  discard <| float.select { ranges := #[⟨0, 0⟩] }
+
+/-- The menu open in the window `call` is called in, with its transient,
+when there is one; otherwise says that no transient is open, as `name`. -/
+def openIn (name : String) (call : Call) : EditorM (Option (Record × Open × Transient)) := do
+  let record ← record
+  match record.open? with
+  | some opened =>
+    if opened.float == call.target.window.id then
+      if let some t← Extension.named Transient (·.name) opened.name then
+        return some (record, opened, t)
+  | none =>
+    pure ()
+  message s!"{name}: no transient is open"
+  return none
+
+/-- The index the first argument of `call` names, or the first after the
+answer of a prompt. -/
+def indexOf (call : Call) : Option Nat :=
+  match call.arguments with
+  | [.nat index] => some index
+  | [.str _, .nat index] => some index
+  | _ => none
+
+/-- `transient-open` ("The commands", in the module docs). -/
+def openCommand (call : Call) : EditorM Unit := do
+  let name :=
+    match call.arguments with
+    | .str name :: _ => name
+    | _ => ""
+  let some t ←
+    Extension.named Transient (·.name) name | message s!"{openName}: no transient named {name}"
+  let record ← record
+  -- A float a menu left open is closed first; one opened from it opens
+  -- from its origin.
+  let mut origin := call.target.window.id
+  if let some stale := record.open? then
+    if stale.float == origin then
+      origin := stale.origin
+    discard <| stale.float.close
+  let chosen : Chosen := { arguments := (lookup record.remembered name).getD #[] }
+  let state ← editorState
+  let buffer ←
+    match (lookup record.buffers name).filter fun id => (state.buffer? id).isSome with
+    | some buffer =>
+      pure buffer
+    | none =>
+      match ← createBuffer (state.freeName s!"*transient: {name}*") with
+      | .ok made =>
+        discard <| made.setReadOnly true
+        pure made
+      | .error _ =>
+        message s!"{openName}: the menu's buffer could not be made"
+        return
+  let at_ : Floating.At := if state.frame.anchors origin then .window origin else .frame
+  match
+    ← BufferId.float buffer at_ { width := 60, height := 40 } (pinned := false) (focus := true) with
+  | .error refusal =>
+    message s!"{openName}: {refusal.describe}"
+  | .ok float =>
+    redraw t chosen buffer float
+    let named (command : String) (index : Nat) : Invocation :=
+      { command, arguments := [.nat index] }
+    let infixes :=
+      t.infixes.toList.zipIdx.map fun (declared, index) => (declared.key, named infixName index)
+    let suffixes :=
+      t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named suffixName index)
+    let quits := quitKeys.map fun key => (key, ({ command := quitName } : Invocation))
+    match ← float.capture name (infixes ++ suffixes ++ quits) with
+    | .error refusal =>
+      giveUp s!"{refusal.describe}"
+    | .ok () =>
+      keep
+          { record with
+            buffers := kept record.buffers name buffer
+            open? := some { name, origin, float, buffer, chosen } }
+
+/-- `transient-infix` ("The commands", in the module docs). -/
+def infixCommand (call : Call) : EditorM Unit := do
+  let some (record, opened, t) ← openIn infixName call | return
+  let some index := indexOf call | return
+  let some declared := t.infixes[index]? | return
+  match declared.kind with
+  | .switch =>
+    let chosen := opened.chosen.toggle t index
+    redraw t chosen opened.buffer opened.float
+    keep { record with open? := some { opened with chosen } }
+  | .option =>
+    discard <|
+        prompt s!"{declared.description}: " { command := optionName, arguments := [.nat index] }
+          ((opened.chosen.value? t index).getD "")
+
+/-- `transient-option` ("The commands", in the module docs). -/
+def optionCommand (call : Call) : EditorM Unit := do
+  let some (record, opened, t) ← openIn optionName call | return
+  let (.str answer :: _, some index) := (call.arguments, indexOf call) | return
+  let chosen := opened.chosen.set t index answer
+  redraw t chosen opened.buffer opened.float
+  keep { record with open? := some { opened with chosen } }
+
+/-- `transient-suffix` ("The commands", in the module docs). -/
+def suffixCommand (call : Call) : EditorM Unit := do
+  let some (record, opened, t) ← openIn suffixName call | return
+  let some index := indexOf call | return
+  let some suffix := t.suffixes[index]? | return
+  keep
+      { record with
+        remembered := kept record.remembered opened.name opened.chosen.arguments
+        open? := none }
+  discard <| opened.float.close
+  discard <| opened.origin.focus
+  let .ok target ← opened.origin.target | return
+  unless
+    ←
+      runCommand suffix.command
+          { target, arguments := opened.chosen.callArguments, report := call.report } do
+    message s!"{suffix.command}: no such command"
+
+/-- `transient-quit` ("The commands", in the module docs). -/
+def quitCommand (call : Call) : EditorM Unit := do
+  let some (record, opened, _) ← openIn quitName call | return
+  keep { record with open? := none }
+  discard <| opened.float.close
+  discard <| opened.origin.focus
+
+end TransientMenu

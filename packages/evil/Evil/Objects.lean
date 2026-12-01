@@ -652,7 +652,7 @@ def selectObject (objects : Array Vocabulary.TextObject) (call : Call) : EditorM
     if span.reach == .inclusive then pure span.stop else text.motion .previousCell span.stop
   let rest := restOf call.report
   call.target.select
-    { ranges := #[⟨← rested rest text span.start, ← rested rest text head⟩]
+    { ranges := #[⟨← Vocabulary.rested rest text span.start, ← Vocabulary.rested rest text head⟩]
       shape := call.report.shape }
   discard <| call.target.window.id.setWanted none
 

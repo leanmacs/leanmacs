@@ -1,4 +1,5 @@
 import Editor.Api
+import Editor.BeforeScene
 import Editor.Command
 import Editor.Command.Call
 import Editor.Command.Dispatch
@@ -8,13 +9,15 @@ import Editor.Config.Owner
 import Editor.Config.Stores
 import Editor.Event
 import Editor.FileJobs
-import Editor.Gutter
 import Editor.Gutter.Track
+import Editor.InputMethod
 import Editor.InputScheme
 import Editor.Key.Notation
+import Editor.Layer
 import Editor.Marks.Follow
 import Editor.ModeLine
 import Editor.Quit
+import Editor.Reconciler
 import Editor.Restore
 import Editor.State
 
@@ -530,6 +533,126 @@ Pinned by `ModelTest.keyHintLoopChecks` and `dispatchHintChecks`, the
 driver by `driverChecks`, the state by `keyHintStateChecks`; on the
 headless host by `ConfigTest.keyHintChecks` and `hintChecks`.
 
+## Key captures
+
+A key capture takes every key of its view ahead of the scheme
+(`Editor/KeyCapture.lean`; `docs/design/keymaps-and-modes.md`, "A key
+capture (built)"). At the top of `Loop.key`, when the state holds one for
+the focused view (`EditorState.captureFor?`, read lazily, so a capture whose
+view is gone counts as none), the key goes to `Loop.captured` and the
+scheme is not stepped: its state stays at rest, so no state of the scheme
+changes and no key hints show. `captured` walks the key in the capture
+alone (`KeyCapture.walk`) and does one of three things:
+
+- **pending**: the capture keeps the keys so far, and nothing runs;
+- **bound**: the pending keys are cleared and the invocation runs (`run`),
+  told of the capture's keys and of what the scheme reports of the focused
+  view in its state, which `ranInto` keeps as it was, with the views a
+  command closed or the prompt it opened told to it as after any command;
+- **unbound**: the pending keys are cleared and the echo area says the keys
+  are not bound in the capture's label (`KeyCapture.notBound`), the capture
+  holding.
+
+While a capture holds for the focused view, the scene's pending keys are
+the capture's (`Loop.pending`). A command a captured key ran that fails is
+rolled back with the rest of the state, the capture among it. While a
+prompt asked from the captured view is focused, the capture does not hold,
+since the focused view is the minibuffer's.
+
+Pinned by `ModelTest.keyCaptureLoopChecks`.
+
+## A pointer press
+
+A press of the primary button is a key, `<PrimaryPress>` with the
+pointer's modifiers (`Pointer.key?`, `Editor/Event.lean`, "The pointer as a
+key"), and the loop runs it as it runs a key (`Loop.pointed`):
+
+- **The pixel** is the floor of each coordinate (`Pointer.pixels?`); a
+  negative or NaN one is in no pixel and the press is dropped. The
+  rectangles are whole physical pixels, as the pointer's position is, so no
+  scale is taken off.
+- **The window** is the one under that pixel (`EditorState.windowAt?`);
+  none on a divider, in the tab bar's view, the candidate list's or the
+  minibuffer's, or outside the frame. A press on its status row, the
+  window's bottom row, is dropped: the mode line is chrome.
+- **The position** is the one under the pixel in that window as the last
+  scene drew it (`Loop.hitAt`): asked of the display
+  (`Scroll.Area.positionAt`, `Display.positionAt`) with the snapshot the
+  last scene named of its text, from its scroll anchor, with its padding,
+  blocks and folds. Every event publishes, so the rectangles, the anchor
+  and the text are the ones the user saw. A window whose text the last
+  scene named no snapshot of, or whose hit the display refuses, drops the
+  press.
+- **The key is stepped for that window**, not the focused one: it is
+  looked up in that window's keymaps and the scheme's state of it, and the
+  command is told the scheme's report of it (`Loop.schemeKey`). The
+  buffer's input method never sees it: a press is no text ("Input
+  methods"). The invocation it
+  yields runs with that window as its target (`Call.target`) and the
+  position (`Call.pressedAt`), guarded and rolled back as every command is.
+- **The core focuses nothing and moves no cursor for a press.** The command
+  the scheme binds to it does, as Emacs's `down-mouse-1` runs
+  `mouse-set-point`; another scheme binds it as it likes, and config binds
+  it as any key (`bindKey "<PrimaryPress>" …`).
+- **A press while a prompt is open is dropped**, as is one while a key
+  capture holds for the focused view: focus leaving the minibuffer
+  mid-prompt is not built, and a capture takes every key of its view. While
+  a restart hands the session over, a pointer event is dropped with the
+  rest of the input (`droppedWhileHanding`).
+
+Every other pointer event but a wheel ("A wheel"), and a press that is
+dropped, changes nothing and publishes a scene, as any event that does
+nothing.
+
+Pinned by `ModelTest.pointerPressChecks`, on the test scheme, and on the
+headless host by the fixture `tests/headless/click/`.
+
+## A wheel
+
+A wheel is stepped as a key too, as Emacs binds `wheel-down` and
+`wheel-up` to `mwheel-scroll` (`Loop.wheeled`):
+
+- **The rows.** A line delta, a mouse's notches, turns its notches times
+  the rows per notch, `Keys.wheelRows`, which the host hands from config
+  (`wheelRows`, `Editor/Setup.lean`) or as the editor's 3
+  (`Loop.wheelRows`). A pixel delta, a trackpad's, is added to the
+  window's remainder (`Loop.wheel`), and turns the whole rows of the
+  default face's line height in it, as the last publish had the display
+  answer it (`EditorState.heights`, `Display.heights`); the pixels left are
+  kept. The conversion, its sign and its rounding are `WheelDelta.rows`'s
+  (`Editor/Event.lean`, "The pointer as a key"). Only `y` is read, so a
+  wheel that turns only across turns nothing.
+- **The remainder** is the loop's own, one entry per window with a part row
+  pending, and no field of the editor state: a command never reads it and
+  rollback does not restore it. Every key event clears it (`step`), and so
+  does every line delta. An entry for a view since closed is under a row,
+  and the next key clears it.
+- **The window** is the one under the pointer's pixel
+  (`EditorState.windowAt?`), its status row included: a wheel is no chrome
+  click, and the mode line is the window's, as Emacs scrolls a window
+  wheeled over its mode line. No position is resolved.
+- **The key** is `<WheelDown>` for rows down, later rows coming into view,
+  and `<WheelUp>` for rows up, with the pointer's modifiers held, stepped
+  for that window (`Loop.schemeKey`), never through the input method. The
+  invocation it yields runs with that window as its target and the rows, a
+  whole number, in `Call.wheelRows`, guarded and rolled back as every
+  command is.
+- **The core scrolls nothing, focuses nothing and moves no cursor for a
+  wheel.** The command the scheme binds does. Evil's pulls the cursor
+  inside the scroll margin as it scrolls (`Scroll.pull`), so the follow
+  before the next scene keeps the anchor it placed ("Following the
+  cursor").
+- **Dropped**, with nothing changed but a line delta's clearing of the
+  remainders, and a scene published: a wheel in no pixel of the frame, over
+  no window (a divider, the tab bar's view, the candidate list's or the
+  minibuffer's), while a prompt is open, while a key capture holds for the
+  focused view, and one that turns no whole row. While a restart hands the
+  session over it is dropped with the rest of the input
+  (`droppedWhileHanding`).
+
+Pinned by `ModelTest.wheelChecks`, on the test scheme, and on the headless
+host by the fixture `tests/headless/wheel/`.
+
 ## Reload from a command
 
 A command asks for the config to be reloaded (`reloadConfig`,
@@ -583,8 +706,9 @@ request sets a flag of the editor state (`EditorState.quitting`,
 - **The step says stop once the editor can leave.** Every step that
   publishes a scene, an event's, an invocation's and a delivered
   command's, says stop when the state it left leaves
-  (`EditorState.leaves`: asked to quit, no buffer with unsaved changes, no
-  save in flight) and to go on otherwise (`Loop.nextOf`,
+  (`EditorState.leaves`: asked to quit, and either the quit discards or no
+  buffer has unsaved changes and no save is in flight) and to go on
+  otherwise (`Loop.nextOf`,
   `Stepped.published`). The scene is published first, so the scene of the
   step that says stop is the last one. A host ends its loop at a stop,
   whatever step said it; nothing else crosses to it.
@@ -605,6 +729,10 @@ request sets a flag of the editor state (`EditorState.quitting`,
   delivery's step says to go on, with the save's refusal in the echo
   area. So neither `wq`, nor `w` and then `q`, leaves when the file was
   not written.
+- **A quit that discards leaves at once** (`forceQuit`, `Editor/Api.lean`;
+  `EditorState.discarding`): `q!`'s. The step that asked says stop, with
+  unsaved changes and with a save in flight, whose job the host cancels
+  with its others when its loop ends. Neither place above withdraws it.
 - **A command that asks and does not run to its end has not asked.** The
   flag is editor state, and the loop's state is then the one from before
   the command ("Rollback").
@@ -845,9 +973,9 @@ is queued, and marks that event. What the loop does with the flag is here
 
 | Event | What it does to the state |
 |---|---|
-| `commit text` | Where the scheme reports that the focused view takes text (`InputScheme.Report.takesText`): replaces what each range of the focused window's selection covers with `text`, as one transaction with the user's origin. Elsewhere the text is dropped, and so is a commit into a read-only buffer (`Buffer.readOnly`), the echo area saying `<name> is read-only`: into one with an editable tail (`Buffer.editableFrom`), a commit one of whose selection's ranges starts before the boundary, as a command's edit is refused (`EditorState.readOnlyAt?`), so a commit at a cursor in the tail is inserted; and the first commit into a buffer whose file changed on disk unbeknown to the user ("Files that changed on disk"). In an excerpt buffer the sources what the selection covers reaches are looked at as a command's edit's are (`Loop.commitExcerpts`): a read-only source drops it, saying `<source> is read-only`, a text no buffer holds drops it, saying `<buffer> reads a text no buffer holds`, and a source whose file changed unbeknown drops it as above; an inserted one touches the sources. Either way it clears the preedit |
-| `preedit text` | Sets the preedit to `text`; an empty one clears it |
-| `compositionDisabled` | Clears the preedit |
+| `commit text` | Where the scheme reports that the focused view takes text (`InputScheme.Report.takesText`): replaces what each range of the focused window's selection covers with `text`, as one transaction with the user's origin. Elsewhere the text is dropped, and so is a commit into a read-only buffer (`Buffer.readOnly`), the echo area saying `<name> is read-only`: into one with an editable tail (`Buffer.editableFrom`), a commit one of whose selection's ranges starts before the boundary, as a command's edit is refused (`EditorState.readOnlyAt?`), so a commit at a cursor in the tail is inserted; and the first commit into a buffer whose file changed on disk unbeknown to the user ("Files that changed on disk"). In an excerpt buffer the sources what the selection covers reaches are looked at as a command's edit's are (`Loop.commitExcerpts`): a read-only source drops it, saying `<source> is read-only`, a text no buffer holds drops it, saying `<buffer> reads a text no buffer holds`, and a source whose file changed unbeknown drops it as above; an inserted one touches the sources. Either way it clears the preedit. It first drops a composition of the editor's own input method, with nothing of it committed and its guidance cleared ("Input methods") |
+| `preedit text` | Drops a composition of the editor's own input method, with nothing of it committed and its guidance cleared ("Input methods"), then sets the preedit to `text`; an empty one clears it |
+| `compositionDisabled` | Clears the preedit, unless the editor's own input method is composing: the system turning its composition off leaves the method's ("Input methods") |
 | `resize` | Sets the frame's size, whether the window is in fullscreen (`Frame.fullscreen`), its corner clearance in points (`Frame.corner`), which the bottom row is inset by (`EditorState.bottomInset`), and its top inset in points (`Frame.top`), which the views along the frame's top edge start their text below (`EditorState.topInset`); the views are laid out in it when the scene is made, and each then follows its cursor ("Following the cursor"). Its scale is not kept: Lean handles no scale, and the display lays out at its own |
 | `focus gained` | Sets whether the frame has the keyboard focus. A gain starts a check of every file buffer after the publish ("Files that changed on disk") |
 | `closeRequested` | Runs the quit rule (`Quit.closeRequested`) as a delivered command is run (`Loop.deliver`), labelled `quit`: it publishes a scene, and says stop only once the editor leaves ("Quit") |
@@ -855,8 +983,9 @@ is queued, and marks that event. What the loop does with the flag is here
 | `openFiles paths` | Runs `open-file` (`FileJobs.openFileCommand`, `Editor/FileJobs.lean`) with the paths as its arguments, as an invocation no key yielded (`Loop.invoke`), in the focused window: guarded, rolled back and published as every command is, and config's command of that name runs in its place. The open command opens the paths one after another, so the last path's buffer is shown last (`packages/files/Files.lean`, "Open"). With no path it does nothing |
 | `quitRequested` | Remembers that the system asked to quit (`EditorState.systemQuit`) and runs `quit` (`Quit.name`) with no arguments, as an invocation no key yielded (`Loop.invoke`), in the focused window: guarded, rolled back and published as every command is, and config's command of that name runs in its place. The step says stop when the editor leaves; otherwise the publish asks the frame `keepRunning` once ("Quit") |
 | `menu name` | Tells the scheme that a menu item named the command `name`, with no arguments, for the focused view (`InputScheme.invoked`), and runs the invocation it hands back as one no key yielded, in the focused window, with the report of the scheme's state it hands back: guarded, rolled back and published as every command is, and config's command of the name runs in its place. A name no command is registered under says so, as an invocation does. The scheme's states are then as after a key: a command that runs to its end keeps the state handed back, which is the state at rest when nothing is pending, and one that does not puts the scheme back at rest. A scheme that treats no menu item apart hands back the invocation and the state as they were, so the command `name` runs |
-| a key press | It is stepped through the scheme, whose state the loop keeps ("The scheme"), and the invocation it yields, if it yields one, is run ("Running an invocation") |
-| a key release, the press of a modifier by itself, a pointer, `windowOpened`, `compositionEnabled`, a message, a completion | Nothing |
+| a key press | It goes to the buffer's input method when the method takes it ("Input methods"); otherwise, or once the method hands it on, it is stepped through the scheme, whose state the loop keeps ("The scheme"), and the invocation it yields, if it yields one, is run ("Running an invocation") |
+| `pointer` | A primary press over a window's text is stepped through the scheme as the key `<PrimaryPress>` for that window, and the invocation it yields is run with that window as its target and the position under the pointer (`Call.pressedAt`), guarded and rolled back as every command is ("A pointer press"). A wheel over a window, its status row included, that turns a whole row is stepped as `<WheelDown>` or `<WheelUp>` for that window and run with the rows (`Call.wheelRows`); a pixel delta's part row is kept for the window, and a key or a line delta clears every one ("A wheel"); a wheel outside the frame, over no window, while a prompt is open or a key capture holds, or that turns no whole row, changes nothing else. Every release and drag, a press of any other button, and a press outside the frame, over no window (the tab bar's view, the candidate list's, the minibuffer's or a divider), on a window's status row, while a prompt is open, while a key capture holds for the focused view, or over a window whose text the last scene named no snapshot of or whose hit the display refuses, changes nothing |
+| a key release, the press of a modifier by itself, `windowOpened`, `compositionEnabled`, a message, a completion | Nothing |
 | `parsed` | Nothing; the scene is published, laid out with the tree the library delivered, so a highlighted text is drawn with its new highlights, which replace the old ones only then (`Editor/Highlight.lean`) |
 
 **A committed text is typed text.** It is inserted only where the scheme
@@ -884,7 +1013,9 @@ the store; what a command leaves behind is rolled back ("Rollback").
 ## After each event
 
 Every event but `quit` publishes a scene, whether it
-changed the state or not (`Loop.publish`):
+changed the state or not (`Loop.publish`). First the packages' values at
+`Editor.BeforeScene` run, each as a command ("Before the scene", below);
+then:
 
 1. **The histories.** Each buffer's undo tree is told the revision its text
    is at, and its group is closed (`EditorState.recordHistories`): what an
@@ -1036,7 +1167,11 @@ changed the state or not (`Loop.publish`):
    state shows with what it saw at the last publish (`Loop.Seen`) and
    starts one `check-files` for the files that are due ("Files that
    changed on disk", below).
-10. **The session journal** (`Restore.journalOrders`,
+10. **The packages' reconcilers** (`Loop.reconciled`, after the prompt's
+   jobs' and the version-control gutter's): each value registered at
+   `Editor.Reconciler`, run as a command ("Reconcilers from packages",
+   below).
+11. **The session journal** (`Restore.journalOrders`,
    `Editor/Restore.lean`): one record for each buffer whose text moved
    since its last, handed back as orders (`Loop.Stepped.journal`) for the
    host's file service, and the session index's write started when the
@@ -1148,6 +1283,60 @@ Pinned by `FilesTest.autoReloadChecks` on the models, and by
 `FilesTest.Linked.autoReloadChecks` on real files with the library's watch
 service.
 
+## Before the scene
+
+A package whose change must be in the scene of the step that called for it
+registers a value at the hook `Editor.BeforeScene`
+(`Editor/BeforeScene.lean`), and the loop runs every value at each publish
+of a step (`Loop.Stepped.published`, `Loop.beforeScene`), before the
+publish's first step, in registration order, as it read them from what it
+was told of the registry (`BeforeScene.registered
+keys.registered.extensions`). The package `lsp` echoes the diagnostic the
+cursor moved onto with one, and closes its float when the cursor leaves.
+
+- **Each runs as a command** (`dispatch`, through `hooked`, which the
+  reconcilers share), under `before-scene <name>`, from the state the
+  values before it left: one that is refused, interrupted or gives up is
+  rolled back alone, with the echo area saying so after its name, and the
+  next still runs.
+- **Its outbox's starts and cancels** join the step's, after the step's
+  own and before the file checks', in order. Every other entry of its
+  outbox is dropped. A view it closed is told to the scheme's two states
+  (`forgetViews`), as a command's is.
+- **In this step's scene.** What it changed, and what it put in the echo
+  area, is what the scene shows: it runs after the step's commands, so it
+  sees the echo area they left.
+- **With none registered**, nothing runs and nothing is kept for a
+  rollback: the step is as it was.
+
+Pinned by `ModelTest.beforeSceneChecks`, on the loop's driver over packages
+installed as a host installs them.
+
+## Reconcilers from packages
+
+A package that keeps something in step with what the editor shows
+registers a value at the hook `Editor.Reconciler` (`Editor/Reconciler.lean`),
+and the loop runs every value after each step's publish
+(`Loop.Stepped.published`, `Loop.reconciled`), after the gutter's
+reconciler and before the session journal's, in registration order, as it
+read them from what it was told of the registry
+(`Reconciler.registered keys.registered.extensions`).
+
+- **Each runs as a command** (`dispatch`, through `hooked`), under `reconcile <name>`, from
+  the state the reconcilers before it left: one that is refused, interrupted
+  or gives up is rolled back alone, with the echo area saying so after its
+  name, and the next still runs.
+- **Its outbox's starts and cancels** join the step's, after the gutter's,
+  in order. Every other entry of its outbox is dropped, and what it asked
+  to be written is not written. A slow one is logged as a command is.
+- **No scene of its own.** What it changed is in the loop's state, and the
+  next scene shows it, as the gutter reconciler's changes are.
+- **With none registered**, nothing runs and nothing is kept for a
+  rollback: the step is as it was.
+
+Pinned by `ModelTest.reconcilerChecks`, on the loop's driver over packages
+installed as a host installs them.
+
 ## Decorations
 
 A view's decorations come from these sources, in this order: for an
@@ -1156,26 +1345,32 @@ excerpt of its source (`ExcerptView.sourceSpansOf`,
 `Editor/ExcerptView.lean`); its buffer's spans (`Buffer.spans`,
 `Editor/State.lean`, "Buffers"), each in the face its owner gave it, such
 as the compile mode's locations (`packages/compile/Compile.lean`, "Locations"); then
+its layers' spans (`Buffer.layers`, `Layer.spansOf`, `Editor/Layer.lean`),
+carried to the revision its snapshot shows, layer by layer in ascending
+priority, such as the package `lsp`'s diagnostics; then
 what no scene has shown of its tracked excerpts, each in
 `review-unexamined` (`ExcerptView.unexaminedOf`), read before this scene
 marks what it shows (step 4b of "After each event"); then the matches of
 the last search (`EditorState.lastSearch`), each in the face `search-match`
 (`searchMatchFace`, defined in the built-in theme, `Editor/Face.lean`). A
 later decoration is drawn over an earlier one, so a match is over a span,
-the mark of what was not examined is over the buffer's own spans, and an
-excerpt buffer's own span is over its sources'.
+the mark of what was not examined is over the buffer's own spans and its
+layers', a layer's span is over the buffer's own, and an excerpt buffer's
+own span is over its sources'. An excerpt buffer's sources' layers are not
+drawn in it.
 
 A view of an excerpt buffer also has its headers as blocks
 (`View.blocks`, `ExcerptView.blocksOf`), read of the snapshot it shows when
 the view is made (`views`), so the follow and a float's spot ask with them
 (`follow`, `spots`).
 
-A view of a buffer with a gutter (`Buffer.gutter`) has its marks
-(`View.marks`, `marksOf`), carried from the gutter's revision to the one
-its snapshot shows through the text's log and clipped to the same range as
-its decorations (`Gutter.marksOf`, `Editor/Gutter.lean`), and its window's
-padding has the gutter's column (`EditorState.paddingOf`), so the follow
-asks the display with it.
+A view of a buffer with layers (`Buffer.layers`) has their marks
+(`View.marks`, `marksOf`), carried from each layer's revision to the one
+its snapshot shows through the text's log, clipped to the same range as
+its decorations and kept one a row, the highest priority's first
+(`Layer.marksOf`, `Editor/Layer.lean`), and its window's padding has the
+gutter's column (`EditorState.paddingOf`), so the follow asks the display
+with it.
 
 A view of a buffer with align-to stops (`Buffer.stops`) has those whose
 offset is in the same range as its decorations (`View.stops`, `stopsOf`),
@@ -1302,6 +1497,61 @@ real text binding with the recorder; and by the fixture
 `tests/headless/view`, on the executable. The floats' places are pinned by
 `ModelTest.floatViewChecks`, on the same driver, and by the fixture
 `tests/headless/float-anchor`.
+
+## Input methods
+
+An input method the editor runs itself sits in front of the scheme, as
+Emacs's command loop calls `input-method-function`
+(`docs/design/keymaps-and-modes.md`, "Input methods"). The loop knows no
+table: it routes keys, runs the command a package registers under
+`InputMethod.keyCommand`, and carries out what that command answers
+(`InputMethod.Outcome`, `Editor/InputMethod.lean`).
+
+- **Which keys go to it** (`Loop.key`, `InputMethod.routes?`): a key no
+  key capture takes ("Key captures", above), for the focused view whose
+  buffer has a method on, where the scheme reports the
+  view takes text and has nothing pending, a command is registered under
+  `input-method-key`, and the key prints or the method is composing in the
+  view. Any other key is stepped through the scheme as before
+  (`Loop.schemeKey`).
+- **The method's step** (`Loop.composeKey`): the loop runs
+  `input-method-key` as a key's invocation, with the method's name as its
+  argument and the key's chord as its keys; the scheme is not stepped. When
+  the command runs to its end and answers (`InputMethod.compose`), the loop
+  commits the answer's text as a committed text is inserted
+  (`Loop.commitText`) and tells both states of the scheme of it. When it
+  was inserted and the answer leaves the cursor inside it
+  (`Outcome.cursorBack`), every cursor of the focused window is moved back
+  by that many of the commit's last characters (`Loop.leaveCursor`), so
+  `⟨⟩` leaves it between the brackets; a dropped commit moves none. The
+  scheme is told of the text alone, so a repeat types it again without
+  the move. The loop then sets
+  the composition and the preedit from the answer (after the commit, which
+  clears the preedit), then shows the guidance in the echo area, and then,
+  when the answer hands the key on, steps the same key through the scheme
+  from there (`Loop.schemeKey`). The two steps are merged
+  (`Stepped.andThen`) and one scene is published.
+- **What the step reports as its key** (`Stepped.key`), which completion
+  at point reads: a key the method took with nothing committed typed
+  nothing, so it withdraws an armed pause; a commit that was inserted typed
+  its text, as a system's commit does, so a trigger at its end runs
+  `at-point-triggered`; a key handed on reports what the scheme's step
+  typed; a command that did not run to its end typed nothing.
+- **A command that does not run to its end** drops the key: the rollback
+  restores the composition. One that asks for a store to be written gives
+  up (`methodWrites`): a step hands back one write, the scheme's.
+- **The system's input method and the editor's share the preedit.** A
+  system's `preedit` or `commit` drops the editor method's composition
+  first, with nothing of it committed and its guidance cleared;
+  `compositionDisabled` leaves the method's preedit. The publish drops a
+  composition, and the preedit it owns, when its view is no longer
+  focused, no longer takes text, is closed, or its buffer's method is off
+  (`Loop.composingKept`), before the scene is made.
+- **The reserved keys invocation and a replay never reach it**
+  (`Loop.pressed`): they feed the scheme directly.
+
+Pinned by `ModelTest.inputMethodLoopChecks`, with a method written in the
+checks.
 
 ## Insert sessions
 
@@ -1497,6 +1747,12 @@ structure Loop (scheme : InputScheme) where
   /-- The host clock's milliseconds at the last publish, once there was
   one. -/
   publishedAt : Option Nat := none
+  /-- The pixels each window's trackpad turned short of a row, signed,
+  positive downwards: one entry a window with a part row pending ("A
+  wheel", in the module docs). Every key and every line wheel clears it. It
+  is input state and no editor state, so a command never reads it and
+  rollback does not restore it. -/
+  wheel : Array (ViewId × Float) := #[]
 
 /-- What the loop does after a step. -/
 inductive Loop.Next where
@@ -1535,6 +1791,13 @@ benchmark (`mise run prompt-bench`, `docs/design/concurrency.md`,
 measured whose key's 99th percentile, listed inline, was under 1 ms. -/
 def Loop.inlineMatches : Nat :=
   250
+
+/-- The editor's rows per notch of a mouse wheel when config sets none
+(`wheelRows`, `Editor/Setup.lean`): how many rows one notch scrolls ("A
+wheel", in the module docs). A loop handed none (`Loop.Keys.wheelRows`)
+scrolls this many too. -/
+def Loop.wheelRows : Nat :=
+  3
 
 /-- What a step is handed beside the loop and the event: what the keys are
 looked up in, and what an invocation runs. It is rebuilt by the caller for
@@ -1595,6 +1858,11 @@ structure Loop.Keys (scheme : InputScheme) where
   made in the publish, on the editor thread; more are matched by a job of
   the loop's own ("Prompts", in the module docs). -/
   inlineMatches : Nat := Loop.inlineMatches
+  /-- How many rows a notch of a mouse wheel scrolls ("A wheel", in the
+  module docs). The host hands config's setting (`wheelRows`,
+  `Editor/Setup.lean`) or the editor's own, `Loop.wheelRows`
+  (`Headless.Running.keys`), which a loop handed none has too. -/
+  wheelRows : Nat := Loop.wheelRows
   /-- The displays a prompt's listing is shown with, chosen by its category
   (`Editor/Completion/Display.lean`): the host hands the registry's,
   config's choices or the display registered first for every category
@@ -1973,16 +2241,17 @@ def rangeOf (state : EditorState) (view : View) : TextM (Option (Nat × Nat)) :=
   return some (start, stop)
 
 /-- The gutter marks of `view` in `state` ("Decorations", in the module docs):
-its buffer's gutter's marks carried to the revision its snapshot shows and
-clipped to its range (`Gutter.marksOf`); none for the minibuffer's view, a
-buffer with no gutter, and a text that refuses. -/
+its buffer's layers' marks carried to the revision its snapshot shows,
+clipped to its range and kept one a row, the highest priority's first
+(`Layer.marksOf`); none for the minibuffer's view, a buffer with no layer,
+and a text that refuses. -/
 def marksOf (state : EditorState) (view : View) : TextM (Array GutterMark) := do
   if state.prompt.map (·.view) == some view.id then
     return #[]
   let some target := state.target? view.id | return #[]
   try
     let some (start, stop) ← rangeOf state view | return #[]
-    Gutter.marksOf target.buffer.text target.buffer.gutter view.snapshot start stop
+    Layer.marksOf target.buffer.text target.buffer.layers view.snapshot start stop
   catch _ =>
     return #[]
 
@@ -1990,7 +2259,9 @@ def marksOf (state : EditorState) (view : View) : TextM (Array GutterMark) := do
 for a view that is not the minibuffer's, over the range from the row of the
 view's scroll anchor through `rect.height / heights.text + 1` rows below:
 for an excerpt buffer, its sources' spans, then its buffer's links in that
-range in `Link.face`, then its buffer's spans there (`spansIn`), then what is not examined of its tracked excerpts
+range in `Link.face`, then its buffer's spans there (`spansIn`), then its
+layers' spans carried to the revision its snapshot shows
+(`Layer.spansOf`), then what is not examined of its tracked excerpts
 (`ExcerptView.unexaminedOf`), then, when there is a last search, each match
 of its pattern there that is not empty, in `searchMatchFace`, in order. A pattern the syntax refuses draws no match,
 and a text that refuses draws nothing. -/
@@ -2013,7 +2284,11 @@ def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration)
         (target.buffer.links.map fun link =>
           { start := link.start, stop := link.stop, face := Link.face })
         start stop
-    let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ unexamined
+    -- The layers' spans, carried to the snapshot's revision, after the
+    -- buffer's own and under what is not examined and the matches.
+    let layers :=
+      spansIn (← Layer.spansOf target.buffer.text target.buffer.layers snapshot) start stop
+    let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ layers ++ unexamined
     let some search := state.lastSearch | return spans
     match ← snapshot.matches search.pattern start stop with
     | .ranges all =>
@@ -2086,11 +2361,15 @@ def scene (state : EditorState) (views : Array View) (pending : String) (menu : 
     preedit := state.preedit
     title := state.title, menu }
 
-/-- The keys the scheme reports as pending in the loop's state, as a key
-string (`Key.notations`): what the scene shows of a sequence begun and not
-completed, and empty when none is. -/
+/-- The keys pending in the loop's state, as a key string
+(`Key.notations`): what the scene shows of a sequence begun and not
+completed, and empty when none is. They are the key capture's while one
+holds for the focused view ("Key captures", in the module docs), and the
+scheme's otherwise. -/
 def pending (loop : Loop scheme) : String :=
-  Key.notations (scheme.pending loop.input)
+  match loop.state.captureFor? loop.state.frame.focused with
+  | some capture => Key.notations capture.pending
+  | none => Key.notations (scheme.pending loop.input)
 
 /-- The keys that can follow the keymap prefix pending for the focused view,
 as key hints (`InputScheme.continuations`, `Keymap.Continuation.hint`), over
@@ -2327,6 +2606,26 @@ def atPointKept (state : EditorState) (report : ViewId → InputScheme.Report) :
       if text != session.shown then
         return ((state.retakeAtPoint text).2, none)
       return (state, none)
+
+/-- `state` with the composition of the editor's own input method kept or
+dropped, with the preedit it owns ("Input methods", in the module docs),
+`report` being what the scheme says of a view: it is dropped when its view
+is not focused or is no window, when the view does not take text, and when
+the view's buffer has no method on (`InputMethod.active?`). Pure; with no
+composition it is as it was. -/
+def composingKept (state : EditorState) (report : ViewId → InputScheme.Report) : EditorState :=
+  match state.composing with
+  | none => state
+  | some composing =>
+    let kept :=
+      state.frame.focused == composing.view &&
+        (state.target? composing.view).any
+          (fun target => (InputMethod.active? target.buffer).isSome) &&
+        (report composing.view).takesText
+    if kept then state
+    else
+      { state with
+        composing := none, preedit := none }
 
 /-- `state` with its session at point closed, and handed back, when nothing
 more is to come of its candidates and nothing is listed for what is typed
@@ -2643,6 +2942,9 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
   -- A session at point is kept or closed before it is listed: the cursor
   -- left its region, or insert state was left.
   let (state, unkept) ← atPointKept state (scheme.report loop.input)
+  -- The editor's own input method's composition is kept or dropped before
+  -- the scene shows its preedit.
+  let state := composingKept state (scheme.report loop.input)
   let (state, typed, unlisted) ← listed state matching inlineMatches
   -- One whose text stopped matching closes once it is listed.
   let (state, exhausted) := atPointExhausted state
@@ -2788,18 +3090,62 @@ def commitExcerpts (state : EditorState) (target : Target) (excerpt : BufferId) 
     insert target text
     return (state.touch excerpt sources, some text)
 
+/-- `state` once `text` is committed to its focused view, as a committed
+text is ("What each event does", in the module docs), `report` being what
+the scheme says of the view, and the text inserted: it is inserted only
+where the report says the view takes text, its buffer does not refuse it as
+read-only at the starts of the selection's ranges (`EditorState.readOnlyAt?`),
+its buffer's file did not change on disk unbeknown to the user, and, for an
+excerpt buffer, no source it reaches says otherwise (`commitExcerpts`).
+None for a commit that is dropped. Either way the preedit is cleared. It is
+what a system's commit does once the editor method's composition is dropped
+(`handle`), and what the editor method's commit does (`composeKey`). -/
+def commitText (state : EditorState) (report : InputScheme.Report) (text : String) :
+    EditorM (EditorState × Option String) := do
+  let some target := state.focusedTarget? | return ({ state with preedit := none }, none)
+  unless report.takesText do
+    return ({ state with preedit := none }, none)
+  -- A commit into a read-only buffer is dropped and said, as a command's
+  -- edit gives up, with no command to name: one whose ranges start in the
+  -- generated part of a buffer with an editable tail too.
+  let extents ← target.buffer.text.extents (← target.selection)
+  if let some (_, name) := state.readOnlyAt? target.buffer.text (extents.map (·.start)) then
+    return ({ state with
+          echo := EditorState.readOnlyReason name, preedit := none },
+        none)
+  -- The first edit after a change on disk the user was not told of is
+  -- dropped and said, as a command's is refused ("Files that changed on
+  -- disk", in the module docs).
+  if let some (buffer, path, found) := state.untold? target.buffer.text then
+    let (_, told) := state.tellChanged buffer
+    return ({ told with
+          echo := supersededSays path found, preedit := none },
+        none)
+  match state.excerptBufferOver? target.buffer.text with
+  | some excerpt =>
+    let (state, typed) ← commitExcerpts state target excerpt text
+    return ({ state with preedit := none }, typed)
+  | none =>
+    insert target text
+    return ({ state with preedit := none }, some text)
+
 /-- What `event` does to `state` ("What each event does", in the module
 docs), `report` being what the scheme says of the focused view, and the text
-it inserted: a committed text is inserted only where the report says the
-view takes text, its buffer does not refuse it as read-only at the starts of
-the selection's ranges (`EditorState.readOnlyAt?`), its buffer's file did not
-change on disk unbeknown to the user, and, for an excerpt buffer, no source
-it reaches says otherwise (`commitExcerpts`). None for any other event, and
-for a commit that is dropped. -/
+it inserted: a committed text as `commitText` inserts it. None for any
+other event, and for a commit that is dropped. A system's commit and
+preedit drop a composition of the editor's own input method first
+(`InputMethod.dropped`), and the system turning its composition off leaves
+that method's preedit ("Input methods", in the module docs). -/
 def handle (state : EditorState) (report : InputScheme.Report := {}) :
     Event → EditorM (EditorState × Option String)
-  | .preedit text => return ({ state with preedit := if text.isEmpty then none else some text }, none)
-  | .compositionDisabled => return ({ state with preedit := none }, none)
+  | .preedit text =>
+    -- The system's input method composes: the editor's own method's
+    -- composition is dropped first ("Input methods", in the module docs).
+    return ({ InputMethod.dropped state with preedit := if text.isEmpty then none else some text }, none)
+  | .compositionDisabled =>
+    -- The system turning its composition off leaves the editor's own
+    -- method's preedit.
+    return ({ state with preedit := if state.composing.isSome then state.preedit else none }, none)
   | .resize resize =>
     return ({ state with
           frame :=
@@ -2808,29 +3154,10 @@ def handle (state : EditorState) (report : InputScheme.Report := {}) :
               corner := resize.corner, top := resize.top } },
         none)
   | .focus gained => return ({ state with frame := { state.frame with hasFocus := gained } }, none)
-  | .commit text => do
-    let some target := state.focusedTarget? | return ({ state with preedit := none }, none)
-    unless report.takesText do
-      return ({ state with preedit := none }, none)
-    -- A commit into a read-only buffer is dropped and said, as a command's
-    -- edit gives up, with no command to name: one whose ranges start in the
-    -- generated part of a buffer with an editable tail too.
-    let extents ← target.buffer.text.extents (← target.selection)
-    if let some (_, name) := state.readOnlyAt? target.buffer.text (extents.map (·.start)) then
-      return ({ state with echo := EditorState.readOnlyReason name, preedit := none }, none)
-    -- The first edit after a change on disk the user was not told of is
-    -- dropped and said, as a command's is refused ("Files that changed on
-    -- disk", in the module docs).
-    if let some (buffer, path, found) := state.untold? target.buffer.text then
-      let (_, told) := state.tellChanged buffer
-      return ({ told with echo := supersededSays path found, preedit := none }, none)
-    match state.excerptBufferOver? target.buffer.text with
-    | some excerpt =>
-      let (state, typed) ← commitExcerpts state target excerpt text
-      return ({ state with preedit := none }, typed)
-    | none =>
-      insert target text
-      return ({ state with preedit := none }, some text)
+  | .commit text =>
+    -- The system's input method commits: the editor's own method's
+    -- composition is dropped first, with nothing of it committed.
+    commitText (InputMethod.dropped state) report text
   | _ => return (state, none)
 
 /-- Whether `event` is input the loop drops while a restart hands the
@@ -3001,6 +3328,10 @@ structure Ran where
   when it ran to its end (`EditorState.retyped`): the input scheme is told
   it as committed text (`ranInto`). -/
   retyped : Array (ViewId × String) := #[]
+  /-- What the input method's command answered its key with, when it ran to
+  its end (`EditorState.composed`): the loop carries it out
+  (`composeKey`). -/
+  composed : Option InputMethod.Outcome := none
 
 /-- Whether the command ran to its end: one that broke off did not, though
 what it did was kept. -/
@@ -3024,6 +3355,13 @@ command the loop runs has its write written back ("A command run inside
 another", in the module docs). -/
 def writesInside (name : String) : String :=
   s!"{name} writes a store, which a command run inside another cannot"
+
+/-- What the input method's command (`InputMethod.keyCommand`) gives up
+with when it asks for a store to be written: a step hands back one write,
+which is the scheme's command's when the method hands its key on
+("Input methods", in the module docs). -/
+def methodWrites : String :=
+  "writes a store, which the input method's command cannot"
 
 /-- The key sequences that reach a command in each view, as the scheme says
 in `input`, over the active keymaps of `state` (`InputScheme.keyBindings`):
@@ -3089,14 +3427,15 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
     return {
         state :=
           { left.refusedBy ungiven with
-            outbox := {}, retyped := #[] }
+            outbox := {}, retyped := #[], composed := none }
         ending
         closed := closedViews state left
         opened := openedMinibuffer state left
         write
         log
         outbox := left.outbox
-        retyped := if ending == .finished then left.retyped else #[] }
+        retyped := if ending == .finished then left.retyped else #[]
+        composed := if ending == .finished then left.composed else none }
   match outcome with
   | .finished write =>
     stays left .finished write
@@ -3121,21 +3460,31 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
 an invocation", in the module docs): clears the echo area, looks the
 command up, and runs it (`dispatch`) with the focused window, the
 invocation's arguments, the keys, and `report`, what the scheme says of the
-focused view. It is not refused: a name with no command and a state with no
-focused window are each said in the echo area, as what became of a command
-that did not run to its end is. -/
+focused view. With `view?` given, the window of that view is the target in
+place of the focused one, as for a pointer press, whose position under the
+pointer is `pressedAt` (`Call.pressedAt`), and a wheel, whose rows are
+`wheelRows` (`Call.wheelRows`). It is not refused: a name with
+no command and a state with no such window are each said in the echo area,
+as what became of a command that did not run to its end is. -/
 def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (typed : List Key)
-    (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[]) :
-    EditorM Ran := do
+    (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[])
+    (view? : Option ViewId := none) (pressedAt : Option Nat := none)
+    (wheelRows : Option Nat := none) : EditorM Ran := do
   let state := { state with echo := "" }
   let name := invocation.command
   let some command :=
     keys.command?
       name | return { state := said state name "no such command", ending := .noSuchCommand }
+  let target? :=
+    match view? with
+    | some view => state.target? view
+    | none => state.focusedTarget?
   let some target :=
-    state.focusedTarget? | return { state := said state name "no window is focused", ending := .noWindow }
+    target? | return { state := said state name "no window is focused", ending := .noWindow }
   dispatch keys state name
-      (command { target, arguments := invocation.arguments, keys := typed, report }) keyBindings
+      (command
+        { target, arguments := invocation.arguments, keys := typed, report, pressedAt, wheelRows })
+      keyBindings
 
 /-- What a step that ran a command hands back, before its scene is
 published: `loop` with the state the command left, and the scheme's two
@@ -3163,39 +3512,69 @@ def ranInto (loop : Loop scheme) (ran : Ran) : Stepped scheme :=
     restoredCells := ran.outbox.restoredCells
     handOver := ran.outbox.handOver }
 
-/-- One key through the scheme, for the focused view, and the invocation it
-yields, if it yields one, run (`run`): what the step hands back, with the
-loop after them, whose scene is not yet published. The keys the command is
-told of are what the scheme reported as pending before the key, then the
-key's chord, and the report it is told of is the scheme's of the focused
-view in its state after the key: the key that enters a state of the
-scheme's runs its command in that state.
+/-- One key, `key`, through `capture`, the key capture that holds for the
+focused view, with the scheme not stepped ("Key captures", in the module
+docs): what the step hands back, with the loop after it, whose scene is not
+yet published. A pending key is kept in the capture; a bound sequence runs
+its invocation (`run`), told of the capture's keys and of what the scheme
+reports of the focused view in its state, which is kept as it was; and an
+unbound one is said in the echo area (`KeyCapture.notBound`). Either of the
+last two clears the capture's pending keys, and the capture holds. -/
+def captured (keys : Keys scheme) (loop : Loop scheme) (capture : KeyCapture) (key : Key) :
+    EditorM (Stepped scheme) := do
+  let focused := loop.state.frame.focused
+  let (walked, outcome) := capture.walk key
+  let state := { loop.state with capture := some walked }
+  match outcome with
+  | .pending =>
+    return { loop := { loop with state }, next := .continue, key := some (focused, none) }
+  | .unbound typed =>
+    let said := { state with echo := KeyCapture.notBound capture.label (Key.notations typed) }
+    return { loop := { loop with state := said }, next := .continue, key := some (focused, none) }
+  | .bound invocation typed =>
+    let ran ←
+      run keys state invocation typed (scheme.report loop.input focused)
+          (keyBindingsIn keys state loop.input)
+    return { ({ loop with state } : Loop scheme).ranInto ran with key := some (focused, none) }
+
+/-- One key through the scheme, for `view`, the focused view unless another
+is given, and the invocation it yields, if it yields one, run (`run`) with
+`view`'s window as its target, `pressedAt` as the position under the
+pointer (`Call.pressedAt`) and `wheelRows` as the rows a wheel turned
+(`Call.wheelRows`): what the step hands back, with the loop after
+them, whose scene is not yet published. The keys the command is told of
+are what the scheme reported as pending before the key, then the key's
+chord, and the report it is told of is the scheme's of `view` in its state
+after the key: the key that enters a state of the scheme's runs its command
+in that state. A pointer press and a wheel are stepped so, for the view
+under the pointer ("A pointer press" and "A wheel", in the module docs).
 
 The scheme's state after the key is kept, and it is the state at rest from
 then on, when the invocation ran to its end, or when the key yielded
 nothing and left nothing pending. When the invocation did not run to its
 end the scheme goes back to its state at rest: it is as it was before the
 first key of the sequence. -/
-def key (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped scheme) := do
+def schemeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key)
+    (view : ViewId := loop.state.frame.focused) (pressedAt : Option Nat := none)
+    (wheelRows : Option Nat := none) : EditorM (Stepped scheme) := do
   let before := scheme.pending loop.input
-  let (input, yielded) := scheme.step (keys.maps loop.state) loop.state.frame.focused loop.input key
-  let focused := loop.state.frame.focused
+  let (input, yielded) := scheme.step (keys.maps loop.state) view loop.input key
   let some invocation := yielded |
     return {
         loop :=
           { loop with
             input, atRest := if (scheme.pending input).isEmpty then input else loop.atRest }
-        next := .continue, key := some (focused, none) }
+        next := .continue, key := some (view, none) }
   let ran ←
-    run keys loop.state invocation (before ++ [key.chord]) (scheme.report input focused)
-        (keyBindingsIn keys loop.state input)
+    run keys loop.state invocation (before ++ [key.chord]) (scheme.report input view)
+        (keyBindingsIn keys loop.state input) (some view) pressedAt wheelRows
   -- The key typed its text where typing was text before it and after it,
   -- outside the minibuffer, and its command ran to its end.
   let typed :=
     if
-        ran.finished && (scheme.report loop.input focused).takesText &&
-          (scheme.report input focused).takesText &&
-          loop.state.minibufferView? != some focused then
+        ran.finished && (scheme.report loop.input view).takesText &&
+          (scheme.report input view).takesText &&
+          loop.state.minibufferView? != some view then
       key.printed?
     else none
   if ran.finished then
@@ -3204,10 +3583,135 @@ def key (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped
                 input, atRest := input } :
               Loop scheme).ranInto
           ran with
-        key := some (focused, typed) }
+        key := some (view, typed) }
   else
     return { ({ loop with input := loop.atRest } : Loop scheme).ranInto ran with
-        key := some (focused, none) }
+        key := some (view, none) }
+
+/-- `first`, a step whose key the input method handed on, merged with
+`second`, the scheme's step of that key from `first`'s loop ("Input
+methods", in the module docs), neither yet published: the loop, the key and
+the write are `second`'s (the method's command asks none); it stops when
+either says stop; the logs, the starts, the invocations to run next, the
+cancels, the spawns and the restored cells are `first`'s then `second`'s,
+the order the two commands ran in; it reloads when either asks; and the
+theme, the hand-over and how the command ended are `second`'s when it has
+one, and `first`'s otherwise. -/
+def Stepped.andThen (first second : Stepped scheme) : Stepped scheme :=
+  { second with
+    next := if first.next == .stop || second.next == .stop then .stop else second.next
+    log := first.log ++ second.log
+    starts := first.starts ++ second.starts
+    answered := first.answered ++ second.answered
+    reload := first.reload || second.reload
+    theme := second.theme <|> first.theme
+    ended := second.ended <|> first.ended
+    cancels := first.cancels ++ second.cancels
+    spawns := first.spawns ++ second.spawns
+    restoredCells := first.restoredCells ++ second.restoredCells
+    handOver := second.handOver <|> first.handOver }
+
+/-- `keys` with the command of `InputMethod.keyCommand` giving itself up
+when it asks for a store to be written (`methodWrites`). -/
+def methodGuarded (keys : Keys scheme) : Keys scheme :=
+  { keys with
+    command? := fun name =>
+      if name == InputMethod.keyCommand then
+        (keys.command? name).map fun run call => do
+          if (← run call).isSome then
+            giveUp methodWrites
+          return none
+      else keys.command? name }
+
+/-- Moves every range of the selection of `state`'s focused window back by
+the bytes of the last `back` characters of `text`, a commit just inserted
+there ("Input methods", in the module docs): where the method's answer
+leaves the cursor (`InputMethod.Outcome.cursorBack`, `InputMethod.backBytes`).
+Nothing moves when `back` is 0 or no window is focused. -/
+def leaveCursor (state : EditorState) (text : String) (back : Nat) : EditorM Unit := do
+  if back == 0 then
+    return
+  let some target := state.focusedTarget? | return
+  let bytes := InputMethod.backBytes text back
+  let selection ← target.selection
+  target.select
+      { selection with
+        ranges := selection.ranges.map fun range => ⟨range.anchor - bytes, range.head - bytes⟩ }
+
+/-- `key`, routed to the focused view's input method ("Input methods", in
+the module docs): `input-method-key` is run with the method's name as its
+argument and the key's chord as its keys, and the scheme is not stepped.
+When it runs to its end and answers (`InputMethod.compose`), the answer's
+text is committed (`commitText`), each cursor is left where the answer says
+when it was inserted (`leaveCursor`), both states of the scheme are told of
+what was inserted, the composition and the preedit are set from the answer,
+its guidance is put in the echo area, and, when it hands the key on, the
+key is stepped through the scheme from there (`schemeKey`) and the two
+steps are merged (`Stepped.andThen`). Not yet published. -/
+def composeKey (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped scheme) :=
+  do
+  let focused := loop.state.frame.focused
+  let report := scheme.report loop.input focused
+  let method :=
+    ((loop.state.target? focused).bind fun target => InputMethod.active? target.buffer).map (·.name)
+  let ran ←
+    run (methodGuarded keys) loop.state
+        { command := InputMethod.keyCommand, arguments := method.toList.map .str } [key.chord]
+        report (keyBindingsIn keys loop.state loop.input)
+  let stepped := loop.ranInto ran
+  let some outcome :=
+    if ran.finished then ran.composed
+    else none | return { stepped with key := some (focused, none) }
+  -- The commit first, as a committed text is inserted: it clears the
+  -- preedit, so the answer's is set after it.
+  let (state, typed) ←
+    if outcome.commit.isEmpty then
+      pure (stepped.loop.state, none)
+    else
+      try
+        let (state, typed) ← commitText stepped.loop.state report outcome.commit
+        -- Only an inserted commit moves the cursors, before the
+        -- composition is set and any handed-on key is stepped.
+        if let some text := typed then
+          leaveCursor state text outcome.cursorBack
+        pure (state, typed)
+      catch refusal =>
+        pure (stepped.loop.state.refused refusal, none)
+  let told (input : scheme.State) : scheme.State :=
+    match typed with
+    | some text => scheme.committed focused text input
+    | none => input
+  let state :=
+    { state with
+      composing := outcome.state.map fun kept => { view := focused, state := kept }
+      preedit := if outcome.preedit.isEmpty then none else some outcome.preedit
+      echo := if outcome.guidance.isEmpty then state.echo else outcome.guidance }
+  let first : Stepped scheme :=
+    { stepped with
+      loop :=
+        { stepped.loop with
+          state, input := told stepped.loop.input, atRest := told stepped.loop.atRest }
+      key := some (focused, typed) }
+  if outcome.handOn then
+    return first.andThen (← first.loop.schemeKey keys key)
+  return first
+
+/-- One key for the focused view, not yet published. While a key capture
+holds for the focused view, the key is the capture's alone (`captured`; "Key
+captures", in the module docs): neither the input method nor the scheme is
+stepped. Otherwise it goes to the buffer's input method when it takes it
+(`InputMethod.routes?`, `composeKey`; "Input methods", in the module docs),
+and otherwise through the scheme (`schemeKey`). -/
+def key (keys : Keys scheme) (loop : Loop scheme) (key : Key) : EditorM (Stepped scheme) := do
+  let focused := loop.state.frame.focused
+  if let some capture := loop.state.captureFor? focused then
+    return ← loop.captured keys capture key
+  if
+      InputMethod.routes? loop.state (scheme.report loop.input focused) (scheme.pending loop.input)
+        (keys.command? InputMethod.keyCommand).isSome key then
+    loop.composeKey keys key
+  else
+    loop.schemeKey keys key
 
 /-- What `state` shows the loop of itself, for the next publish to compare
 with ("Files that changed on disk", in the module docs). -/
@@ -3295,6 +3799,64 @@ def fileJobs (loop : Loop scheme) (keys : Keys scheme) :
   ({ loop with
       seen := seenOf loop.state, state },
     checks ++ follows, cancels)
+
+/-- What the values of a hook the loop runs as commands came to (`hooked`):
+the state after them, the jobs their outboxes asked to start, the keys
+they asked to cancel, the log of a slow one, and the views they closed. -/
+structure Hooked where
+  /-- The state the last value left. -/
+  state : EditorState
+  /-- The jobs their outboxes asked to start, in order. -/
+  starts : Array JobStart := #[]
+  /-- The keys they asked to cancel, in order. -/
+  cancels : Array String := #[]
+  /-- The log of a slow one. -/
+  log : Array String := #[]
+  /-- The views they closed, in order. -/
+  closed : Array ViewId := #[]
+
+/-- The values `values` of a hook run in turn from `state`, each with its
+label: dispatched as a command under it, from the state the one before it
+left ("Reconcilers from packages" and "Before the scene", in the module
+docs). With none, `state` as it was and nothing else. -/
+def hooked (keys : Keys scheme) (state : EditorState) (values : Array (String × EditorM Unit)) :
+    EditorM Hooked := do
+  let mut hooked : Hooked := { state }
+  for (label, value) in values do
+    let ran ←
+      dispatch keys hooked.state label do
+          value
+          return none
+    hooked :=
+      { state := ran.state, starts := hooked.starts ++ ran.outbox.starts
+        cancels := hooked.cancels ++ ran.outbox.cancels, log := hooked.log ++ ran.log
+        closed := hooked.closed ++ ran.closed }
+  return hooked
+
+/-- The packages' reconcilers run in turn from `state` ("Reconcilers from
+packages", in the module docs): each value at `Editor.Reconciler`, as
+`keys` was told of the registry, dispatched as a command under its label
+(`Reconciler.label`), from the state the one before it left (`hooked`). The
+state after them, the jobs their outboxes asked to start, the keys they
+asked to cancel, and the log of a slow one. With none registered, `state`
+as it was and nothing else. -/
+def reconciled (keys : Keys scheme) (state : EditorState) :
+    EditorM (EditorState × Array JobStart × Array String × Array String) := do
+  let ran ←
+    hooked keys state
+        ((Reconciler.registered keys.registered.extensions).map fun reconciler =>
+          (reconciler.label, reconciler.reconcile))
+  return (ran.state, ran.starts, ran.cancels, ran.log)
+
+/-- The packages' values at `Editor.BeforeScene` run in turn from `state`
+("Before the scene", in the module docs), as `keys` was told of the
+registry, each dispatched as a command under its label
+(`BeforeScene.label`), from the state the one before it left (`hooked`).
+With none registered, `state` as it was and nothing else. -/
+def beforeScene (keys : Keys scheme) (state : EditorState) : EditorM Hooked :=
+  hooked keys state
+    ((BeforeScene.registered keys.registered.extensions).map fun value =>
+      (value.label, value.settle))
 
 /-- The key the job of the source `source` of the prompt in `view` runs
 under ("Prompts", in the module docs). -/
@@ -3488,18 +4050,22 @@ def publishHinted (keys : Keys scheme) (loop : Loop scheme) :
         (generation := keys.registered.generation)
   return (published, change)
 
-/-- `stepped`, a step whose scene is not yet published, once it is
+/-- `stepped`, a step whose scene is not yet published, once the packages'
+values before the scene have run (`beforeScene`, "Before the scene", in the
+module docs) and it is published
 (`publish`), its views' status lines drawn by the mode line `keys` names
 and padded by its padding, its windows laid out by its layout and a
 prompt's candidates listed by its matching (`Keys.modeLine`,
 `Keys.padding`, `Keys.layout`, `Keys.matching`), a long one by a match
 job (`Keys.inlineMatches`): its loop is
-the one the publish left, with the file jobs it starts and cancels
-(`fileJobs`) after the step's own, then the open prompt's jobs it starts,
+the one the publish left, with the jobs the values before the scene start
+and cancel after the step's own, then the file jobs it starts and cancels
+(`fileJobs`), then the open prompt's jobs it starts,
 cancels and spawns (`completionJobs`), then the version-control gutter's
 (`Gutter.reconcile`, `Editor/Gutter/Track.lean`), handed the git program of the workspace
 settings `keys` was told of (`Registered.workspaceSettings`, what the
-version-control commands ask for), then the session journal's orders, its
+version-control commands ask for), then the packages' reconcilers'
+(`reconciled`, `Editor/Reconciler.lean`), then the session journal's orders, its
 index write and the modes a restore deferred (`Restore.journalOrders`,
 `Editor/Restore.lean`), and it says stop when the editor then
 leaves (`nextOf`) and to go on otherwise. The key hints are opened, closed
@@ -3508,11 +4074,19 @@ host is to do with their delay (`Stepped.hintDelay`). The scene comes
 first, so the scene of the step that says stop is the last one. -/
 def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM (Stepped scheme) :=
   do
-  let (loop, hintDelay) ← stepped.loop.publishHinted keys
+  -- The packages' values before the scene: what they change, and what they
+  -- say, is in this step's scene; the scheme is told of a view they closed.
+  let before ← beforeScene keys stepped.loop.state
+  let loop :=
+    { stepped.loop with
+      state := before.state, input := forgetViews before.closed stepped.loop.input
+      atRest := forgetViews before.closed stepped.loop.atRest }
+  let (loop, hintDelay) ← loop.publishHinted keys
   let (loop, starts, cancels) := loop.fileJobs keys
   let (loop, sourceStarts, sourceCancels, spawns) := loop.completionJobs keys
   let (state, gutterStarts, gutterCancels) ←
     Gutter.reconcile keys.registered.jobs keys.registered.workspaceSettings.git loop.state
+  let (state, packageStarts, packageCancels, packageLog) ← reconciled keys state
   let loop := { loop with state }
   let reconciled ←
     Restore.journalOrders loop.state (keys.registered.jobs Restore.restoreJob)
@@ -3532,8 +4106,15 @@ def Stepped.published (keys : Keys scheme) (stepped : Stepped scheme) : EditorM 
   let loop := { loop with pausing }
   return { stepped with
       loop, next := nextOf loop
-      starts := stepped.starts ++ starts ++ sourceStarts ++ gutterStarts ++ reconciled.starts
-      cancels := stepped.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++ reconciled.cancels
+      starts :=
+        stepped.starts ++ before.starts ++ starts ++ sourceStarts ++ gutterStarts ++
+          packageStarts ++
+          reconciled.starts
+      cancels :=
+        stepped.cancels ++ before.cancels ++ cancels ++ sourceCancels ++ gutterCancels ++
+          packageCancels ++
+          reconciled.cancels
+      log := stepped.log ++ before.log ++ packageLog
       spawns := stepped.spawns ++ spawns
       answered := stepped.answered ++ asked ++ reconciled.answered, pause, hintDelay
       journal := stepped.journal ++ reconciled.orders }
@@ -3661,17 +4242,107 @@ def deliver (keys : Keys scheme) (loop : Loop scheme) (label : String) (command 
         return none
   (loop.ranInto ran).published keys
 
+/-- The position under the frame pixel `(x, y)` in `view`, as the last scene
+showed it ("A pointer press", in the module docs): asked of the display
+(`Scroll.Area.positionAt`) with the snapshot the last scene named of the
+view's text, the view's rectangle, bottom row, padding, blocks and folds,
+from its scroll anchor, as the follow asks. None when the state has no
+rectangle or no window for `view`, when the point is in the view's bottom
+row, its status row, when the last scene named no snapshot of its text, and
+when the anchor's marker or the display refuses. -/
+def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) : EditorM (Option Nat) := do
+  let state := loop.state
+  let some (_, rect) := state.rects.find? (·.1 == view) | return none
+  let some target := state.target? view | return none
+  let bottom := state.bottomRow view
+  if y - rect.y ≥ rect.height - bottom then
+    return none
+  let some shown := loop.shown.find? (·.text == target.buffer.text) | return none
+  let answer ←
+    observing do
+        let .anchor anchor ←
+          target.window.scroll.text.marker target.window.scroll | throw .noSuchMarker
+        let blocks ← ExcerptView.blocksOf target.buffer shown.snapshot
+        let folds ← state.viewFolds view
+        let area :=
+          Scroll.Area.ofRect shown.snapshot rect bottom (state.paddingOf view) blocks folds
+        area.positionAt anchor.offset (x - rect.x) (y - rect.y)
+  return (answer : Except TextError Nat).toOption
+
+/-- A wheel that turned `delta`, stepped and published ("A wheel", in the
+module docs): a line delta first clears every pixel remainder; the rows it
+turns for the window under the pointer (`EditorState.windowAt?`), whatever
+its row, are `WheelDelta.rows` with `keys.wheelRows` per notch, the text
+row's height the last publish measured and that window's remainder, and the
+remainder left is kept for it. Turned rows step `<WheelDown>` or
+`<WheelUp>`, with the pointer's modifiers, through the scheme for that
+window, and the invocation it yields runs with that window as its target
+and the rows (`Call.wheelRows`), as `schemeKey` runs a key's: the buffer's
+input method never sees it. A wheel in no pixel of the frame, over no window, while a prompt is open or a key capture holds
+for the focused view, and one that turns no whole row, publishes with
+nothing else changed. -/
+def wheeled (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) (delta : WheelDelta) :
+    EditorM (Stepped scheme) := do
+  -- A line delta is a row-delta event: every part row pending is dropped.
+  let loop := if delta matches .lines .. then { loop with wheel := #[] } else loop
+  let unchanged (loop : Loop scheme) : EditorM (Stepped scheme) :=
+    ({ loop, next := .continue } : Stepped scheme).published keys
+  let some (x, y) := pointer.pixels? | unchanged loop
+  if
+      loop.state.minibufferView?.isSome ||
+        (loop.state.captureFor? loop.state.frame.focused).isSome then
+    return ← unchanged loop
+  let some view := loop.state.windowAt? x y | unchanged loop
+  let kept := ((loop.wheel.find? (·.1 == view)).map (·.2)).getD 0.0
+  let (rows, remainder) := delta.rows keys.wheelRows loop.state.heights.text kept
+  let others := loop.wheel.filter (·.1 != view)
+  let loop :=
+    { loop with wheel := if remainder == 0.0 then others else others.push (view, remainder) }
+  if rows == 0 then
+    return ← unchanged loop
+  let key := if rows > 0 then Key.wheelDown pointer.modifiers else Key.wheelUp pointer.modifiers
+  (← loop.schemeKey keys key view (wheelRows := some rows.natAbs)).published keys
+
+/-- A pointer event, stepped and published ("A pointer press" and "A wheel",
+in the module docs): a wheel is handed to `wheeled`; a primary press over a
+window's text is the key it is (`Pointer.key?`), stepped through the scheme
+for the window under the pointer (`EditorState.windowAt?`), and the
+invocation it yields is run with that window as its target and the position
+under the pointer (`hitAt`), as `schemeKey` runs a key's: the buffer's input
+method never sees either. Every other pointer event, and a press that is in no pixel of the frame, over no window's text,
+made while a prompt is open or while a key capture holds for the focused
+view, publishes with nothing changed. -/
+def pointed (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) :
+    EditorM (Stepped scheme) := do
+  if let .wheel delta := pointer.action then
+    return ← loop.wheeled keys pointer delta
+  let unchanged : EditorM (Stepped scheme) :=
+    ({ loop, next := .continue } : Stepped scheme).published keys
+  let some key := pointer.key? | unchanged
+  let some (x, y) := pointer.pixels? | unchanged
+  if
+      loop.state.minibufferView?.isSome ||
+        (loop.state.captureFor? loop.state.frame.focused).isSome then
+    return ← unchanged
+  let some view := loop.state.windowAt? x y | unchanged
+  let some position ← loop.hitAt view x y | unchanged
+  (← loop.schemeKey keys key view (some position)).published keys
+
 /-- Handles `event` and publishes a scene of the state after it, and says
 whether to go on: stop, once the editor leaves ("Quit", in the module
 docs). A queue's quit stops the loop and publishes nothing; a window's
 close request is a quit by `q`'s rule (`Quit.closeRequested`), run as a
 delivered command is (`deliver`). A key press is stepped through the scheme, and the invocation it
-yields is run (`stepped?`, `key`). A handler that is refused leaves the
-state as it was, with the refusal in the echo area. The step itself is not
-refused: the publish puts a refusal of its own in the echo area too ("When
-publishing is refused", in the module docs). -/
+yields is run (`stepped?`, `key`), and so are a primary press and a wheel,
+as their keys, for the window under the pointer (`pointed`). Every key
+event clears the wheel's pixel remainders ("A wheel"). A handler that is
+refused leaves the state as it was, with the refusal in the echo area. The
+step itself is not refused: the publish puts a refusal of its own in the
+echo area too ("When publishing is refused", in the module docs). -/
 def step (keys : Keys scheme) (loop : Loop scheme) (event : Event) : EditorM (Stepped scheme) := do
   let loop := loop.keyedBy keys
+  -- A key is a row-delta event: every part row a trackpad left is dropped.
+  let loop := if event matches .key .. then { loop with wheel := #[] } else loop
   -- While a restart hands the session over, the user's input is dropped and
   -- the hand-over is said again: no edit follows the index it writes.
   if loop.state.restore.handing.isSome && droppedWhileHanding event then
@@ -3718,6 +4389,10 @@ def step (keys : Keys scheme) (loop : Loop scheme) (event : Event) : EditorM (St
           keys
     else
       (({ loop with input := loop.atRest } : Loop scheme).ranInto ran).published keys
+  | .pointer pointer =>
+    -- A primary press over a window's text is a key for that window; every
+    -- other pointer event publishes with nothing changed.
+    loop.pointed keys pointer
   | _ =>
     let focused := loop.state.frame.focused
     let report := scheme.report loop.input focused

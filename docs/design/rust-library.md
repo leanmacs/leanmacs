@@ -212,6 +212,22 @@ job reads as it comes and whose standard input it writes to (phase 2;
   child that never stops writing, fed a few bytes, under a limit of 4,
   answers `0123` as cut, and its child and grandchild end; a group kill
   that ends only the child, and a wait that does not reap, each fail it.
+  **A run may keep the ends of its output** (`Service::start_ends`,
+  flake-root-causes phase 3): its standard input is closed and it has no
+  time limit, but past its limit no reader kills. Each keeps its stream's
+  first and last `min(ends, limit)` bytes and counts what it wrote, holding
+  at most `limit + ends` bytes of it, and reads it to its end, and the run
+  comes to `RunResult::Ended` with how the child ended and, for each
+  stream, a `Kept`: all of it, or its head, its tail and its count. A run
+  whose streams both stay within the limit is a run to its end. It is how
+  a linked check reads a build whose output may be huge and still says
+  what it saw (`lean/Editor/Test/Linked/UserSet.lean`, `runToEnd`); what
+  ends a child that never stops writing is a cancel. The contract holds it
+  to `RUN_ENDS`: a child that writes ten thousand times `0123456789`, more
+  than a pipe holds, then `end` on standard error, under a limit of 4096
+  and ends of 4, answers `0123` and `6789` of 100000 bytes, `end` whole and
+  the status 3, and has made its marker after its last write, so it was
+  not killed; a fake that drops standard error fails it.
   An id in use is refused. Cancelling kills the
   group of a running child, drops its result and never completes it.
   Shutdown refuses every later start (as shut down, completed at once),
@@ -290,7 +306,14 @@ job reads as it comes and whose standard input it writes to (phase 2;
   in the writing thread around the write, takes the pending signal and
   restores the mask (`libc`, pinned exactly: rustix has neither call outside
   its unstable `runtime` feature); `tests/sigpipe.rs`, with the signal at
-  its default, pins it. **Threads**: four for each streaming child, its
+  its default, pins it. **One spawn at a time**: on macOS std makes a
+  child's pipes with `pipe(2)` and sets them close-on-exec after, so a
+  child another thread makes in between inherits them, and a long-lived
+  one holds a run's output open until it exits; every spawn of the adapter
+  passes one gate of the process (`hold_spawns`, `src/gate.rs`), and
+  `tests/spawn_gate.rs` forces a spawn into that window and finds its child
+  holds nothing. A child Lean or another crate spawns does not pass it.
+  **Threads**: four for each streaming child, its
   waiter, two readers and a writer when its input is piped; the editor's
   expected streaming children are a handful (agent sessions, language
   servers). Cancel kills the group, wakes parked readers and the writer,
@@ -315,29 +338,39 @@ job reads as it comes and whose standard input it writes to (phase 2;
   so neither a cancel nor shutdown can hang on a child that ignores a
   polite signal.
 - **Across the boundary**, `editor-ffi`'s `processes.rs` holds the
-  process's one service, over the real adapter, behind thirteen C functions:
+  process's one service, over the real adapter, behind fourteen C functions:
   a run (the command as words and one string, as a list of strings
   crosses), a fed run (the same, and the bytes of its input), a run that
   keeps its head (the same as a fed run; a cut run's result is status 9,
   which runs and streams leave unused, with no words and both streams in
-  the buffers), a take (a status, words, a detail and both streams), a cancel,
+  the buffers), a run that keeps its ends (a run's words and string, and
+  the ends as a word; an ended run's result is status 13, its words the
+  exit's kind and number and, for each stream, what was kept, 0 whole or 1
+  its ends, how many bytes it wrote and its head's length, each buffer all
+  of the stream or its head then its tail), a take (a status, words, a detail and both streams), a cancel,
   a shutdown and a readout of what is pending; and for a streaming child an
-  open (a run's words after its input and its two framings, with the bound
-  for the limit), a read, a write, a close of its input, a take of a wait's
+  open (a run's words after its input and its two framings, 0 lines, 1
+  bytes, 2 Content-Length, with the bound for the limit), a read, a write, a close of its input, a take of a wait's
   reply (the same record as a run's result, a delivery's two streams in its
   buffers) and a readout of whether it is held, for tests. A delivery's
-  frames cross as words, each stream's framing (0 lines, 1 bytes, 2
-  messages) and for lines and messages their count and lengths, and its end
-  as a code (0 not yet, 1 exited, 2 a line too long, 3 failed, 4 a message
-  too long); framing 2 and code 4 are `Content-Length`'s, which an open's
-  words do not spell yet, so no child Lean opens produces them. One more C
+  frames cross as words, each stream's framing (0 lines, 1 bytes) and for
+  lines their count and lengths, and its end as a code (0 not yet, 1
+  exited, 2 a line too long, 3 failed). Lean opens a `Content-Length`
+  child to hand to a package's crate; a job does not read messages, so
+  `editor-ffi`'s take of a delivery of them, or of a message too long, is
+  that read failing, decided there alone: a child still running has its
+  group killed and is forgotten, its messages stream crosses as bytes with
+  none, and the end is 3, naming what arrived. No delivery crosses with
+  messages. One more C
   function, `editor_ffi_library_start`, which the entry point calls before
   Lean runs, provides the service as `editor-service`'s stream source
   ("Handing a streaming child to a package's crate, as built", below). In Lean a run is
   a request of the job port (`lean/Editor/Process.lean`, `Process.run`),
   with a pure model that scripts commands, and a run that keeps its head
   is `ProcessRequest.runHead`, answered `Process.Head.whole` or
-  `Process.Head.cut`; cancelling a job withdraws its
+  `Process.Head.cut`, and a run that keeps its ends
+  `ProcessRequest.runEnds`, answered `Process.Ends.whole` or
+  `Process.Ends.over`; cancelling a job withdraws its
   wait, which cancels the run in the library and so kills the child. A run
   with a time limit (`Process.runWithin`) is a run here: Lean's adapter
   arms an alarm on the timer service and cancels the run when the alarm
@@ -444,6 +477,20 @@ that holds the process's one process service provides it:
   that have ended are joined at the next session's start. Six or so a
   session, for a handful of sessions. The crate's tests run the same
   session future on a `LocalPool` the test steps on its own thread.
+  For a language server, as built (lsp-diagnostics-runner phase 4),
+  `lsp-service`'s real connector (`Threads<S>`, `packages/lsp/rust/src/lib.rs`)
+  starts two a session too, over the same take-over: `lsp-pull`, which
+  hands each `Content-Length` body the child delivers to the session and
+  drops its standard error, and `lsp-write`, the child's one writer, which
+  frames and writes each message from a channel in the order the session
+  queued them (`src/stream.rs`). It has no session thread: the JSON-RPC
+  connection is a state machine with no thread, channel or clock
+  (`src/session.rs`), run under the service's one lock by whichever thread
+  hands it something (a caller of the C table, the pull, the writer's
+  report), so no caller of the table blocks on a pipe and nothing waits on
+  a future. The crate's tests run the same service on the test's thread,
+  over a connector whose writes land in a vector
+  ([language-servers.md](language-servers.md), "The lsp crate, as built").
 
 **`Content-Length` framing**, which an LSP client needs, is the third
 `Framing` beside `Lines` and `Bytes`, in `editor_service::frame`:
@@ -471,12 +518,20 @@ that holds the process's one process service provides it:
 - Writes stay bytes: the consumer frames what it writes (an ACP line with
   its `\n`, an LSP header and body), and the writer writes every byte.
   Nothing in the service parses JSON.
-- **Reachable from Rust alone, for now.** `Service::open` takes it for
-  either stream, and the port, its fake and its contract cover it; the
-  open's words across the C boundary (framing 0 lines, 1 bytes) and Lean's
-  `Process.Framing` do not spell it yet. A delivery's messages would cross
-  as framing word 2 and a message too long as end code 4 ("Across the
-  boundary", above), which no child Lean opens produces yet.
+- **Opened from Lean, read in Rust** (built by lsp-diagnostics-runner
+  phase 2). `Service::open` takes it for either stream, and the port, its
+  fake and its contract cover it. A Lean job asks for it with
+  `Process.Framing.contentLength`, which crosses as framing word 2 of an
+  open (`editor-ffi`'s `open_of`), and hands the child to a package's
+  crate, which pulls whole message bodies. A job that reads such a child
+  itself gets the child's failure: `editor-ffi`'s take of the delivery
+  kills a child still running and forgets it, and the delivery crosses as
+  failed, naming what arrived ("Across the boundary", above), which Lean
+  decodes as any failed end, as `End.failed`; the process model answers
+  such a read failed and records the child killed too. Echo's linked check, "the crate takes over a
+  Content-Length child a Lean job opened and receives each message whole"
+  (`tests/packages/echo/EchoTest/Linked/Echo/Real/Attach.lean`), pins the
+  hand-off on the real process service.
 
 **What pins it.**
 
@@ -1437,10 +1492,16 @@ built"):
   before anything is reported, so that whoever learns of the window finds
   what draws in it made; it is told the window is closing once, last,
   before the run returns; and a platform that cannot open tells it
-  nothing. The check asks for a close before the run and then leaves the
-  open window alone for a settling time, so a run that an earlier close
-  ends returns with no close asked of it and is refused. It is shown to
-  refuse platforms that break each rule.
+  nothing. The check asks for a close before the run and judges it by the
+  run's idle (`Platform::wait_idle`, the scripted run's park, winit's
+  `AboutToWait` with every request carried out and no close asked), never
+  by time: it asks its own close only once the run is idle, so a run that
+  acts on the earlier close returns with no close asked of it and is
+  refused however late; and after its close a run that returns before it
+  is next idle passes however long that takes, while one still running at
+  that idle is refused. Its bounds are hang guards. The idle does not rule
+  out what the system asks later by itself, such as AppKit's second
+  `terminate:`. It is shown to refuse platforms that break each rule.
 - **The adapter** is `editor-platform-winit`, over winit, pinned exactly
   (`=0.31.0-beta.4`, the newest 0.31 on 2026-11-15; 0.31.0 was not out).
   The gate opens no window, so it covers the adapter's translation, on
@@ -3152,13 +3213,27 @@ better generic primitive, not a feature-specific service.
   the library needs no scheduler of its own. Plain threads and channels are
   the starting point; an async runtime (tokio) would only be justified by
   the number of open pipes.
-- **JSON throughput.** Decided for ACP: an agent's stream is parsed in
-  Rust, by the protocol's SDK in the ACP package's crate, which takes the
+- **JSON throughput.** Decided for both protocols: an agent's stream is
+  parsed in Rust, by the protocol's SDK in the ACP package's crate, and a
+  language server's in Rust too, in the `lsp` package's crate
+  (`lsp-service`; lsp-diagnostics-runner phase 4), each of which takes the
   child's stream over from the process service ("Handing a streaming child
-  to a package's crate, as built"), and Lean gets plain events. A
-  language server's stream is still to decide; the same hand-off, with the
-  `Content-Length` framing built beside it, would let an LSP client do the
-  same.
+  to a package's crate, as built"), and Lean gets plain events. For a
+  language server, because:
+  - `serde_json` into typed messages (`lsp-types`) is much faster than
+    Lean's `Json` parse followed by `fromJson?`, and a server sends a
+    document's diagnostics whole, again and again, while it is edited;
+  - the crate drops or coalesces what Lean need not see before it crosses:
+    a document's diagnostics superseded by newer ones not yet taken, its
+    progress notifications folded into one state event for each change of
+    the session's state, and the answers to withdrawn requests; so a job
+    sees one event for each change of state, not one for each message;
+  - a document's outgoing notices, `didChange`'s bodies among them, are
+    serialised in Rust too, so a large text crosses the boundary once, as
+    plain text.
+
+  [language-servers.md](language-servers.md), "The lsp crate, as built",
+  says what the crate does.
 - **HTTP.** A Lean client, or a small Rust one behind the same pattern.
 - **Backpressure** for a process that outpaces its consumer: answered for
   process output, which is held at its bound by not being read, and for

@@ -31,6 +31,8 @@ import Editor.Floating
 import Editor.Fuzzy
 import Editor.Fuzzy.Model
 import Editor.GeneratedView
+import Editor.InputMethod
+import Editor.InputMethod.Composing
 import Editor.InputScheme
 import Editor.InputScheme.Test
 import Editor.Invocation
@@ -38,6 +40,7 @@ import Editor.Job
 import Editor.Job.Contract
 import Editor.Job.Model
 import Editor.Key.Notation
+import Editor.KeyCapture
 import Editor.Keymap
 import Editor.Language
 import Editor.Layout
@@ -85,6 +88,7 @@ import ModelTest.Check
 import ModelTest.Support.AtPoint
 import ModelTest.Support.Candidates
 import ModelTest.Support.Display
+import ModelTest.Support.InputMethod
 import ModelTest.Support.Modes
 import ModelTest.Support.Switching
 
@@ -97,13 +101,14 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
 `dispatchCommandGivesUpChecks`, `dispatchCommandBreaksOffChecks`,
-`dispatchRunCommandChecks`, `dispatchChecks`, `modeDispatchChecks`,
+`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `wheelChecks`,
+`dispatchChecks`, `modeDispatchChecks`,
 `candidateChecks`, `completionJobChecks`, `directoryChecks`,
 `laterLoopChecks`, `loopFileJobChecks`, `openFilesChecks`,
 `dispatchQuitChecks`, `systemQuitChecks`,
 `searchDecorationChecks`, `viewChecks`, `floatViewChecks`,
 `atPointLoopChecks`, `atPointAskChecks`,
-`atPointByItselfChecks` and `pressedChecks`. `searchDecorationChecks` are of the loop's
+`atPointByItselfChecks`, `pressedChecks` and `inputMethodLoopChecks`. `searchDecorationChecks` are of the loop's
 decorations under the test scheme, and `modeDispatchChecks` of modes in the
 loop. `directoryChecks` also cover the reasking of a source
 (`Editor/Completion/Candidate.lean`) and what the state lists while it is
@@ -3587,14 +3592,409 @@ def dispatchRunCommandChecks : List Check :=
                 ("ab", s!"outer: {Loop.writesInside "writer"}",
                   some (.gaveUp (Loop.writesInside "writer"))) }]
 
+/-- `twoBuffers` with a key capture labelled `menu` on the view `view`, its
+bindings `bindings`, and the focus on `focused`. -/
+def capturedStart (view : ViewId) (bindings : List (String × Invocation))
+    (focused : ViewId := view) : TextM EditorState := do
+  let state ← twoBuffers
+  let (_, state) := state.focusWindow focused
+  let (_, state) :=
+    state.setCapture
+      { view, label := "menu",
+        bindings := bindings.map fun (text, invocation) => (keys text, invocation) }
+  return state
+
+/-- The keys of the key capture checks: the global keymap binds `C-x C-s`
+to `save` and `C-g` to `grab`, each command stamping what it was called
+with (`stamp`); `run`, `toggle` and `close`, which closes its window, are
+commands no global key reaches, and `grab` sets a capture on its window and
+then fails. -/
+def captureKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys [("C-x C-s", invoke "save"), ("C-g", invoke "grab")]
+    [("save", stamp), ("run", stamp), ("toggle", stamp),
+      ("close", fun call => do
+        discard <| call.target.window.id.close
+        return none),
+      ("grab", fun call => do
+        discard <| call.target.window.id.capture "menu" [("x", invoke "run")]
+        throw .badRange)]
+
+/-- The checks of key captures in the loop (`Editor/Loop.lean`, "Key
+captures"), on the editor's models and the test scheme, with keys fed
+through `Loop.step`. -/
+def keyCaptureLoopChecks : List Check :=
+  let menu : List (String × Invocation) :=
+    [("x", invoke "run"), ("- s", invoke "toggle"), ("q", invoke "close")]
+  [{  name :=
+        "while the focused view is captured, a key sequence the global keymap binds runs nothing: each key is said in the echo area as not bound in the capture's label, and the capture holds"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-x C-s") (capturedStart ⟨0⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            scenes.map (·.echo) == #["C-x: not bound in menu", "C-s: not bound in menu"] &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) == some "" &&
+              (loop.state.captureFor? ⟨0⟩).isSome
+          | none => false },
+    { name :=
+        "a key the capture binds runs its invocation with the capture's keys, and the scheme is not stepped: its state is at rest after each key"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "x - s") (capturedStart ⟨0⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "x- s" &&
+              (TestScheme.scheme.pending loop.input).isEmpty &&
+              (TestScheme.scheme.pending loop.atRest).isEmpty
+          | none => false },
+    { name :=
+        "the first key of a two-key binding of the capture is the scene's pending keys, and none once the binding completes"
+      run :=
+        pure (pendingShown captureKeys (presses "- s") (capturedStart ⟨0⟩ menu) == #["-", ""]) },
+    { name :=
+        "a capture of a view that is not focused does not apply: the focused view's keys reach the scheme and run the global binding"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-x C-s") (capturedStart ⟨1⟩ menu ⟨0⟩) with
+          | some (_, scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s" &&
+              scenes.back?.map (·.echo) == some ""
+          | none => false },
+    { name :=
+        "a capture set by a command that then fails is rolled back with the rest of the state: no capture holds, and the next keys reach the scheme"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "C-g C-x C-s") twoBuffers with
+          | some ((loop, _), scenes, model) =>
+            loop.state.capture == none &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s"
+          | none => false },
+    { name :=
+        "once the captured view is closed, by a key of the capture, the capture holds for nothing and the keys of the window focused then reach the scheme"
+      run :=
+        pure <|
+          match dispatched captureKeys (presses "q C-x C-s") (capturedStart ⟨1⟩ menu) with
+          | some ((loop, _), scenes, model) =>
+            loop.state.frame.focused == ⟨0⟩ && (loop.state.captureFor? ⟨1⟩).isNone &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "C-x C-s"
+          | none => false }]
+
+/-- A pointer event at `(x, y)` of the frame, a press of the primary button
+unless `action` and `button` say otherwise. -/
+def pointerEvent (x y : Float) (action : PointerAction := .press)
+    (button : Option Button := some .primary) (modifiers : Modifiers := {}) : Event :=
+  .pointer { action, x, y, button, modifiers }
+
+/-- The command `where` of the pointer checks: it says in the echo area the
+view of its target, the position under the pointer it was called with, or
+`-` for none, and its keys as a key string. -/
+def saysWhere : Dispatched := fun call => do
+  let at_ := (call.pressedAt.map toString).getD "-"
+  message s!"where {call.target.window.id.index} {at_} {Key.notations call.keys}"
+  return none
+
+/-- The keys of the pointer checks: `<PrimaryPress>` and `C-<PrimaryPress>`
+bound to `where` (`saysWhere`), and `fail`, which inserts `boom` at its
+target's cursors and is then refused (`failingAfter`), bound to
+`S-<PrimaryPress>`. -/
+def pointerKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("<PrimaryPress>", invoke "where"), ("C-<PrimaryPress>", invoke "where"),
+      ("S-<PrimaryPress>", invoke "fail")]
+    [("where", saysWhere), ("fail", failingAfter fun call => Loop.insert call.target "boom")]
+
+/-- `windowsUnder 2 Layout.default` with its one buffer holding `hello\nab`
+and the focus on view 1: on the display model's cells of one pixel, view 0
+is at `0,0` and the character at row `r` and column `c` of its text is the
+pixel `(c, r)`, and view 1 is at `x` 320. -/
+def pointedStart : TextM EditorState := do
+  let state ← windowsUnder 2 Layout.default
+  let some buffer := state.buffer? ⟨0⟩ | throw .noSuchText
+  buffer.text.insert 0 "hello\nab"
+  return (state.focusWindow ⟨1⟩).2
+
+/-- `tallState` scrolled: its one window's scroll anchor at line 80, at 320,
+and its cursor at line 90, at 360, which the follow keeps shown, so a scene
+draws line 80 on row 0. Each line is four bytes, so on the display model's
+cells of one pixel the character at row `r` and column `c` of the view is
+the pixel `(c, r)` and the position `320 + 4r + c`. -/
+def scrolledStart : TextM EditorState := do
+  let state ← tallState
+  let text ← createText hundredLines
+  let scroll ← text.mark (.anchor { offset := 320, bias := .before })
+  let selection ← text.mark (.selection { ranges := #[⟨360, 360⟩] })
+  let history ← UndoTree.over text
+  return { state with
+      buffers := #[some { name := EditorState.scratchName, text, history }]
+      windows := #[{ id := ⟨0⟩, buffer := ⟨0⟩, scroll, selection }] }
+
+/-- The echo area of the last scene of a run of the pointer checks. -/
+def lastEcho
+    (run :
+      Option ((TestLoop × Array (Loop.Stepped TestScheme.scheme)) × Array Scene × EditorModel)) :
+    Option String :=
+  run.bind fun (_, scenes, _) => scenes.back?.map (·.echo)
+
+/-- Whether the last event of `events`, fed after the others from `start`
+under `keys`, `pointerKeys` unless others are given, ran nothing: the
+loop's state and the scheme's state are as the events before it left them,
+the echo area says what it said, and it published one scene. -/
+def pointerRanNothing (start : TextM EditorState) (events : List Event)
+    (keys : Loop.Keys TestScheme.scheme := pointerKeys) : Bool :=
+  match dispatched keys events.dropLast start, dispatched keys events start with
+  | some ((before, _), scenes, _), some ((after, _), more, _) =>
+    let input (loop : TestLoop) : TestScheme.State × TestScheme.State := (loop.input, loop.atRest)
+    after.state == before.state && decide (input after = input before) &&
+      more.size == scenes.size + 1 &&
+      more.back?.map (·.echo) == scenes.back?.map (·.echo)
+  | _, _ => false
+
+/-- The checks of a pointer press in the loop (`Editor/Loop.lean`, "A
+pointer press"), on the editor's models and the test scheme, whose keymap
+binds `<PrimaryPress>`: which press is stepped as the key, for which view,
+with which position, and every press that is dropped. Each run publishes
+once (`pressF5`) before its press, so the last scene names the text it is
+pressed on. -/
+def pointerPressChecks : List Check :=
+  [{  name :=
+        "a primary press over view 0's text while view 1 is focused runs the binding of <PrimaryPress> with view 0's window as its target and the position under the pointer, and the loop focuses nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5, pointerEvent 2.0 0.0] pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "where 0 2 <PrimaryPress>" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name :=
+        "a press past a line's end is at that line's end, and one over view 1's text runs with view 1 as the target"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 9.0 1.0] pointedStart) ==
+              some "where 0 8 <PrimaryPress>" &&
+            lastEcho (dispatched pointerKeys [pressF5, pointerEvent 322.0 0.0] pointedStart) ==
+              some "where 1 2 <PrimaryPress>") },
+    { name :=
+        "a press in a window scrolled to line 80 is read from its scroll anchor: one at (2, 1), row 1 and column 2 of the view, is on line 81's last `1`, at 326"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 2.0 1.0] scrolledStart) ==
+            some "where 0 326 <PrimaryPress>") },
+    { name := "a press at (2.9, 0.5) is in the pixel (2, 0): the same call as a press at (2, 0)"
+      run :=
+        pure
+          (lastEcho (dispatched pointerKeys [pressF5, pointerEvent 2.9 0.5] pointedStart) ==
+            some "where 0 2 <PrimaryPress>") },
+    { name := "a primary press with control held is stepped as C-<PrimaryPress>"
+      run :=
+        pure
+          (lastEcho
+              (dispatched pointerKeys
+                [pressF5, pointerEvent 2.0 0.0 (modifiers := { control := true })] pointedStart) ==
+            some "where 0 2 C-<PrimaryPress>") },
+    { name :=
+        "a press whose command is refused after it edits is rolled back, with the refusal in the echo area, as for a key"
+      run :=
+        pure <|
+          match
+            dispatched pointerKeys [pressF5, pointerEvent 2.0 0.0 (modifiers := { shift := true })]
+              pointedStart with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.map fun scene => scene.echo.startsWith "fail: refused") == some true &&
+              (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) ==
+                some "hello\nab" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name :=
+        "a secondary press, a primary release, a drag and a wheel run nothing, leave the loop's state and the scheme's as they were, and publish one scene each"
+      run :=
+        pure
+          ([pointerEvent 2.0 0.0 (button := some .secondary), pointerEvent 2.0 0.0 .release,
+                pointerEvent 2.0 0.0 .drag, pointerEvent 2.0 0.0 (.wheel (.lines 0.0 1.0)) none,
+                pointerEvent (-0.5) 0.0].all
+            fun event => pointerRanNothing pointedStart [pressF5, event]) },
+    { name := "a press on a window's status row, on the divider and outside the frame runs nothing"
+      run :=
+        pure
+          ([pointerEvent 2.0 478.0, pointerEvent 318.0 3.0, pointerEvent 700.0 3.0].all fun event =>
+            pointerRanNothing pointedStart [pressF5, event]) },
+    { name := "a press inside the tab bar's view runs nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5] threeTabs with
+          | some ((loop, _), _, _) =>
+            match loop.state.tabBarRect? with
+            | some bar =>
+              pointerRanNothing threeTabs
+                [pressF5,
+                  pointerEvent (Float.ofNat (bar.x + 2)) (Float.ofNat (bar.y + bar.height / 2))]
+            | none => false
+          | none => false },
+    { name :=
+        "while a prompt is open, a press over the minibuffer's view and one over a window's text run nothing"
+      run :=
+        pure <|
+          match dispatched pointerKeys [pressF5] (promptedOver "x") with
+          | some ((loop, _), _, _) =>
+            match loop.state.minibufferView?.bind loop.state.rect? with
+            | some rect =>
+              pointerRanNothing (promptedOver "x")
+                  [pressF5, pointerEvent (Float.ofNat (rect.x + 1)) (Float.ofNat rect.y)] &&
+                pointerRanNothing (promptedOver "x") [pressF5, pointerEvent 0.0 0.0]
+            | none => false
+          | none => false },
+    { name :=
+        "while a key capture holds for the focused view, a press over another window runs nothing"
+      run :=
+        pure
+          (pointerRanNothing (capturedStart ⟨0⟩ [("x", invoke "run")])
+            [pressF5, pointerEvent 322.0 0.0]) }]
+
+/-- A wheel at `(x, y)` of the frame that turned `delta`, with `modifiers`
+held. -/
+def wheelEvent (x y : Float) (delta : WheelDelta) (modifiers : Modifiers := {}) : Event :=
+  .pointer { action := .wheel delta, x, y, button := none, modifiers }
+
+/-- The command `where` of the wheel checks: it says in the echo area the
+view of its target, the rows a wheel turned or `-` for none, the position
+under the pointer or `-` for none, and its keys as a key string. -/
+def saysWheeled : Dispatched := fun call => do
+  let rows := (call.wheelRows.map toString).getD "-"
+  let at_ := (call.pressedAt.map toString).getD "-"
+  message s!"wheel {call.target.window.id.index} {rows} {at_} {Key.notations call.keys}"
+  return none
+
+/-- The keys of the wheel checks: `<WheelDown>`, `<WheelUp>` and
+`C-<WheelDown>` bound to `where` (`saysWheeled`). -/
+def wheelKeys : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("<WheelDown>", invoke "where"), ("<WheelUp>", invoke "where"),
+      ("C-<WheelDown>", invoke "where")]
+    [("where", saysWheeled)]
+
+/-- The pixel remainders the loop keeps after a run of the wheel checks, by
+view index. -/
+def wheelKept
+    (run :
+      Option ((TestLoop × Array (Loop.Stepped TestScheme.scheme)) × Array Scene × EditorModel)) :
+    Option (List (Nat × Float)) :=
+  run.map fun ((loop, _), _, _) => loop.wheel.toList.map fun (view, pixels) => (view.index, pixels)
+
+/-- The checks of a wheel in the loop (`Editor/Loop.lean`, "A wheel"), on
+the editor's models and the test scheme, whose keymap binds the wheel's
+keys, over `pointedStart`, whose views are at `x` 0 and 320 on the display
+model's cells of one pixel, so a text row is one pixel tall once a scene is
+published (`pressF5`): which key a wheel is stepped as, for which view, with
+how many rows, the remainder a trackpad's pixels keep and what clears it,
+and every wheel that is dropped. -/
+def wheelChecks : List Check :=
+  [{  name :=
+        "a notch down over the focused view runs the binding of <WheelDown> with that view's window as its target and three rows, and no position"
+      run :=
+        pure <|
+          match
+            dispatched wheelKeys [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 (-1.0))]
+              pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "wheel 1 3 - <WheelDown>" &&
+              loop.state.frame.focused == ⟨1⟩
+          | none => false },
+    { name := "a notch up runs <WheelUp>, and with Keys.wheelRows of 5 a notch is five rows"
+      run :=
+        pure
+          (lastEcho
+                (dispatched wheelKeys [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 1.0)]
+                  pointedStart) ==
+              some "wheel 1 3 - <WheelUp>" &&
+            lastEcho
+                (dispatched { wheelKeys with wheelRows := 5 }
+                  [pressF5, wheelEvent 322.0 3.0 (.lines 0.0 (-1.0))] pointedStart) ==
+              some "wheel 1 5 - <WheelDown>") },
+    { name :=
+        "a wheel over the unfocused view 0 runs with view 0 as its target and the focus left on view 1, and so does one over view 0's status row"
+      run :=
+        pure <|
+          match
+            dispatched wheelKeys [pressF5, wheelEvent 2.0 3.0 (.lines 0.0 (-1.0))] pointedStart with
+          | some ((loop, _), scenes, _) =>
+            scenes.back?.map (·.echo) == some "wheel 0 3 - <WheelDown>" &&
+              loop.state.frame.focused == ⟨1⟩ &&
+              lastEcho
+                  (dispatched wheelKeys [pressF5, wheelEvent 2.0 478.0 (.lines 0.0 (-1.0))]
+                    pointedStart) ==
+                some "wheel 0 3 - <WheelDown>"
+          | none => false },
+    { name := "a wheel with control held is stepped as C-<WheelDown>"
+      run :=
+        pure
+          (lastEcho
+              (dispatched wheelKeys
+                [pressF5, wheelEvent 2.0 3.0 (.lines 0.0 (-1.0)) { control := true }]
+                pointedStart) ==
+            some "wheel 0 3 - C-<WheelDown>") },
+    { name :=
+        "pixels under a row run nothing and are kept for their view; one more that passes a row runs with one row and keeps what is left"
+      run :=
+        pure <|
+          let under :=
+            [pressF5, wheelEvent 2.0 3.0 (.pixels 0.0 (-0.25)),
+              wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))]
+          let past := under ++ [wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))]
+          pointerRanNothing pointedStart under.dropLast wheelKeys &&
+            pointerRanNothing pointedStart under wheelKeys &&
+            wheelKept (dispatched wheelKeys under pointedStart) == some [(0, 0.75)] &&
+            lastEcho (dispatched wheelKeys past pointedStart) == some "wheel 0 1 - <WheelDown>" &&
+            wheelKept (dispatched wheelKeys past pointedStart) == some [(0, 0.25)] },
+    { name :=
+        "a key clears every remainder, and so does a line wheel; the remainders of two views are kept apart"
+      run :=
+        pure <|
+          let part := wheelEvent 2.0 3.0 (.pixels 0.0 (-0.5))
+          wheelKept (dispatched wheelKeys [pressF5, part, pressF5] pointedStart) == some [] &&
+            wheelKept
+                (dispatched wheelKeys [pressF5, part, wheelEvent 322.0 3.0 (.lines 0.0 1.0)]
+                  pointedStart) ==
+              some [] &&
+            wheelKept
+                (dispatched wheelKeys [pressF5, part, wheelEvent 322.0 3.0 (.pixels 0.0 0.25)]
+                  pointedStart) ==
+              some [(0, 0.5), (1, -0.25)] },
+    { name := "a wheel that turns only across runs nothing"
+      run :=
+        pure
+          ([wheelEvent 2.0 3.0 (.pixels 20.0 0.0), wheelEvent 2.0 3.0 (.lines 1.0 0.0)].all
+            fun event => pointerRanNothing pointedStart [pressF5, event] wheelKeys) },
+    { name :=
+        "a wheel on the divider, outside the frame, inside the tab bar's view, while a prompt is open and while a key capture holds runs nothing"
+      run :=
+        pure <|
+          let down := WheelDelta.lines 0.0 (-1.0)
+          ([wheelEvent 318.0 3.0 down, wheelEvent 700.0 3.0 down, wheelEvent (-1.0) 3.0 down].all
+              fun event => pointerRanNothing pointedStart [pressF5, event] wheelKeys) &&
+            (match dispatched wheelKeys [pressF5] threeTabs with
+            | some ((loop, _), _, _) =>
+              match loop.state.tabBarRect? with
+              | some bar =>
+                pointerRanNothing threeTabs
+                  [pressF5,
+                    wheelEvent (Float.ofNat (bar.x + 2)) (Float.ofNat (bar.y + bar.height / 2))
+                      down]
+                  wheelKeys
+              | none => false
+            | none => false) &&
+            pointerRanNothing (promptedOver "x") [pressF5, wheelEvent 0.0 0.0 down] wheelKeys &&
+            pointerRanNothing (capturedStart ⟨0⟩ [("x", invoke "run")])
+              [pressF5, wheelEvent 322.0 0.0 down] wheelKeys }]
+
 /-- The checks of key dispatch in the loop (`Editor/Loop.lean`), on the
 editor's models: keys through the scheme and the commands they run,
 rollback, the interrupt, the slow-command log, a command's state requests,
 what the loop gives up after a command, a command that gives up, a command
 that breaks off, a command that has another run inside it, the scheme's
 notice of a closed view, undo from a command, what a command is told of
-its view, and the key hints: what they list, when and where they are
-shown, and the pending keys' segment. -/
+its view, the key hints: what they list, when and where they are
+shown, and the pending keys' segment, a pointer press and a wheel. -/
 def dispatchChecks : List Check :=
   dispatchKeyChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++ dispatchSlowChecks ++
     dispatchStateChecks ++
@@ -3608,7 +4008,10 @@ def dispatchChecks : List Check :=
     dispatchCommandBreaksOffChecks ++
     dispatchRunCommandChecks ++
     dispatchHintChecks ++
-    keyHintLoopChecks
+    keyHintLoopChecks ++
+    keyCaptureLoopChecks ++
+    pointerPressChecks ++
+    wheelChecks
 
 /-- What a step of the mode dispatch checks is handed: the active keymaps
 `registry` makes for the test scheme from the loop's state, and, for every
@@ -5190,7 +5593,8 @@ ask for the theme `second` to be loaded, which the loop is told is
 registered: `pick` (`p`), and `pick-then-fail` (`k`), which asks and is then
 refused. Two ask for all of it at once, a cancel of the key `k`, `other` to
 be run after it, a reload and the theme `second`: `ask-all` (`a`), and
-`ask-all-then-fail` (`b`), which asks and is then refused. -/
+`ask-all-then-fail` (`b`), which asks and is then refused. And `discard`
+(`d`) asks the editor to quit discarding (`forceQuit`). -/
 def quitKeys : Loop.Keys TestScheme.scheme :=
   {
     dispatchKeys
@@ -5200,7 +5604,7 @@ def quitKeys : Loop.Keys TestScheme.scheme :=
         ("C-l t", invoke "hand-leave-other"), ("C-l r", invoke "again"),
         ("C-l g", invoke "again-then-fail"), ("C-l p", invoke "pick"),
         ("C-l k", invoke "pick-then-fail"), ("C-l a", invoke "ask-all"),
-        ("C-l b", invoke "ask-all-then-fail")]
+        ("C-l b", invoke "ask-all-then-fail"), ("C-l d", invoke "discard")]
       [(FileJobs.openFileCommand, fun call => do
           Opener.openCommand call
           return none),
@@ -5233,7 +5637,10 @@ def quitKeys : Loop.Keys TestScheme.scheme :=
         ("ask-all", fun call => do
           askAll call
           return none),
-        ("ask-all-then-fail", failingAfter askAll)] with
+        ("ask-all-then-fail", failingAfter askAll),
+        ("discard", fun _ => do
+          forceQuit
+          return none)] with
     registered := { themeNames := #["second"] } }
 
 /-- A driver of the quit checks over the files `files`, with the file
@@ -5266,6 +5673,34 @@ def dispatchQuitChecks : List Check :=
               left.stopped &&
               left.loop.state.quitting &&
               left.model.display.scenes.size == other.model.display.scenes.size + 2 },
+    { name :=
+        "a command that asks to quit discarding with a file's buffer modified: the step publishes a scene, the last, and says stop; the driver has stopped, no save was started and the file's bytes are as loaded"
+      run :=
+        pure <|
+          match quitDriver with
+          | none => false
+          | some driver =>
+            let (edited, _) := fedTo driver [.commit "x"]
+            let (left, steps) := fedTo edited (presses "C-l d")
+            (showing edited).map (·.buffer.isModified) == some true &&
+              next steps == #[some .continue, some .stop] &&
+              left.stopped &&
+              left.pending.isEmpty &&
+              left.model.display.scenes.size == edited.model.display.scenes.size + 2 &&
+              bytesOf left path == some (FileModel.encode FileCases.noteText) },
+    { name :=
+        "asked to quit discarding while a save is in flight: the step says stop at once and the driver has stopped, with the save's job still pending"
+      run :=
+        pure <|
+          match quitDriver with
+          | none => false
+          | some driver =>
+            let (saving, _) := fedTo driver ([.commit "x"] ++ presses "C-o w")
+            let (left, steps) := fedTo saving (presses "C-l d")
+            saving.pending.size == 1 && !saving.stopped &&
+              next steps == #[some .continue, some .stop] &&
+              left.stopped &&
+              left.pending.size == 1 },
     { name :=
         "a command that asks the editor to quit and is then refused says continue, and the state is not asked to quit"
       run :=
@@ -7081,5 +7516,431 @@ def pressedChecks : List Check :=
               report pressedMark == markedReport &&
               shownOf pressedX == "x|x foo" &&
               shownOf pressedX == shownOf typedX }]
+
+/-- The chord a command of the input-method checks was handed: the one key
+its call carries. -/
+def handedKey (call : Call) : Key :=
+  call.keys.headD { logical := .unidentified }
+
+/-- `toy`, the input method of the loop's input-method checks, as fixed
+answers to each key, whatever it is composing: `\` composes `\`, `t`
+composes `\t` with guidance, `b` commits `β` and composes `b`, `x` commits
+`α` and hands `x` on, `y` hands `y` on, `C-n` composes with the preedit
+`\ 2`, any other printable key commits what it prints, and any other key is
+handed on. -/
+def toy (key : Key) : InputMethod.Outcome :=
+  match key.printed? with
+  | some "\\" => { state := some (.str "\\"), preedit := "\\" }
+  | some "t" => { state := some (.str "\\t"), preedit := "\\t", guidance := "\\t [1/1] 1.τ" }
+  | some "b" => { state := some (.str "b"), preedit := "b", commit := "β" }
+  | some "x" => { state := none, commit := "α", handOn := true }
+  | some "y" => { state := none, handOn := true }
+  | some text => { state := none, commit := text }
+  | none =>
+    if key.chord == keyOf "C-n" then { state := some (.str "page"), preedit := "\\ 2" }
+    else { state := none, handOn := true }
+
+/-- A command under `input-method-key` of the input-method checks: it
+answers the key it is handed with `answer` (`InputMethod.compose`). -/
+def answering (answer : Key → InputMethod.Outcome) : Dispatched := fun call => do
+  InputMethod.compose (answer (handedKey call))
+  return none
+
+/-- The command `self-insert` of the input-method checks: it replaces what
+the selection covers with its argument. -/
+def typing : Dispatched := fun call => do
+  if let .str text :: _ := call.arguments then
+    Loop.insert call.target text
+  return none
+
+/-- `keys` with `typing` under `self-insert`, and `method` under
+`input-method-key` when there is one. -/
+def withMethod {scheme : InputScheme} (keys : Loop.Keys scheme)
+    (method : Option Dispatched := some (answering toy)) : Loop.Keys scheme :=
+  { keys with
+    command? := fun name =>
+      if name == InputMethod.keyCommand then method
+      else if name == "self-insert" then some typing else keys.command? name }
+
+/-- The keys of the input-method checks under the test scheme: `\`, `C-n`
+and `C-x C-f` bound to `stamp`, `y` to `second`, and the commands `other`
+(split and focus the new window), `off` (turn the method off in the
+buffer), `noop` and `second` (six text requests, a job `second` started,
+then broken off). -/
+def methodBase : Loop.Keys TestScheme.scheme :=
+  dispatchKeys
+    [("\\", invoke "stamp"), ("C-n", invoke "stamp"), ("C-x C-f", invoke "stamp"),
+      ("y", invoke "second")]
+    [("stamp", stamp),
+      ("other", fun call => do
+        discard <| (← splitting call).focus
+        return none),
+      ("off", fun call => do
+        discard <| call.target.window.buffer.setValue InputMethod.bufferLocal .null
+        return none),
+      ("noop", fun _ => pure none),
+      ("second", fun call => do
+        discard <| asking 6 false call
+        discard <| startJob "second"
+        breakOff "halted")]
+
+/-- A driver of the input-method checks over the initial state, handed
+`keys`, with the method `test` on in its buffer when `on` says. -/
+def methodDriver {scheme : InputScheme} (keys : Loop.Keys scheme) (on : Bool := true) :
+    Option (Loop.Driver scheme) :=
+  (Loop.Driver.over keys (fun _ => none)
+      (do
+        let state ← EditorState.initial ⟨640, 480⟩
+        return if on then methodOn state else state)
+      editorModel).toOption
+
+/-- What the buffer of view 0 of `driver` holds in its text model. -/
+def methodText {scheme : InputScheme} (driver : Loop.Driver scheme) : Option String := do
+  let buffer ← driver.loop.state.buffer? ⟨0⟩
+  (driver.model.texts.texts[buffer.text.index]?).join.map (·.contents)
+
+/-- The last scene `driver` published. -/
+def lastShown {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Scene :=
+  driver.model.display.scenes.back?
+
+/-- `driver` fed `events`, in order. -/
+def eventsFed {scheme : InputScheme} (driver : Loop.Driver scheme) (events : List Event) :
+    Loop.Driver scheme :=
+  events.foldl (fun driver event => (driver.feed { event, stamp := 0 }).1) driver
+
+/-- The composition of `toy` after `\`, in view 0. -/
+def toyComposing : InputMethod.Composing :=
+  { view := ⟨0⟩, state := .str "\\" }
+
+/-- The input method of the cursor checks, as fixed answers: `<` commits
+`⟨⟩` leaving the cursor 1 character back, `a` does the same and hands `a`
+on, and any other key is handed on. -/
+def bracketing (key : Key) : InputMethod.Outcome :=
+  match key.printed? with
+  | some "<" => { state := none, commit := "⟨⟩", cursorBack := 1 }
+  | some "a" => { state := none, commit := "⟨⟩", cursorBack := 1, handOn := true }
+  | _ => { state := none, handOn := true }
+
+/-- The keys of the cursor checks under the test scheme: `C-c c`
+(`cursors`) types `ab` and leaves two cursors, before `a` and before `b`,
+and `C-c r` (`read-only`) makes the buffer read-only. -/
+def bracketBase : Loop.Keys TestScheme.scheme :=
+  dispatchKeys [("C-c c", invoke "cursors"), ("C-c r", invoke "read-only")]
+    [("cursors", fun call => do
+        Loop.insert call.target "ab"
+        call.target.select { ranges := #[⟨0, 0⟩, ⟨1, 1⟩] }
+        return none),
+      ("read-only", fun call => do
+        discard <| call.target.window.buffer.setReadOnly true
+        return none)]
+
+/-- The checks of the input-method stage in the loop (`Editor/Loop.lean`,
+"Input methods"): which keys go to the method, what the loop does with its
+answer, how the operating system's input method and the reconciler drop a
+composition, and what the step hands back. The method is `toy`, a command
+written here, so nothing of the package that ships is run. -/
+def inputMethodLoopChecks : List Check :=
+  let fed (keys : Loop.Keys TestScheme.scheme) (text : String) (on : Bool := true) :
+    Option TestDriver := (methodDriver keys on).map (keysFed · text)
+  [{  name :=
+        "a key routed to the input method steps no scheme and edits no buffer: with \\ bound to a command, typing \\ runs the method, the scene's preedit is the method's \\, the buffer holds nothing and the method composes in the focused view"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\" with
+          | none => false
+          | some driver =>
+            methodText driver == some "" &&
+              (lastShown driver).map (·.preedit) == some (some "\\") &&
+              driver.loop.state.composing == some toyComposing &&
+              driver.loop.state.composed.isNone &&
+              driver.model.display.scenes.size == 1 },
+    { name :=
+        "the method's command is called with the method's name as its argument and the key as its keys"
+      run :=
+        pure <|
+          let saying : Dispatched := fun call => do
+            InputMethod.compose { state := none, guidance := calledWith call }
+            return none
+          match fed (withMethod methodBase (some saying)) "a" with
+          | none => false
+          | some driver => (lastShown driver).map (·.echo) == some "test a" },
+    { name :=
+        "a method's commit is inserted and told to the scheme in both its states, and the preedit is set after it: b commits β and composes b, and the scene shows β with the preedit b"
+      run :=
+        pure <|
+          match
+            (methodDriver (withMethod ({} : Loop.Keys (telling true)))).map (keysFed · "\\ b") with
+          | none => false
+          | some driver =>
+            let input : TestScheme.State × List (ViewId × String) := driver.loop.input
+            let atRest : TestScheme.State × List (ViewId × String) := driver.loop.atRest
+            methodText driver == some "β" && input.2 == [(⟨0⟩, "β")] && atRest.2 == [(⟨0⟩, "β")] &&
+              driver.model.display.scenes.map (·.preedit) == #[some "\\", some "b"] &&
+              driver.loop.state.composing == some { view := ⟨0⟩, state := .str "b" } },
+    { name :=
+        "a method's guidance is in the echo area of the step's scene, and the next key's step clears it"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ t \\" with
+          | none => false
+          | some driver => driver.model.display.scenes.map (·.echo) == #["", "\\t [1/1] 1.τ", ""] },
+    { name :=
+        "a key the method hands on is stepped through the scheme in the same step, with one scene: C-x while composing ends the composition and leaves C-x pending"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ C-x" with
+          | none => false
+          | some driver =>
+            driver.model.display.scenes.size == 2 &&
+              (lastShown driver).map (fun scene => (scene.pending, scene.preedit)) ==
+                some ("C-x", none) &&
+              driver.loop.state.composing.isNone &&
+              methodText driver == some "" },
+    { name :=
+        "a key capture of the focused view takes its keys ahead of the method: with the method on and a capture binding x, x runs the capture's invocation, nothing is committed and nothing composes"
+      run :=
+        pure <|
+          let start : TextM EditorState := do
+            return methodOn (← capturedStart ⟨0⟩ [("x", invoke "run")])
+          match dispatched (withMethod captureKeys) (presses "x") start with
+          | some ((loop, _), scenes, model) =>
+            (scenes.back?.bind fun scene => scene.views[0]?.bind (shownText model)) == some "x" &&
+              loop.state.composing.isNone &&
+              (scenes.back?.map (·.preedit)) == some none
+          | none => false },
+    { name :=
+        "no key goes to the method when the buffer has none on: \\ runs the command it is bound to, and a turns off typed a"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\" (on := false),
+            (methodDriver (withMethod methodBase)).map fun driver =>
+              keysFed
+                { driver with
+                  loop := { driver.loop with state := methodOn driver.loop.state .null } }
+                "a" with
+          | some unset, some off =>
+            methodText unset == some "\\" && unset.loop.state.composing.isNone &&
+              methodText off == some "a" &&
+              off.loop.state.composing.isNone
+          | _, _ => false },
+    { name :=
+        "no key goes to the method where the scheme reports the view takes no text, nor while the scheme has keys pending, nor with no command registered under input-method-key"
+      run :=
+        pure <|
+          let deaf := (methodDriver (withMethod (switchingKeys []))).map (keysFed · "C-d \\")
+          match deaf, fed (withMethod methodBase) "C-x \\",
+            fed (withMethod methodBase none) "\\" with
+          | some deaf, some pending, some unregistered =>
+            methodText deaf == some "\\" && deaf.loop.state.composing.isNone &&
+              pending.loop.state.composing.isNone &&
+              (lastShown pending).map (·.preedit) == some none &&
+              methodText unregistered == some "\\" &&
+              unregistered.loop.state.composing.isNone
+          | _, _, _ => false },
+    { name :=
+        "a key that prints nothing goes to the scheme while the method composes nothing, and to the method while it composes: C-n runs its command at rest, and pages after \\"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "C-n", fed (withMethod methodBase) "\\ C-n" with
+          | some atRest, some composing =>
+            methodText atRest == some "C-n" && atRest.loop.state.composing.isNone &&
+              methodText composing == some "" &&
+              (lastShown composing).map (·.preedit) == some (some "\\ 2")
+          | _, _ => false },
+    { name :=
+        "a method's command that gives up drops the key: the composition is as it was, the scheme is not stepped, and the echo area says why"
+      run :=
+        pure <|
+          let quitting : Dispatched := fun call => do
+            InputMethod.compose (toy (handedKey call))
+            if handedKey call == keyOf "t" then
+              giveUp "no table"
+            return none
+          match fed (withMethod methodBase (some quitting)) "\\ t" with
+          | none => false
+          | some driver =>
+            driver.loop.state.composing == some toyComposing &&
+              driver.loop.state.preedit == some "\\" &&
+              driver.loop.state.echo == "input-method-key: no table" &&
+              methodText driver == some "" },
+    { name :=
+        "an event of the system's input method drops the method's composition first: a preedit replaces the method's and clears its guidance, and a commit is inserted with nothing of the composition"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\ t", fed (withMethod methodBase) "\\" with
+          | some guided, some composing =>
+            let preedited := eventsFed guided [.preedit "k"]
+            let committed := eventsFed composing [.commit "か"]
+            preedited.loop.state.composing.isNone && preedited.loop.state.preedit == some "k" &&
+              (lastShown preedited).map (·.echo) == some "" &&
+              committed.loop.state.composing.isNone &&
+              committed.loop.state.preedit == none &&
+              methodText committed == some "か"
+          | _, _ => false },
+    { name :=
+        "the system turning composition off leaves the method's composition and its preedit, and still clears a preedit of the system's own"
+      run :=
+        pure <|
+          match fed (withMethod methodBase) "\\", methodDriver (withMethod methodBase) with
+          | some composing, some driver =>
+            let disabled := eventsFed composing [.compositionDisabled]
+            let system := eventsFed driver [.preedit "k", .compositionDisabled]
+            disabled.loop.state.composing == some toyComposing &&
+              (lastShown disabled).map (·.preedit) == some (some "\\") &&
+              system.loop.state.preedit == none
+          | _, _ => false },
+    { name :=
+        "the publish drops the method's composition and the preedit it owns when its view is no longer focused, when the view stops taking text and when the buffer's method is turned off; a command that changes none of them keeps both"
+      run :=
+        pure <|
+          let gone {scheme : InputScheme} (driver : Loop.Driver scheme) : Bool :=
+            driver.loop.state.composing.isNone && driver.loop.state.preedit == none &&
+              (lastShown driver).map (·.preedit) == some none
+          match fed (withMethod methodBase) "\\",
+            (methodDriver (withMethod (switchingKeys []))).map (keysFed · "\\") with
+          | some composing, some switched =>
+            let noop := eventsFed composing [.menu "noop"]
+            gone (eventsFed composing [.menu "other"]) &&
+              gone (eventsFed composing [.menu "off"]) &&
+              gone (eventsFed switched [.menu "deafen"]) &&
+              noop.loop.state.composing == some toyComposing &&
+              (lastShown noop).map (·.preedit) == some (some "\\")
+          | _, _ => false },
+    { name :=
+        "under a scheme that reports an insert session, the method's commits in the session are in its one undo step: one undo after C-b a \\ x C-e leaves the buffer empty, where with no session it leaves the first commit"
+      run :=
+        pure <|
+          let typed (text : String) :=
+            (methodDriver (withMethod (switchingKeys []))).map (keysFed · text)
+          match typed "C-b a \\ x C-e", typed "a \\ x" with
+          | some session, some plain =>
+            methodText session == some "aαx" && methodText (atPointUndone session) == some "" &&
+              methodText plain == some "aαx" &&
+              methodText (atPointUndone plain) == some "a"
+          | _, _ => false },
+    { name :=
+        "keys the reserved keys invocation presses are fed to the scheme and never to the method: pressing \\ runs the command it is bound to while the method is on"
+      run :=
+        pure <|
+          match methodDriver (withMethod methodBase) with
+          | none => false
+          | some driver =>
+            let pressed := pressing driver "\\"
+            methodText pressed == some "\\" && pressed.loop.state.composing.isNone },
+    { name :=
+        "a method's commit that ends in a trigger character of the buffer's at-point chain runs at-point-triggered next, as a system's commit of that text does: the routed step hands back the triggered invocation, and the session of dots opens"
+      run :=
+        pure <|
+          match atPointDriverUnder (withMethod atPointKeys) "|" #["dots"] [dotsAtPoint] with
+          | none => false
+          | some driver =>
+            let driver :=
+              { driver with loop := { driver.loop with state := methodOn driver.loop.state } }
+            let typed := keysFed driver "C-b a"
+            let (dotted, steps) := atPointSteps typed "."
+            typed.loop.state.atPoint.isNone &&
+              (steps[0]?).any
+                (·.answered.contains
+                  { command := Completion.AtPoint.triggeredCommand, arguments := [.str "."] }) &&
+              dotted.loop.state.atPoint.map (·.source) == some "dots" &&
+              atPointText dotted == some "a." },
+    { name :=
+        "a key the method takes and commits nothing for withdraws the pause a typed key armed: after the method's a armed it, \\ hands back a disarm and the driver holds no pause"
+      run :=
+        pure <|
+          match atPointDriverUnder (withMethod atPointKeys) "alpha |" #["later"] [] with
+          | none => false
+          | some driver =>
+            let driver :=
+              { driver with loop := { driver.loop with state := methodOn driver.loop.state } }
+            let typed := keysFed driver "C-b a"
+            let (composing, steps) := atPointSteps typed "\\"
+            typed.armed.size == 1 && (steps[0]?).map (·.pause) == some .disarm &&
+              composing.armed.isEmpty &&
+              composing.loop.state.composing.isSome },
+    { name :=
+        "a routed step reports what a key or a commit reports: a key the method takes with nothing committed typed nothing, a commit typed its text, and a key it hands on typed what the scheme's step typed, so after \\, x commits α, hands x on, reports x, and the buffer holds αx"
+      run :=
+        pure <|
+          match methodDriver (withMethod methodBase) with
+          | none => false
+          | some driver =>
+            let (composing, took) := atPointSteps driver "\\"
+            let (_, committed) := atPointSteps driver "a"
+            let (after, handed) := atPointSteps composing "x"
+            (took[0]?).map (·.key) == some (some (⟨0⟩, none)) &&
+              (committed[0]?).map (·.key) == some (some (⟨0⟩, some "a")) &&
+              (handed[0]?).map (·.key) == some (some (⟨0⟩, some "x")) &&
+              methodText after == some "αx" },
+    { name :=
+        "a step whose method hands its key on keeps both commands' outputs: the method's job start and slow log before the scheme command's, and the scheme command's ending"
+      run :=
+        pure <|
+          let first : Dispatched := fun call => do
+            discard <| asking 6 false call
+            discard <| startJob "first"
+            InputMethod.compose (toy (handedKey call))
+            return none
+          let keys :=
+            { withMethod methodBase (some first) with
+              slowAfter := 50
+              registered := { methodBase.registered with jobs := fun _ => true } }
+          match
+            dispatched keys (presses "y") (start := do
+              return methodOn (← EditorState.initial ⟨640, 480⟩)) (model :=
+              { editorModel with watch := { clock := 1000, pace := 10 } }) with
+          | some ((_, steps), _, _) =>
+            (steps[0]?).any fun step =>
+              step.starts.map (·.name) == #["first", "second"] &&
+                step.log ==
+                  #["slow command: input-method-key took 60 ms",
+                    "slow command: second took 60 ms"] &&
+                step.ended == some (.brokeOff "halted")
+          | none => false },
+    { name :=
+        "a method's command that asks for a store to be written is given up: nothing is written or committed, the key is not handed on, and the echo area says the method's command cannot write"
+      run :=
+        pure <|
+          let writing : Dispatched := fun call => do
+            InputMethod.compose (toy (handedKey call))
+            return some { owner := .config, store := "s", value := .null }
+          match
+            dispatched (withMethod methodBase (some writing)) (presses "x") (start := do
+              return methodOn (← EditorState.initial ⟨640, 480⟩)) with
+          | some ((loop, steps), _, model) =>
+            (steps[0]?).any (fun step => step.write.isNone) &&
+              loop.state.echo == s!"input-method-key: {Loop.methodWrites}" &&
+              Loop.methodWrites == "writes a store, which the input method's command cannot" &&
+              model.texts.contents == #[""]
+          | none => false },
+    { name :=
+        "a commit with cursorBack 1 of ⟨⟩ leaves the buffer ⟨⟩ and each cursor 3 bytes back, between the brackets: with one cursor, and with two"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "<",
+            fed (withMethod bracketBase (some (answering bracketing))) "C-c c <" with
+          | some one, some two =>
+            methodText one == some "⟨⟩" && ((showing one).bind (·.cursors)) == some #[⟨3, 3⟩] &&
+              methodText two == some "⟨⟩a⟨⟩b" &&
+              ((showing two).bind (·.cursors)) == some #[⟨3, 3⟩, ⟨10, 10⟩]
+          | _, _ => false },
+    { name :=
+        "a commit with cursorBack that hands its key on types the key at the moved cursor: ⟨⟩ with back 1, then a handed on, gives ⟨a⟩"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "a" with
+          | none => false
+          | some driver =>
+            methodText driver == some "⟨a⟩" &&
+              ((showing driver).bind (·.cursors)) == some #[⟨4, 4⟩] },
+    { name :=
+        "a dropped commit moves no cursor: in a read-only buffer, < commits nothing and the two cursors stay where they were"
+      run :=
+        pure <|
+          match fed (withMethod bracketBase (some (answering bracketing))) "C-c c C-c r <" with
+          | none => false
+          | some driver =>
+            methodText driver == some "ab" &&
+              ((showing driver).bind (·.cursors)) == some #[⟨0, 0⟩, ⟨1, 1⟩] }]
 
 end ModelTest

@@ -38,6 +38,49 @@ says so after every change of any of them, whether a request or the user
 (the green button) made it. Positions and sizes are in the frame's physical
 pixels; the corner and the top are in points.
 
+## The pointer as a key
+
+A primary press is stepped through the input scheme as a key, the named
+key `<PrimaryPress>` (`NamedKey.primaryPress`, `Key.primaryPress`), with
+the modifiers the pointer reports held (`Pointer.key?`). It is no W3C UI
+Events `key` value, so no keyboard key is it, and key strings already write
+and read it, so config binds it as any key (`bindKey "<PrimaryPress>" …`).
+Held with control it is its own chord, `C-<PrimaryPress>`. A press of any
+other button, a drag and a release are no key. What the loop does
+with the key, and with the pointer events that are none, is
+`Editor/Loop.lean`'s ("A pointer press").
+
+A wheel is stepped as one of two keys, `<WheelDown>` (`NamedKey.wheelDown`,
+`Key.wheelDown`), which brings later rows into view, and `<WheelUp>`, with
+the pointer's modifiers held, so `C-<WheelDown>` is its own chord. Neither
+is a W3C name. Which key, and how many rows it turns, is no function of the
+event alone: a trackpad's pixels add up across events, so the key depends
+on what the loop has kept, and it is not `Pointer.key?`'s. The rows come
+from the delta (`WheelDelta.rows`):
+
+- **The sign.** A delta is positive when the content moves right and down
+  (`crates/editor-platform/src/lib.rs`), so a positive `y` shows earlier
+  rows, `<WheelUp>`, and a negative one `<WheelDown>`. The OS has already
+  applied natural scrolling; nothing here flips it.
+- **Horizontal deltas are dropped**: only `y` is read, and a delta whose
+  `y` is 0 turns no row.
+- **A line delta** is a mouse's notches: `round(|y| × rowsPerNotch)` rows,
+  at least one for a `y` that is not 0, so an accelerated wheel's part
+  notch still scrolls. It keeps no remainder.
+- **A pixel delta** is a trackpad's: `-y` is added to a signed remainder,
+  positive downwards, and the whole rows of the default face's line height
+  in it, truncated toward zero, are turned; the pixels left are kept. A
+  reversal cancels against the remainder. A line height of 0 is taken as 1.
+
+What the loop does with them is `Editor/Loop.lean`'s ("A wheel").
+
+A pointer's position is in the frame's physical pixels, as a `Float`. The
+pixel it is in is the floor of each coordinate (`Pointer.pixels?`), which is
+the pixel whose box holds it; a negative or NaN coordinate is in no pixel of
+the frame, so a drag past its left edge never floors to the first column.
+The rectangles of the views are whole physical pixels too, so no scale is
+taken off.
+
 ## Files to open
 
 When the system asks the program to open files (Finder's "Open With", a
@@ -70,6 +113,7 @@ command.
 | A new event kind | A variant of `Event`, a tag in `Ffi.EventKind`, a case in `Event.ofFfi` and `Event.post` | A variant of `editor_platform::Input`, a tag in `EventKind`, a row in `window::event` and `window::input` |
 | A new key attribute | A field of `Key` (or of `Modifiers`), its words appended in `Event.ofFfi` and `Event.post` | A field of `editor_platform::Key`, its words appended in `window.rs` |
 | A new named key or physical code | A `NamedKey` constant, if Lean names it; no tag | The adapter produces the W3C name; nothing to add |
+| A new pointer event that becomes a key | A case of `Pointer.key?` and a `NamedKey` constant, or, for one whose key depends on what the loop keeps, as the wheel's does, a `NamedKey` constant and a case of `Loop.pointed`; no tag | Nothing to add |
 
 Each row is pinned on its side: in Lean by `FfiTest.eventDecodeChecks` on
 events built by hand and `FfiTest.eventChecks` against the library; in Rust
@@ -141,6 +185,23 @@ def arrowLeft : NamedKey :=
 /-- `ArrowRight`. -/
 def arrowRight : NamedKey :=
   ⟨"ArrowRight"⟩
+
+/-- `PrimaryPress`: the key a press of the pointer's primary button is
+stepped through the input scheme as (the module docs, "The pointer as a
+key"). It is no W3C UI Events name, so no keyboard key is it. -/
+def primaryPress : NamedKey :=
+  ⟨"PrimaryPress"⟩
+
+/-- `WheelDown`: the key a wheel that brings later rows into view is
+stepped through the input scheme as (the module docs, "The pointer as a
+key"). It is no W3C UI Events name. -/
+def wheelDown : NamedKey :=
+  ⟨"WheelDown"⟩
+
+/-- `WheelUp`: the key a wheel that brings earlier rows into view is
+stepped through the input scheme as. It is no W3C UI Events name. -/
+def wheelUp : NamedKey :=
+  ⟨"WheelUp"⟩
 
 end NamedKey
 
@@ -274,6 +335,99 @@ structure Pointer where
   /-- The modifiers held. -/
   modifiers : Modifiers := {}
   deriving BEq, Repr
+
+/-- The key a press of the pointer's primary button is, with `modifiers`
+held: `<PrimaryPress>` (`NamedKey.primaryPress`). -/
+def Key.primaryPress (modifiers : Modifiers := {}) : Key :=
+  { logical := .named .primaryPress, modifiers }
+
+/-- The key `pointer` is stepped through the input scheme as: the primary
+press with the pointer's modifiers (`Key.primaryPress`) for a press of the
+primary button, and none for any other pointer event (the module docs, "The
+pointer as a key"). -/
+def Pointer.key? (pointer : Pointer) : Option Key :=
+  match pointer.action, pointer.button with
+  | .press, some .primary => some (Key.primaryPress pointer.modifiers)
+  | _, _ => none
+
+/-- The key a wheel that brings later rows into view is, with `modifiers`
+held: `<WheelDown>` (`NamedKey.wheelDown`). -/
+def Key.wheelDown (modifiers : Modifiers := {}) : Key :=
+  { logical := .named .wheelDown, modifiers }
+
+/-- The key a wheel that brings earlier rows into view is, with `modifiers`
+held: `<WheelUp>` (`NamedKey.wheelUp`). -/
+def Key.wheelUp (modifiers : Modifiers := {}) : Key :=
+  { logical := .named .wheelUp, modifiers }
+
+/-- The rows `delta` turns, signed, down when positive and `0` for none, and
+the remainder to keep, in physical pixels, positive downwards (the module
+docs, "The pointer as a key"). A line delta is `round(|y| × perNotch)`
+rows, at least one for a `y` that is not 0, and keeps no remainder. A pixel
+delta adds `-y` to `remainder` and turns its whole rows of `lineHeight`,
+truncated toward zero, keeping the pixels left; a `lineHeight` of 0 is
+taken as 1. Only `y` is read, and a `y` that is not finite turns nothing:
+the remainder is kept for pixels, and none is kept for lines. -/
+def WheelDelta.rows (delta : WheelDelta) (perNotch lineHeight : Nat) (remainder : Float) :
+    Int × Float :=
+  match delta with
+  | .lines _ y =>
+    if !y.isFinite || y == 0.0 then (0, 0.0)
+    else
+      let rows : Int := max 1 (y.abs * perNotch.toFloat).round.toUInt64.toNat
+      (if y < 0.0 then rows else -rows, 0.0)
+  | .pixels _ y =>
+    if !y.isFinite then (0, remainder)
+    else
+      let height := (max 1 lineHeight).toFloat
+      let sum := remainder - y
+      let whole := sum / height
+      let rows : Int :=
+        if whole < 0.0 then -((-whole).floor.toUInt64.toNat : Int) else whole.floor.toUInt64.toNat
+      (rows, sum - Float.ofInt rows * height)
+
+/-- The whole pixel a coordinate of the frame is in: its floor; none for a
+negative or NaN coordinate, which is in no pixel of the frame. -/
+def Pointer.pixel? (coordinate : Float) : Option Nat :=
+  if coordinate.isNaN || coordinate < 0 then none else some coordinate.floor.toUInt64.toNat
+
+/-- The whole pixel of the frame `pointer` is in, as `(x, y)`
+(`Pointer.pixel?`); none when either coordinate is in none. -/
+def Pointer.pixels? (pointer : Pointer) : Option (Nat × Nat) := do
+  return (← Pointer.pixel? pointer.x, ← Pointer.pixel? pointer.y)
+
+/-- A pointer button as a pointer event is described: `primary`,
+`secondary`, `middle`, `back`, `forward`, or the platform's number. -/
+def Button.describe : Button → String
+  | .primary => "primary"
+  | .secondary => "secondary"
+  | .middle => "middle"
+  | .back => "back"
+  | .forward => "forward"
+  | .other number => toString number
+
+/-- How far a wheel turned, as a pointer event is described: `lines` or
+`pixels`, then `x,y` as `Float.toString` writes them, such as
+`lines 0.000000,-1.000000`. -/
+def WheelDelta.describe : WheelDelta → String
+  | .lines x y => s!"lines {x},{y}"
+  | .pixels x y => s!"pixels {x},{y}"
+
+/-- What a pointer did, as a pointer event is described: `press`, `drag`,
+`release`, or `wheel` and its delta (`WheelDelta.describe`). -/
+def PointerAction.describe : PointerAction → String
+  | .press => "press"
+  | .drag => "drag"
+  | .release => "release"
+  | .wheel delta => s!"wheel {delta.describe}"
+
+/-- A pointer event for output: its action, its button or `-` for none, its
+position as `x,y`, each as `Float.toString` writes it, and its modifiers
+(`Modifiers.describe`), separated by spaces, such as
+`press primary 28.000000,16.000000 -`. -/
+def Pointer.describe (pointer : Pointer) : String :=
+  let button := (pointer.button.map Button.describe).getD "-"
+  s!"{pointer.action.describe} {button} {pointer.x},{pointer.y} {pointer.modifiers.describe}"
 
 /-- The frame's new size and scale factor, whether the window is in the
 system's fullscreen, how far in its rounded bottom corners reach, and how far

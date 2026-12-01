@@ -408,6 +408,26 @@ def setupChecks : List Check :=
             refusal (bindKey "" "save") == some "the command `save` is bound to no keys" &&
             refusal (bindKey "  " "save") == some "the command `save` is bound to no keys") },
     { name :=
+        "bindMotion makes the request to bind its key string's strokes to the motion of that name, with no states unless it is given some and its description; a key string that is not keys is refused with the parser's reason, and one that names no keys with motionBoundToNoKeys"
+      run :=
+        let requested (setup : SetupM Unit) :
+          Option (List Key.Stroke × String × List String × Option String) :=
+          match setup.run with
+          | .step (.bindMotion strokes motion states desc) _ => some (strokes, motion, states, desc)
+          | _ => none
+        let parsed : Option String :=
+          match Key.parseStrokes "] nope" with
+          | .error message => some message
+          | .ok _ => none
+        pure
+          (requested (bindMotion "] x" "m") == some (strokes "] x", "m", [], none) &&
+            requested (bindMotion "<leader> x" "m" (states := [⟨"visual"⟩]) (desc := "Em")) ==
+              some ([.leader, .key (charKey "x")], "m", ["visual"], some "Em") &&
+            parsed.isSome &&
+            refusal (bindMotion "] nope" "m") == parsed &&
+            refusal (bindMotion "" "m") == some (motionBoundToNoKeys "m") &&
+            motionBoundToNoKeys "m" == "the motion `m` is bound to no keys") },
+    { name :=
         "a setup that binds one key sequence twice is refused with a message that names the keys, whether to one command or to two; two sequences to one command are not"
       run :=
         let twice : SetupM Unit := do
@@ -912,6 +932,21 @@ def setupChecks : List Check :=
             refusal (keyHintDelay 60001) == some (Completion.Keys.keyHintDelayTooLong 60001) &&
             refusal twice == some Config.Registrations.keyHintDelayTwice &&
             Config.Registrations.keyHintDelayTwice == "the key hint delay is set twice") },
+    { name :=
+        "a setup's rows per notch of the wheel are collected; a setup that sets none has none; 0 is refused with wheelRowsZero, and setting it twice is refused with a message that says so"
+      run :=
+        let twice : SetupM Unit := do
+          wheelRows 1
+          wheelRows 5
+        pure
+          ((Config.Registrations.ofSetup (wheelRows 1)).toOption.map (·.wheelRows) ==
+              some (some 1) &&
+            (Config.Registrations.ofSetup (command "x" (makes "1"))).toOption.map (·.wheelRows) ==
+              some none &&
+            refusal (wheelRows 0) == some wheelRowsZero &&
+            wheelRowsZero == "the wheel's rows per notch must be at least 1" &&
+            refusal twice == some Config.Registrations.wheelRowsTwice &&
+            Config.Registrations.wheelRowsTwice == "the wheel's rows per notch are set twice") },
     { name :=
         "a setup's title bar is collected, a setup that chooses none has none, and one that chooses it twice is refused with a message that says so"
       run :=

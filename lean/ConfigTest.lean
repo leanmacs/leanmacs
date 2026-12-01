@@ -27,6 +27,7 @@ import ConfigTest.Editor.SyntaxTree.Real
 import ConfigTest.Editor.Test.Fixture.Stepped
 import ConfigTest.Editor.Test.Linked.Bench
 import ConfigTest.Editor.Test.Linked.Host
+import ConfigTest.Editor.Test.Linked.Host.Real
 import ConfigTest.Editor.Theme.Check
 import ConfigTest.Editor.Window.Real
 import ConfigTest.Lint.RealHost
@@ -220,6 +221,12 @@ show:
   wiring set): the CLI's runner over a real loop: a stage's host handed to
   `Headless.run` gets its reload's wake-up, and the run disposes once its
   loop has ended, a slow one too;
+- `realHostQueueChecks` (`ConfigTest/Editor/Test/Linked/Host/Real.lean`, of
+  the wiring set): the linked kit's real-host brackets over the library's
+  editor queue: a real host whose loop's end cancels its job leaves the
+  queue empty when its bracket returns, so the next real host starts on it
+  with nothing of the first, and a real host started with an event of
+  another source on the queue fails at once, naming it, and starts no loop;
 - `windowModeChecks` (`ConfigTest/Editor/Window/Real.lean`, of the wiring
   set): the window mode's wait for its start-up config past its patience
   says nothing on stderr;
@@ -397,6 +404,14 @@ show:
   step posts one `parsed` event to the stage's memory queue, which the
   loop takes and answers with one scene, every request and post on the
   check's thread;
+- `realBracketChecks` (`ConfigTest/Editor/Test/Linked/Host.lean`): a real
+  host's bracket of the library's editor queue (`leavingLibraryQueueReal`),
+  over plain bodies that post to the queue themselves: an event found on
+  the queue as it starts fails it at once, naming the event, with nothing
+  of its body run; an event of another source left by its body fails it,
+  naming the event; its own sources' events are handed back, oldest first;
+  and a body's error is thrown once what it left is taken; each leaves the
+  queue empty;
 - `benchWaitChecks`: the waits a benchmark's host is waited on with, on
   the lines it printed (`Printed`, `Editor/Test/Linked/Bench.lean`): a
   job's end is the line after its posts' lines, or one that is not `ok`;
@@ -523,6 +538,8 @@ def checks : List (CheckGroup Context Check) :=
       watchReloadChecks context ++ agreementChecks () ++ shippedChecks () ++ scriptChecks context,
     .wired "ConfigTest.Editor.Headless.Real.Runner" wiringSet.ConfigTest.Editor.Headless.Real.Runner
       realRunnerChecks,
+    .wired "ConfigTest.Editor.Test.Linked.Host.Real"
+      wiringSet.ConfigTest.Editor.Test.Linked.Host.Real realHostQueueChecks,
     .wired "ConfigTest.Editor.Window.Real" wiringSet.ConfigTest.Editor.Window.Real windowModeChecks,
     .plain fun context => dispatchChecks context ++ hostLoopChecks context,
     .wired "ConfigTest.Editor.Headless.Queue.Real" wiringSet.ConfigTest.Editor.Headless.Queue.Real
@@ -537,6 +554,7 @@ def checks : List (CheckGroup Context Check) :=
         journalFailureChecks context ++
         journalOrderChecks context ++
         stageMakerChecks context ++
+        realBracketChecks context ++
         benchWaitChecks ++
         leaderChecks context ++
         grammarSetupChecks context ++

@@ -49,8 +49,9 @@
 //!   by the same rule (`tests/padding.rs`, `tests/heights.rs`);
 //! - the rows a view shows, at most one for each pixel of its height
 //!   whatever height a font gives its lines, where a move goes, with
-//!   its goal x, and where a position is drawn, padding and row heights
-//!   included ([`query`], `tests/spot.rs`);
+//!   its goal x, where a position is drawn, padding and row heights
+//!   included ([`query`], `tests/spot.rs`), and the position at a point,
+//!   which is the position at each position's spot (`tests/hit.rs`);
 //! - the frame: rows from a view's anchor stacked by height, cursor and
 //!   selection geometry read from cells (a cursor a share of its glyph, a
 //!   selection an area for each stretch of a row it covers), the paint
@@ -120,7 +121,16 @@
 //! - translated spans: a text made of pieces of other texts draws each
 //!   source's own spans at every piece of it, cut at the pieces' edges,
 //!   each source resolved once, and keeps the contract of
-//!   [`scene::TextSpans`] ([`translated`]).
+//!   [`scene::TextSpans`] ([`translated`]);
+//! - the preedit: an input method's uncommitted text inserted at the
+//!   focused view's primary cursor, every offset of the view moved through
+//!   it as a typed insertion moves it, and mapped back (`preedit`); laid
+//!   out as typed text in the face [`face::PREEDIT_FACE`], in the focused
+//!   view only, with the cursor after it, the rows' bytes the view's
+//!   snapshot's, and a scene with no preedit laid out as before
+//!   ([`frame`], "The preedit"); the rows, move and spot queries answering
+//!   as with no preedit, and the rows kept so a frame with the same
+//!   preedit, or after it ends, shapes nothing (`tests/preedit.rs`).
 //!
 //! The adapter-neutral rules of shaping are [`shaper::contract`]'s, which
 //! every real adapter runs. No crate downstream pins the fake's geometry.
@@ -135,6 +145,7 @@ pub mod frame;
 pub mod indent;
 pub mod layer;
 pub mod line;
+mod preedit;
 pub mod query;
 pub mod scene;
 pub mod shaper;
@@ -156,7 +167,7 @@ use crate::decoration::{
 use crate::face::{FaceDef, SELECTION_FACE};
 use crate::line::font_runs;
 use crate::query::{
-    Around, Beside, Moved, QueryError, RowRange, Shown, Spot, Walker, relative_stops,
+    Around, Beside, Moved, Point, QueryError, RowRange, Shown, Spot, Walker, relative_stops,
 };
 use crate::scene::{Decoration, Padding, TextKey, TextRef, ViewId};
 use crate::shaper::{FontId, ShapeInput, ShapedLine, Shaper};
@@ -477,6 +488,69 @@ impl<S: Shaper> Layout<S> {
                     y: down + spot.y,
                     height: spot.height,
                 }))
+        })
+    }
+
+    /// The position of `text` at `point` of a view `width` pixels wide and
+    /// `height` tall, its content inset by `padding` (in points), that
+    /// shows from the visual line that holds `anchor`: the inverse of
+    /// [`Layout::spot`], `point` in pixels from the view's own top left,
+    /// the padding included, as a spot is ([`query`], "The position at a
+    /// point"). It walks the rows [`rows_shown`](Layout::rows_shown)
+    /// answers for the same view: the row under the point is the first
+    /// whose bottom is below it, each row counted at the height the frame
+    /// draws it at, and the last shown when none is; on it, the character
+    /// whose drawn box holds the point's x, its right half included, the
+    /// row's start left of its first character, and past its last the
+    /// end of its line on the row that holds that and its last character
+    /// on any other. The anchor when the view shows no row.
+    pub fn position_at(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+    ) -> Result<usize, QueryError> {
+        self.position_at_with_blocks(
+            text,
+            width,
+            height,
+            padding,
+            anchor,
+            point,
+            Around::default(),
+        )
+    }
+
+    /// [`Layout::position_at`] in a view with `around`'s blocks between
+    /// its rows and its folds: a point on a block's line answers on the
+    /// text row the block is drawn above, and one on a fold's placeholder
+    /// the fold's start ([`query`], "Blocks" and "Folds"). With no block
+    /// and no fold it is [`Layout::position_at`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a view's geometry, its blocks and folds and the point, each an input of which position is under the point"
+    )]
+    pub fn position_at_with_blocks(
+        &mut self,
+        text: &TextRef,
+        width: f32,
+        height: f32,
+        padding: Padding,
+        anchor: usize,
+        point: Point,
+        around: Around<'_>,
+    ) -> Result<usize, QueryError> {
+        let inside = Point {
+            x: point.x - self.text_left(padding),
+            y: point.y - self.first_row(padding),
+        };
+        let width = self.text_width(width, padding);
+        let height = self.text_height(height, padding);
+        self.query(text, width, around, |walker, beside| {
+            walker.position_at(height, anchor, inside, beside)
         })
     }
 

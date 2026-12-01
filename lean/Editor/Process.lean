@@ -55,6 +55,17 @@ Starting, waiting for, killing and reaping a child are the library's
   stays within the limit answers `Process.Head.whole`. It is how a filter
   that prints every candidate for an empty query is read
   (`Editor/Completion/Filtering.lean`).
+- **A run that keeps its ends** (`ProcessRequest.runEnds`) is a run, its
+  standard input closed and with no time limit, whose streams past its
+  limit are neither refused nor cut: the child is not killed, both streams
+  are read to their end, and the run answers `Process.Ends.over` with how
+  the child ended and, for each stream, all of it, or its first and last
+  `min ends limit` bytes and how many it wrote (`Process.Kept`). The library
+  holds at most `limit + ends` bytes of a stream. A run whose streams both
+  stay within the limit answers `Process.Ends.whole`. A child that never
+  stops writing is ended by a cancel, not by its limit. It is how a linked
+  check reads a build whose output may be huge and must say how it ended
+  (`Editor/Test/Linked/UserSet.lean`, `runToEnd`).
 - **What a run answers** (`Process.Ran`): how the child ended, by a status
   or a signal, and its standard output and standard error as bytes, kept as
   they were written.
@@ -65,7 +76,8 @@ Starting, waiting for, killing and reaping a child are the library's
   as an open question.
 - **A streaming child** (`ProcessRequest.start`) is started with
   `Process.Streaming`: whether its standard input is a pipe, how each output
-  stream reaches the job, as lines or as raw bytes (`Process.Framing`), and
+  stream reaches the job, as lines, as raw bytes, or as `Content-Length`
+  messages for a child handed to a package's crate (`Process.Framing`), and
   its bound. The reply names the child (`Process.Id`) for the job that
   started it: a read, a write or a close of an id the job does not hold is
   `noSuchProcess` at once, with nothing asked of the library.
@@ -187,6 +199,14 @@ inductive Framing where
   | lines
   /-- As raw bytes, with arbitrary boundaries. -/
   | bytes
+  /-- As `Content-Length` messages, as a language server's JSON-RPC is
+  framed. It is for a child the job hands to a package's crate, which pulls
+  whole message bodies through `editor-service`'s stream port. A job that
+  reads such a child itself is not supported: the library fails that read
+  as it fails a read of the streams, killing the child's group and
+  forgetting it, and the read ends the child as `End.failed`, with words
+  naming what arrived. -/
+  | contentLength
   deriving DecidableEq, Repr
 
 /-- How a streaming child is started. -/
@@ -219,7 +239,11 @@ inductive End where
   /-- A line of `stream` was longer than `bound`, so could never be delivered
   whole, and the child's group was killed. -/
   | lineTooLong (stream : Stream) (bound : Nat)
-  /-- A read of its streams failed, and its group was killed. -/
+  /-- A read of its streams failed, and its group was killed. A job's read
+  of a child opened with `Content-Length` framing fails so too, in the
+  library: what arrived (its messages, or one too long) is not what a job
+  reads, so the library kills the child's group there and `detail` names
+  what arrived. -/
   | failed (detail : String)
   deriving DecidableEq, Repr
 
@@ -252,6 +276,26 @@ inductive Head where
   exactly its first `limit` bytes, and what was read of standard error.
   Output of exactly `limit` bytes is not cut: it answers `whole`. -/
   | cut (stdout stderr : ByteArray)
+  deriving DecidableEq
+
+/-- What a run that keeps its ends kept of one stream
+(`ProcessRequest.runEnds`). -/
+inductive Kept where
+  /-- The stream stayed within the limit: every byte of it. -/
+  | whole (bytes : ByteArray)
+  /-- The stream went past the limit: its first and last `min ends limit`
+  bytes, which overlap when it wrote fewer than twice that, and how many
+  bytes it wrote. -/
+  | ends (head tail : ByteArray) (written : Nat)
+  deriving DecidableEq
+
+/-- What a run that keeps its ends answers (`ProcessRequest.runEnds`). -/
+inductive Ends where
+  /-- Both streams stayed within the limit: what a run answers. -/
+  | whole (ran : Ran)
+  /-- A stream went past the limit: how the child ended, never killed for
+  it, and what was kept of each stream. -/
+  | over (exit : Exit) (stdout stderr : Kept)
   deriving DecidableEq
 
 end Process
@@ -312,6 +356,10 @@ inductive ProcessRequest where
   /-- Run `command` as `runInput` does, but keep the first `limit` bytes of its
   standard output, and end the child there, instead of refusing it. -/
   | runHead (command : Process.Command) (input : ByteArray) (limit : Nat) (time : Nat)
+  /-- Run `command` to its end as `run` does, but past `limit` bytes keep the
+  first and last `min ends limit` bytes of each stream and let the child
+  run on, instead of refusing it. -/
+  | runEnds (command : Process.Command) (limit ends : Nat)
   /-- Start `command` as a streaming child, as `streaming` says: the child,
   named for the job. -/
   | start (command : Process.Command) (streaming : Process.Streaming)
@@ -340,6 +388,8 @@ instance : Repr ProcessRequest where
       "ProcessRequest.runHead " ++ repr command ++ s!" ({input.size} bytes) " ++ repr limit ++
         " " ++
         repr time
+    | .runEnds command limit ends =>
+      "ProcessRequest.runEnds " ++ repr command ++ " " ++ repr limit ++ " " ++ repr ends
     | .start command streaming => "ProcessRequest.start " ++ repr command ++ " " ++ repr streaming
     | .read process => "ProcessRequest.read " ++ repr process
     | .write process bytes => "ProcessRequest.write " ++ repr process ++ s!" ({bytes.size} bytes)"
@@ -352,6 +402,7 @@ def ProcessRequest.Reply : ProcessRequest â†’ Type
   | .runWithin .. => Except ProcessError Process.Ran
   | .runInput .. => Except ProcessError Process.Ran
   | .runHead .. => Except ProcessError Process.Head
+  | .runEnds .. => Except ProcessError Process.Ends
   | .start .. => Except ProcessError Process.Id
   | .read .. => Except ProcessError Process.Delivery
   | .write .. => Except ProcessError Unit
@@ -364,6 +415,7 @@ def ProcessRequest.refused (error : ProcessError) : (request : ProcessRequest) â
   | .runWithin .. => .error error
   | .runInput .. => .error error
   | .runHead .. => .error error
+  | .runEnds .. => .error error
   | .start .. => .error error
   | .read .. => .error error
   | .write .. => .error error

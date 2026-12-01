@@ -13,9 +13,15 @@ settle
 # registered command's name as its candidates. Config's style `starts` keeps
 # those the text starts, in the order they were registered: with `zz-`
 # typed, config's `zz-other`, shown with the key that reaches it, `SPC f f`,
-# then `zz-mine`, which no key reaches. `<Escape>` cancels.
+# then `zz-mine`, which no key reaches. `<Escape>` cancels. A set that
+# registers more commands than the loop matches inline
+# (`Loop.inlineMatches`) matches them in a job, `completion-match`, which
+# `join` waits for; where none ran it waits for nothing. The fixture's
+# setup drops the `job ` lines (`ExecuteCommandTest.FixtureSupport`), so
+# the output is the same on every set.
 run execute-command
 commit zz-
+join
 scene
 key <Escape> Escape -
 

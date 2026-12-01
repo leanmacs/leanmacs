@@ -55,7 +55,28 @@ and the `Lint` modules were rebuilt concurrently into the same
 `.olean`/`.ilean`/`.c` and dylib, so one build could lose a file another
 was writing (task `lake-builds-lint-modules-several-times-racing-on-ilean`).
 Lake fetches a package target's key synchronously and memoises it, so
-every module's plugin is this one job. -/
+every module's plugin is this one job.
+
+The same holds of every key this lakefile fetches: it fetches none inside a
+job's continuation (a `bindM`, `mapM` or `Job.async` body), only on Lake's
+fetch thread, in `FetchM`. Lake 4.35.0 memoises a key with a look-up, then
+a create, then a store (`fetchOrCreate`, `Lake/Util/Store.lean`) on a store
+every thread shares, which is not atomic: a key fetched in a continuation at
+once with the fetch thread's own fetch of it gets two jobs, the later
+stored over the earlier. For a module that is two chains of its build jobs,
+and `Module.computeExportInfo` then awaits, inside a `(sync := true)`
+continuation, an `importInfo` job other than the one its `presetup` bound
+on, which may not be done yet; Lean's runtime then prints "`Task.get`
+called from a `(sync := true)` task" with a backtrace, and Lake's logs copy
+it into every module that imports that one, up to hundreds of megabytes in
+a set's `lake build :editor` (task `acp-library-ffi-test-stdout-limit-flake`).
+Where a key depends on a job's value, such as a library's module list,
+that value is awaited in `FetchM` (`(← lib.modules.fetch).await`, as
+Lake's own `recFetchPreSetup` awaits its imports) and the keys are fetched
+there (`coreIdentity`, `editorShipped`). A set's build that registers a job
+twice fails the linked checks that build one
+(`Editor.Test.Linked.lakeBuildsOnce`; docs/design/packages.md, "The build,
+as a job"). -/
 target lintShared pkg : Dynlib := do
   let some lib := pkg.findLeanLib? `Lint | error "no Lint library"
   lib.shared.fetch
@@ -1878,15 +1899,15 @@ which change when a module's source, its imports or the compiler change. -/
 def coreIdentity (pkg : Package) : FetchM (Job String) := do
   let some core := (← getWorkspace).findPackageByKey? __name__
     | error "the core's package is not in the workspace"
-  let mut libraries : Array (Job (Array Module)) := #[]
+  let mut modules : Array Module := #[]
   for name in [`Editor] do
     let some lib := core.leanLibs.find? (·.name == name)
       | error s!"the core's library {name} is not in the workspace"
-    libraries := libraries.push (← lib.modules.fetch)
-  let objects ←
-    (Job.collectArray libraries).bindM fun libraries => do
-        let jobs ← libraries.flatten.mapM (·.oExport.fetch)
-        return (Job.collectArray jobs).map fun _ => jobs.map (·.getTrace.hash)
+    -- Awaited here, on the fetch thread, so each module's key is fetched
+    -- here too, never in a job's continuation (`lintShared`'s doc).
+    modules := modules ++ (← (← lib.modules.fetch).await)
+  let jobs ← modules.mapM (·.oExport.fetch)
+  let objects := (Job.collectArray jobs).map fun _ => jobs.map (·.getTrace.hash)
   let glueJob ← glue.o.fetch
   let rustJob ← coreArchive pkg
   let inputs :=
@@ -2621,7 +2642,7 @@ package_facet editorShipped pkg : Array String := do
   let coreDir := (← IO.FS.realPath core.dir).toString
   let setDir := (← IO.FS.realPath pkg.dir).toString
   let mut placed : Array (Package × String) := #[]
-  let mut libraries : Array (Job (Array Module)) := #[]
+  let mut modules : Array Module := #[]
   let mut plugins : Array (Job Dynlib) := #[]
   for dep in setPackages ws pkg do
     let dir := (← IO.FS.realPath dep.dir).toString
@@ -2632,18 +2653,17 @@ package_facet editorShipped pkg : Array String := do
     placed := placed.push (dep, place)
     for lib in dep.leanLibs do
       if shipsLibrary dep lib then
-        libraries :=
-          libraries.push (← (← lib.modules.fetch).mapM fun listed => libraryModules lib listed)
+        -- Awaited here, on the fetch thread, so each module's key is
+        -- fetched here too, never in a job's continuation (`lintShared`'s
+        -- doc).
+        modules := modules ++ (← libraryModules lib (← (← lib.modules.fetch).await))
       if dep.keyName == __name__ && lib.name == `Lint then
         plugins := plugins.push (← lib.shared.fetch)
   let directories ← moduleDirectories pkg
   let glueJob ← glue.o.fetch
   let root ← repositoryRoot
-  let modulesJob := (Job.collectArray libraries).map (·.flatten)
-  let builtJob ←
-    modulesJob.bindM fun modules => do
-        let jobs ← modules.mapM (·.oExport.fetch)
-        return (Job.collectArray jobs).map fun _ => modules
+  let jobs ← modules.mapM (·.oExport.fetch)
+  let builtJob := (Job.collectArray jobs).map fun _ => modules
   let pluginsJob := Job.collectArray plugins
   let grammarsJob ← (pkg.facet `editorGrammars).fetch
   (((builtJob.zipWith Prod.mk glueJob).zipWith Prod.mk pluginsJob).zipWith Prod.mk grammarsJob).mapM

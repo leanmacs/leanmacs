@@ -5,8 +5,10 @@ import Evil
 
 The commands that scroll a view, each a function of its call
 (`Evil.lean`): Vim's `C-d`, `C-u`, `C-f` and `C-b`, which move the
-view and its cursor by rows, and `z t`, `z z` and `z b`, which put the
-cursor's row at the top, in the middle and at the bottom of the view. Where
+view and its cursor by rows, `z t`, `z z` and `z b`, which put the
+cursor's row at the top, in the middle and at the bottom of the view, and
+the wheel's two, which move the view and pull the cursor along only to keep
+it inside the scroll margin. Where
 a view's scroll anchor goes is the policy of `Editor/Scroll.lean`; a
 command here asks it and places the anchor (`Target.scrollTo`,
 `Editor/Api.lean`). It asks the display through its view's area
@@ -35,7 +37,7 @@ same number of rows.
 - **The cursor** moves that many visual rows (`Display.linesFrom` from the
   head of the primary range, with no goal, so it keeps its x), stops at
   the text's first and last row, and is then rested by the rule of the
-  call's report (`rested`, `restOf`), as a motion's target is. The
+  call's report (`Vocabulary.rested`, `restOf`), as a motion's target is. The
   selection is one range of the report's shape. Its other end is kept
   where the report says a motion extends the selection, so the command
   extends a visual selection. The window then keeps no wanted column, as
@@ -115,6 +117,45 @@ or the last (`Scroll.lineTo`), and does nothing else.
   margin is held as set, and not at half the text's rows.
 - **A view that shows no row**: nothing moves and nothing is said.
 
+## Scrolling by the wheel
+
+`wheelScroll down` is the command the wheel's keys run, `<WheelDown>`
+(`wheel-scroll-down`) and `<WheelUp>` (`wheel-scroll-up`), as Emacs's
+`mwheel-scroll`. The loop steps a wheel as one of those keys for the window
+under the pointer, which need not be the focused one, and calls the command
+with that window as its target and the rows the wheel turned
+(`Call.wheelRows`, `Editor/Loop.lean`, "A wheel"). It focuses nothing.
+
+- **The anchor** moves the call's rows, by the scroll-by-rows rule `C-d`'s
+  anchor moves by (`Scroll.down`, `Scroll.up`): going down no further than where
+  the text's last row is the last row shown, going up no further than its
+  first row. Where it stays, nothing changes and nothing is said.
+- **The cursor** stays where it is unless the scroll leaves it outside the
+  scroll margin; then it is pulled to the nearest row that holds the margin
+  in force, at its own x (`Scroll.pull`, `Editor/Scroll.lean`, "Pulling the
+  cursor after a scroll"), and rested by the rule of the call's report
+  (`Vocabulary.rested`, `restOf`). The selection is then one range of the
+  report's shape, its other end kept where the report says a motion extends
+  it, so a visual selection extends, and the window keeps no wanted column.
+  A cursor that is not pulled leaves the selection and the wanted column as
+  they were. So the follow before the next scene keeps the anchor placed.
+- **Its rows are the call's alone**: it ignores its count and its register.
+  Run by name, with no wheel (from a key string or the command prompt), it
+  gives up (`noWheel`), and nothing changes.
+- **A view that shows no row**: nothing moves and nothing is said.
+- It changes no text, so it is not the last change, and it is no jump. A
+  command that does not run to its end leaves the anchor and the selection
+  as they were, as the others here do.
+
+Where this departs from Vim:
+
+| | Vim | Here |
+|---|---|---|
+| The unit | Lines of the buffer, `'mousescroll'`'s three a notch | Visual rows, three a notch unless config sets `wheelRows` |
+| A count before a wheel | Not typed: the wheel aborts it | Ignored, and the grammar drops it (`Evil/Vim.lean`) |
+| A pulled cursor's column | `curswant`, the wanted column | Its own x, and the window then keeps no wanted column |
+| Insert state | Restarts the change only when the cursor moved | Restarts it always, as an arrow key does: a binding cannot depend on whether the cursor moved |
+
 Pinned by `EvilTest.evilScrollChecks`, by key, on the loop's driver over the
 editor's models under the Vim scheme that ships, and the keys through the
 grammar by `EvilTest.vimDefaultChecks`.
@@ -168,7 +209,7 @@ def scroll (amount : Scroll.Amount) (down : Bool) (call : Call) : EditorM Unit :
             move length (-1) (some moved.goal)
           else
             pure moved
-        let head ← rested rule text moved.position
+        let head ← Vocabulary.rested rule text moved.position
         let start := if call.report.selecting then range.anchor else head
         call.target.select { ranges := #[⟨start, head⟩], shape := call.report.shape }
         discard <| call.target.window.id.setWanted none
@@ -187,5 +228,55 @@ def scrollLineTo (place : Scroll.Place) (call : Call) : EditorM Unit := do
         let some range := selection.ranges[selection.primary]? | throw .badSelection
         if let some offset← Scroll.lineTo place area range.head then
           call.target.scrollTo offset
+
+/-- The name evil's command for a wheel turned down is registered under
+(`Evil/Compiled.lean`), the one the Vim scheme's default tables bind
+`<WheelDown>` to. -/
+def wheelScrollDownName : String :=
+  "wheel-scroll-down"
+
+/-- The name evil's command for a wheel turned up is registered under, the
+one the default tables bind `<WheelUp>` to. -/
+def wheelScrollUpName : String :=
+  "wheel-scroll-up"
+
+/-- What the wheel's commands give up with when they are called with no rows
+a wheel turned: run by name, not by a wheel. -/
+def noWheel : String :=
+  "no wheel turn to scroll by"
+
+/-- The command the wheel's keys run, as it is called ("Scrolling by the
+wheel", in the module docs): the view's scroll anchor moves the rows the
+wheel turned (`Call.wheelRows`), down when `down` and up otherwise, and the
+head of the primary range of its selection is pulled inside the scroll
+margin where the scroll left it outside (`Scroll.pull`), rested by the rule
+of the call's report, the selection one range of the report's shape from
+the anchor it had where the report says a motion extends the selection, and
+the window then keeps no wanted column. Where the anchor stays, or in a view
+that shows no row, nothing changes. It gives up (`noWheel`) when the call
+carries no rows. -/
+def wheelScroll (down : Bool) (call : Call) : EditorM Unit := do
+  let some rows := call.wheelRows | giveUp noWheel
+  discard <|
+      call.target.onArea fun area => do
+        let fits ← area.fits
+        if fits == 0 then
+          return
+        let anchor ← call.target.anchor
+        let placed ←
+          if down then
+            Scroll.down area anchor.offset rows fits
+          else
+            Scroll.up area anchor.offset rows fits
+        let some offset := placed | return
+        call.target.scrollTo offset
+        let selection ← call.target.selection
+        let some range := selection.ranges[selection.primary]? | throw .badSelection
+        let some pulled ←
+          Scroll.pull area (← editorState).scrollMargin (← area.rows offset) range.head | return
+        let head ← Vocabulary.rested (restOf call.report) call.target.buffer.text pulled
+        let start := if call.report.selecting then range.anchor else head
+        call.target.select { ranges := #[⟨start, head⟩], shape := call.report.shape }
+        discard <| call.target.window.id.setWanted none
 
 end Editor.Evil

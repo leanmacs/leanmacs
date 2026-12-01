@@ -330,7 +330,10 @@ time, in order, on the editor thread.
     cursor the rollback put back. A scroll command is a command: it is
     guarded, and one that is interrupted leaves its view's scroll anchor
     and its selection as they were, since the loop keeps and restores
-    both markers.
+    both markers. The wheel's commands (mouse support's phase 3) are
+    commands too, guarded and rolled back so; the pixels a trackpad turned
+    short of a row are the loop's (`Loop.wheel`), no editor state, and a
+    rollback does not restore them.
   - **Consequences.** A command for a key queued ahead of the interrupt key
     finds the flag up at its first check and makes no request. An
     interrupt key that arrives while nothing runs interrupts nothing: the
@@ -671,13 +674,50 @@ waits for a save in flight.**
   cancelled when the loop ends. A reload that is running is abandoned.
 - **Set aside: refusing while a save is in flight.** `w` then `q` would
   then fail or pass by timing.
-- **Set aside: quitting at once.** The host cancels its jobs when its
-  loop ends, the save among them.
+- **Quitting at once is `q!`'s, asked for by name** (below). `q`, the
+  close button and the system's quit still refuse and wait.
 - **A quit that waits can wait for ever**, if a save's job never ends.
   The editor goes on answering, and a window's close request waits as `q`
-  does, so the close button no longer ends it either: the way out is the
-  system's force quit. That is the price of the close button following
-  the rule.
+  does, so the close button no longer ends it either: the way out is
+  `q!`, which leaves at once. That is the price of the close button
+  following the rule.
+
+**`q!` leaves at once, discarding** (decided and built 2026-11-30, the
+task `force-quit-command`: `lean/Editor/Quit.lean`, `Quit.command`;
+`lean/Editor/Api.lean`, `forceQuit`; `lean/Editor/State.lean`, "Quit";
+`packages/ex/Ex.lean`, "Quit").
+
+- **It is the quit command called with `true` first.** The ex name `q!`
+  binds `quit` with that fixed argument, as `w!` and `e!` bind theirs.
+  The command asks the editor to quit discarding (`forceQuit`), which is
+  never refused. Called with anything else, no arguments among them (`q`,
+  the close button, `s-q`, `window-quit`, the system's quit), it keeps the
+  rules above, so nothing that does not pass `true` can force a quit.
+- **The state is asked to quit discarding** (`EditorState.discarding`,
+  set with `quitting` by one state request). The editor then leaves
+  (`EditorState.leaves`) with unsaved changes and with a save in flight;
+  only a restart handing the session over holds it back. Neither
+  `settleQuit` nor a refused save withdraws it.
+- **The step that asked says stop**, so the editor does not wait for a
+  save in flight: the host cancels it with its other jobs when its loop
+  ends. The file port saves by a temporary file and a rename, so the file
+  holds either its old bytes or the whole saved text, never a torn write.
+- **Nothing is restored at the next start.** The step that says stop
+  hands the session restore's last orders, which remove this run's
+  journals and mark the index ended, so the unsaved text is discarded,
+  not kept for the next run.
+- **`qa!` is not bound.** `q` quits the editor, not a window, and there is
+  one window per process, so `q!` already discards every buffer's
+  changes, as Vim's `qa!` does.
+
+Pinned by `ModelTest.dispatchQuitChecks` (a discarding quit stops with a
+file's buffer modified, and with a save's job still pending),
+`ModelTest.quitChecks` (the quit command with `true` first leaves, and
+with no or other arguments refuses), `ModelTest.stateChecks` and
+`ModelTest.stateRequestChecks` (the leave and withdrawal rules),
+`ModelTest.apiStateChecks` (`forceQuit` is never refused), the session
+restore checks (the journal is removed and the index ended) and
+`ExTest.exChecks` (`q!` on the ex line).
 
 **`save-and-quit` is one command: it starts the save, and asks to quit
 only if the save started.**
@@ -706,6 +746,17 @@ the save. So a script waits for the job after `wq`
 ([headless-mode.md](../dev-practices/headless-mode.md)). The run then
 returns only once the loop has ended (`Headless.withHost`, "Structured
 lifetimes"): a driver never has a live loop beside it after its run.
+
+**A package's work does not hold the quit** (lsp-diagnostics-runner phase
+5). The editor leaves when nothing is unsaved and no save is in flight
+(`EditorState.leaves`): it waits for no package's job. So a language
+session is never shut down at quit: the host cancels every job when its
+loop ends, and each session's job ends its child, with no `shutdown` and no
+`exit` sent to the server. Making the quit wait for package work is a
+change to the quit rule, with its own risk of a quit that hangs, and is
+the rdm task `lsp-shutdown-at-quit`
+([language-servers.md](language-servers.md), "Sessions from Lean, as
+built").
 
 Pinned by `ModelTest.stateChecks`, `stateRequestChecks` and
 `apiStateChecks` (the state's rules and the API's `quit`, which also has a
@@ -938,7 +989,9 @@ and changes on disk:
     an untrusted directory `mise env` exits non-zero, which is this path.
 - **A streaming child is requests a job awaits, one at a time**:
   `Process.start` starts it with its input, how each output stream is
-  framed (lines or bytes) and its bound, and names it for the job;
+  framed (lines, bytes, or `Content-Length` messages for a child handed
+  to a package's crate, a job's own read of which the library fails,
+  killing the child) and its bound, and names it for the job;
   `Process.read` waits for the next delivery, every frame read and not yet
   taken, the last saying how the child ended; `Process.write` waits until
   its bytes are in the child's input, or is `inputClosed`; and
@@ -1127,6 +1180,14 @@ transaction through. Where those come from is open.
   dropped, as its result is. The loop's driver on the models holds a job
   at each post until the test says it arrives (`Loop.Driver.posted`,
   `lean/Editor/Loop/Driver.lean`).
+  - **a package's reconcilers run after each publish** too
+    (`Editor.Reconciler`, `lean/Editor/Reconciler.lean`; `lean/Editor/Loop.lean`,
+    "Reconcilers from packages"), after the gutter's and before the session
+    journal's: each value runs as a command, and the jobs it starts and the
+    keys it cancels are handed back with the step's, as the loop's own
+    reconcilers' are. The package `lsp` follows the shown buffers with one
+    ([language-servers.md](language-servers.md), "Sessions from Lean, as
+    built");
   - **a command may key a job and cancel one** too: `startJob name
     arguments (key := some key)` starts the job under a key, so it ends the
     running job of that key first, and `cancelJob key` asks for the job of
@@ -1311,6 +1372,24 @@ held) and by `ConfigTest.scriptChecks`' "a run that reaches its script's
 end disposes only after its loop has ended…", whose job's wake-up is held
 until the loop's end has handed over what it waits on.
 
+The kit's real-host bracket (`leavingLibraryQueueReal`,
+`lean/Editor/Test/Linked/Host.lean`, around `hostingReal`, so
+`onRealStage` and every helper over it, and the shipped real host of
+`withRealSyntaxHost`) then takes those wake-ups off the library's queue
+once the loop has ended, accepting only the host's own sources
+(`hostSources`: the stage's six Lean source ids, and the syntax service's
+`parsed` notice), and fails, naming it, on an event of any other source.
+An event already on the queue when a real host starts fails that host at
+once, naming the event, before its loop starts: a leftover is pinned on
+the check that left it, whose source id the event carries, never handled
+by a later host. The config tests' direct real hosts are wrapped in the
+same bracket, and so is a check with no host whose real syntax service's
+deliveries push `parsed` notices onto that queue (evil's
+`treeObjectsEditedCheck`), accepting only those. Pinned on plain bodies by `ConfigTest.realBracketChecks`,
+and over real loops by `ConfigTest.realHostQueueChecks`: a host whose
+loop's end cancels its job leaves the queue empty, and the next host
+starts with nothing of it.
+
 **Why the epoch.** The count alone can be 0 at the marker's post, go to 1
 when an earlier event's handler starts a job, and be 0 again when that job
 has ended and posted after the marker. Every unit is taken before the post
@@ -1360,10 +1439,11 @@ inferred waits (`Ffi.awaitWaiting`; `lean/Editor/InferredWait.lean`).
   `Ffi.awaitWaiting`), **a streaming child held** (`Service::wait_held`,
   `editor_ffi_processes_await_held`, `Ffi.processesAwaitHeld`) and **the
   scripted window's run parked** (`ScriptedPlatform::wait_parked`,
-  `editor_ffi_window_await_parked`, `Ffi.windowAwaitParked`): the pull, the
-  reader or the run notifies a Condvar of its own as it parks, under the lock
-  its wait then releases, so a test that has seen it knows the thing is in its
-  wait. The scripted window's record keeps the close in its place
+  `editor_ffi_window_await_parked`, `Ffi.windowAwaitParked`, which reaches
+  across a run's start; and the run in progress idle, `Platform::wait_idle`,
+  read off the same park): the pull, the reader or the run notifies a
+  Condvar of its own as it parks, under the lock its wait then releases, so
+  a test that has seen it knows the thing is in its wait. The scripted window's record keeps the close in its place
   (`WindowAsked.close`), so a check asserts an order instead of sleeping to
   make one.
 - **A fake reaching a state** (`FakeClock.arrivedAt`, `FakeFiles.takesArrivedAt`,
@@ -1371,10 +1451,56 @@ inferred waits (`Ffi.awaitWaiting`; `lean/Editor/InferredWait.lean`).
   its ground's `ends`): resolved in the same step that makes the state, or at
   once if it already holds.
 - **The winit loop's requests carried out** (`probe::await_requests_handled`),
-  counted on the main thread.
+  counted on the main thread, and its idle (`Platform::wait_idle`): about to
+  wait at winit's `AboutToWait`, every request carried out and no close
+  asked.
 - **The pool held** (`Pool.holdAll expected guard`, `Pool.expected`): each
   task's start resolves a counter; nothing is decided by a task that does
   not start.
+
+**Wait on the service's own completion, never a collaborator's record of a
+step inside it.** A test decides on the event the service under test raises
+once it has finished its own work (a flush, a reply, a job's end), not on a
+fake collaborator's record of a step inside that work. The fake process
+service records a reap inside `child.wait()`, before the service's waiter
+removes a cancelled child's run, so a test that waits on the reap can still
+find the run held (`editor-process`'s
+`a_cancelled_streaming_child_is_held_until_its_waiter_removes_it_and_a_flush_waits_for_the_removal`
+holds the waiter between the two; editor-watch's registration flush,
+a37140be and 22c98215, was the same mistake). Where the service has such an
+event, use it, adding no API: editor-ffi's content-length kill test waits on
+`Service::flush`, which completes only once the run is removed. On the
+producer's side, a wait for a post ends on the producer's last post as a
+failure naming what it saw, so a regression fails at once and not on the
+hang guard (acp's AC4, `Posts.reach`, ends on the session job's `refused …`
+or `ended …`).
+
+**A port that publishes state publishes its change.** State that one
+thread writes and another waits on is published as versioned state (the
+value and an epoch that moves at each change, read in one step) with a wait
+for the next change after an epoch, which ends at once when the epoch has
+already moved. A waiter reads the state, judges it, and blocks from the
+epoch it read, so it reads nothing while the state stands still and misses
+no change made after its reading; no wait polls the state or waits out a
+time. Each port has its own form of it:
+
+- the host's activity count, `Job.Activity.changedSince`;
+- a real host's progress (`Host.progress`), a `Headless.Published`: one
+  reference of the progress, its epoch and at most one waiter, so a publish
+  makes no promise unless a wait is armed; the window mode's waits block on
+  it (`Watched.blockWhile`, `lean/Editor/Headless/Wait.lean`), held to one
+  contract with a hand-written fake (`ModelTest.untrackedWaitChecks`);
+- the keyboard check's time limit, an alarm on the window's clock
+  (`WindowCheck.Window.alarm`), the clock form: the fake window rings it as
+  its clock moves, so the model tests decide the limit on the fake's clock,
+  and the real window rings it by `RealTime.alarm`; the check withdraws it
+  and waits for the limit's task before it stops its loop;
+- the window port's idle (`Platform::wait_idle`): the run has acted on
+  everything asked of it before the wait and waits for more, the scripted
+  run's park and winit's `AboutToWait`. The window contract judges a close
+  by it, never by a settling time. An idle says nothing of what the system
+  hands the run later by itself, such as AppKit's second `terminate:`, or a
+  file to open: those stay beyond any barrier or idle.
 
 **What a test may still wait on time for.** Three things, each a value of
 its own type, so a bound says which it is and a bare number of
@@ -1411,7 +1537,8 @@ result: the auto-reload's one second is a measurement (`config-bench`'s
 with a count of its own (`Headless.start`), so a late step of an earlier
 host's job on a shared stage cannot reach a later host's. The window mode
 tracks nothing: it carries `Activity.untracked`, whose steps do nothing, and
-its waits look at the progress again as it changes, as they always did.
+its waits wake on its progress's epoch (`Headless.Published`), reading the
+progress only once a publish has moved it.
 
 **The driver's wait** (`Host.waitWhile`, `lean/Editor/Headless.lean`) goes in
 rounds. A round reads the count, posts a marker and waits on the marker's
@@ -1673,7 +1800,7 @@ run waits on its own flush, handle or wait, never on a count or the idle.
 | Processes, `Job.Processes` | `FakeProcesses` with `answer := .onStep pump`, through `Services.processes` | `Stage.stepped`, over the check's `ProcessModel` | `Editor/Job/Contract.lean` (`processProperties`, the stream properties among them), `FlushContract` | `ModelTest.processFailures` (its stepped run), `flushContractChecks` (the stepped process rig) | `ContractTest.processFailures`, `flushContractChecks` (`realProcesses`, each job's outcome; the held child only a cancel ends) |
 | File watches, `Job.FileWatches` | `FakeFileWatches` with `answer := .onStep pump`, through `Services.fileWatches` (still `outside`: a job in a parked `next` holds no unit) | the stage's own (`Stage.new`), answering on the check's `change` | `Editor/Job/Contract.lean` (`fileWatchProperties`), `FlushContract` | `ModelTest.fileWatchFailures` (its stepped run, the processes stepped beside it), `flushContractChecks` (the stepped watch rig) | `ContractTest.fileWatchFailures`, `flushContractChecks` (`realFileWatches`, each job's outcome, the watch flush) |
 | A package's service, `PackageService` (`Editor/PackageService.lean`) | `Job.FakePackageService` (`Editor/Job/Fake.lean`) over the package's pure model, `answer := .onStep pump`, through `Services.packages`; a hand-off of a child to the crate (`Spec.handOff`) taken from the process fake (`FakeProcesses.handOff`) | `Stage.stepped`'s `packages`, over each spec handed (`SteppedServices.packages`) | `Editor/Job/Contract.lean` (`packageProperties`, on a `PackageRig`) | `ModelTest.packageServiceChecks` (the model and the stepped fake), `fakeHandOffChecks` (the hand-off's refusals and end, after `editor_service::stream`'s contract) | echo's `EchoTest/Linked/Echo/Real/Job.lean` (`Echo.Real.service`, each job's outcome, the flush) |
-| A package's service with state of its own, `PackageService` | a package's own fake (`Job.PackageFake`, `Editor/Job/Fake.lean`), made over the stepped services' table and pump (`FakeAnswer.onStep`), which may hold a request until an order of the check's, or of another job, makes its reply, as a session's long-poll `next` does (`agents-api`'s `AgentsApiTest.Fake.packageFake`) | `Stage.stepped`'s `packageFakes` (`SteppedServices.packageFakes`), whose `quiescent` the stage's own joins | the package's own (`agents-api`'s `AgentsApiTest/Contract.lean`) | `ConfigTest.packageFakeChecks` (a counter written in the check); `agents-api`'s `AgentsApiTest/Linked/AgentsApi/Session.lean` (AC3) | `acp`'s `AcpTest/Linked/Acp/Real/Contract.lean` and `Real/Session.lean` |
+| A package's service with state of its own, `PackageService` | a package's own fake (`Job.PackageFake`, `Editor/Job/Fake.lean`), made over the stepped services' table and pump (`FakeAnswer.onStep`), which may hold a request until an order of the check's, or of another job, makes its reply, as a session's long-poll `next` does (`agents-api`'s `AgentsApiTest.Fake.packageFake`, `lsp-api`'s `LspApiTest.Fake.packageFake`) | `Stage.stepped`'s `packageFakes` (`SteppedServices.packageFakes`), whose `quiescent` the stage's own joins | the package's own (`agents-api`'s `AgentsApiTest/Contract.lean`) | `ConfigTest.packageFakeChecks` (a counter written in the check); `agents-api`'s `AgentsApiTest/Linked/AgentsApi/Session.lean` (AC3) | `acp`'s `AcpTest/Linked/Acp/Real/Contract.lean` and `Real/Session.lean` |
 | Syntax service (its deliveries), behind `Collaborators.syntaxTree` | `FakeSyntaxService` (`Editor/SyntaxTree/Fake.lean`), its handler the stage's syntax tree, made over a stage by `Stage.fakeSyntaxService`, each step posting `parsed` to the stage's memory queue; the questions' answers stay the model's | `Stage.fakeSyntaxService`, recorded with a stepped stage's fakes | `Editor/SyntaxTree/DeliveryContract.lean` | `ModelTest.syntaxDeliveryChecks`; the fake's `learn`, highlight, injection and detach by `ModelTest.syntaxFakeChecks`; the maker on a stepped host, its step's `parsed` taken by the loop, by `ConfigTest.stageMakerChecks` | `ContractTest.syntaxDeliveryChecks` (`RealSyntaxTree`, `Ffi.syntaxSettle` of its own snapshot); the `parsed` event on the library's queue by `FfiTest.syntaxChecks` |
 
 A host check gets every one of them in one call: `Stage.stepped`
@@ -1726,6 +1853,7 @@ sources a command filters by project navigation's phase 1.
 | A filtered source's candidates marked with the style's ranges, in their order, none dropped; the size that chooses inline or a match job counting them | `lean/Editor/Loop.lean` (`Candidates.listing`, `Loop.listed`, `Loop.completionJobs`), `lean/Editor/State.lean` (`Candidates.passingSize`, `Candidates.listingSize`) |
 | Sources a command filters: a lister, a filter fed its output with the typed text as an argument, the first records in one batch | `lean/Editor/Completion/Filtering.lean` |
 | A run that keeps the head of its standard output | `lean/Editor/Process.lean` (`ProcessRequest.runHead`, `Process.Head`), `lean/Editor/Job.lean` (`Process.runHead`), `crates/editor-process/src/service.rs` (`Service::start_head`, `RunResult::Cut`) |
+| A run that keeps the first and last bytes of each stream past its limit and lets its child run to its end; a linked check's run that names its command and those ends when it fails | `lean/Editor/Process.lean` (`ProcessRequest.runEnds`, `Process.Ends`, `Process.Kept`), `lean/Editor/Job.lean` (`Process.runEnds`), `crates/editor-process/src/service.rs` (`Service::start_ends`, `RunResult::Ended`, `Kept`), `lean/Editor/Test/Linked/UserSet.lean` (`runToEnd`) |
 | Displays: the interface, its model and contract, the minibuffer display and its rows; their registration and config's choice by category | `lean/Editor/Completion/Display.lean`, `packages/completion/Completion/Displays.lean`, `lean/Editor/Completion/DisplayContract.lean`, `lean/Editor/Config/Registry.lean` ("Displays"), `lean/Editor/Setup.lean` (`defineDisplay`, `useDisplay`, `useDisplayFor`) |
 | The candidate list: the sheet shown in the publish, kept on the prompt, the place that grows and never shrinks, and the list's view above the minibuffer's | `lean/Editor/State.lean` ("The minibuffer's place": `displayed`, `Prompt.tallest`, `cutStrip`, `candidateListRect?`), `lean/Editor/Loop.lean` (`Loop.candidateListView`, `Loop.Keys.displaying`) |
 | The `:!` history and the ex names as the ex line's candidates, from two sources | `packages/ex/Ex.lean` (`exCommand`, `historySource`, `namesSource`), `lean/Editor/Api.lean` (`exNames`) |
@@ -1750,7 +1878,10 @@ host over the real library and the real elaborator by
 `ContractTest.filteringChecks` over the real process service with the
 fixture `tests/completion/filter` standing in for fzf; the head run by the
 process port's contract (`JobContract.processProperties`) and the process
-service's (`editor_process::contract::RUN_HEAD`).
+service's (`editor_process::contract::RUN_HEAD`); the run that keeps its
+ends by the same two (`JobContract.processProperties`,
+`editor_process::contract::RUN_ENDS`), and what `runToEnd` says of one by
+`ContractTest.userSetChecks`, over the process service's fake.
 
 **An answer can be the input scheme's.** A key whose edit needs a text
 typed in the minibuffer, as Vim's `/` needs its pattern, cannot complete at
@@ -2530,6 +2661,33 @@ handled it, so a take cannot include what arrives after it; nothing here
 promises more than that, per take. Pinned on the stepped host
 (`packages/acp/AcpTest/Linked/Acp/Conversation.lean`, AC3: a thousand
 events in ten pieces, both ways, one memory-queue event and one scene).
+
+**A language session is one job run, and a restart a new one**
+(lsp-diagnostics-runner phase 5; `packages/lsp/Lsp/Session.lean`). A
+session of a root and a language is one run of the job `lsp-session`,
+keyed `lsp-session <language> <root>`: it starts the server, which hands
+its child to the crate, posts the session's start, then loops on `next`,
+posting each batch once and sleeping `batchPause`, 50 ms, on the job clock,
+as a conversation's job does (above), and ends with a command that says
+how the run ended. A restart after a crash is a new job of the same key,
+started by that command: a job has no request that ends one child of its
+own, and the old job has ended, so its child has, by `Handle.conclude`,
+whatever the crash was, one the crate gave up on as a protocol error with
+the child still running among them. Every post and command names its run,
+so one of an older run is ignored. A cancel of the key, as the last close
+before the session started does, ends the child the same way.
+
+**A session's notices go out from one job at a time** (the same phase).
+The notices of a session's documents, and its end, are queued in its
+record in an unscoped store, and one job at a time, `lsp-send`, hands the
+service the orders it was given, in order, and finishes with a command that
+drops what it sent and hands what was queued since to a new `lsp-send`, as
+the permission audit log's writer does (below). So versions reach the
+service in order, though jobs run on a pool, and a close always goes before
+the end. It is not keyed: a key would cancel a send in flight and lose its
+notices. Pinned on the stepped host
+(`packages/lsp/LspTest/Linked/Lsp/Session.lean`) and by the pure outbox's
+checks (`LspTest.sessionStateChecks`).
 
 **The stall watchdog: one keyed job armed once, judged by a generation**
 (acp-agents phase 7; `packages/agents-api/AgentsApi/Table.lean` decides,

@@ -131,8 +131,7 @@ def awaitConfig (host : Headless.Host) : Option HangGuard → IO Bool
   | none => do
     repeat
       -- Each round's guard is the reload's end; with no bound the wait goes
-      -- round again. The window mode's waits poll its progress
-      -- (follow-up window-mode-waits-poll-progress).
+      -- round again. The window mode's waits wake on its progress's epoch.
       match ← host.await drawPatience (waitHung := configWaitHung) with
       | .settled =>
         return true

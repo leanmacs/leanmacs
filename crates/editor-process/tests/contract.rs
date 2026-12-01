@@ -8,8 +8,8 @@
 use std::path::Path;
 
 use editor_process::contract::{
-    self, AFTER_REAP, CANCEL, ESCAPED, FLUSH, INPUT, INPUT_CLOSED, KILL, RUN, RUN_HEAD, RUN_INPUT,
-    SHUTDOWN, SIGNAL, STRAGGLERS, STREAM_CANCEL, STREAM_LINE_TOO_LONG, STREAM_LINES,
+    self, AFTER_REAP, CANCEL, ESCAPED, FLUSH, INPUT, INPUT_CLOSED, KILL, RUN, RUN_ENDS, RUN_HEAD,
+    RUN_INPUT, SHUTDOWN, SIGNAL, STRAGGLERS, STREAM_CANCEL, STREAM_LINE_TOO_LONG, STREAM_LINES,
     STREAM_SHUTDOWN, TOO_LARGE,
 };
 use editor_process::fake::{FakeChild, FakeInput, FakeOutput, FakeProcesses, Flaws};
@@ -222,7 +222,7 @@ fn a_fake_that_drops_standard_error_is_reported() {
         signal_as_code: false,
     };
 
-    assert_eq!(failures(&bending, &fake), [RUN, STREAM_LINES]);
+    assert_eq!(failures(&bending, &fake), [RUN, RUN_ENDS, STREAM_LINES]);
 }
 
 #[test]

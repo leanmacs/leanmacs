@@ -136,15 +136,18 @@ from the next command.
   with the state as it was and nothing run. Otherwise the mode is set in
   the state, and, when it became the buffer's major mode, the on-enter
   action of each mode of its lineage runs, root first, each once, with the
-  view, before the command goes on with its reply. Setting the major mode
-  the buffer already has runs nothing.
+  view, then each value registered at `Mode.Entered` (`Editor/Mode.lean`),
+  in registration order, once, with the buffer's id, before the command
+  goes on with its reply (`Loop.Registered.entered`). Setting the major
+  mode the buffer already has runs nothing.
 - **Setting a buffer's major mode by its id**
   (`StateRequest.setBufferMajorMode`) needs no window: it is refused with
   `noSuchBuffer` for a buffer there is none of, and then with `noSuchMode`,
   each with the state as it was and nothing run. Otherwise it is set as
   above, and the lineage's on-enter actions run once with each view that
   shows the buffer, in the order of the state's windows, and with none for
-  a buffer no window shows. The compilation buffer is given its mode this
+  a buffer no window shows; then each value at `Mode.Entered` runs once,
+  with the buffer's id, whether or not a window shows it. The compilation buffer is given its mode this
   way before it is displayed, so a display rule can match the mode
   (`packages/compile/Compile.lean`).
 - **A major mode with a syntax tree is highlighted first.** When the new
@@ -811,10 +814,13 @@ the major mode of a buffer over `text` whose old major mode said
 lineage's syntax tree, the buffer's `language`'s for a mode that reads its
 language's (`Mode.syntaxTreeOf`), its injected languages' trees by grammar
 name from `injected`, or detached when only the old said one, then the
-lineage's on-enter actions, root first, once with each of `views`. -/
-def enteringMode (name : String) (text : TextId) (lineage : List Mode)
+lineage's on-enter actions, root first, once with each of `views`, then
+each of `entered`, in order, once with `buffer`, the buffer's id: given
+apart from `views`, which may be empty. -/
+def enteringMode (name : String) (buffer : BufferId) (text : TextId) (lineage : List Mode)
     (language : Option Mode.SyntaxTree) (injected : String → Option Mode.SyntaxTree)
-    (before : Option Mode.SyntaxTree) (views : List ViewId) : EditorM Unit := do
+    (before : Option Mode.SyntaxTree) (views : List ViewId) (entered : Array Mode.Entered) :
+    EditorM Unit := do
   match Mode.syntaxTreeOf lineage language, before with
   | some syntaxTree, _ =>
     Highlight.enter name text syntaxTree injected
@@ -824,6 +830,14 @@ def enteringMode (name : String) (text : TextId) (lineage : List Mode)
     pure ()
   for view in views do
     lineage.forM (·.onEnter view)
+  for value in entered do
+    value.run buffer
+
+/-- The values registered at `Mode.Entered`, in registration order: what
+runs after the on-enter actions each time a mode becomes a buffer's major
+mode. -/
+def Loop.Registered.entered (registered : Loop.Registered) : Array Mode.Entered :=
+  (registered.extensions (TypeName.typeName Mode.Entered)).filterMap (·.get? Mode.Entered)
 
 /-- `program`, a command's, with its state requests answered from `state`,
 each from the state the one before left, its questions to the registry and
@@ -839,7 +853,8 @@ breaks off").
 A request to set a major mode, of a view's buffer or of a buffer by its id,
 is answered with what `registered` says of the mode ("Requests that name
 something registered", in the module docs):
-the on-enter actions it runs are put before the rest of the program. A
+the on-enter actions it runs, then the values at `Mode.Entered`, are put
+before the rest of the program. A
 request to start a job or to load a theme is answered with what
 `registered` says of the name. For a control request to run a command, the
 command `registered` has of the name is put before the rest of the program,
@@ -863,8 +878,8 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
         dispatched registered state do
           match
             ←
-              (enteringMode name target.buffer.text lineage language injected before
-                    [view]).run with
+              (enteringMode name target.window.buffer target.buffer.text lineage language injected
+                    before [view] registered.entered).run with
           | .ok () =>
             next (.ok true)
           | .error error =>
@@ -882,7 +897,10 @@ partial def Program.dispatched {α : Type} (registered : Loop.Registered) :
       match state.handle (.setBufferMajorMode id name) with
       | (.ok true, state) =>
         dispatched registered state do
-          match ← (enteringMode name buffer.text lineage language injected before views).run with
+          match
+            ←
+              (enteringMode name id buffer.text lineage language injected before views
+                    registered.entered).run with
           | .ok () =>
             next (.ok true)
           | .error error =>

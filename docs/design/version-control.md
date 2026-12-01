@@ -2,7 +2,9 @@
 
 What the editor asks of a version-control system, the status buffer that
 shows it, a file at a revision, the gutter that marks a tracked file's
-lines against `HEAD`, staging a hunk, the message buffer that commits, and
+lines against `HEAD`, staging a hunk, staging, unstaging and discarding
+from the status buffer at every level, the commit transient and the message
+buffer that commit, amend, extend, reword, fix up and squash, and
 the worktrees, the branches and a branch's change against its base, with
 the worktree list, the review buffer of a branch's change, and a branch's
 history: its log, a file's blame, a commit's change, and the change since
@@ -22,7 +24,7 @@ hunk helpers, the backend point `VcApi.Backend` and the names others
 reach),
 `packages/version-control/VersionControl/Porcelain.lean` (the reader of git's status),
 `packages/version-control/VersionControl/Plumbing.lean` (the readers of its worktree
-list, branches, raw diff and blobs),
+list, branches, raw diff, blobs and stashes),
 `packages/version-control/VersionControl/HistoryRead.lean` (the readers of its log,
 blame and range-diff),
 `packages/version-control/VersionControl/Git.lean` (the git implementation),
@@ -31,12 +33,26 @@ interface's model, its fake, and its contract, with
 `VcApiTest.registrationChecks`),
 `packages/version-control/VersionControlTest/Git/Model.lean` (git's half of the model: what
 git prints of it, and the job model that answers git's command lines),
+`packages/version-control/VersionControl/StatusTree.lean` (the status
+buffer's tree: its sections, rows, folds, motions and where the cursor
+goes after an action),
+`packages/version-control/VersionControl/StatusAction.lean` (what a stage,
+an unstage or a discard in the status buffer asks),
 `packages/version-control/VersionControl/Status.lean` (the status buffer),
 `packages/version-control/VersionControl/Show.lean` (`vc-show`),
 `packages/version-control/VersionControl/Gutter.lean` (the gutter),
 `packages/version-control/VersionControl/Hunk.lean` and
 `packages/version-control/VersionControl/Stage.lean` (staging a hunk),
 `packages/version-control/VersionControl/Commit.lean` (the message buffer),
+`packages/version-control/VersionControl/RemoteTransient.lean` and
+`packages/version-control/VersionControl/Remote.lean` (the fetch, pull and
+push transients and their job),
+`packages/version-control/VersionControl/BranchTransient.lean` and
+`packages/version-control/VersionControl/Branch.lean` (the branch
+transient and its job),
+`packages/version-control/VersionControl/StashTransient.lean` and
+`packages/version-control/VersionControl/Stash.lean` (the stash
+transient and its job),
 `packages/version-control/VersionControl/Worktrees.lean` (the worktree list),
 `packages/version-control/VersionControl/ReviewHunks.lean` and
 `packages/version-control/VersionControl/Review.lean` (the review buffer),
@@ -71,22 +87,36 @@ request in `JobM`, run with `Program.runM` inside a job.
 
 | Request | Reply |
 |---|---|
-| `status` | What is checked out (a branch, born or not, or detached) and every file that differs from it |
+| `status` | What is checked out (a branch, born or not, or detached), the checked-out branch's upstream with how `HEAD` stands against it (ahead and behind), and every file that differs from it |
 | `stage paths` | Nothing; the index holds each path as the working tree has it |
 | `unstage paths` | Nothing; the index holds each path as `HEAD` has it |
 | `fileAt revision path` | The path's content at the revision, or none when the revision does not have it or is not there; the empty revision is the index |
 | `watched` | What to watch so as to see `HEAD` or the index move: a directory, the files in it whose change matters, and the trees in it under which any change matters |
 | `stageHunk path hunk` | Nothing; `hunk`, of the file against the index, is applied to the index |
 | `unstageHunk path hunk` | Nothing; the reverse of `hunk`, of the index against `HEAD`, is applied to the index |
-| `commit message` | Nothing; `HEAD` is a new commit of the index with `message` |
+| `commit spec` | Nothing; the commit `spec` asks for is made: by its kind, `HEAD` a new commit of the index with its message, or `HEAD` replaced (amended with the index and its message, extended with the index and `HEAD`'s message, reworded with `HEAD`'s tree and its message, the index left), or a fixup or squash of a target, `fixup! ` or `squash! ` and the target's subject; with its switches (`--all`, `--allow-empty`, `--no-verify`, `--signoff`) and an author, `Name <email>` |
+| `fullMessage revision` | The message of the commit `revision` names, as stored, subject and body. A name that is not a commit, an unborn `HEAD` among them, refuses it |
 | `worktrees` | Every worktree of the repository, each its path and what is checked out there: the main one first, then the linked ones in path order. A bare main repository is no worktree; a worktree whose directory is gone is still listed |
-| `branches` | Every local branch's name, in byte order; an unborn branch has no commit and is not one |
+| `branches` | Every local branch, in byte order, each with its upstream as its configuration holds it (`.` for a local branch), and the remotes as `remotes` gives them; an unborn branch has no commit and is not one |
 | `changes revision against` | The merge base's id of `revision` and `against`, the id `revision` resolved to (its tip), and every path whose content differs between that base and `revision`, with both contents; against `""`, no base, every file of `revision` added. A name that is not a commit, or two with no merge base, refuse it |
 | `addWorktree path branch start` | Nothing; a worktree at `path`, on a new branch `branch` made at `start`, or on the existing branch `branch` without a start |
 | `removeWorktree path` | Nothing; the linked worktree at `path` and its directory are gone, its branch kept |
 | `log revision limit` | `revision` and its first parents, newest first, at most `limit`: each its id, its parents and who wrote it (author, author time, subject). A name that is not a commit, an unborn `HEAD` among them, refuses it |
 | `blame revision path` | Each line of `path` at `revision` with the commit that last changed it, and each such commit once with who wrote it; none when the revision lacks the path |
 | `rangeDiff base old new` | The commits of `base..old` against those of `base..new`, paired as `git range-diff` pairs them (each side's index, and `=`, `!`, `<` or `>`), and the text it printed |
+| `discard what` | Nothing; the change `what` names is dropped from the working tree: the reverse of a hunk applied to a working file, working files restored from the index, or untracked files deleted. The index is never touched |
+| `fetch spec` | Nothing; each branch of one remote's repository, or of every remote's, is its remote-tracking branch `<remote>/<branch>` |
+| `pull spec` | Nothing; the checked-out branch's upstream is fetched, and `HEAD` fast-forwarded to it, or with `--rebase` its commits replayed onto it. A detached, unborn or upstream-less branch, and a diverged one without `--rebase`, refuse it |
+| `push spec` | Nothing; the checked-out branch's commit is the upstream's branch, or a picked remote's branch, its remote-tracking branch with it, `--force-with-lease` and `--set-upstream` as asked |
+| `remotes` | Every remote, in byte order, each with its remote-tracking branches, `HEAD` left out |
+| `logRange base tip limit` | `tip` and its first parents that are not ancestors of `base`, newest first, at most `limit`, each as `log` gives it |
+| `checkout target` | Nothing; a local branch is checked out, or a remote-tracking branch made a local branch of its name, tracking it, and checked out. A name no local branch has, a branch another worktree has, and a change the checkout would overwrite refuse it |
+| `createBranch spec` | Nothing; a branch `name` made at `start`, with no upstream, and checked out when `checkout` |
+| `renameBranch old new` | Nothing; the local branch `old` is `new`, its upstream carried, the checked-out one too |
+| `deleteBranch spec` | Nothing; the local branch and its upstream are gone. A branch checked out in any worktree refuses it, and one not fully merged without `force` (`notMerged`) |
+| `setUpstream branch upstream` | Nothing; `upstream`, a remote-tracking branch or a local one (`.`), is the branch's upstream |
+| `stashes` | Every stash, newest first, its place the `n` of `stash@{n}`, each its id and its message as listed (`On <branch>: <message>`, or the system's own for an empty message, git's `WIP on <branch>: …`) |
+| `stash op` | Nothing; by its operation (`StashOp`): a save of the index and the working tree (`both`), of the staged changes alone (`index`), or of both keeping the index (`worktree`), with or without the untracked files and with a message; an apply or a pop of a stash, its index and working tree given back onto the commit it was made on, the pop dropping it; or a drop. An apply, a pop and a drop name the stash by its place and its id, and are refused as `staleStash` when the entry there is another |
 
 - **Paths** are relative to the repository's root, `/`-separated, as UTF-8
   strings.
@@ -120,17 +150,55 @@ request in `JobM`, run with `Program.runM` inside a job.
   or under one of the trees, never at a lock file (`*.lock`), which a
   system writes and renames away while it moves `HEAD` or the index; a
   delivery that missed changes matters too. Objects and logs never do.
-- **A hunk** (`LineHunk`) is a run of changed lines with the index's lines
-  around it: the row in each text of its first context line, the context
-  before, the lines removed, the lines added and the context after. Each
-  line keeps its line feed, and only a text's last line may lack one,
-  which is how "no newline at end of file" is carried. Its context always
-  comes from the index, the text it is applied to: the old side when
-  staging, the new side when unstaging. Lines that are not where the hunk
-  says refuse it, and the index is as it was.
-- **A commit** refused (nothing staged, a conflict, a hook that says no)
-  is a refusal with everything the system printed, so a hook's output can
-  be shown, not swallowed.
+- **A hunk** (`LineHunk`) is a run of changed lines with the lines around
+  it of the text it is applied to: the row in each text of its first
+  context line, the context before, the lines removed, the lines added and
+  the context after. Each line keeps its line feed, and only a text's last
+  line may lack one, which is how "no newline at end of file" is carried.
+  Its context comes from the index when it is applied to the index, the
+  old side when staging and the new side when unstaging, and from the
+  working file when it is discarded, the new side (`HunkSide.discard`).
+  Lines that are not where a staged or unstaged hunk says refuse it, and
+  the index is as it was.
+- **A partial hunk** (`LineHunk.partial`) changes only the selected
+  removed and added lines of the text it is applied to. Staging, applied to
+  the index, the old side, keeps every removed line, and its added lines
+  are the unselected removed ones, now context, then the selected added
+  ones. Unstaging and discarding, applied to the new side, keep every
+  added line, and their removed lines are the selected removed ones, then
+  the unselected added ones. It goes through `stageHunk`, `unstageHunk`
+  and `discard`, so a selection needs no request of its own. A selection
+  of no line, or one that would put a line without a line feed before
+  another, is none.
+- **Discarding** drops a change from the working tree, three ways. A hunk
+  (of the file against the index, or of the index against `HEAD` once
+  unstaged) has its reverse applied to the working file, its lines found
+  as `git apply` finds them: at its row in that file, `newLine`, then one
+  row below, one above, two below, and on; a hunk whose context starts at
+  row 0 only at the file's start, one with no context after only at its
+  end. A hunk discarded after its unstage meets a working file whose rows
+  moved with any unstaged change above it, which is why it may apply at
+  an offset where staging is exact. Files are restored from the index's
+  merged entry; a path the index lacks or holds in conflict refuses the
+  request, each other path restored all the same, as `checkout-index`
+  does. Untracked files are deleted, a path the index holds left alone and
+  one not on disk passed over; no paths deletes nothing.
+- **A commit grows by data, not by requests.** Its kinds, switches and
+  author are fields of the one request's spec, so another kind or switch is
+  a constructor or a field, a clause of the model and of git, and a
+  property, never a new request. A message given is cleaned of white space
+  alone, so a line that starts with `#` is kept; a sign-off appends a
+  blank line and `Signed-off-by:` naming the committer. An author is a new
+  commit's, or replaces an amended one's name, its time kept. The refusals
+  come in the order git meets them: an amend of an unborn branch, a
+  conflict, a hook that says no (unless `--no-verify`), a fixup's target
+  that is not a commit, a tree equal to its base (`HEAD`'s, or its first
+  parent's for the kinds that replace it; unless `--allow-empty`), a
+  message blank once cleaned. A refusal carries everything the system
+  printed, so a hook's output can be shown, not swallowed.
+- **A commit's full message** is read whole, since `log` gives only
+  subjects: the stored message, every line feed kept, which amending and
+  rewording start from.
 - **A branch's change is committed content only.** It is of `revision`
   against the merge base of `revision` and a branch the caller names, so
   `main`'s commits after the fork are not in it. An agent's uncommitted
@@ -173,22 +241,101 @@ request in `JobM`, run with `Program.runM` inside a job.
   worktree, for a path that is no worktree, and for one holding a modified
   or untracked file. Neither has a command yet: agent dispatch calls them
   ([agent-hosting.md](agent-hosting.md)).
+- **The status's upstream** is named as git names it (`<remote>/<branch>`,
+  or a local branch's name), and carries the remote it is a branch of
+  (none for a local branch) and its branch's name there, as the branch's
+  configuration says them, born or unborn: a consumer never splits the
+  name, which a remote's name holding `/` or beginning another's, or a
+  local branch named like a remote's, would confuse. With them goes how
+  `HEAD` stands against it: ahead and
+  behind, counts of all commits, as git's `branch.ab` counts them. The
+  counts are none when the upstream's commit is not there (its branch not
+  fetched) or `HEAD` is unborn; the upstream is none with none configured
+  or a detached `HEAD`. A separate push remote, magit's push target, is
+  not part of this interface.
+- **`@{upstream}`** is a revision wherever one is asked for, the
+  checked-out branch's upstream's commit, so a branch named like a
+  remote-tracking one cannot shadow it.
+- **Fetch, pull and push grow by data**: another switch is a field of
+  `FetchSpec`, `PullSpec` or `PushSpec`, a clause of the model and of git's
+  arguments, and a property. A pull never merges: merging and conflict
+  resolution are not this interface's, so a diverged branch is refused
+  without `--rebase`, which is passed straight to the system, with no
+  rebase interface. Each refusal comes in the order git meets it:
+  detached, unborn, no upstream, a changed tracked file under `--rebase`,
+  then, after the upstream's branch is fetched, a path the fast-forward
+  would overwrite. A push to a remote branch that is not an ancestor of
+  the commit is refused unless `--force-with-lease`, which forces it only
+  when the remote branch is what its remote-tracking branch holds.
+- **Branches grow by data**: a checkout's target, a new branch's start and
+  whether it is checked out, and a delete's force are data of the five
+  requests. Each refusal comes in the order git meets it. A checkout of a
+  name no local branch has is refused, a name only a remote has among
+  them, so a checkout never guesses a remote branch; a remote branch is
+  checked out by naming it, and makes a local branch tracking it, refused
+  when a local branch has its name. A checkout over a change in the index
+  or the working tree, or an untracked file, that it would overwrite is
+  refused with what the system said, and nothing moves; a change to a path
+  equal in both commits is carried. A new branch never takes an upstream:
+  without checking out, a taken name is refused before a start that is not
+  there, and checked out, the start first, a refused checkout leaving no
+  branch. A rename carries the upstream. A delete is refused for a branch
+  checked out in any worktree, then for one that is not there, then,
+  without force, for one not fully merged: its commit not an ancestor of
+  its upstream's, when it has one that is there, else of `HEAD`'s. Setting
+  an upstream that is not there is refused.
+- **A stash grows by data, not by requests**: one request, `stash op`,
+  carries its operation (`StashOp`), and a save its scope and switches
+  (`StashSpec`), so another way to stash is a constructor or a field, a
+  clause of the model and of git's arguments, and a property. A save with
+  nothing to save, a tree whose only changes are untracked files not asked
+  for among it, saves nothing and is no refusal; an unborn branch, a
+  conflict, and an index-only save with nothing staged are refused with
+  status 128, and an index-only save with untracked files before anything
+  runs. An apply and a pop give back the staged changes as staged and
+  keep unrelated local changes; each refuses with status 128, the entry
+  kept, a path it changes that is changed locally and an untracked file of
+  it already on disk. A stash is named by its place and the id read there:
+  an implementation reads the list again before an apply, a pop or a drop,
+  and refuses one whose entry has changed, so a status buffer that is out
+  of date never drops the wrong stash.
+- **Network requests never wait for input**: an implementation turns its
+  own prompts off, so a request that needs a password is refused, its
+  output kept, never left waiting at a prompt the editor cannot show.
+- **A log range** is first-parent, as a log is: the tip's first parents
+  until an ancestor of the base, which is what the status buffer lists as
+  unpulled and unpushed.
 - **A name that starts with `-`** (a revision, `against`, a branch, a
-  start, a range's base and tips), which a system could read as an option, and a worktree path that
+  start, a range's base and tips, a fetch's remote, a push's target, a log
+  range's names, and every name of a checkout, a new branch, a rename, a
+  delete and a set upstream), which a system could read as an option, and a worktree path that
   is not absolute are refused before anything runs, as `invalid`. One pure
   function, `Request.invalid?`, says so, and the model and git both call it
   first, so they cannot disagree.
 - **Errors are values**: the system could not be run (missing, denied,
   past its time or output limit), it ran and refused (its exit and its
-  standard error), what it printed cannot be read, or the request was
-  refused before anything ran.
+  standard error), what it printed cannot be read, the request was
+  refused before anything ran, or a delete without force was refused
+  because the branch is not fully merged (`notMerged`, with what the system
+  said), a refusal of its own because the status buffer offers to force
+  it, and the system's wording is localized and has changed between
+  versions; or a stash that is no longer the entry it was read as
+  (`staleStash`), the editor's own refusal.
 
 The interface grows by data, one request at a time, with the phase that
 first uses it: a file at a revision and what to watch came with the gutter
 marks, a hunk staged and unstaged and a commit with staging hunks, and the
 worktrees, the branches, a branch's change and making and removing a
-worktree with worktree lifecycle, and a log, a blame and a range-diff with
-the history views. Each comes with its reply type, a clause
+worktree with worktree lifecycle, a log, a blame and a range-diff with
+the history views, discarding with the magit-porcelain roadmap's
+stage and discard at every level, a commit's kinds and full message with
+its commit transient, and fetching, pulling, pushing, the remotes, a log
+range and the status's upstream with its remotes phase, and checking out,
+making, renaming and deleting a branch and setting its upstream, with the
+branches' upstreams and the remote branches, with its branch transient,
+and saving, applying, popping and dropping a stash and the stashes with
+its stash transient.
+Each comes with its reply type, a clause
 of the model, a clause of the git implementation and a property of the
 contract.
 
@@ -203,10 +350,23 @@ outside the editor does, and a pre-commit hook that refuses every commit,
 printing what it is given. It applies a hunk where its rows say, exactly,
 and refuses one whose lines are not there; git may apply a hunk at an
 offset when its lines are found elsewhere, but the editor's hunks are made
-from the index just read, so their rows are exact. It refuses a commit on
-a conflict, then on its hook, then on an index equal to `HEAD`, as git
-checks them, and keeps the message's subject alone, as git's `%s` gives
-it. Its status compares `HEAD` with the index and the
+from the index just read, so their rows are exact. A discarded hunk is not
+exact: the model looks for its lines as `git apply` does (apply.c's
+`find_pos`), from its row in the working file, one below, one above, and
+on, held to the file's start or end where git holds it. It restores files
+from the index as `checkout-index` does, restoring the paths it holds even
+when it refuses another, and deletes untracked files as `git clean` does
+with a path given. It makes each kind of commit, with its switches and
+author, and refuses one in git's order: an amend of an unborn branch, a
+conflict, its hook, a target that is not a commit (looked up after the
+hook, as git does), a tree equal to its base, then a message blank once
+cleaned as `--cleanup=whitespace` cleans it. Each commit and `HEAD` keep a
+message (none for one that is its subject and a line feed, the writer's),
+which gives the commit its subject as git's `%s` gives it, and a
+committer, the hostile config's user, signs off. Its gaps are named in
+its module doc: a sign-off always adds a blank line, where git joins an
+existing trailer block; a merge in progress is not modelled; and a commit
+of an empty tree reads as an unborn branch. Its status compares `HEAD` with the index and the
 index with the working tree, path by path, and pairs renames as git's exact rename detection
 does: each path added in the index, in path order, takes the first path
 deleted in the index whose `HEAD` content is its content. An empty file is
@@ -249,15 +409,97 @@ worktree refuse with status 128 and git's message. git itself exits 255
 when a new branch's name is taken, so the properties compare the exit only
 where git's is 128.
 
+It also has remotes (magit-porcelain phase 5): each remote's name and the
+key of the served repository it fetches from and pushes to, two remotes
+able to name one; each served repository's branches, each naming a commit
+of the one graph (a commit only a served repository has is among the
+commits, and may be a child of `HEAD`'s); the remote-tracking branches;
+and each branch's upstream, as `branch.<b>.remote` and `branch.<b>.merge`
+hold it. A remote-tracking name resolves to its commit and `@{upstream}`
+to the upstream's. Its status names the upstream and counts ahead and
+behind over all commits. A fetch makes each served branch its
+remote-tracking branch; a pull refuses in git's order, fetches the
+upstream's branch alone and then does nothing, fast-forwards (refused
+when a path it changes is changed or untracked on disk), refuses a
+diverged branch, or with `--rebase` replays `HEAD`'s first-parent commits
+onto the upstream's under fresh ids, their authors and messages kept; a
+push refuses in git's order, then rejects a non-fast-forward unless with
+a lease that holds, moves the served branch and the remote-tracking one,
+and with `--set-upstream` sets the upstream. Its gaps are named in its
+module doc: one object store; a fetch never prunes or carries tags, and
+makes no `refs/remotes/<r>/HEAD`; a rebase that conflicts or meets a
+merge; `rebase.autoStash`; a lease to a local upstream.
+
+Its branches (magit-porcelain phase 6) are its local branches, each with
+its upstream, and its remotes. A checkout and a create that checks out
+share one switch: refused with status 1, git's message, when a path whose
+content differs between the two commits is changed in the index or the
+working tree, or untracked on disk; otherwise the branch left keeps its
+commit, `HEAD` moves to the target's, and a path equal in both commits
+keeps its changes. A checkout of a local branch refuses a name that is no
+local branch and a branch a linked worktree has; one of a remote-tracking
+branch refuses one not tracked or whose name a local branch has, and makes
+the branch tracking it. A create refuses in the order of git's two
+commands: `git branch` a taken name before an unknown start, `git switch
+-c` the start first. A rename carries the upstream and renames the
+checked-out branch, an unborn one too. A delete refuses a branch checked
+out anywhere, then a missing one, then, without force, one not merged as
+git's `branch_merged` decides: its commit among the ancestors of its
+upstream's commit, when that is there, else of `HEAD`'s. A set upstream
+refuses a branch that is not born and an upstream that is not there. Its
+gaps are named in its module doc: git carries a local change whose
+content equals the target's, which the model refuses; a branch name's
+format is left to git; an upstream whose remote is gone.
+
+Its stashes (magit-porcelain phase 7) are a list, newest first, each a
+commit of the graph whose first parent is the live `HEAD` at the save and
+whose second is a commit of the saved index, with a third of the untracked
+files when they were saved; so `log`, `changes` and `fileAt` read a stash
+with no code of their own, and a save does not freeze `HEAD`, so an apply
+right after it finds its base. A save refuses in git's order (unborn, a
+conflict, then, after a tree with nothing to save is answered with no
+change, an index-only save with nothing staged, or with a path that has
+both a staged and an unstaged change), and is listed `On <b>: <message>`,
+white space folded, or `WIP on <b>: <id> <subject>`. An apply refuses in
+git's order (a conflict, a stash made on another commit, staged changes
+over a changed index, a local change to a path it changes, an untracked
+file of it on disk), and otherwise gives back the index and the working
+tree; a pop drops it after, and a drop keeps its commits. Its gaps are
+named in its module doc: the abbreviation in a `WIP` line; an index-only
+save of a path with both staged and unstaged changes, which git takes the
+staged hunks out of and the model refuses; a stash applied onto another
+commit; git's unstaging of the index when it refuses a staged stash; and
+the window between an implementation's list read and its write.
+
 The model also prints its status as git prints it with the git
 implementation's flags, so the real parser reads the model's status, and
 it builds the job model whose process scripts answer the git
 implementation's command lines in a repository: the status read, the
-writes a test names (a hunk's apply exits 0 whatever it is fed, and a
-commit too, unless the repository has a hook), both runs of `fileAt` for
+writes a test names (a hunk's apply or discard exits 0 whatever it is fed,
+a discard of files or untracked files for its paths, and a commit of the
+spec named too, unless the repository has a hook), both runs of `fileAt` for
 each file of `HEAD`, of the index and of each named revision (an id made of the content alone, then its bytes), the
 first run exiting 1 for each revision and path a test names missing, and
-`watched`, and the worktree list read, printed as git prints it with `-z`.
+`watched`, the worktree list read, printed as git prints it with `-z`,
+and the resolve of `HEAD`, which prints `HEAD`'s id or exits 1 on an
+unborn branch. It prints `HEAD`'s log as git prints it with the log's
+format too, which the real log parser reads as the model's log, and
+answers the reads of the remotes phase: the remotes' two reads, the head
+ref's and the upstream's reads, the resolve of `@{upstream}` and the two
+ranges the status buffer's recent read asks, each printed as git prints
+it, and a fetch, a pull or a push a test names, run as the network command
+with the arguments the repository's upstream gives, exiting 0; and of the
+branches phase: the branch list read, the existence read of each local
+branch, printing its commit, and each branch write a test names, exiting
+0 on its command line, a checkout's and a checked-out create's under the
+worktree command; and of the stash phase: the stash ref's read, printing
+the newest stash's id or exiting 1 with none, the list read, printing the
+model's stashes as git prints them, so a fixture whose setup has no stash
+draws none, and each stash write a test names, exiting 0, a drop under the
+plain command and the others under the worktree command. Its scripts
+can be tagged to answer only once a write has started
+(`Repository.scriptsAfter`), so a driver's git answers as the repository
+is after a push.
 A command no script names is refused as "not found", so a test that asks
 for a missing path names it.
 
@@ -284,23 +526,39 @@ the repository it starts from, run three ways:
   (`apply.whitespace=fix`) and its context matched loosely
   (`apply.ignoreWhitespace=change`), and a message's `#` lines stripped
   (`commit.cleanup=strip`), remote branches guessed for a new worktree
-  (`worktree.guessRemote`) and every new branch tracking its start
-  (`branch.autoSetupMerge=always`), neither of which may change what is
-  made, and every commit but `HEAD`'s ignored by blame
-  (`blame.ignoreRevsFile`); with a user, which no commit runs without, and
-  signing off.
+  (`worktree.guessRemote`) and for a checkout of a name only a remote has
+  (`checkout.defaultRemote=origin`), which `--no-guess` pins away, and
+  every new branch tracking its start (`branch.autoSetupMerge=always`),
+  which `--no-track` pins away, none of which may change what is made, every commit but `HEAD`'s ignored by blame
+  (`blame.ignoreRevsFile`), and a pull that rebases (`pull.rebase=true`)
+  and a push to `mirror` (`remote.pushDefault=mirror`), neither of which
+  may change what a pull or a push does; with a user, which no commit runs without, and
+  signing off. Every child's git also gets `GIT_EDITOR=false`, so a git
+  that would launch an editor fails, and a developer's own `GIT_EDITOR`,
+  `VISUAL` or `EDITOR` never reaches a test; and the editor's runs have
+  the variables that name an author or a committer removed, so the
+  config's user is the committer who signs off.
   The writer also writes the model's graph, each commit with
   `commit-tree` over its parents' real ids, `HEAD`'s over its parents
-  with its branch pointed at it and the index read from it, each other
+  with its branch pointed at it and the index read from it, then each
+  commit that descends from `HEAD`'s (a served repository's commit over
+  it), so its parent is written first, each other
   branch with `update-ref`, and each linked worktree with `git worktree
   add` beside the repository, a dirty one given an untracked file, and
   each directory that holds a file beside it with one file. Each commit
   is written by its author at its time (`GIT_AUTHOR_NAME`,
   `GIT_AUTHOR_DATE` and `GIT_COMMITTER_DATE`), the committer always `a`, so
   a commit by `b` has an author who is not its committer, and its message
-  is its subject. The writer also writes `~/ignore-revs` naming every
+  is the model's message when it has one, stored as given (`commit-tree
+  -m`; `HEAD`'s first commit with `--cleanup=verbatim`), and otherwise its
+  subject. The writer also writes `~/ignore-revs` naming every
   commit but `HEAD`'s, which the hostile config's `blame.ignoreRevsFile`
-  names. The
+  names. Each served repository is a bare repository beside the written
+  one, in the property's own temporary directory, each of its branches
+  pushed into it from the written repository by id; each remote is added
+  on its path, each remote-tracking branch written with `update-ref` and
+  each upstream with `git config`. Only local paths: no test touches the
+  network. The
   temporary directory is spelled with links resolved, as git spells a
   worktree's path. A repository's hook is written as an executable
   `.git/hooks/pre-commit` run by `/bin/sh`, its first line printed on its
@@ -312,6 +570,13 @@ the repository it starts from, run three ways:
   A new property must therefore not depend on another having run, which
   it never could: each starts from its own repository. The lanes are bounded, not one per property, because each
   property's job must end within the contract test's patience.
+  A property may say what it saw (`Property.seen`, flake-root-causes phase
+  3): whether it held and a sentence, from the same run, which both
+  runners, over the model and over git, print beside its name when it
+  does not hold (`Property.failure`). The hook refusal's says how the
+  commit answered, its exit and whole message quoted or any other error
+  as it is, and both reads of `a.txt`; the others see nothing more than
+  whether they held.
 
 Its first property is the adapter test that git and the model agree on a
 repository with a staged, an unstaged, an untracked, a renamed and a
@@ -326,6 +591,39 @@ added line ending in spaces, quoted paths and an empty index file; unstage
 one of two staged hunks; and commit, on an unborn branch, with nothing
 staged, with a conflicted file (refused with status 128 before the hook
 runs, as the model refuses it) and under a hook that refuses.
+
+The properties of committing (magit-porcelain phase 4) never write an id:
+a fixup's target and a parent come from `log`, and a message is read back
+whole with `fullMessage`. They sign off, commit past a refusing hook with
+`--no-verify`, read the full message of `HEAD` and of another commit (and
+refuse a name that is not one, a dashed one and an unborn `HEAD`), clean a
+message of white space alone with a `#` line kept under the hostile
+`commit.cleanup=strip`, amend over the same parent keeping `HEAD`'s author
+and author time, extend with `HEAD`'s message kept byte for byte (a `#`
+line and trailing spaces among it), reword with a change staged, which
+stays staged, make a fixup and a squash of a commit taken from the log,
+commit with `--allow-empty` and with `--all` (an untracked file left out),
+set an author and refuse a malformed one and a dashed target before
+anything runs, refuse the amending kinds on an unborn branch and a fixup
+of a name that is not a commit with status 128, an extend that would make
+the commit empty and a blank message with status 1, and pin git's order:
+a hook runs before a fixup's target is looked up, and with nothing staged
+a blank message is refused as nothing to commit.
+
+The properties of discarding read a working file the one way the
+interface can, staging it and reading the index back, so that read comes
+last. They discard an unstaged hunk, and one of two changes three lines
+apart whose context is the working file's; a staged hunk, unstaged and then
+discarded from a working file with an unstaged line above it, where it
+applies at an offset; a hunk whose lines are in the working file twice,
+once nearer its row in the index than its own row is, which fails if git
+looks for it from the index's row; a hunk whose lines are nowhere,
+refused; files, a modified and a deleted one, the index as it was, and
+with a path the index lacks, refused and the other restored; and untracked
+files, one in an untracked directory, which are gone from disk and from the
+status, with a tracked path passed with them left alone and a discard of
+no paths deleting nothing. Partial hunks stage, unstage and discard
+exactly the selected lines of a hunk of two removed and two added lines.
 
 The properties of worktrees never write a path: each takes the main
 worktree's path from the `worktrees` reply and names the others beside it,
@@ -344,6 +642,65 @@ later commits not in it, a branch made from `HEAD` before a commit, a move
 and a copy under a config asking for copies, a byte that is not UTF-8,
 and the two refusals with their exit and message, so a drift between
 model and git is caught.
+
+The properties of the remotes (magit-porcelain phase 5) never write an
+id either, and observe the remote's side through the port alone: a second
+remote, `mirror`, on the same served repository, fetched after a push to
+`origin`, reads what the bare repository holds, which the push's own move
+of `origin/<branch>` cannot fake. They fetch one remote (its
+remote-tracking branch moving to a child of `HEAD`'s) and every remote,
+refusing an unknown one; read the upstream behind, diverged, not fetched
+and absent, and its remote and branch as configured, for a branch whose
+name holds `/`, a local branch's upstream and an unborn branch's; read log ranges both ways and refuse `@{upstream}` with no
+upstream; pull a branch behind its upstream (with and without
+`--rebase`), refuse a diverged one without `--rebase`, a branch with no
+upstream, a dirty tree under `--rebase` and a fast-forward over a changed
+file, and rebase a diverged one; push to the upstream, with and without
+`--set-upstream` elsewhere, with `--force-with-lease` refused while the
+remote has moved and forcing after a fetch, refuse a plain push of a
+diverged branch and each push refusal in git's order; and list the
+remotes, `HEAD` left out.
+
+The properties of the branches (magit-porcelain phase 6) never write an
+id either: ids come from `log`, and a branch's upstream from the
+`branches` reply. Their repository has a merged branch `topic`, an
+unmerged one `side` and a branch only `origin` has, `feature`. They list
+the branches with their upstreams, a local one `.`, and the remotes, one
+with no branch among them; check out a local branch, `HEAD` moving to its
+commit and its files with it; refuse a name only a remote has, which
+fails if the command line stops pinning `checkout.defaultRemote` away;
+check out the remote-only branch as a local branch tracking it, and refuse
+it a second time; refuse a checkout over a changed file, nothing moving,
+and carry a change staged to a path equal in both commits; create a branch
+and check it out at a parent taken from the log, and one not checked out,
+each with no upstream under the hostile `branch.autoSetupMerge=always`,
+each refusal in its command's order; rename a branch, its upstream
+carried, and the checked-out one; refuse an unmerged branch's delete
+without force as not fully merged, then force it; delete a branch merged
+into `HEAD` and one merged to its upstream alone without force, and refuse
+the checked-out branch's and a missing one's; set a remote and a local
+upstream, refusing one that is not there and a missing branch; and refuse
+a dashed name in each before anything runs.
+
+The properties of the stashes (magit-porcelain phase 7) never write an id
+either: ids come from the `stashes` reply, and every property starts from
+a repository with no stash. Their repository has a staged and an unstaged
+file, so a save that keeps the wrong half shows in the status. A save of
+both leaves the working tree clean and adds one entry, `WIP on main: … head`;
+an index-only save keeps the unstaged file, its working file read back;
+a pop gives the status back exactly, the staged and unstaged split with
+it, the list empty again, through a clean status in between; a
+worktree-only save keeps the staged file alone; untracked files go with
+`-u` and come back, untracked, on a pop, under the hostile config's
+`status.showUntrackedFiles=no`, and stay without it; a tree with nothing
+to save saves nothing; an index-only save with nothing staged and every
+save on an unborn branch are refused with status 128; an apply keeps the
+entry and a drop of the older of two leaves the newer, by id; a stale id
+is refused with nothing changed; a pop over a local change, made through a
+discarded hunk, and one whose untracked file is back on disk are refused
+with status 128, the entry kept; and an index-only save with untracked
+files is refused before anything runs, a message's lines listed joined by
+a space.
 
 The properties of a branch's history never compare an id with a written
 one: ids come from replies, and authors, times and subjects are compared.
@@ -364,30 +721,52 @@ and message.
 ## The git implementation
 
 Each run is one `Process.runWithin` in the repository's root, or a fed
-`Process.runWithInput` for a hunk, a commit, a change's blobs and the empty
-tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`
-and `rangeDiff`, which run several, so the child gets its directory's
+`Process.runWithInput` for a hunk, a hunk's discard, a commit, a change's
+blobs and the empty tree, one a request but `fileAt`, `changes`, `addWorktree`, `log`, `blame`,
+`rangeDiff`, `fullMessage`, `pull`, `push`, `remotes`, `logRange`, `branches`, a refused `deleteBranch`, `stashes` and a stash's apply, pop and drop, which run several, so the child gets its directory's
 environment and is killed with its process group when its job is
 cancelled. No binding is added.
 
 | Request | Command line |
 |---|---|
-| status | `git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames` |
+| status | `git -c status.renames=true -c diff.renames=true status --porcelain=v2 -z --branch --untracked-files=all --find-renames`; when it names an upstream of a branch, `git config -z --get-regexp ^branch\..*\.(remote|merge)$`, read for that branch's keys alone (exit 1 is none set) |
 | stage | `git add --all -- <paths>` |
 | unstage | `git reset -q -- <paths>` |
 | fileAt | `git rev-parse --verify --quiet <revision>:<path>`, then `git cat-file blob <id>` with the id it printed |
 | watched | `git rev-parse --git-dir --git-common-dir` |
 | stageHunk | `git -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --cached -`, fed the hunk's patch |
 | unstageHunk | The same with `--reverse`, fed the patch of the hunk of the index against `HEAD` |
-| commit | `git commit --file=- --cleanup=whitespace`, fed the message |
+| commit, new | `git commit --file=- --cleanup=whitespace`, fed the message |
+| commit, amend | `git commit --amend --file=- --cleanup=whitespace`, fed the message |
+| commit, reword | `git commit --amend --only --file=- --cleanup=whitespace`, fed the message |
+| commit, extend | `git commit --amend --no-edit --cleanup=verbatim`, fed nothing |
+| commit, fixup or squash | `git commit --fixup=<target> --no-edit` or `--squash=<target> --no-edit`, fed nothing |
+| commit's switches | After the kind's: `--all` (never for a reword), `--allow-empty`, `--no-verify`, `--signoff`, in that order, then `--author=<author>` |
+| fullMessage | The name resolved, then `git cat-file commit <id>`, the message read after the headers' empty line |
 | worktrees | `git worktree list --porcelain -z` |
-| branches | `git for-each-ref --format=%(refname) refs/heads/` |
+| branches | `git for-each-ref --format=%(refname) refs/heads/`, `git config -z --get-regexp ^branch\..*\.(remote|merge)$` (exit 1 is none set), then the remotes' two reads |
 | changes | `git rev-parse --verify --quiet <name>^{commit}` for each name, `git merge-base <R> <A>`, `git diff-tree -r -z --no-renames <M> <R>`, then `git cat-file --batch` fed each distinct blob id, one a line; against `""`, `git hash-object -t tree --stdin` fed nothing in place of the merge base |
 | log | The name resolved, then `git rev-list --first-parent --max-count=<limit> --no-commit-header --encoding=UTF-8 --format=%H%x00%P%x00%an%x00%at%x00%s <id> --` |
 | blame | The name resolved, `git rev-parse --verify --quiet <id>:<path>` (exit 1 is none), then `git blame --porcelain --ignore-revs-file= <id> -- <path>` |
 | rangeDiff | Each name resolved, then `git range-diff --no-color --no-notes --creation-factor=60 <B> <O> <N>` |
 | addWorktree | `git rev-parse --verify --quiet refs/heads/<branch>`; then `git worktree add --quiet -b <branch> <path> <start>`, and `git branch -D <branch>` when that exits non-zero, or `git worktree add --quiet <path> <branch>` |
 | removeWorktree | `git -c status.showUntrackedFiles=normal worktree remove <path>` |
+| discard a hunk | `git -c core.autocrlf=false -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --reverse -`, fed the hunk's discard patch |
+| discard files | `git checkout-index --force -- <paths>` |
+| discard untracked files | `git clean --force --quiet -- <paths>` |
+| fetch | `git fetch <remote>`, or `git fetch --all` |
+| pull | `git symbolic-ref --quiet HEAD`, `git for-each-ref --format=%(upstream:remotename)%00%(upstream:remoteref) refs/heads/<b>`, then `git pull --no-rebase --ff-only <remote> <ref>` or `git pull --rebase <remote> <ref>` |
+| push | To the upstream, the same two reads; elsewhere the first alone; then `git push [--force-with-lease] [--set-upstream] <remote> refs/heads/<b>:<ref>` |
+| remotes | `git remote`, then `git for-each-ref --format=%(refname) refs/remotes/` |
+| logRange | Each name resolved, then `git rev-list --first-parent --max-count=<limit> --no-commit-header --encoding=UTF-8 --format=… <tip> ^<base> --` |
+| checkout | `git switch --no-guess <b>`, or of a remote-tracking branch `git switch --track -c <b> refs/remotes/<r>/<b>`, as making a worktree runs |
+| createBranch | `git branch --no-track <name> <start>`, or checked out `git switch --no-track -c <name> <start>`, as a checkout runs |
+| renameBranch | `git branch -m <old> <new>` |
+| deleteBranch | `git branch -d <b>`, or forced `git branch -D <b>`; refused with status 1 without force, `git rev-parse --verify --quiet refs/heads/<b>` and the worktree list |
+| setUpstream | `git branch --set-upstream-to=<ref> <b>`, `<ref>` `refs/heads/<x>` for `.`, else `refs/remotes/<r>/<x>` |
+| stashes | `git rev-parse --verify --quiet refs/stash` (exit 1 is none), then `git log --walk-reflogs --no-show-signature --no-color -z --format=%H%x00%gs refs/stash --` |
+| stash, save | `git stash push --quiet`, then `--staged` (index) or `--keep-index` (worktree), `--include-untracked` when asked, and `--message=<m>` when there is one, as a checkout runs |
+| stash, apply, pop or drop | The stashes' two reads, refused as `staleStash` unless `stash@{n}` has the id; then `git stash apply --index --quiet refs/stash@{n}`, `git stash pop --index --quiet refs/stash@{n}`, each as a checkout runs, or `git stash drop --quiet refs/stash@{n}` |
 
 - git runs under the user's config, so each flag pins what that config
   could change: `-z` ends each record with a NUL and never quotes a path;
@@ -436,6 +815,30 @@ cancelled. No binding is added.
   wrong patch. `--cached` never touches the working tree, so a wrong
   patch is undone by unstaging the whole file, and the file is never at
   risk.
+- **A discarded hunk** is applied with `--reverse` and without
+  `--cached`, so only the working tree changes and git matches the patch's
+  `+` side, the context and the added lines, against the working file. git
+  is let find it at an offset, as it does by default, since a hunk
+  discarded after its unstage meets a working file whose rows have moved
+  with any unstaged change above it. git looks for a reversed patch from
+  the start of its `-` side, the fragment's new position once reversed, so
+  the discard patch starts both its sides at the hunk's row in the working
+  file, `newLine`, where a hunk's patch starts its `-` side at the index's
+  or `HEAD`'s row: a contract property with the hunk's lines in the working
+  file twice holds only so. `core.autocrlf=false` stops a user's config
+  from rewriting the working file's line ends on the way in. No contract
+  property can show that pin under today's hostile config, a named gap.
+  The whitespace pins are staging's.
+- **Discarding files is `checkout-index --force`**, plumbing: it writes
+  each path's index entry to the working tree and runs no `post-checkout`
+  hook, which `git checkout -- <path>` and `git restore` both run
+  (checkout.c's `checkout_paths`).
+- **Discarding untracked files is `git clean --force --quiet`** with the
+  paths. `--force` pins `clean.requireForce`; without `-x` an ignored file
+  is never deleted, and a tracked path never is. With a path given, git
+  deletes a file in an untracked directory without `-d` and leaves the
+  directory, which the contract shows. A discard of no paths runs nothing:
+  `git clean` with none would delete every untracked file.
 - **The message reaches git on its standard input**, as git's message
   file: never an argument, so no length limit and no leading `-` read as
   an option, and no temporary file to write, clean up or race another
@@ -443,6 +846,19 @@ cancelled. No binding is added.
   from a file; pinning it stops a user's `commit.cleanup=strip` from
   dropping a line that starts with `#`, since the buffer has no comment
   template to strip.
+- **No commit launches an editor.** A message given is fed; an extend,
+  a fixup and a squash pass `--no-edit` (a squash opens an editor without
+  it). An extend also pins `--cleanup=verbatim`: `--no-edit` reuses
+  `HEAD`'s message, and a user's `commit.cleanup=strip` would still strip
+  it, which the contract's extend shows. A reword is `--amend --only` with
+  no path: git commits `HEAD`'s tree with the new message and leaves the
+  index staged, which is what rewording is. An author passed with
+  `--author=` is `Name <email>`, held so before anything runs, so git
+  never reads it as a pattern to look an existing author up by.
+- **A commit's full message** is `git cat-file commit`, plumbing, read
+  after the headers' empty line: no `log.*` config or
+  `i18n.logOutputEncoding` applies, so the message is byte-exact, where
+  `log`'s `%B` would pass through the output encoding.
 - **A commit's environment** is the others' less `GIT_LITERAL_PATHSPECS`:
   git hands its environment to hooks, and a hook running `git diff --
   '*.rs'` must see a pattern. A commit passes no pathspec, so nothing is
@@ -462,7 +878,28 @@ cancelled. No binding is added.
   `prunable` and attributes a later git may add are ignored.
 - **The branches** are read as full ref names with `refs/heads/` stripped,
   never `%(refname:short)`, which git shortens differently when a tag
-  shares a branch's name.
+  shares a branch's name; each takes its upstream from the configuration
+  as the status's upstream does, so the two never disagree.
+- **A branch write** pins what the user's config could change:
+  `--no-guess` pins `checkout.guess`, so a checkout of a name only a remote
+  has is refused, never made from it, and `--no-track` pins
+  `branch.autoSetupMerge`, so a new branch never takes an upstream; a
+  remote-tracking branch and an upstream are named by their full refs, so
+  a local branch named like a remote-tracking one is never read in its
+  place. A checkout, and a create that checks out, run as making a
+  worktree runs, under the commit's environment and the worktree time
+  limit: git runs the `post-checkout` hook, and a large tree takes time.
+  A delete without force that git refuses with status 1 is `notMerged`
+  when the branch exists, no worktree has it checked out, and no worktree
+  has a rebase or a bisect in progress: git's branch.c counts a branch a
+  worktree rebases or bisects as checked out there, though the worktree
+  list shows that worktree detached, so each worktree's
+  `rebase-merge/head-name`, `rebase-apply/head-name` and `BISECT_START`
+  are looked for (their paths from `rev-parse --git-path`, their presence
+  from a stamp), and any there, or a worktree that cannot be asked, leaves
+  git's refusal. Once those hold, not fully merged is the only refusal of
+  that status left; its wording, localized and changed between versions,
+  is never read.
 - **A change** resolves each name first, so the merge base and the diff are
   of one pair of commits even if a branch moves meanwhile. `diff-tree` is
   plumbing: no textconv, external diff or colour, and `--no-renames` also
@@ -516,6 +953,36 @@ cancelled. No binding is added.
   when git prints it relative, so both are spelled as the root is and a
   watch's changes, spelled under its target, compare with them. Output
   that is not two lines is unreadable.
+- **A fetch, a pull and a push never prompt.** Each is one plain run, fed
+  nothing, so its standard input is closed, under the commit's environment
+  (git hands it to a `pre-push` hook or a rebase's) with
+  `GIT_TERMINAL_PROMPT=0`, so git never asks on a terminal; credential
+  helpers, `GIT_ASKPASS` and agents still work, since nothing else is
+  removed. Their limit is 10 minutes, for a large fetch or a `pre-push`
+  hook. A named gap: ssh reads a passphrase or a host key's question from
+  the terminal device, not from git; the child has its own process group
+  and no input, so such a prompt is stopped or refused, and the run ends
+  at the limit at the latest. A refusal carries git's standard error, then
+  its standard output.
+- **Pull and push name the remote and ref explicitly**, read first from
+  `symbolic-ref` and `for-each-ref`'s `%(upstream:remotename)` and
+  `%(upstream:remoteref)`, so `push.default`, `remote.pushDefault`,
+  `branch.<b>.pushRemote` and git's own no-upstream pull (which fetches
+  `origin` and then fails) cannot change what runs, and the refusals
+  (detached, unborn, no upstream) are the model's exactly, for two cheap
+  local reads. A pull is `--no-rebase --ff-only` without the switch:
+  `--no-rebase` pins a user's `pull.rebase` and `--ff-only` refuses a
+  merge, which this interface never makes; `--rebase` is passed straight
+  to git. A push's refspec is `refs/heads/<b>:<ref>`, so the branch pushed
+  is the checked-out one whatever the config says.
+- **The remotes** are `git remote`'s names and `for-each-ref`'s
+  remote-tracking refs, each ref given to the longest remote name it
+  starts with; `refs/remotes/<r>/HEAD`, which a fetch makes (git 2.48 and
+  later), is left out.
+- **A log range** resolves both names, then walks the tip's first parents
+  with the base's ancestors left out (`<tip> ^<base>`); git orders a
+  merge's other parents by date or topology, which the model cannot
+  mirror, so the range is first-parent, as a log is.
 
 ### Reading the status
 
@@ -525,21 +992,24 @@ records ended by NUL; each must be UTF-8.
 
 | Record | Read as |
 |---|---|
-| `# branch.head <name>`, `# branch.head (detached)` | The head; other headers are ignored |
+| `# branch.head <name>`, `# branch.head (detached)` | The head |
+| `# branch.upstream <name>` | The upstream, by the name git gives it: `origin/main`, or a local branch's name. Its remote and branch are not printed: the git implementation reads them from the branch's configuration (`branch.<b>.remote`, `.` for a local branch, and the first `branch.<b>.merge`, less `refs/heads/`), which also holds for an unborn branch, where `for-each-ref` prints nothing; an upstream whose keys are not both set is unparsable |
+| `# branch.ab +<ahead> -<behind>` | How `HEAD` stands against the upstream; git prints it only when the upstream's commit is there and `HEAD` is born, so an upstream not fetched has no counts. `status.aheadBehind=false` does not change porcelain v2, so no flag pins it. Other headers are ignored |
 | `1 XY sub mH mI mW hH hI path` | A change: `X` staged, `Y` unstaged; `.` none, `M` and `T` modified, `A` added, `D` deleted |
 | `2 XY … Xscore path`, then the origin as the next record | A staged rename (`R` staged); or, as `.R`, a rename in the working tree, read as the origin's unstaged deletion, joined with its own record's staged change, and the path's unstaged addition. A copy (`C`) is refused: the command line pins copies off |
 | `u XY … path` | A conflict: `UU`, `AA`, `DD`, `AU`, `UA`, `DU`, `UD` |
 | `? path` | Untracked |
 
 The path is the rest of the record after its fields, so spaces survive.
-An unknown kind or `XY`, a short record, a rename with no origin and output
-with no `branch.head` are refused, with the record quoted. Git lists
+An unknown kind or `XY`, a short record, a rename with no origin, a
+`branch.ab` that is not two counts and output with no `branch.head` are
+refused, with the record quoted. Git lists
 conflicts and untracked files after the other changes; the reader sorts
 the files as a status holds them.
 
 ### Reading the history
 
-The readers of a log, a blame and a range-diff are pure too, and tested on
+The readers of a log, a blame, a range-diff and a commit object are pure too, and tested on
 fixtures git printed (`VersionControlTest.versionControlHistoryParserChecks`), text
 decoded by the store's escape rule.
 
@@ -561,6 +1031,10 @@ decoded by the store's escape rule.
   padded to the widest; a line with four leading spaces or more, and an
   empty line, are the diff of a pair's diffs. Any other line is refused. The
   reply's text is the whole output.
+- **A commit object** (`cat-file commit`): its headers, an empty line, and
+  the message, which is everything after that line, every line feed kept;
+  an object with no empty line is refused. The fixture is a merge, two
+  `parent` lines among its headers, whose message has a body.
 
 ## The status buffer
 
@@ -573,37 +1047,262 @@ in the major mode `vc-status`.
   never sniffed again. It defines no finder. A buffer with no workspace
   opens no status buffer and says so; a workspace whose location cannot run
   commands is refused.
-- **Its text** is a head line, `<label>: on <branch>` or `<label>:
-  detached`, then one line per file, `<state>: <path> (<detail>)`, for
-  example `staged: src/a.rs (modified)`, `renamed: new.rs (from old.rs)`,
-  `conflicted: lib.rs (both modified)` or `untracked: notes.txt`; or `no
-  changes`.
+- **Its text is a tree**, drawn by a pure model
+  (`VersionControl/StatusTree.lean`) that the commands forward to: the head
+  line, `<label>: on <branch>` or `<label>: detached`, with an upstream a
+  second head line, `Upstream: <name>, ahead <a>, behind <b>` (or `not
+  found` when its branch is not fetched), and `no changes` when nothing
+  differs, then the sections `Untracked files`, `Unstaged changes`,
+  `Staged changes` and `Unmerged`, each a heading `<heading> (<count>)`,
+  an empty one not drawn. A section's children are files, an open file's
+  are its hunks, and an open hunk's are its lines. The model also says
+  which node each row is, which is how every command finds the node under
+  the cursor.
+- **Stashes** follows the file sections when there is a stash: a heading
+  `Stashes (<n>)` and a row `  stash@{<i>} <message>` for each stash,
+  newest first, as magit draws them before its commit sections; with none
+  nothing is drawn. The recent read asks for them (`stashes`) after the
+  branches, and a refusal is said and draws none. The heading and the rows
+  are stops, a stash's parent is the heading, neither folds or has a place,
+  and a gone file section's place never resolves onto the heading. A stash
+  row opens the stash's commit in a review buffer, its change against its
+  first parent, the commit it was made on: the index's and the working
+  tree's changes as one tree; its untracked files, which are a third
+  parent's, are not shown. A stage, an unstage or a discard on a stash row
+  has no file. The stash transient's apply, pop and drop act on the stash
+  of the cursor's row ("Stashes", below).
+- **Unpulled and Unpushed** follow the Stashes section when the branch has
+  an upstream: `Unpulled from <name> (<n>)`, the upstream's commits `HEAD`
+  lacks, and `Unpushed to <name> (<n>)`, `HEAD`'s commits the upstream
+  lacks, each a row `  <id8> <subject>` a commit, newest first, at most
+  100, first parents, as `logRange` gives them, and an empty one not
+  drawn. The head line's counts are git's, of all commits, so after a
+  merge of a side branch the rows can be fewer than the count. The recent
+  read below asks for both ranges with the log, and the branches, which
+  hold the local branches with their upstreams and the remotes, which the
+  fetch, push and branch transients' prompts offer; the status read itself asks
+  for the upstream (`# branch.upstream`, `# branch.ab`). A separate push
+  remote, magit's push target, is left out of this roadmap. Like Recent
+  commits, their headings and rows are stops, a commit's parent is its
+  heading, nothing there folds or has a place, and a commit row opens that
+  commit's review.
+- **Recent commits** comes last: a heading `Recent commits` and a row
+  `  <id8> <subject>` for each of the last 10 commits of `HEAD`, newest
+  first, as magit's. They are read by a job of their own,
+  `vc-status-recent`, keyed by the workspace, which each read starts once
+  it has written the status, through the existing `log` request; the rows
+  the last read drew stay while it runs. On an unborn branch `log` refuses
+  `HEAD` as not a commit: the section is absent, nothing is said, and the
+  record says `unborn`, which the commit transient reads. Any other refusal
+  is said. The heading and the rows are stops of the motions, a commit's
+  parent is the heading, neither folds or has a place, and a gone file
+  section's place never resolves onto the heading. A fixup's target can be
+  picked there, and a commit made shows there at once.
+- **Membership** keeps the status's order in each section. An untracked
+  file is in Untracked and a conflict in Unmerged. A change is in Staged
+  when it has a staged change and in Unstaged when it has an unstaged one,
+  so a file can be in both, as in magit; a rename is in Staged, and in
+  Unstaged too when it has changed since.
+- **The rows**: a file is `  <path>` untracked, `  <change>: <path>`
+  unstaged and staged (`modified`, `added`, `deleted`), `  renamed: <path>
+  (from <origin>)` for a staged rename, and `  <conflict>: <path>`
+  unmerged (`both modified`, …). A hunk is its header, `@@ -<os>,<oc>
+  +<ns>,<nc> @@`, numbered as `Git.patch` numbers a patch; a line is ` `,
+  `-` or `+` and its text.
+- **The folds**: a section is open, a file closed and a hunk open unless
+  the workspace's store says otherwise. The store keeps only the overrides,
+  by node identity: the section, the path, and for a hunk its anchor, the
+  row of its change (not of its first context line) on the side staging
+  another hunk does not move (the working file's for Unstaged and
+  Untracked, `HEAD`'s for Staged). Hunks are apart by at least one common
+  line, so a file's anchors differ even near its top, where the context is
+  cut short. A hunk's context comes from the index, so its row on the
+  other side is worked out from the index's and the hunks before it
+  (`hunkAnchors`). A refresh prunes them to the nodes still present, so a
+  refresh after a stage keeps what was open and closed.
+- **Collapsing re-renders.** There is no fold layer in the display
+  pipeline ([text-and-display.md](text-and-display.md), "Display
+  layers"), and the buffer is generated, so expanding or collapsing a node
+  writes the folds and draws the text again from the model, each view
+  keeping its cursor's row.
+- **Diffs are read lazily**, as two jobs, from the inputs staging a hunk
+  uses ("Staging a hunk"), so the hunks shown are the hunks a stage
+  applies. An Unstaged hunk is located twice over the same snapshots: to
+  stage, its context the index's, which is shown and staged, and to
+  discard, its context the working file's (`StatusTree.ReadHunk`), which a
+  discard reverses; their removed and added lines are the same. Two
+  changes one to three lines apart have context that overlaps the other
+  change in the other text, so one hunk could not serve both. `vc-status-fetch`, keyed by the file, reads the two sides:
+  nothing and the working file for Untracked (one hunk adding it all), the
+  index (`fileAt ""`) and the working file for Unstaged, `HEAD` (of a
+  rename's origin) and the index for Staged. `vc-status-diff`, unkeyed
+  since its command releases snapshots, asks the library for the hunks,
+  and its command locates each with its context (`LineHunk.locate`, as
+  `vc-stage-hunk` does) and stores them. Each read of the status is a
+  generation: it drops the hunks read before, which a stage would have
+  made stale, and reads again those of each open file; a write that did
+  something starts one too, before its read. A fetch or a diff of an older
+  generation is dropped, its snapshots released. A side that
+  cannot be read or loaded (a binary file) is said, and the file closed.
+- **An unmerged file does not expand**: `toggle` on it leaves it closed
+  and says `vc-status-toggle: <path> is unmerged; resolve its conflicts in
+  the file`. A conflict UI is not this buffer's.
+- **The faces** are spans of the buffer: `vc-status.section` on headings,
+  `diff.hunk-header` on hunk headers, and `diff.removed` and `diff.added`
+  on removed and added lines, each through the face vocabulary
+  ([text-and-display.md](text-and-display.md)).
+- **The motions** stop at every visible heading, file and hunk row: next
+  goes to the first below, previous to the nearest above, and parent from
+  a line to its hunk, from a hunk to its file and from a file to its
+  section's heading.
 - **A read** is a job keyed by the workspace, so a second replaces the
-  first. What it comes to replaces the buffer's text, each view keeping its
-  cursor's row, or makes the buffer and shows it where the display rules
-  say for the opener `vc-status`. A failure is said in the echo area, and a
-  buffer already shown keeps its text.
+  first. What it comes to replaces the buffer's text, or makes the buffer
+  and shows it where the display rules say for the opener `vc-status`. A
+  failure is said in the echo area, and a buffer already shown keeps its
+  text.
+- **Stage, unstage and discard act at every level**, as a pure module says
+  (`VersionControl/StatusAction.lean`). A heading acts on every file of its
+  section: stage on Untracked, Unstaged or Unmerged stages them, unstage on
+  Staged unstages them, and each refuses the headings it has nothing for.
+  A file stages and unstages as a whole. A hunk stages or unstages through
+  the hunk requests, and a line with nothing selected acts on its hunk. A
+  hunk of an untracked file, or of a file whose change in that section is
+  an addition or a deletion, is the whole file, and acts so, so staging a
+  hunk never leaves an empty file where an addition or a deletion was
+  meant; staging a staged hunk, or unstaging one that is not staged, is
+  refused first. A selection inside one hunk, the header or its lines with
+  one line at least, is a partial hunk; a selection of one row that is no
+  line is the cursor on it, and any other is refused with a sentence (not
+  inside one hunk, no change, splitting the end of the file, or a file
+  that is untracked, added or deleted whole). A selection is the primary
+  range's anchor and head rows, while the input scheme says it is
+  selecting or when they differ.
+- **Discard always asks first.** It cannot be undone, so it opens the
+  prompt with a question (`Discard the hunk of <path>? (y or n) `, `Discard
+  the selected lines of <path>? …`, `Discard the changes to <path>? …`,
+  `Delete untracked <path>? …`, and on a heading of more files `Discard the
+  <n> files of <heading>? …` or `Delete the <n> untracked files? …`), whose
+  continuation `vc-status-discard-confirm` carries the write, so what is
+  discarded is fixed when the question is asked. `y` or `yes` starts it;
+  anything else says `vc-status-discard: nothing discarded`. An Unstaged
+  hunk is discarded by its discard hunk, a selection of it by the partial
+  hunk of that; Unstaged files are restored from the index, a file only
+  intended to be added refused; untracked files are deleted. Discarding
+  Staged work unstages it and then discards it: a staged hunk or
+  selection is unstaged and its reverse applied to the working file; the
+  Staged heading or file is unstaged, then each modification, deletion
+  gone from disk and rename's origin restored, and each addition and
+  rename's new path deleted, a deletion still on disk left unstaged alone;
+  a file that also has an unstaged change refuses it, since discard never
+  touches a change it was not asked to. An Unmerged heading or file is
+  refused.
+- **A write runs every request in order** in one job and stops at the
+  first refusal, which is said. When one or more was done, the status is
+  read again: a staged discard refused after its unstage succeeded shows
+  the change unstaged, and nothing is lost.
+- **The cursor follows the node.** The write records the asking view and
+  the node's place, its key and its ancestors' with their indices among
+  their parents' drawn children (a line stands for its hunk). Each redraw
+  after the read, and after each diff read again, puts that view's cursor
+  on the node while it is drawn; else on the sibling now at its index in
+  the same parent, else the sibling before it, else the parent; never on
+  the head row while a section is left. The follow is cleared once every
+  open file's hunks are read, and by a toggle, a motion, a failed read or a
+  refused diff, so a late diff never moves a cursor the user moved. A diff
+  of the read before the write, still in flight, is of an older
+  generation, so it cannot clear the follow before the read after the
+  write lands. So
+  after a hunk is staged the cursor sits on its file while the diff is
+  read again, then on the hunk that took its place.
 - **The workspace's store** keeps the buffer's number, found by it and
-  never by its name, and the files last shown, which the commands read the
-  cursor's file from.
+  never by its name, the head and files last shown, the folds, the hunks
+  read, each to show and to discard, the follow, the generation, the recent
+  commits and whether `HEAD` was found unborn, the upstream, the unpulled
+  and unpushed commits, the remotes and the local branches with their
+  upstreams, both from the recent read's one `branches`, and the stashes;
+  its version is 7.
 
 | Command | Role or suffix | What it does |
 |---|---|---|
-| `vc-status-visit` | `activate` | Opens the cursor's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
-| `vc-status-toggle` | `toggle` | Stages an untracked, a conflicted or an unstaged file; unstages a staged one, a staged rename by both its paths |
+| `vc-status-visit` | `activate` | On a commit row of Unpulled, Unpushed or Recent commits, opens that commit's change in a review buffer, as the log's visit does, and on a stash row the stash's change against the commit it was made on; elsewhere opens the cursor's node's file under the root; a file gone from the working tree, or a row with no file, is said. A staged deletion the status also lists as untracked is still on disk, and opens; a conflict always opens, since the status cannot say its file is gone |
+| `vc-status-toggle` | `toggle` | Expands or collapses the section, file or hunk on the cursor's row; on a line, collapses its hunk and moves to its header. An unmerged file is refused |
 | `vc-status-refresh` | `refresh` | Reads the status again, without showing the buffer again |
-| `vc-status-stage` | localleader `s` | Stages the cursor's file, or says there is nothing to stage |
-| `vc-status-unstage` | localleader `u` | Unstages the cursor's file, or says nothing is staged |
+| `vc-status-stage` | localleader `s` | Stages the cursor's heading's files, its file, its hunk or the selected lines of one hunk, or says why it stages nothing |
+| `vc-status-unstage` | localleader `u` | Unstages the Staged heading's files, the cursor's file (a staged rename by both its paths), its staged hunk or the selected lines of one, or says why it unstages nothing |
+| `vc-status-discard` | localleader `x` | Asks, then discards the cursor's heading's files, its file, its hunk or the selected lines of one hunk, from the working tree and, when staged, the index; or says why it discards nothing. magit's key is `k`, a motion under the Vim scheme |
+| `vc-status-discard-confirm` | none | The discard question's continuation: a yes runs the discard, anything else discards nothing |
+| `vc-status-next` | localleader `n` | Moves to the next visible heading, file or hunk row |
+| `vc-status-previous` | localleader `p` | Moves to the previous visible heading, file or hunk row |
+| `vc-status-parent` | localleader `^` | Moves from a line to its hunk, a hunk to its file, a file to its heading |
+| `vc-commit-transient` | localleader `c` | Opens the commit transient ("The commit transient and the message buffer", below) |
+| `vc-fetch-transient` | localleader `f` | Opens the fetch transient ("Fetch, pull and push", below) |
+| `vc-pull-transient` | localleader `F` | Opens the pull transient ("Fetch, pull and push") |
+| `vc-push-transient` | localleader `P` | Opens the push transient ("Fetch, pull and push") |
+| `vc-branch-transient` | localleader `b` | Opens the branch transient ("Branches", below) |
+| `vc-stash-transient` | localleader `z` | Opens the stash transient ("Stashes", below) |
 | `vc-worktrees` | localleader `w` | Opens the worktree list of the workspace's repository ("The worktree list") |
+| `vc-dispatch` | localleader `?` | Opens the `vc-dispatch` transient ("The dispatch transient", below) |
 
 The suffixes are under the localleader, `SPC m` under the Vim scheme while
 config sets no leader ([keymaps-and-modes.md](keymaps-and-modes.md),
 "Roles"), so `SPC m s` stages.
 
-A stage or an unstage is a job of its own, unkeyed, which then starts the
-keyed read, so the buffer shows the new state. The ex name `vc-status` runs
-the command, and each scheme's role table puts the mode's keys on its
-roles: the Vim scheme's `RET`, `TAB` and `g r`.
+A stage, an unstage or a discard is a job of its own, unkeyed, which then
+starts the keyed read, so the buffer shows the new state. The ex name
+`vc-status` runs the command, and each scheme's role table puts the mode's
+keys on its roles: the Vim scheme's `RET`, `TAB` and `g r`.
+
+### The dispatch transient: `vc-dispatch`
+
+magit's `magit-dispatch`, built in the magit porcelain's phase 3 as the
+first user of transients ([keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"): `VersionControl.dispatch`
+(`packages/version-control/VersionControl/Dispatch.lean`), a transient
+named `vc-dispatch` with no infixes that lists the commands the status
+buffer already has, defined by the package with `TransientApi.define`
+right after `vc-status-parent`, so its command follows that one in the
+`commands:` lines. The mode puts it on its localleader suffix `?`, `SPC m ?`
+under the Vim scheme (magit's `h` is a motion here). It adds no git
+operation: each suffix runs its command in the status buffer's window with
+no arguments, so it does what the command does run directly. The phase
+that added fetching, pulling and pushing gave it the group Remote, whose
+three suffixes open the fetch, pull and push transients, as the status
+buffer's `f`, `F` and `P` do.
+
+| Group | Key | Command |
+|---|---|---|
+| Status | `s` | `vc-status-stage` |
+| Status | `u` | `vc-status-unstage` |
+| Status | `x` | `vc-status-discard` |
+| Status | `g` | `vc-status-refresh` |
+| Open | `c` | `vc-commit` |
+| Open | `l` | `vc-log` |
+| Open | `w` | `vc-worktrees` |
+| Remote | `f` | `vc-fetch-transient` |
+| Remote | `F` | `vc-pull-transient` |
+| Remote | `P` | `vc-push-transient` |
+
+Pinned by `VersionControlTest.dispatchChecks`: the transient at the point
+with exactly those suffixes, registered after `vc-status-parent` and on
+the mode's `?`, and, on the status buffer's driver with `transient-api`'s
+fake, each suffix pressed doing what its command does run directly (the
+same git commands, buffers, focus, prompt, echo and transient open: none
+for the seven commands, the fetch, pull or push transient for `f`, `F`
+and `P`), stage running `git add` of the file at point alone. The headless fixture
+`packages/version-control/tests/headless/vc-dispatch`, with the package's
+fixture support (`VersionControlTest.FixtureSupport`, pinned by
+`fixtureSupportChecks`), opens it from the status buffer of a repository
+with no commit yet, with `SPC m ?` run from the binding search as its keys
+would run, and `s` stages `a.txt`, the file at point: the float closes, the
+status buffer is focused, and the status read after the stage shows
+`a.txt` staged alone. Each read is followed by the recent read, which finds
+`HEAD` unborn (the fixture support's git exits 1 on its resolve) and no
+remote (its git prints none), so no Recent commits section is drawn and
+nothing is said. The float lists the ten commands, Remote's three last. Its git is scripted from version control's own
+command lines and the repository model, the status read after the stage
+answered only once `git add` of `a.txt` has run (`Process.Script.after`),
+so the scene shows that the write happened, as real git's did when the
+CLI made its expected file.
 
 ## A file at a revision: `vc-show`
 
@@ -678,6 +1377,17 @@ editor with git integration does.
   changed `~` in `diff.changed`, and lines removed an empty `-` in
   `diff.removed` at the start of the line after them; glyphs that read on
   a grid of cells.
+- **The gutter is a layer.** The marks are the buffer's layer of owner
+  `version-control` (`Gutter.versionControlOwner`), at priority 0
+  (`Gutter.versionControlPriority`, `lean/Editor/Gutter/Track.lean`), set
+  whole with `setLayer` ([text-and-display.md](text-and-display.md),
+  "Decorations", as built: layers). Other owners share the column, one
+  mark a row by priority: a language server's diagnostic mark, the package
+  `lsp`'s at priority 10, wins its row, and a `~` over rows 1 to 4 with a
+  diagnostic on row 2 is drawn on rows 1 and 3 to 4
+  ([language-servers.md](language-servers.md), "Diagnostics shown, as
+  built"). The review buffer's `+` and `-` marks are its layer of the same
+  owner.
 - **The reconciler** (the core's `Gutter.reconcile`,
   `lean/Editor/Gutter/Track.lean`, which names the three jobs version
   control registers) runs after each publish, beside auto-reload's, and
@@ -746,10 +1456,12 @@ names run them, and no key binds them: binding one is config's.
   command releases snapshots, and cancelling an apply could kill git
   holding the index's lock. A second press while the first runs is safe:
   its patch's context no longer matches, git refuses it, and that is said.
-- **Hunks are picked in file buffers only.** The status buffer's rows are
-  files, and gives whole-file stage and unstage; hunk sections in it,
-  magit's expandable hunks, need a view model of rows to hunks and a diff
-  per file shown, which belong with the change view of worktree lifecycle.
+- **The status buffer shows a file's hunks from the same inputs**: the
+  saved file against the index, and the index against `HEAD`, each
+  located by the same `LineHunk.locate`, so the hunks it shows are the
+  hunks a stage here applies ("The status buffer"). The status buffer
+  stages, unstages and discards them, and selections of their lines,
+  through the same requests.
 - **Untracked, conflicted and deleted files** have no hunk to stage: each
   is said, and the whole-file commands stage them.
 
@@ -757,47 +1469,348 @@ Pinned by `VersionControlTest.hunkChecks` (the pure core and the exact patch tex
 and `VersionControlTest.stageHunkChecks` on the models; what git does of each request is the version-control contract's over real git (`VersionControlTest.Linked.versionControlContractChecks`), its
 refusal of a hunk whose lines are not in the index among it.
 
-## The message buffer: `vc-commit`
+## The commit transient and the message buffer: `vc-commit-transient`, `vc-commit`
 
-magit's commit message buffer. `vc-commit` (the ex name, and the status
-buffer's localleader `c`), under `vc-status`'s gate, shows the workspace's
-message buffer if it has one, and otherwise makes `*vc-commit: <label>*`:
-empty, editable, with no file, given the workspace, in the major mode
-`vc-commit`, shown where the display rules say for the opener `vc-commit`,
-and focused. Message conventions (a template, a summary's length,
-trailers) are config's business: the buffer's text is the message, as it
-is.
+magit's commit transient. The status buffer's localleader `c` opens
+`vc-commit-transient` (`VersionControl/CommitTransient.lean`), a transient
+of `transient-api`, the second after `vc-dispatch`: its switches and its
+option are the commit request's data, which every suffix reads from its
+call's arguments, and its suffixes make each kind of commit.
+
+| Group | Key | Infix or command | What it does |
+|---|---|---|---|
+| Arguments | `- a` | `--all` | Stages every tracked path as the working tree has it first (a reword ignores it) |
+| Arguments | `- e` | `--allow-empty` | Lifts the refusal of a tree equal to its base's |
+| Arguments | `- n` | `--no-verify` | Skips the pre-commit hook |
+| Arguments | `- s` | `--signoff` | Appends `Signed-off-by:` with the committer |
+| Arguments | `- A` | `--author=` | The author, `Name <email>`, asked for in the prompt |
+| Create | `c` | `vc-commit` | Opens the message buffer; its accept makes a new commit of the index |
+| Edit HEAD | `e` | `vc-commit-extend` | Amends `HEAD` with the index at once, its message kept, no buffer |
+| Edit HEAD | `w` | `vc-commit-reword` | Opens the message buffer filled with `HEAD`'s message; its accept rewords `HEAD`, its tree kept and the index left |
+| Edit HEAD | `a` | `vc-commit-amend` | Opens the message buffer filled with `HEAD`'s message; its accept amends `HEAD` with the index |
+| Edit | `f` | `vc-commit-fixup` | Commits the index at once as `fixup! ` and the target's subject |
+| Edit | `s` | `vc-commit-squash` | Commits the index at once as `squash! ` and the target's subject |
+
+- **An amend and a reword start from `HEAD`'s whole message**: the job
+  `vc-commit-message-read` asks for `fullMessage "HEAD"`, and the message
+  buffer opens with it as its text, subject and body, in one edit undo
+  takes back. On a workspace whose status record says `HEAD` is unborn
+  (the Recent commits read found no commit) an amend, an extend and a
+  reword are refused with `<command>: <label> has no commit yet`, and no
+  job starts.
+- **A fixup's or a squash's target** is the commit of the cursor's row,
+  when it is asked in the status buffer on a row of Recent commits;
+  otherwise the prompt `Fixup: ` or `Squash: ` offers the recent commits'
+  rows, and the answer's first word is the full id of the recent commit it
+  begins, or a revision as typed. Squashing them into place is a rebase,
+  which this roadmap leaves out.
+- **An author that is not `Name <email>`** is said before anything opens
+  or starts, as the interface refuses it.
+
+`vc-commit` (the ex name, the transient's `c` and `vc-dispatch`'s), under
+`vc-status`'s gate, shows the workspace's message buffer if it has one, and
+otherwise makes `*vc-commit: <label>*`: empty, editable, with no file,
+given the workspace, in the major mode `vc-commit`, shown where the display
+rules say for the opener `vc-commit`, and focused. The switches and author
+it was handed are kept as the pending spec its next accept sends; with none
+it asks a plain commit, as it always did. Message conventions (a template,
+a summary's length, trailers) are config's business: the buffer's text is
+the message, as it is.
 
 | Command | Suffix | What it does |
 |---|---|---|
-| `vc-commit-accept` | localleader `c` | Commits with the buffer's text, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
+| `vc-commit-accept` | localleader `c` | Commits with the buffer's text and the pending kind, switches and author, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
 | `vc-commit-abort` | localleader `k` | Closes the message buffer, as magit's `C-c C-k`; refused while a commit runs |
 
 - **Accepting** reads the text and its revision, records the commit as in
   flight in the workspace's store, and starts the unkeyed job
-  `vc-commit-run`, which asks for the commit.
+  `vc-commit-run`, which asks for the commit. An extend, a fixup and a
+  squash start the same job with no buffer.
 - **A commit made** closes the message buffer if its text is still at the
-  revision accepted, and otherwise keeps it and says so; it says
-  `vc-commit: committed <first line>`, and reads the kept status buffer
-  again. The gutter's watch sees `HEAD` move.
-- **A refusal of git's** (nothing staged, a conflict, a hook) writes
-  everything git printed into the read-only `*vc-commit-output: <label>*`,
-  in place of its text, shown for the opener `vc-commit` without the
-  focus, and keeps the message buffer with its text, to be fixed and
-  accepted again. The echo area names the output buffer. A run that could
-  not happen is said in the echo area only.
+  revision accepted, and otherwise keeps it and says so; it says, by its
+  kind, `vc-commit: committed <first line>`, `amended HEAD: <first line>`,
+  `reworded HEAD: <first line>`, `extended HEAD` or `committed a fixup of
+  <id8>` (`a squash of`), and reads the kept status buffer again, whose
+  Recent commits then show it. The gutter's watch sees `HEAD` move.
+- **A refusal of git's** (nothing staged, a conflict, a hook, an amend of
+  nothing) writes everything git printed into the read-only
+  `*vc-commit-output: <label>*`, in place of its text, shown for the opener
+  `vc-commit` without the focus, and keeps the message buffer with its
+  text, to be fixed and accepted again. The echo area names the output
+  buffer. A run that could not happen is said in the echo area only.
 - **Accept and abort are the mode's locals**, not roles: they are actions
   of one mode family (`lean/Editor/Role.lean`, "The rule for adding a
   role").
 - **The workspace's store** keeps the message buffer's number, the output
-  buffer's, and whether a commit is in flight, as the shell keeps what it
-  runs.
+  buffer's, whether a commit is in flight, and the pending spec, as the
+  shell keeps what it runs; its version is 2.
 
-Pinned by `VersionControlTest.commitBufferChecks` on the models (the bytes
-`git commit --file=-` is fed are the buffer's text, and a refused commit's
-output shown); what git does of each request is the version-control contract's over real git (`VersionControlTest.Linked.versionControlContractChecks`), a hook's lines on both streams with `HEAD` as it
-was among it. A commit run by the checks has git's user from the hostile
-config, never guessed from the host's name.
+Pinned by `VersionControlTest.commitTransientChecks` on the models, the
+status buffer's driver with `transient-api`'s fake (the localleader `c`
+opening the transient, commit with `--signoff` sending it and each other
+switch sending its own argument, amend filling the buffer with `HEAD`'s
+whole message and sending an amend once accepted, reword, extend starting
+the commit at once, the amending kinds, fixup and squash refused on an
+unborn branch with no job, a fixup and a squash of the commit row under
+the cursor and one of each picked in the prompt, a revision typed that
+begins no recent id, an author given and one refused, each as the literal
+command line git is run with, and the refusals: no recent commit to pick,
+an empty or a dashed answer, a commit in flight, a read of `HEAD`'s
+message refused); by
+`VersionControlTest.commitBufferChecks` (the bytes `git commit --file=-` is
+fed are the buffer's text, and a refused commit's output shown); and what
+git does of each kind and switch is the version-control contract's over
+real git (`VersionControlTest.Linked.versionControlContractChecks`), a
+hook's lines on both streams with `HEAD` as it was among it. A commit run
+by the checks has git's user from the hostile config, never guessed from
+the host's name.
+
+## Fetch, pull and push: `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`
+
+magit's fetch, pull and push transients
+(`VersionControl/RemoteTransient.lean`), on the status buffer's localleader
+`f`, `F` and `P` and on `vc-dispatch`'s group Remote, defined through the
+interface package `transient-api`. Their keys are magit's, each inside its
+transient:
+
+| Transient | Group | Key | Infix or command | What it does |
+|---|---|---|---|---|
+| `vc-fetch-transient` (Fetch) | Fetch from | `u` | `vc-fetch-upstream` | Fetches the upstream's remote |
+| | | `e` | `vc-fetch-elsewhere` | Asks `Fetch from: `, the remotes as candidates, and fetches the remote picked |
+| | | `a` | `vc-fetch-all` | Fetches every remote |
+| `vc-pull-transient` (Pull) | Arguments | `- r` | `--rebase` | Replays the branch's commits onto the upstream, passed straight to git, with no rebase interface |
+| | Pull from | `u` | `vc-pull-upstream` | Pulls from the upstream: a fast-forward, or with `--rebase` a rebase |
+| `vc-push-transient` (Push) | Arguments | `- f` | `--force-with-lease` | Forces the push only while the remote branch is what its remote-tracking branch holds |
+| | | `- u` | `--set-upstream` | Makes the target the branch's upstream |
+| | Push to | `u` | `vc-push-upstream` | Pushes the branch to its upstream |
+| | | `e` | `vc-push-elsewhere` | Asks `Push to: `, each remote-tracking branch and the branch on each remote lacking it as candidates, and pushes to the remote and branch picked |
+
+- **Each command is gated** as `vc-status` is, and reads the workspace's
+  status record: the upstream the last status read read, the head, and the
+  remotes the last recent read read. With no upstream, the upstream
+  suffixes say so (`vc-push-upstream` points at push elsewhere with
+  `--set-upstream`), with a local upstream `vc-fetch-upstream` says it is
+  not on a remote, and with no remote the elsewhere suffixes say so; none
+  starts a job. The upstream's remote is the one the status's upstream
+  carries, as configured, never split out of its name; a picked target is
+  split into a remote and a branch at the longest remote name it starts
+  with, then `/`; an answer that names no remote is said.
+- **The remote job**, `vc-remote-run` (`VersionControl/Remote.lean`), runs
+  the request through git: one plain run, fed nothing, so its standard
+  input is closed, with git's terminal prompts off ("The git
+  implementation"), so it never waits at a prompt the editor cannot show.
+  It is keyed by the workspace and its operation, `vc-remote-run <fetch |
+  pull | push> <location>`: a second fetch replaces the first in flight,
+  and a push does not cancel a fetch. It is registered reported, so a push
+  or a pull running when the process ends is said stopped by the next
+  start's restore, as a commit is.
+- **What it comes to**: success says `vc-fetch: fetched origin`,
+  `fetched every remote`, `vc-pull: pulled origin/main` or `vc-push:
+  pushed main to origin/main`. A refusal of git's writes everything git
+  printed, its standard error then its standard output, into the
+  read-only `*vc-remote-output: <label>*`, made once and its text replaced
+  after, shown for the opener `vc-remote` without the focus, and the echo
+  area says `<name>: <refusal> (output in *vc-remote-output: <label>*)`, as
+  a refused commit does; a run that could not start is said alone.
+  Whenever git ran, a success, a refusal of git's or a run killed at its
+  time or output limit, the kept status buffer is read again without
+  showing it, so its head lines and its Unpulled and Unpushed sections show
+  the repository as git left it: unlike a refused commit, a refused pull
+  may have fetched first (a fast-forward over a changed file keeps its
+  fetch), a refused `pull --rebase` may stop mid-rebase, and a `fetch
+  --all` one of whose remotes fails has moved the others. A run that could
+  not start reads nothing. Its
+  store, `vc-remote`, holds the output buffer's number and is not kept
+  across a restart.
+
+Pinned by `VersionControlTest.remoteTransientChecks` on the status
+buffer's driver with `transient-api`'s fake, its git the job model's and
+the world after a push the model's own (`Process.Script.after`): the
+localleader `P` opening the push transient with no git run, push to
+upstream reading the branch and its upstream and pushing `main` to `main`
+of `origin`, said, after which the Unpushed section is gone and the head
+line reads ahead 0; `--force-with-lease` and `--set-upstream` sent when
+toggled; `f`'s fetch from upstream fetching `origin` alone among two
+remotes, and the configured remote where the upstream's name would
+mislead (origin's `team/main` beside a remote `origin/team`, and a local
+branch named `origin/topic`, which is on no remote); `F`'s pull with and without `--rebase`; the prompts and their
+candidates, the refusals with no upstream, and a second fetch replacing
+the first; by `VersionControlTest.remoteJobChecks` (a refused push's
+output buffer and echo, a second refusal replacing its text, none for a
+success, a pull refused after its fetch moved `origin/main` reading the
+status buffer again, a run that could not start said alone and reading
+nothing, and the order's arguments); and what git does of each request is the version-control
+contract's over real git, with bare repositories in temporary directories
+as the remotes. The headless fixture
+`packages/version-control/tests/headless/vc-push`, with the package's
+fixture support (pinned by `fixtureSupportChecks`), shows the same from
+the status buffer of a branch one commit ahead of its upstream, its
+`expected` made by the CLI over real git with a bare repository beside it:
+`SPC m P`, run from the binding search, opens the push transient's float,
+and `u` pushes, said, after which the head line reads ahead 0 and the
+Unpushed section is gone. The repository has commits, so its file is
+opened through a link to it: git's finder names the root with links
+resolved, the file's path is not under it, and the gutter, whose watch a
+`join` would wait on for good, tracks nothing.
+
+## Branches: `vc-branch-transient`
+
+magit's branch transient (`VersionControl/BranchTransient.lean`), on the
+status buffer's localleader `b`, defined through the interface package
+`transient-api`. It has no infixes. Its keys are magit's, inside the
+transient:
+
+| Group | Key | Command | What it does |
+|---|---|---|---|
+| Checkout | `b` | `vc-branch-checkout` | Asks `Checkout: `, then checks out the branch picked |
+| | `c` | `vc-branch-create-checkout` | Asks `Create and checkout branch at <id8\|HEAD>: `, then creates the branch there and checks it out |
+| Create | `n` | `vc-branch-create` | Asks `Create branch at <id8\|HEAD>: `, then creates the branch there, not checked out |
+| Do | `m` | `vc-branch-rename` | Asks `Rename branch: `, then `Rename <old> to: `, and renames it |
+| | `k` | `vc-branch-delete` | Asks `Delete branch: `, then `Delete branch <b>? (y or n) `, and deletes it |
+| Configure | `u` | `vc-branch-set-upstream` | Asks `Set upstream of <b> to: `, then sets the checked-out branch's upstream |
+
+- **Each command is gated** as the fetch, pull and push transients' are,
+  and reads the workspace's status record: the head the last status read
+  read, and the local branches and remotes the last recent read read, one
+  `branches` request. Every prompt and the first delete question continue
+  with one command, `vc-branch-pick`, whose arguments after the answer name
+  the step, so answers are read in one place; an empty answer says
+  `<command>: nothing picked` and starts nothing.
+- **Checkout** offers the local branches but the checked-out one, then
+  each remote-tracking branch whose branch names no local branch,
+  `<remote>/<branch>`. A local name checks that branch out; a listed
+  remote-tracking branch makes a local branch of its name, tracking it, and
+  checks it out; any other answer is said, `vc-branch-checkout: no branch
+  <word>`. A checkout over local changes is refused with git's message, in
+  the output buffer below.
+- **Create** starts at the commit of the cursor's row when it is asked in
+  the kept status buffer on a commit row of any commit section (Unpulled,
+  Unpushed, Recent commits), and otherwise at `HEAD`; an unborn branch with
+  no such row says it has no commit yet. The new branch takes no upstream.
+- **Rename** offers every local branch, then asks the new name.
+- **Delete** offers the local branches but the checked-out one, and
+  confirms; a yes deletes without force. git refusing it as not fully
+  merged (`notMerged`) asks `<b> is not fully merged; delete it anyway? (y
+  or n) `, whose yes deletes with force, the branch job's continuation
+  `vc-branch-delete-force`; a no at either question says
+  `vc-branch-delete: nothing deleted`.
+- **Set upstream** is of the checked-out branch, said for a detached
+  `HEAD`: it offers every remote-tracking branch, then the other local
+  branches, and a local one is set as `.`; an answer naming none is said.
+- **The branch job**, `vc-branch-run` (`VersionControl/Branch.lean`), runs
+  the request through git. It is unkeyed, so a second write never cancels
+  a checkout in flight, and registered reported, as `vc-status-apply` is.
+- **What it comes to**: success says `vc-branch-checkout: checked out
+  topic`, `… checked out feature, tracking origin/feature`, `created and
+  checked out new at <id8>`, `renamed side to side2`, `deleted side` or
+  `main tracks origin/feature`. A refusal of git's writes what git printed
+  into the read-only `*vc-branch-output: <label>*`, made once and its text
+  replaced after, shown for the opener `vc-branch` without the focus, and
+  the echo area says `<name>: <refusal> (output in *vc-branch-output:
+  <label>*)`; a run that could not start is said alone. Whenever git ran,
+  a refusal as not fully merged among it, the kept status buffer is read
+  again without showing it, so its head line names the branch checked out
+  and the next prompts offer the branches as git left them. Its store,
+  `vc-branch`, holds the output buffer's number and is not kept across a
+  restart.
+
+Pinned by `VersionControlTest.branchTransientChecks` on the status
+buffer's driver with `transient-api`'s fake, its git the job model's and
+the world after each write the model's own (`Process.Script.after`): the
+localleader `b` opening the transient with no git run; checkout of `topic`
+moving the head line from `on main` to `on topic`; checkout offering
+exactly `side`, `topic` and `origin/feature`, the last narrowed to by
+typing, put in the prompt and accepted, sending `switch --track -c
+feature refs/remotes/origin/feature` and the head line naming `feature`;
+create and checkout with the cursor on a Recent commits row sending a
+create-and-checkout at that commit, and at `HEAD` from a file row; delete
+confirmed, refused as not fully merged and forced once confirmed again,
+after which the branches no longer list `side`, or declined at either
+question; rename and set upstream sending their commands; each prompt's
+candidates, nothing picked, an unknown answer and a detached set
+upstream; by `VersionControlTest.branchJobChecks` (the order's arguments,
+a success said and the status read again, a refused checkout's output
+buffer and echo, a second refusal replacing its text, a delete refused as
+not fully merged asking to force it, and a run that could not start said
+alone and reading nothing); and what git does of each request is the
+version-control contract's over real git. `vc-dispatch` has no Branch
+group yet (rdm task `vc-dispatch-branch-group`).
+
+## Stashes: `vc-stash-transient`
+
+magit's stash transient (`VersionControl/StashTransient.lean`), on the
+status buffer's localleader `z`, defined through the interface package
+`transient-api`. Its keys are magit's, inside the transient:
+
+| Group | Key | Infix or command | What it does |
+|---|---|---|---|
+| Arguments | `- u` | `--include-untracked` | Also saves the untracked files, and removes them from the working tree |
+| Stash | `z` | `vc-stash-both` | Asks `Stash message: `, then saves the index and the working tree |
+| | `i` | `vc-stash-index` | Asks the message, then saves the staged changes alone (git's `--staged`) |
+| | `w` | `vc-stash-worktree` | Asks the message, then saves both and keeps the index (git's `--keep-index`) |
+| Use | `a` | `vc-stash-apply` | Applies the stash of the cursor's row, its staged changes staged, and keeps it |
+| | `p` | `vc-stash-pop` | Applies the stash of the cursor's row, and drops it |
+| | `k` | `vc-stash-drop` | Asks `Drop stash@{<i>}? (y or n) `, then drops the stash of the cursor's row |
+
+- **Each command is gated** as the fetch, pull and push transients' are,
+  and reads the workspace's status record: the files and whether `HEAD`
+  was found unborn, as the last reads read them, and the stashes the last
+  recent read read.
+- **A save** takes its scope from its key and `includeUntracked` from the
+  switch. Before anything starts it says, and starts nothing for, an
+  index-only save with untracked files, which git refuses (`an index-only
+  stash takes no untracked files`); an unborn branch (`<label> has no
+  commit yet`); and a record with nothing to save (`no local changes to
+  save`, or `no staged changes to save` for an index-only save), worked out
+  from the record's files, since git exits 0 and saves nothing: a record
+  that is out of date could still send a save that saves nothing, said
+  done, and the read after it shows the truth. Otherwise it asks `Stash
+  message: `, its continuation `vc-stash-message` carrying the spec; the
+  answer, trimmed, is the message, and an empty one gives git's `WIP on …`
+  line. Done: `stashed the index and the working tree`, `stashed the
+  index` or `stashed the working tree`, with `, untracked files too` when
+  asked.
+- **Apply, pop and drop** act on the stash of the cursor's row of the
+  Stashes section in the kept status buffer, named by its place and its
+  id, so the git implementation refuses a stash that is no longer that
+  entry (`staleStash`); anywhere else they say `<command>: no stash on this
+  line`. An apply and a pop start at once, `applied stash@{<i>}` and
+  `popped stash@{<i>}`. A drop asks first, its continuation
+  `vc-stash-drop-confirm` carrying the order: a yes drops it, `dropped
+  stash@{<i>}`, and anything else says `vc-stash-drop: nothing dropped`.
+- **The stash job**, `vc-stash-run` (`VersionControl/Stash.lean`), runs the
+  request through git. It is unkeyed, so a second write never cancels a pop
+  in flight, and registered reported, as `vc-branch-run` is.
+- **What it comes to**: success says its done. A stale stash is said,
+  `<name>: stash@{<i>} is not <id>`, and the kept status buffer read again,
+  since the list it acted on is out of date. A refusal of git's (a pop over
+  a local change, an untracked file already on disk) writes what git
+  printed into the read-only `*vc-stash-output: <label>*`, made once and
+  its text replaced after, shown for the opener `vc-stash` without the
+  focus, and the echo area says `<name>: <refusal> (output in
+  *vc-stash-output: <label>*)`; a run that could not start is said alone.
+  Whenever git ran, the kept status buffer is read again without showing
+  it, so its sections and its Stashes section show the repository as git
+  left it. Its store, `vc-stash`, holds the output buffer's number and is
+  not kept across a restart.
+
+Pinned by `VersionControlTest.stashTransientChecks` on the status buffer's
+driver with `transient-api`'s fake, its git the job model's and the world
+after each write the model's own: each save choice (both with a message,
+index-only, worktree-only, and both with `- u`) sending its command line
+alone of the four, said, and the Stashes section gaining the new entry
+first; opening the transient running no git; an index-only save with
+untracked files, a clean record and an unborn one said with nothing asked;
+drop on a stash row asking `Drop stash@{1}? (y or n) `, accepted (the
+list's two reads then the drop, the section and the record losing it) and
+declined (nothing sent, both kept), and on a file row saying no stash;
+apply and pop on a stash row starting at once; by
+`VersionControlTest.stashJobChecks` (the order's arguments, a save said and
+the status read again, a refused pop's output buffer and echo, and a stale
+drop said, running no `git stash`); by `VersionControlTest.stashSectionChecks`
+(the Stashes section, and a stash row opening its change); and what git
+does of each request is the version-control contract's over real git.
+`vc-dispatch` has no Stash group yet, as it has no Branch group.
 
 ## The worktree list: `vc-worktrees`
 
@@ -1031,8 +2044,6 @@ stops clearing the hostile config's `blame.ignoreRevsFile`.
   or a clean filter (LFS), every line may differ, and a staged hunk
   carries unconverted bytes into the index. Not guarded yet; one more run
   (`git ls-files --eol`, `check-attr`) could refuse such a file.
-- **Hunks in the status buffer**, magit's expandable sections, wait for
-  the change view's row model.
 - **The message from a file on disk.** It is git's message file on
   standard input. A file under the git directory, written by the job file
   service, would do the same with more to clean up.

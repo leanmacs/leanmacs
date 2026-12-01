@@ -1,15 +1,17 @@
-# The renderer's reference image
+# The renderer's reference images
 
-`frame.png` is one frame of real text as the headless renderer draws it.
-The gate compares the same frame, drawn again, with this file
-(`crates/editor-render-wgpu/tests/reference.rs`). The file is compiled
-into the test, so no test reads or writes a file when it runs.
+`frame.png` is one frame of real text as the headless renderer draws it,
+and `preedit.png` the same text with an input method's uncommitted text
+at the cursor. The gate compares the same frames, drawn again, with these
+files (`crates/editor-render-wgpu/tests/reference.rs`). The files are
+compiled into the test, so no test reads or writes a file when it runs.
 
 | File | Size | Bytes | sha256 |
 |---|---|---|---|
 | `frame.png` | 256 by 96 pixels, 8 bits a channel, no alpha | 5335 | `2b9f77e7a7e212c1de5f73060e1772d46bdda2ebf07e54270be9c211f72bc9a8` |
+| `preedit.png` | 256 by 96 pixels, 8 bits a channel, no alpha | 5194 | `e8de0c83a5b890b5b05ca17e739ec8e290ba4e7eec9a699cab620a9b01da7a40` |
 
-It is kept small on purpose: at most 256 by 96 pixels and 20 KB, which
+They are kept small on purpose: at most 256 by 96 pixels and 20 KB, which
 the test checks. It is the renderer's own reference image. Beside it,
 `themes/` holds the built-in theme's picture, drawn from Lean through the
 display's real binding and compared by `ffi-test theme-pictures`; its
@@ -50,6 +52,26 @@ rounding it to the nearest quarter of a pixel
 up to a third of a pixel, and the new file was looked at, enlarged, by
 the agent that made it.
 
+## What the preedit picture shows
+
+The preedit variant of the fixture frame (`preedit_frame` in
+`crates/editor-render-wgpu/tests/common/mod.rs`): the same view, text,
+faces and settings, with no selection, a red bar cursor after `fine`, as
+in an insert state, and `日`, a character of the CJK fallback font,
+composing there as the focused view's preedit.
+
+- First row: `fine`, then the preedit `日`, underlined once in the text's
+  own colour (the fixture's face `preedit`), then the red bar cursor after
+  it, then the space, the Hebrew word and the `日` that were after the
+  cursor, moved on by the preedit's width.
+- Second row and the decorations on it: as in `frame.png`.
+- The status row reads `preedit.png  1:5`.
+
+The file was looked at, enlarged four times, when it was made
+(2026-11-28), by the agent that implemented the preedit's drawing, and not
+yet by a person. The tests beside the comparison hold that it shows a
+preedit: the same scene with no preedit does not match it.
+
 ## The tolerance
 
 No channel of any pixel of the drawn frame may differ from the file by
@@ -72,17 +94,19 @@ mise run render-reference
 ```
 
 which is `cargo run --locked --package editor-render-wgpu --example
-reference -- tests/render/frame.png`. It is run by hand and never by the
-gate, which builds the example and never runs it.
+reference -- frame tests/render/frame.png`, and the same with `preedit
+tests/render/preedit.png` for the preedit picture. It is run by hand and
+never by the gate, which builds the example and never runs it.
 
 Make it again when the picture is meant to change: when the fixture
 frame, the painter, the blend or the rasteriser's settings change, and
 when the pin of Parley (shaping) or of swash (rasterising) moves, in the
 commit that moves it. Then:
 
-1. Open the new file, enlarged, and check it against "What it shows".
-2. Update the table above: its bytes and its sha256.
-3. Commit the file with the change that caused it.
+1. Open each new file, enlarged, and check it against "What it shows"
+   and "What the preedit picture shows".
+2. Update the table above: their bytes and their sha256.
+3. Commit the files with the change that caused them.
 
 If the comparison fails and nothing was meant to change, the picture
 changed by accident: find out why before making the file again.

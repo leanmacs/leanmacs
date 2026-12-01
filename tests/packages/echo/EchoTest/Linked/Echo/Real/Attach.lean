@@ -17,7 +17,10 @@ through the runtime, writes `pong` back when it reads `ping-me`, sees its
 exit, and completes a request of its own service through the runtime, which
 the kit's pump ends and Lean takes (`Echo.Real.attachTakeRaw`). So a
 library that carries no copy of `editor-service`'s statics reaches the
-core's one process service and completion queue.
+core's one process service and completion queue. A child opened with
+`Process.Framing.contentLength` is taken over the same way, and the crate
+receives each of its `Content-Length` messages whole, a body with a line
+feed among them.
 
 The child's bound is the opener's choice, in megabytes, as an agent's would
 be. Each wait is on the completion itself (`Job.awaitWithin`), the kit's
@@ -45,13 +48,15 @@ private def completes (wait : IO.Promise Job.Completion) : IO Bool := do
   return (← Job.awaitWithin Test.Linked.patience wait.result?) == some (some .completed)
 
 /-- Opens `/bin/sh -c script` in `directory` as a streaming child through
-`processes`, the real process port, with its input piped and a bound of four
-mebibytes, and gives its number once it is open. -/
+`processes`, the real process port, started with `streaming`, by default
+with its input piped, its streams as lines and a bound of four mebibytes,
+and gives its number once it is open. -/
 private def opened (processes : Job.Processes) (completions : Job.Completions)
-    (directory : System.FilePath) (script : String) : IO (Option UInt64) := do
+    (directory : System.FilePath) (script : String)
+    (streaming : Process.Streaming := { input := true, bound := 4 * 1024 * 1024 }) :
+    IO (Option UInt64) := do
   let request :=
-    ProcessRequest.start { program := "/bin/sh", arguments := #["-c", script], directory }
-      { input := true, bound := 4 * 1024 * 1024 }
+    ProcessRequest.start { program := "/bin/sh", arguments := #["-c", script], directory } streaming
   let (child, wait) ← completions.register
   processes.start child request
   unless ← completes wait do
@@ -116,6 +121,20 @@ def attachChecks (services : Editor.Test.Linked.Services) : List Check :=
           let first ← attached completions child
           let again ← attached completions child
           saw (first == some "done\n<exited 0>" && again.isNone)
-              s!"first {repr first}, again {repr again}" }]
+              s!"first {repr first}, again {repr again}" },
+    { name :=
+        "the crate takes over a Content-Length child a Lean job opened and receives each message whole"
+      run :=
+        Editor.Test.Linked.withFiles services.jobs (targets := [.processes]) fun directory => do
+          let script :=
+            "printf 'Content-Length: 5\\r\\n\\r\\nhelloContent-Length: 7\\r\\n\\r\\ntwo\\nbit'"
+          let some child ←
+            opened processes completions directory script
+                { stdout := .contentLength,
+                  bound := 4 * 1024 * 1024 } | saw false "the child was not opened"
+          let read ← attached completions child
+          -- The body with a line feed arrives whole, not split as lines.
+          let expected := "<message: hello>\n<message: two\nbit>\n<exited 0>"
+          saw (read == some expected) s!"{repr read}" }]
 
 end EchoTest.Linked

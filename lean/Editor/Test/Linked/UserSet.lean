@@ -19,8 +19,15 @@ no `cargo` is on it (`cargoOnUserPath?`); a copy of a package's source
 build job's environment over the fixture set's build record
 (`userSetEnvironment`); and a run to its end on the real process port,
 waited for on its completion under a hang guard (`runToEnd`,
-`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`). And a
-config's lakefile as `install --agents` leaves one that had none
+`lakeSucceeds`), with the lines it wrote (`ranLines`, `ranTail`); and a
+set's verbose build held to registering each job once and printing no wait
+from a sync task (`lakeBuildsOnce`, over `registeredTwice` and
+`syncTaskWaits`). A run
+whose output is past its limit, refused, or not done within its guard
+fails naming its command; past the limit with how it ended and the first
+and last bytes of each stream (`saidKept`, `saidBytes`), and past the
+guard once it is cancelled. And a
+config's lakefile as `install` leaves one that had none
 (`installedConfigLakefile`), made by the editor's own generator and
 `:package-install`'s core-last edit, with the names of its requires
 (`requireNames`, `lastRequireName?`), so no package module imports the
@@ -61,9 +68,57 @@ under the stress loop's load several times that; ten minutes. -/
 def userSetBuildGuard : HangGuard :=
   .on "lake's build of a user's set" 600000
 
-/-- The most bytes of a run's output kept. -/
+/-- The most bytes of a stream of a run's output kept whole. -/
 def userSetOutputLimit : Nat :=
   16777216
+
+/-- How many bytes of each end of a stream past `userSetOutputLimit` a run
+keeps for its failure's message (`runToEnd`): enough of lake's first and
+last lines to say which step it was in and how it failed, 4 KiB. -/
+def userSetOutputEnds : Nat :=
+  4096
+
+/-- A command as a failure's message names it: its program and arguments,
+and its directory. -/
+def saidCommand (command : Process.Command) : String :=
+  s!"`{" ".intercalate (command.program :: command.arguments.toList)}` in {command.directory}"
+
+/-- Where a stream's kept bytes were cut, which decides where a character
+may have been cut in two. -/
+inductive Cut where
+  /-- Not cut: a whole stream. -/
+  | whole
+  /-- A head: cut at its end. -/
+  | head
+  /-- A tail: cut at its start. -/
+  | tail
+
+/-- `bytes` as text for a failure's message, never a panic: as UTF-8 with
+up to three bytes of a character cut in two dropped where `cut` says it was
+cut, the head's end or the tail's start; bytes that still are not UTF-8 are
+said by their count. -/
+def saidBytes (bytes : ByteArray) (cut : Cut := .whole) : String :=
+  let tries : List ByteArray :=
+    match cut with
+    | .whole => [bytes]
+    | .head => (List.range 4).map fun drop => bytes.extract 0 (bytes.size - drop)
+    | .tail => (List.range 4).map fun drop => bytes.extract drop bytes.size
+  match tries.findSome? String.fromUTF8? with
+  | some text => text
+  | none => s!"({bytes.size} bytes that are not UTF-8)"
+
+/-- How a child ended, as a failure's message says it. -/
+def saidExit : Process.Exit → String
+  | .code n => s!"exited with the status {n}"
+  | .signal n => s!"was ended by the signal {n}"
+
+/-- What a run that keeps its ends kept of the stream `name`, as a failure's
+message says it: all of it, or how many bytes it wrote and its first and
+last bytes. -/
+def saidKept (name : String) : Process.Kept → String
+  | .whole bytes => s!"{name}, whole:\n{saidBytes bytes}"
+  | .ends head tail written =>
+    s!"{name}, {written} bytes; its first {head.size}:\n{saidBytes head .head}\n… its last {tail.size}:\n{saidBytes tail .tail}"
 
 /-- Copies the directory `source` into `copy`, each file's bytes, links
 followed, leaving out Lake's and the formatter's own directories. -/
@@ -137,23 +192,39 @@ def userSetEnvironment (record : String) (home : System.FilePath) : Process.Envi
   { unset := PackageSet.clearedVariables
     set := PackageSet.buildIn record ++ #[("PATH", userSetPath), ("HOME", home.toString)] }
 
-/-- Runs `command` through `services`' real process port to its end, waited
-for on its completion within `userSetBuildGuard`: what it wrote and how it
-ended, or how it failed. -/
-def runToEnd (services : Services) (command : Process.Command) : IO (Except String Process.Ran) :=
-  do
-  let request := ProcessRequest.run command userSetOutputLimit
+/-- Runs `command` through `services`' process port to its end, waited for
+on its completion within `guard`, a hang guard: what it wrote and how it
+ended, or a failure that names the command and says what it saw.
+
+It asks for a run that keeps its ends (`ProcessRequest.runEnds`), so a
+stream past `limit` bytes does not throw its output away: the child runs to
+its end, and the failure says how it ended, the limit, and each stream
+whole or by its count and its first and last `ends` bytes (`saidKept`). A
+refusal is named with the command. Such a run is not ended by its limit, so
+past the guard the run is cancelled, which kills its group, and its wait
+withdrawn, before the hang is said: no child of it outlives the check or
+holds the flush its directory waits on (`withFlushedBase`). -/
+def runToEnd (services : Services) (command : Process.Command) (limit : Nat := userSetOutputLimit)
+    (ends : Nat := userSetOutputEnds) (guard : HangGuard := userSetBuildGuard) :
+    IO (Except String Process.Ran) := do
+  let request := ProcessRequest.runEnds command limit ends
   let (id, wait) ← services.completions.register
   services.jobs.processes.start id request
   -- Waited for on the run's own completion; the bound is a hang guard.
-  let ended ← Job.awaitWithin userSetBuildGuard wait.result?
+  let ended ← Job.awaitWithin guard wait.result?
   unless ended == some (some .completed) do
-    return .error s!"the run of {command.program} did not complete: {repr ended}"
+    services.jobs.processes.cancel id
+    services.completions.finish id .cancelled
+    return .error
+        s!"the run of {saidCommand command} did not complete ({repr ended}), so it was cancelled: {guard.hang}"
   match ← services.jobs.processes.take id request with
-  | .ok ran =>
+  | .ok (.whole ran) =>
     return .ok ran
+  | .ok (.over exit stdout stderr) =>
+    return .error
+        s!"the run of {saidCommand command} wrote past its limit of {limit} bytes and {saidExit exit}\n{saidKept "its standard output" stdout}\n{saidKept "its standard error" stderr}"
   | .error error =>
-    return .error error.describe
+    return .error s!"the run of {saidCommand command} was refused: {error.describe}"
 
 /-- The lines a run wrote, standard output's then standard error's. -/
 def ranLines (ran : Process.Ran) : List String :=
@@ -163,6 +234,110 @@ def ranLines (ran : Process.Ran) : List String :=
 def ranTail (ran : Process.Ran) (count : Nat := 30) : String :=
   let lines := (ranLines ran).filter (!·.isEmpty)
   "\n".intercalate (lines.drop (lines.length - count))
+
+/-- The verbs Lake's progress lines name a job's action with
+(`Lake.JobAction.verb`, done or failed, and `Canceled`). -/
+def lakeVerbs : List String :=
+  ["Ran", "Reused", "Replayed", "Unpacked", "Fetched", "Built", "Running", "Reusing", "Replaying",
+    "Unpacking", "Fetching", "Building", "Canceled"]
+
+/-- Whether `word` is a job's build time as a progress line ends with it:
+`(90ms)`, `(1.2s)` or `(12s)`. -/
+def isBuildTime (word : String) : Bool :=
+  match word.toList with
+  | '(' :: rest =>
+    match rest.reverse with
+    | ')' :: 's' :: 'm' :: number => isNumber number
+    | ')' :: 's' :: number => isNumber number
+    | _ => false
+  | _ => false
+where isNumber (chars : List Char) : Bool :=
+    !chars.isEmpty && chars.all fun c => c.isDigit || c == '.'
+
+/-- Whether `word` is a progress line's counter, `[<i>/<n>]`. -/
+def isJobCounter (word : String) : Bool :=
+  match word.toList with
+  | '[' :: rest =>
+    match rest.reverse with
+    | ']' :: inner =>
+      match (String.ofList inner.reverse).splitOn "/" with
+      | [index, total] => index.isNat && total.isNat
+      | _ => false
+    | _ => false
+  | _ => false
+
+/-- The job's caption a line of Lake's progress says, as `lake build -v`
+prints one for each job it registered: `<mark> [<i>/<n>] <verb> <caption>`,
+with `(Optional)` before the verb for an optional job and ` (<time>)` after
+the caption for one that took time. None for any other line. -/
+def progressCaption? (line : String) : Option String :=
+  match line.splitOn " " with
+  | mark :: counter :: rest =>
+    if mark.length != 1 || !isJobCounter counter then none
+    else
+      let rest := if rest.head? == some "(Optional)" then rest.drop 1 else rest
+      match rest with
+      | verb :: caption@(_ :: _) =>
+        if !lakeVerbs.contains verb then none
+        else
+          let caption :=
+            if caption.length > 1 && caption.getLast?.any isBuildTime then caption.dropLast
+            else caption
+          some (" ".intercalate caption)
+      | _ => none
+  | _ => none
+
+/-- The captions of the jobs a run of `lake build -v` said more than once,
+each once, in the order each is first said again. Lake registers a build key's job
+once when the key is fetched once, so a caption said twice is a key fetched
+twice at once, and two jobs for it (`docs/design/packages.md`, "The build,
+as a job"). -/
+def registeredTwice (ran : Process.Ran) : List String :=
+  let captions := (ranLines ran).filterMap progressCaption?
+  let (_, repeated) :=
+    captions.foldl
+      (fun (seen, repeated) caption =>
+        if seen.contains caption then
+          (seen, if repeated.contains caption then repeated else repeated.push caption)
+        else (seen.insert caption, repeated))
+      ((∅ : Std.HashSet String), (#[] : Array String))
+  repeated.toList
+
+/-- How many times a run said Lean's panic at a wait inside a
+`(sync := true)` task, "`Task.get` called from a `(sync := true)` task",
+which Lake 4.35.0's `Module.computeExportInfo` raises when the job it
+awaits is not yet done, and which Lake's logs copy into every module that
+imports that one. -/
+def syncTaskWaits (ran : Process.Ran) : Nat :=
+  ((ranLines ran).filter fun line =>
+      (line.splitOn "called from a `(sync := true)` task").length > 1).length
+
+/-- Runs `lake` at `lake` with `arguments` in `directory`, with
+`environment`, a build with `-v` among its arguments, and passes when it
+exits 0 having registered each job once (`registeredTwice`) and said no wait
+from a sync task (`syncTaskWaits`). A job registered twice is a build key
+fetched inside a job's continuation, at once with Lake's own fetch of it,
+which is what lets `computeExportInfo` await a job not yet done and print
+its panic, once per module that imports it; the failure names the first 20
+captions. -/
+def lakeBuildsOnce (services : Services) (lake : String) (environment : Process.Environment)
+    (directory : System.FilePath) (arguments : Array String) : IO (Except String Unit) := do
+  let said := s!"lake {" ".intercalate arguments.toList} in {directory}"
+  match ← runToEnd services { program := lake, arguments, environment, directory } with
+  | .error how =>
+    return .error how
+  | .ok ran =>
+    unless ran.exit == .code 0 do
+      return .error s!"{said} ended {repr ran.exit}:\n{ranTail ran}"
+    let repeated := registeredTwice ran
+    unless repeated.isEmpty do
+      return .error
+          s!"{said} registered jobs more than once ({repeated.length} captions; the first 20: {", ".intercalate (repeated.take 20)}): a module's jobs were fetched twice, so a lakefile facet fetches a build key inside a job's continuation"
+    let waits := syncTaskWaits ran
+    unless waits == 0 do
+      return .error
+          s!"{said} printed Lean's panic at a wait from a `(sync := true)` task ({waits} lines; Lake's `computeExportInfo` awaited a job not yet done):\n{ranTail ran}"
+    return .ok ()
 
 /-- Runs `lake` at `lake` with `arguments` in `directory`, with
 `environment`, and passes when it exits 0. -/
@@ -187,7 +362,7 @@ def cargoOnUserPath? : IO (Option String) := do
           s!"{cargo} is on the PATH the check builds with ({userSetPath}), so this machine cannot show a build with no Cargo"
   return none
 
-/-- The lakefile of the config directory `config` as `install --agents`
+/-- The lakefile of the config directory `config` as `install`
 leaves one that had none: the editor's generated lakefile for the set at
 `set` and the core at `core` (`Config.LakePackage.lakefile`), then each
 package of `added`, a name and a directory, required by path through the

@@ -77,12 +77,15 @@
 //! | Shut down | 6 | |
 //! | Failed | 7 | |
 //! | Cut: a run that keeps its head went past its limit | 9 | |
+//! | Ended: a run that keeps its ends went past its limit | 13 | the exit's kind and number, as Ran's; then for each stream, out then err: what was kept (0 whole, 1 its ends), how many bytes it wrote, and its head's length |
 //!
 //! Every refusal carries its detail, the platform's words naming the
 //! program and the directory. The streams are empty but for a run that
-//! ran or was cut: a cut run's standard output is its first `limit` bytes.
-//! Status 8 is a refusal as input closed, and 10 to 12 are a streaming
-//! child's, so 9 is the first a run's result did not use.
+//! ran, was cut or ended: a cut run's standard output is its first `limit`
+//! bytes, and an ended run's stream is all of it, or its head then its
+//! tail, split at the head's length. Status 8 is a refusal as input
+//! closed, and 10 to 12 are a streaming child's, so 9 was the first a
+//! run's result did not use, and 13 the next after it.
 //!
 //! # How a streaming child crosses
 //!
@@ -91,7 +94,7 @@
 //! | Words | Then |
 //! |---|---|
 //! | the input: 0 closed, 1 a pipe | |
-//! | the framing of standard output: 0 lines, 1 bytes | |
+//! | the framing of standard output: 0 lines, 1 bytes, 2 Content-Length | |
 //! | the framing of standard error, the same | |
 //! | a run's words, whose limit is the bound | a run's string |
 //!
@@ -106,15 +109,24 @@
 //! | A refusal | 1, 2, 3, 4, 6, 7, as a run's | |
 //! | Input closed | 8 | |
 //! | Opened | 10 | |
-//! | Delivered | 11 | for each stream, out then err: its framing (0 lines, 1 bytes, 2 messages), and for lines and messages their count and each one's length; then the end: 0 not yet, 1 exited and the exit's kind and number, 2 a line too long and its stream (0 out, 1 err) and the bound, 3 a read that failed or a malformed message, whose words the detail is, 4 a message too long and its stream and the bound |
+//! | Delivered | 11 | for each stream, out then err: its framing (0 lines, 1 bytes), and for lines their count and each one's length; then the end: 0 not yet, 1 exited and the exit's kind and number, 2 a line too long and its stream (0 out, 1 err) and the bound, 3 failed, whose words the detail is |
 //! | Written | 12 | |
 //!
 //! A delivery's two buffers are its streams' bytes, the lines end to end
-//! without their line feeds, and the messages' bodies end to end without
-//! their headers. Messages (framing 2) are `editor-service`'s
-//! `Content-Length` framing, which an open's words do not spell yet: no
-//! child Lean opens delivers them, nor ends as a message too long (end
-//! 4).
+//! without their line feeds.
+//!
+//! A child opened with framing 2 (`Content-Length`) is meant to be handed
+//! to a package's crate ([`editor_ffi_library_start`],
+//! [`editor_service::stream::take_over`]), which pulls its messages Rust
+//! to Rust. A job does not read messages, so a read of one that reaches
+//! this crate ([`editor_ffi_processes_take_stream`]) is a read that failed,
+//! decided here and nowhere else: a still-running child's group is killed
+//! and the service forgets it, as for a read that failed, its messages
+//! stream crosses as framing 1 with no bytes, its other stream as it is,
+//! and the end is 3 whose detail names what arrived, each messages
+//! stream's count and bytes, or the message too long and its stream, then
+//! the end it had. So no delivery crosses with messages, or with the
+//! service's end for a message too long.
 //!
 //! # The C functions
 //!
@@ -123,12 +135,13 @@
 //! | [`editor_ffi_processes_run`] | Starts a run. False, starting nothing, for words that spell no command, an id in use, or when the system refuses the run its thread |
 //! | [`editor_ffi_processes_run_input`] | Starts a run as [`editor_ffi_processes_run`] does, with a copy of the bytes it is lent as the child's standard input, then end of file |
 //! | [`editor_ffi_processes_run_head`] | Starts a run fed its input as [`editor_ffi_processes_run_input`] does, that keeps the first `limit` bytes of its standard output and ends its child there (status 9) |
+//! | [`editor_ffi_processes_run_ends`] | Starts a run as [`editor_ffi_processes_run`] does that keeps the first and last bytes of each stream past `limit`, never kills its child there, and reads both streams to their end (status 13) |
 //! | [`editor_ffi_processes_take`] | Fills a [`RawProcessResult`] and returns true, or returns false when the service keeps no result for the id |
 //! | [`editor_ffi_processes_open`] | Starts a streaming child. False, starting nothing, for words that spell no open, an id in use, or when the system refuses its thread |
 //! | [`editor_ffi_processes_read`] | Asks for a child's next delivery. False for a child a package's crate took over |
 //! | [`editor_ffi_processes_write`] | Copies the bytes and asks for them to be written to a child's input. False for a child taken over |
 //! | [`editor_ffi_processes_close_input`] | Closes a child's input. False for a child taken over |
-//! | [`editor_ffi_processes_take_stream`] | Fills a [`RawStreamReply`] and returns true, or returns false when the service keeps no reply for the wait |
+//! | [`editor_ffi_processes_take_stream`] | Fills a [`RawStreamReply`] and returns true, or returns false when the service keeps no reply for the wait. A delivery of `Content-Length` messages is the child's failure, and a child still running is killed and forgotten |
 //! | [`editor_ffi_processes_held`] | Whether a child is held at its bound: 0 no, 1 yes, 2 no such child. A readout for tests |
 //! | [`editor_ffi_processes_await_held`] | Waits until a child is held at its bound, and says whether it was: false once the bound has passed first, and at once for no such child. A bound past what the clock can count is no bound. A readout for tests |
 //! | [`editor_ffi_processes_flush`] | Asks for an id to be completed once every run before it has ended and every child cancelled before it has been reaped; keeps no reply. False for an id in use |
@@ -144,7 +157,7 @@ use std::time::Duration;
 use editor_wait::HangGuard;
 
 use editor_process::frame::{Frames, Framing};
-use editor_process::service::{End, RunResult, Service, StreamReply, Streaming};
+use editor_process::service::{End, Kept, RunResult, Service, StreamReply, Streaming};
 use editor_process::{Command, Environment, Exit, Input, RefusalKind, Stream};
 use editor_process_std::StdProcesses;
 
@@ -225,8 +238,8 @@ pub fn command_of(words: &[u8], strings: &[u8]) -> Option<(Command, u64)> {
 
 /// The command and the streaming that the words and the string of an open
 /// spell: three words, the input (0 closed, 1 a pipe), which only the
-/// streaming carries, and the framing of
-/// standard output and of standard error (0 lines, 1 bytes), then a run's
+/// streaming carries, and the framing of standard output and of standard
+/// error (0 lines, 1 bytes, 2 Content-Length), then a run's
 /// words, whose limit is read as the bound. `None` when they spell none.
 pub fn open_of(words: &[u8], strings: &[u8]) -> Option<(Command, Streaming)> {
     let mut reader = Reader::new(words.get(..24)?)?;
@@ -238,6 +251,7 @@ pub fn open_of(words: &[u8], strings: &[u8]) -> Option<(Command, Streaming)> {
     let framing = |word| match word {
         0 => Some(Framing::Lines),
         1 => Some(Framing::Bytes),
+        2 => Some(Framing::ContentLength),
         _ => None,
     };
     let out = framing(reader.word()?)?;
@@ -322,20 +336,13 @@ pub fn encoded(result: RunResult) -> Encoded {
             exit,
             stdout,
             stderr,
-        } => {
-            let (kind, number) = match exit {
-                Exit::Code(code) => (0, code),
-                Exit::Signal(signal) => (1, signal),
-            };
-            Encoded {
-                status: 0,
-                // A number below 0 crosses as its 64-bit two's complement.
-                words: vec![kind, i64::from(number).cast_unsigned()],
-                detail: String::new(),
-                stdout,
-                stderr,
-            }
-        }
+        } => Encoded {
+            status: 0,
+            words: exit_words(exit).to_vec(),
+            detail: String::new(),
+            stdout,
+            stderr,
+        },
         RunResult::Refused(refusal) => {
             bare(refusal_status(refusal.kind), Vec::new(), refusal.detail)
         }
@@ -353,32 +360,123 @@ pub fn encoded(result: RunResult) -> Encoded {
             stdout,
             stderr,
         },
+        RunResult::Ended {
+            exit,
+            stdout,
+            stderr,
+        } => {
+            let mut words = exit_words(exit).to_vec();
+            let stdout = kept_words(stdout, &mut words);
+            let stderr = kept_words(stderr, &mut words);
+            Encoded {
+                status: 13,
+                words,
+                detail: String::new(),
+                stdout,
+                stderr,
+            }
+        }
     }
 }
 
-/// The words of `frames`: its framing (0 lines, 1 bytes, 2 messages), and
-/// for lines and messages their count and each one's length; and its bytes
-/// end to end.
+/// The words of `exit`: its kind (0 a status, 1 a signal), then its
+/// number, one below 0 as its 64-bit two's complement.
+fn exit_words(exit: Exit) -> [u64; 2] {
+    let (kind, number) = match exit {
+        Exit::Code(code) => (0, code),
+        Exit::Signal(signal) => (1, signal),
+    };
+    [kind, i64::from(number).cast_unsigned()]
+}
+
+/// The words of what a run that keeps its ends kept of a stream, pushed
+/// onto `words`: its kind (0 whole, 1 its ends), how many bytes it wrote,
+/// and its head's length; and its buffer, all of it or its head then its
+/// tail.
+///
+/// The match on `editor-process`'s [`Kept`] is exhaustive on purpose:
+/// each kind crosses the C boundary as a word this function chooses.
+fn kept_words(kept: Kept, words: &mut Vec<u64>) -> Vec<u8> {
+    match kept {
+        Kept::Whole(bytes) => {
+            words.extend([0, bytes.len() as u64, bytes.len() as u64]);
+            bytes
+        }
+        Kept::Ends {
+            mut head,
+            tail,
+            written,
+        } => {
+            words.extend([1, written, head.len() as u64]);
+            head.extend_from_slice(&tail);
+            head
+        }
+    }
+}
+
+/// The words of `frames`: its framing (0 lines, 1 bytes), and for lines
+/// their count and each one's length; and its bytes end to end.
 ///
 /// The match on `editor-service`'s [`Frames`] is exhaustive on purpose, as
 /// [`encoded_stream`]'s is: each framing crosses the C boundary as a word
-/// this function chooses. Messages (word 2) are a framing no child Lean
-/// opens yet: an open's framing words are 0 and 1 alone ([`open_of`]).
+/// this function chooses. Messages, which a job does not read, cross as
+/// bytes with none; the delivery's end says what they were
+/// ([`encoded_stream`]).
 fn frames_words(frames: Frames, words: &mut Vec<u64>) -> Vec<u8> {
-    let counted = |framing, frames: Vec<Vec<u8>>, words: &mut Vec<u64>| {
-        words.push(framing);
-        words.push(frames.len() as u64);
-        words.extend(frames.iter().map(|frame| frame.len() as u64));
-        frames.concat()
-    };
     match frames {
         Frames::Bytes(bytes) => {
             words.push(1);
             bytes
         }
-        Frames::Lines(lines) => counted(0, lines, words),
-        Frames::Messages(bodies) => counted(2, bodies, words),
+        Frames::Lines(lines) => {
+            words.push(0);
+            words.push(lines.len() as u64);
+            words.extend(lines.iter().map(|line| line.len() as u64));
+            lines.concat()
+        }
+        Frames::Messages(_) => {
+            words.push(1);
+            Vec::new()
+        }
     }
+}
+
+/// A stream's name in a failure's detail.
+const fn stream_name(stream: Stream) -> &'static str {
+    match stream {
+        Stream::Out => "standard output",
+        Stream::Err => "standard error",
+    }
+}
+
+/// The words naming the messages of `frames`, on `stream`, which a job
+/// does not read: their count and their bodies' bytes. `None` for lines
+/// and bytes, which it does.
+fn unread_messages(frames: &Frames, stream: Stream) -> Option<String> {
+    match frames {
+        Frames::Messages(bodies) => Some(format!(
+            "{} Content-Length messages of {} bytes on its {}",
+            bodies.len(),
+            bodies.iter().map(Vec::len).sum::<usize>(),
+            stream_name(stream)
+        )),
+        Frames::Lines(_) | Frames::Bytes(_) => None,
+    }
+}
+
+/// Whether `reply` is a delivery of `Content-Length` messages to a job,
+/// which does not read them, while the service still holds the child: it
+/// has not ended, so the read path kills it and the service forgets it
+/// ([`taken_stream`]). A delivery with an end is the child's last, and the
+/// service has already forgotten it.
+fn unread_while_running(reply: &StreamReply) -> bool {
+    matches!(
+        reply,
+        StreamReply::Delivered(delivery)
+            if delivery.ended.is_none()
+                && (matches!(delivery.out, Frames::Messages(_))
+                    || matches!(delivery.err, Frames::Messages(_)))
+    )
 }
 
 /// A reply about a streaming child laid out as it crosses: the module
@@ -389,6 +487,11 @@ fn frames_words(frames: Frames, words: &mut Vec<u64>) -> Vec<u8> {
 /// must be given a status and words to cross the C boundary, so a new
 /// variant has to be given its encoding here, and a row in the module docs'
 /// table, before the crate builds.
+///
+/// A delivery of `Content-Length` messages, or one ending as a message too
+/// long, is not a delivery a job reads: it crosses as failed (end 3), its
+/// detail naming what arrived and then the end it had, the module docs'
+/// rule. The kill of a child still running is [`taken_stream`]'s.
 pub fn encoded_stream(reply: StreamReply) -> Encoded {
     let bare = |status, detail: String| Encoded {
         status,
@@ -402,29 +505,60 @@ pub fn encoded_stream(reply: StreamReply) -> Encoded {
         StreamReply::Written => bare(12, String::new()),
         StreamReply::Refused(refusal) => bare(refusal_status(refusal.kind), refusal.detail),
         StreamReply::Delivered(delivery) => {
+            let mut unread: Vec<String> = [
+                unread_messages(&delivery.out, Stream::Out),
+                unread_messages(&delivery.err, Stream::Err),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             let mut words = Vec::new();
             let stdout = frames_words(delivery.out, &mut words);
             let stderr = frames_words(delivery.err, &mut words);
-            let mut detail = String::new();
-            match delivery.ended {
-                None => words.push(0),
+            // The end's words and detail as a job reads them, and how a
+            // failure for what it does not read names that end after it.
+            let (end, mut detail, then) = match delivery.ended {
+                None => (vec![0], String::new(), None),
                 Some(End::Exited(exit)) => {
-                    let (kind, number) = match exit {
-                        Exit::Code(code) => (0, code),
-                        Exit::Signal(signal) => (1, signal),
+                    let (kind, number, how) = match exit {
+                        Exit::Code(code) => (0, code, "the status"),
+                        Exit::Signal(signal) => (1, signal, "the signal"),
                     };
-                    words.extend([1, kind, i64::from(number).cast_unsigned()]);
+                    (
+                        vec![1, kind, i64::from(number).cast_unsigned()],
+                        String::new(),
+                        Some(format!("then it exited with {how} {number}")),
+                    )
                 }
-                Some(End::LineTooLong { stream, bound }) => {
-                    words.extend([2, u64::from(stream == Stream::Err), bound]);
-                }
+                Some(End::LineTooLong { stream, bound }) => (
+                    vec![2, u64::from(stream == Stream::Err), bound],
+                    String::new(),
+                    Some(format!(
+                        "then a line on its {} longer than the bound of {bound} bytes",
+                        stream_name(stream)
+                    )),
+                ),
                 Some(End::MessageTooLong { stream, bound }) => {
-                    words.extend([4, u64::from(stream == Stream::Err), bound]);
+                    unread.push(format!(
+                        "a Content-Length message on its {} longer than the bound of {bound} bytes",
+                        stream_name(stream)
+                    ));
+                    (vec![3], String::new(), None)
                 }
                 Some(End::Failed(refusal)) => {
-                    words.push(3);
-                    detail = refusal.detail;
+                    let then = format!("then it failed: {}", refusal.detail);
+                    (vec![3], refusal.detail, Some(then))
                 }
+            };
+            if unread.is_empty() {
+                words.extend(end);
+            } else {
+                unread.extend(then);
+                words.push(3);
+                detail = format!(
+                    "the library delivered what a job does not read: {}; a child opened with Content-Length framing is a package's crate's to take over",
+                    unread.join("; ")
+                );
             }
             Encoded {
                 status: 11,
@@ -435,6 +569,26 @@ pub fn encoded_stream(reply: StreamReply) -> Encoded {
             }
         }
     }
+}
+
+/// Takes the reply of the wait `wait` from `service`, encoded as it
+/// crosses ([`encoded_stream`]), or `None` when the service keeps none. A
+/// delivery of `Content-Length` messages to a child still running
+/// ([`unread_while_running`]) kills the child's group and forgets it, as a
+/// read that failed does: its job gets its failure, and the service holds
+/// it no more.
+fn taken_stream<P: editor_process::Processes + 'static>(
+    service: &Service<P>,
+    wait: u64,
+) -> Option<Encoded> {
+    let child = service.reading(wait);
+    let reply = service.take_stream(wait)?;
+    if unread_while_running(&reply)
+        && let Some(child) = child
+    {
+        service.cancel(child);
+    }
+    Some(encoded_stream(reply))
 }
 
 /// Asks the process's service to run the command that the `words_len`
@@ -548,6 +702,42 @@ pub unsafe extern "C" fn editor_ffi_processes_run_head(
         return false;
     };
     PROCESSES.start_head(id, command, Some(input.to_vec()), limit)
+}
+
+/// Starts the command the words and the string spell as the run `id`, its
+/// standard input closed, as [`editor_ffi_processes_run`] does, keeping
+/// the ends of each stream past `limit`: the child is not killed, both
+/// streams are read to their end, and the run comes to each stream's
+/// first and last `min(ends, limit)` bytes and how many it wrote, and how
+/// the child ended (status 13). A run whose streams both stay within the
+/// limit comes to Ran (status 0). It has no time limit: a cancel is what
+/// ends a child that never stops writing.
+///
+/// Returns false, starting nothing, as [`editor_ffi_processes_run`] does.
+///
+/// # Safety
+///
+/// As for [`editor_ffi_processes_run`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn editor_ffi_processes_run_ends(
+    id: u64,
+    words: *const u8,
+    words_len: usize,
+    strings: *const u8,
+    strings_len: usize,
+    ends: u64,
+) -> bool {
+    // SAFETY: the caller guarantees each pointer and its length.
+    let (words, strings) = unsafe {
+        (
+            words::borrow(words, words_len),
+            words::borrow(strings, strings_len),
+        )
+    };
+    let Some((command, limit)) = command_of(words, strings) else {
+        return false;
+    };
+    PROCESSES.start_ends(id, command, limit, ends)
 }
 
 /// The result of a run as it crosses the boundary: one record, filled in
@@ -730,7 +920,9 @@ pub extern "C" fn editor_ffi_processes_close_input(child: u64, wait: u64) -> boo
 /// Hands over the reply of the wait `wait` on a streaming child, once:
 /// fills `out` and returns true, or returns false, with `out` untouched,
 /// when the service keeps no reply for it. The module docs have the table
-/// of statuses and words.
+/// of statuses and words. A delivery of `Content-Length` messages, which a
+/// job does not read, is the child's failure, and a child still running is
+/// killed and forgotten ([`taken_stream`]).
 ///
 /// # Safety
 ///
@@ -740,11 +932,11 @@ pub unsafe extern "C" fn editor_ffi_processes_take_stream(
     wait: u64,
     out: *mut RawStreamReply,
 ) -> bool {
-    let Some(reply) = PROCESSES.take_stream(wait) else {
+    let Some(encoded) = taken_stream(&PROCESSES, wait) else {
         return false;
     };
     // SAFETY: the caller guarantees `out` is writable.
-    unsafe { out.write(RawStreamReply::lending(encoded_stream(reply))) };
+    unsafe { out.write(RawStreamReply::lending(encoded)) };
     true
 }
 
@@ -806,7 +998,7 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use editor_process::Refusal;
-    use editor_process::fake::{FakeProcesses, Script};
+    use editor_process::fake::{FakeProcesses, Hold, Script};
 
     use super::*;
     use crate::words::tests::buffer;
@@ -817,6 +1009,9 @@ pub(crate) mod tests {
         "a completion the service queues at once",
         Duration::from_secs(5),
     );
+
+    /// The id of a flush: one no test names otherwise.
+    const FLUSH: u64 = u64::MAX;
 
     /// The words and the string of `command` with `limit`, as Lean lays
     /// them out.
@@ -1042,6 +1237,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_run_past_its_limit_that_keeps_its_ends_crosses_as_status_13() {
+        assert_eq!(
+            encoded(RunResult::Ended {
+                exit: Exit::Signal(15),
+                stdout: Kept::Ends {
+                    head: b"01".to_vec(),
+                    tail: b"\xff9".to_vec(),
+                    written: 10,
+                },
+                stderr: Kept::Whole(b"e".to_vec()),
+            }),
+            Encoded {
+                status: 13,
+                words: vec![1, 15, 1, 10, 2, 0, 1, 1],
+                detail: String::new(),
+                stdout: b"01\xff9".to_vec(),
+                stderr: b"e".to_vec(),
+            }
+        );
+        assert_eq!(
+            encoded(RunResult::Ended {
+                exit: Exit::Code(-1),
+                stdout: Kept::Whole(Vec::new()),
+                stderr: Kept::Ends {
+                    head: b"a".to_vec(),
+                    tail: b"z".to_vec(),
+                    written: 1 << 40,
+                },
+            })
+            .words,
+            [0, u64::MAX, 0, 0, 0, 1, 1 << 40, 1]
+        );
+    }
+
+    #[test]
     fn a_result_a_service_kept_crosses_as_the_record_lays_it_out() {
         let fake = FakeProcesses::scripted([(
             full(),
@@ -1083,7 +1313,11 @@ pub(crate) mod tests {
     /// as Lean lays them out.
     fn open_laid_out(command: &Command, streaming: Streaming) -> (Vec<u8>, String) {
         let (run, strings) = laid_out(command, streaming.bound);
-        let framing = |framing| u64::from(framing == Framing::Bytes);
+        let framing = |framing| match framing {
+            Framing::Lines => 0,
+            Framing::Bytes => 1,
+            Framing::ContentLength => 2,
+        };
         let mut words = buffer(&[
             u64::from(streaming.input == Input::Pipe),
             framing(streaming.out),
@@ -1119,6 +1353,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_open_reads_framing_two_as_content_length() {
+        for (out, err) in [
+            (Framing::ContentLength, Framing::Lines),
+            (Framing::Bytes, Framing::ContentLength),
+        ] {
+            let streaming = Streaming {
+                input: Input::Pipe,
+                out,
+                err,
+                bound: 4096,
+            };
+            let (words, strings) = open_laid_out(&full(), streaming);
+            assert_eq!(
+                open_of(&words, strings.as_bytes()),
+                Some((full(), streaming))
+            );
+        }
+    }
+
+    #[test]
     fn open_words_that_spell_no_open_are_refused() {
         let streaming = Streaming {
             input: Input::Pipe,
@@ -1129,9 +1383,16 @@ pub(crate) mod tests {
         let (words, strings) = open_laid_out(&full(), streaming);
         for word in 0..3 {
             let mut bad = words.clone();
-            bad[word * 8] = 2;
+            bad[word * 8] = 3;
             assert_eq!(open_of(&bad, strings.as_bytes()), None, "word {word}");
         }
+        let mut input = words.clone();
+        input[0] = 2;
+        assert_eq!(
+            open_of(&input, strings.as_bytes()),
+            None,
+            "an input word is 0 or 1 alone"
+        );
         assert_eq!(open_of(&words[..16], b""), None, "no run after them");
         assert_eq!(open_of(&[], b""), None);
         let mut longer = strings.clone();
@@ -1194,22 +1455,116 @@ pub(crate) mod tests {
         assert_eq!(encoded.stderr, b"\xffb");
     }
 
+    /// The detail of a delivery a job does not read, naming `parts`.
+    fn unread(parts: &str) -> String {
+        format!(
+            "the library delivered what a job does not read: {parts}; a child opened with Content-Length framing is a package's crate's to take over"
+        )
+    }
+
+    fn messages(bodies: &[&str]) -> Frames {
+        Frames::Messages(bodies.iter().map(|body| body.as_bytes().to_vec()).collect())
+    }
+
     #[test]
-    fn a_deliverys_messages_cross_as_framing_two_their_count_and_each_bodys_length() {
-        let reply = delivered(
-            Frames::Messages(vec![b"{}".to_vec(), Vec::new(), b"\xffx".to_vec()]),
-            lines(&[]),
+    fn a_deliverys_messages_cross_as_no_bytes_and_the_childs_failure_naming_them() {
+        let encoded = encoded_stream(delivered(
+            messages(&["{}", "", "\u{ff}x"]),
+            lines(&["a"]),
             None,
-        );
+        ));
 
-        let encoded = encoded_stream(reply);
-
+        assert_eq!(encoded.status, 11);
         assert_eq!(
             encoded.words,
-            [2, 3, 2, 0, 2, 0, 0, 0],
-            "messages, three of them and their bodies' lengths; no lines; not ended"
+            [1, 0, 1, 1, 3],
+            "bytes with none; the other stream's line; failed"
         );
-        assert_eq!(encoded.stdout, b"{}\xffx");
+        assert!(encoded.stdout.is_empty());
+        assert_eq!(encoded.stderr, b"a");
+        assert_eq!(
+            encoded.detail,
+            unread("3 Content-Length messages of 5 bytes on its standard output")
+        );
+    }
+
+    #[test]
+    fn a_failure_for_messages_names_each_stream_out_first_and_then_the_end_the_delivery_had() {
+        let exited = encoded_stream(delivered(
+            messages(&["hi"]),
+            lines(&[]),
+            Some(End::Exited(Exit::Code(0))),
+        ));
+        assert_eq!(exited.words, [1, 0, 0, 3]);
+        assert_eq!(
+            exited.detail,
+            unread(
+                "1 Content-Length messages of 2 bytes on its standard output; then it exited with the status 0"
+            )
+        );
+
+        let failed = encoded_stream(delivered(
+            lines(&[]),
+            messages(&["one", "two"]),
+            Some(End::Failed(Refusal::new(RefusalKind::Failed, "EIO"))),
+        ));
+        assert_eq!(failed.words, [0, 0, 1, 3]);
+        assert_eq!(
+            failed.detail,
+            unread(
+                "2 Content-Length messages of 6 bytes on its standard error; then it failed: EIO"
+            )
+        );
+
+        let both = encoded_stream(delivered(
+            messages(&["a"]),
+            messages(&["bc"]),
+            Some(End::Exited(Exit::Signal(9))),
+        ));
+        assert_eq!(both.words, [1, 1, 3]);
+        assert_eq!(
+            both.detail,
+            unread(
+                "1 Content-Length messages of 1 bytes on its standard output; 1 Content-Length messages of 2 bytes on its standard error; then it exited with the signal 9"
+            )
+        );
+
+        let line_too_long = encoded_stream(delivered(
+            messages(&[]),
+            lines(&[]),
+            Some(End::LineTooLong {
+                stream: Stream::Err,
+                bound: 64,
+            }),
+        ));
+        assert_eq!(line_too_long.words, [1, 0, 0, 3]);
+        assert_eq!(
+            line_too_long.detail,
+            unread(
+                "0 Content-Length messages of 0 bytes on its standard output; then a line on its standard error longer than the bound of 64 bytes"
+            )
+        );
+    }
+
+    #[test]
+    fn a_message_too_long_crosses_as_the_childs_failure_naming_its_stream_and_bound() {
+        let encoded = encoded_stream(delivered(
+            messages(&["ok"]),
+            lines(&["e"]),
+            Some(End::MessageTooLong {
+                stream: Stream::Out,
+                bound: 4096,
+            }),
+        ));
+
+        assert_eq!(encoded.words, [1, 0, 1, 1, 3]);
+        assert_eq!(encoded.stderr, b"e");
+        assert_eq!(
+            encoded.detail,
+            unread(
+                "1 Content-Length messages of 2 bytes on its standard output; a Content-Length message on its standard output longer than the bound of 4096 bytes"
+            )
+        );
     }
 
     #[test]
@@ -1233,15 +1588,6 @@ pub(crate) mod tests {
             }),
         ));
         assert_eq!(too_long.words, [0, 0, 0, 0, 2, 1, 64]);
-        let message_too_long = encoded_stream(delivered(
-            Frames::Messages(Vec::new()),
-            lines(&[]),
-            Some(End::MessageTooLong {
-                stream: Stream::Out,
-                bound: 4096,
-            }),
-        ));
-        assert_eq!(message_too_long.words, [2, 0, 0, 0, 4, 0, 4096]);
         let failed = encoded_stream(delivered(
             lines(&[]),
             lines(&[]),
@@ -1292,5 +1638,54 @@ pub(crate) mod tests {
         }
         assert_eq!(stdout, b"ab");
         assert_eq!(words[words.len() - 3..], [1, 0, 2]);
+    }
+
+    // Seen to bite once by hand, on 2026-11-28: with the cancel in
+    // `taken_stream` taken out, the child held until it is killed is never
+    // killed, and the test fails waiting for its reap.
+    //
+    // It waits on the service's flush, its own completion, which comes only
+    // once the cancelled child's run has been removed. The fake's reap comes
+    // before that removal (editor-process pins the order), so a wait on the
+    // reap could still find the run held.
+    #[test]
+    fn a_jobs_read_of_a_content_length_child_still_running_kills_its_group_and_forgets_it() {
+        let command = full();
+        let fake = FakeProcesses::scripted([(
+            command.clone(),
+            Ok(Script::ends(Exit::Code(0))
+                .stdout("Content-Length: 2\r\n\r\nhi")
+                .hold(Hold::UntilKilled)),
+        )]);
+        let (sender, completed) = mpsc::channel();
+        let service = Service::new(fake.clone(), move |id| {
+            sender.send(id).ok();
+        });
+        let streaming = Streaming {
+            input: Input::Closed,
+            out: Framing::ContentLength,
+            err: Framing::Lines,
+            bound: 64,
+        };
+        assert!(service.open(5, command, streaming));
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(5));
+        assert_eq!(taken_stream(&service, 5).map(|e| e.status), Some(10));
+        let child = fake.record().spawned[0].0;
+
+        assert!(service.read(5, 6));
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(6));
+        let encoded = taken_stream(&service, 6).expect("a delivery");
+
+        assert_eq!(encoded.words, [1, 0, 0, 3], "no bytes; no lines; failed");
+        assert_eq!(
+            encoded.detail,
+            unread("1 Content-Length messages of 2 bytes on its standard output")
+        );
+        assert!(service.flush(FLUSH), "the flush's id is free");
+        assert_eq!(editor_wait::recv(&completed, DEADLINE), Ok(FLUSH));
+        assert_eq!(fake.record().reaped, [child]);
+        assert_eq!(fake.record().killed, [child]);
+        assert!(!service.read(5, 7), "the service holds it no more");
+        assert_eq!(service.held(5), None);
     }
 }

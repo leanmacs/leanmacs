@@ -32,10 +32,19 @@ calling thread, which blocks until the window has closed.
 
 The loop pulls one input at a time and reads the clock as soon as it has one:
 that reading is when the input was handled. When the window says the user
-asked for it to be closed, the loop closes it, once. A second task closes the
-window when the time limit has passed, and asks again until the window's run
-has ended: a window forgets a close that comes before its run has begun, as
-one does when the limit is shorter than the window takes to start.
+asked for it to be closed, the loop closes it, once.
+
+The time limit is an alarm on the window's clock (`Window.alarm`), armed
+before the window runs for the instant the limit passes. A second task waits
+for it to ring or for the run to end, whichever comes first. When it rings,
+the task closes the window. A window forgets a close that comes before its
+run has begun, as one does when the limit is shorter than the window takes to
+start; so when the window had not yet said that it opened, the task waits
+for it to, and closes it once more then. Either way the task withdraws the
+alarm as it ends, and `check` waits for the task once the run has returned,
+before it stops the loop: no close follows the stop, and nothing of the limit
+runs once the check has returned. The fake window's alarm rings when its
+clock moves, so the model tests decide the limit on the fake's clock alone.
 
 The check does not answer the system's quit (`quitRequested`, as Quit from
 the Dock asks it): it is nothing to the check, so that quit stays pending
@@ -319,6 +328,16 @@ def report (run : Run) : List String :=
     s!"composition: {if tally.composing then "enabled" else "not enabled"}; {tally.preedits} preedit and {tally.commits} commit events; committed: {tally.committed.quote}",
     s!"ended: {ended}"]
 
+/-- A wait for an instant on the window's clock (`Window.alarm`), in the
+shape of the job runner's timers (`Job.Timers.start` and `cancel`). -/
+structure Alarm where
+  /-- Ends `true` once the window's clock reads the instant, and `false` once
+  the alarm has been withdrawn before then. -/
+  rang : Task Bool
+  /-- Withdraws the alarm. It returns only once nothing of the alarm runs:
+  `rang` has ended by then. Safe for an alarm that has rung. -/
+  withdraw : IO Unit
+
 /-- What the check needs of the world: the window, its events, a clock and
 somewhere to print. `Editor/WindowCheck/Real.lean` is this over the
 bindings, and the model tests write a fake. -/
@@ -328,6 +347,9 @@ structure Window where
   next : IO (Input × Nat)
   /-- The clock's reading, in nanoseconds. -/
   clock : IO Nat
+  /-- An alarm that rings once `clock` reads `instant` or later: at once when
+  it already does. -/
+  alarm : (instant : Nat) → IO Alarm
   /-- Whether the main-thread service is on the process's main thread. It
   cannot be asked while the window runs. -/
   serviceOnMain : IO Bool
@@ -340,16 +362,6 @@ structure Window where
   stop : IO Unit
   /-- Prints one line of the report. -/
   emit : String → IO Unit
-
-/-- hang guard: the run's end, which the time limit's task looks for (`over`);
-it reads the window's clock every this many milliseconds, so a check of the
-limit on the fake window ends on real ticks, not on an event the fake
-completes; follow-up window-check-limit-polls-the-clock (a timer on the
-`Window` port that the fake completes).
-
-How often the task that enforces the time limit looks at the clock. -/
-def limitPoll : RealTime :=
-  .under "how often the time limit's task looks at the window's clock" 50
 
 /-- The exit status of a check: 0 when the window opened, ran and closed
 and at least one key event reached the loop; 1 when it could not be opened
@@ -368,6 +380,8 @@ def check (window : Window) (options : Options) : IO UInt32 := do
   -- Before the window: the service answers nothing else while it runs.
   let serviceOnMain ← window.serviceOnMain
   let askedAt ← window.clock
+  -- Resolved by the loop when the window says that it opened.
+  let begun : IO.Promise Unit ← IO.Promise.new
   -- The loop: one input at a time, the clock read as soon as it is in hand.
   let loop ←
     IO.asTask (prio := .dedicated) do
@@ -377,27 +391,45 @@ def check (window : Window) (options : Options) : IO UInt32 := do
           let handled ← window.clock
           if input == .stop then
             break
+          if let .opened _ := input then
+            begun.resolve ()
           if input == .closeRequested && !tally.closeRequested then
             window.close
           tally := tally.step { input, arrived, handled }
         return tally
-  -- The time limit: closes the window if the check is still running when it
-  -- has passed. It looks at the clock now and then, so that it ends soon
-  -- after the check does and never sleeps the whole limit. Once the limit
-  -- has passed it asks again at every look until the run has ended: a
-  -- window forgets a close that comes before its run has begun, and a limit
-  -- shorter than the window takes to start comes that early.
-  let over ← IO.mkRef false
+  -- The time limit: an alarm on the window's clock, and a task that closes
+  -- the window when it rings before the run has ended (`over`). A window
+  -- forgets a close that comes before its run has begun, as a limit shorter
+  -- than the window takes to start does: so when the window had not said
+  -- that it opened, the task closes once more when it does.
+  let alarm ← window.alarm (askedAt + options.seconds * 1000000000)
+  let over : IO.Promise Unit ← IO.Promise.new
   let limited ← IO.mkRef false
-  discard <|
-      IO.asTask (prio := .dedicated) do
-        while !(← over.get) do
-          if (← window.clock) - askedAt >= options.seconds * 1000000000 then
+  let limiter ←
+    IO.asTask (prio := .dedicated) do
+        try
+          let rang ← IO.waitAny [alarm.rang, over.result?.map (sync := true) fun _ => false]
+          if rang then
+            let begunFirst ← begun.isResolved
             limited.set true
             window.close
-          RealTime.sleep limitPoll
-  let outcome ← window.run options.composition
-  over.set true
+            unless begunFirst do
+              let begunNow ←
+                IO.waitAny
+                    [begun.result?.map (sync := true) fun _ => true,
+                      over.result?.map (sync := true) fun _ => false]
+              if begunNow then
+                window.close
+        finally
+          alarm.withdraw
+  let outcome ←
+    try
+      window.run options.composition
+    finally
+      over.resolve ()
+  -- The time limit's task has ended, its alarm withdrawn, before the loop is
+  -- stopped: no close comes after the stop.
+  IO.ofExcept (← IO.wait limiter)
   -- The loop ends at the stop, with everything before it counted.
   window.stop
   let tally ← IO.ofExcept (← IO.wait loop)

@@ -27,6 +27,14 @@ its turns on the waiting thread, so neither crossing exists there.
   reload in flight whose guard has run out hangs";
 - `steppedHostPublishesScenesCheck`, the parity of a stepped host's scenes
   with a real one's (W11): its subject is the comparison itself.
+
+Each check's real host that calls `Headless.withHost`, `withHostEnding`
+or a run over them directly, sits inside the linked kit's bracket of the
+library's editor queue (`leavingLibraryQueueReal`, over the host's own
+sources, `hostSources`), as the kit's own real hosts do: what its loop's
+end leaves there, its cancelled jobs' wake-ups and the requests a host
+whose loop failed to start never took, is taken off the queue, so the next
+real host starts on an empty one.
 -/
 
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
@@ -63,14 +71,16 @@ def steppedHostPublishesScenesCheck (context : Context) : Check :=
               return [settled, ← scenesOf kept]
       let keptReal ← IO.mkRef none
       let real ←
-        counts fun collaborators =>
-            Headless.withHost (keptDisplay collaborators keptReal) (guard := hangGuard) (grace :=
-              some hangGuard) fun host => do
-              host.send (.run "rest")
-              discard <| host.await hangGuard
-              let settled ← scenesOf keptReal
-              discard <| host.join hangGuard
-              return [settled, ← scenesOf keptReal]
+        counts fun collaborators => do
+            return (←
+                  leavingLibraryQueueReal (hostSources collaborators) <|
+                      Headless.withHost (keptDisplay collaborators keptReal) (guard := hangGuard)
+                        (grace := some hangGuard) fun host => do
+                        host.send (.run "rest")
+                        discard <| host.await hangGuard
+                        let settled ← scenesOf keptReal
+                        discard <| host.join hangGuard
+                        return [settled, ← scenesOf keptReal]).1
       saw (stepped == real && stepped.length == 2) s!"stepped {stepped}, real {real}" }
 
 /-- The checks of the driver's waits across a real loop thread (this module's doc says what pins each). -/
@@ -146,12 +156,17 @@ def realWaitChecks (context : Context) : List Check :=
         -- end lets it go too, as a backstop for a driver that never says
         -- it blocked.
         let said ← IO.mkRef (#[] : Array String)
+        -- The loop's end cancels the job, whose wake-up the bracket takes
+        -- off the library's editor queue as the host's own.
         let failure ←
-          meetingAnswer fun hold blocked letGo =>
-              Headless.run (heldAtLine stage.collaborators (· == "spawn count: job 1") hold)
-                #[⟨3, .request (.spawn "count")⟩, ⟨4, .join⟩] hangGuard (grace := some hangGuard)
-                (hung := fun _ => letGo) (waitHung := fun line => said.modify (·.push line))
-                (waitBlocked := blocked)
+          meetingAnswer fun hold blocked letGo => do
+              return (←
+                    leavingLibraryQueueReal (hostSources stage.collaborators) <|
+                        Headless.run
+                          (heldAtLine stage.collaborators (· == "spawn count: job 1") hold)
+                          #[⟨3, .request (.spawn "count")⟩, ⟨4, .join⟩] hangGuard (grace :=
+                          some hangGuard) (hung := fun _ => letGo) (waitHung := fun line =>
+                          said.modify (·.push line)) (waitBlocked := blocked)).1
         let output ← stage.output.get
         let said ← said.get
         saw
@@ -173,29 +188,33 @@ def realWaitChecks (context : Context) : List Check :=
         let block ← IO.Promise.new
         let entered ← IO.Promise.new
         let stage ← Stage.new context context.elaborator (memorySource [])
-        Headless.withHost (scheme := TestScheme.scheme) (guard := hangGuard)
-            { stage.collaborators with
-              emit := fun _ => do
-                entered.resolve ()
-                discard <| IO.wait block.result? }
-            fun host => do
-            -- Let go before the bracket ends the loop, whatever the body
-            -- did: the bracket waits for the loop with no deadline.
-            try
-              host.send .show
-              let inside := (← Job.awaitWithin hangGuard entered.result?).isSome
-              -- The editor thread is held for good inside the show: only the
-              -- answer's guard ends the wait, said as a hang once.
-              let wait ← host.await heldShort (waitHung := fun line => said.modify (·.push line))
-              let saidUnanswered ← said.get
-              block.resolve ()
-              let after ← host.await hangGuard
-              saw
-                  (inside && wait == .unanswered && saidUnanswered.size == 1 &&
-                    (after == .settled || after == .ended))
-                  s!"inside={inside} wait={repr wait} saidUnanswered={saidUnanswered} after={repr after}"
-            finally
-              block.resolve () },
+        let (held, _) ←
+          leavingLibraryQueueReal (hostSources stage.collaborators) <|
+              Headless.withHost (scheme := TestScheme.scheme) (guard := hangGuard)
+                { stage.collaborators with
+                  emit := fun _ => do
+                    entered.resolve ()
+                    discard <| IO.wait block.result? }
+                fun host => do
+                -- Let go before the bracket ends the loop, whatever the body
+                -- did: the bracket waits for the loop with no deadline.
+                try
+                  host.send .show
+                  let inside := (← Job.awaitWithin hangGuard entered.result?).isSome
+                  -- The editor thread is held for good inside the show: only the
+                  -- answer's guard ends the wait, said as a hang once.
+                  let wait ←
+                    host.await heldShort (waitHung := fun line => said.modify (·.push line))
+                  let saidUnanswered ← said.get
+                  block.resolve ()
+                  let after ← host.await hangGuard
+                  saw
+                      (inside && wait == .unanswered && saidUnanswered.size == 1 &&
+                        (after == .settled || after == .ended))
+                      s!"inside={inside} wait={repr wait} saidUnanswered={saidUnanswered} after={repr after}"
+                finally
+                  block.resolve ()
+        return held },
     steppedHostPublishesScenesCheck context]
 
 end ConfigTest

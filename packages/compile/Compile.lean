@@ -27,7 +27,9 @@ command may not wait and a job may, so a compile is the command `compile`,
 which starts the job `compile-run`; the job, which runs the child and posts
 its output as it comes (`post`); and the commands the posts and the job's
 end run. The commands, the job and the mode as compiled code registers them
-are in `Compile/Compiled.lean`.
+are in `Compile/Compiled.lean`. The run panel, `*run*`, is a second kind of
+the same record over the same job ("Two kinds of record"), whose commands
+are in `Compile/Run.lean`.
 
 **It is a package, not a module of the core**: the library of the Lake
 package `compile` (`packages/compile/`), a default package the default set
@@ -61,17 +63,55 @@ it and never by its name; the last line it ran and the directory it ran in;
 how many runs it has started; the run in flight, with its line and the
 clock's reading when it started (`Watch.now`); the locations its last run's
 output gave ("Locations"); the current location ("Stepping"); and the
-on-modes its last run started with ("The hook"). A workspace's is in its
+on-modes its last run started with ("The hook"); and three fields a run
+record or the compile record alone uses: the day its last run substituted
+(`day`, a run's), how its last run ended and how long it ran (`ended`, a
+run's) and the kind whose buffer last got the child's output (`latest`,
+the compile record's; "Stepping"). A workspace's is in its
 store (`store`), a directory's in the unscoped store, by directory
 (`directoryStore`), so each workspace has its own error list and current
 location. Both stores are at version 3, the version that added the run's
-modes; they live for the session. Each post decodes and re-encodes
+modes: a record written before the three later fields has none of them,
+and reads with none, none and `compile`, as a site with no message does
+(`Compile/Errors.lean`), so the version was kept. They live for the
+session. Each post decodes and re-encodes
 the record with every location so far: fine for hundreds of locations, and
 revisited if a measured build says otherwise. The lines compiled are a history, newest first, each
 once (`Shell.remember`): the project's (`historyStore`), so every worktree of
 a codebase offers the same lines, or for a directory scope the unscoped
 store's, which every directory shares. A line is recorded when its run
 starts.
+
+## Two kinds of record
+
+A scope has two records, one of each kind (`Kind`): `compile`'s, for the
+compilation buffer, and `run`'s, for the run panel `*run*`
+(`Compile/Run.lean`). They are kept apart, in stores of their own
+(`Kind.store`, `Kind.directoryStore`: `run` and `run-directories`, at
+version 1), with histories of their own (`Kind.historyStore`:
+`compile-history` and `run-history`), so a run never clears a compile's
+list. What differs is data on the kind: the job key (`Kind.jobKey`,
+`compile <location>` or `run <location>`, so a compile and a run of one
+workspace run at once), the output command (`Kind.outputName`), the
+buffer's mode (`Kind.modeName`), its name (`freeBufferName`), its first
+line (`Kind.firstLine`, a compile's header or a run's empty row) and where
+it is shown with no display rule that matches (`Kind.fallback`). The code
+both use takes a kind, `compile` by default: `recordOf`, `setRecord`,
+`history`, `remember`, `prepare`, `showFrom`, `start`, `current` and
+`visitLocation`.
+
+- **One job.** A run is started as a compile is, on `compile-run`; the
+  order carries its kind (`Order.kind`), and the job posts to the kind's
+  output command with the kind's arguments (`outputArguments`): a compile
+  its lines, a run how many of them are standard output's first, so the
+  panel tells the two streams apart. Inside one delivery standard output's
+  lines come first, then standard error's, in both buffers. The job's end
+  is the kind's (`runWorkWith`): the job a host is handed, `runWork`
+  (`Compile/Run.lean`), ends a compile with `finished` and a run with its
+  own.
+- **The stored line and the run line.** `start` runs one line and keeps
+  another as the record's last line and in the kind's history: a run keeps
+  its line with `{day}` and runs it with the day put in.
 
 ## The commands
 
@@ -193,8 +233,9 @@ closed finds none.
   (`Site.span`) in its severity's face (`Severity.face`):
   `compilation.error`, `compilation.warning` or `compilation.note`; and a
   link over the same bytes (`Site.link`), whose target is the command
-  `compile-visit` with the scope's place and the location's index. A joined
-  continuation line gets neither. The loop draws the spans under the last
+  `compile-visit` with the scope's place and the location's index, and for
+  a location of `*run*` the kind after it (`Kind.visitArguments`), so the
+  visit reads the run's list. A joined continuation line gets neither. The loop draws the spans under the last
   search's matches, and the links in `text.link` under the spans
   (`Editor/Loop.lean`, "Decorations"). The target is a command, not a
   file location: the links mode's keymaps go first in a buffer with links
@@ -215,7 +256,15 @@ first. Three commands visit a location and make it the current one,
 
 - **The list** is the focused buffer's scope's (`Scope.of`), so in a buffer
   of another worktree, project or directory it is that one's list, and in
-  a compilation buffer its own scope's.
+  a compilation buffer its own scope's. A scope has two lists, the
+  compile's and the run's ("Two kinds of record"), and the one stepped is
+  `stepKind`'s: in the scope's kept `*run*` buffer the run's, in its kept
+  compilation buffer the compile's, and in any other buffer the list of
+  the kind whose buffer last got the child's output (`Record.latest`, the
+  compile record's, which `compilation-output`, `finished` and the run's
+  output and end set whenever they append the child's lines), as Emacs's
+  `next-error-last-buffer`. A step writes only the record of the list it
+  steps, so a run never moves the compile's current location.
 - **`next-error`** (`nextName`) visits the first location from none, else
   the one after the current; **`previous-error`** (`previousName`) the one
   before the current, and stops from none as from the first. A step past
@@ -223,14 +272,16 @@ first. Three commands visit a location and make it the current one,
   <label>` or `previous-error: no earlier locations in <label>`; an empty
   list says `<name>: no locations in <label>` (`stepCommand`).
 - **`compile-goto-error`** (`gotoName`), in the scope's kept compilation
-  buffer, follows the link at the window's cursor (`Links.shownLinks`,
-  `Link.at?`, `Links.followTarget`): a location's link runs
-  `compile-visit` (`visitName`, `visitCommand`), which visits the location
-  its arguments name. So it follows the link's target, not the cursor's
-  row, and the links mode's `RET` (`link-follow`) takes the same path. Off
-  a link, a joined continuation row or a location's message among it, it
-  says `compile-goto-error: no location at the cursor`; in a buffer that is
-  not its scope's compilation buffer, `compile-goto-error: <name> is not a
+  buffer or its kept `*run*` buffer, follows the link at the window's
+  cursor (`Links.shownLinks`, `Link.at?`, `Links.followTarget`): a
+  location's link runs `compile-visit` (`visitName`, `visitCommand`), which
+  visits the location its arguments name in that buffer's list, a run's
+  link naming the kind after the index (`Kind.visitArguments`). So it
+  follows the link's target, not the cursor's row, and the links mode's
+  `RET` (`link-follow`) takes the same path. Off a link, a joined
+  continuation row or a location's message among it, it says
+  `compile-goto-error: no location at the cursor`; in a buffer that is not
+  its scope's compilation buffer, `compile-goto-error: <name> is not a
   compilation buffer` (`gotoCommand`). `compile-visit` with arguments that
   name no location says `compile-visit: no such location`.
 - **A visit** (`visitLocation`) makes the location current, puts the
@@ -319,8 +370,8 @@ runs the mode's own `activate`; `next-link` and `previous-link` move
 between the locations.
 
 Pinned by `CompileTest.compileChecks`, `CompileTest.compileErrorChecks`,
-`CompileTest.compileLocationChecks`, `CompileTest.compileLinkChecks` and
-`CompileTest.compileHookChecks`, on the
+`CompileTest.compileLocationChecks` (the stepping across two lists among
+them), `CompileTest.compileLinkChecks` and `CompileTest.compileHookChecks`, on the
 loop's driver over the editor's models, the job model and the process
 model, and over the real process service by `CompileTest.compileRunChecks`,
 in the package's linked test, which also runs a compile in a headless host
@@ -385,6 +436,15 @@ def runJob : String :=
 /-- The name of the compilation buffer's major mode. -/
 def modeName : String :=
   "compilation"
+
+/-- The name the command a run's job posts its output to is registered
+under (`Compile/Run.lean`). -/
+def runOutputName : String :=
+  "run-output"
+
+/-- The name of the `*run*` buffer's major mode (`Compile/Run.lean`). -/
+def runModeName : String :=
+  "run"
 
 /-- The name of the buffer local that keeps a directory scope's directory in
 its compilation buffer. -/
@@ -473,6 +533,121 @@ def Place.of? : List Argument → Option (Place × List Argument)
   | .str "directory" :: .str path :: rest => some (.directory path, rest)
   | _ => none
 
+/-- `milliseconds` as the last line says it: seconds, with tenths. -/
+def elapsed (milliseconds : Nat) : String :=
+  s!"{milliseconds / 1000}.{milliseconds % 1000 / 100} s"
+
+/-- How a run ended, as its last line says it. -/
+inductive How where
+  /-- The child exited with this status. -/
+  | exited (exit : Process.Exit)
+  /-- `kill-compilation` or `kill-run` killed it. -/
+  | killed
+  /-- Its output could not be read on, for this reason. -/
+  | stopped (detail : String)
+  /-- It could not be started, for this reason. -/
+  | couldNotStart (detail : String)
+  deriving DecidableEq, Repr
+
+/-- How a run ended, in Emacs's words. -/
+def How.describe : How → String
+  | .exited (.code 0) => "finished"
+  | .exited (.code n) => s!"exited abnormally with code {n}"
+  | .exited (.signal n) => s!"killed by signal {n}"
+  | .killed => "killed"
+  | .stopped detail => s!"stopped: {detail}"
+  | .couldNotStart detail => s!"could not start: {detail}"
+
+/-- How a run whose child's last delivery said `ended` ended. -/
+def How.ofEnd : Process.End → How
+  | .exited exit => .exited exit
+  | .lineTooLong .out bound => .stopped s!"a line of standard output was longer than {bound} bytes"
+  | .lineTooLong .err bound => .stopped s!"a line of standard error was longer than {bound} bytes"
+  | .failed detail => .stopped detail
+
+/-- How a run ended, as a tree: its case's name, then its parts, an exit
+status as its kind and its number. -/
+def How.encode : How → Value
+  | .exited (.code n) => .list [.str "exited", .str "code", .nat n]
+  | .exited (.signal n) => .list [.str "exited", .str "signal", .nat n]
+  | .killed => .list [.str "killed"]
+  | .stopped detail => .list [.str "stopped", .str detail]
+  | .couldNotStart detail => .list [.str "couldNotStart", .str detail]
+
+/-- How a run ended, from its tree (`How.encode`), if it is one. -/
+def How.decode : Value → Option How
+  | .list [.str "exited", .str "code", .nat n] => some (.exited (.code n))
+  | .list [.str "exited", .str "signal", .nat n] => some (.exited (.signal n))
+  | .list [.str "killed"] => some .killed
+  | .list [.str "stopped", .str detail] => some (.stopped detail)
+  | .list [.str "couldNotStart", .str detail] => some (.couldNotStart detail)
+  | _ => none
+
+/-- The kind of a scope's record ("Two kinds of record", in the module
+docs): a compile, into the compilation buffer, or a run, into `*run*`.
+What differs between the two is data on it (`Kind.jobKey`,
+`Kind.outputName` and the rest), so the code they share takes a kind and
+does not branch on it. -/
+inductive Kind where
+  /-- A compile (`compile`, `recompile`). -/
+  | compile
+  /-- A run (`run`, `run-command`; `Compile/Run.lean`). -/
+  | run
+  deriving DecidableEq, Repr
+
+/-- The kind as a tree, and as an argument: its name. -/
+def Kind.name : Kind → String
+  | .compile => "compile"
+  | .run => "run"
+
+/-- The kind named `name` (`Kind.name`), if one is. -/
+def Kind.ofName? : String → Option Kind
+  | "compile" => some .compile
+  | "run" => some .run
+  | _ => none
+
+/-- The name of the command the kind's job posts its output to:
+`compilation-output` or `run-output`. -/
+def Kind.outputName : Kind → String
+  | .compile => Compile.outputName
+  | .run => runOutputName
+
+/-- The major mode of the kind's buffer: `compilation` or `run`. -/
+def Kind.modeName : Kind → String
+  | .compile => Compile.modeName
+  | .run => runModeName
+
+/-- Where the kind's buffer is shown when no display rule matches: a
+compilation buffer in the stack, `*run*` docked at the bottom edge, or the
+stack under a layout with no bottom edge (`EditorState.displaying`). -/
+def Kind.fallback : Kind → DisplayTarget
+  | .compile => .stack
+  | .run => .edge .bottom
+
+/-- The job key of the kind's run in `place`: compile's `Place.jobKey`, or
+`run <location>` or `run directory <path>`, so a compile and a run of one
+workspace run at once. -/
+def Kind.jobKey (kind : Kind) (place : Place) : String :=
+  match kind, place with
+  | .compile, place => place.jobKey
+  | .run, .workspace location => s!"run {location.describe}"
+  | .run, .directory path => s!"run directory {path}"
+
+/-- What a location's link of the kind's list names after the place and the
+location's index ("Faces and links", in the module docs): nothing for a
+compile's, so its link is `compile-visit <place> <index>`, and the kind's
+name for a run's. -/
+def Kind.visitArguments : Kind → List Argument
+  | .compile => []
+  | .run => [.str Kind.run.name]
+
+/-- The kind a location's link names after the place and the index
+(`Kind.visitArguments`), if they name one. -/
+def Kind.ofVisitArguments? : List Argument → Option Kind
+  | [] => some .compile
+  | [.str name] => Kind.ofName? name
+  | _ => none
+
 /-- The run in flight in a scope. -/
 structure Running where
   /-- Its number among the scope's runs, from 1. -/
@@ -502,6 +677,16 @@ structure Record where
   /-- The on-modes its last run started with ("The hook", in the module
   docs), nearest first. -/
   modes : Array Workspace.OnMode := #[]
+  /-- The day its last run substituted for `{day}` (`Compile/Day.lean`): a
+  run record's only. -/
+  day : Option String := none
+  /-- How its last run ended and how long it ran, in milliseconds, once it
+  is not running: the `*run*` header's state (`Run.state`). A run record's
+  only. -/
+  ended : Option (How × Nat) := none
+  /-- The kind whose buffer last got the child's output in the scope
+  ("Stepping", in the module docs): the compile record's only. -/
+  latest : Kind := .compile
   deriving DecidableEq, Repr
 
 /-- A record as a tree. -/
@@ -515,7 +700,10 @@ def Record.encode (record : Record) : Value :=
           record.running),
       ("locations", .list (record.locations.toList.map Site.encode)),
       ("current", optional .nat record.current),
-      ("modes", .list (record.modes.toList.map Workspace.OnMode.encode))]
+      ("modes", .list (record.modes.toList.map Workspace.OnMode.encode)),
+      ("day", optional .str record.day),
+      ("ended", optional (fun (how, duration) => .list [how.encode, .nat duration]) record.ended),
+      ("latest", .str record.latest.name)]
 
 /-- The record a tree is (`Record.encode`), if it is one. -/
 def Record.decode : Value → Option Record
@@ -557,7 +745,33 @@ def Record.decode : Value → Option Record
         none
     let .list modes := field fields "modes" | none
     let modes ← modes.toArray.mapM Workspace.OnMode.decode?
-    return { buffer, last, runs, running, locations, current, modes }
+    -- A record written before runs were kept has none of the three fields
+    -- below, and each reads as `null`: so the stores keep their version.
+    let day ←
+      match field fields "day" with
+      | .str day =>
+        some (some day)
+      | .null =>
+        some none
+      | _ =>
+        none
+    let ended ←
+      match field fields "ended" with
+      | .list [how, .nat duration] =>
+        (How.decode how).map fun how => some (how, duration)
+      | .null =>
+        some none
+      | _ =>
+        none
+    let latest ←
+      match field fields "latest" with
+      | .str name =>
+        Kind.ofName? name
+      | .null =>
+        some .compile
+      | _ =>
+        none
+    return { buffer, last, runs, running, locations, current, modes, day, ended, latest }
   | _ => none
 
 /-- A workspace's record. -/
@@ -565,10 +779,10 @@ def store : Store Record :=
   { name := "compile", version := 3, initial := {}, encode := Record.encode
     decode := Record.decode }
 
-/-- The records of the directory scopes, by directory, in the unscoped
-store. -/
-def directoryStore : Store (Array (String × Record)) :=
-  { name := "compile-directories", version := 3, initial := #[]
+/-- The records of the directory scopes of the store `name`, by directory,
+in the unscoped store. -/
+def directoryStoreNamed (name : String) : Store (Array (String × Record)) :=
+  { name, version := 3, initial := #[]
     encode := fun all =>
       .list (all.toList.map fun (directory, record) => .list [.str directory, record.encode])
     decode := fun
@@ -578,44 +792,83 @@ def directoryStore : Store (Array (String × Record)) :=
           | _ => none
       | _ => none }
 
-/-- The record of `place` in `state`. -/
-def recordOf (state : EditorState) : Place → Record
-  | .workspace location => state.workspaces.get store location
-  | .directory path =>
-    (((state.workspaces.getUnscoped directoryStore).find? (·.1 == path.toString)).map (·.2)).getD {}
+/-- The records of the directory scopes, by directory, in the unscoped
+store. -/
+def directoryStore : Store (Array (String × Record)) :=
+  directoryStoreNamed "compile-directories"
 
-/-- Has `place` keep `record`. -/
-def setRecord (place : Place) (record : Record) : EditorM Unit := do
+/-- A workspace's run record (`Compile/Run.lean`). -/
+def runStore : Store Record :=
+  { name := "run", version := 1, initial := {}, encode := Record.encode, decode := Record.decode }
+
+/-- The run records of the directory scopes, by directory, in the unscoped
+store. -/
+def runDirectoryStore : Store (Array (String × Record)) :=
+  { directoryStoreNamed "run-directories" with version := 1 }
+
+/-- The store of the kind's workspace records. -/
+def Kind.store : Kind → Store Record
+  | .compile => Compile.store
+  | .run => runStore
+
+/-- The store of the kind's directory records. -/
+def Kind.directoryStore : Kind → Store (Array (String × Record))
+  | .compile => Compile.directoryStore
+  | .run => runDirectoryStore
+
+/-- The record of `place` in `state`, of the kind `kind`. -/
+def recordOf (state : EditorState) (place : Place) (kind : Kind := .compile) : Record :=
+  match place with
+  | .workspace location => state.workspaces.get kind.store location
+  | .directory path =>
+    (((state.workspaces.getUnscoped kind.directoryStore).find? (·.1 == path.toString)).map
+          (·.2)).getD
+      {}
+
+/-- Has `place` keep `record` as its record of the kind `kind`. -/
+def setRecord (place : Place) (record : Record) (kind : Kind := .compile) : EditorM Unit := do
   match place with
   | .workspace location =>
-    discard <| Workspace.set store location record
+    discard <| Workspace.set kind.store location record
   | .directory path =>
     let key := path.toString
-    let all := (← editorState).workspaces.getUnscoped directoryStore
+    let all := (← editorState).workspaces.getUnscoped kind.directoryStore
     let all :=
       if all.any (·.1 == key) then
         all.map fun entry => if entry.1 == key then (key, record) else entry
       else all.push (key, record)
-    Workspace.setUnscoped directoryStore all
+    Workspace.setUnscoped kind.directoryStore all
 
 /-- The lines compiled in a scope, newest first, each once: its project's, or,
 for a directory scope, the unscoped store's, which every directory shares. -/
 def historyStore : Store (Array String) :=
   { Shell.historyStore with name := "compile-history" }
 
-/-- The history `scope` offers in `state`. -/
-def history (state : EditorState) : Scope → Array String
-  | .workspace _ project => state.workspaces.getOfProject historyStore project.identity
-  | .directory _ => state.workspaces.getUnscoped historyStore
+/-- The lines run in a scope (`Compile/Run.lean`), kept as the lines
+compiled are (`historyStore`), apart from them. -/
+def runHistoryStore : Store (Array String) :=
+  { Shell.historyStore with name := "run-history" }
 
-/-- Records `line` first in the history of `scope` (`Shell.remember`). -/
-def remember (scope : Scope) (line : String) : EditorM Unit := do
-  let lines := Shell.remember line (history (← editorState) scope)
+/-- The store of the kind's history. -/
+def Kind.historyStore : Kind → Store (Array String)
+  | .compile => Compile.historyStore
+  | .run => runHistoryStore
+
+/-- The history of the kind `kind` that `scope` offers in `state`. -/
+def history (state : EditorState) (scope : Scope) (kind : Kind := .compile) : Array String :=
+  match scope with
+  | .workspace _ project => state.workspaces.getOfProject kind.historyStore project.identity
+  | .directory _ => state.workspaces.getUnscoped kind.historyStore
+
+/-- Records `line` first in the history of the kind `kind` of `scope`
+(`Shell.remember`). -/
+def remember (scope : Scope) (line : String) (kind : Kind := .compile) : EditorM Unit := do
+  let lines := Shell.remember line (history (← editorState) scope kind)
   match scope with
   | .workspace _ project =>
-    discard <| Project.set historyStore project.identity lines
+    discard <| Project.set kind.historyStore project.identity lines
   | .directory _ =>
-    Workspace.setUnscoped historyStore lines
+    Workspace.setUnscoped kind.historyStore lines
 
 /-- The settings config gives the project of `identity` for the mode
 `mode`, as the hook the loop answers holds them ("The hook", in the module
@@ -750,37 +1003,15 @@ def noSuchCommand (answer label : String) : String :=
 def header (label : String) (directory : System.FilePath) (line : String) : String :=
   s!"{label} in {directory}: {line}"
 
-/-- `milliseconds` as the last line says it: seconds, with tenths. -/
-def elapsed (milliseconds : Nat) : String :=
-  s!"{milliseconds / 1000}.{milliseconds % 1000 / 100} s"
-
-/-- How a run ended, as its last line says it. -/
-inductive How where
-  /-- The child exited with this status. -/
-  | exited (exit : Process.Exit)
-  /-- `kill-compilation` killed it. -/
-  | killed
-  /-- Its output could not be read on, for this reason. -/
-  | stopped (detail : String)
-  /-- It could not be started, for this reason. -/
-  | couldNotStart (detail : String)
-  deriving DecidableEq, Repr
-
-/-- How a run ended, in Emacs's words. -/
-def How.describe : How → String
-  | .exited (.code 0) => "finished"
-  | .exited (.code n) => s!"exited abnormally with code {n}"
-  | .exited (.signal n) => s!"killed by signal {n}"
-  | .killed => "killed"
-  | .stopped detail => s!"stopped: {detail}"
-  | .couldNotStart detail => s!"could not start: {detail}"
-
-/-- How a run whose child's last delivery said `ended` ended. -/
-def How.ofEnd : Process.End → How
-  | .exited exit => .exited exit
-  | .lineTooLong .out bound => .stopped s!"a line of standard output was longer than {bound} bytes"
-  | .lineTooLong .err bound => .stopped s!"a line of standard error was longer than {bound} bytes"
-  | .failed detail => .stopped detail
+/-- The first line of the kind's buffer for a run of `line` in `directory`
+in the scope labelled `label`: a compile's header line (`header`), or for a
+run an empty row, which `*run*`'s header is written over once the run is
+in its record (`Compile.rewriteHeader`). -/
+def Kind.firstLine (kind : Kind) (label : String) (directory : System.FilePath) (line : String) :
+    String :=
+  match kind with
+  | .compile => header label directory line
+  | .run => ""
 
 /-- The last line of a run that ended as `how` after `milliseconds`. -/
 def lastLine (how : How) (milliseconds : Nat) : String :=
@@ -790,15 +1021,28 @@ def lastLine (how : How) (milliseconds : Nat) : String :=
 def bufferName (label : String) : String :=
   s!"*compilation: {label}*"
 
-/-- The name a new compilation buffer of `scope` gets in `state`
-("The run", in the module docs). -/
-def freeBufferName (state : EditorState) (scope : Scope) : String :=
-  let plain := bufferName scope.label
-  if (state.findBuffer plain).isNone then plain
-  else
-    let parent := scope.root.parent.getD "/"
-    let component := parent.fileName.getD parent.toString
-    state.freeName (bufferName s!"{scope.label} ({component})")
+/-- The name of the run panel's buffer (`Compile/Run.lean`). -/
+def runBufferName : String :=
+  "*run*"
+
+/-- The name a new buffer of the kind `kind` of `scope` gets in `state`
+("The run", in the module docs): for a compile, `*compilation: <label>*`,
+else with the root's parent, else the first free name of that; for a run,
+`*run*`, else `*run: <label>*`, else the first free name of that. -/
+def freeBufferName (state : EditorState) (scope : Scope) (kind : Kind := .compile) : String :=
+  let free (name : String) : Bool := (state.findBuffer name).isNone
+  match kind with
+  | .compile =>
+    let plain := bufferName scope.label
+    if free plain then plain
+    else
+      let parent := scope.root.parent.getD "/"
+      let component := parent.fileName.getD parent.toString
+      state.freeName (bufferName s!"{scope.label} ({component})")
+  | .run =>
+    let labelled := s!"*run: {scope.label}*"
+    if free runBufferName then runBufferName
+    else if free labelled then labelled else state.freeName labelled
 
 /-! ## The order -/
 
@@ -812,19 +1056,37 @@ structure Order where
   place : Place
   /-- The run's number in its scope. -/
   run : Nat
+  /-- The kind of the run: a compile or a run of `*run*`. -/
+  kind : Kind := .compile
   deriving DecidableEq, Repr
 
 /-- The order as the arguments a job is started with. -/
 def Order.arguments (order : Order) : List Argument :=
-  [.str order.line, .str order.directory.toString, .nat order.run] ++ order.place.arguments
+  [.str order.line, .str order.directory.toString, .nat order.run, .str order.kind.name] ++
+    order.place.arguments
 
 /-- The order `arguments` are, if they are one (`Order.arguments`). -/
 def Order.ofArguments? : List Argument → Option Order
-  | .str line :: .str directory :: .nat run :: rest =>
+  | .str line :: .str directory :: .nat run :: .str kind :: rest => do
+    let kind ← Kind.ofName? kind
     match Place.of? rest with
-    | some (place, []) => some { line, directory, place, run }
-    | _ => none
+    | some (place, []) =>
+      some { line, directory, place, run, kind }
+    | _ =>
+      none
   | _ => none
+
+/-- What a job of the kind `kind` posts for a delivery of the run `run` in
+`place`, `stdout` and then `stderr` ("The run", in the module docs): for a
+compile, the place, the run and the lines; for a run, the place, the run,
+how many of the lines are standard output's, and the lines, so the panel
+can tell the two streams apart. -/
+def outputArguments (kind : Kind) (place : Place) (run : Nat) (stdout stderr : Array String) :
+    List Argument :=
+  let lines := (stdout ++ stderr).toList.map Argument.str
+  match kind with
+  | .compile => place.arguments ++ [.nat run] ++ lines
+  | .run => place.arguments ++ [.nat run, .nat stdout.size] ++ lines
 
 /-- The child an order runs: `/bin/sh -c <line>` in its directory. -/
 def Order.command (order : Order) : Process.Command :=
@@ -869,20 +1131,23 @@ def append (id : BufferId) (tail : RichText) : EditorM Unit := do
   for view in followers do
     Jumps.placeCursor view last
 
-/-- Shows the buffer `id` for a run the command `name` asked from `view`
-("The run", in the module docs): a made buffer is given the `compilation`
-mode first, so a display rule can match it, and the buffer is shown where
-the display rules say for `name`, a window that shows it already reused,
-with the focus staying when no rule matches. -/
-def showFrom (name : String) (view : ViewId) (id : BufferId) (made : Bool) : EditorM Unit := do
+/-- Shows the buffer `id` of the kind `kind` for a run the command `name`
+asked from `view` ("The run", in the module docs): a made buffer is given
+the kind's mode first (`compilation` or `run`), so a display rule can match
+it, and the buffer is shown where the display rules say for `name`, a
+window that shows it already reused, with the focus staying when no rule
+matches, and, with none, where the kind's fallback says (`Kind.fallback`):
+the stack, or for `*run*` the bottom edge. -/
+def showFrom (name : String) (view : ViewId) (id : BufferId) (made : Bool)
+    (kind : Kind := .compile) : EditorM Unit := do
   if made then
-    discard <| id.setMajorMode modeName
-  discard <| id.display view name (focus := false)
+    discard <| id.setMajorMode kind.modeName
+  discard <| id.display view name (focus := false) (fallback := kind.fallback)
 
-/-- Makes the scope's compilation buffer hold `content`, the header line: the
-kept one's text replaced, or one made ("The run", in the module docs). Its
-id, and whether it was made. -/
-def prepare (scope : Scope) (record : Record) (content : String) :
+/-- Makes the scope's buffer of the kind `kind` hold `content`, the header
+line: the kept one's text replaced, or one made ("The run", in the module
+docs). Its id, and whether it was made. -/
+def prepare (scope : Scope) (record : Record) (content : String) (kind : Kind := .compile) :
     EditorM (Option (BufferId × Bool)) := do
   let state ← editorState
   match kept state record with
@@ -895,7 +1160,7 @@ def prepare (scope : Scope) (record : Record) (content : String) :
       Jumps.placeCursor view 0
     return some (id, false)
   | none =>
-    let .ok id ← createBuffer (freeBufferName state scope) "" | return none
+    let .ok id ← createBuffer (freeBufferName state scope kind) "" | return none
     discard <| id.setRichText { text := content }
     discard <| id.setReadOnly true
     match scope with
@@ -908,29 +1173,41 @@ def prepare (scope : Scope) (record : Record) (content : String) :
 /-! ## The commands, the job and its commands -/
 
 /-- Starts a run of `line` in `directory` for `scope`, with the on-modes
-`modes`, asked from `view` by the command `name` ("The run", in the module
-docs). -/
+`modes`, asked from `view` by the command `name`, as a run of the kind
+`kind` ("The run", in the module docs), and answers whether it started. The
+scope's record of the kind keeps `stored` as its last line, by default the
+line itself, and the history of the kind records it: a run keeps its line
+with `{day}` there and runs it with the day put in (`Compile/Run.lean`). A
+run record also keeps `day`, the day the line was run with, and its last
+end is cleared. The buffer starts with the kind's first line
+(`Kind.firstLine`): a compile's header line, or a run's empty row. -/
 def start (name : String) (view : ViewId) (scope : Scope) (line : String)
-    (directory : System.FilePath) (modes : Array Workspace.OnMode) : EditorM Unit := do
+    (directory : System.FilePath) (modes : Array Workspace.OnMode) (kind : Kind := .compile)
+    (stored : String := line) (day : Option String := none) : EditorM Bool := do
   let place := scope.place
-  let record := recordOf (← editorState) place
+  let record := recordOf (← editorState) place kind
   let run := record.runs + 1
-  let order : Order := { line, directory, place, run }
-  match ← startJob runJob order.arguments (key := some place.jobKey) with
+  let order : Order := { line, directory, place, run, kind }
+  match ← startJob runJob order.arguments (key := some (kind.jobKey place)) with
   | .error refusal =>
     message (notStarted name refusal)
+    return false
   | .ok () =>
-    remember scope line
+    remember scope stored kind
     let started ← Watch.now
-    let prepared ← prepare scope record (header scope.label directory line ++ "\n")
+    let first := kind.firstLine scope.label directory line
+    let prepared ← prepare scope record (first ++ "\n") kind
     setRecord place
         { record with
-          runs := run, last := some (line, directory.toString)
+          runs := run, last := some (stored, directory.toString)
           running := some { run, line, started }
-          locations := #[], current := none, modes
+          locations := #[], current := none, modes, day := day.orElse fun _ => record.day
+          ended := none
           buffer := (prepared.map (·.1.index)).orElse fun _ => record.buffer }
+        kind
     if let some (id, made) := prepared then
-      showFrom name view id made
+      showFrom name view id made kind
+    return true
 
 /-- The scope of the buffer of `call`'s window, and why it may not run a
 command named `name`, if it may not. -/
@@ -957,7 +1234,7 @@ def startOrAsk (name : String) (view : ViewId) (scope : Scope) (line : String)
           { command := confirmName
             arguments := [.str name, .str line, .str directory.toString] ++ modeArguments modes }
   else
-    start name view scope line directory modes
+    discard <| start name view scope line directory modes
 
 /-- `compile` ("The commands", in the module docs): the line is its first
 argument; an answer of its prompt comes back with `true` after it. It runs
@@ -1059,7 +1336,8 @@ def confirmCommand (call : Call) : EditorM Unit := do
   let .str answer :: .str name :: .str line :: .str directory :: rest := call.arguments | return
   let scope := Scope.of (← editorState) call.target.window.buffer
   if confirms answer then
-    start name call.target.window.id scope line directory ((modesOfArguments? rest).getD #[])
+    discard <|
+        start name call.target.window.id scope line directory ((modesOfArguments? rest).getD #[])
   else
     message (leftRunning name scope.label)
 
@@ -1079,10 +1357,11 @@ def killCommand (call : Call) : EditorM Unit := do
       append id { text := text ++ "\n" }
     message s!"{scope.label}: {text}"
 
-/-- The record of `place` and its kept buffer, while `run` is its run in
-flight. -/
-def current (place : Place) (run : Nat) : EditorM (Option (Record × Running)) := do
-  let record := recordOf (← editorState) place
+/-- The record of the kind `kind` of `place` and its run in flight, while
+`run` is that run. -/
+def current (place : Place) (run : Nat) (kind : Kind := .compile) :
+    EditorM (Option (Record × Running)) := do
+  let record := recordOf (← editorState) place kind
   match record.running with
   | some running =>
     return if running.run == run then some (record, running) else none
@@ -1101,19 +1380,24 @@ compilation buffer, in its severity's face. -/
 def Site.span (site : Site) : Decoration :=
   { start := site.start, stop := site.stop, face := site.severity.face }
 
-/-- The link a site's location text is: its byte range in the compilation
-buffer, naming `compile-visit` with `place`'s arguments and the location's
-index in its record, `index` ("Faces and links", in the module docs). -/
-def Site.link (place : Place) (index : Nat) (site : Site) : Link :=
+/-- The link a site's location text is: its byte range in the buffer of the
+kind `kind`, naming `compile-visit` with `place`'s arguments, the location's
+index in its record, `index`, and the kind's arguments
+(`Kind.visitArguments`) ("Faces and links", in the module docs). -/
+def Site.link (place : Place) (index : Nat) (site : Site) (kind : Kind := .compile) : Link :=
   { start := site.start, stop := site.stop
-    target := .command { command := visitName, arguments := place.arguments ++ [.nat index] } }
+    target :=
+      .command
+        { command := visitName
+          arguments := place.arguments ++ [.nat index] ++ kind.visitArguments } }
 
 /-- The rich text of the lines `written`, appended at the byte `offset` of
-the compilation buffer of `place`: each line ended with a line feed, and a
-span and a link per site of `sites`, each with its index, at offsets of the
-lines, so moved back by `offset` ("Faces and links", in the module docs). -/
-def tailOf (place : Place) (sites : Array (Nat × Site)) (offset : Nat) (written : Array String) :
-    RichText :=
+the buffer of the kind `kind` of `place`: each line ended with a line feed,
+and a span and a link per site of `sites`, each with its index, at offsets
+of the lines, so moved back by `offset` ("Faces and links", in the module
+docs). -/
+def tailOf (place : Place) (sites : Array (Nat × Site)) (offset : Nat) (written : Array String)
+    (kind : Kind := .compile) : RichText :=
   let back (start stop : Nat) : Nat × Nat := (start - offset, stop - offset)
   { text := String.join (written.map (· ++ "\n")).toList
     spans :=
@@ -1124,7 +1408,7 @@ def tailOf (place : Place) (sites : Array (Nat × Site)) (offset : Nat) (written
     links :=
       sites.map fun (index, site) =>
         let (start, stop) := back site.start site.stop
-        { site.link place index with
+        { site.link place index kind with
           start, stop } }
 
 /-- `record` with the locations `lines` give, to be appended to the buffer
@@ -1182,9 +1466,16 @@ def outputCommand (call : Call) : EditorM Unit := do
   let some start ← endOf id | return
   let (record, added) ← noteSites record id start lines
   append id (tailOf place added start.2 lines)
-  setRecord place record
+  setRecord place { record with latest := .compile }
 
-/-- The command a finished run hands the loop ("The run", in the module
+/-- The label of the scope at `place` in `state`: its workspace's, or its
+directory's last component. -/
+def placeLabel (state : EditorState) : Place → String
+  | .workspace location =>
+    ((state.workspaces.workspace? location).map fun (found : Workspace) => found.label).getD ""
+  | .directory path => (Scope.directory path).label
+
+/-- The command a finished compile hands the loop ("The run", in the module
 docs): while the run is in flight, its last lines and its last line are
 appended, the run is cleared and the end is said. -/
 def finished (order : Order) (lines : Array String) (how : How) : EditorM Unit := do
@@ -1196,15 +1487,12 @@ def finished (order : Order) (lines : Array String) (how : How) : EditorM Unit :
     if let some start← endOf id then
       let (noted, added) ← noteSites record id start lines
       record := noted
+      if !lines.isEmpty then
+        record := { record with latest := .compile }
       -- The last line is no output of the child's, and is never scanned.
       append id ((tailOf order.place added start.2 lines).append { text := text ++ "\n" })
   setRecord order.place record
-  let label :=
-    match order.place with
-    | .workspace location =>
-      ((state.workspaces.workspace? location).map fun (found : Workspace) => found.label).getD ""
-    | .directory path => (Scope.directory path).label
-  message s!"{label}: {text}"
+  message s!"{placeLabel state order.place}: {text}"
 
 /-! ## Stepping -/
 
@@ -1238,9 +1526,9 @@ and column in
 the visiting view (`visitingView`), which is focused with `focus`. With no
 files implementation it says so under `name`, the command's. -/
 def visitLocation (name : String) (asking : ViewId) (place : Place) (record : Record) (index : Nat)
-    (focus : Bool) : EditorM Unit := do
+    (focus : Bool) (kind : Kind := .compile) : EditorM Unit := do
   let some site := record.locations[index]? | return
-  setRecord place { record with current := some index }
+  setRecord place { record with current := some index } kind
   let state ← editorState
   let compilation := kept state record
   if let some id := compilation then
@@ -1251,6 +1539,17 @@ def visitLocation (name : String) (asking : ViewId) (place : Place) (record : Re
   files.visit visiting site.file
       { row := site.line - 1, column := (site.column.map (· - site.columnBase)).getD 0 } focus true
 
+/-- The kind whose list a step asked from the buffer `buffer` of the scope
+at `place` steps ("Stepping", in the module docs): the run's in the
+scope's kept `*run*` buffer, the compile's in its kept compilation buffer,
+and in any other buffer the kind whose buffer last got the child's output
+(`Record.latest`, the compile record's), as Emacs's
+`next-error-last-buffer`. -/
+def stepKind (state : EditorState) (place : Place) (buffer : BufferId) : Kind :=
+  let compiled := recordOf state place
+  if kept state (recordOf state place .run) == some buffer then .run
+  else if kept state compiled == some buffer then .compile else compiled.latest
+
 /-- `next-error` (`forward`) and `previous-error` ("Stepping", in the module
 docs), registered under `name`: one location on in the list of the focused
 buffer's scope, from none to the first, stopping with a message at either
@@ -1258,7 +1557,8 @@ end. Asked from a compilation buffer, the focus stays there. -/
 def stepCommand (name : String) (forward : Bool) (call : Call) : EditorM Unit := do
   let state ← editorState
   let scope := Scope.of state call.target.window.buffer
-  let record := recordOf state scope.place
+  let kind := stepKind state scope.place call.target.window.buffer
+  let record := recordOf state scope.place kind
   if record.locations.isEmpty then
     message (noLocations name scope.label)
     return
@@ -1273,7 +1573,7 @@ def stepCommand (name : String) (forward : Bool) (call : Call) : EditorM Unit :=
       | _ => none
   match index with
   | some index =>
-    visitLocation name call.target.window.id scope.place record index false
+    visitLocation name call.target.window.id scope.place record index false kind
   | none =>
     message (if forward then noMore scope.label else noEarlier scope.label)
 
@@ -1284,7 +1584,8 @@ focuses the visiting view; off a link it says so. -/
 def gotoCommand (call : Call) : EditorM Unit := do
   let state ← editorState
   let buffer := call.target.window.buffer
-  let record := recordOf state (Scope.of state buffer).place
+  let scope := Scope.of state buffer
+  let record := recordOf state scope.place (stepKind state scope.place buffer)
   if kept state record != some buffer then
     message (notCompilation call.target.buffer.name)
     return
@@ -1296,15 +1597,17 @@ def gotoCommand (call : Call) : EditorM Unit := do
 
 /-- `compile-visit`, which a location's link names ("Stepping", in the module
 docs): its arguments are the place, then the location's index in that
-place's record, which it visits from the call's window, focusing the
-visiting view. Arguments that name no location say so. -/
+place's record of the kind its last arguments name (`Kind.visitArguments`),
+which it visits from the call's window, focusing the visiting view.
+Arguments that name no location say so. -/
 def visitCommand (call : Call) : EditorM Unit := do
-  let some (place, [.nat index]) := Place.of? call.arguments | message noSuchLocation
-  let record := recordOf (← editorState) place
+  let some (place, .nat index :: rest) := Place.of? call.arguments | message noSuchLocation
+  let some kind := Kind.ofVisitArguments? rest | message noSuchLocation
+  let record := recordOf (← editorState) place kind
   if record.locations[index]?.isNone then
     message noSuchLocation
     return
-  visitLocation visitName call.target.window.id place record index true
+  visitLocation visitName call.target.window.id place record index true kind
 
 /-- The lines of `frames` as text: each decoded by the store's escape rule,
 one trailing carriage return dropped. -/
@@ -1319,33 +1622,39 @@ def linesOf : Process.Frames → Array String
 def readLimit : Nat :=
   1000000000
 
-/-- The run job ("The run", in the module docs): starts its order's child,
-posts its output as it comes, and finishes with how it ended. It fails only
-for arguments that are not an order. -/
-def runWork (arguments : List Argument) : Work := fun _ => do
+/-- The run job ("The run", in the module docs), finishing with `finish`:
+starts its order's child, posts its output as it comes to its kind's output
+command (`Kind.outputName`, `outputArguments`), and finishes with the
+command `finish` makes of its last delivery's standard output, its standard
+error and how it ended. It fails only for arguments that are not an order.
+The job a host is handed is `Compile.runWork` (`Compile/Run.lean`), whose
+`finish` is a compile's `finished` or a run's. -/
+def runWorkWith (finish : Order → Array String → Array String → How → EditorM Unit)
+    (arguments : List Argument) : Work := fun _ => do
   let some order :=
     Order.ofArguments? arguments | throw s!"{runJob}: its arguments are not a compile order"
   match
     ← Process.start order.command { stdout := .lines, stderr := .lines, bound := lineBound } with
   | .error error =>
-    return finished order #[] (.couldNotStart error.describe)
+    return finish order #[] #[] (.couldNotStart error.describe)
   | .ok child =>
     for _ in [0:readLimit] do
       match ← Process.read child with
       | .error error =>
-        return finished order #[] (.stopped error.describe)
+        return finish order #[] #[] (.stopped error.describe)
       | .ok delivery =>
-        let lines := linesOf delivery.stdout ++ linesOf delivery.stderr
+        let stdout := linesOf delivery.stdout
+        let stderr := linesOf delivery.stderr
         match delivery.ended with
         | some ended =>
-          return finished order lines (How.ofEnd ended)
+          return finish order stdout stderr (How.ofEnd ended)
         | none =>
-          unless lines.isEmpty do
+          unless stdout.isEmpty && stderr.isEmpty do
             post {
-                  command := outputName
-                  arguments := order.place.arguments ++ [.nat order.run] ++ lines.toList.map .str }
+                  command := order.kind.outputName
+                  arguments := outputArguments order.kind order.place order.run stdout stderr }
           sleep batchPause
-    return finished order #[] (.stopped s!"no end after {readLimit} reads")
+    return finish order #[] #[] (.stopped s!"no end after {readLimit} reads")
 
 /-- The `compilation` mode ("The mode", in the module docs). -/
 def mode : Mode :=

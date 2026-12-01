@@ -13,6 +13,7 @@ import ModelTest.Check
 import ModelTest.Editor.Api
 import ModelTest.Editor.Api.Cases
 import ModelTest.Editor.Appearance
+import ModelTest.Editor.BeforeScene
 import ModelTest.Editor.Bound
 import ModelTest.Editor.Clipboard.Contract
 import ModelTest.Editor.Clipboard.Model
@@ -43,6 +44,7 @@ import ModelTest.Editor.Config.Stores
 import ModelTest.Editor.Display.Contract
 import ModelTest.Editor.Display.Model
 import ModelTest.Editor.DisplayRules
+import ModelTest.Editor.Event
 import ModelTest.Editor.Ex.Line
 import ModelTest.Editor.ExcerptView
 import ModelTest.Editor.Executable
@@ -69,6 +71,8 @@ import ModelTest.Editor.Headless.Queue
 import ModelTest.Editor.Headless.Wait
 import ModelTest.Editor.Highlight
 import ModelTest.Editor.Indent
+import ModelTest.Editor.InputMethod
+import ModelTest.Editor.InputMethod.Composing
 import ModelTest.Editor.InputScheme
 import ModelTest.Editor.InputScheme.Contract
 import ModelTest.Editor.Invocation
@@ -91,11 +95,13 @@ import ModelTest.Editor.JumpList
 import ModelTest.Editor.Jumps
 import ModelTest.Editor.Jumps.Go
 import ModelTest.Editor.Key.Notation
+import ModelTest.Editor.KeyCapture
 import ModelTest.Editor.Keymap
 import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
 import ModelTest.Editor.Language.Grammar.Register
+import ModelTest.Editor.Layer
 import ModelTest.Editor.Layout
 import ModelTest.Editor.Link
 import ModelTest.Editor.Links
@@ -122,6 +128,7 @@ import ModelTest.Editor.Process.Model
 import ModelTest.Editor.Program
 import ModelTest.Editor.Quit
 import ModelTest.Editor.RealHost
+import ModelTest.Editor.Reconciler
 import ModelTest.Editor.Restart.Handover
 import ModelTest.Editor.Restart.Launch
 import ModelTest.Editor.Restore
@@ -154,12 +161,14 @@ import ModelTest.Editor.Test.Fixture.Setup
 import ModelTest.Editor.Test.Fixture.Support
 import ModelTest.Editor.Test.Jobs
 import ModelTest.Editor.Text
+import ModelTest.Editor.Text.Columns
 import ModelTest.Editor.Text.Contract
 import ModelTest.Editor.Text.Model
 import ModelTest.Editor.Text.Word
 import ModelTest.Editor.TypedPath
 import ModelTest.Editor.UndoTree
 import ModelTest.Editor.Version
+import ModelTest.Editor.Vocabulary
 import ModelTest.Editor.Watch.Contract
 import ModelTest.Editor.Watch.Model
 import ModelTest.Editor.Window
@@ -223,8 +232,9 @@ The policy by which a view follows its cursor (`Editor/Scroll.lean`) is
 programs over the display port, and is checked on the display model alone
 (`scrollChecks`), with a view's scroll anchor and its cursor as offsets:
 which anchors are kept, how far one moves, the margin, what the policy
-costs in requests, and the anchors a scroll by rows and a scroll to the
-cursor's row place. Each row a check names is one the model answered, so no
+costs in requests, the anchors a scroll by rows and a scroll to the
+cursor's row place, and where a scroll pulls the cursor (`Scroll.pull`) so
+that the follow keeps the anchor. Each row a check names is one the model answered, so no
 check says where a text wraps.
 
 A command is tested the same way: as a property, a command that returns
@@ -513,7 +523,33 @@ registered command:
   fake display chosen for `key` drawing them, the pending keys drawn
   in the selected window's status line, and the publish with no step
   (`Loop.publishHinted`) closing the hints and withdrawing their delay
-  under `.never`, and opening them and arming it under a delay.
+  under `.never`, and opening them and arming it under a delay;
+- `keyCaptureLoopChecks`: a key capture in the loop (`Loop.captured`): a
+  sequence the global keymap binds runs nothing while the focused view is
+  captured and the echo area says it is not bound in the capture, a
+  captured binding runs with the capture's keys and the scheme stays at
+  rest, the capture's pending keys are the scene's, a capture of an
+  unfocused view does not apply, a capture a failing command set is rolled
+  back, and once the captured view is closed the keys reach the scheme;
+- `pointerPressChecks`: a pointer press in the loop (`Loop.pointed`): a
+  primary press over an unfocused window's text runs the binding of
+  `<PrimaryPress>` with that window as its target and the position under
+  the pointer, the focus left where it was; a press past a line's end is
+  at its end; the pixel is the floor; control held is `C-<PrimaryPress>`;
+  a command refused after it edits is rolled back; and a secondary press,
+  a release, a drag, a wheel, a press outside the frame, on a status row,
+  on the divider, on the tab bar's view, while a prompt is open and while
+  a key capture holds run nothing;
+- `wheelChecks`: a wheel in the loop (`Loop.wheeled`): a notch over a view
+  runs the binding of `<WheelDown>` or `<WheelUp>` with that view's window
+  as its target and the rows (`Call.wheelRows`), three a notch or
+  `Keys.wheelRows`, the focus left where it was, over its status row too;
+  control held is `C-<WheelDown>`; a trackpad's pixels under a row run
+  nothing and are kept for their view (`Loop.wheel`) until one more passes
+  a row, a key and a line wheel clear them, and two views keep theirs
+  apart; and a wheel only across, on the divider, outside the frame, on
+  the tab bar's view, while a prompt is open and while a key capture holds
+  runs nothing.
 
 What the loop does with a scheme's report of a view is checked with a
 scheme written here, `switching`: the test scheme, with a report of each
@@ -521,6 +557,21 @@ view that an invocation it yields switches. So the checks of the scene's
 cursor and status field (`loopChecks`), of the report a command is told,
 of insert sessions and of where a committed text is inserted
 (`commitChecks`) name no Vim state and no Vim key.
+
+The core's input-method stage (`Editor/InputMethod.lean`, `Editor/Loop.lean`,
+"Input methods") is checked with a method written in the checks, so nothing
+of the package that ships is run:
+
+- `inputMethodComposingChecks`: an active method kept as a buffer-local
+  value and read back, and what reads as no method;
+- `inputMethodChecks`: which method a buffer has on, and which keys go to
+  it, each condition false alone;
+- `inputMethodLoopChecks`: a routed key steps no scheme, the method's
+  commit, preedit and guidance, a key handed on in the same step with both
+  commands' outputs kept, a command that gives up or asks for a write, the
+  system's input method and the reconciler dropping a composition, a
+  session's one undo step, the pressed keys bypassing the method, and what
+  completion at point sees of the step.
 
 Jobs started from commands are checked on the loop's driver over the
 editor's models and the job model (`Editor/Loop/Driver.lean`):
@@ -744,7 +795,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   falls through to the default face's among them; one palette mapping over
   two palettes gives two complete themes; and the built-in theme is
   complete, pads the mode line and the echo area and defines the tab bar's
-  faces.
+  faces, the compile mode's, and a language server's diagnostics', their
+  underlines curly for an error and a warning and dotted for information
+  and a hint, and their marks bold.
 
 The palettes that ship are a package outside the core
 (`packages/shipped-themes/`), and their checks are its own
@@ -773,7 +826,8 @@ The job system is tested here with no Rust library:
   ended task is its value with no clock read, one on a task that ends is
   its value, and one on a promise nobody resolves runs out to `none`; a
   deadline of 0 ms has expired and what is left of it is a guard on the
-  same event. The module's `fail_if_success` examples show that a number,
+  same event; an alarm withdrawn before its span has ended `false` when the
+  withdrawal returns, and a short one rings `true`. The module's `fail_if_success` examples show that a number,
   an anonymous constructor and a structure instance are not a bound. They
   run last;
 - the wait linters' fixtures (`ModelTest/Lint/Wait.lean` and the modules
@@ -929,6 +983,18 @@ The job system is tested here with no Rust library:
   caller's thread, and the hang once its guard has run out; and otherwise
   the wait's idle outcome at once, `working` for a wait with none, never a
   hang. Each is a pure verdict;
+- `untrackedWaitChecks`: the untracked block on a watched value
+  (`Watched.blockWhile`, `Editor/Headless/Wait.lean`), the window mode's
+  wait on its host's progress, as one contract over a hand-written fake of
+  `Watched` and over the real host's published progress (`Published`),
+  each through a probe that records every read and arm: a publish wakes a
+  wait armed for the next change, and a wait armed at an epoch already
+  moved ends at once; the block reads the value only once its epoch has
+  changed, arming at each epoch it knows; a publish made while it is armed
+  wakes it, with no time passing; a publish between the reading a
+  round judged and its block is not missed; the loop's end wakes a block
+  armed with no publish, which reads nothing; and a block whose guard has
+  run out answers the guard;
 - `handleContractChecks`: the contract of a file request's handle
   (`Editor/Job/HandleContract.lean`) on the fake file service, held by its
   held completions: a held request's handle has not ended until it is let
@@ -1042,7 +1108,8 @@ service.
 The config session's decisions are tested here too, with no elaborator:
 
 - `setupChecks`: what a `setup` registers, commands, stores, jobs, key
-  bindings (in a prompt category too, and of keys given as values), the leader and the localleader, modes, ex bindings and faces,
+  bindings (in a prompt category too, and of keys given as values), a
+  key binding of a vocabulary motion (`bindMotion`) and its refusals, the leader and the localleader, modes, ex bindings and faces,
   a job given as its work, an ex name's fixed arguments and menus, a
   store's codec across a restart and a job reported as stopped by one,
   grammar declarations (`defineGrammar`, `defineGrammarPerPlatform`) with
@@ -1054,7 +1121,10 @@ The config session's decisions are tested here too, with no elaborator:
   bindings, its modes, its ex bindings and its faces, replaced by owner,
   and the keymap it makes, its bindings expanded against the leaders in
   force and bound by where they hold, and the bindings a scheme's leaders
-  make one sequence, which are refused; a prompt category's keymap, first
+  make one sequence, which are refused; a motion's binding, bound to what
+  the scheme binds a motion's key to, left out under a scheme that
+  composes none and of the menu bar's key equivalents, and bound twice
+  beside a command's binding of its keys; a prompt category's keymap, first
   among the open prompt's minibuffer view's active keymaps and out of the
   global keymap and the menu bar's, and a sequence bound twice in one
   category, which is refused; its menus, replaced by owner, and the
@@ -1253,8 +1323,20 @@ need no model and no fake of a collaborator:
   a string names, the strokes it is written as with `<leader>` and
   `<localleader>` and their expansion against leaders, the strings that are
   refused, and that the notation of a chord names it back;
+- `eventPointerChecks`: the pointer as a key (`Editor/Event.lean`): a
+  primary press is the key `<PrimaryPress>` with its modifiers and no other
+  pointer event is a key, a position's pixel is its floor and a negative or
+  NaN one is none, the key's notation, and how a pointer event is
+  described, a wheel's delta with it; the rows a wheel's line and pixel
+  deltas turn and the remainder they keep (`WheelDelta.rows`), and the
+  wheel's keys' notation;
 - `invocationChecks`: an invocation (`Editor/Invocation.lean`): two are
   compared by their command names and their arguments;
+- `keyCaptureChecks`: a key capture's walk (`Editor/KeyCapture.lean`): a
+  key it binds runs its invocation with its keys, the first key of a longer
+  binding is pending, a key it does not bind resets what was pending and is
+  named with the keys it ends, a shifted letter is matched as its chord, and
+  the reset is the proved one (`KeyCapture.walk_unbound`);
 - `exLineChecks`: an ex line (`Editor/Ex/Line.lean`): the name and the
   argument a typed line parses to, and the invocation an ex binding makes
   of an argument, by what the binding takes;
@@ -1262,7 +1344,8 @@ need no model and no fake of a collaborator:
   test scheme (`Editor/InputScheme/Test.lean`), with keymaps written as key
   strings: what the keys of a bound sequence yield, that an unbound key
   resets the scheme, which of two keymaps wins, the pending keys it
-  reports, its self-insert, and the leaders in force;
+  reports, its self-insert, the leaders in force, and that it composes no
+  motions;
 - `schemePackageChecks`: the scheme a package supplies (`SchemePackage`):
   none is chosen of none, with what an editor says then, the last supplied
   is chosen of two, and a scheme written by hand in the test, supplied as a
@@ -1378,7 +1461,10 @@ names a scheme's key:
   and the leader then a suffix runs the mode's local command;
 - `modeEnterChecks`: a mode's on-enter action, on the editor's models: it
   runs once, with the view, when the mode becomes a buffer's major mode, a
-  derived mode's lineage root first, and a refusal runs nothing; the `code`
+  derived mode's lineage root first, and a refusal runs nothing; each
+  value at `Mode.Entered` after it, once, with the buffer, in registration
+  order, by view and by buffer, and rolled back with a command it gives up;
+  the `code`
   mode over a buffer whose language names a declared grammar, plain until
   an answer of the generation is recorded and highlighted with the recorded
   query then; and highlighting again, which detaches and enters again only
@@ -1438,7 +1524,15 @@ names a scheme's key:
   blanks and word characters, the word under the cursor by each of its
   four steps and none, its whole-word pattern, and Vim's E348 when there is
   none. Evil's `*` and `#` hold the same through the keys
-  (`evilSearchChecks`).
+  (`evilSearchChecks`);
+- `textColumnsChecks`: a row's columns in other units, the core's
+  (`Editor/Text/Columns.lean`), pure: a UTF-16 column after `→`, `×` and
+  `·` and its byte column, both ways; a character outside the Basic
+  Multilingual Plane as two units and four bytes; a unit between its two,
+  and a byte inside a character, at the character's start; a column past
+  the end clamped to the end; an empty row; and, on the text model,
+  agreement with its `pointOf` and `offsetOf` in UTF-16 code units on
+  every exact point of a table of rows.
 
 The interface library the core holds is checked with no git, on the
 core's kit (version control is the `version-control` package's,
@@ -1622,6 +1716,14 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   no bytes an append, and one from a start to the end `replaceFrom`;
 - `gutterCarryChecks`: carrying a buffer's gutter marks through its edits
   (`Editor/Gutter.lean`), and the gutter column in a view's padding;
+- `layerChecks`: a buffer's layers (`Editor/Layer.lean`): a span's carry
+  across an insertion above it, inside it and a deletion that removes it,
+  an empty range mapped after; one mark a row, the higher priority's, a
+  multi-row mark cut round a taken row, an empty mark on a taken row
+  dropped and list order breaking a tie; a forgotten log drawing nothing;
+  and, on the loop's driver, a layer's spans after the buffer's own and
+  before a search's matches, carried through an edit, and the gutter's
+  column while any layer is set;
 - `gutterTrackChecks`: the version-control gutter's reconciler, the core's
   (`Editor/Gutter/Track.lean`), as the pure function it is on states built
   in the test, with the gutter's job names registered and no version-control
@@ -1630,6 +1732,26 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   outside the root, a detached HEAD tracked, a diff once a head is held, a
   closed buffer's jobs cancelled and its head released, and the paths
   relative to a root;
+- `reconcilerChecks`: the packages' reconcilers (`Editor/Reconciler.lean`),
+  on the loop's driver over packages installed as a host installs them: a
+  reconciler runs once after each publish and sees the step's state; a job
+  it starts follows the step's own in the step's starts, and a key it
+  cancels is in the step's cancels; a refused one is rolled back alone, its
+  job not started, the next still runs and the echo area names it; what it
+  changed is in the loop's state and the next scene; and with none
+  registered the step is its own;
+- `beforeSceneChecks`: the packages' values before the scene
+  (`Editor/BeforeScene.lean`), on the loop's driver over packages installed
+  as a host installs them: what a value says and changes is in the same
+  step's scene, and it sees the text and echo the step left; it runs once
+  at each publish, a key release's included; a refused one is rolled back
+  alone, the next still runs and the scene names it; a job it starts
+  follows the step's own; and with none registered the step is its own;
+- `vocabularyChecks`: the vocabulary's extension point
+  (`Editor/Vocabulary.lean`, "A motion may be contributed"): a motion a
+  package registers is answered by `Extension.values Vocabulary.Motion` in
+  registration order, and config's motion of a package's name comes after
+  it and is the one chosen by name until a reload drops it;
 - `excerptViewedChecks`: what a view shows of a tracked excerpt
   (`Editor/ExcerptView.lean`) and the marking of what was viewed
   (`EditorState.markViewed`, `creditViewed`), on hand-built rows and
@@ -1808,6 +1930,7 @@ def checks : List Check :=
     queueMemoryChecks ++
     waitRoundChecks ++
     restVerdictChecks ++
+    untrackedWaitChecks ++
     fixtureDiscoverChecks ++
     fixtureSetupChecks ++
     supportChecks ++
@@ -1866,6 +1989,8 @@ def checks : List Check :=
     fileRefusalChecks ++
     sceneChecks ++
     modeLineChecks ++
+    inputMethodComposingChecks ++
+    inputMethodChecks ++
     paddingChecks ++
     faceChecks ++
     displayChecks ++
@@ -1889,6 +2014,7 @@ def checks : List Check :=
     blockedScrollChecks ++
     originChecks ++
     wordChecks ++
+    textColumnsChecks ++
     heightChecks ++
     layoutChecks ++
     floatChecks ++
@@ -1902,9 +2028,12 @@ def checks : List Check :=
     stateRequestChecks ++
     loopChecks ++
     commitChecks ++
+    inputMethodLoopChecks ++
     keymapChecks ++
     keyNotationChecks ++
+    eventPointerChecks ++
     invocationChecks ++
+    keyCaptureChecks ++
     exLineChecks ++
     schemeChecks ++
     schemePackageChecks ++
@@ -2029,6 +2158,10 @@ def checks : List Check :=
     environmentApiChecks ++
     gutterCarryChecks ++
     gutterTrackChecks ++
+    layerChecks ++
+    reconcilerChecks ++
+    beforeSceneChecks ++
+    vocabularyChecks ++
     boundChecks
 
 end ModelTest

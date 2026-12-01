@@ -23,8 +23,10 @@ paths.
 - `shippedThemesChecks`: the package alone is accepted and registers its
   three themes and nothing else; every theme passes the core's
   completeness check (`Themes.problems`), pads the mode line and the echo
-  area, and defines the tab bar's faces; and each paper is light or dark
-  as the theme's name says;
+  area, and defines the tab bar's faces; every theme underlines the
+  diagnostic faces, curly for an error and a warning and dotted for
+  information and a hint, and draws the diagnostic marks in a foreground;
+  and each paper is light or dark as the theme's name says;
 - `solarizedChecks`: Solarized's sixteen published values, the light
   swap, and the table of choices of `ShippedThemes/Solarized.lean`;
 - `fairyFlossChecks`: Fairy Floss's nineteen published values, the

@@ -1,3 +1,4 @@
+import ContractTest.Check
 import ContractTest.Support.Files
 import Editor.Command
 import Editor.Ffi.Diffs
@@ -158,14 +159,18 @@ def fileLeakName : String :=
 the runner over the library's file and diff services, on real files.
 `fileLeakName` is among them if the library then holds a snapshot more than
 before, `held` still holds one, or the file service or the diff service has a
-request or a result left. -/
-def fileFailures (services : Job.Services) (held : Job.HeldSnapshots) : IO (List String) := do
+request or a result left. `properties` are the properties run, all of them by
+default, and `during` runs once after the counts before are read and before
+the properties run: for a check that frees a snapshot there. -/
+def fileFailures (services : Job.Services) (held : Job.HeldSnapshots)
+    (properties :=
+      JobContract.fileProperties ++ JobContract.diffProperties ++ JobContract.grepProperties)
+    (during : IO Unit := pure ()) : IO (List String) := do
   let pending : IO UInt64 :=
     return (← Ffi.filesPending) + (← Ffi.diffsPending) + (← Ffi.grepPending)
   let before := (← Ffi.Snapshot.live, ← pending)
-  let failed ←
-    JobContract.fileFailures (runFilesOnService services)
-        (JobContract.fileProperties ++ JobContract.diffProperties ++ JobContract.grepProperties)
+  during
+  let failed ← JobContract.fileFailures (runFilesOnService services) properties
   -- The file and the diff services have worked what they were handed once a
   -- flush of each is completed; a search's count is final once its job has
   -- ended, since `Handle.conclude` ends the job's searches before it
@@ -174,15 +179,33 @@ def fileFailures (services : Job.Services) (held : Job.HeldSnapshots) : IO (List
   let requests ← pending
   -- The live snapshots are freed by finalisers on other threads: waited for
   -- on the frees themselves (`awaitLive`), `patience` a hang guard, and read
-  -- once then. Each job has released what it held before it ended.
+  -- once then. Each job has released what it held before it ended. Other
+  -- checks' finalisers can only lower the count, so it is judged as no more
+  -- than before.
   let snapshotsFreed ← Ffi.Snapshot.awaitLive before.1 patience
-  let freed := snapshotsFreed && (← Ffi.Snapshot.live) == before.1 && (← held.size) == 0
+  let freed := snapshotsFreed && (← Ffi.Snapshot.live) <= before.1 && (← held.size) == 0
   let freed := flushed && freed && requests == before.2
   let after := (← Ffi.Snapshot.live, requests, ← held.size)
   return failed.map (s!"the job runner over the file service: {·}") ++
       if freed then []
       else
         [s!"{fileLeakName} ({before.1} snapshots and {before.2} requests before, {after.1} and {after.2.1} after, {after.2.2} held)"]
+
+/-- The checks of `fileFailures`' judgement of the library's counts: a
+snapshot an earlier check held, freed while the file properties run, is no
+leak of theirs. -/
+def fileLeakChecks (services : Job.Services) (held : Job.HeldSnapshots) : List Check :=
+  [{  name :=
+        "a snapshot held across the file properties' baseline read and freed while they run is no leak: the live count ends below the baseline, and fileFailures names nothing"
+      run := do
+        let heldSnapshot ← IO.mkRef (some (← (← Ffi.Document.new "held").snapshot))
+        let baseline ← Ffi.Snapshot.live
+        let failed ←
+          fileFailures services held (properties := JobContract.fileProperties.take 1) (during :=
+              heldSnapshot.set none)
+        -- The count went below the baseline `fileFailures` read: the scenario
+        -- was forced. Waited for on the free, `patience` a hang guard.
+        return failed.isEmpty && (← Ffi.Snapshot.awaitLive (baseline - 1) patience) }]
 
 /-- Runs a process property's job on the runner over the library's process
 service, on real processes: how the job ended.

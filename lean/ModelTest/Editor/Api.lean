@@ -15,6 +15,7 @@ import Editor.Ex.Line
 import Editor.File
 import Editor.InputScheme.Test
 import Editor.Invocation
+import Editor.KeyCapture
 import Editor.Keymap
 import Editor.Language
 import Editor.Loop
@@ -96,6 +97,41 @@ def apiStateChecks : List Check :=
   let one : BufferId := ⟨1⟩
   let absent : BufferId := ⟨9⟩
   [{  name :=
+        "a key capture from a command reads each key string as chords and sets it on the view; a key string that is not keys is refused unreadable, naming it, one that names no keys is refused noKeys, and a view that is no window noSuchWindow, each with nothing set; releaseCapture drops it"
+      run :=
+        pure <|
+          match
+            dispatchedFrom do
+              let unreadable ←
+                (⟨1⟩ : ViewId).capture "menu" [("x", invoke "run"), ("C-", invoke "no")]
+              let noKeys ← (⟨1⟩ : ViewId).capture "menu" [("", invoke "none")]
+              let noWindow ← (⟨9⟩ : ViewId).capture "menu" [("x", invoke "run")]
+              let unset := (← editorState).capture
+              let set ← (⟨1⟩ : ViewId).capture "menu" [("x", invoke "run"), ("- S", invoke "big")]
+              let captured := (← editorState).capture
+              releaseCapture
+              return (unreadable, noKeys, noWindow, unset, set, captured) with
+          | some ((unreadable, noKeys, noWindow, unset, set, captured), state) =>
+            let named :=
+              match unreadable with
+              | .error (.unreadable "C-" _) => true
+              | _ => false
+            let refusedNoKeys :=
+              match noKeys with
+              | .error .noKeys => true
+              | _ => false
+            let refusedNoWindow :=
+              match noWindow with
+              | .error (.noSuchWindow ⟨9⟩) => true
+              | _ => false
+            named && refusedNoKeys && refusedNoWindow && unset == none && set.toBool &&
+              captured ==
+                some
+                  { view := ⟨1⟩, label := "menu"
+                    bindings := [(keys "x", invoke "run"), (keys "- S", invoke "big")] } &&
+              state.capture == none
+          | none => false },
+    { name :=
         "a prompt asks its sources with the place of the asking view: a source that answers its query's place lists the editor's working directory, for a buffer with no file, and the home, and the prompt's candidates keep the place"
       run :=
         pure <|
@@ -286,6 +322,25 @@ def apiStateChecks : List Check :=
               some (.inr (), true) &&
             (since.map fun (reply, state) => (replied reply, state.quitting)) ==
               some (.inl (.unsaved "other"), false) },
+    { name :=
+        "forceQuit from a command is never refused: with a buffer that holds a file modified before the command, and with an edit the command itself made, it asks the editor to quit discarding, where quit in the same state is refused with unsaved"
+      run :=
+        pure <|
+          let asked (ran : Option (Unit × EditorState)) : Bool :=
+            (ran.map fun (_, state) => (state.quitting, state.discarding)) == some (true, true)
+          let before := dispatchedFrom (start := quitStart true) forceQuit
+          let during :=
+            dispatchedFrom (start := quitStart false) do
+              discard <| one.insertAt 0 "typed"
+              forceQuit
+          let refused :=
+            dispatchedFrom (start := quitStart true) do
+              let reply ← quit
+              return (reply, (← editorState).discarding)
+          asked before && asked during &&
+            (refused.map fun ((reply, discarding), state) =>
+                (replied reply, discarding, state.quitting)) ==
+              some (.inl (.unsaved "other"), false, false) },
     { name :=
         "a prompt asked for with a source holds what the source answered, in the source's group, and the source is run once: the text it makes is in the store once, beside the minibuffer's"
       run :=

@@ -19,11 +19,12 @@ use editor_ffi::display::{
     DisplayStatus, RawPicture, WireBlock, WireContinuation, WireFace, WireField, WireFold,
     WireIndent, WireMark, WireScene, WireView, editor_ffi_display_define,
     editor_ffi_display_frame_rows, editor_ffi_display_frame_text, editor_ffi_display_free,
-    editor_ffi_display_heights, editor_ffi_display_live, editor_ffi_display_measure,
-    editor_ffi_display_move, editor_ffi_display_new_cells, editor_ffi_display_new_font,
-    editor_ffi_display_picture, editor_ffi_display_publish, editor_ffi_display_rows,
-    editor_ffi_display_scene, editor_ffi_display_spot, editor_ffi_picture_from_png,
-    editor_ffi_picture_to_png, encode_blocks, encode_definitions, encode_folds,
+    editor_ffi_display_heights, editor_ffi_display_hit, editor_ffi_display_live,
+    editor_ffi_display_measure, editor_ffi_display_move, editor_ffi_display_new_cells,
+    editor_ffi_display_new_font, editor_ffi_display_picture, editor_ffi_display_publish,
+    editor_ffi_display_rows, editor_ffi_display_scene, editor_ffi_display_spot,
+    editor_ffi_picture_from_png, editor_ffi_picture_to_png, encode_blocks, encode_definitions,
+    encode_folds,
 };
 use editor_ffi::document::{
     Document, RawText, ReplaceStatus, editor_ffi_document_free, editor_ffi_document_new,
@@ -37,7 +38,7 @@ use editor_ffi::snapshot::{
 use editor_ffi::text::editor_ffi_text_free;
 use editor_layout::Layout;
 use editor_layout::face::{Color, Face, FaceDef, Underline, UnderlineStyle};
-use editor_layout::query::Around;
+use editor_layout::query::{Around, Point};
 use editor_layout::scene::{
     AlignStop, Block, Continuation, Cursor, CursorShape, Decoration, Fold, Padding, Rect, Scene,
     Size, StatusField, TextKey, TextRef, View, ViewId, WrapIndent,
@@ -413,6 +414,58 @@ fn spot_around(
     }
     assert_eq!(words.len(), 4);
     Ok((words[0] != 0).then_some((words[1], words[2], words[3])))
+}
+
+/// The position at `point` of a view through C, padded across, down, top
+/// and a gutter's width, with the blocks and the folds `around` spells; or
+/// the status of its refusal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one argument per argument of the C function it calls, as Lean passes them"
+)]
+fn hit(
+    display: *const editor_ffi::display::Display,
+    snapshot: *const Snapshot,
+    width: u64,
+    height: u64,
+    padding: (u64, u64, u64, u64),
+    anchor: usize,
+    (x, y): (u64, u64),
+    (blocks, folds): (&Crossed, &Crossed),
+) -> Result<usize, u64> {
+    let mut raw = MaybeUninit::<RawWords>::uninit();
+    // SAFETY: both handles are live, the blocks' and the folds' buffers
+    // are alive for the call, and `raw` is writable.
+    let (status, words) = unsafe {
+        editor_ffi_display_hit(
+            display,
+            snapshot,
+            width,
+            height,
+            padding.0,
+            padding.1,
+            padding.2,
+            padding.3,
+            anchor,
+            x,
+            y,
+            blocks.0.as_ptr(),
+            blocks.0.len(),
+            blocks.1.as_ptr(),
+            blocks.1.len(),
+            folds.0.as_ptr(),
+            folds.0.len(),
+            folds.1.as_ptr(),
+            folds.1.len(),
+            raw.as_mut_ptr(),
+        );
+        take(raw.assume_init())
+    };
+    if status != DisplayStatus::Done as u64 {
+        return Err(status);
+    }
+    assert_eq!(words.len(), 1);
+    Ok(words[0] as usize)
 }
 
 /// The rows `Layout` itself shows of `text`, as pairs.
@@ -903,7 +956,179 @@ fn the_rows_a_spot_and_a_move_take_a_views_gutter_off_through_c() {
 }
 
 #[test]
-fn a_spot_crosses_as_whole_pixels_x_and_y_rounded_down_and_its_height_up() {
+fn a_hit_answers_as_layout_does_through_c() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let text = "abcdefgh\nij\nkl\nmn\nop";
+    let document = document_new(text);
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    let direct = TextRef::fixed(TextKey(0), Text::from(text).snapshot());
+    // A block above `ij`, and `kl` and `mn` folded.
+    let wire_blocks = vec![WireBlock {
+        before: 9,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let blocks = vec![Block {
+        before: 9,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let wire_folds = vec![WireFold {
+        start: 12,
+        stop: 17,
+        text: "…".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let folds = vec![Fold {
+        start: 12,
+        stop: 17,
+        text: "…".to_owned(),
+        decorations: Vec::new(),
+    }];
+    let crossed = (encode_blocks(&wire_blocks), encode_folds(&wire_folds));
+    let around = Around {
+        blocks: &blocks,
+        folds: &folds,
+    };
+    let padding = Padding {
+        gutter: 8,
+        ..Padding::new(4, 2, 6)
+    };
+    let mut layout = Layout::new(CellShaper::new(8.0, 16.0));
+    // A view 4 cells wide past its padding and seven rows tall.
+    let (width, height) = (52, 122);
+    for y in (0..height).step_by(5) {
+        for x in (0..width).step_by(3) {
+            // A whole pixel is hit at its centre.
+            let point = Point {
+                x: x as f32 + 0.5,
+                y: y as f32 + 0.5,
+            };
+            let expected = layout
+                .position_at_with_blocks(
+                    &direct,
+                    width as f32,
+                    height as f32,
+                    padding,
+                    0,
+                    point,
+                    around,
+                )
+                .unwrap();
+            assert_eq!(
+                hit(
+                    display,
+                    snapshot,
+                    width,
+                    height,
+                    (4, 2, 6, 8),
+                    0,
+                    (x, y),
+                    (&crossed.0, &crossed.1)
+                ),
+                Ok(expected),
+                "at ({x}, {y})"
+            );
+        }
+    }
+    // A bad anchor, and block or fold words that spell none, are refused.
+    let refused = |anchor, around: (&Crossed, &Crossed)| {
+        hit(
+            display,
+            snapshot,
+            width,
+            height,
+            (4, 2, 6, 8),
+            anchor,
+            (0, 0),
+            around,
+        )
+    };
+    let bad = Err(DisplayStatus::BadPosition as u64);
+    assert_eq!(refused(99, (&crossed.0, &crossed.1)), bad);
+    // Strings shorter than the texts the words count.
+    let broken_blocks = (crossed.0.0.clone(), String::new());
+    let broken_folds = (crossed.1.0.clone(), String::from("x"));
+    assert_eq!(refused(0, (&broken_blocks, &crossed.1)), bad);
+    assert_eq!(refused(0, (&crossed.0, &broken_folds)), bad);
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn the_hit_at_a_spot_crossed_as_whole_pixels_is_its_position_where_edges_are_fractions() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let text = "abcdefghij\nk\n\nlmnopq\nrs";
+    let document = document_new(text);
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    // A block above `lmnopq`, so a row's top below it is a fraction too.
+    let blocks = encode_blocks(&[WireBlock {
+        before: 14,
+        text: "H".to_owned(),
+        decorations: Vec::new(),
+    }]);
+    let folds = encode_folds(&[]);
+    // At these scales a cell is 8.8, 12 or 10.4 pixels across and 17.6,
+    // 24 or 20.8 down, and the padding a fraction too: most edges fall
+    // between two pixels.
+    let mut checked = 0;
+    for scale in [1.1, 1.5, 1.3] {
+        // SAFETY: `display` is live.
+        unsafe { &*display }.set_scale(scale);
+        for padding in [(0, 0, 0, 0), (3, 1, 2, 5)] {
+            for anchor in [0, 4, 11, 14] {
+                for position in 0..=text.len() {
+                    let Ok(Some((x, y, _))) = spot_around(
+                        display,
+                        snapshot,
+                        90,
+                        200,
+                        padding,
+                        anchor,
+                        position,
+                        (&blocks, &folds),
+                    ) else {
+                        continue;
+                    };
+                    checked += 1;
+                    assert_eq!(
+                        hit(
+                            display,
+                            snapshot,
+                            90,
+                            200,
+                            padding,
+                            anchor,
+                            (x, y),
+                            (&blocks, &folds)
+                        ),
+                        Ok(position),
+                        "at scale {scale}, padding {padding:?}, from {anchor}: \
+                         {position}'s spot ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} positions were shown");
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn a_spot_crosses_as_whole_pixels_x_and_y_to_the_nearest_a_half_down_and_its_height_up() {
     let _alone = alone();
     let display = editor_ffi_display_new_cells(8, 16);
     let text = "ab\ncd\nefgh\nij";
@@ -923,11 +1148,12 @@ fn a_spot_crosses_as_whole_pixels_x_and_y_rounded_down_and_its_height_up() {
         .unwrap();
     assert!(expected.x.fract() != 0.0 && expected.y.fract() != 0.0);
     assert!(expected.height.fract() != 0.0);
+    // Each the first pixel whose centre is at or past the edge.
     assert_eq!(
         spot(display, snapshot, 200, 160, (3, 1, 2), 0, 9),
         Ok(Some((
-            expected.x.floor() as u64,
-            expected.y.floor() as u64,
+            (expected.x - 0.5).ceil() as u64,
+            (expected.y - 0.5).ceil() as u64,
             expected.height.ceil() as u64
         )))
     );
@@ -1189,6 +1415,77 @@ fn a_scene_published_through_c_is_laid_out_as_layout_lays_it_out() {
         .map(|word| u64::from_le_bytes(*word))
         .collect();
     assert_eq!((status, back, text), (0, sent, strings));
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn a_scene_with_a_preedit_published_through_c_is_laid_out_as_layout_lays_it_out() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let document = document_new(TEXT);
+    let scroll = mark(
+        document,
+        &Marker::Anchor(Anchor {
+            offset: 0,
+            bias: Bias::Before,
+        }),
+    );
+    let selection = mark(
+        document,
+        &Marker::Selection(Selection::new(vec![SelectionRange::new(3, 7)], 0).unwrap()),
+    );
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    let wire = WireScene {
+        size: [96, 64],
+        focused: Some(3),
+        echo: "hello".to_owned(),
+        pending: String::new(),
+        preedit: Some("é".to_owned()),
+        title: String::new(),
+        menu: None,
+        views: vec![WireView {
+            id: 3,
+            rect: [0, 0, 96, 64],
+            snapshot: Some(0),
+            scroll: Some(scroll),
+            selections: vec![selection],
+            cursor_shape: 1,
+            cursor_face: "cursor".to_owned(),
+            decorations: vec![(0, 2, "keyword".to_owned())],
+            status: vec![WireField {
+                text: "NORMAL".to_owned(),
+                face: "mode".to_owned(),
+                ..WireField::default()
+            }],
+            status_face: None,
+            padding: Padding::default(),
+            blocks: vec![],
+            marks: vec![],
+            stops: vec![],
+            folds: vec![],
+            indents: vec![],
+        }],
+        echo_padding: 0,
+        faces: None,
+        dividers: Vec::new(),
+    };
+    let (words, strings) = wire.encode();
+    assert!(publish(display, &words, &strings, &[snapshot]));
+    let mut layout = Layout::new(CellShaper::new(8.0, 16.0));
+    let direct = layout.frame(&Scene {
+        preedit: Some("é".to_owned()),
+        ..scene_directly()
+    });
+    let without = Layout::new(CellShaper::new(8.0, 16.0)).frame(&scene_directly());
+    // The preedit reached layout: the frame is not the one with none.
+    assert_ne!(direct.describe(), without.describe());
+    assert_eq!(frame_text(display), direct.describe());
     // SAFETY: each handle is live and freed once.
     unsafe {
         editor_ffi_snapshot_free(snapshot);

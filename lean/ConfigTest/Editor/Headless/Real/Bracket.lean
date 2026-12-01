@@ -36,6 +36,14 @@ no thread to join.
   pins the flag;
 - a stepped stage refuses a stage over the library's services, and a real
   host a stepped stage: wiring only, two refusals and no ordering.
+
+Each check's real host, which calls `Headless.withHost`, `withHostEnding`
+or a run over them directly, sits inside the linked kit's bracket of the
+library's editor queue (`leavingLibraryQueueReal`, over the host's own
+sources, `hostSources`), as the kit's own real hosts do: what its loop's
+end leaves there, its cancelled jobs' wake-ups and the requests a host
+whose loop failed to start never took, is taken off the queue, so the next
+real host starts on an empty one.
 -/
 
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
@@ -66,13 +74,15 @@ def bracketChecks (context : Context) : List Check :=
         let entered ← IO.Promise.new
         let finished ←
           holdingUntil fun hold letGo => do
-              Headless.withHost (heldAtCommands stage hold entered) (guard := heldAtOnce) (hung :=
-                  fun line => do
-                  said.modify (·.push line)
-                  letGo) fun host => do
-                  kept.set (some host.thread)
-                  host.send .show
-                  discard <| Job.awaitWithin hangGuard entered.result?
+              discard <|
+                  leavingLibraryQueueReal (hostSources stage.collaborators) <|
+                  Headless.withHost (heldAtCommands stage hold entered) (guard := heldAtOnce)
+                    (hung := fun line => do
+                    said.modify (·.push line)
+                    letGo) fun host => do
+                    kept.set (some host.thread)
+                    host.send .show
+                    discard <| Job.awaitWithin hangGuard entered.result?
               match ← kept.get with
               | some thread =>
                 IO.hasFinished thread
@@ -97,14 +107,16 @@ def bracketChecks (context : Context) : List Check :=
           holdingUntil fun hold letGo => do
               let thrown ←
                 try
-                  Headless.withHost (heldAtCommands stage hold entered) (guard := heldAtOnce)
-                      (hung := fun line => do
-                      said.modify (·.push line)
-                      letGo) fun host => do
-                      kept.set (some host.thread)
-                      host.send .show
-                      discard <| Job.awaitWithin hangGuard entered.result?
-                      throw (IO.userError "the body broke")
+                  discard <|
+                      leavingLibraryQueueReal (α := Unit) (hostSources stage.collaborators) <|
+                      Headless.withHost (heldAtCommands stage hold entered) (guard := heldAtOnce)
+                        (hung := fun line => do
+                        said.modify (·.push line)
+                        letGo) fun host => do
+                        kept.set (some host.thread)
+                        host.send .show
+                        discard <| Job.awaitWithin hangGuard entered.result?
+                        throw (IO.userError "the body broke")
                   pure none
                 catch error =>
                   pure (some (toString error))
@@ -127,7 +139,9 @@ def bracketChecks (context : Context) : List Check :=
           { stage.collaborators with display := fun _ => throw (IO.userError "no display here") }
         let thrown ←
           try
-            Headless.withHost broken fun _ => pure ()
+            discard <|
+                leavingLibraryQueueReal (hostSources broken) <|
+                Headless.withHost broken fun _ => pure ()
             pure none
           catch error =>
             pure (some (toString error))
@@ -138,7 +152,9 @@ def bracketChecks (context : Context) : List Check :=
         let stage ← Stage.new context context.elaborator (memorySource [])
         let broken :=
           { stage.collaborators with display := fun _ => throw (IO.userError "no display here") }
-        let (answered, ended) ← Headless.withHostEnding broken fun _ => pure 7
+        let ((answered, ended), _) ←
+          leavingLibraryQueueReal (hostSources broken) <|
+              Headless.withHostEnding broken fun _ => pure 7
         let error :=
           match ended with
           | .error error => some (toString error)
@@ -157,12 +173,13 @@ def bracketChecks (context : Context) : List Check :=
             return none
           catch error =>
             return some (toString error)
-        let ((asked, settledSaid), _) ←
-          Headless.withHostEnding broken fun host => do
-              let session : Session := (RealSession.ofStage host "/" stage)
-              let asked ← thrown (session.ask [.show])
-              let settledSaid ← thrown (discard <| settled host)
-              return (asked, settledSaid)
+        let (((asked, settledSaid), _), _) ←
+          leavingLibraryQueueReal (hostSources broken) <|
+              Headless.withHostEnding broken fun host => do
+                let session : Session := (RealSession.ofStage host "/" stage)
+                let asked ← thrown (session.ask [.show])
+                let settledSaid ← thrown (discard <| settled host)
+                return (asked, settledSaid)
         let ended (said : Option String) : Bool :=
           said.any fun text =>
             !text.startsWith "a hang" && (text.splitOn "ended").length > 1 &&
@@ -179,17 +196,19 @@ def bracketChecks (context : Context) : List Check :=
           -- The loop's end waits for an elaboration it has just let go,
           -- which takes as long as the machine takes: its guard is the
           -- checks' hang guard, and a hang said fails the check.
-          let held ←
-            Headless.withHost
-                { stage.collaborators with
-                  endWaits := fun what => do
-                    waited.modify (·.push what)
-                    gate.open }
-                (guard := hangGuard) (hung := fun line => hung.modify (·.push line)) fun host => do
-                host.send .reload
-                -- The reload is inside the elaboration of the held file when
-                -- the body returns.
-                return (← Job.awaitWithin hangGuard gate.arrived.result?).isSome
+          let (held, _) ←
+            leavingLibraryQueueReal (hostSources stage.collaborators) <|
+                Headless.withHost
+                  { stage.collaborators with
+                    endWaits := fun what => do
+                      waited.modify (·.push what)
+                      gate.open }
+                  (guard := hangGuard) (hung := fun line => hung.modify (·.push line)) fun host =>
+                  do
+                  host.send .reload
+                  -- The reload is inside the elaboration of the held file when
+                  -- the body returns.
+                  return (← Job.awaitWithin hangGuard gate.arrived.result?).isSome
           let inProgress ← gate.inProgress.get
           let waited ← waited.get
           let hung ← hung.get
@@ -210,28 +229,33 @@ def bracketChecks (context : Context) : List Check :=
           let order ← IO.mkRef #[]
           let said ← IO.mkRef (#[] : Array String)
           let left ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
-          let thrown ←
-            holdingUntil fun hold letGo => do
+          -- The bracket of the queue spans the abandoned loop's end: its
+          -- job's wake-up is posted as that loop ends, after the wait below.
+          let (thrown, _) ←
+            leavingLibraryQueueReal (hostSources stage.collaborators) do
                 let thrown ←
-                  try
-                    withdrawingHeld stage hold withdrew order fun collaborators =>
-                        Headless.withHost collaborators (guard := heldAtOnce) (grace :=
-                          some heldAtOnce) (hung := fun line => said.modify (·.push line))
-                          (abandoned := fun task => left.set (some task)) fun host => do
-                          host.send .reload
-                          unless ← settled host do
-                            throw (IO.userError "the reload did not settle")
-                          host.send (.spawn "count")
-                          unless ← settled host do
-                            throw (IO.userError "the spawn did not settle")
-                    pure none
-                  catch error =>
-                    pure (some (toString error))
-                letGo
+                  holdingUntil fun hold letGo => do
+                      let thrown ←
+                        try
+                          withdrawingHeld stage hold withdrew order fun collaborators =>
+                              Headless.withHost collaborators (guard := heldAtOnce) (grace :=
+                                some heldAtOnce) (hung := fun line => said.modify (·.push line))
+                                (abandoned := fun task => left.set (some task)) fun host => do
+                                host.send .reload
+                                unless ← settled host do
+                                  throw (IO.userError "the reload did not settle")
+                                host.send (.spawn "count")
+                                unless ← settled host do
+                                  throw (IO.userError "the spawn did not settle")
+                          pure none
+                        catch error =>
+                          pure (some (toString error))
+                      letGo
+                      return thrown
+                if let some task← left.get then
+                  discard <| IO.wait task
                 return thrown
           let abandoned := (← left.get).isSome
-          if let some task← left.get then
-            discard <| IO.wait task
           let said ← said.get
           saw
               (thrown.any
@@ -271,9 +295,11 @@ def bracketChecks (context : Context) : List Check :=
             loopStarted := do
               stage.collaborators.loopStarted
               threads.modify (·.push (← IO.getTID)) }
-        Headless.withHost counted (guard := hangGuard) (grace := some hangGuard) fun host => do
-            host.send .show
-            discard <| host.await hangGuard
+        discard <|
+            leavingLibraryQueueReal (hostSources stage.collaborators) <|
+            Headless.withHost counted (guard := hangGuard) (grace := some hangGuard) fun host => do
+              host.send .show
+              discard <| host.await hangGuard
         let started ← threads.get
         let mine ← IO.getTID
         let before ← context.realLoops.get

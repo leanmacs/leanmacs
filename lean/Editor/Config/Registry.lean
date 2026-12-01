@@ -86,6 +86,14 @@ leader moves every binding written with it, and every mode's suffix
 - otherwise, what it binds a key bound to a command name to
   (`InputScheme.command`).
 
+A binding of a vocabulary motion (`KeyBinding.motion`, made by
+`bindMotion`) is bound to what the scheme binds a motion's key to
+(`InputScheme.motion`), given its states, under a leader or not; the
+scheme answers none when it composes no motions, and `keymapOf` then
+leaves the binding out, so under the test scheme such keys are unbound. It
+is in no prompt category, is compared with every other binding for being
+bound twice, and is never a menu item's key equivalent (`keyEquivalent?`).
+
 **A binding may hold in one prompt category alone** (`KeyBinding.category`,
 `bindKey … (category := some "<category>")`). Such a binding is left out of
 the global keymap (`keymap`) and held in its category's keymap
@@ -130,7 +138,7 @@ key equivalent with no Command would take a plain key from typing, and a
 named key has none). So config's binding is shown over a package's, a
 sequence config binds to another command shows for that one, and a
 command bound only to a longer sequence, a named key or a chord without
-the system key shows none. A chord one of the menu's system items already
+the system key shows none, and neither does a motion's binding. A chord one of the menu's system items already
 shows (`s-q` Quit, `s-h` Hide, `M-s-h` Hide Others) is skipped: AppKit
 matches the system item first, so the command would never run by it, and
 the command shows its next chord, or none. Mode-local bindings, a prompt
@@ -509,7 +517,8 @@ structure JobEntry where
   /-- The job. -/
   registration : JobRegistration
 
-/-- A key sequence bound to a command's name. -/
+/-- A key sequence bound to a command's name, or to a vocabulary motion's
+(`motion`). -/
 structure KeyBinding where
   /-- The keys, in order, as written: chords, and `<leader>` and
   `<localleader>` in place, expanded when the registry makes its
@@ -527,6 +536,10 @@ structure KeyBinding where
   /-- The prompt category whose minibuffer the binding holds in
   (`categoryKeymap`); none for a binding of the global keymap. -/
   category : Option String := none
+  /-- Whether `command` names a vocabulary motion, not a command
+  (`bindMotion`): the keys are bound to what the scheme binds a motion's
+  key to (`InputScheme.motion`), and are no menu item's key equivalent. -/
+  motion : Bool := false
   deriving DecidableEq, Repr
 
 /-- The binding of the keys `keys`, as chords, to the command called
@@ -1087,32 +1100,38 @@ def prefixName? (registry : Registry) (scheme : InputScheme) (keys : List Key) :
     (·.prefixName.name)
 
 /-- What `binding` is bound to under `scheme`, with `leaders` in force, and
-its expanded keys: in the binding's states when it names any, as a mode's
-key when the expanded keys begin with the leader or the localleader, and as
-a command otherwise ("Key bindings", in the module docs). -/
+its expanded keys: a motion's binding as the scheme binds a motion's key,
+with its states; otherwise in the binding's states when it names any, as a
+mode's key when the expanded keys begin with the leader or the localleader,
+and as a command otherwise ("What a binding is bound to", in the module
+docs). `none` for a motion's binding under a scheme that composes no
+motions. -/
 def bound (scheme : InputScheme) (leaders : Key.Leaders) (binding : KeyBinding) :
-    List Key × scheme.Binding :=
+    Option (List Key × scheme.Binding) :=
   let keys := Key.expand leaders binding.keys
   let underLeader :=
     [leaders.leader, leaders.localLeader].any fun leader =>
       !leader.isEmpty && leader.isPrefixOf keys
   let command := binding.command
-  let bound :=
-    if !binding.states.isEmpty then scheme.stateCommand binding.states command
-    else if underLeader then scheme.modeCommand command else scheme.command command
-  (keys, bound)
+  if binding.motion then (scheme.motion binding.states command).map (keys, ·)
+  else
+    let bound :=
+      if !binding.states.isEmpty then scheme.stateCommand binding.states command
+      else if underLeader then scheme.modeCommand command else scheme.command command
+    some (keys, bound)
 
 /-- The keymap of every owner's bindings of the prompt category `category`
 (`none` for the global keymap) for `scheme`, each bound as `bound` says,
 oldest first, so of two owners that bind one sequence the later owner's is
-the keymap's. A binding's description is on its entry. -/
+the keymap's; a binding the scheme binds to nothing (`bound` is `none`) is
+left out. A binding's description is on its entry. -/
 def keymapOf (registry : Registry) (scheme : InputScheme) (category : Option String) :
     Keymap scheme.Binding :=
   let leaders := registry.leaders scheme
   Keymap.ofDescribed
-    ((registry.bindings.toList.filter (·.binding.category == category)).map fun entry =>
-      let (keys, bound) := bound scheme leaders entry.binding
-      (keys, bound, entry.binding.desc))
+    ((registry.bindings.toList.filter (·.binding.category == category)).filterMap fun entry =>
+      (bound scheme leaders entry.binding).map fun (keys, bound) =>
+        (keys, bound, entry.binding.desc))
 
 /-- The keymap of every owner's bindings for `scheme` that are in no prompt
 category: each key sequence, expanded against the leaders in force, bound
@@ -1137,13 +1156,15 @@ def categoryKeymap (registry : Registry) (scheme : InputScheme) (category : Stri
 last chord the bindings bind to it alone that is one character with the
 system key held and is none of `taken`, the keys the menu's system items
 already show ("Key bindings", in the module docs); `none` when no binding
-is such a chord. A binding written with a placeholder is not looked at. -/
+is such a chord. A binding written with a placeholder, and a motion's
+binding, are not looked at. -/
 def keyEquivalent? (registry : Registry) (command : String) (taken : List KeyEquivalent := []) :
     Option KeyEquivalent :=
   let keymap : Keymap String :=
     Keymap.ofList
-      ((registry.bindings.toList.filter (·.binding.category.isNone)).filterMap fun entry =>
-        (Key.Stroke.keys? entry.binding.keys).map (·, entry.binding.command))
+      ((registry.bindings.toList.filter fun entry =>
+            entry.binding.category.isNone && !entry.binding.motion).filterMap
+        fun entry => (Key.Stroke.keys? entry.binding.keys).map (·, entry.binding.command))
   (keymap.keysFor (· == command)).reverse.findSome? fun
     | [chord] =>
       match chord.logical, chord.modifiers.superKey with
@@ -1484,6 +1505,10 @@ accepted names at most one (`theme`). -/
   one is refused, so a `setup` that is accepted sets at most one
   (`keyHintDelay`). -/
   keyHintDelays : Array Completion.Keys.Delay := #[]
+  /-- The wheel's rows per notch `setup` set (`wheelRows`), in order: more
+  than one is refused, so a `setup` that is accepted sets at most one
+  (`wheelRows`). -/
+  wheelRowsSet : Array Nat := #[]
   /-- The layouts `setup` chose (`layout`), in order: more than one is
   refused, so a `setup` that is accepted chooses at most one (`layout`). -/
   layouts : Array Layout := #[]
@@ -1573,6 +1598,15 @@ def keyHintDelay (collected : Registrations) : Option Completion.Keys.Delay :=
 def keyHintDelayTwice : String :=
   "the key hint delay is set twice"
 
+/-- The wheel's rows per notch a `setup` set, if it set them. -/
+def wheelRows (collected : Registrations) : Option Nat :=
+  collected.wheelRowsSet[0]?
+
+/-- What a `setup` that sets the wheel's rows per notch twice is refused
+with. -/
+def wheelRowsTwice : String :=
+  "the wheel's rows per notch are set twice"
+
 /-- The layout a `setup` chose, if it chose one. -/
 def layout (collected : Registrations) : Option Layout :=
   collected.layouts[0]?
@@ -1650,6 +1684,12 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
       { collected with
         bindings :=
           collected.bindings.push { keys := chordStrokes keys, command, states, desc, category } })
+  | .bindMotion keys motion states desc, collected =>
+    ((),
+      { collected with
+        bindings :=
+          collected.bindings.push
+            { keys := chordStrokes keys, command := motion, states, desc, motion := true } })
   | .prefixName keys name, collected =>
     ((),
       { collected with
@@ -1673,6 +1713,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with framePaddings := collected.framePaddings.push points })
   | .keyHintDelay delay, collected =>
     ((), { collected with keyHintDelays := collected.keyHintDelays.push delay })
+  | .wheelRows rows, collected =>
+    ((), { collected with wheelRowsSet := collected.wheelRowsSet.push rows })
   | .layout chosen, collected => ((), { collected with layouts := collected.layouts.push chosen })
   | .tabBar shown, collected => ((), { collected with tabBars := collected.tabBars.push shown })
   | .titleBar style, collected =>
@@ -1845,6 +1887,8 @@ def problem? (collected : Registrations) : Option String := do
     return "the frame padding is set twice"
   if collected.keyHintDelays.size > 1 then
     return keyHintDelayTwice
+  if collected.wheelRowsSet.size > 1 then
+    return wheelRowsTwice
   if collected.layouts.size > 1 then
     return "the layout is chosen twice"
   if collected.tabBars.size > 1 then
@@ -1871,7 +1915,8 @@ def problem? (collected : Registrations) : Option String := do
     return localLeaderTwice
   for binding in collected.bindings do
     if binding.keys.isEmpty then
-      return boundToNoKeys binding.command
+      return if binding.motion then motionBoundToNoKeys binding.command
+        else boundToNoKeys binding.command
   if let some (category, keys) :=
       repeated? (collected.bindings.map fun binding => (binding.category, binding.keys)) then
     match category with

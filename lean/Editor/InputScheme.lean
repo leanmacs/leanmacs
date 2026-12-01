@@ -61,7 +61,18 @@ Which keys print text is the same for every scheme (`Key.printed?`): a
 scheme that yields a self-insert for an unbound key asks it what the key
 prints. Which keys are modifiers by themselves is too (`Key.isModifier`):
 whoever steps a scheme does not step one, so a scheme never sees the press
-of Shift that comes before a shifted key.
+of Shift that comes before a shifted key. Whether a key is a pointer press
+is the same for every scheme too (`Key.isPrimaryPress`): the loop steps a
+primary press as the key `<PrimaryPress>`, for the view under the pointer,
+by `step` as any key is (`Editor/Event.lean`, "The pointer as a key";
+`Editor/Loop.lean`, "A pointer press"), and a scheme that treats it apart,
+as the Vim scheme begins afresh at one, reads it here. A scheme that binds
+it reads the position under the pointer from the command's call
+(`Call.pressedAt`), never from the key. So is whether a key is a wheel
+(`Key.isWheel`): the loop steps a wheel as `<WheelDown>` or `<WheelUp>`
+for the view under the pointer (`Editor/Loop.lean`, "A wheel"), and a
+scheme that binds one reads the rows it turned from the command's call
+(`Call.wheelRows`), never from the key.
 
 A scheme also says what a key bound to a command name is (`command`): the
 binding, of its own type, that runs the command of that name. So whoever
@@ -139,7 +150,7 @@ type, which the core does not know
 | `shape` | `exclusive` | Whoever places the view's selection: the shape it has |
 | `selecting` | `false` | A command: a motion moves the head and keeps the anchor |
 | `session` | `false` | Whoever sets the boundaries of the history: the view is in an insert session |
-| `takesText` | `true` | Whoever handles a committed text: it is inserted in the view |
+| `takesText` | `true` | Whoever handles a committed text: it is inserted in the view; and the loop's input-method stage, which routes a key to the buffer's method only where the view takes text (`Editor/InputMethod.lean`) |
 
 The defaults are what a scheme that says nothing of a view reports, so a
 scheme with no states of its own, as the test scheme is, leaves the field
@@ -182,7 +193,13 @@ registry binds config's bindings under the leader or the localleader to it
 too, so they do not hold there either. And a scheme says what a key bound
 to hold only in some of its states is bound to (`stateCommand`, given the
 states' names, `SchemeState`), which is `command` for a scheme with no
-states of its own, so such a binding holds everywhere.
+states of its own, so such a binding holds everywhere. A scheme says, too,
+what a key bound to a vocabulary motion is bound to (`motion`, given the
+states' names and the motion's), or that it composes no motions, which is
+the default: such a key is then left out of its keymaps. What the key
+yields is an invocation of the scheme's own move command, which the core
+cannot name, so the scheme contract has no property for it; the Vim
+scheme's checks pin its answer.
 
 A scheme may tune keys for a mode by hand (`tuned`: a mode's name, a key
 sequence and a binding of its own type), which the mode's keymaps consult
@@ -320,6 +337,14 @@ structure InputScheme where
   own. Completing a sequence bound to it yields an invocation of that
   command. -/
   stateCommand : List String → String → Binding := fun _ name => command name
+  /-- The binding a key bound to the vocabulary motion of this name
+  (`bindMotion`, `Editor/Vocabulary.lean`, "A motion may be contributed")
+  is bound to, holding only in the scheme's states of these names, or
+  wherever the scheme holds a motion's key when none are named; `none` for
+  a scheme that composes no motions, under which the key is unbound.
+  Completing a sequence bound to it yields an invocation of the scheme's
+  own move command, which the core cannot name. -/
+  motion : List String → String → Option Binding := fun _ _ => none
   /-- The scheme's own keymaps, in precedence order (the Vim scheme's are
   every state's): what a mode's hand-tuned key is checked against for
   shadowing. -/
@@ -447,6 +472,20 @@ def Key.isModifier (key : Key) : Bool :=
   match key.logical with
   | .named named => Key.modifierNames.contains named.name
   | _ => false
+
+/-- Whether `key` is a press of the pointer's primary button: its logical
+key is `<PrimaryPress>` (`NamedKey.primaryPress`), whatever modifiers are
+held with it. It is the key's own, so every scheme that treats a press apart
+reads it here. -/
+def Key.isPrimaryPress (key : Key) : Bool :=
+  key.logical == .named .primaryPress
+
+/-- Whether `key` is a wheel's: its logical key is `<WheelDown>` or
+`<WheelUp>` (`NamedKey.wheelDown`, `NamedKey.wheelUp`), whatever modifiers
+are held with it. It is the key's own, so every scheme that treats a wheel
+apart reads it here. -/
+def Key.isWheel (key : Key) : Bool :=
+  key.logical == .named .wheelDown || key.logical == .named .wheelUp
 
 /-- Steps `scheme` from `state` through `keys`, each a key for `view`: the
 state it is left in, and what each key yielded, one entry a key, in order. -/

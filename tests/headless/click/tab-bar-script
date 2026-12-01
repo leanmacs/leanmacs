@@ -1,0 +1,27 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `config/`. It shows that a press on the tab bar's view
+# changes nothing: the bar is no window. What it prints must be exactly
+# `expected`. It touches no file.
+
+reload
+settle
+
+# A frame of 640 by 480.
+resize 640 480
+
+# `C-w c` makes a second tab, view 1 alone in the tiled area, now 640 by
+# 448, and the tab bar's view, view 2, at 0,448 640x16, as in
+# `tests/headless/tabs`. `hello` is typed in it, and `<Escape>` leaves the
+# cursor on the `o`, at 4.
+key w KeyW control
+key c KeyC -
+key i KeyI -
+commit hello
+key <Escape> Escape -
+scene
+
+# A press inside the tab bar's view, below view 1's second column: the
+# scene is as it was, the cursor still at 4.
+pointer press primary 20 455 -
+scene

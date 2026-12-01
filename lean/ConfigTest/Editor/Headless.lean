@@ -1172,6 +1172,14 @@ def jobChecks (context : Context) : List Check :=
           scriptedIndexed #[.working, .settled] { indexing := true, background := 0 } none
         saw (answer == .working && asked == #["indexed"]) s!"answer={repr answer} asked={asked}" },
     { name :=
+        "key SPC Space - names the character key \" \", as the notation writes Space, and key <Space> Space - still names the named key Space"
+      run :=
+        pure
+          ((Headless.script "key SPC Space -\nkey <Space> Space -\n").toOption ==
+            some
+              #[⟨1, .key { logical := .character " ", physical := .code "Space" }⟩,
+                ⟨2, .key { logical := .named ⟨"Space"⟩, physical := .code "Space" }⟩]) },
+    { name :=
         "spawn, join and installed are directives of a script, join, restarted and indexed with an optional patience in seconds, a spawn with no name, an installed with anything after it and a patience that is no number are refused, the error message of a line that is no directive lists installed, and a join that ran out is described with its line"
       run :=
         let refusal (text : String) : String :=
@@ -1563,6 +1571,67 @@ wait 2" with
             match Headless.script "scene\nwait 2" with
             | .error message => (message.splitOn "advance <milliseconds>").length == 2
             | .ok _ => false },
+    { name :=
+        "a pointer directive is an action, a button, two whole numbers of pixels and the modifiers, with its line's number; a wheel, a coordinate that is no number and a modifier that is none are refused with what each expects, and the error message of a line that is no directive lists it"
+      run :=
+        let refusal (line : String) : String :=
+          match Headless.script ("scene\n" ++ line) with
+          | .error message => message
+          | .ok _ => ""
+        let pointer : Pointer :=
+          { action := .press, x := 28.0, y := 16.0, button := some .primary
+            modifiers := { control := true } }
+        pure <|
+          (Headless.script "scene\npointer press primary 28 16 control\n").toOption ==
+              some #[⟨1, .request .scene⟩, ⟨2, .pointer pointer⟩] &&
+            (Headless.script
+                  "pointer release secondary 1 2 -\npointer drag 7 3 4 shift+alt\n").toOption ==
+              some
+                #[⟨1,
+                    .pointer { action := .release, x := 1.0, y := 2.0, button := some .secondary }⟩,
+                  ⟨2,
+                    .pointer
+                      { action := .drag, x := 3.0, y := 4.0, button := some (.other 7)
+                        modifiers := { shift := true, alt := true } }⟩] &&
+            (refusal "pointer wheel primary 1 2 -").startsWith "line 2: " &&
+            ((refusal "pointer wheel primary 1 2 -").splitOn "press, drag or release").length ==
+              2 &&
+            ((refusal "pointer press primary x 2 -").splitOn "whole number").length == 2 &&
+            ((refusal "pointer press primary 1 2 meta").splitOn "not a modifier").length == 2 &&
+            ((refusal "pointer press primary 1 2").splitOn "expected pointer <action>").length ==
+              2 &&
+            ((refusal "wait 2").splitOn "pointer <action> <button> <x> <y> <modifiers>").length ==
+              2 },
+    { name :=
+        "a wheel directive is lines or pixels, two signed decimals, two whole numbers of pixels and the modifiers, read as a pointer event with no button; a unit that is neither, a delta that is no number and a modifier that is none are refused with what each expects, a pointer wheel names the wheel directive, and the error message of a line that is no directive lists it"
+      run :=
+        let refusal (line : String) : String :=
+          match Headless.script ("scene\n" ++ line) with
+          | .error message => message
+          | .ok _ => ""
+        let wheel (delta : WheelDelta) (x y : Float) (modifiers : Modifiers := {}) :
+          Headless.Directive := .pointer { action := .wheel delta, x, y, button := none, modifiers }
+        pure <|
+          (Headless.script
+                  "wheel lines 0 -1 100 50 -\nwheel pixels 0 -2.5 100 50 control\nwheel lines 1.25 3 0 0 -\n").toOption ==
+              some
+                #[⟨1, wheel (.lines 0.0 (-1.0)) 100.0 50.0⟩,
+                  ⟨2, wheel (.pixels 0.0 (-2.5)) 100.0 50.0 { control := true }⟩,
+                  ⟨3, wheel (.lines 1.25 3.0) 0.0 0.0⟩] &&
+            (refusal "wheel inches 0 -1 100 50 -").startsWith "line 2: " &&
+            ((refusal "wheel inches 0 -1 100 50 -").splitOn "expected lines or pixels").length ==
+              2 &&
+            ((refusal "wheel lines 0 down 100 50 -").splitOn "signed decimal").length == 2 &&
+            ((refusal "wheel lines 0 1. 100 50 -").splitOn "signed decimal").length == 2 &&
+            ((refusal "wheel lines 0 -1 100 50 meta").splitOn "not a modifier").length == 2 &&
+            ((refusal "wheel lines 0 -1 100 -5 -").splitOn "whole number").length == 2 &&
+            ((refusal "wheel lines 0 -1").splitOn
+                  "expected wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>").length ==
+              2 &&
+            ((refusal "pointer wheel primary 1 2 -").splitOn "the wheel directive").length == 2 &&
+            ((refusal "wait 2").splitOn
+                  "wheel <lines|pixels> <dx> <dy> <x> <y> <modifiers>").length ==
+              2 },
     {
       name :=
         "a script is one directive a line, each with its line number, and blank lines and comments are skipped",

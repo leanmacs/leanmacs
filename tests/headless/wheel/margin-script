@@ -1,0 +1,99 @@
+# The script the fixture harness runs stepped (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "How the gate runs a fixture") against
+# the config in `margin-config/`, which binds `<F5>` to a command that sets
+# the scroll margin to two rows. It shows a wheel that scrolls a view until
+# its cursor would leave the top margin, which pulls the cursor down to stay
+# inside it: in the focused view, and then in the unfocused view of a split,
+# the focus staying where it was. What it prints must be exactly
+# `margin-expected`. It touches no file.
+
+reload
+settle
+
+# The geometry of `script`: a frame of 640 by 208, whose one view is 0,0
+# 640x192 and shows ten rows; row k of the text starts at 3k for k under 10.
+resize 640 208
+
+# The scroll margin is two rows from here on.
+key <F5> F5 -
+
+# Twenty lines, `l0` to `l19`, with no final line feed, `<Escape>` and
+# `g g`: the cursor and the anchor are at 0.
+key i KeyI -
+commit l0
+key <Enter> Enter -
+commit l1
+key <Enter> Enter -
+commit l2
+key <Enter> Enter -
+commit l3
+key <Enter> Enter -
+commit l4
+key <Enter> Enter -
+commit l5
+key <Enter> Enter -
+commit l6
+key <Enter> Enter -
+commit l7
+key <Enter> Enter -
+commit l8
+key <Enter> Enter -
+commit l9
+key <Enter> Enter -
+commit l10
+key <Enter> Enter -
+commit l11
+key <Enter> Enter -
+commit l12
+key <Enter> Enter -
+commit l13
+key <Enter> Enter -
+commit l14
+key <Enter> Enter -
+commit l15
+key <Enter> Enter -
+commit l16
+key <Enter> Enter -
+commit l17
+key <Enter> Enter -
+commit l18
+key <Enter> Enter -
+commit l19
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+scene
+
+# A notch down over the focused view: the anchor moves three rows, to `l3`
+# at 9, and the cursor, which would be above the top margin, is pulled to
+# the third row shown, `l5` at 15. Without the pull the follow would have
+# put the anchor back at 0.
+wheel lines 0 -1 100 50 -
+scene
+
+# `g g`: the cursor is at 0, and the follow brings the anchor back to 0.
+key g KeyG -
+key g KeyG -
+scene
+
+# Five lines down, the cursor on `l5` at 15, which holds the margin, and
+# `C-w v`: view 0 is at 0,0 318x192 and view 1, focused, at 320,0 320x192.
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key j KeyJ -
+key w KeyW control
+key v KeyV -
+scene
+
+# A notch down over the unfocused view 0: its anchor moves to `l3` at 9,
+# and its cursor, on the third row shown, holds the margin and stays.
+wheel lines 0 -1 100 50 -
+scene
+
+# Another: the anchor moves to `l6` at 18, and the cursor, which would be
+# above the view, is pulled to the third row shown, `l8` at 24. The focus
+# stays on view 1, which is unchanged.
+wheel lines 0 -1 100 50 -
+scene

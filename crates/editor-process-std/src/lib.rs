@@ -30,6 +30,18 @@
 //! A descendant that leaves the group is not reached: the port's crate docs
 //! have that limit.
 //!
+//! # One spawn at a time
+//!
+//! On macOS std makes a child's pipes with `pipe(2)` and sets each end
+//! close-on-exec after, so a child another thread makes in between inherits
+//! them, and a long-lived one keeps the first child's output open: a run
+//! of the first child then reads to an end that waits for the second. So
+//! every spawn passes one gate of the process ([`hold_spawns`], the module
+//! `gate`), which makes the pipes of one spawn close-on-exec before any
+//! other spawn of this adapter makes a child. A child made elsewhere in
+//! the process, by Lean's own `IO.Process.spawn` or another crate, does
+//! not pass it.
+//!
 //! # Input and SIGPIPE
 //!
 //! A write to a pipe whose read end is closed raises `SIGPIPE`, which ends
@@ -61,6 +73,10 @@
 //! which), `PermissionDenied` is [`RefusalKind::Denied`], and anything else
 //! is [`RefusalKind::Failed`]. The detail is
 //! ``cannot start `<program>` in <directory>: <the error>``.
+
+mod gate;
+
+pub use gate::{SpawnsHeld, hold_spawns};
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -138,9 +154,13 @@ impl Processes for StdProcesses {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        let mut child = std_command
-            .spawn()
-            .map_err(|error| refusal(&error, command))?;
+        // One spawn at a time, so no other child of the process is made
+        // while this one's pipes are not yet close-on-exec (`gate`).
+        let spawned = {
+            let _held = gate::hold_spawns();
+            std_command.spawn()
+        };
+        let mut child = spawned.map_err(|error| refusal(&error, command))?;
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();

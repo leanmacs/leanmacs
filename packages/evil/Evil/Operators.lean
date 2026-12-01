@@ -541,7 +541,9 @@ doubled operator on the last line", in the module docs). A motion that is a
 jump and did not fail records the place the cursor started from in the
 window's jump list (`Jumps.record`), and once the operator has acted gives
 the window back the previous-context mark it had when the cursor is on
-that place (`Jumps.checkPrevious`). -/
+that place (`Jumps.checkPrevious`). The motion is told the resting rule of
+the state the view was in before the operator's key (`Vocabulary.From.rest`).
+-/
 def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.Motion)
     (objects : Array Vocabulary.TextObject) (call : Call) : EditorM Unit := do
   -- A motion's argument, when it has one, is the string after its name.
@@ -578,10 +580,16 @@ def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.
     match kind with
     | "motion" =>
       let some motion := motions.find? (·.name == name) | giveUp (noSuchMotion name)
+      -- The state the view was in before the operator's key, where the
+      -- cursor rests when the operator is cancelled.
+      let cursor :=
+        { call.report with
+          shape := before.shape, selecting := false }
       let taken ←
         motion.taken operator.replaces text
             { head, view := call.target.window.id, buffer := call.target.window.buffer
-              count := if count == 0 then none else some count, argument }
+              count := if count == 0 then none else some count, argument
+              rest := restOf cursor }
       if let some find := taken.find then
         setLastFind find
       if let some search := taken.search then
@@ -590,10 +598,7 @@ def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.
         -- Vim cancels the operator and leaves the cursor where the motion
         -- got to, as the state the view was in before the key has it: the
         -- scheme goes back to that state.
-        let cursor :=
-          { call.report with
-            shape := before.shape, selecting := false }
-        let reached ← rested (restOf cursor) text taken.head
+        let reached ← Vocabulary.rested (restOf cursor) text taken.head
         if reached == head then
           giveUp (taken.said.getD (cannotMove name))
         call.target.select { ranges := #[⟨reached, reached⟩], shape := before.shape }

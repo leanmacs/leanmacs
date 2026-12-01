@@ -106,6 +106,12 @@ the model tests run it with outcomes built by hand
   for the publish after the install (`Headless.Running.keys`), so a reload
   that turns the hints off closes hints that are open. A rejected outcome
   changes none of it.
+- **The wheel's rows per notch follow config.** An install sets the rows in
+  force (`State.wheelRows`) to the ones the config set, or none for the
+  editor's 3 (`Loop.wheelRows`), so a reload that sets none goes back to
+  them. The host hands them to the loop for each step
+  (`Headless.Running.keys`), so they change with no restart. A rejected
+  outcome changes none of it.
 - **The layout follows config.** An install sets the layout in force
   (`State.layout`) to the one the config chose, or none for the editor's
   (`Layout.default`), so a reload that chooses none goes back to it. The
@@ -363,6 +369,10 @@ structure State (β σ : Type) where
   for the editor's own (`Loop.keyHintDelay`): set at every install, so a
   config that sets none goes back to it. -/
   keyHintDelay : Option Completion.Keys.Delay := none
+  /-- The wheel's rows per notch the installed config set (`wheelRows`), or
+  none for the editor's own (`Loop.wheelRows`): set at every install, so a
+  config that sets none goes back to them. -/
+  wheelRows : Option Nat := none
   /-- The layout the installed config chose (`layout`), or none for the
   editor's own (`Layout.default`): set at every install, so a config that
   chooses none goes back to it. -/
@@ -543,6 +553,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
       ({ state with
           themeName, modeLine, framePadding := built.registrations.framePadding
           keyHintDelay := built.registrations.keyHintDelay
+          wheelRows := built.registrations.wheelRows
           layout := built.registrations.layout, tabBar := built.registrations.tabBar
           titleBar := built.registrations.titleBar },
         { number := state.finished, installed := true, diagnostics := outcome.diagnostics ++ lost,

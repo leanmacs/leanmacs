@@ -61,6 +61,11 @@ its own type. -/
 def schemeCommandBinding : Invocation :=
   TestScheme.scheme.command "x"
 
+/-- What the test scheme binds a key bound to the vocabulary motion `m` to,
+in every state and in `visual` alone, at its own type. -/
+def schemeMotionBindings : Option Invocation × Option Invocation :=
+  (TestScheme.scheme.motion [] "m", TestScheme.scheme.motion ["visual"] "m")
+
 /-- The checks of input schemes (`Editor/InputScheme.lean`) on the test
 scheme (`Editor/InputScheme/Test.lean`): what the keys of a bound sequence
 yield, what an unbound key does, which keymap wins, the pending keys, and
@@ -80,8 +85,29 @@ def schemeChecks : List Check :=
               { leader := backslash, localLeader := [charKey "z"] } &&
             TestScheme.scheme.leaders == { leader := keys "C-c", localLeader := keys "C-c" }) },
     { name :=
+        "a key is a pointer press when its logical key is <PrimaryPress>, whatever modifiers are held, and prints nothing; no keyboard key is one"
+      run :=
+        pure
+          (Key.primaryPress.isPrimaryPress &&
+            (Key.primaryPress { control := true }).isPrimaryPress &&
+            Key.primaryPress.printed? == none &&
+            !(keys "a <Escape> C-x <ArrowLeft>").any (·.isPrimaryPress)) },
+    { name :=
+        "a key is a wheel when its logical key is <WheelDown> or <WheelUp>, whatever modifiers are held, and prints nothing; no keyboard key and no press is one"
+      run :=
+        pure
+          (Key.wheelDown.isWheel && Key.wheelUp.isWheel &&
+            (Key.wheelDown { control := true }).isWheel &&
+            Key.wheelDown.printed? == none &&
+            Key.wheelUp.printed? == none &&
+            !Key.primaryPress.isWheel &&
+            !(keys "a <Escape> C-x <ArrowDown>").any (·.isWheel)) },
+    { name :=
         "a scheme that holds no binding to states of its own binds a key given states as it binds one to the command name"
       run := pure (schemeStateBinding == schemeCommandBinding) },
+    { name :=
+        "the test scheme composes no motions: a key bound to a vocabulary motion is bound to nothing under it, given states or not"
+      run := pure (schemeMotionBindings == (none, none)) },
     { name := "every key string the scheme fixtures are written with names keys"
       run := pure (schemeKeyStrings.all fun text => !(keys text).isEmpty) },
     { name :=
