@@ -139,6 +139,16 @@ def projectBufferChecks : List Check :=
                 typed.loop.state.echo == Workspace.ProjectBuffers.noMatch "q" &&
                 ((showing typed).map (·.buffer.name)) == some "a.lean" },
       { name :=
+          "a typed text that is no buffer's name but that the category's style matches with only one of r's buffers, b, shows that buffer when accepted"
+        run :=
+          pure <|
+            match projectsDriver with
+            | none => false
+            | some driver =>
+              let typed := drainedAfter (drainedAfter (opened driver) "C-o v") "b C-o y"
+              ((showing typed).map (·.buffer.name)) == some "b.lean" &&
+                typed.loop.state.prompt.isNone },
+      { name :=
           "criterion 4 on the models: project-buffer-switch, run from a buffer with no workspace and from scratch, says the buffer is in no project and opens no prompt"
         run :=
           pure <|
@@ -165,6 +175,16 @@ def projectBufferChecks : List Check :=
                 (focused.map (·.buffer.file.isNone)) == some true &&
                 (focused.bind (·.text)) ==
                   some "  a.lean  r@main  /r/src/a.lean\n  b.lean  r@feature  /w/src/b.lean\n" },
+      { name :=
+          "project-buffers, run after a character is typed into a.lean, marks a.lean's line + for its unsaved changes and b.lean's with a space"
+        run :=
+          pure <|
+            match projectsDriver with
+            | none => false
+            | some driver =>
+              let listed := drainedAfter (drainedAfter (opened driver) "z") "C-o l"
+              (lists listed)[0]?.bind (bufferText listed) ==
+                some "+ a.lean  r@main  /r/src/a.lean\n  b.lean  r@feature  /w/src/b.lean\n" },
       { name :=
           "project-buffers again, from another buffer of r, replaces the list's text in the same buffer; from q's buffer it makes a list of q's own; from a buffer with no workspace it says the buffer is in no project"
         run :=
