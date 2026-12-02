@@ -12,7 +12,7 @@ over any rectangles.
 
 - **An anchor** (`Floating.Anchor`) is what a float is placed against: the
   frame, centred in the area floats are kept in; a window, centred in that
-  window's rectangle; or a position of a window's buffer, an anchor marker
+  window's rectangle; or a position of a window's buffer, an anchor marker of
   its text, beside which the float goes; or the bottom edge of
   that area, a number of text rows tall, across its full width (a transient
   menu's panel, as magit draws one). An anchor window is a tiled or docked

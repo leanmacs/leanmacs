@@ -2618,7 +2618,12 @@ float is focused when `focus` says (the module docs, "Windows"). The new
 window gets a scroll anchor at the buffer's start and one cursor at its
 start, of the shape the anchor window's selection has, or the focused
 window's for the frame, and a position its anchor marker on the anchor
-window's buffer's text, with the bias `before`. Refused, with no marker
+window's buffer's text, with the bias `before`. A float placed at
+`.bottom rows` ignores `share`: it is docked across the full width of the
+tiled area, `rows` text rows and its status row tall, clamped to the area
+(`Floating.docked`); its cursor's shape is the focused window's, as for
+the frame, and no anchor-window refusal applies to it, since it has no
+anchor window. Refused, with no marker
 made, with `ofMinibuffer` for the minibuffer's buffer, with
 `noSuchBuffer` for a buffer there is none of, with `noSuchWindow` for an
 anchor window that is no tiled or docked window of the frame, and with
