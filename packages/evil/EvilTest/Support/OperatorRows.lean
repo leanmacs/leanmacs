@@ -228,10 +228,12 @@ so what they leave follows from what `y` left:
   fit in 79 columns, as every text the derived rows run on does. `g q`'s
   cursor goes to the first non-blank of the last row the refilled rows
   take; `g w`'s stays on the character it was on before the keys, the
-  `before` row's bar: before the rows, where it was; after them, moved by
-  the change in length; inside them, on the character a refill keeps
-  (`keptByFill`) with as many such characters before it, or on the
-  refilled rows' last character when there is none.
+  `before` row's bar: where it was when the refill changes nothing or the
+  bar is before the rows; after them, moved by the change in length; on a
+  blank row among them, on the same column of the same blank row, the
+  refill keeping each blank row and making none; elsewhere inside them, on
+  the character a refill keeps (`keptByFill`) with as many such characters
+  before it, or on the refilled rows' last character when there is none.
 - **The filter operator** changes no text: the cursor goes to the first
   row's start, and the ex line's prompt holds the rows' range and `!`
   (`Evil.filterRange`). The echo area says nothing: the ex line opened
@@ -293,17 +295,27 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
       if keep then
         let bar := (row.before.toList.findIdx? (· == '|')).getD 0
         let start := rowStart lines first
-        let old := ("\n".intercalate ((lines.drop first).take (last + 1 - first))).toList
+        let oldRows := (lines.drop first).take (last + 1 - first)
+        let old := ("\n".intercalate oldRows).toList
         let new := ("\n".intercalate rows).toList
+        let blankRow (line : String) : Bool := line.all isBlank
         let index :=
-          if bar < start then bar
+          if rows == oldRows || bar < start then bar
           else
             if bar ≥ start + old.length then bar + new.length - old.length
             else
-              let seen := ((old.take (bar - start)).filter keptByFill).length
-              match keptIndex new seen with
-              | some index => start + index
-              | none => start + new.length - 1
+              -- The row of the stretch the bar is on, and its column there.
+              let barRow := ((old.take (bar - start)).filter (· == '\n')).length
+              let column := bar - start - rowStart oldRows barRow
+              let nth := ((oldRows.take barRow).filter blankRow).length
+              let newRow := ((List.range rows.length).filter (blankRow <| rows.getD · ""))[nth]?
+              match blankRow (oldRows.getD barRow ""), newRow with
+              | true, some newRow => start + rowStart rows newRow + column
+              | _, _ =>
+                let seen := ((old.take (bar - start)).filter keptByFill).length
+                match keptIndex new seen with
+                | some index => start + index
+                | none => start + new.length - 1
         barred filled index
       else
         let lastRow := first + rows.length - 1

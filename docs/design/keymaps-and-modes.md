@@ -3257,7 +3257,8 @@ commands"):
   changed; no register is read or written. `gq` leaves the cursor on the
   first non-blank of the last refilled row (evil's `evil-fill-and-move`);
   `gw` leaves it on the character it was on (`evil-fill`'s
-  `save-excursion`). `gqq`, `gqgq`, `gwgw` and their counts are the doubled
+  `save-excursion`), and one on a blank row on the same column of that
+  row, which the fill keeps as it is. `gqq`, `gqgq`, `gwgw` and their counts are the doubled
   forms; `q` is the second key of `gqq` through a pending-only table,
   `formatOperators`.
 - **`!` opens the ex line to filter lines** (`Evil.filter`, the operator
