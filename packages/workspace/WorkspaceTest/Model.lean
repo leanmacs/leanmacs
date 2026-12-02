@@ -158,13 +158,17 @@ them.
   `split`/`split-vertically` opening the finder with nothing made and the
   file accepted in a new tab named `r@main` or a split, the first window
   still showing `q.lean`, a cancel leaving the layout, a word that is no
-  placement said, `C-t`, `C-s` and `C-v` in the open prompt, and
-  `project-switch-tab` in another prompt said and with none asking;
+  placement said, `C-t`, `C-s` and `C-v` in the open prompt, `C-t` on a
+  blank answer closing the prompt and running nothing, and
+  `project-switch-tab` in another prompt said, with none asking, and
+  called with `r` (a trailing word not overriding the tab);
 - `openInChecks`: where a switched-to project's file opens
   (`Workspace/OpenIn.lean`): pure, the placements' words and arguments and
   the refusal's sentence; then `place` on the finder checks' driver: `here`
   making nothing, `tab` a new tab after the asking one, focused and named
-  the label, the first tab unchanged, and `split` and `split-vertically`,
+  the label, the first tab unchanged, and, among three tabs, from a tab
+  before and after the one in view, right after the asking tab with no
+  other renamed; and `split` and `split-vertically`,
   under manual splits, a window above or left of the asking one, focused;
 - `reachChecks`: reaching the workspace at a path the table has no
   answer for (`Workspace/Reach.lean`), with a probe continuation,

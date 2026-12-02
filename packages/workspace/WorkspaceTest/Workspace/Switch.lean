@@ -517,7 +517,38 @@ def projectSwitchChecks : List Check :=
                 (asked.loop.state.prompt.map (·.continuation)) ==
                   some { command := Workspace.Switch.switchName, arguments := [.str "tab"] } &&
                 inNewTab start opened "a.lean" "r@main" "q.lean")
-              s!"echo={refused.loop.state.echo} tabs={repr opened.loop.state.frame.tabs}" }] ++
+              s!"echo={refused.loop.state.echo} tabs={repr opened.loop.state.frame.tabs}" },
+      { name :=
+          "project-switch-tab r, called with no prompt open, opens r's finder with no tab made, and the file accepted opens in a new tab named r@main; a trailing word, as in project-switch-tab r split, does not override the tab"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let finding := ran start ProjectApi.projectSwitchTabName [.str "r"]
+          let opened := after finding "C-o j C-o y"
+          let trailing :=
+            after (ran start ProjectApi.projectSwitchTabName [.str "r", .str "split"]) "C-o j C-o y"
+          saw
+              (FindFileTest.labelOf finding == some "Find file in r@main: " &&
+                finding.loop.state.frame.tabs.size == 1 &&
+                inNewTab start opened "a.lean" "r@main" "q.lean" &&
+                inNewTab start trailing "a.lean" "r@main" "q.lean")
+              s!"label={FindFileTest.labelOf finding} echo={finding.loop.state.echo} tabs={repr opened.loop.state.frame.tabs}" },
+      { name :=
+          "C-t in the open project prompt with nothing typed and no candidate chosen runs nothing, as the accept would: the prompt closes, no job starts, no tab is made, and the window keeps q.lean, focused"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let asked := after start "C-o p"
+          let pressed := (fedTo asked (presses "C-t")).1
+          saw
+              (FindFileTest.labelOf asked == some Workspace.Switch.switchPrompt &&
+                pressed.loop.state.prompt.isNone &&
+                pressed.pending.isEmpty &&
+                sameLayout start pressed &&
+                shownName pressed == some "q.lean" &&
+                (drained pressed).loop.state.prompt.isNone &&
+                sameLayout start (drained pressed))
+              s!"prompt={FindFileTest.labelOf pressed} pending={pressed.pending.map (·.name)} echo={pressed.loop.state.echo}" }] ++
     -- The completion sources' contract over the switch's source, the
     -- workspace feature's shipped value; the core's `sourceContractChecks`
     -- run it over the model and the core's sources.

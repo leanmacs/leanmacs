@@ -22,18 +22,24 @@ open Editor.Workspace
 namespace OpenInTest
 
 /-- The name of the checks' command that makes a place: its arguments are
-a placement's word and the label. -/
+a placement's word, the label, and, optionally, the number of the view to
+make it from. -/
 def placeName : String :=
   "place"
 
 /-- The commands of the checks: the finder checks', and `place`, which runs
-`OpenIn.place` from the window it is called in. -/
+`OpenIn.place` from the view its third argument numbers, or else from the
+window it is called in. -/
 def commands : List (String × Dispatched) :=
   FindFileTest.commands ++
     [(placeName, fun call => do
-        let .str word :: .str label :: _ := call.arguments | throw .badRange
+        let .str word :: .str label :: rest := call.arguments | throw .badRange
         let some openIn := OpenIn.ofWord? word | throw .badRange
-        discard <| openIn.place call.target.window.id label
+        let view :=
+          match rest with
+          | .nat index :: _ => ⟨index⟩
+          | _ => call.target.window.id
+        discard <| openIn.place view label
         return none)]
 
 /-- The finder checks' driver with `commands`, `/m/src/a.txt` open in view 0
@@ -57,6 +63,34 @@ def placed (driver : TestDriver) (openIn : OpenIn) (label : String := "m") : Tes
     (driver.stepped
         (driver.loop.invoke driver.handed
           { command := placeName, arguments := [.str openIn.word, .str label] })).1
+
+/-- `driver` once `place` has run with `openIn` and `label` from the view
+`view`, wherever it stands, and drained. -/
+def placedFrom (driver : TestDriver) (openIn : OpenIn) (label : String) (view : ViewId) :
+    TestDriver :=
+  FindFileTest.drained
+    (driver.stepped
+        (driver.loop.invoke driver.handed
+          { command := placeName, arguments := [.str openIn.word, .str label, .nat view.index] })).1
+
+/-- `placeDriver` with three tabs: the first, then `one` and `two` placed as
+tabs after it in turn, `two` in view. -/
+def threeTabbed : Option TestDriver :=
+  placeDriver.map fun driver => placed (placed driver .tab "one") .tab "two"
+
+/-- `driver` with the tab at `index` in view. -/
+def selecting (driver : TestDriver) (index : Nat) : TestDriver :=
+  { driver with
+    loop :=
+      { driver.loop with state := (EditorState.changeTab (.select index) driver.loop.state).2 } }
+
+/-- The names of the tabs of `driver`, in order. -/
+def tabNames (driver : TestDriver) : Array (Option String) :=
+  driver.loop.state.frame.tabs.map (·.name)
+
+/-- The windows of the tabs of `driver`, in order. -/
+def tabWindows (driver : TestDriver) : Array (Array ViewId) :=
+  driver.loop.state.frame.tabs.map (·.windows)
 
 /-- The name of the buffer the window of `view` shows in `driver`. -/
 def shownIn (driver : TestDriver) (view : ViewId) : Option String :=
@@ -108,6 +142,44 @@ def openInChecks : List Check :=
               (after.tabs[0]?.map (·.name)) == some before.name &&
               shownIn made ⟨0⟩ == some "a.txt")
             s!"tabs={repr after.tabs} index={after.tabIndex} focused={repr focused}" },
+    { name :=
+        "tab from a window of a tab before the one in view opens the new tab right after the asking window's tab, named the label, focused and in view; no other tab is renamed or loses a window"
+      run := do
+        let some driver := threeTabbed | return false
+        let names := tabNames driver
+        let windows := tabWindows driver
+        let made := placedFrom driver .tab "new" ⟨0⟩
+        let after := made.loop.state.frame
+        saw
+            (driver.loop.state.frame.tabIndex == 2 && windows.size == 3 &&
+              names.extract 1 3 == #[some "one", some "two"] &&
+              tabNames made == #[names[0]!, some "new", some "one", some "two"] &&
+              after.tabIndex == 1 &&
+              after.tabOf? after.focused == some 1 &&
+              !windows.flatten.contains after.focused &&
+              tabWindows made == #[windows[0]!, #[after.focused], windows[1]!, windows[2]!] &&
+              shownIn made after.focused == some "a.txt")
+            s!"before={repr names} after={repr (tabNames made)} windows={repr (tabWindows made)} index={after.tabIndex}" },
+    { name :=
+        "tab from a window of a tab after the one in view opens the new tab right after the asking window's tab, named the label, focused and in view; no other tab is renamed or loses a window"
+      run := do
+        let some driver := threeTabbed | return false
+        let driver := selecting driver 0
+        let names := tabNames driver
+        let windows := tabWindows driver
+        let some asking := windows[1]?.bind (·[0]?) | return false
+        let made := placedFrom driver .tab "new" asking
+        let after := made.loop.state.frame
+        saw
+            (driver.loop.state.frame.tabIndex == 0 && windows.size == 3 &&
+              names.extract 1 3 == #[some "one", some "two"] &&
+              tabNames made == #[names[0]!, some "one", some "new", some "two"] &&
+              after.tabIndex == 2 &&
+              after.tabOf? after.focused == some 2 &&
+              !windows.flatten.contains after.focused &&
+              tabWindows made == #[windows[0]!, windows[1]!, #[after.focused], windows[2]!] &&
+              shownIn made after.focused == some "a.txt")
+            s!"before={repr names} after={repr (tabNames made)} windows={repr (tabWindows made)} index={after.tabIndex}" },
     { name :=
         "split, under manual splits, adds one window above the asking one, on the rows, focused and on the asking buffer; the asking window still shows it"
       run := do
