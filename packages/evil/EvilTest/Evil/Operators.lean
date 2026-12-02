@@ -1255,6 +1255,20 @@ feed: the text they leave. -/
 def crlfEdited (contents : String) (head : Nat) (typed : String) : Option String :=
   (evilCrlfDriver contents head).bind fun driver => evilText (evilFed driver typed)
 
+/-- Whether typing `typed` over `fixture` on the plain evil driver leaves the
+buffer's history and modified flag exactly as they were: no node more,
+nothing pending and the buffer not modified, the text shown as `fixture`. -/
+def leavesHistory (fixture typed : String) : Bool :=
+  match evilDriver fixture with
+  | none => false
+  | some driver =>
+    let typedOver := evilFed driver typed
+    let seen (driver : EvilDriver) : Option (Nat × Bool × Bool) :=
+      (driver.loop.state.buffer? ⟨0⟩).map fun buffer =>
+        (buffer.history.nodes.size, buffer.history.pending, buffer.isModified)
+    evilShown typedOver == fixture && seen typedOver == seen driver &&
+      (seen typedOver).map (·.2) == some (false, false)
+
 /-- The checks of evil's case operators, `gU`, `gu` and `g~`
 (`Evil.upcaseOperator`, `Evil.downcaseOperator` and
 `Evil.invertCaseOperator`, `Evil/Operators.lean`), by key, on the plain evil
@@ -1298,7 +1312,15 @@ def evilCaseChecks : List Check :=
       run :=
         pure <|
           crlfEdited "ab\r\ncd\r\nef" 0 "g U j" == some "AB\r\nCD\r\nef" &&
-            crlfEdited "ab\r\ncd" 0 "g U U" == some "AB\r\ncd" }]
+            crlfEdited "ab\r\ncd" 0 "g U U" == some "AB\r\ncd" },
+    { name :=
+        "a case operator that changes no text is no step of the history: g U i w on a word already upper case and g U U in the empty text leave the tree with no node more, nothing pending and the buffer not modified, and a u after a no-op g U i w undoes the g U i w before it"
+      run :=
+        pure <|
+          leavesHistory "foo |BAR" "g U i w" && leavesHistory "|" "g U U" &&
+            (evilDriver "foo |bar").any fun driver =>
+              let again := evilFed driver "g U i w g U i w"
+              evilShown again == "foo |BAR" && evilText (evilFed again "u") == some "foo bar" }]
 
 /-- The checks of evil's shift operators, `>` and `<` (`Evil.shiftRight`,
 `Evil.shiftLeft` and `Evil.shiftedIndent`, `Evil/Operators.lean`), by key,
@@ -1342,6 +1364,14 @@ def evilShiftChecks : List Check :=
         operatorRows
           [.rests "|ab" "\" + > >" "    |ab" asItWas, .givesUp "a\n|b" "2 > >",
             .givesUp "a\n|b\n" "2 < <", .rests "|" "> >" "|" asItWas] },
+    { name :=
+        "a shift operator that changes no text is no step of the history: < < on a line with no indent and > > in the empty text leave the tree with no node more, nothing pending and the buffer not modified, and a u after a no-op < < undoes the change before it"
+      run :=
+        pure <|
+          leavesHistory "|b" "< <" && leavesHistory "|" "> >" &&
+            (evilDriver "|ab").any fun driver =>
+              let deleted := evilFed driver "x < <"
+              evilShown deleted == "|b" && evilText (evilFed deleted "u") == some "ab" },
     { name := "with a tab unit > > indents by one tab and < < removes one"
       run :=
         let tabbed := #[{ modelJsonIndented with indentUnit := .tab }]
