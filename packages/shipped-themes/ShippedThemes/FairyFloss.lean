@@ -154,6 +154,10 @@ a later definition's set attributes are over an earlier one's
 | `vc-status.hash` | lavender | the same | Not covered: shared mapping kept |
 | `vc-status.change` | lemon | the same | Not covered: shared mapping kept |
 | `vc-status.file` | mint | the same | Not covered: shared mapping kept |
+| `transient.key` | pink | the same | Not covered: shared mapping kept |
+| `transient.argument` | added, bold | the same | Not covered: shared mapping kept |
+| `transient.inactive-argument` | lavender | the same | Not covered: shared mapping kept |
+| `transient.value` | mint | the same | Not covered: shared mapping kept |
 | `gutter` | lavender on lineHighlight | + foreground on background | syntax-variables gutter colours; base.less l.8–11 |
 | `search-match` | background on lemon | the same | Atom marks it with a border: shared mapping kept |
 | `review-unexamined` | peach single underline | the same | Not covered: shared mapping kept |

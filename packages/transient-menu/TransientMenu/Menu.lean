@@ -1,22 +1,43 @@
 import Editor.Key.Notation
+import Editor.Scene
 import TransientApi
 
 /-!
-# The transient's menu, as text
+# The transient's menu, as text and faces
 
-What the float of an open transient shows (`render`), pure: the title, then
-each group's title and its rows, each infix's and then each suffix's
-(`infixRow`, `suffixRow`), stacked or side by side ("Two layouts"). A row is indented under its group's title and
+What the float of an open transient shows (`draw`, its text `render` and
+its spans `spans`), pure: the title, then each group's title and its rows,
+each infix's and then each suffix's (`infixRow`, `suffixRow`), stacked or
+side by side ("Two layouts"). A row is indented under its group's title and
 reads its key in key notation (`Key.notations`), padded to the widest key
 of the transient, then its description; an infix's row then reads its
-value, its description padded to the widest infix description:
+argument, its description padded to the widest infix description:
 
-- a switch: `--switch (on)` or `--switch (off)`;
-- an option: `--option=<value>` when it is set, `--option= (unset)` when
-  it is not.
+- a switch: `--switch`, whether it is on or off;
+- an option: `--option=<value>` when it is set, `--option=` when it is
+  not.
 
-The values are text, with no faces of their own: a face is a name of the
-core's vocabulary and every theme's, which this package does not grow.
+Whether an argument is passed is told by its face, as magit tells it, not
+by its text, so a row's text stays the same when its value is toggled.
+
+## Faces
+
+A row is made of pieces (`pieced`), each with a face of the core's
+vocabulary or none, as magit draws a transient:
+
+- a key, of a suffix or an infix, is in `transient.key` (`keyFace`);
+- an infix's argument that is passed, a switch that is on or a set
+  option's `--option=`, is in `transient.argument` (`argumentFace`);
+- one that is not passed, a switch that is off or an unset option's
+  `--option=`, is in `transient.inactive-argument`
+  (`inactiveArgumentFace`);
+- a set option's value is in `transient.value` (`valueFace`).
+
+The title, the groups' titles, the descriptions and the padding have no
+face. A span is a range of bytes of the drawn text (`Drawn`), as a buffer's
+spans are; none covers padding or a line break, and they come in text
+order. Every shipped theme draws the argument's two faces apart; a config
+theme that gives them the same colour draws a switch the same on and off.
 
 ## Two layouts
 
@@ -46,9 +67,51 @@ namespace TransientMenu
 open Editor
 open TransientApi
 
+/-- The face of a suffix's or an infix's key ("Faces", in the module
+docs). -/
+def keyFace : FaceName :=
+  ⟨"transient.key"⟩
+
+/-- The face of an infix's argument that is passed. -/
+def argumentFace : FaceName :=
+  ⟨"transient.argument"⟩
+
+/-- The face of an infix's argument that is not passed. -/
+def inactiveArgumentFace : FaceName :=
+  ⟨"transient.inactive-argument"⟩
+
+/-- The face of a set option's value. -/
+def valueFace : FaceName :=
+  ⟨"transient.value"⟩
+
+/-- The spaces that pad `text` to `width` characters. -/
+def padding (width : Nat) (text : String) : String :=
+  String.ofList (List.replicate (width - text.length) ' ')
+
 /-- `text` padded with spaces to `width` characters. -/
 def padded (width : Nat) (text : String) : String :=
-  text ++ String.ofList (List.replicate (width - text.length) ' ')
+  text ++ padding width text
+
+/-- `spans` moved `offset` bytes on. -/
+def shifted (offset : Nat) (spans : Array Decoration) : Array Decoration :=
+  spans.map fun span =>
+    { span with
+      start := offset + span.start, stop := offset + span.stop }
+
+/-- A row made of `pieces` ("Faces", in the module docs): their texts
+joined, and a span of each piece with a face over its bytes, counted from
+the row's start. -/
+def pieced (pieces : Array (String × Option FaceName)) : String × Array Decoration :=
+  pieces.foldl
+    (fun (text, spans) (piece, face) =>
+      let start := text.utf8ByteSize
+      (text ++ piece,
+        match face with
+        | some face =>
+          if piece.isEmpty then spans
+          else spans.push { start, stop := start + piece.utf8ByteSize, face }
+        | none => spans))
+    ("", #[])
 
 /-- The key string `key` as key notation writes it back: `- s` for `- s`,
 `<Escape>` for `ESC`. A key string that is not keys is written as given. -/
@@ -65,29 +128,41 @@ def keyWidth (t : Transient) : Nat :=
 def descriptionWidth (t : Transient) : Nat :=
   t.infixes.foldl (fun widest declared => max widest declared.description.length) 0
 
-/-- What the menu says of the value of the infix `i` of `t`, `declared`,
-with `chosen` (the module docs). -/
-def valueText (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) : String :=
+/-- The pieces of the argument of the infix `i` of `t`, `declared`, with
+`chosen` (the module docs): the argument in the argument's face when it is
+passed and in the inactive face when it is not, then a set option's value
+in the value's face. -/
+def argumentPieces (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) :
+    Array (String × Option FaceName) :=
   match declared.kind, chosen.value? t i with
-  | .switch, some _ => s!"{declared.argument} (on)"
-  | .switch, none => s!"{declared.argument} (off)"
-  | .option, some value => declared.argument ++ value
-  | .option, none => s!"{declared.argument} (unset)"
+  | .switch, some _ => #[(declared.argument, some argumentFace)]
+  | .option, some value => #[(declared.argument, some argumentFace), (value, some valueFace)]
+  | _, none => #[(declared.argument, some inactiveArgumentFace)]
+
+/-- The pieces that start the row of the key `key` of `t`: the indent, the
+key in the key's face, and its padding. -/
+def keyPieces (t : Transient) (key : String) : Array (String × Option FaceName) :=
+  let text := keyText key
+  #[("  ", none), (text, some keyFace), (padding (keyWidth t) text ++ "  ", none)]
 
 /-- The row of the infix `i` of `t`, `declared`, with `chosen`: its key, its
-description and its value, in columns. -/
-def infixRow (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) : String :=
-  s!"  {padded (keyWidth t) (keyText declared.key)}  " ++
-    s!"{padded (descriptionWidth t) declared.description}  {valueText t chosen i declared}"
+description and its argument, in columns, with their spans. -/
+def infixRow (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) :
+    String × Array Decoration :=
+  pieced <|
+    keyPieces t declared.key ++
+      #[(padded (descriptionWidth t) declared.description ++ "  ", none)] ++
+      argumentPieces t chosen i declared
 
-/-- The row of `suffix` of `t`: its key and its description. -/
-def suffixRow (t : Transient) (suffix : Suffix) : String :=
-  s!"  {padded (keyWidth t) (keyText suffix.key)}  {suffix.description}"
+/-- The row of `suffix` of `t`: its key and its description, with the key's
+span. -/
+def suffixRow (t : Transient) (suffix : Suffix) : String × Array Decoration :=
+  pieced <| keyPieces t suffix.key ++ #[(suffix.description, none)]
 
-/-- The rows of each group of `t` with `chosen`, in order: each infix's and
-then each suffix's, the infixes indexed across the groups in declaration
-order. -/
-def groupRows (t : Transient) (chosen : Chosen) : Array (Array String) :=
+/-- The rows of each group of `t` with `chosen`, with their spans, in order:
+each infix's and then each suffix's, the infixes indexed across the groups
+in declaration order. -/
+def groupRows (t : Transient) (chosen : Chosen) : Array (Array (String × Array Decoration)) :=
   Id.run do
     let mut groups := #[]
     let mut index := 0
@@ -105,36 +180,75 @@ def groupRows (t : Transient) (chosen : Chosen) : Array (Array String) :=
 def trimmedRight (text : String) : String :=
   String.ofList (text.toList.reverse.dropWhile (· == ' ')).reverse
 
-/-- The lines of `t`'s menu stacked: its title, then each group's title and
-rows. -/
-def stackedLines (t : Transient) (chosen : Chosen) : Array String :=
+/-- The line `line` without the spaces it ends with, each of its spans
+stopped at the trimmed text's end and a span left empty dropped. -/
+def trimmedLine (line : String × Array Decoration) : String × Array Decoration :=
+  let text := trimmedRight line.1
+  let size := text.utf8ByteSize
+  (text,
+    line.2.filterMap fun span =>
+      let stop := min span.stop size
+      if span.start < stop then some { span with stop } else none)
+
+/-- The lines of `t`'s menu stacked, with their spans: its title, then each
+group's title and rows. -/
+def stackedLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
   (t.groups.zip (groupRows t chosen)).foldl
-    (fun lines (group, rows) => lines.push group.title ++ rows) #[t.title]
+    (fun lines (group, rows) => lines.push (group.title, #[]) ++ rows) #[(t.title, #[])]
 
 /-- The lines of `t`'s menu with its groups side by side (the module docs,
-"Two layouts"): its title, the groups' titles on one line, then row `i` of
-every group on line `i + 2`, each group's cell padded to its widest line
-and two spaces, the last unpadded, a group with fewer rows leaving its cell
-blank, and each line's trailing spaces trimmed. -/
-def columnsLines (t : Transient) (chosen : Chosen) : Array String :=
-  let cells := (t.groups.zip (groupRows t chosen)).map fun (group, rows) => #[group.title] ++ rows
+"Two layouts"), with their spans: its title, the groups' titles on one
+line, then row `i` of every group on line `i + 2`, each group's cell padded
+to its widest line and two spaces, the last unpadded, a group with fewer
+rows leaving its cell blank, and each line's trailing spaces trimmed. A
+cell's spans are moved on by the bytes of the cells before it, its padding
+counted in characters as its width is. -/
+def columnsLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
+  let cells :=
+    (t.groups.zip (groupRows t chosen)).map fun (group, rows) => #[(group.title, #[])] ++ rows
   let tallest := cells.foldl (fun tallest cell => max tallest cell.size) 0
   let last := cells.size - 1
-  let line (row : Nat) : String :=
-    trimmedRight <|
-      String.join <|
-        (cells.mapIdx fun index cell =>
-              let text := cell[row]?.getD ""
-              if index == last then text
-            else padded (cell.foldl (fun widest text => max widest text.length) 0 + 2) text).toList
-  (List.range tallest).foldl (fun lines row => lines.push (line row)) #[t.title]
+  let line (row : Nat) : String × Array Decoration :=
+    trimmedLine <|
+      (cells.mapIdx fun index cell =>
+            let (text, spans) := cell[row]?.getD ("", #[])
+            if index == last then (text, spans)
+            else
+              (padded (cell.foldl (fun widest (text, _) => max widest text.length) 0 + 2) text,
+                spans)).foldl
+        (fun (line, lineSpans) (text, spans) =>
+          (line ++ text, lineSpans ++ shifted line.utf8ByteSize spans))
+        ("", #[])
+  (List.range tallest).foldl (fun lines row => lines.push (line row)) #[(t.title, #[])]
 
-/-- What the float of `t` shows with `chosen`: its lines, each ended by a
-line break, stacked by default, or with its groups side by side when
-`columns` says (the module docs, "Two layouts"). -/
-def render (t : Transient) (chosen : Chosen) (columns : Bool := false) : String :=
+/-- The menu drawn: its text and the spans of its faces. -/
+structure Drawn where
+  /-- The text, each line ended by a line break. -/
+  text : String
+  /-- The spans of the faces ("Faces", in the module docs), byte ranges of
+  `text`, in text order. -/
+  spans : Array Decoration
+  deriving DecidableEq, Repr
+
+/-- What the float of `t` shows with `chosen`, drawn: its lines, each ended
+by a line break, stacked by default, or with its groups side by side when
+`columns` says (the module docs, "Two layouts"), and their spans, each line's
+moved on by the bytes of the lines before it. -/
+def draw (t : Transient) (chosen : Chosen) (columns : Bool := false) : Drawn :=
   let lines := if columns then columnsLines t chosen else stackedLines t chosen
-  String.join (lines.toList.map (· ++ "\n"))
+  lines.foldl
+    (fun drawn (line, spans) =>
+      { text := drawn.text ++ line ++ "\n"
+        spans := drawn.spans ++ shifted drawn.text.utf8ByteSize spans })
+    { text := "", spans := #[] }
+
+/-- The text of `draw t chosen columns`. -/
+def render (t : Transient) (chosen : Chosen) (columns : Bool := false) : String :=
+  (draw t chosen columns).text
+
+/-- The spans of `draw t chosen columns`. -/
+def spans (t : Transient) (chosen : Chosen) (columns : Bool := false) : Array Decoration :=
+  (draw t chosen columns).spans
 
 /-- How many lines `render t chosen columns` writes, whatever `chosen`: the
 title and the groups' titles' line and the tallest group's rows side by

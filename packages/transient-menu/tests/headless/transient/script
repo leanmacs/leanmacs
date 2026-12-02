@@ -13,19 +13,23 @@ resize 640 480
 
 # `<F2>` opens the transient: a float docked across the bottom of the frame,
 # the tiled area's full width and as tall as the menu's five lines and its
-# status row, focused, listing each key, its description and its value, the
-# switch off and the option unset. It has one group, so it is drawn stacked.
+# status row, focused, listing each key, its description and its argument,
+# each key in the key face and the switch's and the option's arguments in
+# the inactive face, the switch off and the option unset. It has one group,
+# so it is drawn stacked.
 key <F2> F2 -
 scene
 
-# `- s` toggles the switch: its row reads on.
+# `- s` toggles the switch: its row's text is the same, its argument now in
+# the argument face.
 key - Minus -
 key s KeyS -
 scene
 
 # `- o` asks for the option's value, labelled with its description, the
 # float placed above the minibuffer's strip while the prompt is open; the
-# answer `v` is shown in its row, and the focus is back on the float.
+# answer `v` is shown in its row in the value face, its argument now in the
+# argument face, and the focus is back on the float.
 key - Minus -
 key o KeyO -
 scene
@@ -49,7 +53,8 @@ key s KeyS -
 key <Escape> Escape -
 scene
 
-# Reopened, the switch shows its value from before that opening: on.
+# Reopened, the switch shows its value from before that opening: on, in the
+# argument face.
 key <F2> F2 -
 scene
 

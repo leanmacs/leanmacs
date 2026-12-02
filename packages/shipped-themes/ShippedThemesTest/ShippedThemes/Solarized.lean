@@ -50,11 +50,14 @@ def solarizedChoices (c : ShippedThemes.Solarized.Colours) :
       ("diff.removed", some c.red, some c.base02), ("diff.changed", some c.yellow, some c.base02),
       ("vc-status.branch", some c.blue, none), ("vc-status.remote", some c.green, none),
       ("vc-status.hash", some c.base01, none), ("vc-status.change", some c.yellow, none),
-      ("vc-status.file", some c.cyan, none), ("gutter", some c.base01, some c.base02),
-      ("search-match", some c.base03, some c.yellow), ("review-unexamined", none, none),
-      ("block-header", some c.base1, some c.base02), ("compilation.error", some c.red, none),
-      ("compilation.warning", some c.orange, none), ("compilation.note", some c.green, none),
-      ("diagnostic-mark.error", some c.red, none), ("diagnostic-mark.warning", some c.orange, none),
+      ("vc-status.file", some c.cyan, none), ("transient.key", some c.magenta, none),
+      ("transient.argument", some c.green, none),
+      ("transient.inactive-argument", some c.base01, none), ("transient.value", some c.cyan, none),
+      ("gutter", some c.base01, some c.base02), ("search-match", some c.base03, some c.yellow),
+      ("review-unexamined", none, none), ("block-header", some c.base1, some c.base02),
+      ("compilation.error", some c.red, none), ("compilation.warning", some c.orange, none),
+      ("compilation.note", some c.green, none), ("diagnostic-mark.error", some c.red, none),
+      ("diagnostic-mark.warning", some c.orange, none),
       ("diagnostic-mark.info", some c.green, none), ("diagnostic-error", none, none),
       ("diagnostic-warning", none, none), ("diagnostic-info", none, none),
       ("diagnostic-hint", none, none)] ++
@@ -76,7 +79,7 @@ def solarizedChosen (theme : Theme) (c : ShippedThemes.Solarized.Colours) : Bool
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
             "compilation.warning", "compilation.note", "diagnostic-mark.error",
             "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong", "text.table-header",
-            "vc-status.branch"] ++
+            "vc-status.branch", "transient.argument"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&

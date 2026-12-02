@@ -6,7 +6,7 @@ import TransientMenuTest.Check
 /-!
 # Model tests: `TransientMenu/Menu.lean`
 
-The model tests of the menu's text: `menuChecks`. The test driver's root,
+The model tests of the menu's text and spans: `menuChecks`. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -29,42 +29,79 @@ def twoGroups : Transient :=
         { title := "More",
           suffixes := #[{ key := "TAB", description := "Tab", command := "tab" }] }] }
 
-/-- The checks of the menu's text (`TransientMenu/Menu.lean`), pure. -/
+/-- `twoGroups` with its switch described in multibyte text, `Ünïcode`,
+wider in bytes than in characters. -/
+def multibyte : Transient :=
+  { twoGroups with
+    groups :=
+      twoGroups.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 0 fun declared => { declared with description := "Ünïcode" } } }
+
+/-- A transient of two groups whose option is in the second, the last
+column side by side. -/
+def lastOption : Transient :=
+  { name := "last", title := "Last"
+    groups :=
+      #[{ title := "Run", suffixes := #[{ key := "x", description := "Run", command := "run" }] },
+        { title := "Arguments"
+          infixes :=
+            #[{ key := "- o", description := "An option", argument := "--option=",
+                kind := .option }] }] }
+
+/-- The texts under the spans of `drawn` in the face `face`, in order, each
+cut from the text by its bytes. -/
+def faced (drawn : Drawn) (face : String) : List String :=
+  (drawn.spans.filter (·.face == ⟨face⟩)).toList.map fun span =>
+    (String.fromUTF8? (drawn.text.toUTF8.extract span.start span.stop)).getD "<not text>"
+
+/-- Whether the spans of `drawn` are in text order, none overlapping the
+next, none empty, none past the text's end and none over a line break. -/
+def wellFormed (drawn : Drawn) : Bool :=
+  let spans := drawn.spans.toList
+  (spans.zip (spans.drop 1)).all (fun (span, next) => span.stop ≤ next.start) &&
+    spans.all fun span =>
+      span.start < span.stop && span.stop ≤ drawn.text.utf8ByteSize &&
+        !(faced { drawn with spans := #[span] } span.face.name).any (·.contains '\n')
+
+/-- The checks of the menu's text and spans (`TransientMenu/Menu.lean`),
+pure. -/
 def menuChecks : List Check :=
   [{  name :=
-        "with nothing chosen, the menu is the title, then each group's title and its rows: each infix's key, description and value, off or unset, then each suffix's key and description, the keys in notation and padded to the widest"
+        "with nothing chosen, the menu is the title, then each group's title and its rows: each infix's key, description and argument, then each suffix's key and description, the keys in notation and padded to the widest"
       run :=
         pure <|
           render twoGroups {} ==
-            "Two groups\n" ++ "Arguments\n" ++ "  - s    A switch   --switch (off)\n" ++
-                    "  - o    An option  --option= (unset)\n" ++
+            "Two groups\n" ++ "Arguments\n" ++ "  - s    A switch   --switch\n" ++
+                    "  - o    An option  --option=\n" ++
                   "  x      Run\n" ++
                 "More\n" ++
               "  <Tab>  Tab\n" },
-    { name := "a switch on reads on, and an option set reads its argument and its value"
+    { name := "a switch on reads its argument alone, as off does, and an option set reads its argument and its value"
       run :=
         pure <|
           let chosen := (({} : Chosen).toggle twoGroups 0).set twoGroups 1 "v"
           (render twoGroups chosen).splitOn "\n" |>.drop 2 |>.take 2 ==
-            ["  - s    A switch   --switch (on)", "  - o    An option  --option=v"] },
+            ["  - s    A switch   --switch", "  - o    An option  --option=v"] },
     { name := "a suffix's row has no value, and the rows follow the groups' order"
       run :=
         pure <|
           let run : Suffix := { key := "x", description := "Run", command := "run" }
           let switch : Infix :=
             { key := "- s", description := "A switch", argument := "--switch", kind := .switch }
-          suffixRow twoGroups run == "  x      Run" &&
+          (suffixRow twoGroups run).1 == "  x      Run" &&
             ((render twoGroups {}).splitOn "\n").take 6 ==
-              ["Two groups", "Arguments", infixRow twoGroups {} 0 switch,
-                "  - o    An option  --option= (unset)", suffixRow twoGroups run, "More"] },
+              ["Two groups", "Arguments", (infixRow twoGroups {} 0 switch).1,
+                "  - o    An option  --option=", (suffixRow twoGroups run).1, "More"] },
     { name :=
         "criterion 4: groups side by side: the title, then each group's title on one line, then their rows side by side, each group's cell padded to its widest line and two spaces, the last unpadded, a shorter group's cell blank, and no line ending in spaces"
       run :=
         pure <|
           render twoGroups {} (columns := true) ==
-            "Two groups\n" ++ "Arguments                              More\n" ++
-                  "  - s    A switch   --switch (off)       <Tab>  Tab\n" ++
-                "  - o    An option  --option= (unset)\n" ++
+            "Two groups\n" ++ "Arguments                      More\n" ++
+                  "  - s    A switch   --switch     <Tab>  Tab\n" ++
+                "  - o    An option  --option=\n" ++
               "  x      Run\n" },
     { name :=
         "the row count is the number of lines render writes, in either layout, and does not change with the values chosen: 5 side by side and 7 stacked for two groups of three rows and one"
@@ -91,8 +128,64 @@ def menuChecks : List Check :=
       run :=
         pure <|
           render TransientApiTest.contractTransient {} ==
-            "Contract\n" ++ "Arguments\n" ++ "  - s  A switch   --switch (off)\n" ++
-                "  - o  An option  --option= (unset)\n" ++
-              "  x    Record\n" }]
+            "Contract\n" ++ "Arguments\n" ++ "  - s  A switch   --switch\n" ++
+                "  - o  An option  --option=\n" ++
+              "  x    Record\n" },
+    { name :=
+        "criterion 1: every suffix's and infix's key is drawn in transient.key, over its notation alone, in either layout"
+      run :=
+        pure <|
+          faced (draw twoGroups {}) "transient.key" == ["- s", "- o", "x", "<Tab>"] &&
+            faced (draw twoGroups {} (columns := true)) "transient.key" ==
+              ["- s", "<Tab>", "- o", "x"] },
+    { name :=
+        "criterion 1: side by side, a later column's spans count the bytes before them, so a multibyte description in the first column leaves the second column's key span over its key"
+      run :=
+        pure <|
+          let drawn := draw multibyte {} (columns := true)
+          (((render multibyte {} true).splitOn "\n").drop 2).take 1 ==
+              ["  - s    Ünïcode    --switch     <Tab>  Tab"] &&
+            faced drawn "transient.key" == ["- s", "<Tab>", "- o", "x"] &&
+            faced drawn "transient.inactive-argument" == ["--switch", "--option="] },
+    { name :=
+        "the spans are in text order, none overlapping, none empty, none past the text and none over a line break, in either layout, chosen or not"
+      run :=
+        pure <|
+          let chosen := (({} : Chosen).toggle twoGroups 0).set twoGroups 1 "vé"
+          [twoGroups, multibyte].all fun t =>
+            [({} : Chosen), chosen].all fun chosen =>
+              [true, false].all fun columns =>
+                wellFormed (draw t chosen columns) &&
+                  (draw t chosen columns).text == render t chosen columns &&
+                  (draw t chosen columns).spans == spans t chosen columns },
+    { name :=
+        "criterion 2: a switch that is off is drawn in transient.inactive-argument and one that is on in transient.argument, its row's text the same either way"
+      run :=
+        pure <|
+          let on := ({} : Chosen).toggle twoGroups 0
+          [true, false].all fun columns =>
+            (faced (draw twoGroups {} columns) "transient.inactive-argument").contains "--switch" &&
+              !(faced (draw twoGroups {} columns) "transient.argument").contains "--switch" &&
+              (faced (draw twoGroups on columns) "transient.argument").contains "--switch" &&
+              !(faced (draw twoGroups on columns) "transient.inactive-argument").contains
+                  "--switch" &&
+              render twoGroups on columns == render twoGroups {} columns },
+    { name :=
+        "criterion 3: an option that is set draws its argument in transient.argument and its value in transient.value; one that is unset draws its argument in transient.inactive-argument and no value"
+      run :=
+        pure <|
+          let set := ({} : Chosen).set twoGroups 1 "v"
+          [true, false].all fun columns =>
+            faced (draw twoGroups set columns) "transient.argument" == ["--option="] &&
+              faced (draw twoGroups set columns) "transient.value" == ["v"] &&
+              faced (draw twoGroups {} columns) "transient.inactive-argument" ==
+                ["--switch", "--option="] &&
+              faced (draw twoGroups {} columns) "transient.value" == [] },
+    { name :=
+        "criterion 3: a set value ending in spaces in the last column side by side has its span stop where its line's trimmed text ends"
+      run :=
+        pure <|
+          let drawn := draw lastOption (({} : Chosen).set lastOption 0 "v  ") (columns := true)
+          faced drawn "transient.value" == ["v"] && wellFormed drawn }]
 
 end TransientMenuTest

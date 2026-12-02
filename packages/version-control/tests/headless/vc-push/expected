@@ -25,7 +25,7 @@ status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactiv
 view 3 0,0 0x0: "remote@main: on main\nUpstream: origin/main, ahead 1, behind 0\nno changes\nUnpushed to origin/main (1)\n  3bb6fdbb local\nRecent commits\n  3bb6fdbb local\n  bd225252 head\n", scroll 0, selections 0..0, padding 8 8
 decorations 3: vc-status.branch 16..20 vc-status.remote 31..42
 status 3 in mode-line.inactive: mode-line.inactive "*vc-status: remote@main*" +4, mode-line.inactive "●" +4 | mode-line.inactive "vc-status" +4, mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
-view 5 0,0 0x0: "Push\nArguments\n  - f  Force with lease  --force-with-lease (off)\n  - u  Set upstream      --set-upstream (off)\nPush to\n  u    upstream\n  e    elsewhere\n", scroll 0, selections 0..0, padding 8 0
+view 5 0,0 0x0: "Push\nArguments\n  - f  Force with lease  --force-with-lease\n  - u  Set upstream      --set-upstream\nPush to\n  u    upstream\n  e    elsewhere\n", scroll 0, selections 0..0, padding 8 0
 status 5 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: vc-push-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: u KeyU -
 job 6 vc-remote-run: started

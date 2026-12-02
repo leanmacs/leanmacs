@@ -357,7 +357,10 @@ over. A diff's added lines are green, its removed lines red, its changed
 text yellow, and its header (`diff.header`, the path) bold in the strong
 ink. The status buffer's row faces (`vc-status.`), as magit's: the branch
 bold in blue, a remote upstream green, a commit hash faint, a file's change
-kind yellow, as a diff's changed text, and its path cyan. The markup faces
+kind yellow, as a diff's changed text, and its path cyan. A transient
+menu's faces (`transient.`), as magit's: a key magenta, an argument that is
+passed bold in green, one that is not faint, and an option's value cyan.
+The markup faces
 (`text.`): a
 heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points and the rest
 at the default's size; emphasis is italic and strong bold; a code span is
@@ -444,7 +447,9 @@ def Palette.theme (palette : Palette) : Theme :=
       on "diff.hunk-header" palette.cyan palette.raised, bold "vc-status.section" palette.strong,
       bold "vc-status.branch" palette.blue, ink "vc-status.remote" palette.green,
       ink "vc-status.hash" palette.faint, ink "vc-status.change" palette.yellow,
-      ink "vc-status.file" palette.cyan, on "gutter" palette.faint palette.raised,
+      ink "vc-status.file" palette.cyan, ink "transient.key" palette.magenta,
+      bold "transient.argument" palette.green, ink "transient.inactive-argument" palette.faint,
+      ink "transient.value" palette.cyan, on "gutter" palette.faint palette.raised,
       on "search-match" palette.paper palette.yellow,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },

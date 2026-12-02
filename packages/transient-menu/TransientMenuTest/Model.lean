@@ -16,7 +16,7 @@ Each test module mirrors the module it tests: the checks of
 and so on. They run on the core's test kit (`Editor.Test.…`) and on the
 interface's probe and contract (`TransientApiTest`).
 
-- `menuChecks`: the menu's text, pure;
+- `menuChecks`: the menu's text and spans, pure;
 - `commandChecks`: the commands on the loop's driver over the editor's
   models: opening at the bottom edge, as columns or stacked, toggling, asking, running a suffix, Escape, a key the
   transient does not define, remembering and reopening, and a suffix whose

@@ -88,7 +88,7 @@ def columnsName : String :=
   "columns-transient"
 
 /-- The columns probe's transient: two groups, the first with a switch and a
-suffix, the second with a suffix, whose lines side by side are some 40
+suffix, the second with a suffix, whose lines side by side are at most 37
 characters wide. -/
 def columnsTransient : Transient :=
   { name := columnsName, title := "Columns"
@@ -132,9 +132,17 @@ def recordOf (driver : TestDriver) : Record :=
 def focusedText (driver : TestDriver) : Option String :=
   (showing driver driver.loop.state.frame.focused).bind (·.text)
 
+/-- The spans of the buffer the focused window of `driver` shows. -/
+def focusedSpans (driver : TestDriver) : Option (Array Decoration) :=
+  (showing driver driver.loop.state.frame.focused).map (·.buffer.spans)
+
 /-- The probe's transient's menu with `chosen`. -/
 def contractMenu (chosen : Chosen) : String :=
   render TransientApiTest.contractTransient chosen
+
+/-- The spans of the probe's transient's menu with `chosen`, stacked. -/
+def contractSpans (chosen : Chosen) : Array Decoration :=
+  spans TransientApiTest.contractTransient chosen
 
 /-- The checks of the transient's commands (the module docs). -/
 def commandChecks : List Check :=
@@ -151,6 +159,7 @@ def commandChecks : List Check :=
                 #[(float, .bottom (rowCount TransientApiTest.contractTransient false), false)] &&
               rowCount TransientApiTest.contractTransient false == 5 &&
               focusedText driver == some (contractMenu {}) &&
+              focusedSpans driver == some (contractSpans {}) &&
               ((state.target? float).map (·.buffer.readOnly)) == some true &&
               (state.captureFor? float).map (·.label) == some TransientApiTest.contractName &&
               (recordOf driver).open?.map (·.origin) == some ⟨0⟩
@@ -178,17 +187,22 @@ def commandChecks : List Check :=
           match columnsAfter 640 "C-t - s" with
           | some driver =>
             focusedText driver == some (render columnsTransient on true) &&
+              focusedSpans driver == some (spans columnsTransient on true) &&
               anchorsOf driver == #[.bottom (rowCount columnsTransient true)] &&
               (recordOf driver).open?.map (·.columns) == some true
           | none => false },
-    { name := "a switch's key redraws its row to on, and again to off"
+    { name :=
+        "a switch's key redraws its row to on, its argument's span in the argument's face, and again to off, its span in the inactive face"
       run :=
         pure <|
           let on := ({} : Chosen).toggle TransientApiTest.contractTransient 0
           match menuAfter "C-t - s", menuAfter "C-t - s - s" with
           | some once, some twice =>
             focusedText once == some (contractMenu on) &&
-              focusedText twice == some (contractMenu {})
+              focusedText twice == some (contractMenu {}) &&
+              focusedSpans once == some (contractSpans on) &&
+              focusedSpans twice == some (contractSpans {}) &&
+              contractSpans on != contractSpans {}
           | _, _ => false },
     { name :=
         "an option's key asks for its value from the float, labelled with its description, the float kept; the answer redraws its row, and the focus is back on the float"
@@ -204,6 +218,7 @@ def commandChecks : List Check :=
               answered.loop.state.frame.focused == float &&
               anchorsOf answered == #[.bottom 5] &&
               focusedText answered == some (contractMenu set) &&
+              focusedSpans answered == some (contractSpans set) &&
               (answered.loop.state.captureFor? float).isSome
           | _, _, _ => false },
     { name :=
@@ -250,6 +265,8 @@ def commandChecks : List Check :=
           | some first, some reopened =>
             focusedText reopened ==
                 some (contractMenu { arguments := #["--switch", "--option=v"] }) &&
+              focusedSpans reopened ==
+                some (contractSpans { arguments := #["--switch", "--option=v"] }) &&
               ((showing reopened reopened.loop.state.frame.focused).map (·.id)) ==
                 (showing first first.loop.state.frame.focused).map (·.id)
           | _, _ => false },

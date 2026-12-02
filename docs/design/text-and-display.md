@@ -1836,7 +1836,12 @@ hunk lines `diff.added` and `diff.removed`, beside the status buffer's own
 `vc-status.section` and `diff.hunk-header` and the spans inside its rows,
 `vc-status.branch`, `.remote`, `.hash`, `.change` and `.file`, the hash
 also drawn by `vc-log` and `vc-blame`,
-[version-control.md](version-control.md), "The status buffer"); a language
+[version-control.md](version-control.md), "The status buffer"); a
+transient menu's (`transient.key` over each key, `transient.argument` and
+`transient.inactive-argument` over an infix's argument when it is passed
+and when it is not, and `transient.value` over a set option's value, drawn
+by `transient-menu`, [keymaps-and-modes.md](keymaps-and-modes.md),
+"Transients (built)"); a language
 server's diagnostics by severity, their
 underlines (`diagnostic-error` and `diagnostic-warning` curly,
 `diagnostic-info` and `diagnostic-hint` dotted, each setting its underline

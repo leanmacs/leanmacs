@@ -19,7 +19,8 @@ editor API (`Editor/Api.lean`) and the core's key capture
   the point (`Extension.named`); a name nobody registered is said,
   `transient-open: no transient named <name>`. It closes a float a transient
   left open, takes the values remembered for the name, or none, writes the
-  menu (`Menu.render`) into the transient's own buffer, made once,
+  menu (`Menu.render`) and its spans (`Menu.draw`) into the transient's
+  own buffer, made once,
   read-only, under the first free name of `*transient: <name>*` and kept
   for the session, and opens it in a transient float docked at the bottom
   edge of the tiled area (`Floating.At.bottom`), across its full width and
@@ -204,12 +205,15 @@ def kept {α : Type} (entries : Array (String × α)) (name : String) (value : �
   (entries.filter (·.1 != name)).push (name, value)
 
 /-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
-side by side when `columns` says. -/
+side by side when `columns` says, and sets its spans: a buffer's spans are
+its owner's and no edit moves them, so each write sets them again. -/
 def write (t : Transient) (chosen : Chosen) (columns : Bool) (buffer : BufferId) : EditorM Unit :=
   do
   let .ok text ← buffer.text | return
+  let drawn := draw t chosen columns
   buffer.writing do
-      text.replaceRange 0 (← text.byteLength) (render t chosen columns)
+      text.replaceRange 0 (← text.byteLength) drawn.text
+  discard <| buffer.setSpans drawn.spans
 
 /-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
 side by side when `columns` says, its cursor at its start in `float`. -/

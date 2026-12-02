@@ -74,6 +74,15 @@ def shippedThemesChecks : List Check :=
             let inks := names.filterMap fun name => (named.theme.merged ⟨name⟩).foreground
             let all := inks ++ ((named.theme.merged ⟨"default"⟩).foreground.toList)
             inks.length == names.length && all.eraseDups.length == all.length) },
+    { name :=
+        "every theme of shipped-themes gives the transient faces (transient.key, .argument, .inactive-argument, .value) a foreground, each different from the others and from the default's, so an argument that is on reads apart from one that is off"
+      run :=
+        let names := ["key", "argument", "inactive-argument", "value"].map ("transient." ++ ·)
+        pure
+          (ShippedThemes.themes.all fun named =>
+            let inks := names.filterMap fun name => (named.theme.merged ⟨name⟩).foreground
+            let all := inks ++ ((named.theme.merged ⟨"default"⟩).foreground.toList)
+            inks.length == names.length && all.eraseDups.length == all.length) },
     { name := "every theme of shipped-themes defines the tab bar's faces"
       run :=
         pure

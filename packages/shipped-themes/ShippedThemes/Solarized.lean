@@ -117,6 +117,10 @@ dark names, and `+` marks a definition appended after the shared ones
 | `vc-status.hash` | base01 | base01 | Not covered: shared mapping kept |
 | `vc-status.change` | yellow | yellow | Not covered: shared mapping kept |
 | `vc-status.file` | cyan | cyan | Not covered: shared mapping kept |
+| `transient.key` | magenta | magenta | Not covered: shared mapping kept |
+| `transient.argument` | green, bold | green, bold | Not covered: shared mapping kept |
+| `transient.inactive-argument` | base01 | base01 | Not covered: shared mapping kept |
+| `transient.value` | cyan | cyan | Not covered: shared mapping kept |
 | `gutter` | base01 on base02 | base01 on base02 | Vim `LineNr`; Emacs `fringe` |
 | `search-match` | base03 on yellow | base03 on yellow | Vim `Search` and Emacs `isearch`: yellow reversed |
 | `review-unexamined` | orange single underline | orange single underline | Neither theme has one. The shared mapping is kept |

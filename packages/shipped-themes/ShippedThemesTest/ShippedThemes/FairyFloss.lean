@@ -52,7 +52,9 @@ def fairyFlossChoices (c : ShippedThemes.FairyFloss.Colours) :
       ("diff.changed", some c.modified, none), ("vc-status.branch", some c.renamed, none),
       ("vc-status.remote", some c.added, none), ("vc-status.hash", some c.lavender, none),
       ("vc-status.change", some c.lemon, none), ("vc-status.file", some c.mint, none),
-      ("gutter", some c.foreground, some c.background),
+      ("transient.key", some c.pink, none), ("transient.argument", some c.added, none),
+      ("transient.inactive-argument", some c.lavender, none),
+      ("transient.value", some c.mint, none), ("gutter", some c.foreground, some c.background),
       ("search-match", some c.background, some c.lemon), ("review-unexamined", none, none),
       ("block-header", some c.foreground, some c.lineHighlight),
       ("compilation.error", some c.removed, none), ("compilation.warning", some c.peach, none),
@@ -78,7 +80,7 @@ def fairyFlossChosen (theme : Theme) (c : ShippedThemes.FairyFloss.Colours) : Bo
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
             "compilation.warning", "compilation.note", "diagnostic-mark.error",
             "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong", "text.table-header",
-            "vc-status.branch"] ++
+            "vc-status.branch", "transient.argument"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&

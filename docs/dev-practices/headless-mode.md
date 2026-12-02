@@ -2413,8 +2413,12 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   `transient-api` (`import TransientApi`, a module of the set, which the
   base reaches through `transient-menu`'s entry module) and binds `<F2>` to
   it: `<F2>` opens its float, listing each key, its description and its
-  value; `- s` toggles the switch to on; `- o` asks `An option: `, and the
-  answer `v` is shown in its row with the focus back on the float; `x` runs
+  argument, the float's `decorations` line showing each key in
+  `transient.key` and the switch's and the option's arguments in
+  `transient.inactive-argument`; `- s` toggles the switch to on, its row's
+  text the same and its argument now in `transient.argument`; `- o` asks
+  `An option: `, and the answer `v` is shown in its row, in
+  `transient.value`, with the focus back on the float; `x` runs
   config's recorder with exactly `[--switch, --option=v]`, closes the float
   and gives the focus back; reopening shows those values; `- s` and
   `<Escape>` run nothing and keep them, as the next opening shows; `z`

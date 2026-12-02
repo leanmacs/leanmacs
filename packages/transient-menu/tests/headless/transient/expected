@@ -3,21 +3,24 @@ key arrived: <F2> F2 -
 scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (off)\n  - o  An option  --option= (unset)\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 1: transient.key 27..30 transient.inactive-argument 43..51 transient.key 54..57 transient.inactive-argument 70..79 transient.key 82..83
 status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: - Minus -
 key arrived: s KeyS -
 scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option= (unset)\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 1: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.inactive-argument 70..79 transient.key 82..83
 status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: - Minus -
 key arrived: o KeyO -
 scene 640x480, focused 2, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x448: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 1 0,352 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option= (unset)\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 1 0,352 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 1: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.inactive-argument 70..79 transient.key 82..83
 status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 view 2 0,448 640x32: "", scroll 0, selections 0..0, padding 8 0
 status 2: minibuffer.prompt "An option: "
@@ -25,7 +28,8 @@ key arrived: <Enter> Enter -
 scene 640x480, focused 1, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 1 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 1: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.argument 70..79 transient.value 79..80 transient.key 83..84
 status 1 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: x KeyX -
 scene 640x480, focused 0, echo "recorded [--switch, --option=v]", echo padding 8, preedit -, theme "default"
@@ -35,7 +39,8 @@ key arrived: <F2> F2 -
 scene 640x480, focused 3, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 3 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 3 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 3: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.argument 70..79 transient.value 79..80 transient.key 83..84
 status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: - Minus -
 key arrived: s KeyS -
@@ -47,13 +52,15 @@ key arrived: <F2> F2 -
 scene 640x480, focused 4, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 4 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 4 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 4: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.argument 70..79 transient.value 79..80 transient.key 83..84
 status 4 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: z KeyZ -
 scene 640x480, focused 4, echo "z: not bound in test-transient", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "scratch" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
-view 4 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch (on)\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+view 4 0,368 640x96: "Test transient\nArguments\n  - s  A switch   --switch\n  - o  An option  --option=v\n  x    Record\n", scroll 0, selections 0..0, padding 8 0
+decorations 4: transient.key 27..30 transient.argument 43..51 transient.key 54..57 transient.argument 70..79 transient.value 79..80 transient.key 83..84
 status 4 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: test-transient*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
 key arrived: q KeyQ -
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"

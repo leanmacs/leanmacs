@@ -137,6 +137,21 @@ def faceVocabularyChecks : List Check :=
                     "packages/version-control/VersionControl/StatusTree.lean") &&
               (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face]) },
     { name :=
+        "the vocabulary lists a transient menu's faces, transient.key, .argument, .inactive-argument and .value, each citing the menu, and the built-in theme defines each once: the key magenta, the argument bold in green, the inactive argument faint and the value cyan"
+      run :=
+        let palette := Palette.placeholder
+        let expected : List (String × Face) :=
+          [("transient.key", { foreground := some palette.magenta }),
+            ("transient.argument", { foreground := some palette.green, weight := some 700 }),
+            ("transient.inactive-argument", { foreground := some palette.faint }),
+            ("transient.value", { foreground := some palette.cyan })]
+        pure
+          (expected.all fun (name, face) =>
+            (Face.vocabulary.any fun entry =>
+                entry.name == ⟨name⟩ &&
+                  entry.meaning.contains "packages/transient-menu/TransientMenu/Menu.lean") &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face]) },
+    { name :=
         "the vocabulary lists the markup faces: a heading face for each level 1 to 6, emphasis, strong, code span, code block, link, quote, list marker, table header, and the prose face"
       run :=
         let headings := (List.range 6).map fun level => s!"text.heading.{level + 1}"

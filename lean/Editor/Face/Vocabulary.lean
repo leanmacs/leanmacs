@@ -50,9 +50,12 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   branch, `vc-status.branch`; a remote upstream, `vc-status.remote`; a
   commit's short id or a stash's name, `vc-status.hash`, also drawn by
   `vc-log` and `vc-blame`; a file's change kind, `vc-status.change`; and its
-  path, `vc-status.file`), and the commit message buffer's
+  path, `vc-status.file`), the commit message buffer's
   `#` lines (`syntax.comment`, also a syntax capture's;
-  `packages/version-control/VersionControl/Commit.lean`).
+  `packages/version-control/VersionControl/Commit.lean`), and a transient
+  menu's keys, arguments on and off, and option values (`transient.key`,
+  `transient.argument`, `transient.inactive-argument`, `transient.value`;
+  `packages/transient-menu/TransientMenu/Menu.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
   `compilation.` and `cursor.`: `text.heading.1` to `text.heading.6`,
   `text.emphasis`, `text.strong`, `text.code-span`, `text.code-block`,
@@ -339,6 +342,18 @@ def vocabulary : Array Entry :=
       { name := ⟨"vc-status.file"⟩
         meaning :=
           "A file row's path in the status buffer, and a rename's origin, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
+      { name := ⟨"transient.key"⟩
+        meaning :=
+          "A suffix's or an infix's key in a transient's menu, a span the menu sets (`packages/transient-menu/TransientMenu/Menu.lean`)." },
+      { name := ⟨"transient.argument"⟩
+        meaning :=
+          "An infix's argument in a transient's menu when it is passed: a switch that is on, or an option's `--option=` when it is set, a span the menu sets (`packages/transient-menu/TransientMenu/Menu.lean`)." },
+      { name := ⟨"transient.inactive-argument"⟩
+        meaning :=
+          "An infix's argument in a transient's menu when it is not passed: a switch that is off, or an option's `--option=` when it is unset, a span the menu sets (`packages/transient-menu/TransientMenu/Menu.lean`)." },
+      { name := ⟨"transient.value"⟩
+        meaning :=
+          "A set option's value in a transient's menu, after its argument, a span the menu sets (`packages/transient-menu/TransientMenu/Menu.lean`)." },
       { name := ⟨"gutter"⟩
         meaning :=
           "The gutter beside a view's text, and its line numbers and marks: declared ahead." },

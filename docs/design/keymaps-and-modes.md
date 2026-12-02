@@ -5722,11 +5722,18 @@ with version control as its first user.
   (`*transient: <name>*`): the title, then the groups side by side, magit's
   columns (every group's title on one line, then row `i` of every group on
   one line, each group's cell as wide as its widest line and two spaces),
-  each infix's key, description and value, `--switch (on)` or `(off)`,
-  `--option=v` or `--option= (unset)`, and each suffix's key and
-  description (`TransientMenu.render`). The window the prefix was pressed
-  in is its origin. The values are text: no face is added to the core's
-  vocabulary or to the themes for them.
+  each infix's key, description and argument, `--switch`, `--option=v`
+  or `--option=`, and each suffix's key and description
+  (`TransientMenu.draw`). The window the prefix was pressed in is its
+  origin. As magit does, the menu tells whether an argument is passed by
+  its face, not by its text, and sets its faces as the buffer's spans on
+  every write: each key is in `transient.key`, an argument that is passed
+  (a switch that is on, a set option's `--option=`) in
+  `transient.argument`, one that is not in `transient.inactive-argument`,
+  and a set option's value in `transient.value`, four faces of the core's
+  vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every shipped theme
+  defines, the two argument faces apart. A config theme that gives the two
+  argument faces one colour draws a switch the same on and off.
 - **Columns when they fit, stacked otherwise, chosen at the opening.** The
   core knows no column width, so `transient-open` writes the columns and
   asks the display whether it lays each line on one row at the float's
