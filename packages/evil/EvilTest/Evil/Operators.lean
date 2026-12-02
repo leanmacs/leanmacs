@@ -1509,4 +1509,68 @@ def evilFormatChecks : List Check :=
         "a format operator that changes no text is no step of the history: g q q on a short line and g q q in the empty text leave the tree with no node more, nothing pending and the buffer not modified"
       run := pure (leavesHistory "|ab cd" "g q q" && leavesHistory "|" "g q q") }]
 
+/-- The filter checks' text: six lines, the fourth to the sixth `c`, `a`
+and `b`, with the cursor at the fourth's start. -/
+def filterText : String :=
+  "x\ny\nz\n|c\na\nb"
+
+/-- What the keys `typed`, pressed from `fixture` on the driver with the
+kit's ex line and the fake shell (`exHanded`), leave: what the window
+shows, the open prompt's label and text, and the echo area. -/
+def filterSeen (fixture typed : String) :
+    Option (String × Option String × Option String × String) :=
+  (evilDriver fixture exHanded).map fun driver =>
+    let after := evilFed driver typed
+    (evilShown after, after.loop.state.prompt.map (·.label), evilMinibufferText after,
+      after.loop.state.echo)
+
+/-- The text the ex line's prompt holds after the keys `typed`, pressed
+from `fixture` on `exHanded`; `none` when no prompt is open. -/
+def filterPrompt (fixture typed : String) : Option String :=
+  (filterSeen fixture typed).bind (·.2.2.1)
+
+/-- The checks of evil's filter operator, `!` (`Evil.filter`,
+`Evil/Operators.lean`), by key, on the driver with the kit's ex line and
+`shell-api`'s fake (`exHanded`). The paragraph objects are not on this
+branch, so `2 j` takes the paragraph's rows. That `shell-filter` replaces
+the lines with the command's output is the shell's
+(`ShellTest.shellChecks`, `ShellTest.Linked.shellChecks`), and that the ex
+package hands a ranged bang line to `shell-filter` is ex's
+(`ExTest.exChecks`). -/
+def evilFilterChecks : List Check :=
+  [{  name :=
+        "criterion 3: ! 2 j on the fourth of six lines opens the ex line, labelled :, holding 4,6!, the text unchanged and the cursor at the fourth line's start; sort and RET there hand shell-filter lines 4 to 6 and sort, which the fake shell says"
+      run :=
+        pure
+          (filterSeen filterText "! 2 j" == some (filterText, some ":", some "4,6!", "") &&
+            ((filterSeen filterText "! 2 j s o r t RET").map fun (shown, label, text, echo) =>
+                (shown, label, text, echo)) ==
+              some (filterText, none, none, ShellApiTest.filteredText 4 6 "sort")) },
+    { name :=
+        "the range is the stretch's rows as absolute line numbers: ! ! is 4!, 3 ! ! is 4,6!, V j ! is 4,5!, and ! k from the fourth line is 3,4!, the cursor going to the first row's start"
+      run :=
+        pure
+          (filterPrompt filterText "! !" == some "4!" &&
+            filterPrompt filterText "3 ! !" == some "4,6!" &&
+            filterPrompt filterText "V j !" == some "4,5!" &&
+            filterSeen filterText "! k" == some ("x\ny\n|z\nc\na\nb", some ":", some "3,4!", "")) },
+    { name := "<Escape> in the prompt ! opened leaves the text as it was, with no prompt open"
+      run :=
+        pure <|
+          ((filterSeen filterText "! 2 j <Escape>").map fun (shown, label, _, _) =>
+              (shown, label)) ==
+            some (filterText, none) },
+    { name :=
+        "recorded departure: ! changes no text and is not the last change, so . after it repeats the change before it, here x, and opens no prompt"
+      run :=
+        pure <|
+          ((filterSeen "|cd\na" "x ! ! <Escape> .").map fun (shown, label, _, _) =>
+              (shown, label)) ==
+            some ("|\na", none) },
+    { name := "filterRange writes one row as one number and more as the first and last, from 1"
+      run :=
+        pure
+          (Evil.filterRange 0 0 == "1!" && Evil.filterRange 3 5 == "4,6!" &&
+            Evil.filterRange 2 3 == "3,4!") }]
+
 end EvilTest

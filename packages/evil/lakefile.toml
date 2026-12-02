@@ -28,7 +28,9 @@
 #   packages, `minibuffer-api` and `at-point-api`, of the window and the tab
 #   commands by `window-commands-api`'s and `tab-commands-api`'s, and of the
 #   ex line and the shell by `ex-api`'s and `shell-api`'s; it requires each,
-#   beside the core, and `buffers-api` for its tests' fake.
+#   beside the core, and `buffers-api` for its tests' fake. Its tests use
+#   `shell-api`'s fake too (`ShellApiTest.fake`), so `!` reaches a
+#   `shell-filter` that says what it was handed.
 # - `evil-test` is its test driver (`lake test`): the tests that need no
 #   Rust library, rooted at `EvilTest/Model.lean`. It is no default target,
 #   as the core's `model-test` is not: `mise run lean` links with the

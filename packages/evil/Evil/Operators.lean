@@ -6,6 +6,7 @@ import Evil.Fill
 import Evil.Motions
 import Evil.Objects
 import Evil.Registers
+import ExApi
 
 /-!
 # Evil's operators
@@ -174,6 +175,7 @@ order:
 | `upcase`, `downcase`, `invert-case` | The cells' text is mapped. The cursor goes to their start, rested | Nothing is changed, and the cursor rests where the cells would start | The lines' text is mapped, their line breaks kept. The cursor goes to the first line's start |
 | `shift-right`, `shift-left` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
 | `format`, `format-keep` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
+| `filter` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
 
 - **`indent` is Vim's `=`.** Whatever it is handed, it acts on whole rows,
   as Vim's `=` does: each row's leading whitespace becomes its level times
@@ -196,8 +198,9 @@ order:
   below).
 - **`upcase`, `downcase` and `invert-case` are Vim's `gU`, `gu` and `g~`**
   ("Changing case", below), **`shift-right` and `shift-left` its `>`
-  and `<`** ("Shifting lines", below), and **`format` and `format-keep`
-  its `gq` and `gw`** ("Filling lines", below).
+  and `<`** ("Shifting lines", below), **`format` and `format-keep`
+  its `gq` and `gw`** ("Filling lines", below), and **`filter` its `!`**
+  ("Filtering lines", below).
 - **`replace` is the visual Paste** (`Evil/Clipboard.lean`), which
   no default key binds. It fetches the register first, before any edit,
   so with nothing to put (`nothingToPut`, `clipboardUnavailable`) it gives
@@ -337,13 +340,34 @@ not touched, so a last line with no line break keeps none.
   key is taken and ignored. Nothing gives up but the doubled operator with
   a count on the last line.
 
+## Filtering lines
+
+`filter` (`filter`), Vim's `!`, takes the rows of what it is handed as `=`
+does (`rowsOf`) and changes no text itself: it rests the cursor at the
+first row's start, as evil's operators move point to the stretch's start,
+and asks the ex line for its line with the rows' range and `!` already
+typed (`ExApi.asking`, `filterRange`): `4,6!`, or `4!` for one row. Typing
+a command there and accepting it runs the ex line's own filter of a range
+(`:{range}!cmd`, `shell-api`'s `shell-filter`), which replaces the rows
+with what the command prints.
+
+- **The range is written as absolute line numbers**, where Vim writes
+  `.,.+2!` from normal state and `'<,'>!` from a visual one: the ex line's
+  parser (`Ex.parse`, `lean/Editor/Ex/Line.lean`) has neither offsets nor
+  marks as addresses. The numbers name the same lines.
+- **`!` is not the last change**: it changes no text, so `.` does not
+  repeat a filter, where Vim's `.` does, a recorded departure.
+- No register is read or written: a register named before the key is
+  taken and ignored.
+
 Pinned by `EvilTest.evilOperatorChecks`, by key, under the Vim scheme
 that ships, `indent` by `EvilTest.evilIndentChecks` and, over the
 library's Rust grammar, `EvilTest.Linked.evilIndentChecks`, `join` and
 `join-raw` by `EvilTest.evilJoinChecks`, the case operators by
 `EvilTest.evilCaseChecks`, the shift operators by
 `EvilTest.evilShiftChecks`, and the format operators by
-`EvilTest.evilFillChecks` and `EvilTest.evilFormatChecks`.
+`EvilTest.evilFillChecks` and `EvilTest.evilFormatChecks`, and `filter` by
+`EvilTest.evilFilterChecks`.
 -/
 
 namespace Editor.Evil
@@ -801,6 +825,28 @@ def format : Vocabulary.Operator :=
 def formatKeep : Vocabulary.Operator :=
   formatting "format-keep" true
 
+/-- The ex line's text that `!` opens the ex line holding for the rows
+`first` through `last`, counted from 0 ("Filtering lines", in the module
+docs): their line numbers, from 1, absolute, then `!`; one number for one
+row. -/
+def filterRange (first last : Nat) : String :=
+  if first == last then s!"{first + 1}!" else s!"{first + 1},{last + 1}!"
+
+/-- The operator that filters the rows of what it is handed through a
+shell command, Vim's `!` ("Filtering lines", in the module docs): it
+changes no text itself. The cursor goes to the first row's start, rested,
+and the ex line is asked for holding the rows' range and `!`
+(`ExApi.asking`, `filterRange`), so the ex line's own filter of a range
+does the rest once a command is typed and accepted. No register is read or
+written. -/
+def filter : Vocabulary.Operator :=
+  { name := "filter"
+    act := fun call operand => do
+      let text := call.target.buffer.text
+      let (first, last) ← rowsOf text operand.stretch
+      settle call (← text.offsetOf ⟨first, 0⟩)
+      invoke (ExApi.asking (filterRange first last)) }
+
 /-- The white space `J` puts at a join (Vim's `do_join`): one space, or
 none when the line joined so far is empty (`ending` is none) or ends in a
 blank, or when `next`, the next line's text once its leading blanks are
@@ -863,11 +909,11 @@ def joinRaw : Vocabulary.Operator :=
 /-- The table the operate command looks an operator's name up in: one entry
 for each name the Vim scheme's default tables bind a key to (`join` and
 `join-raw` through `Bound.composed`, and the case operators by two keys and
-one, and the format operators), and `replace`, which the clipboard commands' run tables name
+one, the format operators and `filter`), and `replace`, which the clipboard commands' run tables name
 (`Evil/Clipboard.lean`). -/
 def operators : Array Vocabulary.Operator :=
   #[delete, change, yank, replace, indent, join, joinRaw, upcaseOperator, downcaseOperator,
-    invertCaseOperator, shiftRight, shiftLeft, format, formatKeep]
+    invertCaseOperator, shiftRight, shiftLeft, format, formatKeep, filter]
 
 /-- The operate command over the vocabulary `operators`, `motions` and
 `objects`, as it is called ("The operate command", in the module docs): its

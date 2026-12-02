@@ -147,8 +147,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   every motion that takes no argument in five situations; beside it are the
   special cases, the calls of the operate command that give up, and that an
   operator is one step of the history. The rows of the case, shift and
-  format operators in the table, and in the find, search and object tables, are
-  derived from `y`'s (`derivedFromYank`), which takes the same stretch.
+  format operators, and of `!`, in the table, and in the find, search and object
+  tables, are derived from `y`'s (`derivedFromYank`), which takes the same stretch.
   `operatorSweep` presses every default
   operator key with every default motion key from every resting position of
   a few texts, a motion that takes a character with one. `D C Y S s X` are
@@ -231,6 +231,12 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   short lines, a last line with no line feed, the empty text, a register
   ignored, the give-up on the last line, CRLF line breaks, and no step of
   the history when nothing changed;
+- `evilFilterChecks`: `!` by key, on a driver with the kit's ex line and
+  `shell-api`'s fake (`exHanded`): `!2j` opens the ex line holding `4,6!`
+  with the text unchanged and the cursor at the first row's start, and
+  `sort` accepted there hands the fake `shell-filter` lines 4 to 6 and
+  `sort`; the ranges of `!!`, `3!!`, `Vj!` and `!k`; `<Escape>` leaving the
+  text; `.` after it not repeating it; and `Evil.filterRange`;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
   (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`,
   a visual `>`, `gq2j`, `gwgw` and a visual `gq` among them, and a replace session): the text and the
@@ -354,6 +360,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilShiftChecks ++
     EvilTest.evilFillChecks ++
     EvilTest.evilFormatChecks ++
+    EvilTest.evilFilterChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++

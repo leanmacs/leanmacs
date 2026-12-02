@@ -19,6 +19,8 @@ import Editor.Program
 import Editor.Scene
 import Editor.State
 import Editor.SyntaxTree.Model
+import Editor.Test.Driver
+import Editor.Test.Ex
 import Editor.Test.Excerpt
 import Editor.Test.Hosted
 import Editor.Test.Keys
@@ -35,6 +37,7 @@ import Evil.Vim.Default
 import EvilApi
 import EvilTest.Kit
 import EvilTest.Support.Vim
+import ShellApiTest.Fake
 
 /-!
 # Model tests: support: Evil
@@ -216,10 +219,12 @@ structure EvilEdited where
   deriving DecidableEq, Repr
 
 /-- A driver of the evil checks over the state the fixture `fixture` says,
-with the unnamed register holding `evilSentinel`, on the models `model`. -/
-def evilRegistered (fixture : String) (model : EditorModel := editorModel) : Option EvilDriver :=
+with the unnamed register holding `evilSentinel`, on the models `model`,
+each step handed `handed`. -/
+def evilRegistered (fixture : String) (model : EditorModel := editorModel)
+    (handed : Loop.Keys Vim.Default.scheme := evilHanded) : Option EvilDriver :=
   let (contents, head) := barred fixture
-  (Loop.Driver.over evilHanded (fun _ => none)
+  (Loop.Driver.over handed (fun _ => none)
       (do
         return (← evilState contents head).setRegister Evil.unnamed evilSentinel)
       model).toOption
@@ -273,9 +278,10 @@ def jsonTextObjects : String :=
 with the unnamed register holding `evilSentinel`, whose buffer's text is
 entered in a test mode of the model's JSON grammar that keeps the text
 objects source `textObjects`, `jsonTextObjects` unless another is given, and
-draws with the model's own highlights query, on the editor's models. -/
-def treeRegistered (fixture : String) (textObjects : String := jsonTextObjects) :
-    Option EvilDriver :=
+draws with the model's own highlights query, on the editor's models, each
+step handed `handed`. -/
+def treeRegistered (fixture : String) (textObjects : String := jsonTextObjects)
+    (handed : Loop.Keys Vim.Default.scheme := evilHanded) : Option EvilDriver :=
   let (contents, head) := barred fixture
   let prepared : EditorM EditorState := do
     let state ← evilState contents head
@@ -285,7 +291,7 @@ def treeRegistered (fixture : String) (textObjects : String := jsonTextObjects) 
             textObjects := some textObjects }
     return state.setRegister Evil.unnamed evilSentinel
   match prepared.runModel editorModel with
-  | (.ok state, model) => (Loop.Driver.over evilHanded (fun _ => none) (pure state) model).toOption
+  | (.ok state, model) => (Loop.Driver.over handed (fun _ => none) (pure state) model).toOption
   | (.error _, _) => none
 
 /-- The test language of the indent checks: the model's JSON grammar with
@@ -433,5 +439,26 @@ def fillDriver (fixture : String) (columns : Option Nat) : Option EvilDriver :=
         | some columns => EvilApi.textWidth columns
         | none => pure () }
   evilDriver fixture (withExtensionsOf evilHanded #[set])
+
+/-- What a step of the checks that type an ex line is handed: evil's
+commands, the ex line's and the fake shell's (`evilHanded`), told of the ex
+names of the kit's ex line (`exLinePackage`, `Editor/Test/Ex.lean`: the
+kit's own ex command, with the names of files and the buffers), so `:` asks
+for a line and the accept key runs it, and a bang line with a range reaches
+`shell-api`'s fake `shell-filter` (`ShellApiTest.fake`), which says what it
+was handed. That the `ex` package binds none of the names these checks type
+is ex's (`ModelTest.exChecks`). -/
+def exHanded : Loop.Keys Vim.Default.scheme :=
+  { evilHanded (exLinePackage.registered.commands ++ ShellApiTest.fake.registered.commands) with
+    registered :=
+      { ex := fun name => exLinePackage.registered.ex.findRev? (·.name == name)
+        exNames := exNamesOf exLinePackage.registered.ex } }
+
+/-- What the minibuffer holds in `driver`'s text model while a prompt is
+open; `none` when none is. -/
+def evilMinibufferText (driver : EvilDriver) : Option String := do
+  let state := driver.loop.state
+  let buffer ← state.buffer? (← state.minibufferBuffer?)
+  (← driver.model.texts.texts[buffer.text.index]?).map (·.contents)
 
 end EvilTest

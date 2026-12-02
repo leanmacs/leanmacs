@@ -43,7 +43,7 @@ to the table's by its parsed chords. No table that ships has any yet.
 | Table | Binds |
 |---|---|
 | `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`) |
-| `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), `>` and `<` (`shift-right`, `shift-left`), and `g q` and `g w` (`format`, `format-keep`). `c` names the state `insert`, and `y` changes no text |
+| `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), `>` and `<` (`shift-right`, `shift-left`), `g q` and `g w` (`format`, `format-keep`), and `!` (`filter`). `c` names the state `insert`, and `y` and `!` change no text |
 | `caseOperators` | The case operators' one-key forms, `~`, `u` and `U`, over the same `Operator` records `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys, and in normal state's pending keymaps the second key of `g~~`, `guu` and `gUU`, which the grammar takes as the doubled operator because it names the waiting operator. Normal state's own keymaps do not have it, so there `~` is `invert-char` and `u` undo |
 | `formatOperators` | The format operator's one-key form, `q`, over the `Operator` record `operators` binds `g q` to: in normal state's pending keymaps only, the second key of `gqq`. `gww` is not bound, since `w` is the word motion there; `g w g w` is the doubled form |
 | `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
@@ -366,12 +366,19 @@ state. -/
 private def formatKeep : Operator :=
   { name := "format-keep" }
 
+/-- The operator `filter`, `!`: it changes no text itself, so it is not the
+last change and `.` does not replay it; it opens the ex line holding the
+stretch's range and `!`. -/
+private def filter : Operator :=
+  { name := "filter", changes := false }
+
 /-- The operators. -/
 def operators : List (String × Bound) :=
   [("d", .operator delete), ("c", .operator change), ("y", .operator yank),
     ("=", .operator { name := "indent" }), ("g ~", .operator invertCase),
     ("g u", .operator downcase), ("g U", .operator upcase), (">", .operator shiftRight),
-    ("<", .operator shiftLeft), ("g q", .operator format), ("g w", .operator formatKeep)]
+    ("<", .operator shiftLeft), ("g q", .operator format), ("g w", .operator formatKeep),
+    ("!", .operator filter)]
 
 /-- The case operators' one-key forms, over the same `Operator` records
 `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys `~`,

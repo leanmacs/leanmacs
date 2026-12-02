@@ -199,23 +199,11 @@ def markInOtherWindow (mark : String) : Option (Nat × Nat) :=
     return (← head ⟨0⟩, ← head ⟨1⟩)
   (dispatchedFrom program start).map (·.1)
 
-/-- What a step of the mark checks that type an ex line is handed: evil's
-commands and the ex line's (`evilHanded`), told of the ex names of the
-kit's ex line (`exLinePackage`, `Editor/Test/Ex.lean`: the kit's own ex command,
-with the names of files and the buffers), so `:` asks for a line and the
-accept key runs it. That the `ex` package binds none of the names these
-checks type is ex's (`ModelTest.exChecks`). -/
-def markExHanded : Loop.Keys Vim.Default.scheme :=
-  { evilHanded exLinePackage.registered.commands with
-    registered :=
-      { ex := fun name => exLinePackage.registered.ex.findRev? (·.name == name)
-        exNames := exNamesOf exLinePackage.registered.ex } }
-
 /-- What the echo area says once the ex line `line` was typed after `:` in
 the one window of a state holding `ab`, and the ex line accepted, with
 what the window then shows. -/
 def markExSaid (line : String) : Option (String × String) :=
-  (evilDriver "a|b" markExHanded).map fun driver =>
+  (evilDriver "a|b" exHanded).map fun driver =>
     let typed :=
       " ".intercalate (line.toList.map fun char => if char == ' ' then "SPC" else char.toString)
     let ran := evilFed driver s!": {typed} RET"

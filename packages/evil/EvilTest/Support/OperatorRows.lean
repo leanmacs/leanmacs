@@ -9,6 +9,7 @@ import Editor.Test.Keys
 import Editor.Test.Loop
 import Editor.Test.Models
 import Editor.Text
+import Evil.Operators
 import Evil.Vim
 import Evil.Vim.Default
 import EvilTest.Support.Evil
@@ -53,6 +54,11 @@ structure OperatorRow where
   /-- Whether the row's buffer is in the indent checks' JSON language
   (`indentDriver`), so its text has indent levels. -/
   indented : Bool := false
+  /-- The text the ex line's prompt holds after the keys, open over the
+  row's window; `none` when no prompt is open. A row with one runs on the
+  driver that has the ex line (`exHanded`), and its `after` is what the
+  asking window shows. -/
+  prompt : Option String := none
 
 namespace OperatorRow
 
@@ -86,21 +92,31 @@ is not what the row says, and a key string that names no keys. -/
 def wrong (row : OperatorRow) : Option String :=
   if (Editor.Test.keys row.keys).isEmpty then some s!"{repr row.keys} names no keys"
   else
-    let edited :=
+    let edited : Option (EvilEdited × Option String) :=
       match row.tree with
       | some textObjects =>
-        (treeRegistered row.before textObjects).map fun driver => evilLeft (evilFed driver row.keys)
+        let handed := if row.prompt.isSome then exHanded else evilHanded
+        (treeRegistered row.before textObjects handed).map fun driver =>
+          let fed := evilFed driver row.keys
+          (evilLeft fed, evilMinibufferText fed)
       | none =>
-        if row.indented then indentEdited row.before row.keys else evilEdited row.before row.keys
+        if row.indented then (indentEdited row.before row.keys).map (·, none)
+        else
+          if row.prompt.isSome then
+            (evilRegistered row.before (handed := exHanded)).map fun driver =>
+              let fed := evilFed driver row.keys
+              (evilLeft fed, evilMinibufferText fed)
+          else (evilEdited row.before row.keys).map (·, none)
     match edited with
     | none => some s!"no driver for {repr row.before}"
-    | some left =>
+    | some (left, prompt) =>
       let saidSo := !left.echo.isEmpty && (left.echo.splitOn "refused").length == 1
       if
           left.shown == row.after && left.register == row.register && left.insert == row.insert &&
+            prompt == row.prompt &&
             (if row.gaveUp then saidSo else left.echo == row.echo) then
         none
-      else some s!"{row.keys} from {repr row.before} left {repr left}"
+      else some s!"{row.keys} from {repr row.before} left {repr left} with the prompt {repr prompt}"
 
 end OperatorRow
 
@@ -122,6 +138,9 @@ inductive Derivation where
   /-- Refills the rows at the text width, 79, the cursor going to the last
   row's first non-blank, or with `keep` staying on its character. -/
   | format (keep : Bool)
+  /-- Changes no text, rests the cursor at the first row's start and opens
+  the ex line holding the rows' range and `!`. -/
+  | filter
 
 /-- `text` with the case of each ASCII letter toggled, as the test rule of
 `g ~` has it. -/
@@ -131,12 +150,12 @@ def toggledCase (text : String) : String :=
 
 /-- The operator keys of the default tables whose rows are derived from
 `y`'s, and what each does: `g U`, `g u` and `g ~` map ASCII letters as
-`Char.toUpper` and `Char.toLower` do, `>` and `<` shift, and `g q` and
-`g w` refill. -/
+`Char.toUpper` and `Char.toLower` do, `>` and `<` shift, `g q` and `g w`
+refill, and `!` opens the ex line. -/
 def derivedOperators : List (String × Derivation) :=
   [("g U", .case (String.map Char.toUpper)), ("g u", .case (String.map Char.toLower)),
     ("g ~", .case toggledCase), (">", .shift true), ("<", .shift false), ("g q", .format false),
-    ("g w", .format true)]
+    ("g w", .format true), ("!", .filter)]
 
 /-- The number of line feeds in `text`. -/
 def breaksIn (text : String) : Nat :=
@@ -213,6 +232,10 @@ so what they leave follows from what `y` left:
   the change in length; inside them, on the character a refill keeps
   (`keptByFill`) with as many such characters before it, or on the
   refilled rows' last character when there is none.
+- **The filter operator** changes no text: the cursor goes to the first
+  row's start, and the ex line's prompt holds the rows' range and `!`
+  (`Evil.filterRange`). The echo area says nothing: the ex line opened
+  over what the motion said, as a search's wrap warning.
 
 The register is as it was, and the echo area says what `y`'s did. A
 derived row that does not hold is a real difference, written by hand in
@@ -263,6 +286,7 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
       else
         before ++ "|" ++ map register.text ++ String.ofList (after.toList.drop register.text.length)
     | .shift right => shown (rewritten (shiftedLine right)) blanks
+    | .filter => shown lines fun _ => 0
     | .format keep =>
       let rows := refilledRows ((lines.drop first).take (last + 1 - first))
       let filled := lines.take first ++ rows ++ lines.drop (last + 1)
@@ -284,8 +308,13 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
       else
         let lastRow := first + rows.length - 1
         barred filled (rowStart filled lastRow + blanks (filled.getD lastRow ""))
+  let prompt :=
+    match derivation with
+    | .filter => some (Evil.filterRange first last)
+    | _ => none
   return { row with
-      keys, after, register := none }
+      keys, after, register := none, prompt
+      echo := if prompt.isSome then "" else row.echo }
 
 /-- The rows of each operator of `derivedOperators` derived from the `y`
 rows of `rows` (`OperatorRow.derived`), in the operators' order. -/

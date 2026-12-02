@@ -579,6 +579,16 @@ def vimDefaultChecks : List Check :=
                   some (.operate operator .selection none none)) &&
             (vimDefault "q").1.operator == none) },
     { name :=
+        "the default key ! completes the filter operator, which changes no text and enters no state: ! ! and 3 ! ! over lines, ! j over a motion, and in v and V over the selection"
+      run :=
+        let filter : Vim.Operator := { name := "filter", changes := false }
+        pure
+          (vimDefaultEdit "! !" == some (.operate filter .lines (some 1) none) &&
+            vimDefaultEdit "3 ! !" == some (.operate filter .lines (some 3) none) &&
+            vimDefaultEdit "! j" == some (.operate filter (.motion "down") none none) &&
+            ["v", "V"].all fun state =>
+              vimDefaultEdit s!"{state} !" == some (.operate filter .selection none none)) },
+    { name :=
         "every operator the format operators' table binds has a key in the operators table bound to an operator of the same name"
       run :=
         pure <|
