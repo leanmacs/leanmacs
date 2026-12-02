@@ -1,4 +1,5 @@
 import Editor.InputScheme
+import EvilApi
 import MinibufferApi
 
 /-!
@@ -365,11 +366,16 @@ the text store, and the scheme holds only which Vim state the view is in.
 
 ## Mode keys
 
-The scheme is given a role table, a leader, a localleader and hand-tuned
-keys beside its states (`ModeKeys`), and reports them to the core
-(`InputScheme.roles`, `InputScheme.leader`, `InputScheme.localLeader`,
-`InputScheme.tuned`, each tuned binding wrapped in `Bound.mode`), with every
-state's keymaps as its own (`InputScheme.defaults`). The grammar reads
+The scheme is given a role table, a leader and a localleader beside its
+states (`ModeKeys`), and reports them to the core (`InputScheme.roles`,
+`InputScheme.leader`, `InputScheme.localLeader`), with every state's
+keymaps as its own (`InputScheme.defaults`). It is named
+`EvilApi.schemeName` (`InputScheme.name`), the name a mode's hand-tuned
+keys for it give (`Mode.tuned`): the mode's keymaps bind those keys, ahead
+of its roles and suffixes, with `modeCommand` as they bind a suffix
+(`Editor/Mode.lean`). The scheme holds no table of hand-tuned keys of its
+own; a mode's live beside the mode, in its package
+(`docs/design/keymaps-and-modes.md`, "Hand-tuned keys"). The grammar reads
 none of them: a mode's keys reach it as active keymaps. The tables that ship
 are data in `Evil/Vim/Default.lean`.
 
@@ -1251,16 +1257,13 @@ structure ModeKeys where
   /-- The prefix a mode's suffixes are bound under, and config's bindings
   written `<localleader>`, written over the leader. -/
   localLeader : List Key.Stroke := []
-  /-- The hand-tuned keys: a mode's name, a key sequence and what it is
-  bound to. -/
-  tuned : List (String × List Key × Bound) := []
 
-/-- The Vim scheme over the registry `states`, with the role table, leader,
-localleader and hand-tuned keys `modes`. Its bindings are parts of speech,
+/-- The Vim scheme over the registry `states`, with the role table, leader
+and localleader `modes`, named `EvilApi.schemeName`. Its bindings are parts of speech,
 and it reports every key of the edit begun as pending. A key bound to a
 command name is bound to the command of that name, which changes no text
 and enters no state: the grammar cannot look either up. A key a mode binds,
-and a hand-tuned key, is marked as a mode's (`Bound.mode`), and a key bound
+its hand-tuned keys for the scheme among them, is marked as a mode's (`Bound.mode`), and a key bound
 for some states holds only in those (`Bound.within`). A key bound to a
 vocabulary motion (`bindMotion`) is that motion, marked as a mode's, so it
 holds where typing is not text, or held in the states it names. Its own keymaps are
@@ -1281,6 +1284,7 @@ def scheme (states : States) (modes : ModeKeys := {}) : InputScheme :=
     report := State.report states
     cursorFaces := (states.initial :: states.others).map (cursorFace ·.name)
     command := fun name => .command { name }
+    name := EvilApi.schemeName
     roles := modes.roles
     leader := modes.leader
     localLeader := modes.localLeader
@@ -1291,7 +1295,6 @@ def scheme (states : States) (modes : ModeKeys := {}) : InputScheme :=
     defaults :=
       states.initial.keymaps ++ states.initial.pending ++
         states.others.flatMap fun record => record.keymaps ++ record.pending
-    tuned := modes.tuned.map fun (name, keys, bound) => (name, keys, .mode bound)
     closeView := State.closeView
     openMinibuffer := State.openMinibuffer states
     committed := fun view text state => state.typedText view text

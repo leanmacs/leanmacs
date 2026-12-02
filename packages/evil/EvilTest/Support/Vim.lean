@@ -1,12 +1,14 @@
 import Editor.Event
 import Editor.InputScheme
 import Editor.Keymap
+import Editor.Mode
 import Editor.Role
 import Editor.Scene
 import Editor.Test.Keys
 import Editor.Text
 import Evil.Vim
 import Evil.Vim.Default
+import EvilApi
 
 /-!
 # Model tests: support: Vim
@@ -121,6 +123,21 @@ def vimModeKeys : Vim.ModeKeys :=
           fun strokes => keys (" ".intercalate strokes))
     leader := keys "SPC"
     localLeader := [.leader, .key (charKey "m")] }
+
+/-- A mode the checks of a mode's keys under the Vim scheme run on: it tunes
+`s`, `u`, `Z`, `g h` and `?` for the Vim scheme, by its name
+(`EvilApi.schemeName`), each to a command of its own, fills `refresh` and
+has the suffix `s`, which runs the command its tuned `s` runs. The names
+are the checks' own. -/
+def vimTuning : Mode :=
+  { name := "tuning"
+    roles := [(Role.refresh, "tuning-refresh")]
+    locals := [("s", "tuning-s")]
+    tuned :=
+      [{  scheme := EvilApi.schemeName
+          keys :=
+            [("s", "tuning-s"), ("u", "tuning-u"), ("Z", "tuning-stash"), ("g h", "tuning-up"),
+              ("?", "tuning-help")] }] }
 
 /-- The default Vim scheme's grammar folded from its initial state through
 the keys the key string `text` names, keys for view 0 with no active

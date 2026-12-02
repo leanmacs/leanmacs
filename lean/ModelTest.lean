@@ -1349,8 +1349,8 @@ need no model and no fake of a collaborator:
   test scheme (`Editor/InputScheme/Test.lean`), with keymaps written as key
   strings: what the keys of a bound sequence yield, that an unbound key
   resets the scheme, which of two keymaps wins, the pending keys it
-  reports, its self-insert, the leaders in force, and that it composes no
-  motions;
+  reports, its self-insert, the leaders in force, that it composes no
+  motions, and its name, `test`, beside a scheme's default of none;
 - `schemePackageChecks`: the scheme a package supplies (`SchemePackage`):
   none is chosen of none, with what an editor says then, the last supplied
   is chosen of two, and a scheme written by hand in the test, supplied as a
@@ -1414,8 +1414,11 @@ names a scheme's key:
 
 - `modeRecordChecks`: the registered roles (`Editor/Role.lean`), and the
   keymaps a mode makes for a scheme (`Editor/Mode.lean`): its roles at the
-  scheme's keys for them, its suffixes under the localleader, and the scheme's
-  hand-tuned keys for it ahead of both; and what `Mode.check` reports;
+  scheme's keys for them, its suffixes under the localleader, and its
+  hand-tuned keys for the scheme, by the scheme's name, ahead of both, none
+  for another name or a nameless scheme; the problems of a tuned key that
+  is not keys or is tuned twice for one scheme; and what `Mode.check`
+  reports;
 - `modeDescriptionChecks`: a mode's descriptions of its roles and
   suffixes (`Mode.roleDescs`, `Mode.localDescs`) are on their keys in its
   keymaps;

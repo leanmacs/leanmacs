@@ -233,10 +233,13 @@ chosen twice, a menu title defined twice,
 a command over a store the `setup`
 does not declare, a mode name defined twice, or a mode that cannot be meant
 under any scheme (`Mode.problems`: a role that is not registered, a suffix
-used twice, a suffix that is not keys). The diagnostic names the command,
-the job, the keys, the store or the mode, and a mode's problem. Whether a
-scheme's hand-tuned key shadows one of its own needs a scheme, which the
-registry does not know: only `Mode.check` reports it. `bindKey` itself refuses a key string that is not keys, with the
+used twice, a suffix that is not keys, a hand-tuned key used twice for one
+scheme or not keys). The diagnostic names the command,
+the job, the keys, the store or the mode, and a mode's problem. A mode
+`defineMode` gives may tune keys for a scheme by its name (`Mode.tuned`,
+`Editor/Mode.lean`) with no other API. Whether a mode's hand-tuned key
+shadows one of the scheme's own needs a scheme, which the registry does not
+know: only `Mode.check` reports it. `bindKey` itself refuses a key string that is not keys, with the
 key parser's reason, and one that names no keys.
 
 Config sets faces the same way (`Editor/Face.lean`): `face "keyword"

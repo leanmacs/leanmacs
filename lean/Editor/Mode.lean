@@ -8,12 +8,14 @@ import Editor.Role
 # Modes
 
 A mode is a record: a name, an optional parent, the roles it fills, its
-local commands under suffixes, and what runs when it becomes a buffer's
-major mode (`Mode`; `docs/design/keymaps-and-modes.md`, "Modes"). It names
-no key of a top-level binding and no scheme's binding type, so it works
-under any scheme: each scheme says once where the roles and the suffixes go
-(`InputScheme.roles`, `InputScheme.localLeader`), and the mode's keymaps
-for a scheme are made from that (`Mode.keymaps`).
+local commands under suffixes, its hand-tuned keys for schemes it names, and
+what runs when it becomes a buffer's major mode (`Mode`;
+`docs/design/keymaps-and-modes.md`, "Modes"). It names no scheme's binding
+type, so it works under any scheme: each scheme says once where the roles
+and the suffixes go (`InputScheme.roles`, `InputScheme.localLeader`), and
+the mode's keymaps for a scheme are made from that (`Mode.keymaps`). A
+top-level key it names is one it tunes for a scheme by the scheme's name
+(`Mode.tuned`), which binds nothing under any other scheme.
 
 ## The record
 
@@ -25,6 +27,12 @@ for a scheme are made from that (`Mode.keymaps`).
   `Vim.Default`), so one written twice is visible, and suffixes are
   compared as parsed chords (`TAB` and `<Tab>` are one suffix). A string
   that does not parse binds nothing and is reported.
+- **A hand-tuned key is a key string for one scheme** (`Mode.Tuning`):
+  a tuning names the scheme by its `InputScheme.name` and gives key strings
+  and command names, so no scheme's binding type appears in the mode.
+  Within one scheme's tuning, keys are compared as parsed chords, as
+  suffixes are, and a string that does not parse binds nothing and is
+  reported.
 - **No owner.** The owner is on the registry's entry
   (`Config.ModeEntry`), as for commands and key bindings, so `setup`
   cannot choose it.
@@ -73,14 +81,14 @@ here (`packages/input-methods/InputMethods.lean`).
 
 ## A mode's keymaps for a scheme
 
-`Mode.keymaps scheme mode` is two keymaps, in precedence order: the
-scheme's hand-tuned keys for the mode (`InputScheme.tuned`, filtered on the
-mode's name), then the mode's roles and suffixes, each role at the scheme's
-key for it (`InputScheme.roleKey`) and each suffix under the localleader,
-bound to what the scheme says a mode's key is bound to
-(`InputScheme.modeCommand`). A role the scheme's table lacks, and an
-unreadable suffix, bind nothing. So a tuned key wins over a role on the
-same keys. A role or a suffix the mode describes (`roleDescs`,
+`Mode.keymaps scheme mode` is two keymaps, in precedence order: the mode's
+hand-tuned keys for the scheme (`Mode.tuned`, the tunings that name
+`InputScheme.name`; none for a nameless scheme), then the mode's roles and
+suffixes, each role at the scheme's key for it (`InputScheme.roleKey`) and
+each suffix under the localleader. Every one is bound to what the scheme
+says a mode's key is bound to (`InputScheme.modeCommand`). A role the
+scheme's table lacks, an unreadable suffix and an unreadable tuned key bind
+nothing. So a tuned key wins over a role on the same keys. A role or a suffix the mode describes (`roleDescs`,
 `localDescs`, side tables so a mode's literal need not change) carries its
 description on its binding, for the key hints.
 
@@ -93,10 +101,13 @@ written with `<leader>` is not keys and is reported (`unreadableSuffix`).
 ## What a mode cannot mean
 
 `Mode.problems` is what is wrong with a mode under any scheme: a role that
-is not registered, a suffix used twice (reported once), and a suffix that is
-not keys or names none. `Mode.check mode scheme` adds what needs a scheme: a
-hand-tuned key the scheme has for the mode that the scheme's own keymaps
-(`InputScheme.defaults`) bind exactly, which it shadows. A tuned key that is
+is not registered, a suffix used twice (reported once), a suffix that is
+not keys or names none, a hand-tuned key used twice within one scheme's
+tuning (reported once), and a hand-tuned key that is not keys or names none.
+The same key tuned for two schemes is no problem. `Mode.check mode scheme`
+adds what needs a scheme: a hand-tuned key of the mode for the scheme that
+the scheme's own keymaps (`InputScheme.defaults`) bind exactly, which it
+shadows. A tuned key that is
 a strict prefix of one of theirs is not reported (the open question
 "Unreachable bindings"). `Mode.Problem.describe` says each as a sentence.
 
@@ -105,6 +116,7 @@ a strict prefix of one of theirs is not reported (the open question
 | Addition | Where |
 |---|---|
 | A new kind of key a mode declares | A field of `Mode`, and its keymap in `Mode.keymaps` |
+| A mode's bare keys for a scheme | A `Mode.Tuning` in its `tuned`, naming the scheme's `InputScheme.name` |
 | Something more a mode says of how its text is parsed or drawn | A field of `Mode.SyntaxTree`, and what setting the mode does with it in `Editor/Highlight.lean` |
 | A new role | `Editor/Role.lean`; nothing here |
 | Something every mode entry does, from a package | A value at `Mode.Entered` |
@@ -116,10 +128,20 @@ by `ModelTest.modeEnterChecks`.
 
 namespace Editor
 
+/-- A mode's hand-tuned keys for one scheme ("The record", in the module
+docs): the scheme's name (`InputScheme.name`), and each key string with the
+name of the command it runs. -/
+structure Mode.Tuning where
+  /-- The name of the scheme the keys are for. -/
+  scheme : String
+  /-- Each key string, and the name of the command its key runs. -/
+  keys : List (String × String)
+  deriving DecidableEq, Repr
+
 /-- A mode: what it is called, what it derives from, the roles it fills,
-its local commands, how its text is parsed and drawn, and what runs when it
-becomes a buffer's major mode. No key of a top-level binding and no
-scheme's binding type appears in it. -/
+its local commands, its hand-tuned keys for schemes it names, how its text
+is parsed and drawn, and what runs when it becomes a buffer's major mode.
+No scheme's binding type appears in it. -/
 structure Mode where
   /-- Its name, by which a buffer holds it and the registry finds it. -/
   name : String
@@ -139,6 +161,9 @@ structure Mode where
   string, and its label. A suffix is matched as parsed chords, as
   `Mode.suffixes` compares suffixes. -/
   localDescs : List (String × String) := []
+  /-- Its hand-tuned keys, each tuning for the scheme it names: under that
+  scheme they are consulted ahead of its roles and suffixes. -/
+  tuned : List Mode.Tuning := []
   /-- How its text is parsed and drawn, if it says: none for a mode of
   plain text, or one that takes its parent's (`Mode.syntaxTreeOf`). -/
   syntaxTree : Option Mode.SyntaxTree := none
@@ -193,16 +218,35 @@ def suffixes (mode : Mode) : List (List Key × String) :=
     | .ok keys => some (keys, command)
     | .error _ => none
 
-/-- The hand-tuned keys `scheme` has for the mode called `name`: each key
-sequence and its binding, in the scheme's order. -/
-def tunedFor (scheme : InputScheme) (name : String) : List (List Key × scheme.Binding) :=
-  (scheme.tuned.filter (·.1 == name)).map fun (_, keys, binding) => (keys, binding)
+/-- The key strings of `tuning` that are not keys: those `Key.parse`
+refuses, and those that name none. -/
+def Tuning.unreadable (tuning : Tuning) : List String :=
+  tuning.keys.filterMap fun (text, _) =>
+    match Key.parse text with
+    | .ok [] | .error _ => some text
+    | .ok _ => none
 
-/-- The keymaps of `mode` for `scheme`, in precedence order: the scheme's
-hand-tuned keys for the mode, then the mode's roles, each at the scheme's
+/-- The keys of `tuning` that are keys, as chords, each with its command's
+name, in order. -/
+def Tuning.parsed (tuning : Tuning) : List (List Key × String) :=
+  tuning.keys.filterMap fun (text, command) =>
+    match Key.parse text with
+    | .ok [] => none
+    | .ok keys => some (keys, command)
+    | .error _ => none
+
+/-- The hand-tuned keys of `mode` for `scheme`: those of each tuning that
+names the scheme's name, as chords, each with its command's name, in the
+mode's order. None for a nameless scheme. -/
+def tunedFor (mode : Mode) (scheme : InputScheme) : List (List Key × String) :=
+  if scheme.name.isEmpty then []
+  else (mode.tuned.filter (·.scheme == scheme.name)).flatMap Tuning.parsed
+
+/-- The keymaps of `mode` for `scheme`, in precedence order: the mode's
+hand-tuned keys for the scheme, then the mode's roles, each at the scheme's
 key for it, and its suffixes, each under the localleader of `leaders`, the
-scheme's own by default, bound to `scheme.modeCommand` of the command's
-name. Each role and suffix carries its description (`roleDescs`,
+scheme's own by default, each bound to `scheme.modeCommand` of the
+command's name. Each role and suffix carries its description (`roleDescs`,
 `localDescs`), if it has one. -/
 def keymaps (scheme : InputScheme) (mode : Mode) (leaders : Key.Leaders := scheme.leaders) :
     List (Keymap scheme.Binding) :=
@@ -215,7 +259,8 @@ def keymaps (scheme : InputScheme) (mode : Mode) (leaders : Key.Leaders := schem
   let suffixes :=
     mode.suffixes.map fun (keys, command) =>
       (leaders.localLeader ++ keys, scheme.modeCommand command, localDesc keys)
-  [Keymap.ofList (tunedFor scheme mode.name), Keymap.ofDescribed (roles ++ suffixes)]
+  let tuned := (mode.tunedFor scheme).map fun (keys, command) => (keys, scheme.modeCommand command)
+  [Keymap.ofList tuned, Keymap.ofDescribed (roles ++ suffixes)]
 
 /-- What a mode cannot mean. -/
 inductive Problem where
@@ -225,9 +270,15 @@ inductive Problem where
   | duplicateSuffix (keys : List Key)
   /-- This suffix is not keys: `Key.parse` refuses it, or it names none. -/
   | unreadableSuffix (text : String)
-  /-- The scheme tunes this key sequence for the mode by hand, and its own
-  keymaps bind exactly that sequence. -/
+  /-- The mode tunes this key sequence for the scheme by hand, and the
+  scheme's own keymaps bind exactly that sequence. -/
   | shadowsScheme (keys : List Key)
+  /-- Its hand-tuned key string for the scheme of this name is not keys:
+  `Key.parse` refuses it, or it names none. -/
+  | unreadableTuned (scheme text : String)
+  /-- It tunes this key sequence, as chords, more than once for the scheme
+  of this name. -/
+  | duplicateTuned (scheme : String) (keys : List Key)
   deriving DecidableEq, Repr
 
 /-- The problem, as a sentence that names what is wrong. -/
@@ -237,10 +288,17 @@ def Problem.describe : Problem → String
   | .unreadableSuffix text => s!"the suffix `{text}` is not keys"
   | .shadowsScheme keys =>
     s!"the hand-tuned key `{Key.notations keys}` shadows a binding of the scheme"
+  | .unreadableTuned scheme text =>
+    s!"the hand-tuned key `{text}` for the scheme `{scheme}` is not keys"
+  | .duplicateTuned scheme keys =>
+    s!"the hand-tuned key `{Key.notations keys}` for the scheme `{scheme}` is used twice"
 
 /-- What `mode` cannot mean under any scheme: the roles it fills that are not
 registered, then the suffixes it uses more than once, each once, compared
-as chords, then the suffixes that are not keys, each in order. -/
+as chords, then the suffixes that are not keys, each in order; then, for
+each scheme it tunes keys for, in order of its first tuning, the keys tuned
+more than once for it, each once, compared as chords, then the tuned key
+strings that are not keys, each in order. -/
 def problems (mode : Mode) : List Problem :=
   let unregistered :=
     (mode.roles.filter fun (role, _) => !Role.registered.contains role).map fun (role, _) =>
@@ -254,15 +312,22 @@ def problems (mode : Mode) : List Problem :=
           | .ok [] | .error _ => true
           | .ok _ => false).map
       fun (text, _) => Problem.unreadableSuffix text
-  unregistered ++ duplicates ++ unreadable
+  let tuned :=
+    (mode.tuned.map (·.scheme)).eraseDups.flatMap fun name =>
+      let tunings := mode.tuned.filter (·.scheme == name)
+      let keys := (tunings.flatMap Tuning.parsed).map (·.1)
+      let duplicates :=
+        (keys.eraseDups.filter fun chord => keys.count chord > 1).map (Problem.duplicateTuned name)
+      duplicates ++ (tunings.flatMap Tuning.unreadable).map (Problem.unreadableTuned name)
+  unregistered ++ duplicates ++ unreadable ++ tuned
 
 /-- What `mode` cannot mean under `scheme`: its `problems`, then each
-hand-tuned key the scheme has for it that the scheme's own keymaps
+hand-tuned key of the mode for the scheme that the scheme's own keymaps
 (`InputScheme.defaults`) bind exactly. A tuned key that is a strict prefix
 of one of theirs is not reported. -/
 def check (mode : Mode) (scheme : InputScheme) : List Problem :=
   mode.problems ++
-    (tunedFor scheme mode.name).filterMap fun (keys, _) =>
+    (mode.tunedFor scheme).filterMap fun (keys, _) =>
       match Keymap.resolve scheme.defaults keys with
       | .bound _ => some (.shadowsScheme keys)
       | _ => none

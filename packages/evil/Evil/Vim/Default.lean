@@ -525,15 +525,9 @@ Doom's. -/
 def localLeader : String :=
   "<leader> m"
 
-/-- The hand-tuned keys: a mode's name, a key string and what it is bound
-to. None: no mode ships. -/
-def tuned : List (String × String × Bound) :=
-  []
-
-/-- The role table, the leader, the localleader and the hand-tuned keys as
-the scheme takes them, as chords, and the localleader as strokes
-(`Key.parseStrokes`). A string `Key.parse` refuses puts its role on no key,
-and binds no tuned key. -/
+/-- The role table, the leader and the localleader as the scheme takes them,
+as chords, and the localleader as strokes (`Key.parseStrokes`). A string
+`Key.parse` refuses puts its role on no key. -/
 def modeKeys : ModeKeys :=
   { roles :=
       roles.filterMap fun (role, text) =>
@@ -541,12 +535,7 @@ def modeKeys : ModeKeys :=
         | .ok keys => some (role, keys)
         | .error _ => none
     leader := (Key.parse leader).toOption.getD []
-    localLeader := (Key.parseStrokes localLeader).toOption.getD []
-    tuned :=
-      tuned.filterMap fun (mode, text, bound) =>
-        match Key.parse text with
-        | .ok keys => some (mode, keys, bound)
-        | .error _ => none }
+    localLeader := (Key.parseStrokes localLeader).toOption.getD [] }
 
 /-- The Vim scheme that ships: the grammar over the default states, with the
 default role table, leader and localleader. -/

@@ -23,6 +23,8 @@ def evilApiChecks : List (String × Bool) :=
         EvilApi.undoName == "undo" &&
         EvilApi.redoName == "redo" &&
         EvilApi.names == #["insert-newline", "insert-tab", "undo", "redo"]),
+    ("the Vim scheme's name, which a mode's hand-tuned keys for it name, is `vim`, and is no command's name the contract holds an implementation to",
+      EvilApi.schemeName == "vim" && !EvilApi.names.contains EvilApi.schemeName),
     ("the fake keeps the contract: every check of it holds", keeps fake),
     ("a package that registers nothing fails the contract, with the check for each of the four names false",
       let missing : Package := { name := "missing", setup := pure () }

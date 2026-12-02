@@ -82,7 +82,7 @@ motions (`Evil/Motions.lean`) and the text objects
 
 `Evil.scheme` is the input scheme this feature supplies an editor: the Vim
 scheme over its default states and bindings (`Vim.Default.scheme`), named
-`vim`, as a `SchemePackage` (`Editor/InputScheme.lean`, "The scheme a
+`vim` (`EvilApi.schemeName`, the scheme's own name too), as a `SchemePackage` (`Editor/InputScheme.lean`, "The scheme a
 package supplies"). The entry module of the Lake package that holds evil
 declares it as its `scheme`. It is here, beside `package`, and not in the
 entry module: an entry module imports package modules and nothing else
@@ -152,6 +152,6 @@ def package : Package :=
 /-- The input scheme evil supplies: the Vim scheme over its default states
 and bindings ("The scheme", in the module docs). -/
 def scheme : SchemePackage :=
-  { name := "vim", scheme := Vim.Default.scheme }
+  { name := EvilApi.schemeName, scheme := Vim.Default.scheme }
 
 end Editor.Evil

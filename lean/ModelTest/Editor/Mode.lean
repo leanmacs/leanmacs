@@ -33,14 +33,21 @@ def listing : Mode :=
     locals := [("x", "listing-execute")] }
 
 /-- The test scheme with keymaps of its own, which bind `C-x C-s` and
-`C-x C-f`, and a hand-tuned key for `listing` that they do not bind: what
-`Mode.check` is run against. -/
+`C-x C-f`: what `Mode.check` is run against. -/
 def checkedScheme : InputScheme :=
   { TestScheme.scheme with
     defaults :=
       [Keymap.ofList [(keys "C-x C-s", invoke "save")],
-        Keymap.ofList [(keys "C-x C-f", invoke "find")]]
-    tuned := [("listing", keys "C-t", invoke "tuned-t")] }
+        Keymap.ofList [(keys "C-x C-f", invoke "find")]] }
+
+/-- `listing` with hand-tuned keys for the test scheme, by its name: `C-t`,
+which `checkedScheme`'s keymaps do not bind, and the role key of
+`nextItem`. -/
+def tunedListing : Mode :=
+  { listing with
+    tuned :=
+      [{  scheme := TestScheme.scheme.name
+          keys := [(Key.notations (roleKeys Role.nextItem), "tuned-next"), ("C-t", "tuned-t")] }] }
 
 /-- What the keymaps `mode` makes for the test scheme `scheme` make of
 `keys`. -/
@@ -86,21 +93,23 @@ def modeRecordChecks : List Check :=
           ((marking.keymaps roleless).all (·.bindings.isEmpty) &&
             modeLookup marking (roleKeys Role.mark) == .bound (invoke "marking-mark")) },
     { name :=
-        "a scheme's hand-tuned key for the mode is in the keymap ahead of the roles and suffixes, and wins over a role on the same key; another mode's is not"
+        "a mode's hand-tuned keys for the scheme, matched by the scheme's name, are in the keymap ahead of the roles and suffixes, each bound as a mode's key, and win over a role on the same key; keys tuned for another scheme's name bind nothing, and a nameless scheme takes none"
       run :=
-        let tuned : InputScheme :=
-          { TestScheme.scheme with
-            tuned :=
-              [("listing", roleKeys Role.nextItem, invoke "tuned-next"),
-                ("listing", keys "C-t", invoke "tuned-t"),
-                ("other", keys "C-o", invoke "other-o")] }
+        let both : Mode :=
+          { tunedListing with
+            tuned := tunedListing.tuned ++ [{ scheme := "other", keys := [("C-o", "other-o")] }] }
+        let nameless : InputScheme := { TestScheme.scheme with name := "" }
+        let unnamed : Mode :=
+          { listing with tuned := [{ scheme := "", keys := [("C-t", "tuned-t")] }] }
         pure
-          (modeLookup listing (roleKeys Role.nextItem) tuned == .bound (invoke "tuned-next") &&
-            modeLookup listing (keys "C-t") tuned == .bound (invoke "tuned-t") &&
-            modeLookup listing (roleKeys Role.previousItem) tuned ==
-              .bound (invoke "listing-previous") &&
-            modeLookup listing (keys "C-o") tuned == .unbound &&
-            ((listing.keymaps tuned).head?.map (·.bindings.length)) == some 2) },
+          (modeLookup both (roleKeys Role.nextItem) == .bound (invoke "tuned-next") &&
+            modeLookup both (keys "C-t") == .bound (invoke "tuned-t") &&
+            modeLookup both (roleKeys Role.previousItem) == .bound (invoke "listing-previous") &&
+            modeLookup both (keys "C-o") == .unbound &&
+            ((both.keymaps TestScheme.scheme).head?.map (·.bindings.length)) == some 2 &&
+            modeLookup both (keys "C-t") nameless == .unbound &&
+            modeLookup both (roleKeys Role.nextItem) nameless == .bound (invoke "listing-next") &&
+            modeLookup unnamed (keys "C-t") nameless == .unbound) },
     { name :=
         "a mode says nothing of a syntax tree by default, and a lineage's is its nearest mode's that says"
       run :=
@@ -134,8 +143,12 @@ def modeRecordChecks : List Check :=
             Mode.syntaxTreeOf [json, code] none == json.syntaxTree &&
             Mode.syntaxTreeOf [json, listing] (some rustTree) == json.syntaxTree &&
             Mode.syntaxTreeOf [listing] (some rustTree) == none) },
-    { name := "Mode.check reports nothing for a mode with no problem, under a scheme that tunes it"
-      run := pure (listing.check TestScheme.scheme == [] && listing.check checkedScheme == []) },
+    { name :=
+        "Mode.check reports nothing for a mode with no problem, nor for one tuned for the scheme"
+      run :=
+        pure
+          (listing.check TestScheme.scheme == [] && listing.check checkedScheme == [] &&
+            tunedListing.check checkedScheme == []) },
     { name := "Mode.check reports a role that is not registered, by its name"
       run :=
         let mode := { listing with roles := listing.roles ++ [(Role.mk "frobnicate", "f")] }
@@ -155,27 +168,43 @@ def modeRecordChecks : List Check :=
         let mode := { listing with locals := listing.locals ++ [("S-a", "a"), ("", "b")] }
         pure (mode.check checkedScheme == [.unreadableSuffix "S-a", .unreadableSuffix ""]) },
     { name :=
-        "Mode.check reports a hand-tuned key of the mode that the scheme's own keymaps bind exactly, and not one they bind longer, nor another mode's"
+        "Mode.check reports a hand-tuned key of the mode for the scheme that the scheme's own keymaps bind exactly, and not one they bind longer, nor one tuned for another scheme"
       run :=
-        let shadowing : InputScheme :=
-          { checkedScheme with
+        let shadowing : Mode :=
+          { listing with
             tuned :=
-              [("listing", keys "C-t", invoke "tuned-t"),
-                ("listing", keys "C-x C-s", invoke "tuned-save"),
-                ("listing", keys "C-x", invoke "tuned-prefix"),
-                ("other", keys "C-x C-f", invoke "other-find")] }
+              [{  scheme := TestScheme.scheme.name
+                  keys :=
+                    [("C-t", "tuned-t"), ("C-x C-s", "tuned-save"), ("C-x", "tuned-prefix")] },
+                { scheme := "other", keys := [("C-x C-f", "other-find")] }] }
         pure
-          (listing.check shadowing == [.shadowsScheme (keys "C-x C-s")] &&
-            listing.problems == []) },
+          (shadowing.check checkedScheme == [.shadowsScheme (keys "C-x C-s")] &&
+            shadowing.problems == []) },
+    { name :=
+        "a mode's problems include a hand-tuned key that is not keys, and one written twice for one scheme, compared as chords, but not one key tuned for two schemes"
+      run :=
+        let mode : Mode :=
+          { listing with
+            tuned :=
+              [{  scheme := "test"
+                  keys := [("TAB", "a"), ("<Tab>", "b"), ("S-a", "c"), ("", "d"), ("C-t", "e")] },
+                { scheme := "other", keys := [("C-t", "f")] }] }
+        pure
+          (mode.problems ==
+              [.duplicateTuned "test" (keys "TAB"), .unreadableTuned "test" "S-a",
+                .unreadableTuned "test" ""] &&
+            mode.check checkedScheme == mode.problems) },
     { name := "each problem Mode.check reports is described by a sentence naming it"
       run :=
         let described :=
           [Mode.Problem.unregisteredRole { name := "frobnicate" }, .duplicateSuffix (keys "C-x"),
-                .unreadableSuffix "S-a", .shadowsScheme (keys "C-x C-s")].map
+                .unreadableSuffix "S-a", .shadowsScheme (keys "C-x C-s"),
+                .unreadableTuned "vim" "S-b", .duplicateTuned "emacs" (keys "C-y")].map
             Mode.Problem.describe
         pure
-          ([("frobnicate", 0), ("C-x", 1), ("S-a", 2), ("C-x C-s", 3)].all fun (name, index) =>
-            ((described[index]?).getD "").contains name) },
+          ([("frobnicate", 0), ("C-x", 1), ("S-a", 2), ("C-x C-s", 3), ("S-b", 4), ("vim", 4),
+                ("C-y", 5), ("emacs", 5)].all
+            fun (name, index) => ((described[index]?).getD "").contains name) },
     { name :=
         "the registered roles are next-item, previous-item, activate, quit, refresh, toggle, mark, next-link and previous-link, each a name of its own"
       run :=

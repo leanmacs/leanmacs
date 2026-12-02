@@ -63,10 +63,12 @@ scheme, with no model:
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
-  the last change, and a mode's keys under the Vim scheme: a hand-tuned
-  key is typed text in insert state, and `Mode.check` reads every state's
-  keymaps; and a command that takes a character awaiting it, and never
-  the last change;
+  the last change, and a mode's keys under the Vim scheme: a key a mode
+  tunes for it by its name runs the mode's command, over the state's
+  binding of the key (`u` over undo), and is typed text in insert state,
+  keys tuned for another scheme's name bind nothing, and `Mode.check`
+  reads every state's keymaps; and a command that takes a character
+  awaiting it, and never the last change;
 - `vimHintChecks`: what the Vim scheme lists as able to follow a keymap
   prefix (`Vim.State.continuations`): keys of both tiers, an active prefix
   over a state's binding, the pending keymaps while an operator waits, and
@@ -88,7 +90,12 @@ scheme, with no model:
   A primary press runs the command evil registers for it in each state but
   the minibuffer's, and an active binding of it runs in its place; the
   wheel's keys run evil's wheel commands in the same states, keeping each,
-  and insert state's restart the last change;
+  and insert state's restart the last change. The scheme, and the one
+  evil supplies, are named `EvilApi.schemeName`; beside a mode's tuned
+  keys the default `g g`, `z t`, `j` and `k` keep their meaning, a role's
+  `g r` and a tuned `g h` both complete, a tuned `?` runs the mode's
+  command in place of the search prompt, and in visual-line state a tuned
+  key yields what the mode's suffix for the same command yields;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;

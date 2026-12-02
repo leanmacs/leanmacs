@@ -17,6 +17,7 @@ import Evil.Compiled
 import Evil.Pointer
 import Evil.Vim
 import Evil.Vim.Default
+import EvilApi
 import EvilTest.Check
 import EvilTest.Support.Vim
 import MinibufferApi
@@ -146,6 +147,41 @@ def vimDefaultChecks : List Check :=
             Vim.Default.scheme.leaders == { leader := keys "SPC", localLeader := keys "SPC m" } &&
             Vim.Default.scheme.leaders (some (keys "\\")) ==
               { leader := keys "\\", localLeader := keys "\\ m" }) },
+    { name :=
+        "the Vim scheme that ships, and the scheme evil supplies, are named as evil-api names the Vim scheme, the name a mode's hand-tuned keys for it give"
+      run :=
+        pure
+          (Vim.Default.scheme.name == EvilApi.schemeName &&
+            Evil.scheme.name == EvilApi.schemeName &&
+            Evil.scheme.scheme.name == EvilApi.schemeName) },
+    { name :=
+        "under the Vim scheme that ships, beside a mode's tuned keys: the tuned g h, the role's g r and the state's g g each complete; z t still scrolls beside a tuned Z; j and k still move; and the tuned ? runs the mode's command, not the search prompt"
+      run :=
+        let scheme := Vim.Default.scheme
+        let tuned (_ : ViewId) : List (Keymap Vim.Bound) := vimTuning.keymaps scheme
+        let noMaps (_ : ViewId) : List (Keymap Vim.Bound) := []
+        let fed (maps : ViewId → List (Keymap Vim.Bound)) (text : String) : Option Invocation :=
+          ((scheme.feed maps ⟨0⟩ scheme.init (keys text)).2.getLast?).join
+        let same (text : String) : Bool :=
+          (fed noMaps text).isSome && fed tuned text == fed noMaps text
+        pure
+          ((fed tuned "g h").map (·.command) == some "tuning-up" &&
+            (fed tuned "g r").map (·.command) == some "tuning-refresh" &&
+            (fed tuned "Z").map (·.command) == some "tuning-stash" &&
+            (fed tuned "?").map (·.command) == some "tuning-help" &&
+            (fed noMaps "?").map (·.command) == some Vim.askCommand &&
+            ["g g", "z t", "j", "k"].all same) },
+    { name :=
+        "under the Vim scheme that ships, in visual-line state after V, a mode's tuned s yields what its suffix SPC m s yields, and leaves the state visual-line as the suffix does"
+      run :=
+        let scheme := Vim.Default.scheme
+        let tuned (_ : ViewId) : List (Keymap Vim.Bound) := vimTuning.keymaps scheme
+        let fed (text : String) : Option Invocation × String :=
+          let (state, yields) := scheme.feed tuned ⟨0⟩ scheme.init (keys text)
+          ((yields.getLast?).join, Vim.State.stateOf Vim.Default.states state ⟨0⟩)
+        pure
+          ((fed "V s").1.map (·.command) == some "tuning-s" && fed "V s" == fed "V SPC m s" &&
+            (fed "V s").2 == "visual-line") },
     { name := "each state config can name for a binding is a state of the Vim scheme that ships"
       run :=
         let records := Vim.Default.states.initial :: Vim.Default.states.others

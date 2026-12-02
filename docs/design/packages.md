@@ -1953,7 +1953,7 @@ from their names, and `InputScheme.Vim` becomes `Evil.Vim`.
 
 | Package | Declares | Publishes for tests | Implemented by |
 |---|---|---|---|
-| `evil-api` (`packages/evil-api/`) | `EvilApi.insertNewlineName` = `"insert-newline"`, `.insertTabName` = `"insert-tab"`, `.undoName` = `"undo"`, `.redoName` = `"redo"`, `names` | `EvilApiTest.fake` (the four over the core's API: a line break and a tab at the selections, a step of the history undone and redone), `EvilApiTest.contractChecks` | `evil`: `Evil.Compiled` registers the four under the constants; `EvilTest.evilPackageChecks` runs the contract |
+| `evil-api` (`packages/evil-api/`) | `EvilApi.insertNewlineName` = `"insert-newline"`, `.insertTabName` = `"insert-tab"`, `.undoName` = `"undo"`, `.redoName` = `"redo"`, `names`; and `.schemeName` = `"vim"`, the Vim scheme's name, no command's | `EvilApiTest.fake` (the four over the core's API: a line break and a tab at the selections, a step of the history undone and redone), `EvilApiTest.contractChecks` | `evil`: `Evil.Compiled` registers the four under the constants and names its scheme `schemeName`, as `Evil.Vim.scheme` does; `EvilTest.evilPackageChecks` runs the contract |
 | `themes-api` (`packages/themes-api/`) | `ThemesApi.loadName` = `"load-theme"`, `names` | `ThemesApiTest.fake`, `ThemesApiTest.contractChecks` | `themes`: `Themes.loadName := ThemesApi.loadName`; `ThemesTest.themeChecks` runs the contract |
 
 They are shaped as `working-set-api` ("The default packages of the

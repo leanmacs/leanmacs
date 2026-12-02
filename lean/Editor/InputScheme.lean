@@ -201,11 +201,13 @@ yields is an invocation of the scheme's own move command, which the core
 cannot name, so the scheme contract has no property for it; the Vim
 scheme's checks pin its answer.
 
-A scheme may tune keys for a mode by hand (`tuned`: a mode's name, a key
-sequence and a binding of its own type), which the mode's keymaps consult
-ahead of its roles and suffixes (`Editor/Mode.lean`), and reports its own
-keymaps (`defaults`), against which `Mode.check` finds a tuned key that
-shadows one of the scheme's. Both default to empty.
+A scheme has a name (`name`), by which a mode's hand-tuned keys name the
+scheme they are for (`Mode.tuned`, `Editor/Mode.lean`): the mode's keymaps
+for a scheme put the keys tuned for its name ahead of the mode's roles and
+suffixes, each bound to `modeCommand` of its command's name. A nameless
+scheme, the default, takes no mode's tuning. A scheme reports its own
+keymaps (`defaults`, by default none), against which `Mode.check` finds a
+tuned key that shadows one of the scheme's.
 
 ## What every scheme must do
 
@@ -315,6 +317,9 @@ structure InputScheme where
   bound to a command name is bound to under this scheme. Completing a
   sequence bound to it yields an invocation of that command. -/
   command : String → Binding
+  /-- The name a mode's hand-tuned keys name the scheme by (`Mode.tuned`):
+  empty, the default, for a scheme that takes no mode's tuning. -/
+  name : String := ""
   /-- The role table: the keys, as chords, each role is on under this
   scheme (`Editor/Role.lean`). A mode that fills a role is bound there. -/
   roles : List (Role × List Key) := []
@@ -380,10 +385,6 @@ structure InputScheme where
   faces a scheme draws a cursor in", in the module docs). A scheme that
   draws every cursor in `cursor` lists none. -/
   cursorFaces : List FaceName := []
-  /-- The scheme's hand-tuned keys: each a mode's name, a key sequence as
-  chords, and its binding, consulted with that mode ahead of its roles and
-  suffixes. -/
-  tuned : List (String × List Key × Binding) := []
   /-- The keys that can follow the keymap prefix pending for the view, given
   the active keymaps of each view and the names of prefixes, and what the
   scheme's walk would make of each, in the scheme's order. None when no

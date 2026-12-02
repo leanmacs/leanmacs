@@ -41,6 +41,8 @@ Its rules:
   mode's suffixes are under `C-c`. A mode's tests read them through the
   scheme (`InputScheme.roleKey`, `InputScheme.leaders`) and name none of
   these keys.
+- **Its name is `test`** (`name`), so a mode's test can tune keys for it
+  (`Mode.tuned`) by `TestScheme.scheme.name`.
 - **A key bound for some states is bound as one to the command name**
   (`stateCommand`, the default): the scheme has no states of its own.
 
@@ -124,6 +126,7 @@ def keyBindings (maps : ViewId → List (Keymap Binding)) (view : ViewId) (_ : S
 def scheme : InputScheme :=
   { State, Binding, init := {}, step, pending := (·.pending)
     command := fun name => { command := name }
+    name := "test"
     roles
     leader
     localLeader

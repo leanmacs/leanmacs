@@ -63,8 +63,9 @@ leanOptions = { linter.all = true, warningAsError = true }
 plugins = ["@editor-core/lintShared"]
 
 # The interface package of evil: the names `insert-newline`, `insert-tab`,
-# `undo` and `redo`, which completion at point and the Edit menu reach, its
-# fake and the contract check this package's tests run.
+# `undo` and `redo`, which completion at point and the Edit menu reach, the
+# scheme's name `vim`, which a mode's hand-tuned keys name, its fake and the
+# contract check this package's tests run.
 [[require]]
 name = "evil-api"
 path = "../evil-api"

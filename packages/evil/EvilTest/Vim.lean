@@ -13,6 +13,7 @@ import Editor.Test.Keys
 import Editor.Text
 import Evil.Vim
 import Evil.Vim.Default
+import EvilApi
 import EvilTest.Check
 import EvilTest.Support.Vim
 
@@ -1372,28 +1373,45 @@ def vimStateChecks : List Check :=
           ((vimFed "z" maps).2 == [some (vimMove "zed")] &&
             (vimFed "d z" maps).2 == [none, some (vimOperate "delete" "motion" "zed")]) },
     { name :=
-        "a hand-tuned key the Vim scheme has for a mode runs its command in normal state, and in insert state it is typed text"
+        "a key a mode tunes for the Vim scheme, by its name, runs the mode's command in normal state, and in insert state it is typed text"
       run :=
-        let scheme :=
-          Vim.scheme vimStates
-            { vimModeKeys with tuned := [("tuning", keys "z", .command { name := "tuned-z" })] }
-        let tuning : Mode := { name := "tuning" }
+        let scheme := Vim.scheme vimStates vimModeKeys
+        let tuning : Mode :=
+          { name := "tuning",
+            tuned := [{ scheme := EvilApi.schemeName, keys := [("z", "tuned-z")] }] }
         let maps (_ : ViewId) : List (Keymap Vim.Bound) := tuning.keymaps scheme
         let (inserting, _) := vimFed "i"
         pure
           ((vimFed "z" maps).2 == [some (vimRun "tuned-z")] &&
             (vimFedFrom inserting "z" maps).2 == [some (Vim.selfInsert "z")]) },
     { name :=
-        "Mode.check under the Vim scheme reports a hand-tuned key a state other than the initial one binds, and not one no state binds"
+        "Mode.check under the Vim scheme reports a key a mode tunes for it that a state other than the initial one binds, and not one no state binds"
       run :=
-        let scheme :=
-          Vim.scheme vimStates
-            { vimModeKeys with
-              tuned :=
-                [("tuning", keys "<Escape>", .command { name := "tuned-escape" }),
-                  ("tuning", keys "z", .command { name := "tuned-z" })] }
-        let tuning : Mode := { name := "tuning" }
+        let scheme := Vim.scheme vimStates vimModeKeys
+        let tuning : Mode :=
+          { name := "tuning"
+            tuned :=
+              [{ scheme := EvilApi.schemeName,
+                 keys := [("<Escape>", "tuned-escape"), ("z", "tuned-z")] }] }
         pure (tuning.check scheme == [.shadowsScheme (keys "<Escape>")]) },
+    { name :=
+        "a key a mode tunes for the Vim scheme wins over the state's binding of it in a view with the mode's keymaps: u runs the mode's command, not undo; without the mode's keymaps u is still undo"
+      run :=
+        let scheme := Vim.scheme vimStates vimModeKeys
+        let maps (_ : ViewId) : List (Keymap Vim.Bound) := vimTuning.keymaps scheme
+        pure
+          ((vimFed "u" maps).2 == [some (vimRun "tuning-u")] &&
+            (vimFed "u").2 == [some (vimRun "undo")]) },
+    { name :=
+        "keys a mode tunes for a scheme of another name bind nothing under the Vim scheme: u is still undo"
+      run :=
+        let scheme := Vim.scheme vimStates vimModeKeys
+        let other : Mode :=
+          { name := "other", tuned := [{ scheme := "emacs", keys := [("u", "other-u")] }] }
+        let maps (_ : ViewId) : List (Keymap Vim.Bound) := other.keymaps scheme
+        pure
+          ((other.keymaps scheme).all (·.bindings.isEmpty) &&
+            (vimFed "u" maps).2 == [some (vimRun "undo")]) },
     { name :=
         "told that a view is closed, the Vim scheme drops the Vim state it kept for it and keeps everything else: the other views' states, the edit begun and the last change; a view it kept nothing for changes nothing"
       run :=

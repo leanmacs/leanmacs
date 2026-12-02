@@ -8,7 +8,9 @@
 # those four commands are registered under (`EvilApi.insertNewlineName`,
 # `EvilApi.insertTabName`, `EvilApi.undoName`, `EvilApi.redoName`), as an
 # interface package declares every name another package may reach
-# ("Reaches by name"), and registers no behaviour. Another input scheme's
+# ("Reaches by name"), and the name the Vim scheme goes by
+# (`EvilApi.schemeName`), which a mode's hand-tuned keys name. It
+# registers no behaviour. Another input scheme's
 # package that implements it answers those reaches in evil's place.
 #
 # It is an interface package: it declares the keyword `editor-interface`

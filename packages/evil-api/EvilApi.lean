@@ -18,6 +18,13 @@ constant, never the text ("Reaches by name"):
   (`lean/Editor/Test/AtPoint.lean`) names the first two as text, since the
   core cannot import a package.
 
+It also declares the name the Vim scheme goes by (`schemeName`,
+`InputScheme.name`), which is a reach of the scheme, not of a command: a
+mode tunes its bare keys for the Vim scheme by that name (`Mode.tuned`,
+`docs/design/keymaps-and-modes.md`, "Hand-tuned keys"), and a package
+that tunes keys for Vim names the constant. It is no command's name, so it
+is not among `names`, which the contract check holds an implementation to.
+
 It registers no behaviour. A package that supplies another input scheme
 implements it to answer those reaches in evil's place.
 
@@ -47,7 +54,13 @@ registered under. -/
 def redoName : String :=
   "redo"
 
-/-- Every name this interface declares: the names an implementation must
+/-- The name the Vim scheme goes by (`InputScheme.name`), which a mode's
+hand-tuned keys for it name (`Mode.Tuning.scheme`), and the name of the
+scheme package evil supplies. -/
+def schemeName : String :=
+  "vim"
+
+/-- Every command name this interface declares: the names an implementation must
 register, which the contract check holds it to. -/
 def names : Array String :=
   #[insertNewlineName, insertTabName, undoName, redoName]

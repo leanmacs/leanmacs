@@ -85,6 +85,13 @@ def schemeChecks : List Check :=
               { leader := backslash, localLeader := [charKey "z"] } &&
             TestScheme.scheme.leaders == { leader := keys "C-c", localLeader := keys "C-c" }) },
     { name :=
+        "the test scheme is named test, the name a mode's hand-tuned keys for it give, and a scheme is nameless by default"
+      run :=
+        let unnamed : InputScheme :=
+          { State := Unit, Binding := Unit, init := (), step := fun _ _ _ _ => ((), none)
+            pending := fun _ => [], command := fun _ => () }
+        pure (TestScheme.scheme.name == "test" && unnamed.name == "") },
+    { name :=
         "a key is a pointer press when its logical key is <PrimaryPress>, whatever modifiers are held, and prints nothing; no keyboard key is one"
       run :=
         pure

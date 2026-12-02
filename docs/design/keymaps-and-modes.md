@@ -29,8 +29,8 @@ registers, undo and dot repeat, on the editor API:
 | What a command is run with: its target, arguments and keys | `lean/Editor/Command/Call.lean` |
 | Compiled and config commands and key bindings, by owner, and the keymap of the bindings | `lean/Editor/Config/Registry.lean`, `lean/Editor/Setup.lean` (`bindKey`) |
 | The registered roles | `lean/Editor/Role.lean` |
-| Each scheme's role table, leader, hand-tuned keys and own keymaps, and what a mode's key is bound to | `lean/Editor/InputScheme.lean`; the test scheme's and the Vim scheme's tables in `lean/Editor/InputScheme/Test.lean` and `packages/evil/Evil/Vim/Default.lean` |
-| The mode record, the keymaps a mode makes for a scheme, `Mode.check` | `lean/Editor/Mode.lean` |
+| Each scheme's name, role table, leader and own keymaps, and what a mode's key is bound to | `lean/Editor/InputScheme.lean`; the test scheme's and the Vim scheme's tables in `lean/Editor/InputScheme/Test.lean` and `packages/evil/Evil/Vim/Default.lean` |
+| The mode record, a mode's hand-tuned keys for a scheme by its name (`Mode.Tuning`), the keymaps a mode makes for a scheme, `Mode.check` | `lean/Editor/Mode.lean` |
 | Modes by owner, a mode's lineage, the active keymaps of a view, setting a major mode through a view and its on-enter action | `lean/Editor/Config/Registry.lean` |
 | Defining a mode from `setup`, and its refusals | `lean/Editor/Setup.lean` (`defineMode`), `lean/Editor/Config/Registry.lean` (`Registrations.problem?`) |
 | A buffer's major and minor modes, and the state operations that set them | `lean/Editor/State.lean` |
@@ -91,8 +91,9 @@ must stay possible without being paid for now.
 - A mode is a record in a registry. It declares keys in scheme-neutral
   terms (roles and leader suffixes), so a mode works under any scheme
   without per-scheme bindings.
-- Hand-tuned keys for one scheme are an opt-in extra, written for Vim only
-  in the standard library.
+- Hand-tuned keys for one scheme are an opt-in extra: the mode carries
+  them, naming the scheme by its name (`Mode.tuned`), so they live beside
+  the mode in its package. The standard library writes them for Vim only.
 
 ## The pipeline
 
@@ -305,13 +306,13 @@ structure InputScheme where
   pending : State → List Key
   command : String → Binding
   -- what a scheme says for modes ("Roles" and "Hand-tuned keys" under Modes)
+  name         : String                          := ""  -- what a mode's tuning names it by
   roles        : List (Role × List Key)          := []
   leader       : List Key                        := []
   localLeader  : List Key.Stroke                 := []
   modeCommand  : String → Binding                := command
   stateCommand : List String → String → Binding  := fun _ name => command name
   defaults     : List (Keymap Binding)           := []
-  tuned       : List (String × List Key × Binding) := []
   -- what a scheme says of one view ("What a scheme reports of a view")
   report      : State → ViewId → InputScheme.Report := fun _ _ => {}
   -- the faces it draws a view's cursor in, other than `cursor`
@@ -1521,8 +1522,8 @@ command.
   as what it wraps, so a mode's motion moves and is an operator's target.
   `.mode` does not hold for a view whose state's record has `insertsText`,
   the field that already says "typing is text" (and "a digit is not a
-  count"). The scheme wraps its hand-tuned keys in `.mode`, so they follow
-  the same rule.
+  count"). A mode's hand-tuned keys for the scheme are bound with
+  `modeCommand` too ("Hand-tuned keys"), so they follow the same rule.
 - **Config's bindings under the leader follow the mode rule** (built). The
   registry binds a binding whose keys, once expanded, begin with the leader
   or the localleader in force to `modeCommand` (`Registry.keymap`), so
@@ -3833,8 +3834,7 @@ rows.
 
 `Vim.Default` also holds the role table (`roles`), the leader (`leader`,
 `SPC`), the localleader (`localLeader`, `<leader> m`, read with
-`Key.parseStrokes`) and the hand-tuned keys (`tuned`, empty), as key
-strings (the table under "Roles"), and the names of its five states as
+`Key.parseStrokes`), as key strings (the table under "Roles"), and the names of its five states as
 config names them for a binding (`SchemeState.normal`, `.insert`,
 `.visual`, `.visualLine`, `.minibuffer`), which the records of `states`
 take their names from. A role whose string is refused is on no key, which
@@ -3872,9 +3872,14 @@ structure Mode where
   parent     : Option String := none                -- derived modes
   roles      : List (Role × String) := []           -- role, command name
   locals     : List (String × String) := []         -- suffix as a key string, command name
+  tuned      : List Mode.Tuning := []                -- hand-tuned keys, each tuning for one scheme
   syntaxTree : Option Mode.SyntaxTree := none       -- how its text is parsed and drawn
   syntaxTreeOfLanguage : Bool := false              -- or as its buffer's language says
   onEnter    : ViewId → EditorM Unit := fun _ => pure ()
+
+structure Mode.Tuning where
+  scheme : String                                    -- the scheme's name (`InputScheme.name`)
+  keys   : List (String × String)                    -- key string, command name
 
 structure Mode.SyntaxTree where
   grammar     : String                               -- the library's grammar: rust, json, markdown, toml, lean
@@ -3910,9 +3915,11 @@ structure Mode.SyntaxTree where
   and rolled back with the command. The input methods decide a buffer's
   method there ("Which buffers and prompts start with a method on").
 
-No `Key` for a top-level binding and no scheme's `Binding` type appears in
-`Mode`. A mode cannot name the binding type of a scheme it has never heard
-of, and it does not need to.
+No scheme's `Binding` type appears in `Mode`. A mode cannot name the
+binding type of a scheme it has never heard of, and it does not need to. A
+top-level key appears only as a key string the mode tunes for one scheme,
+which it names by the scheme's name (`tuned`, "Hand-tuned keys"): under
+any other scheme it binds nothing.
 
 - **Commands are named by `String`**, as everywhere in the registry: a
   role's command and a suffix's are looked up when the key runs.
@@ -3921,13 +3928,18 @@ of, and it does not need to.
   `Keymap` would merge it), and suffixes are compared as parsed chords
   (`TAB` and `<Tab>` are one suffix). A string can fail to parse, so
   `Mode.check` reports an unreadable suffix too.
+- **A hand-tuned key is a key string too** (`Mode.Tuning`: the scheme's
+  name, then key strings and command names), compared as parsed chords
+  within one scheme's tuning, so a key tuned twice for a scheme and an
+  unreadable one are reported as a suffix's are.
 - **The owner is on the registry entry** (`Config.ModeEntry { owner, mode
   }`), as for commands, jobs and key bindings, not on the record: `setup`
   cannot choose its owner, and a reload replaces an owner's modes
   (`Registry.replaceModes`).
 - **`setup` refuses** a mode name defined twice, and a mode with a problem
   that needs no scheme (an unregistered role, a suffix used twice, an
-  unreadable suffix), with a message naming the mode and the problem: the
+  unreadable suffix, a hand-tuned key used twice for one scheme, an
+  unreadable hand-tuned key), with a message naming the mode and the problem: the
   same rule as a key sequence bound twice. Shadowing needs a scheme, which
   the registry does not know, so only `Mode.check` reports it.
 
@@ -3938,12 +3950,13 @@ of, and it does not need to.
 | Text editing in its buffers | Vocabulary only: motions and text objects. The scheme's grammar does the rest | None |
 | Standard actions: next and previous item, activate, quit, refresh, toggle, mark | The mode fills named **roles**. Each scheme maps roles to keys once | One table per scheme |
 | Mode-specific commands | The mode picks a mnemonic suffix. The scheme supplies the prefix (`<localleader>` in Vim) | None |
-| Hand-tuned top-level keys | Written against one scheme's binding type, in that scheme's own table | Per mode and per scheme, opt-in |
+| Hand-tuned top-level keys | Key strings and command names on the mode, under the scheme's name (`Mode.tuned`) | Per mode and per scheme, opt-in |
 | Completion at point in its buffers | The mode lists the names of its at-point sources (`Mode.atPoint`), after config's and compiled code's uses for it ("Completion at point") | None |
 
 - **Roles** are registered names, an open set curated by the core.
-- **Hand-tuned keys** live in the scheme, not in the mode record. The
-  standard library writes them for Vim only.
+- **Hand-tuned keys** live on the mode record, each tuning naming its
+  scheme, so they sit beside the mode in its package. The standard library
+  writes them for Vim only.
 
 ### Roles
 
@@ -4030,14 +4043,14 @@ changes every mode that fills it.
   `command`.
 
 **A mode's keymaps** (`Mode.keymaps scheme mode`). A mode makes, for a
-scheme, a keymap of its hand-tuned keys (below), then one of its roles and
+scheme, a keymap of its hand-tuned keys for the scheme's name (below), then one of its roles and
 suffixes: each role it fills bound at the scheme's key for the role, and
 each suffix bound at the localleader followed by the suffix, each to
 `scheme.modeCommand` of the command's name. The localleader is the one in
 force: the registry passes the leaders config set, or the scheme's
 (`Mode.keymaps scheme mode leaders`, `Registry.modeKeymaps`), so a reload
 that sets another leader moves every mode's suffixes. A role the scheme's
-table lacks, and an unreadable suffix, bind nothing; a suffix written with
+table lacks, an unreadable suffix and an unreadable tuned key bind nothing; a suffix written with
 `<leader>` is unreadable. A mode may describe its roles and suffixes for
 the key hints (`roleDescs : List (Role × String)`, `localDescs : List
 (String × String)`, a suffix matched as parsed chords, so `TAB` is
@@ -4046,21 +4059,58 @@ literal changes, and `Mode.keymaps` puts each description on its binding.
 
 ### Hand-tuned keys
 
-Built (`InputScheme.tuned`, `InputScheme.defaults`, `Mode.check`). A
-hand-tuned key is an entry of a scheme's own table
-(`InputScheme.tuned`: a mode's name, a key sequence, and a binding of the
-scheme's type), beside the scheme's own keymaps (`InputScheme.defaults`;
-the Vim scheme's are every state's keymaps). A mode's tuned entries are a
-keymap consulted with the mode, ahead of its roles and suffixes, so one
-wins over a role on the same key.
+Built (`Mode.tuned`, `Mode.Tuning`, `InputScheme.name`,
+`InputScheme.defaults`, `Mode.check`). A hand-tuned key is a bare key a
+mode gives one scheme in place of a role or a suffix: evil-collection's
+`s` to stage in magit's status buffer is the model.
 
+**Where a package's bare keys for a scheme live: on the mode.** A mode
+carries a list of tunings (`tuned : List Mode.Tuning`), each naming the
+scheme it is for by the scheme's name (`InputScheme.name`) and giving key
+strings and command names, as its suffixes do. So a package's bare keys
+sit beside the mode they serve, in the package that defines it, and that
+package's tests see them. Under a scheme, `Mode.keymaps` puts the keys of
+the tunings that name the scheme's name first, in a keymap of their own,
+each bound to `scheme.modeCommand` of its command, then the roles and
+suffixes. So a tuned key wins over a role on the same keys, and under the
+Vim scheme it is a `.mode` binding: it holds where typing is not text, and
+in insert state it is typed text.
+
+- **A scheme's name** is `InputScheme.name`, empty by default. The Vim
+  scheme's is `EvilApi.schemeName` (`vim`), declared in the interface
+  package `evil-api`, so a package that tunes keys for Vim requires that
+  interface and names the constant ("Reaches by name",
+  `extension-points.md`); the scheme package evil supplies takes the same
+  name. The test scheme's is `test`.
+- **A scheme of another name, or a nameless one, binds none of them.** A
+  mode's Vim keys do not leak into an Emacs-style scheme, which can be
+  given its own `Mode.Tuning` later (magit's own table, for one).
+- **What a mode cannot mean** grows two problems that need no scheme
+  (`Mode.problems`, so `defineMode` refuses them as it does a suffix's): a
+  key tuned twice for one scheme, compared as chords
+  (`duplicateTuned`), and a key string that is not keys
+  (`unreadableTuned`). The same key tuned for two schemes is no problem.
 - **A tuned key shadows a scheme binding** when the scheme's own keymaps
-  bind exactly the same sequence (`Keymap.resolve scheme.defaults keys` is
-  bound). `Mode.check` reports it. A tuned key that is a strict prefix of a
-  default stays under the open question "Unreachable bindings".
-- **The Vim scheme's table is empty** (`Vim.Default.tuned`): the one mode
-  that ships, the minibuffer's, has its keys in the Vim state of its view.
-  The Vim scheme wraps each tuned binding in `Bound.mode`.
+  (`InputScheme.defaults`; the Vim scheme's are every state's keymaps) bind
+  exactly the same sequence (`Keymap.resolve scheme.defaults keys` is
+  bound). `Mode.check` reports it, for the tunings that name the scheme. A
+  tuned key that is a strict prefix of a default stays under the open
+  question "Unreachable bindings". In a read-only buffer the shadow is
+  the point: a status buffer's `u` unstages rather than undoes. So the
+  report is expected there, and it is not a refusal. No gate step runs
+  `Mode.check` on a package's mode under the Vim scheme: no module can see
+  both the package and evil, an implementation package.
+- **Why the mode and not the scheme's table.** The scheme used to hold the
+  table (`InputScheme.tuned`, a mode's name and a binding of the scheme's
+  type), and the Vim scheme's was empty. A key there would have named the
+  mode and its commands by string from evil, so evil would have had to
+  require each mode's interface package to name them as constants, and
+  the mode's own tests could never see its keys, since evil is an
+  implementation package. A scheme is a static value, chosen before any
+  `setup` runs, so no package could add to its table either. Keeping one
+  mechanism, the scheme's table was removed.
+- **Config** tunes a mode's keys in `defineMode` with no other API, and the
+  refusals above apply.
 
 ### A buffer's modes
 
@@ -6664,7 +6714,7 @@ names a scheme's key:
 
 | List | Checks |
 |---|---|
-| `modeRecordChecks` | The registered roles; the keymaps a mode makes for a scheme (a role at the scheme's key, a suffix under the localleader, the scheme's or the one it is given, a role the scheme has no key for, hand-tuned keys ahead of both); what `Mode.check` reports, each problem and none |
+| `modeRecordChecks` | The registered roles; the keymaps a mode makes for a scheme (a role at the scheme's key, a suffix under the localleader, the scheme's or the one it is given, a role the scheme has no key for, the mode's hand-tuned keys for the scheme's name ahead of both, none for another name or a nameless scheme); what `Mode.check` reports, each problem and none, a tuned key unreadable or tuned twice for one scheme among them |
 | `modeRegistryChecks` | A mode's lineage, a cycle and a missing parent; the order of the active keymaps; a mode name no mode is registered under; a view with no window |
 | `modeDispatchChecks` | On the editor's models, through the loop: a major mode's role runs its command in a view of its buffer and the global binding elsewhere; a minor mode's wins; a derived mode falls to its parent; the localleader then a suffix |
 | `modeEnterChecks` | On the editor's models: the on-enter action runs once, with the view, when the mode becomes the major mode; a derived mode's lineage root first; a refusal runs nothing |
@@ -6683,8 +6733,14 @@ Beside them, `stateChecks` pin the three state operations, `registryChecks`
 and `reloadChecks` modes by owner and their install, `setupChecks`
 `defineMode`, `defineLanguage` and their refusals, `keymapChecks` `Keymap.filter`, and
 `vimStateChecks` that a mode's key, a hand-tuned one among them, is typed
-text in insert state, that a mode's binding is reached as what it wraps,
-and that `Mode.check` under the Vim scheme reads every state's keymaps.
+text in insert state, that a key a mode tunes for the Vim scheme wins over
+the state's binding of it (`u` over undo) and one tuned for another
+scheme's name binds nothing, that a mode's binding is reached as what it
+wraps, and that `Mode.check` under the Vim scheme reads every state's
+keymaps; and `vimDefaultChecks` that under the Vim scheme that ships the
+default `g g`, `z t`, `j` and `k` keep their meaning beside a mode's tuned
+keys, and that a tuned key in visual-line state yields what the mode's
+suffix for the same command yields.
 
 The mode that ships, the minibuffer's, is checked the same way: by
 `promptChecks`, on the loop's driver over the editor's models, with the
@@ -6820,7 +6876,7 @@ on a real file in the headless executable (`tests/headless/session/`,
 |---|---|---|
 | Scheme | Its grammar, plus the scheme contract check | Nothing, for the grammar: a scheme is pure. The models, for keys against a text |
 | Mode | Its vocabulary; that each role and leader suffix runs the right command | The fake scheme the core publishes |
-| Mode, hand-tuned keys | Those bindings | The real scheme they were written for |
+| Mode, hand-tuned keys | Which keys it tunes for a scheme, and that each runs its command | The fake scheme under the tuned scheme's name (`{ TestScheme.scheme with name := EvilApi.schemeName }`). How the real scheme treats any mode's tuned key is pinned by that scheme's own checks |
 | User config | Their own bindings | Whatever they bound against |
 
 - **A mode's tests do not name a scheme's keys.** Typing `j` to test "next
@@ -6861,8 +6917,9 @@ on a real file in the headless executable (`tests/headless/session/`,
     report changes at a key that yields nothing, among them), and on both
     Vim schemes.
   - For modes, built: `Mode.check mode scheme : List Mode.Problem` reports
-    unregistered roles, duplicate suffixes, unreadable suffixes, and
-    hand-tuned keys that shadow a scheme binding.
+    unregistered roles, duplicate suffixes, unreadable suffixes,
+    hand-tuned keys tuned twice for a scheme or unreadable, and hand-tuned
+    keys for the scheme that shadow a scheme binding.
 - **The key hints are pinned at each layer.** `keymapChecks` pin the
   descriptions and the query on keymaps built in code: the order, the
   description of the deciding tier, the prefix's name and count, and that
