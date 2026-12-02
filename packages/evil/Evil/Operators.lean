@@ -316,12 +316,19 @@ last line gives up as `2dd` does.
 
 `format` and `format-keep` (`formatting`) take the rows of what they are
 handed as `=` does (`rowsOf`): whole lines, the rows of the first and last
-cells, or the row an empty stretch would start on. The rows' text, from the
-first's start to where the last's content ends, is split at the buffer's
-line ending, so a CRLF line break goes whole, refilled at the text width
-(`fill` and `Fill.width`, `Evil/Fill.lean`, which hold the rules), and
-joined again by the line ending. The text after the last row's content is
-not touched, so a last line with no line break keeps none.
+cells, or the row an empty stretch would start on. The rows' contents,
+from the first's start to where the last's content ends, each ending at its
+own line break as the text model reads rows (`textRows`: a line feed with
+the carriage return before it, if any, so a text that mixes LF and CRLF
+splits at each), are refilled at the text width (`fill` and `Fill.width`,
+`Evil/Fill.lean`, which hold the rules). When that changes them, the
+refilled lines are joined by the buffer's line ending
+(`Buffer.lineEnding`), the one evil writes for every line break it makes,
+as a line-wise register's added ending and `o` do; so a line break of the
+other kind among the rows becomes the buffer's. When it changes nothing
+the text is not touched, its line breaks included. The text after the last
+row's content is not touched, so a last line with no line break keeps
+none.
 
 - **The text width** is `evil-api`'s package setting `EvilApi.textWidth`,
   read at the extension point `EvilApi.TextWidth`; with none, or 0, it is
@@ -334,7 +341,7 @@ not touched, so a last line with no line break keeps none.
   fill does not change: where it was when the text is unchanged or the
   cursor is before the rows; after them, moved by the change in length; on
   a blank row among them, on the same column of that row, since a fill
-  keeps each blank row as it is and makes no row blank (`blankRowHead`);
+  keeps each blank row as it is and makes no row blank;
   elsewhere inside them, on the character with as many characters a fill
   keeps before it, since a fill changes only blanks and line breaks. On a
   blank of a row with words it stays on that row: before any word, where
@@ -752,97 +759,109 @@ def shiftRight : Vocabulary.Operator :=
 def shiftLeft : Vocabulary.Operator :=
   shifting "shift-left" false
 
-/-- Whether `char` is white space a fill may change: a blank or a line
-break's character. -/
-def fillsAway (char : Char) : Bool :=
-  isBlankChar char || char == '\n' || char == '\r'
-
 /-- The characters of `text`, each with its byte offset. -/
 def offsetChars (text : String) : List (Nat × Char) :=
   (text.foldl (fun (chars, offset) char => (chars.push (offset, char), offset + char.utf8Size))
       ((#[] : Array (Nat × Char)), 0)).1.toList
 
-/-- The byte offsets at which the rows `rows` start once they are joined by
-the line ending `ending`. -/
-def rowStarts (ending : String) (rows : List String) : List Nat :=
-  (rows.foldl
-      (fun (starts, at_) row => (starts.push at_, at_ + row.utf8ByteSize + ending.utf8ByteSize))
-      ((#[] : Array Nat), 0)).1.toList
+/-- The rows of `text`, each as the byte offset it starts at and its
+content, as the text model reads rows: a row's content ends at its line
+break, a line feed with the carriage return before it, if there is one, so
+a text with mixed line endings splits at each of them. A carriage return
+with no line feed after it is a character of its row. -/
+def textRows (text : String) : List (Nat × String) :=
+  let (rows, start, content, _) :=
+    text.foldl
+      (fun (rows, start, content, offset) char =>
+        if char == '\n' then
+          let content := if content.endsWith "\r" then (content.dropEnd 1).toString else content
+          (rows.push (start, content), offset + 1, "", offset + 1)
+        else (rows, start, content.push char, offset + char.utf8Size))
+      ((#[] : Array (Nat × String)), 0, "", 0)
+  (rows.push (start, content)).toList
 
-/-- Where a fill leaves the byte offset `offset` of `old`, the rows a fill
-was handed joined by `ending`, when `offset` is on a blank row
-(`blanksOnly`), as the byte offset in `new`, the rows it filled them into
-joined by `ending`: on the same column of the same blank row, since a fill
-keeps each blank row as it is and makes no row blank, so the blank rows of
-`new` are those of `old`, in order. `none` when `offset` is on a row that
-is not blank. -/
-def blankRowHead (offset : Nat) (ending old new : String) : Option Nat := do
-  let oldRows := old.splitOn ending
-  let newRows := new.splitOn ending
-  let oldStarts := rowStarts ending oldRows
-  let row ← (List.range oldRows.length).reverse.find? (oldStarts.getD · 0 ≤ offset)
-  guard (blanksOnly (oldRows.getD row ""))
-  let nth := ((oldRows.take row).filter blanksOnly).length
-  let newRow ← ((List.range newRows.length).filter (blanksOnly <| newRows.getD · ""))[nth]?
-  return (rowStarts ending newRows).getD newRow 0 + (offset - oldStarts.getD row 0)
+/-- The characters of the rows `rows` (`textRows`) that a fill keeps, all
+but the blanks, each with its byte offset in their text, in order. -/
+def keptChars (rows : List (Nat × String)) : List (Nat × Char) :=
+  rows.flatMap fun (start, content) =>
+    (offsetChars content).filterMap fun (at_, char) =>
+      if isBlankChar char then none else some (start + at_, char)
 
 /-- Where `format-keep` leaves a head that was at `head` once the text
-`old`, from `start`, its rows joined by `ending`, is replaced by `new`
-("Filling lines", in the module docs), as `evil-fill`'s `save-excursion`
-keeps point by the text the fill does not change, which is every character
-but blanks and line breaks (`fillsAway`), in order: where it was when
-`new` is `old` or the head is before the text; at or after its end, moved
-by the change in length; on a blank row of the text, on the same column of
-the same blank row (`blankRowHead`). Elsewhere inside it, counting the
-kept characters before the head in `old`:
+`old`, from `start`, is replaced by `new` ("Filling lines", in the module
+docs), as `evil-fill`'s `save-excursion` keeps point by the text the fill
+does not change: the blank rows, and every character of the other rows
+but blanks (`keptChars`), in order. Where it was when `new` is `old` or the
+head is before the text; at or after its end, moved by the change in
+length. Inside it, on the row of `old` (`textRows`) the head is on:
 
+- **On a blank row**, on the same column of the same blank row, counted
+  among the blank rows, since a fill keeps each blank row as it is and
+  makes no row blank.
 - **On a kept character**, on the kept character of `new` with as many
   before it, which is that character.
-- **On a blank or a line break with no kept character before it**, where it
-  was: everything before it is blank rows and the indent of the row it is
-  on, the first row of a paragraph, all of which the fill keeps.
-- **On a blank or a line break after a kept character**, on the blank
-  after that character in `new` when there is one, the space the fill
-  leaves between it and the next word on its line; otherwise, the
-  character ending its line, on that character, so it stays on its row.
+- **On a blank or the line break of a row with words, with no kept
+  character before it**, on the same column of the same row: all before
+  it is blank rows and the indent of the first row of a paragraph, which
+  the fill keeps.
+- **On a blank or the line break of a row with words, after a kept
+  character**, on the blank after that character in `new` when there is
+  one, the space the fill leaves between it and the next word on its line;
+  otherwise, the character ending its line, on that character, so it stays
+  on its row.
 
-A kept character `new` does not have, which a fill never leaves, keeps the
-head where it was. -/
-def keptHead (head start : Nat) (ending old new : String) : Nat :=
+A row or a kept character `new` does not have, which a fill never leaves,
+keeps the head where it was. -/
+def keptHead (head start : Nat) (old new : String) : Nat :=
   if new == old || head < start then head
   else
     if head ≥ start + old.utf8ByteSize then head + new.utf8ByteSize - old.utf8ByteSize
     else
-      match blankRowHead (head - start) ending old new with
-      | some offset => start + offset
-      | none =>
-        let offset := head - start
-        let oldChars := offsetChars old
-        let newChars := offsetChars new
-        let seen := (oldChars.filter fun (at_, char) => at_ < offset && !fillsAway char).length
-        let kept := newChars.filter fun (_, char) => !fillsAway char
-        if (oldChars.lookup offset).any (!fillsAway ·) then
-          match kept[seen]? with
+      let offset := head - start
+      let oldRows := textRows old
+      let newRows := textRows new
+      let row :=
+        ((List.range oldRows.length).reverse.find? fun row =>
+              (oldRows.getD row (0, "")).1 ≤ offset).getD
+          0
+      let (rowStart, content) := oldRows.getD row (0, "")
+      let column := offset - rowStart
+      let oldKept := keptChars oldRows
+      let newKept := keptChars newRows
+      let seen := (oldKept.filter (·.1 < offset)).length
+      if blanksOnly content then
+        let nth := ((oldRows.take row).filter (blanksOnly ·.2)).length
+        match (newRows.filter (blanksOnly ·.2))[nth]? with
+        | some (newStart, _) => start + newStart + column
+        | none => head
+      else
+        if oldKept.any (·.1 == offset) then
+          match newKept[seen]? with
           | some (at_, _) => start + at_
           | none => head
         else
-          if seen == 0 then head
+          if seen == 0 then
+            match newRows[row]? with
+            | some (newStart, _) => start + newStart + column
+            | none => head
           else
-            match kept[seen - 1]? with
+            match newKept[seen - 1]? with
             | some (at_, char) =>
               let after := at_ + char.utf8Size
-              if (newChars.lookup after).any isBlankChar then start + after else start + at_
+              if ((offsetChars new).lookup after).any isBlankChar then start + after
+              else start + at_
             | none => head
 
 /-- The operator that refills the rows of what it is handed at the text
 width (`Fill.width`), Vim's `gq`, or with `keep` its `gw` ("Filling
-lines", in the module docs): the rows' text, from the first's start to
-where the last's content ends, split at the buffer's line ending, is filled
-(`fill`) and joined again by it, in one edit made only when the text
-changed, carrying the selection from before the command. The cursor goes
-to the first non-blank of the last row the filled lines take, rested, or
-with `keep` stays on the character it was on (`keptHead`). No register is
-read or written. -/
+lines", in the module docs): the rows' contents, from the first's start to
+where the last's content ends, each row ending at its own line break
+(`textRows`), are filled (`fill`). When that changes them they are joined
+by the buffer's line ending, in one edit carrying the selection from
+before the command; otherwise the text is not touched, its line breaks
+included. The cursor goes to the first non-blank of the last row the
+filled lines take, rested, or with `keep` stays on the character it was on
+(`keptHead`). No register is read or written. -/
 def formatting (name : String) (keep : Bool) : Vocabulary.Operator :=
   { name
     act := fun call operand => do
@@ -851,18 +870,15 @@ def formatting (name : String) (keep : Bool) : Vocabulary.Operator :=
       let lines ← linesOf call.target first last
       let ending := call.target.buffer.lineEnding.text
       let old ← text.slice lines.start lines.content
-      let filled := fill (← Fill.width) (old.splitOn ending)
-      let new := ending.intercalate filled
+      let rows := (textRows old).map (·.2)
+      let filled := fill (← Fill.width) rows
+      let new := if filled == rows then old else ending.intercalate filled
       let cursor :=
-        if keep then keptHead operand.head lines.start ending old new
+        if keep then keptHead operand.head lines.start old new
         else
           -- The first non-blank of the last row the filled lines take.
-          let lastRow := filled.length - 1
-          let before :=
-            (filled.take lastRow).foldl
-              (fun bytes line => bytes + line.utf8ByteSize + ending.utf8ByteSize) 0
-          let leading := ((filled.getD lastRow "").takeWhile isBlankChar).utf8ByteSize
-          lines.start + before + leading
+          let (rowStart, line) := (textRows new).getD (filled.length - 1) (0, "")
+          lines.start + rowStart + (line.takeWhile isBlankChar).utf8ByteSize
       if new != old then
         call.target.replaceCarrying ⟨lines.start, lines.content⟩ new operand.before
             (cursorAt call cursor)

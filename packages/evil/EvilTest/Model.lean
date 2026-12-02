@@ -230,7 +230,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   with words on that row, `g w w` as `gw` over a word, the text
   width config gives through `EvilApi.textWidth` (`fillDriver`), a join of
   short lines, a last line with no line feed, the empty text, a register
-  ignored, the give-up on the last line, CRLF line breaks, and no step of
+  ignored, the give-up on the last line, CRLF line breaks, mixed LF and CRLF
+  rows each split at their own line break, and no step of
   the history when nothing changed;
 - `evilFilterChecks`: `!` by key, on a driver with the kit's ex line and
   `shell-api`'s fake (`exHanded`): `!2j` opens the ex line holding `4,6!`

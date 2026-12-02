@@ -3252,7 +3252,12 @@ commands"):
   `evil-api`'s package setting `EvilApi.textWidth` (config's
   `EvilApi.textWidth 72`), read at the extension point
   `EvilApi.TextWidth` by `Evil.Fill.width`; with none, or 0, it is 79.
-  The rows' line endings are kept, a CRLF one whole, and a last line with
+  Each row ends at its own line break, a line feed with the carriage
+  return before it, if any, as the text model reads rows, so a text mixing
+  LF and CRLF splits at each (`Evil.textRows`); the refilled lines are
+  joined by the buffer's line ending, as every line break evil writes is,
+  so a break of the other kind among refilled rows becomes the buffer's,
+  and rows a refill leaves as they are keep their breaks. A last line with
   no line break keeps none. One edit, so one `u`, made only when the text
   changed; no register is read or written. `gq` leaves the cursor on the
   first non-blank of the last refilled row (evil's `evil-fill-and-move`);

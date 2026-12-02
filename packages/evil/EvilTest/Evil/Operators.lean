@@ -1540,6 +1540,17 @@ def evilFormatChecks : List Check :=
             .rests "ab| \ncd" "g w j" "ab| cd" asItWas, .rests "ab\n|  cd" "g w k" "ab| cd" asItWas,
             .rests "  |  ab\ncd" "g w j" "  |  ab cd" asItWas] },
     { name :=
+        "with mixed line endings each row ends at its own line break, a line feed with or without a carriage return before it: in a buffer that is mostly line feeds, g q 2 j over a paragraph, a CRLF blank row and a paragraph keeps the blank row between them and changes nothing, and g q 4 j and g w 4 k refill the two paragraphs, the refilled rows joined by the buffer's line ending; in a buffer that is mostly CRLF, g q 2 j and g w 2 k over a line feed row refill three rows into one"
+      run := do
+        let rows ←
+          operatorRows
+              [.rests "|aaa\r\n\r\nbbb\nccc" "g q 2 j" "aaa\r\n\r\n|bbb\nccc" asItWas,
+                .rests "|aa\r\nbb\r\n\r\ncc\ndd\nx" "g q 4 j" "aa bb\n\n|cc dd\nx" asItWas,
+                .rests "aa\r\nbb\r\n\r\ncc\nd|d\nx" "g w 4 k" "aa bb\n\ncc d|d\nx" asItWas]
+        pure
+            (rows && crlfShown "aa\r\nbb\ncc\r\nx" 0 "g q 2 j" == some "|aa bb cc\r\nx" &&
+              crlfShown "aa\r\nbb\ncc\r\nx" 7 "g w 2 k" == some "aa bb |cc\r\nx") },
+    { name :=
         "a format operator that changes no text is no step of the history: g q q on a short line and g q q in the empty text leave the tree with no node more, nothing pending and the buffer not modified"
       run := pure (leavesHistory "|ab cd" "g q q" && leavesHistory "|" "g q q") }]
 
