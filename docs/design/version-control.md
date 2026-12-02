@@ -1113,8 +1113,12 @@ in the major mode `vc-status`.
   unstaged and staged (`modified`, `added`, `deleted`), `  renamed: <path>
   (from <origin>)` for a staged rename, and `  <conflict>: <path>`
   unmerged (`both modified`, …). A hunk is its header, `@@ -<os>,<oc>
-  +<ns>,<nc> @@`, numbered as `Git.patch` numbers a patch; a line is ` `,
-  `-` or `+` and its text.
+  +<ns>,<nc> @@`, numbered as git numbers that hunk's own lines: the index
+  side from the hunk's first context line, the other side from that row
+  moved by the net lines of the earlier hunks wholly before the hunk's
+  context (`hunkStarts`). Git merges hunks whose contexts overlap; the
+  status buffer keeps one per change, so an earlier change shown as
+  context moves nothing. A line is ` `, `-` or `+` and its text.
 - **The folds**: a section is open, a file closed and a hunk open unless
   the workspace's store says otherwise. The store keeps only the overrides,
   by node identity: the section, the path, and for a hunk its anchor, the

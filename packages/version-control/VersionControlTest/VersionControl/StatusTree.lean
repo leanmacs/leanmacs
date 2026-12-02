@@ -580,6 +580,45 @@ def statusTreeChecks : List Check :=
                       hunkHeader (make 0 0 "" "x\n" "" "") == "@@ -1,1 +0,0 @@" &&
                       hunkHeader (make 4 2 "" "x\n" "y\n" "") == "@@ -5,1 +3,1 @@" },
               { name :=
+                  "a hunk whose context reaches back over an earlier hunk's change starts where git puts it: the index's row on the index side, and on the other side that row moved only by the earlier hunks wholly before its context, in Unstaged and in Staged"
+                run :=
+                  let lineHunks := VersionControlContract.lineHunks
+                  let index := "x\ny\nz\na\nb\nc\nd\ne\n"
+                  let other := "a\nB\nc\nD\ne\n"
+                  let unstaged := hunkHeaders .unstaged (lineHunks .stage index other)
+                  let staged := hunkHeaders .staged (lineHunks .unstage other index)
+                  let shown : FileStatus := { path := "x", state := .changed none (some .modified) }
+                  let text :=
+                    (render
+                        (treeInputOf "r" { head := .branch "main", files := #[shown] }
+                          #[(.file .unstaged "x", true)]
+                          #[((.unstaged, "x"), readOf (lineHunks .stage index other))])).text
+                  saw
+                    (unstaged == #["@@ -1,6 +1,3 @@", "@@ -2,7 +2,7 @@", "@@ -4,5 +1,5 @@"] &&
+                      staged == #["@@ -1,3 +1,6 @@", "@@ -2,7 +2,7 @@", "@@ -1,5 +4,5 @@"] &&
+                      text ==
+                        "r: on main\nUnstaged changes (1)\n  modified: x\n@@ -1,6 +1,3 @@\n-x\n-y\n-z\n a\n b\n c\n@@ -2,7 +2,7 @@\n y\n z\n a\n-b\n+B\n c\n d\n e\n@@ -4,5 +1,5 @@\n a\n b\n c\n-d\n+D\n e\n")
+                    s!"{repr unstaged} {repr staged} {repr text}" },
+              { name :=
+                  "a hunk whose context reaches back over no earlier change keeps git's start, its index row moved by every earlier hunk's net lines"
+                run :=
+                  let lineHunks := VersionControlContract.lineHunks
+                  let lettered := "a\nb\nc\nd\ne\nf\ng\nh\n"
+                  let grown := "X\nY\na\nb\nc\nd\ne\nf\ng\nH\n"
+                  pure <|
+                    hunkHeaders .unstaged (lineHunks .stage lettered grown) ==
+                        #["@@ -1,3 +1,5 @@", "@@ -5,4 +7,4 @@"] &&
+                      hunkHeaders .staged (lineHunks .unstage lettered grown) ==
+                        #["@@ -1,3 +1,5 @@", "@@ -5,4 +7,4 @@"] &&
+                      hunkHeaders .unstaged treeHunks == #["@@ -1,5 +1,5 @@", "@@ -6,5 +6,5 @@"] &&
+                      hunkHeaders .untracked (lineHunks .stage "" "a\nb\n") ==
+                        #["@@ -0,0 +1,2 @@"] &&
+                      hunkHeaders .unstaged (lineHunks .stage "a\nb\n" "") ==
+                        #["@@ -1,2 +0,0 @@"] &&
+                      hunkHeaders .unstaged
+                          (lineHunks .stage "a\nb\nc\nd\ne\nf\n" "A\nb\nC\nd\ne\nf\n") ==
+                        #["@@ -1,4 +1,4 @@", "@@ -1,6 +1,6 @@"] },
+              { name :=
                   "a hunk's anchor is its change's row in HEAD in Staged, and in the working file in Unstaged and Untracked, not its first context line's; hunks near the top, or whose context reaches back over an earlier hunk, each keep a row of their own"
                 run :=
                   let lineHunks := VersionControlContract.lineHunks

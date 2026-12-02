@@ -31,11 +31,15 @@ does no I/O; the commands forward to it.
   `  renamed: <path> (from <origin>)` for a staged rename, and
   `  <conflict>: <path>` unmerged.
 - **A hunk** of an open file whose diff has been read is a header row,
-  `@@ -<os>,<oc> +<ns>,<nc> @@` (`hunkHeader`): the counts are context
+  `@@ -<os>,<oc> +<ns>,<nc> @@` (`hunkHeaders`): the counts are context
   plus removed lines on the old side and context plus added lines on the
-  new; a side's start is its row plus one, or the row itself when its
-  count is 0, as `Git.patch` numbers them, with the new side from
-  `newLine`. An open file whose diff is not read yet shows no hunk rows.
+  new; a side's start is its first context line's row plus one, or the
+  row itself when its count is 0. The index side's row is the hunk's own;
+  the other side's is that row moved by the net lines of the earlier
+  hunks wholly before the hunk's context (`hunkStarts`), as git numbers
+  that hunk's own lines (git merges hunks whose contexts overlap; the
+  status buffer keeps one per change). An open file whose diff is not
+  read yet shows no hunk rows.
 - **A line** of an open hunk is a row: ` `, `-`, `+` or ` ` then the
   context before, a removed line, an added line or the context after,
   without its line feed.
@@ -268,6 +272,13 @@ def sectionsOf (files : Array FileStatus) : Array (SectionKind × Array FileStat
   (SectionKind.all.toArray.map fun kind => (kind, files.filter (kind.holds ·.state))).filter
     (!·.2.isEmpty)
 
+/-- The net lines `hunk` adds on the side of section `kind` that staging
+another hunk does not move, over those it has in the index: `HEAD` for
+Staged, the working file otherwise. -/
+def hunkDelta (kind : SectionKind) (hunk : LineHunk) : Int :=
+  if kind == .staged then (hunk.removed.size : Int) - hunk.added.size
+  else (hunk.added.size : Int) - hunk.removed.size
+
 /-- The anchors of `hunks`, the hunks of one file's diff in the section
 `kind`, in order ("Identity and folds", in the module docs): each hunk's
 change's row in `HEAD` for Staged and in the working file otherwise.
@@ -277,17 +288,39 @@ is exact (`before`'s size past the index side's line), while its row on
 the other side is not when its context reaches back over an earlier
 hunk's lines: `LineHunk.locate` floors that row at 0. So the row on the
 side staging does not move is the index's, moved by the lines each
-earlier hunk has on that side less those it has in the index. -/
+earlier hunk has on that side less those it has in the index
+(`hunkDelta`). The header's starts are `hunkStarts`'. -/
 def hunkAnchors (kind : SectionKind) (hunks : Array LineHunk) : Array Nat :=
   let indexRow (hunk : LineHunk) : Nat :=
     hunk.before.size + if kind == .staged then hunk.newLine else hunk.oldLine
-  let shiftBy (hunk : LineHunk) : Int :=
-    if kind == .staged then (hunk.removed.size : Int) - hunk.added.size
-    else (hunk.added.size : Int) - hunk.removed.size
   (hunks.foldl
       (fun (anchors, shift) hunk =>
-        (anchors.push ((indexRow hunk : Int) + shift).toNat, shift + shiftBy hunk))
+        (anchors.push ((indexRow hunk : Int) + shift).toNat, shift + hunkDelta kind hunk))
       ((#[] : Array Nat), (0 : Int))).1
+
+/-- The rows from 0 of the first context line of each of `hunks`, the
+hunks of one file's diff in the section `kind`, as `(old, new)` ("The
+tree", in the module docs).
+
+The index side's row is the hunk's own, which is exact. The other side's
+is that row moved by `hunkDelta` of each earlier hunk whose change ends at
+or before it in the index: the hunks git would apply under this hunk's
+lines. An earlier hunk whose change runs into this hunk's context is shown
+there unapplied, so it moves nothing; `LineHunk.locate`'s row, floored at
+0, would. The sum is a real row of a real text, so never negative. -/
+def hunkStarts (kind : SectionKind) (hunks : Array LineHunk) : Array (Nat × Nat) :=
+  let staged := kind == .staged
+  let indexRow (hunk : LineHunk) : Nat := if staged then hunk.newLine else hunk.oldLine
+  let indexEnd (hunk : LineHunk) : Nat :=
+    indexRow hunk + hunk.before.size + if staged then hunk.added.size else hunk.removed.size
+  hunks.mapIdx fun index hunk =>
+    let row := indexRow hunk
+    let shift :=
+      (hunks.extract 0 index).foldl
+        (fun sum earlier => if indexEnd earlier <= row then sum + hunkDelta kind earlier else sum)
+        (0 : Int)
+    let other := ((row : Int) + shift).toNat
+    if staged then (other, row) else (row, other)
 
 /-- The identity of a node that opens and closes ("Identity and folds", in
 the module docs). -/
@@ -578,6 +611,15 @@ def hunkHeader (hunk : LineHunk) : String :=
   let startOf (row count : Nat) : Nat := if count == 0 then row else row + 1
   s!"@@ -{startOf hunk.oldLine oldCount},{oldCount} +{startOf hunk.newLine newCount},{newCount} @@"
 
+/-- The header rows of `hunks`, the hunks of one file's diff in the
+section `kind`, each numbered from `hunkStarts` ("The tree", in the
+module docs). -/
+def hunkHeaders (kind : SectionKind) (hunks : Array LineHunk) : Array String :=
+  (hunks.zip (hunkStarts kind hunks)).map fun (hunk, (oldLine, newLine)) =>
+    hunkHeader
+      { hunk with
+        oldLine, newLine }
+
 /-- The rows of the lines of `hunk`: each with its mark, without its line
 feed, and the face it takes, if any. -/
 def lineRows (hunk : LineHunk) : Array (String × Option FaceName) :=
@@ -607,8 +649,9 @@ def rows (input : Input) : Array (String × Node × Array Decoration) :=
           rows := rows.push (text, .file kind file, spans)
           if input.folds.isOpen (.file kind file.path) then
             let hunks := ((input.diffs.find? kind file.path).getD #[]).map (·.hunk)
-            for ((hunk, anchor), index) in (hunks.zip (hunkAnchors kind hunks)).zipIdx do
-              let (text, spans) := wholeRow (hunkHeader hunk) hunkHeaderFace
+            let placed := (hunks.zip (hunkAnchors kind hunks)).zip (hunkHeaders kind hunks)
+            for (((hunk, anchor), header), index) in placed.zipIdx do
+              let (text, spans) := wholeRow header hunkHeaderFace
               rows := rows.push (text, .hunk kind file index anchor hunk, spans)
               if input.folds.isOpen (.hunk kind file.path anchor) then
                 for ((line, face), row) in (lineRows hunk).zipIdx do
