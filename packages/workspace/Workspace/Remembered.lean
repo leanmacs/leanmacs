@@ -61,6 +61,15 @@ otherwise an entry of its own with no use. Config's roots are never written
 to the document, since config is read live. A root whose directory is gone
 stays listed.
 
+## Telling projects apart
+
+A prompt over remembered projects, `project-switch`'s or `project-forget`'s,
+shows each by its name, or, when two it lists share the name, as
+`name (<identity>)` (`candidateText`), and resolves an answer to the
+candidate of exactly that text, and otherwise to the first its category's
+style matches (`resolveNamed`). Each command chooses only its category and
+its order.
+
 Pinned by `WorkspaceTest.rememberedChecks`.
 -/
 
@@ -430,6 +439,27 @@ def listed (kept : Kept) (roots : Array ConfigRoot) : Array Entry :=
         entries.push
           { identity := project.identity, name := project.name, roots := #[root], used := none })
     entries
+
+/-! ## Telling projects apart -/
+
+/-- How a prompt over remembered projects shows the project called `name`
+of `identity` among projects called `names`: by its name, or, when two of
+`names` are `name`, as `name (<identity>)`. `project-switch` and
+`project-forget` show their candidates by it. -/
+def candidateText (names : Array String) (name : String) (identity : Project.Identity) : String :=
+  if (names.filter (· == name)).size > 1 then s!"{name} ({identity.describe})" else name
+
+/-- What `text` names among the candidates `all` of a prompt of `category`,
+each with what it shows: the candidate of exactly that text, and otherwise
+the first, in `all`'s order, the category's style matches it with; `none`
+when none matches. `project-switch` and `project-forget` resolve an answer
+by it. -/
+def resolveNamed (category : String) (all : Array (α × Completion.Candidate)) (text : String) :
+    EditorM (Option α) := do
+  if let some (value, _) := all.find? (·.2.text == text) then
+    return some value
+  let hits ← matchByCategory category text (all.map (·.2.text))
+  return (hits[0]?.bind (all[·.index]?)).map (·.1)
 
 /-! ## Where it is kept, and what is said -/
 

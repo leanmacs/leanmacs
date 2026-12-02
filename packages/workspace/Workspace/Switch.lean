@@ -30,10 +30,11 @@ the editor API, the job port and the reach (`Workspace/Reach.lean`).
   project of the asking buffer (`currentOf?`), if it has one, moved to the
   end, so the most likely target comes first. Each is shown by its name,
   or, when two share it, as `name (<identity>)`, as `project-forget` tells
-  them apart, annotated with its most recently used root. They come from
-  the source `projects`, of the category `project`, its own, so its style
-  and display stay apart from `project-forget`'s. The source reads only what
-  the editor keeps: the command ensures the read before it asks.
+  them apart (`Remembered.candidateText`), annotated with its most recently
+  used root. They come from the source `projects`, of the category
+  `project`, its own, so its style and display stay apart from
+  `project-forget`'s. The source reads only what the editor keeps: the
+  command ensures the read before it asks.
 
 ## The command
 
@@ -158,10 +159,11 @@ def candidates (entries : Array Entry) (current : Option Project.Identity) :
     Array (Entry × Completion.Candidate) :=
   let isCurrent (entry : Entry) : Bool := current == some entry.identity
   let ordered := entries.filter (!isCurrent ·) ++ entries.filter isCurrent
+  let names := entries.map (·.name)
   ordered.map fun entry =>
-    let shared := (entries.filter (·.name == entry.name)).size > 1
-    let text := if shared then s!"{entry.name} ({entry.identity.describe})" else entry.name
-    (entry, { text, annotation := entry.roots[0]?.map (·.toString) })
+    (entry,
+      { text := candidateText names entry.name entry.identity
+        annotation := entry.roots[0]?.map (·.toString) })
 
 /-- The completion source of the prompt's candidates (`candidates`), as the
 editor keeps them when it is asked and from the view that asks: `projects`,
@@ -176,11 +178,7 @@ def source : Completion.Source :=
 and otherwise the first the category's style matches it with; `none` when
 none matches. -/
 def resolve (all : Array (Entry × Completion.Candidate)) (text : String) : EditorM (Option Entry) :=
-  do
-  if let some (entry, _) := all.find? (·.2.text == text) then
-    return some entry
-  let hits ← matchByCategory category text (all.map (·.2.text))
-  return (hits[0]?.bind (all[·.index]?)).map (·.1)
+  resolveNamed category all text
 
 /-- What the check job is started with: the root to switch to and the view
 that asked. -/

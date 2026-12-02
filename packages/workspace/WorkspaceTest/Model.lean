@@ -112,7 +112,9 @@ them.
   a non-document refused, a use (a new record, a new root of the same
   identity, no change for the most recent root, an older root made most
   recent), a forget, the listing with config's roots merged by identity or
-  added, and what the editor keeps read back from its store's tree; then on
+  added, a project's candidate text, its name or, when two share it,
+  `name (<identity>)`, that `project-switch` and `project-forget` share, and
+  what the editor keeps read back from its store's tree; then on
   the finder checks' driver over the job model with the state directory
   `/state`, the six criteria of project-switching phase 2 but the
   contract's: a project never remembered written with its identity, name
@@ -135,8 +137,11 @@ them.
   project listed with `q` last, the choice of `r` checked, found under
   `project-switch-find` and opening its finder, whose file opens in the
   asking window, a second switch to `r` finding nothing again, a gone root
-  said with no prompt and the window unchanged, and the completion sources'
-  contract over its source (the binding is `ConfigTest`'s); and nothing
+  said with no prompt and the window unchanged, a root that is a file said
+  gone and one the file port refuses to stamp said unreadable, a check job
+  that cannot start and a prompt that cannot open each said, and the
+  completion sources' contract over its source (the binding is
+  `ConfigTest`'s); and nothing
   remembered said, a typed text resolved exactly or by the category's style
   or said to match nothing, a root in no workspace said, a switch run while
   the store loads waiting for it, and `C-x C-d` in the switched-to finder

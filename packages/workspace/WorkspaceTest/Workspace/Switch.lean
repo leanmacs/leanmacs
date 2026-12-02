@@ -97,13 +97,15 @@ def shipped : Config.Registry :=
   ({} : Config.Registry).replaceBindings .compiled Workspace.package.registered.bindings
 
 /-- The driver of the checks: the finder checks' over `switchWorld`, with
-the jobs, commands and keys above, compiled code's keymaps active ahead of
-its own, config's root `/c` (`roots`), the store holding `seed`, git
-scripted in `/q/src`, `/r`, `/e` and `/c`, the file `/q/src/q.lean`, and the
-directories `/q`, `/r`, `/w`, `/e` and `/c`. -/
-def switchDriver (seed : Document := seeded) (roots : Array Workspace.ConfigRoot := #[declared]) :
-    Option TestDriver :=
-  (driverWith jobs commands bindings (world := switchWorld) (roots := roots)).map fun driver =>
+the jobs `registered` (by default the jobs above), the commands and keys
+above, compiled code's keymaps active ahead of its own, config's root `/c`
+(`roots`), the store holding `seed`, git scripted in `/q/src`, `/r`, `/e`
+and `/c`, the file `/q/src/q.lean`, and the directories `/q`, `/r`, `/w`,
+`/e` and `/c`. -/
+def switchDriver (seed : Document := seeded) (roots : Array Workspace.ConfigRoot := #[declared])
+    (registered : String → Option (List Argument → Work) := jobs) : Option TestDriver :=
+  (driverWith registered commands bindings (world := switchWorld) (roots := roots)).map
+    fun driver =>
     let files :=
       ((["/q", "/r", "/w", "/e", "/c"] : List System.FilePath).foldl FileModel.withDirectory
             driver.jobs.files).withFile
@@ -122,6 +124,20 @@ def switchDriver (seed : Document := seeded) (roots : Array Workspace.ConfigRoot
               scripts :=
                 driver.jobs.processes.scripts ++
                   (switchWorld.jobModel "git" #["/q/src", "/r", "/e", "/c"]).processes.scripts } } }
+
+/-- The document of the checks of roots that are no directory: `f`, whose
+root `/f` is a file, and `rel`, whose root `rel` is not absolute, so the
+file port refuses to stamp it. -/
+def oddRoots : Document :=
+  {
+    projects :=
+      #[{ identity := .root "/f", name := "f", workspaces := #[{ root := "/f", used := 2 }] },
+        { identity := .root "rel", name := "rel", workspaces := #[{ root := "rel", used := 1 }] }] }
+
+/-- `switchDriver` holding `oddRoots`, with the file `/f`. -/
+def oddDriver : Option TestDriver :=
+  (switchDriver (seed := oddRoots)).map fun driver =>
+    { driver with jobs := { driver.jobs with files := driver.jobs.files.withFile "/f" "f".toUTF8 } }
 
 /-- `driver` in `/q/src/q.lean`, of the project `q`, its workspace found and
 the store read. -/
@@ -234,6 +250,55 @@ def projectSwitchChecks : List Check :=
                 !holds chosen Workspace.Switch.findJob &&
                 shownName chosen == some "q.lean" &&
                 chosen.loop.state.frame.focused == start.loop.state.frame.focused },
+      { name :=
+          "choosing f, whose root /f is a file, says project-switch: /f is gone, opens no prompt and starts no find job, and the window keeps q.lean"
+        run :=
+          pure <|
+            match oddDriver with
+            | none => false
+            | some driver =>
+              let chosen :=
+                settledExcept (fedTo (after (inQ driver) "C-o p") (presses "C-o j C-o y")).1
+                  Workspace.Switch.findJob
+              let typed := ran (inQ driver) Workspace.Switch.switchName [.str "f"]
+              chosen.loop.state.echo == Workspace.Switch.gone "/f" &&
+                chosen.loop.state.prompt.isNone &&
+                !holds chosen Workspace.Switch.findJob &&
+                shownName chosen == some "q.lean" &&
+                typed.loop.state.echo == Workspace.Switch.gone "/f" &&
+                typed.loop.state.prompt.isNone },
+      { name :=
+          "choosing rel, whose root the file port refuses to stamp as not absolute, says project-switch: rel cannot be read: and why, and opens no prompt"
+        run :=
+          pure <|
+            match oddDriver with
+            | none => false
+            | some driver =>
+              let chosen := ran (inQ driver) Workspace.Switch.switchName [.str "rel"]
+              chosen.loop.state.echo ==
+                  Workspace.Switch.unreadable "rel" FileError.relativePath.describe &&
+                chosen.loop.state.prompt.isNone &&
+                shownName chosen == some "q.lean" },
+      { name :=
+          "a check job that cannot be started is said, naming the command and why, and a prompt that cannot open is said (notAsking): asked again while its own prompt is open, it is refused as a prompt open already, and that prompt stays"
+        run :=
+          pure <|
+            let unchecked (name : String) : Option (List Argument → Work) :=
+              if name == Workspace.Switch.checkJob then none else jobs name
+            match switchDriver, switchDriver (registered := unchecked) with
+            | some driver, some refusing =>
+              let refused := ran (inQ refusing) Workspace.Switch.switchName [.str "r"]
+              let asked := after (inQ driver) "C-o p"
+              let again := ran asked Workspace.Switch.switchName
+              refused.loop.state.echo ==
+                  s!"{Workspace.Switch.switchName}: {(JobRefusal.noSuchJob Workspace.Switch.checkJob).describe}" &&
+                refused.loop.state.prompt.isNone &&
+                (match asked.loop.state.minibufferView? with
+                | none => false
+                | some view =>
+                  again.loop.state.echo == Workspace.Switch.notAsking (.alreadyOpen view)) &&
+                FindFileTest.labelOf again == some Workspace.Switch.switchPrompt
+            | _, _ => false },
       { name :=
           "with nothing remembered and no root config declares, project-switch says no project is remembered and opens no prompt"
         run :=

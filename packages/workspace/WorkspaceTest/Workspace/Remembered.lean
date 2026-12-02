@@ -164,6 +164,16 @@ def rememberedChecks : List Check :=
               { identity := .root "/e", name := "e", roots := #["/e"], used := none },
               { identity := .root "/r", name := "r", roots := #["/r"], used := none }] },
     { name :=
+        "a prompt over remembered projects shows a project by its name, and one whose name two share as name (<identity>): the candidate text project-switch and project-forget both show"
+      run :=
+        pure <|
+          let names := #["r", "q", "r"]
+          let rooted : Project.Identity := .root "/x/r"
+          candidateText names "q" qProject.identity == "q" &&
+            candidateText names "r" rProject.identity == s!"r ({rProject.identity.describe})" &&
+            candidateText names "r" rooted == s!"r ({rooted.describe})" &&
+            candidateText #["r"] "r" rProject.identity == "r" },
+    { name :=
         "what the editor keeps is its store's tree read back: the document, the uses and the commands waiting, and each state of the file"
       run :=
         pure <|
