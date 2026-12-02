@@ -208,32 +208,40 @@ def syntaxTreeOf (lineage : List Mode) (language : Option Mode.SyntaxTree := non
   lineage.reverse.findSome? fun mode =>
     mode.syntaxTree <|> if mode.syntaxTreeOfLanguage then language else none
 
+/-- The keys the key string `text` names, as chords; none when `Key.parse`
+refuses it or it names no keys. The one decision of what a mode's key
+string means (`parseKeyed`, `unreadableKeyed`). -/
+def keysOf? (text : String) : Option (List Key) :=
+  match Key.parse text with
+  | .ok [] | .error _ => none
+  | .ok keys => some keys
+
+/-- The entries of `entries`, each a key string and a command's name, whose
+key strings are keys (`keysOf?`), as chords, each with its command's name,
+in order. -/
+def parseKeyed (entries : List (String × String)) : List (List Key × String) :=
+  entries.filterMap fun (text, command) => (keysOf? text).map (·, command)
+
+/-- The key strings of `entries` that are not keys (`keysOf?`), in order:
+those `parseKeyed` leaves out. -/
+def unreadableKeyed (entries : List (String × String)) : List String :=
+  entries.filterMap fun (text, _) => if (keysOf? text).isNone then some text else none
+
 /-- The suffixes that are keys, as chords, each with its command's name, in
 order. A string `Key.parse` refuses, or one that names no keys, is left
 out. -/
 def suffixes (mode : Mode) : List (List Key × String) :=
-  mode.locals.filterMap fun (text, command) =>
-    match Key.parse text with
-    | .ok [] => none
-    | .ok keys => some (keys, command)
-    | .error _ => none
+  parseKeyed mode.locals
 
 /-- The key strings of `tuning` that are not keys: those `Key.parse`
 refuses, and those that name none. -/
 def Tuning.unreadable (tuning : Tuning) : List String :=
-  tuning.keys.filterMap fun (text, _) =>
-    match Key.parse text with
-    | .ok [] | .error _ => some text
-    | .ok _ => none
+  unreadableKeyed tuning.keys
 
 /-- The keys of `tuning` that are keys, as chords, each with its command's
 name, in order. -/
 def Tuning.parsed (tuning : Tuning) : List (List Key × String) :=
-  tuning.keys.filterMap fun (text, command) =>
-    match Key.parse text with
-    | .ok [] => none
-    | .ok keys => some (keys, command)
-    | .error _ => none
+  parseKeyed tuning.keys
 
 /-- The hand-tuned keys of `mode` for `scheme`: those of each tuning that
 names the scheme's name, as chords, each with its command's name, in the
@@ -306,12 +314,7 @@ def problems (mode : Mode) : List Problem :=
   let suffixes := mode.suffixes.map (·.1)
   let duplicates :=
     (suffixes.eraseDups.filter fun keys => suffixes.count keys > 1).map Problem.duplicateSuffix
-  let unreadable :=
-    (mode.locals.filter fun (text, _) =>
-          match Key.parse text with
-          | .ok [] | .error _ => true
-          | .ok _ => false).map
-      fun (text, _) => Problem.unreadableSuffix text
+  let unreadable := (unreadableKeyed mode.locals).map Problem.unreadableSuffix
   let tuned :=
     (mode.tuned.map (·.scheme)).eraseDups.flatMap fun name =>
       let tunings := mode.tuned.filter (·.scheme == name)
