@@ -13,7 +13,8 @@ sentences as they were:
 - `shellApiChecks`: the interface library `shell-api` (`ShellApi.lean`): its
   names and the history's store; its fake (`ShellApiTest.fake`, the three
   commands over the core's API, `shell-command` recording its line) keeps
-  its contract; the contract fails a package lacking `keyboard-quit`, one
+  its contract, and its `shell-filter` says the lines and the command it
+  was handed (`filteredText`), changing no text; the contract fails a package lacking `keyboard-quit`, one
   that registers no codec for the history, and one whose `shell-command`
   records nothing; `remember`'s rule; and the history's store, which is
   kept across a restart, round-tripping through the session index's JSON,

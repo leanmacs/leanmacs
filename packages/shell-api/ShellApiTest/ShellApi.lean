@@ -1,4 +1,6 @@
 import Editor.Restore.Value
+import Editor.Test.Driver
+import Editor.Test.Hosted
 import ShellApi
 import ShellApiTest.Check
 import ShellApiTest.Contract
@@ -57,6 +59,19 @@ def shellApiChecks : List Check :=
             Shell.historyLimit == 100 },
     { name := "the fake keeps the contract: every check of it holds"
       run := pure (shellFailing ShellApiTest.fake).isEmpty },
+    { name :=
+        "the fake's shell-filter, handed lines 4 to 6, sort and the line, says it filters those lines through sort and changes no text"
+      run :=
+        pure <|
+          (Test.hostedDriver #[ShellApiTest.fake]).any fun driver =>
+            let ran :=
+              Test.hostedRan driver
+                { command := ShellApi.filterName
+                  arguments := [.nat 4, .nat 6, .str "sort", .str "4,6!sort"] }
+            Test.echoOf ran == some (ShellApiTest.filteredText 4 6 "sort") &&
+              Test.driverText ran == Test.driverText driver &&
+              ShellApiTest.filteredText 4 6 "sort" ==
+                "the fake shell filters lines 4 to 6 through sort" },
     { name :=
         "a package that registers every command but keyboard-quit fails the contract, on keyboard-quit's check alone"
       run :=

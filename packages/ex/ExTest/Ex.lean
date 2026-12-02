@@ -747,7 +747,7 @@ def exChecks : List Check :=
                   promptEcho typed == ShellApiTest.ranText "!make check" &&
                   closed typed },
         { name :=
-            "a bang line with a range hands shell-filter, and nothing else, the range's first and last line resolved against the view's buffer and cursor, then the command's text and the line as typed: on a buffer of three lines with the cursor on the first, .,$ is lines 1 to 3, . is line 1, $ is line 3, 2,3 is lines 2 to 3 and % is 1 to 3; on shell-api's fake the fake says it filters nothing"
+            "a bang line with a range hands shell-filter, and nothing else, the range's first and last line resolved against the view's buffer and cursor, then the command's text and the line as typed: on a buffer of three lines with the cursor on the first, .,$ is lines 1 to 3, . is line 1, $ is line 3, 2,3 is lines 2 to 3 and % is 1 to 3; on shell-api's fake the fake says which lines it filters through which command"
           run :=
             pure <|
               match exShellLines with
@@ -759,7 +759,7 @@ def exChecks : List Check :=
                       some
                         #[{ command := ShellApi.filterName
                             arguments := [.nat first, .nat last, .str "sort -r", .str line] }] &&
-                    promptEcho ran == "the fake shell filters nothing" &&
+                    promptEcho ran == ShellApiTest.filteredText first last "sort -r" &&
                     ran.pending.isEmpty
                 (showing driver).map (·.buffer.name) == some "lf.txt" &&
                   filtered ".,$!sort -r" 1 3 &&
