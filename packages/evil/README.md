@@ -50,7 +50,7 @@ Its design record is in [packages.md](../../docs/design/packages.md),
 6. [`Evil.lean`](Evil.lean): the states' commands, insert state's editing
    keys and where a cursor rests.
 7. The modules under [`Evil/`](Evil/): `Motions`, `Operators`, `Objects`
-   and `TreeObjects`, `Registers`, `Characters` (`r` and `~`), `Replace` (`R`), `Marks`,
+   and `TreeObjects`, `Registers`, `Characters` (`r` and `~`), `Numbers` (`C-a` and `C-x`), `Replace` (`R`), `Marks`,
    `Jumps`, `Undo`, `Repeat`,
    `Scroll`, `Clipboard`, `Pointer` (a click), and `Theorems`, what is proved of evil on the
    text model.

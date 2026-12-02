@@ -27,6 +27,7 @@ registers is moved in by the same commands.
 | `Evil/Motions.lean` | The motions, as vocabulary entries, and their table (`Evil.motions`) |
 | `Evil/Operators.lean` | The operators, as vocabulary entries, their table (`Evil.operators`), and the operate command |
 | `Evil/Registers.lean` | The registers a yank and a deletion set |
+| `Evil/Numbers.lean` | `C-a` and `C-x`, which add the count to the number at or after the cursor |
 | `Evil/Replace.lean` | `R` and replace state's typing and `<Backspace>`, which overwrite and give back what they overwrote |
 | `Evil/Scroll.lean` | The commands that scroll a view, the wheel's among them, over the scroll policy of `Editor/Scroll.lean` |
 | `Evil/Jumps.lean` | `C-o` and `C-i`, steps through the window's jump list (`Editor/Jumps.lean`) |

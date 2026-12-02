@@ -6,6 +6,7 @@ import Evil.Characters
 import Evil.Clipboard
 import Evil.Jumps
 import Evil.Motions
+import Evil.Numbers
 import Evil.Objects
 import Evil.Operators
 import Evil.Pointer
@@ -46,6 +47,8 @@ when config fails to load, and a reload does not replace them.
   | `put-after`, `put-before` | `Evil.putAfter`, `Evil.putBefore`: the register the call names, after and before the cursor (`Evil/Registers.lean`) |
   | `replace-char` | `Evil.replaceChar`: Vim's `r`, the count of cells under the cursor replaced with the character its first argument names (`Evil/Characters.lean`) |
   | `invert-char` | `Evil.invertChar`: Vim's `~`, the case of the count of cells under the cursor toggled, and the cursor moved past them (`Evil/Characters.lean`) |
+  | `increment-number` | `Evil.incrementNumber`: Vim's `CTRL-A`, the count added to the number at or after the cursor on its line (`Evil/Numbers.lean`) |
+  | `decrement-number` | `Evil.decrementNumber`: Vim's `CTRL-X`, the count taken from the number at or after the cursor on its line (`Evil/Numbers.lean`) |
   | `open-below`, `open-above` | `Evil.openBelow`, `Evil.openAbove`: an empty line below and above the cursor's, and an insert on it |
   | `undo`, `redo` | `Evil.undo`, `Evil.redo`: steps of the buffer's history, with the cursor placed (`Evil/Undo.lean`) |
   | `repeat` (`Vim.repeatCommand`) | `Evil.repeat`: the last change again, by the command the registry holds for the name the change compiled to, with the text typed after it (`Evil/Repeat.lean`) |
@@ -130,6 +133,8 @@ def package : Package :=
       commandWith "put-before" putBefore
       commandWith "replace-char" replaceChar
       commandWith "invert-char" invertChar
+      commandWith "increment-number" incrementNumber
+      commandWith "decrement-number" decrementNumber
       commandWith "open-below" openBelow
       commandWith "open-above" openAbove
       commandWith EvilApi.undoName undo

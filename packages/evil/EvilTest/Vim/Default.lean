@@ -480,13 +480,26 @@ def vimDefaultChecks : List Check :=
               (vimDefaultRecord text).insertsText && (vimDefault text).1.lastChange.isSome &&
                 (vimDefault text).1.lastChange == vimDefaultEdit text) },
     { name :=
-        "each of the default keys x p P ~ runs a command of its own that changes text and enters no state"
+        "each of the default keys x p P ~ C-a C-x runs a command of its own that changes text and enters no state"
       run :=
-        let changeKeys := ["x", "p", "P", "~"]
+        let changeKeys := ["x", "p", "P", "~", "C-a", "C-x"]
         pure
           (vimDefaultCommands changeKeys &&
             changeKeys.all fun text =>
               (vimDefault text).1.current == [] && (vimDefault text).1.lastChange.isSome) },
+    { name :=
+        "the default keys C-a and C-x run increment-number and decrement-number with the count typed before them; after an operator they reset"
+      run :=
+        pure
+          ((vimDefaultCommand "C-a").map (·.name) == some "increment-number" &&
+            (vimDefaultCommand "C-x").map (·.name) == some "decrement-number" &&
+            (match vimDefaultEdit "5 C-x" with
+            | some (.run command (some 5) none none) => command.name == "decrement-number"
+            | _ => false) &&
+            ["d C-a", "d C-x"].all fun text =>
+              (vimDefault text).2.getLast? == some .nothing &&
+                (vimDefault text).1.operator == none &&
+                (vimDefault text).1.typed == []) },
     { name :=
         "each of the default keys D C Y S s X completes the edit its two-key spelling completes, d $, c $, y y, c c, c l and d h, with a count and a register, the same last change and the same state; and after an operator D and S reset"
       run :=

@@ -1,5 +1,7 @@
 import Evil.Numbers
 import EvilTest.Check
+import EvilTest.Support.Evil
+import EvilTest.Support.OperatorRows
 
 /-!
 # Model tests: `Evil/Numbers.lean`
@@ -11,6 +13,7 @@ module `EvilTest.Model` runs them; its module doc says what each shows.
 namespace EvilTest
 
 open Editor
+open Editor.Test
 
 /-- One row of the pure rule's table: the line, the byte offset of the
 head on it, what is added, and the edit the rule gives, written by hand
@@ -60,7 +63,10 @@ def numberRows : List NumberRow :=
     ("", 0, 1, none), ("abc", 0, 1, none), ("41 ab", 3, 1, none), ("41", 2, 1, none)]
 
 /-- The checks of `C-a` and `C-x` (`Evil/Numbers.lean`): the pure rule on
-rows written by hand. -/
+rows written by hand, and the keys on the loop's driver over the editor's
+models, under the Vim scheme that ships with evil's commands: the text, the
+cursor, the unnamed register, the state and the echo area each row's keys
+leave. -/
 def evilNumberChecks : List Check :=
   [{  name :=
         "addToNumber, the pure rule: the number at or after the head on its line, decimal with its sign or hex from its 0, its x or a digit, has the amount added, a leading zero keeping the digit count, hex keeping the case of its last letter and wrapping at 64 bits, decimal unbounded; with no number at or after the head, none"
@@ -74,6 +80,22 @@ def evilNumberChecks : List Check :=
                 ("; ".intercalate
                   (wrong.map fun (line, column, delta, _) =>
                     s!"{repr line} at {column} by {delta} gave {repr (Evil.addToNumber line column delta)}")))
-        return true }]
+        return true },
+    { name :=
+        "C-a and C-x by key add the count, 1 with none, to the number at or after the cursor on its line, from before it, inside it, at its end, on its - and on the x of 0x, leaving the cursor on its last digit in normal state; a register named is ignored; a CRLF or mixed line ending is not read as part of the line; with no number at or after the cursor on its line, a number before it only or one on the next line, they give up and nothing changes"
+      run :=
+        operatorRows
+          [.rests "|x 41" "C-a" "x 4|2" asItWas, .rests "4|1" "C-a" "4|2" asItWas,
+            .rests "1|23" "C-a" "12|4" asItWas, .rests "|42" "5 C-x" "3|7" asItWas,
+            .rests "|0" "C-x" "-|1" asItWas, .rests "|-1" "C-a" "|0" asItWas,
+            .rests "-|1" "C-a" "|0" asItWas, .rests "|0xff" "C-a" "0x10|0" asItWas,
+            .rests "0|xff" "C-a" "0x10|0" asItWas, .rests "|0xFF" "C-a" "0x10|0" asItWas,
+            .rests "|9" "C-a" "1|0" asItWas, .rests "1 |a 2" "C-a" "1 a |3" asItWas,
+            .rests "|41\nab" "C-a" "4|2\nab" asItWas, .rests "|41\r\nab" "C-a" "4|2\r\nab" asItWas,
+            .rests "ab\r\n|9\ncd\r\n" "C-a" "ab\r\n1|0\ncd\r\n" asItWas,
+            .rests "ab\n|9\r\ncd\n" "C-x" "ab\n|8\r\ncd\n" asItWas,
+            .rests "|é 41" "C-a" "é 4|2" asItWas, .rests "|41" "\" a C-a" "4|2" asItWas,
+            .givesUp "|abc" "C-a", .givesUp "|abc" "C-x", .givesUp "41 |ab" "C-a",
+            .givesUp "|ab\n41" "C-a", .givesUp "|ab\r\n41" "C-x", .givesUp "|" "C-a"] }]
 
 end EvilTest

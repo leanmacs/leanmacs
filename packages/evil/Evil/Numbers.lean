@@ -1,3 +1,5 @@
+import Evil
+
 /-!
 # Evil: `C-a` and `C-x`
 
@@ -38,6 +40,22 @@ byte offset on it, read from Vim's `do_addsub`:
    the case of the last letter of the number as it was, its `x` or `X`
    included, as Vim's do: `0xfe` plus 1 is `0xff`, `0xFE` plus 1 is
    `0xFF`, `0xFe` plus 1 is `0xff`, and `0X9` plus 1 is `0XA`.
+
+The commands are `incrementNumber` (`increment-number`, `C-a`) and
+`decrementNumber` (`decrement-number`, `C-x`), whose arguments are the
+count and the register (`addAtCursor`):
+
+7. **Cursor.** It rests on the result's last digit. With no number found
+   the command gives up (`noNumber`): the text and the cursor are as they
+   were and, a give-up being rolled back, it is not the last change (Vim
+   beeps).
+8. **One edit.** The number, with its sign where it had one, is replaced
+   in one edit carrying the selection from before, so it is one step of
+   the history, which `u` takes back with the cursor from before, and the
+   last change, which `.` replays. The amount is the count, 1 with none,
+   added by `C-a` and taken away by `C-x`. The register named is read and
+   ignored, as `r`'s is. The line is read up to where its content ends, so
+   a CRLF line break is never part of it.
 
 **Departures from Vim** (`docs/design/keymaps-and-modes.md`): decimal is
 not clamped at Vim's 64-bit limits; binary `0b`, octal and alphabetic
@@ -148,5 +166,38 @@ def addToNumber (line : String) (column : Nat) (delta : Int) : Option NumberEdit
       -- Rule 5: a leading zero keeps the width.
       let digits := if byte first == 48 then padded (stop - first) digits else digits
       return some { start, stop, text := (if sum < 0 then "-" else "") ++ digits }
+
+/-- What `command` gives up with when there is no number at or after the
+cursor on its line. -/
+def noNumber (command : String) : String :=
+  s!"{command}: no number at or after the cursor"
+
+/-- Adds `sign` times the count, 1 with none, to the number at or after the
+cursor of the call's window, giving up as `name` with none (rules 7 and 8,
+in the module docs). -/
+def addAtCursor (name : String) (sign : Int) (call : Call) : EditorM Unit := do
+  let text := call.target.buffer.text
+  let before ← call.target.selection
+  let some range := before.ranges[before.primary]? | throw .badSelection
+  let head := range.head
+  let lineStart ← text.motion .lineStart head
+  let lineEnd ← text.motion .lineEnd head
+  let line ← text.slice lineStart lineEnd
+  let some edit := addToNumber line (head - lineStart) (sign * max 1 (countOf call))
+    | giveUp (noNumber name)
+  discard <| call.target.window.id.setWanted none
+  -- On the result's last digit.
+  let last := lineStart + edit.start + edit.text.utf8ByteSize - 1
+  call.target.replaceCarrying ⟨lineStart + edit.start, lineStart + edit.stop⟩ edit.text before
+      (cursorAt call last)
+  settle call last
+
+/-- Vim's `CTRL-A`: `increment-number`. -/
+def incrementNumber : Call → EditorM Unit :=
+  addAtCursor "increment-number" 1
+
+/-- Vim's `CTRL-X`: `decrement-number`. -/
+def decrementNumber : Call → EditorM Unit :=
+  addAtCursor "decrement-number" (-1)
 
 end Editor.Evil
