@@ -63,7 +63,7 @@ def opening (name text : String) : Config.Registration :=
     action :=
       .call fun call => do
         let .ok id ← createBuffer name text | return
-        discard <| id.attachFile s!"/w/{name}" ⟨0, 0, text.utf8ByteSize⟩ .lf
+        discard <| id.attachFile s!"/w/{name}" (some ⟨0, 0, text.utf8ByteSize⟩) .lf
         discard <| call.target.window.id.show id }
 
 /-- The commands of the checks: project search's, opening `a.txt` with

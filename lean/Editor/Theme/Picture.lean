@@ -186,7 +186,8 @@ def themeStatus (text : String) (head : Nat) : Array Editor.StatusField :=
   let buffer : Editor.Buffer :=
     { name := "source.lean", text := ⟨0⟩, history := Editor.UndoTree.new ⟨0⟩ 0
       file :=
-        some { path := "source.lean", stamp := { seconds := 0, nanoseconds := 0, size := 0 } } }
+        some
+          { path := "source.lean", stamp := some { seconds := 0, nanoseconds := 0, size := 0 } } }
   Editor.ModeLine.standard.fields
     { buffer, reported := #[{ text := "VISUAL", face := ⟨"mode-line.state.visual"⟩ }]
       cursor := some ⟨rows.length - 1, ((rows.getLast?).getD "").length⟩, lines }

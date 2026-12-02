@@ -843,8 +843,8 @@ def quitCases : List Case :=
         "quit asks the editor to quit while the buffer that holds a file is in its saved state, and once the same command has edited that buffer it is refused with the buffer's name, a value, with the state as it was"
       start := do
         let state ← EditorState.initial ⟨640, 480⟩
-        return (state.attachFile ⟨0⟩ "/files/note.txt" { seconds := 0, nanoseconds := 0, size := 0 }
-              .lf).2
+        return (state.attachFile ⟨0⟩ "/files/note.txt"
+              (some { seconds := 0, nanoseconds := 0, size := 0 }) .lf).2
       run := do
         let clean ← quit
         let asked := (← editorState).quitting

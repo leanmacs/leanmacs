@@ -717,7 +717,8 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   starts one `check-files` with every file buffer in the core's order, and
   none with no such job; with auto-reload on and `follow-file` registered
   each file buffer gets one follow keyed by it, and none with it off or the
-  job not registered;
+  job not registered; a new file's buffer, with no stamp, is neither
+  checked nor followed, and is followed once its first save gives it one;
 - `fileJobChecks`: the names and orders of the file jobs the loop starts
   (`Editor/FileJobs.lean`), pure: a check's files and a follow's order
   through their arguments and back, the names, and what the loop says of a
@@ -1799,7 +1800,8 @@ Session restore is checked in Lean alone too:
 - `restoreDocumentChecks`: the session index
   (`Editor/Restore/Document.lean`), pure: the round trip, and format 2's
   with every key it added, a kept place's run and the other jobs' count
-  among them; a format-1 index as phase 1 wrote it read
+  among them; a new file's entry, its file's path with no stamp, written
+  and read back, and one with a stamp read as before; a format-1 index as phase 1 wrote it read
   fully; a newer format's keys inside the frame passed over; a format-2
   index stripped to format 1 reading as the same buffers; a store, job,
   frame or workspaces entry that does not parse said; a newer

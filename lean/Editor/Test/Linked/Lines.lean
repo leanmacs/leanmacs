@@ -68,7 +68,7 @@ def statusOf (view : Nat := 0) (name : String := "scratch") (modified : Bool := 
     { name, text := ⟨0⟩, history := if modified then saved.record 1 else saved
       file :=
         path.map fun path =>
-          { path, stamp := { seconds := 0, nanoseconds := 0, size := 0 }
+          { path, stamp := some { seconds := 0, nanoseconds := 0, size := 0 }
             changed := if changed then some { found := none, told := true } else none } }
   Headless.statusLine ⟨view⟩
     (ModeLine.standard.fields { buffer, cursor := some cursor, lines, modified })

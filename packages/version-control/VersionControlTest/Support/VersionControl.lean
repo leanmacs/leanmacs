@@ -332,13 +332,13 @@ def stagingCommands : List (String × Dispatched) :=
       ("disk-changed", fun call => do
         let buffer := call.target.window.buffer
         if let some shown := (← editorState).buffer? buffer then
-          if let some file := shown.file then
+          if let some stamp := shown.file.bind (·.stamp) then
             -- What the files feature's check records of a change on disk
             -- (`markChanged`), written over the core's API.
             let found :=
               if call.arguments == [.bool true] then none
-              else some { file.stamp with size := file.stamp.size + 1 }
-            discard <| buffer.markChanged file.stamp found shown.isModified
+              else some { stamp with size := stamp.size + 1 }
+            discard <| buffer.markChanged stamp found shown.isModified
         return none)]
 
 /-- The keys of the hunk and message buffer checks (`stagingBindings`), with

@@ -23,6 +23,8 @@ so), the focused view, and for each buffer kept:
 - `key`, the buffer's index, which names its journals;
 - `name`;
 - `file`: `{"path":…,"stamp":{…}}`, or absent for a buffer with no file;
+  its `stamp` is absent for a new file, which has nothing on disk yet
+  (`Buffer.File.stamp`, `Editor/State.lean`);
 - `lineEnding`, `lf` or `crlf`;
 - `major`, `minors` and `language`, each absent when the buffer has none;
 - `journal`: `{"key":k,"generation":g}`, the buffer's live journal of this
@@ -95,8 +97,9 @@ def indexFormat : Nat :=
 structure Document.File where
   /-- Its path. -/
   path : String
-  /-- Its stamp when it was last loaded or saved. -/
-  stamp : File.Stamp
+  /-- Its stamp when it was last loaded or saved; `none` for a new file,
+  with nothing on disk yet. -/
+  stamp : Option File.Stamp := none
   deriving DecidableEq, Repr
 
 /-- A buffer's live journal of the index's run. -/
@@ -189,7 +192,9 @@ def Document.Buffer.toJson (buffer : Document.Buffer) : Json.Value :=
     #[("key", Journal.natJson buffer.key), ("name", .string buffer.name)] ++
       optional "file"
         (buffer.file.map fun file =>
-          .object #[("path", .string file.path), ("stamp", Journal.stampJson file.stamp)]) ++
+          .object
+            (#[("path", .string file.path)] ++
+              (file.stamp.map fun stamp => #[("stamp", Journal.stampJson stamp)]).getD #[])) ++
       #[("lineEnding", .string (Journal.endingName buffer.lineEnding))] ++
       optional "major" (buffer.major.map .string) ++
       (if buffer.minors.isEmpty then #[] else #[("minors", .array (buffer.minors.map .string))]) ++
@@ -255,10 +260,14 @@ def Document.Buffer.ofJson? (value : Json.Value) : Option Document.Buffer := do
     | none =>
       some none
     | some file =>
-      some
-          (some
-            { path := ← Journal.stringField? file "path"
-              stamp := ← Journal.stampOf? (← file.field? "stamp") })
+      -- A new file has no stamp.
+      let stamp ←
+        match file.field? "stamp" with
+        | none =>
+          some none
+        | some stamp =>
+          (Journal.stampOf? stamp).map some
+      some (some { path := ← Journal.stringField? file "path", stamp })
   let minors ←
     match value.field? "minors" with
     | none =>

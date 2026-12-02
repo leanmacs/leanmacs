@@ -74,8 +74,8 @@ def frameDriverOver (registry : Config.Registry) (menu : Option Menu := none)
   let start : TextM EditorState := do
     let state ← EditorState.initial ⟨640, 480⟩
     if held then
-      return (state.attachFile ⟨0⟩ "/files/note.txt" { seconds := 0, nanoseconds := 0, size := 0 }
-            .lf).2
+      return (state.attachFile ⟨0⟩ "/files/note.txt"
+            (some { seconds := 0, nanoseconds := 0, size := 0 }) .lf).2
     return state
   (Loop.Driver.over (frameKeys registry menu) driverJobs start editorModel).toOption
 

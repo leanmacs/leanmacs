@@ -160,7 +160,8 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   a request drops are the loop's to give up (`Editor/Loop.lean`, "What a
   finished command gave up").
 - **A file is attached by one request, and a save is two.** `attachFile`
-  has a buffer hold a file a load answered. `beginSave` records a save in
+  has a buffer hold a file a load answered, or a new file an open made,
+  with no stamp. `beginSave` records a save in
   flight, with the snapshot it writes, which the command took first, and
   `endSave` ends it with what the save answered: the stamp and the saved
   mark are set by that one request (`Editor/State.lean`, "A buffer's
@@ -296,10 +297,11 @@ inductive StateRequest where
   /-- Cancel the job of the key `key`, if there is one, once the asking
   command has run to its end. -/
   | cancelJob (key : String)
-  /-- Have the buffer `id` hold the file at `path`, whose stamp is `stamp`,
-  with `ending` as the buffer's line ending. -/
+  /-- Have the buffer `id` hold the file at `path`, whose stamp is `stamp`
+  (`none` for a new file, with nothing on disk yet), with `ending` as the
+  buffer's line ending. -/
   |
-  attachFile (id : BufferId) (path : System.FilePath) (stamp : File.Stamp)
+  attachFile (id : BufferId) (path : System.FilePath) (stamp : Option File.Stamp)
     (ending : File.LineEnding)
   /-- Record a save of the buffer `id` as in flight: it writes `snapshot`,
   taken with the buffer's text in the state `saved`. -/

@@ -813,8 +813,8 @@ def saveWork (arguments : List Argument) : Work := fun _ => do
 
 /-- Saves the buffer `id` to its file: takes a snapshot of its text, starts
 the job that writes it, and records the save as in flight ("Save", in the
-module docs). The save expects the stamp the buffer holds, or, with
-`force`, whatever is there. It starts nothing, and says why in the echo
+module docs). The save expects the stamp the buffer holds, no file for a
+new file, which holds none, or, with `force`, whatever is there. It starts nothing, and says why in the echo
 area, for a buffer there is none of, for one with no file and while a save
 of the buffer is in flight. Where no save job is registered it says so,
 releases the snapshot it took, and records no save. Once the file is
@@ -832,7 +832,13 @@ def save (id : BufferId) (force : Bool := false) (after : Option JobStart := non
   let snapshot ← buffer.text.snapshot
   let order : SaveOrder :=
     { buffer := id, snapshot, path := file.path
-      expect := if force then .whatever else .unchanged file.stamp, after }
+      expect :=
+        match force, file.stamp with
+        | true, _ => .whatever
+        | false, some stamp => .unchanged stamp
+        -- A new file: a file found there was made by another program.
+        | false, none => .absent
+      after }
   -- The job is asked for before the save is recorded, and the save is
   -- recorded only when the job will be started: a buffer is never left
   -- "being saved" with no job to end the save.
@@ -1128,7 +1134,7 @@ def checked (results : Array (Checked × Except FileError File.Stamp)) : EditorM
     let was := buffer.file.bind (·.changed)
     discard <| file.buffer.markChanged file.stamp found modified
     let fresh := found != some file.stamp && was.all (·.found != found)
-    let current := (buffer.file.map (·.stamp)) == some file.stamp
+    let current := buffer.file.bind (·.stamp) == some file.stamp
     if modified && fresh && !said && current then
       message (changedUnderEdits file.path)
       said := true

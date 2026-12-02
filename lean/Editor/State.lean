@@ -1039,8 +1039,14 @@ buffers in that order.
 - **A buffer keeps its file** (`Buffer.file`, a `Buffer.File`): the file's
   path, and the stamp the last load or save of it answered, which is what
   the next save expects to find on disk (`Editor/File.lean`). `none` for a
-  buffer that shows no file. The stamp is not optional: a buffer comes to
-  hold a file by a load, which answers one.
+  buffer that shows no file. The stamp is optional: `none` for a new file,
+  one an open made with nothing on disk at its path yet, whose next save
+  expects no file there (`File.Expect.absent`), so a file that appeared in
+  the meantime is refused as changed on disk. The first save that writes
+  it gives it a stamp, and it is a file like any loaded one from then on.
+  The type makes each reader of the stamp say what a new file means: the
+  loop neither checks nor follows one (`Editor/Loop.lean`), and a check's
+  result never marks one (`markChanged`).
 - **A buffer keeps its line ending** (`Buffer.lineEnding`), a line feed
   unless a file said otherwise. It is the buffer's and not the file's: a
   buffer with no file needs an answer too when a command breaks a line. It
@@ -1366,8 +1372,10 @@ structure Buffer.File where
   /-- The file's path, as it was opened: a path is matched to a buffer by
   equality with this. -/
   path : System.FilePath
-  /-- The stamp the last load or save of the file answered. -/
-  stamp : File.Stamp
+  /-- The stamp the last load or save of the file answered; `none` for a
+  new file, with nothing on disk at the path yet, which the next save
+  expects to find absent. -/
+  stamp : Option File.Stamp
   /-- The save of the buffer that is in flight, if one is. -/
   saving : Option Buffer.Saving := none
   /-- The file changed on disk, if a check found so since the last load or
@@ -3726,12 +3734,13 @@ def freeName (state : EditorState) (name : String) : String :=
           free).getD
       name
 
-/-- Has the buffer `id` hold the file at `path`, whose stamp is `stamp`,
-and gives it the line ending `ending`. Its history is left as it is.
+/-- Has the buffer `id` hold the file at `path`, whose stamp is `stamp`
+(`none` for a new file, with nothing on disk yet), and gives it the line
+ending `ending`. Its history is left as it is.
 Refused, with the state unchanged, with `noSuchBuffer` for a buffer there
 is none of, and with `fileOpen`, and the buffer that holds it, for a path
 another buffer holds. -/
-def attachFile (id : BufferId) (path : System.FilePath) (stamp : File.Stamp)
+def attachFile (id : BufferId) (path : System.FilePath) (stamp : Option File.Stamp)
     (ending : File.LineEnding) (state : EditorState) : Except BufferRefusal Unit × EditorState :=
   match state.buffer? id, state.findFile path with
   | none, _ => (.error (.noSuchBuffer id), state)
@@ -3798,7 +3807,7 @@ def endSave (id : BufferId) (snapshot : SnapshotId) (stamp : Option File.Stamp)
                 file :=
                   some
                     { file with
-                      stamp, saving := none, changed := none }
+                      stamp := some stamp, saving := none, changed := none }
                 history := buffer.history.markSaved saving.state }
             | none => { buffer with file := some { file with saving := none } }
           -- A save that was refused wrote nothing: a quit that waited for
@@ -3815,7 +3824,8 @@ check was asked for, so a result a save or a reload has overtaken changes
 nothing. With `found = some stamp` the mark is cleared; otherwise the mark
 holds `found`, in place of what it held, and is told when `told` is, or when
 it was told already of that same `found`. Refused only with `noSuchBuffer`;
-a buffer with no file or another stamp is left as it is. -/
+a buffer with no file, a new file with no stamp, or another stamp is left as
+it is. -/
 def markChanged (id : BufferId) (stamp : File.Stamp) (found : Option File.Stamp) (told : Bool)
     (state : EditorState) : Except BufferRefusal Unit × EditorState :=
   match state.buffer? id with
@@ -3823,7 +3833,7 @@ def markChanged (id : BufferId) (stamp : File.Stamp) (found : Option File.Stamp)
   | some buffer =>
     match buffer.file with
     | some file =>
-      if file.stamp != stamp then (.ok (), state)
+      if file.stamp != some stamp then (.ok (), state)
       else
         let changed : Option Buffer.Changed :=
           if found == some stamp then none

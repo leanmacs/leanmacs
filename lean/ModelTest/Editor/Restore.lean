@@ -487,7 +487,7 @@ def journalReconcileChecks : List Check :=
             let index := indexNamed edited "a.txt"
             let saving := keysFed (invoked edited FilesApi.saveName) "<Delete>"
             let saved := drained saving
-            let stamp := (bufferNamed saved "a.txt").bind (·.file.map (·.stamp))
+            let stamp := (bufferNamed saved "a.txt").bind (·.file.bind (·.stamp))
             match liveOf saved index with
             | none => false
             | some live =>

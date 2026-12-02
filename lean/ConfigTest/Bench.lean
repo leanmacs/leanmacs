@@ -1013,7 +1013,7 @@ private def journalTimes (services : Job.Services) (published : Snapshots)
     let text ← createText (journalText size)
     let history := { (← UndoTree.over text) with saved := none }
     let (_, state) := initial.addBuffer path.toString text history
-    let (_, state) := state.attachFile ⟨1⟩ path { seconds := 0, nanoseconds := 0, size } .lf
+    let (_, state) := state.attachFile ⟨1⟩ path (some { seconds := 0, nanoseconds := 0, size }) .lf
     -- Two tabs, five windows: views 0 to 2 in the first, 3 and 4 in the
     -- second, all but view 0 on the file.
     let mut windows := state.windows

@@ -417,14 +417,14 @@ def generation (directory : System.FilePath) (run index number : Nat) (buffer : 
   let revision ← buffer.text.revision
   let header : Journal.Header :=
     { name := buffer.name, path := buffer.file.map (·.path.toString)
-      stamp := buffer.file.map (·.stamp), lineEnding := buffer.lineEnding, revision }
+      stamp := buffer.file.bind (·.stamp), lineEnding := buffer.lineEnding, revision }
   let bytes := (Journal.Record.header header).bytes
   return (#[{
           request := .save (.snapshot snapshot) (basePath directory run index number) .whatever
           release := some snapshot },
         { request := .append (logPath directory run index number) bytes }],
       { buffer := index, generation := number, revision, logBytes := bytes.size, baseBytes := size
-        path := buffer.file.map (·.path), stamp := buffer.file.map (·.stamp) })
+        path := buffer.file.map (·.path), stamp := buffer.file.bind (·.stamp) })
 
 /-- The reconciler ("The journal reconciler", in the module docs) of
 `state`: `enabled` when the `restore` package's jobs are registered, and
@@ -492,7 +492,7 @@ def journalOrders (state : EditorState) (enabled leaving : Bool) (context : Cont
       journals := journals.push journal
     | some journal, true =>
       let sameFile :=
-        journal.path == buffer.file.map (·.path) && journal.stamp == buffer.file.map (·.stamp)
+        journal.path == buffer.file.map (·.path) && journal.stamp == buffer.file.bind (·.stamp)
       if sameFile && buffer.history.head == journal.revision then
         journals := journals.push journal
         continue

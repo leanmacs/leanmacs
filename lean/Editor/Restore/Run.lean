@@ -727,13 +727,15 @@ def restored (stats : Array (Nat × Except FileError File.Stamp))
   for (index, stat) in stats do
     let id : BufferId := ⟨index⟩
     let some file := ((← editorState).buffer? id).bind (·.file) | continue
+    -- A new file had nothing on disk to compare with.
+    let some held := file.stamp | continue
     let found : Option (Option File.Stamp) :=
       match stat with
-      | .ok stamp => if stamp == file.stamp then none else some (some stamp)
+      | .ok stamp => if stamp == held then none else some (some stamp)
       | .error .notFound => some none
       | .error _ => none
     if let some found := found then
-      discard <| id.markChanged file.stamp found false
+      discard <| id.markChanged held found false
       changed := changed + 1
       report :=
         report.push

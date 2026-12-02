@@ -41,7 +41,7 @@ without the minibuffer's package (`Editor/Test/Minibuffer.lean`).
   disk): a snapshot written by the job `test-save-file` over the file the
   buffer recorded, the save in flight recorded with `beginSave` and ended
   with `endSave`; a file written says `wrote <path>` and runs the `saved`
-  runner.
+  runner. A new file's save expects no file there.
 
 Its jobs have names of their own, so they never take an order of the
 files feature's. It makes none of the files feature's choices: no prompt,
@@ -250,7 +250,8 @@ def savedReply (saved : BufferId → EditorM Unit) (buffer : BufferId) (snapshot
     message (notSaved path error)
 
 /-- The save job: writes the snapshot its arguments name over the path,
-expecting the stamp they carry, or whatever is there, and finishes with
+expecting the stamp they carry, no file (`false`, for a new file), or
+whatever is there, and finishes with
 what the reply comes to (`savedReply`). -/
 def saveWork (saved : BufferId → EditorM Unit) (arguments : List Argument) : Work := fun _ => do
   let .nat buffer :: .nat snapshot :: .str path :: rest :=
@@ -259,12 +260,13 @@ def saveWork (saved : BufferId → EditorM Unit) (arguments : List Argument) : W
   let expect : File.Expect :=
     match rest with
     | [.int seconds, .nat nanoseconds, .nat size] => .unchanged { seconds, nanoseconds, size }
+    | [.bool false] => .absent
     | _ => .whatever
   let reply ← File.save (.snapshot ⟨snapshot⟩) path expect
   return savedReply saved ⟨buffer⟩ ⟨snapshot⟩ path after reply
 
-/-- Saves the buffer `id` to its file, expecting the stamp it recorded, or,
-with `force`, whatever is there, and once the file is written starts
+/-- Saves the buffer `id` to its file, expecting the stamp it recorded (no
+file, for a new file with no stamp), or, with `force`, whatever is there, and once the file is written starts
 `after`. Nothing for a buffer with no file or with a save in flight. -/
 def save (id : BufferId) (force : Bool := false) (after : Option JobStart := none) : EditorM Unit :=
   do
@@ -275,8 +277,11 @@ def save (id : BufferId) (force : Bool := false) (after : Option JobStart := non
   let state := (← buffer.history.sync).state
   let snapshot ← buffer.text.snapshot
   let expect : List Argument :=
-    if force then []
-    else [.int file.stamp.seconds, .nat file.stamp.nanoseconds, .nat file.stamp.size]
+    match force, file.stamp with
+    | true, _ => []
+    | false, some stamp => [.int stamp.seconds, .nat stamp.nanoseconds, .nat stamp.size]
+    -- A new file: nothing is expected on disk.
+    | false, none => [.bool false]
   let arguments :=
     [.nat id.index, .nat snapshot.index, .str file.path.toString] ++ afterArguments after ++ expect
   match ← startJob saveJob arguments with

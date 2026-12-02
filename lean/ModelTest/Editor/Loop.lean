@@ -5466,6 +5466,34 @@ def fileJobDriver (jobs : List String := [FileJobs.checkJob, FileJobs.followJob]
   (Loop.Driver.over (dispatchKeys []) (standInFileJobs jobs) (fileBufferState autoReload)
       editorModel).toOption
 
+/-- The path of the new file of `newFileDriver`: nothing is on disk there
+yet. -/
+def newFilePath : System.FilePath :=
+  "/files/new.txt"
+
+/-- `fileBufferState autoReload` with a second file buffer, `new.txt`, the
+buffer 2, holding `newFilePath` with no stamp: a new file, with nothing on
+disk yet. -/
+def newFileBufferState (autoReload : Option Bool := none) : TextM EditorState := do
+  let state ← fileBufferState autoReload
+  let text ← createText ""
+  let history ← UndoTree.over text
+  let (.ok id, state) := state.addBuffer "new.txt" text history | return state
+  return (state.attachFile id newFilePath none .lf).2
+
+/-- The loop's driver over `newFileBufferState autoReload`, with no keys and
+the stand-in works of both file jobs. -/
+def newFileDriver (autoReload : Option Bool := none) : Option TestDriver :=
+  (Loop.Driver.over (dispatchKeys []) (standInFileJobs) (newFileBufferState autoReload)
+      editorModel).toOption
+
+/-- `driver` with the save of the buffer 2 begun and ended with `stamp`, as
+a first save that wrote the file ends: the buffer then holds that stamp. -/
+def savedWith (driver : TestDriver) (stamp : File.Stamp) : TestDriver :=
+  let (_, saving) := driver.loop.state.beginSave ⟨2⟩ ⟨0⟩ ⟨0⟩
+  let (_, saved) := saving.endSave ⟨2⟩ ⟨0⟩ (some stamp)
+  { driver with loop := { driver.loop with state := saved } }
+
 /-- The jobs `events` start on `driver`, every step's, in order. -/
 def startsOn (driver : TestDriver) (events : List Event) : Array JobStart :=
   (fedTo driver events).2.flatMap fun step => (step.map (·.starts)).getD #[]
@@ -5503,7 +5531,35 @@ def loopFileJobChecks : List Check :=
                     key := some (Following.keyOf ⟨1⟩) }] &&
               ((startsOn off step).filter (·.name == FileJobs.followJob)).isEmpty &&
               ((startsOn unregistered step).filter (·.name == FileJobs.followJob)).isEmpty
-          | _, _, _ => false }]
+          | _, _, _ => false },
+    { name :=
+        "the frame gaining the keyboard focus starts a check of the loaded file buffer and not of a new file's, which has no stamp: there is nothing on disk to compare yet"
+      run :=
+        pure <|
+          match newFileDriver with
+          | some driver =>
+            ((startsOn driver [Event.focus false, .focus true]).filter
+                    (·.name == FileJobs.checkJob)).map
+                (·.arguments) ==
+              #[FileJobs.checkArguments #[{ buffer := ⟨1⟩, path := notePath, stamp := noteStamp }]]
+          | none => false },
+    { name :=
+        "with auto-reload on, a new file's buffer, which has no stamp, gets no follow; once its first save gives it a stamp it gets one, keyed by the buffer, expecting that stamp"
+      run :=
+        pure <|
+          match newFileDriver (autoReload := some true) with
+          | some driver =>
+            let follows (driver : TestDriver) : Array JobStart :=
+              (startsOn driver [Event.focus true]).filter (·.name == FileJobs.followJob)
+            let (first, _) := fedTo driver [Event.focus true]
+            let order : FileJobs.FollowOrder :=
+              { buffer := ⟨2⟩, path := newFilePath, stamp := noteStamp
+                expected := some noteStamp }
+            (follows driver).map (·.key) == #[some (Following.keyOf ⟨1⟩)] &&
+              follows (savedWith first noteStamp) ==
+                #[{ name := FileJobs.followJob, arguments := order.arguments
+                    key := some (Following.keyOf ⟨2⟩) }]
+          | none => false }]
 
 /-- The checks of the files a window asks to open (`Event.openFiles`): the
 loop runs the open command with them (`Editor/Loop.lean`, "What each event

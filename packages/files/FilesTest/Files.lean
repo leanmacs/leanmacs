@@ -306,7 +306,7 @@ def fileCommandChecks : List Check :=
                 shown.text == some FileCases.noteText &&
                 shown.cursors == some #[⟨0, 0⟩] &&
                 !shown.buffer.isModified &&
-                (shown.buffer.file.map fun file => (file.path, some file.stamp, file.saving)) ==
+                (shown.buffer.file.map fun file => (file.path, file.stamp, file.saving)) ==
                   some (path, (opened.jobs.files.file? path).map (·.stamp), none) &&
                 statusOf opened == some (named "note.txt") &&
                 opened.loop.state.wellFormed &&
@@ -925,7 +925,7 @@ def fileCommandChecks : List Check :=
               (delivered.map (·.ended)) == some (some .finished) && shown.text == some text &&
                 bytesOf saved path == some (FileModel.encode text) &&
                 !shown.buffer.isModified &&
-                shown.buffer.file.map (·.stamp) == stampOf saved path &&
+                shown.buffer.file.bind (·.stamp) == stampOf saved path &&
                 stampOf saved path != stampOf opened path &&
                 (shown.buffer.file.map (·.saving)) == some none &&
                 snapshotRefusal saved flight.snapshot == some (some .noSuchSnapshot) &&
@@ -942,7 +942,7 @@ def fileCommandChecks : List Check :=
             let path := inFiles "note.txt"
             let (edited, _) := fedTo opened [.commit "x"]
             let (saving, steps) := fedTo edited (presses "C-o w")
-            match (heldFile saving).bind (·.saving), (heldFile opened).map (·.stamp) with
+            match (heldFile saving).bind (·.saving), (heldFile opened).bind (·.stamp) with
             | some flight, some stamp =>
               started steps ==
                   #[{ name := Files.saveJob
@@ -952,7 +952,7 @@ def fileCommandChecks : List Check :=
                             expect := .unchanged stamp } }] &&
                 saving.pending.size == 1 &&
                 (showing saving).map (·.buffer.isModified) == some true &&
-                (heldFile saving).map (·.stamp) == some stamp &&
+                (heldFile saving).bind (·.stamp) == some stamp &&
                 ((flight.snapshot.read.runModel saving.model.texts).1.toOption) ==
                   some ("x" ++ FileCases.noteText) &&
                 some flight.state == (showing edited).map (·.buffer.history.state) &&
@@ -977,7 +977,7 @@ def fileCommandChecks : List Check :=
                 some found != stampOf opened path &&
                 echoOf refused == some (Files.notSaved path (.changed (some found))) &&
                 (showing refused).map (·.buffer.isModified) == some true &&
-                (heldFile refused).map (fun file => (some file.stamp, file.saving)) ==
+                (heldFile refused).map (fun file => (file.stamp, file.saving)) ==
                   some (stampOf opened path, none) &&
                 snapshotRefusal refused flight.snapshot == some (some .noSuchSnapshot) &&
                 statusOf refused == some (namedModified "note.txt")
@@ -1001,7 +1001,7 @@ def fileCommandChecks : List Check :=
                 bytesOf saved path == some bytes &&
                 (stampOf saved path).isSome &&
                 stampOf saved path != stampOf opened path &&
-                (heldFile saved).map (·.stamp) == stampOf saved path &&
+                (heldFile saved).bind (·.stamp) == stampOf saved path &&
                 echoOf saved == some (Files.wrote path) &&
                 (showing saved).map (·.buffer.isModified) == some false },
     { name :=
@@ -1092,7 +1092,7 @@ def fileCommandChecks : List Check :=
               again.model.texts.snapshots.size == saving.model.texts.snapshots.size &&
               heldFile again == heldFile saving &&
               (showing saved).map (·.buffer.isModified) == some false &&
-              (heldFile saved).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile saved).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf saved path, none) &&
               saved.jobs.files.writes == opened.jobs.files.writes + 1 &&
               echoOf saved == some (Files.wrote path) },
@@ -1111,7 +1111,7 @@ def fileCommandChecks : List Check :=
             bytesOf saved path == some (FileModel.encode ("x" ++ FileCases.noteText)) &&
               (showing saved).bind (·.text) == some ("xy" ++ FileCases.noteText) &&
               (showing saved).map (·.buffer.isModified) == some true &&
-              (heldFile saved).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile saved).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf saved path, none) &&
               statusOf saved == some (namedModified "note.txt") &&
               (showing undone).bind (·.text) == some ("x" ++ FileCases.noteText) &&
@@ -1136,7 +1136,7 @@ def fileCommandChecks : List Check :=
                 #[some .whatever] &&
               bytesOf forced path == some (FileModel.encode text) &&
               (showing forced).map (·.buffer.isModified) == some false &&
-              (heldFile forced).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile forced).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf forced path, none) &&
               echoOf forced == some (Files.wrote path) &&
               bytesOf refused path == some JobContract.otherFile &&
@@ -1352,7 +1352,7 @@ def fileReloadChecks : List Check :=
               statusOf reloaded == some (named "note.txt") &&
               (showing reloaded).map (·.buffer.history.nodes.size) == some 2 &&
               tracedTo reloaded Origin.disk &&
-              (heldFile reloaded).map (·.stamp) == stampOf reloaded (inFiles "note.txt") &&
+              (heldFile reloaded).bind (·.stamp) == stampOf reloaded (inFiles "note.txt") &&
               textOf undone == some FileCases.noteText &&
               statusOf undone == some (namedModified "note.txt") },
     { name :=
@@ -1871,15 +1871,15 @@ def stalenessChecks : List Check :=
           | none => false
           | some rewritten =>
             let state := rewritten.loop.state
-            match (heldFile rewritten) with
+            match (heldFile rewritten).bind (·.stamp) with
             | none => false
-            | some file =>
-              let other : File.Stamp := { file.stamp with size := file.stamp.size + 1 }
+            | some stamp =>
+              let other : File.Stamp := { stamp with size := stamp.size + 1 }
               let changedOf (state : EditorState) :=
                 (state.buffer? ⟨1⟩).bind (·.file.bind (·.changed))
               let (_, stale) := state.markChanged ⟨1⟩ other (some other) false
-              let (_, marked) := state.markChanged ⟨1⟩ file.stamp (some other) false
-              let (_, cleared) := marked.markChanged ⟨1⟩ file.stamp (some file.stamp) false
+              let (_, marked) := state.markChanged ⟨1⟩ stamp (some other) false
+              let (_, cleared) := marked.markChanged ⟨1⟩ stamp (some stamp) false
               let (_, told) := marked.tellChanged ⟨1⟩
               let (_, began) := told.beginSave ⟨1⟩ ⟨0⟩ ⟨0⟩
               let (_, saved) := began.endSave ⟨1⟩ ⟨0⟩ (some other)

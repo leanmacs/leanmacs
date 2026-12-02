@@ -729,6 +729,32 @@ def stateRequestChecks : List Check :=
                 some (some { path := notePath, stamp := later }, .lf) &&
               replaced.findFile notePath == some ⟨1⟩ },
     { name :=
+        "attaching a file with no stamp, a new file with nothing on disk yet, holds the path with no stamp and is found by it; a save that ends with a stamp gives it that stamp and marks the kept state saved, one that ends with none leaves it with no stamp, and a check's result changes nothing of it"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let edited := (UndoTree.new ⟨1⟩ 0).record 3
+            let (attached, held) := state.handle (.attachFile ⟨1⟩ notePath none .lf)
+            let (_, held) := held.handle (.setHistory ⟨1⟩ edited)
+            let (_, saving) := held.handle (.beginSave ⟨1⟩ ⟨5⟩ edited.state)
+            let (_, saved) := saving.handle (.endSave ⟨1⟩ ⟨5⟩ (some noteStamp))
+            let (_, refused) := saving.handle (.endSave ⟨1⟩ ⟨5⟩ none)
+            let (marked, unmarked) :=
+              held.handle (.markChanged ⟨1⟩ noteStamp (some noteStamp) false)
+            let (_, unfound) := held.handle (.markChanged ⟨1⟩ noteStamp none true)
+            let seen (state : EditorState) :=
+              (state.buffer? ⟨1⟩).map fun buffer => (buffer.file, buffer.isModified)
+            replied attached == .inr () &&
+              seen held == some (some { path := notePath, stamp := none }, true) &&
+              held.findFile notePath == some ⟨1⟩ &&
+              seen saved == some (some { path := notePath, stamp := some noteStamp }, false) &&
+              seen refused == some (some { path := notePath, stamp := none }, true) &&
+              replied marked == .inr () &&
+              unmarked == held &&
+              unfound == held },
+    { name :=
         "beginning a save of a buffer with a file records the snapshot and the state as the save in flight and leaves the rest; it is refused with noFile for a buffer with no file, with beingSaved while a save is in flight and with noSuchBuffer, each with the state as it was"
       run :=
         pure <|
