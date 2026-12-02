@@ -42,6 +42,11 @@ names. -/
 def vimDefaultRecord (text : String) : Vim.StateRecord :=
   (vimDefault text).1.record Vim.Default.states ⟨0⟩
 
+/-- The keys the default Vim scheme reports as pending after the keys
+`text` names, keys for view 0 with no active keymaps. -/
+def vimDefaultPending (text : String) : List Key :=
+  (Vim.scheme Vim.Default.states).pending (vimDefault text).1
+
 /-- Whether each of `texts` runs a command under the default Vim scheme,
 each a command of another name. -/
 def vimDefaultCommands (texts : List String) : Bool :=

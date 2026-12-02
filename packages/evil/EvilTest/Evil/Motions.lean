@@ -328,13 +328,15 @@ and with a count of 1, the column a count names, from 1, before the cursor
 and after it, where the line's content ends when it is shorter, an empty
 line, the last line, cells and not bytes, so a character of several bytes
 is one column, and a tab one column (a recorded departure: Vim counts
-screen columns), and the empty text and the text of one line feed. -/
+screen columns), the empty text and the text of one line feed, and the
+column `j` aims for after it, the one the cursor rests in rather than the
+count's (a recorded departure: Vim keeps the count's). -/
 def columnRows : List (String × String × String) :=
   [("|", "abc|def", "|abcdef"), ("1 |", "abc|def", "|abcdef"), ("5 |", "|abcdefg", "abcd|efg"),
     ("5 |", "abcdef|g", "abcd|efg"), ("9 |", "|abc", "ab|c"), ("2 |", "ab\n|\ncd", "ab\n|\ncd"),
     ("3 |", "ab\nc|d", "ab\nc|d"), ("2 |", "ab\n|cd\nef", "ab\nc|d\nef"), ("2 |", "|é😀x", "é|😀x"),
     ("3 |", "|é😀x", "é😀|x"), ("2 |", "|\tx", "\t|x"), ("2 |", "a|b\r\ncd", "a|b\r\ncd"),
-    ("|", "|", "|"), ("|", "|\n", "|\n")]
+    ("|", "|", "|"), ("|", "|\n", "|\n"), ("9 | j", "|abc\nabcdefghij", "abc\nab|cdefghij")]
 
 /-- Rows for every motion key from an empty line between two lines: where
 Vim's motion puts the cursor, which for the motions along the line is

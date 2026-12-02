@@ -464,6 +464,19 @@ def lineMotionFailureRows : List OperatorRow :=
       .givesUp endText s!"{operator} 2 _", .givesUp endText s!"{operator} 2 g _",
       .givesUp "a|b\ncd" s!"{operator} -"]
 
+/-- Rows outside the table's five situations for the motions whose count
+may go past the text or the line without failing, so the operator takes
+up to where the motion stops: `g e` and `g E` back through the text's
+start, `+` and `-` through the last line and the first, and `|` through
+the line's last character, as evil's `evil-goto-column` does (a recorded
+departure: Vim's stops on the last character and leaves it). -/
+def lineMotionCountPastRows : List OperatorRow :=
+  [.rests plainText "d 9 g e" "|h.ij kl\nmn\nop\n" (charwise "ab\ncd\n  ef g"),
+    .rests plainText "d 9 g E" "|h.ij kl\nmn\nop\n" (charwise "ab\ncd\n  ef g"),
+    .rests plainText "d 9 +" "ab\n|cd\n" (linewise "  ef gh.ij kl\nmn\nop\n"),
+    .rests plainText "d 9 -" "|mn\nop\n" (linewise "ab\ncd\n  ef gh.ij kl\n"),
+    .rests "a|bc\nde\n" "d 9 |" "|a\nde\n" (charwise "bc")]
+
 /-- The five situations of the operator × motion table: the text and the
 cursor of each, and whether its rows have a count. -/
 def operatorSituations : List (String × Bool) :=
@@ -645,6 +658,9 @@ def evilOperatorChecks : List Check :=
     { name :=
         "ge and gE at the text's start, _ and g_ with a count above 1 on the last line, and - on the first line fail, and each operator over them gives up"
       run := operatorRows lineMotionFailureRows },
+    { name :=
+        "a count past the text or the line does not fail ge, gE, +, - or |: d 9 ge and d 9 gE delete back through the text's start, d 9 + and d 9 - through the last line and the first, and d 9 | through the line's last character"
+      run := operatorRows lineMotionCountPastRows },
     { name :=
         "the table is complete: in each of its five situations, the pairs of an operator's key and a motion's key its rows have are exactly those of the default tables whose motion takes no argument, each once (the motions that take a character are held to the default tables by findOperatorPairs)"
       run :=

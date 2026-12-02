@@ -152,11 +152,6 @@ def vimDefaultEdit (text : String) : Option Vim.Edit :=
   | some (.edit edit) => some edit
   | _ => none
 
-/-- The keys the default Vim scheme reports as pending after the keys
-`text` names, keys for view 0 with no active keymaps. -/
-def vimDefaultPending (text : String) : List Key :=
-  (Vim.scheme Vim.Default.states).pending (vimDefault text).1
-
 /-- The command the last key of `text` runs under the default Vim scheme,
 with no count and no register, if it runs one. -/
 def vimDefaultCommand (text : String) : Option Vim.Command :=
