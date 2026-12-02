@@ -161,7 +161,8 @@ the frame shows.
 **The rectangles of a state's views** are `EditorState.rects`: the frame's
 tiled and docked windows laid out by its layout in the tiled area, then
 each float in stacking order, placed in the tiled area against its anchor
-(`Floating.placed`), then the minibuffer's view in the bottom strip while a
+(`Floating.placed`, which turns a bottom float's rows into pixels with the
+state's row heights, `EditorState.heights`), then the minibuffer's view in the bottom strip while a
 prompt is open. So the scene lists the floats after every tile and docked
 window, and the display, which draws views in scene order each over its
 own background, draws them above. Monocle is handed the selected
@@ -188,7 +189,10 @@ down, since its place must stay exactly a text row and the bottom row
 tall. A window along the frame's top edge (its rectangle at `y` 0) is
 padded further at the top by the top inset (`EditorState.topInset`: what
 the window's title bar covers of the frame, `Frame.top`, and none in
-fullscreen), so its text starts below the title bar; any other is not. The echo is inset by the same bottom inset (`Scene.echoPadding`). A
+fullscreen), so its text starts below the title bar; any other is not. A
+float docked at the bottom is padded across and not down
+(`EditorState.bottomPadding`), since its height is exactly its rows and
+its status row, as the candidate list's strip is. The echo is inset by the same bottom inset (`Scene.echoPadding`). A
 command's question about its view carries the view's padding
 (`Scroll.Area.ofRect`), so it is answered with the rows the frame shows.
 
@@ -339,7 +343,12 @@ float is placed in the tiled area against its anchor (`rects`): centred
 in the area for the frame, centred in its window's rectangle for a
 window, or in the area when monocle hides that window, and beside the
 spot of its position, flipped and clamped to stay inside the area, or as
-for its window before the first publish has drawn the position. The area
+for its window before the first publish has drawn the position; a float
+docked at the bottom spans the area's width, its last row on the area's
+last row, as many text rows tall as its anchor says and clamped to the
+area, so while a prompt shrinks the area it sits above the minibuffer's
+strip. It is anchored to no window, so it never closes because its anchor
+goes or is not drawn. The area
 is the tiled one, so a float never covers the echo row, the minibuffer's
 view or a tab bar cut off the frame. These rules are its own:
 
@@ -3000,7 +3009,8 @@ layout does not show has none. It is what a scene's views are laid out in
 def rects (state : EditorState) : Array (ViewId × Rect) :=
   let frame := state.frame
   let laid := state.carved.1
-  laid ++ frame.floats.map (fun float => (float.view, float.placed state.tiled laid)) ++
+  laid ++
+    frame.floats.map (fun float => (float.view, float.placed state.tiled laid state.heights)) ++
     (state.minibufferView?.map (·, state.cutStrip.2)).toArray
 
 /-- The dividers between the frame's tiled windows (`carved`), in the
@@ -3074,6 +3084,15 @@ def rect? (state : EditorState) (id : ViewId) : Option Rect :=
     if state.isTabBar id then state.tabBarRect?
     else if state.isCandidateList id then state.candidateListRect? else none
 
+/-- The padding of a float docked at the bottom, in points: the frame
+padding across and none down, so that its rows and its status row fill its
+height exactly, as the candidate list's and the tab bar's strips do. Lean
+cannot add a padding down back in pixels, since the display scales points.
+The display is asked whether a docked float's lines fit with this padding
+(`BufferId.fitsAtBottom`, `Editor/Api.lean`). -/
+def bottomPadding (state : EditorState) : Padding :=
+  { across := state.padding, down := 0 }
+
 /-- The padding of the view `id`, in points ("The padding of the views", in
 the module docs): the frame padding across and down for a window, with the
 top inset (`topInset`) at the top of a window along the frame's top edge;
@@ -3083,7 +3102,9 @@ the bottom row (`minibufferPlace`) and must stay that tall; and for the
 tab bar's view the frame padding across and none down, since its strip is
 exactly one text row; and for the candidate list's view the bottom row's
 inset across, as the minibuffer's, and none down, since its strip is
-exactly its rows. Each window has
+exactly its rows; and for a float docked at the bottom its bottom padding
+(`bottomPadding`) with a window's top inset and gutter, since its height is
+exactly its rows and its status row. Each window has
 its own: two windows side by side are each padded, with no gap of their own
 between them. -/
 def paddingOf (state : EditorState) (id : ViewId) : Padding :=
@@ -3099,7 +3120,15 @@ def paddingOf (state : EditorState) (id : ViewId) : Padding :=
               (!·.layers.isEmpty) then
           Buffer.Layer.width
         else 0
-      { across := state.padding, down := state.padding, top, gutter }
+      let docked :=
+        (state.frame.floating? id).any fun float =>
+          match float.anchor with
+          | .bottom _ => true
+          | _ => false
+      if docked then
+        { state.bottomPadding with
+          top, gutter }
+      else { across := state.padding, down := state.padding, top, gutter }
 
 /-- The shown folds of the view `id` with the rows they cover: its buffer's
 folded ranges a view draws as placeholders, outermost first (`Fold.shown`),
@@ -3384,6 +3413,7 @@ def tabOfRecord (anchors : Array (Nat × MarkerId)) (record : Restore.Tab.Record
         match float.anchor with
         | .frame => .frame
         | .window view => .window ⟨view⟩
+        | .bottom rows => .bottom rows
         | .position view _ =>
           match anchors.find? (·.1 == float.view) with
           | some (_, marker) => .position ⟨view⟩ marker
@@ -5111,7 +5141,7 @@ def located (spots : Array (ViewId × Option Display.Spot)) (state : EditorState
   let gone (float : Floating) : Bool :=
     !float.pinned &&
       match float.anchor with
-      | .frame => false
+      | .frame | .bottom _ => false
       | .window view => (drawn view).isNone
       | .position view _ => (drawn view).isNone || answer float == some none
   let closing := (state.frame.floats.filter gone).map (·.view)

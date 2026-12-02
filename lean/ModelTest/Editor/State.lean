@@ -1564,6 +1564,23 @@ def floatingWindowChecks : List Check :=
               asking.dividers == #[rect 318 0 2 asking.tiled.height]
           | _, _ => false },
     { name :=
+        "a float anchored at the bottom is laid out across the tiled area's foot: 6 rows of 16 px and a 16 px status row under a 640 by 464 tiled area is 640 by 112 at 0, 352; a prompt asked from it keeps it, re-placed above the minibuffer's strip with its last row on the shrunk tiled area's last row, and closing the prompt puts it back"
+      run :=
+        pure <|
+          match floating 1 [(.bottom 6, false)] with
+          | some state =>
+            let (_, onFloat) := state.focusWindow ⟨1⟩
+            let (_, asking) := prompted onFloat
+            let (_, answered) := asking.closePrompt none
+            let tiled := asking.tiled
+            onFloat.rect? ⟨1⟩ == some (rect 0 352 640 112) && tiled.height < 464 &&
+              asking.rect? ⟨1⟩ == some (rect 0 (tiled.y + tiled.height - 112) 640 112) &&
+              floatsOf asking == [1] &&
+              answered.rect? ⟨1⟩ == some (rect 0 352 640 112) &&
+              answered.frame.focused == ⟨1⟩ &&
+              [state, onFloat, asking, answered].all (·.wellFormed)
+          | none => false },
+    { name :=
         "the window under a frame point is the topmost view whose rectangle holds it: in a split of two the left or the right window, none on the divider or outside the frame, a float over the tiles where it is, and none in the minibuffer's view"
       run :=
         pure <|
@@ -3413,6 +3430,17 @@ def paddingChecks : List Check :=
             (shaped 8 14 false).paddingOf minibuffer == { across := 14, down := 0 } &&
             (shaped 8 14 false).paddingOf ⟨0⟩ == { across := 8, down := 8 } &&
             (shaped 0 14 false).paddingOf ⟨0⟩ == {} },
+    { name :=
+        "a float docked at the bottom is padded across and not down, so its rows stay its height: its padding is the state's bottom padding; a float anchored to the frame is still padded down"
+      run := do
+        let some state :=
+          onTextModel do
+            withFloats (← windowsUnder 1 Layout.default) [(.bottom 6, false), (.frame, false)]
+          | return false
+        let padded := { state with padding := 8 }
+        return padded.bottomPadding == { across := 8, down := 0 } &&
+            padded.paddingOf ⟨1⟩ == padded.bottomPadding &&
+            padded.paddingOf ⟨2⟩ == { across := 8, down := 8 } },
     { name :=
         "a resize keeps its top inset in the frame, and a resize in fullscreen that says none leaves none"
       run := do

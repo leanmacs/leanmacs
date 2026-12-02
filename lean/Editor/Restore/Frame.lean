@@ -195,17 +195,19 @@ def Float.Anchor.toJson : Float.Anchor → Json.Value
   | .frame => .string "frame"
   | .window view => .object #[("window", natJson view)]
   | .position view spot => .object #[("position", .array #[natJson view, spot.toJson])]
+  | .bottom rows => .object #[("bottom", natJson rows)]
 
 /-- A float's anchor from JSON, or none. -/
 def Float.Anchor.ofJson? (value : Json.Value) : Option Float.Anchor :=
   match value with
   | .string "frame" => some .frame
   | _ =>
-    match natField? value "window", value.field? "position" with
-    | some view, _ => some (.window view)
-    | none, some (.array #[.number view, spot]) => do
+    match natField? value "window", value.field? "position", natField? value "bottom" with
+    | some view, _, _ => some (.window view)
+    | none, some (.array #[.number view, spot]), _ => do
       return .position (← view.toNat?) (← Spot.ofJson? spot)
-    | _, _ => none
+    | none, none, some rows => some (.bottom rows)
+    | _, _, _ => none
 
 /-- A float as JSON. -/
 def Float.Record.toJson (float : Float.Record) : Json.Value :=
@@ -317,6 +319,8 @@ def Float.Record.of (state : EditorState) (float : Floating) : TextM Float.Recor
       pure Float.Anchor.frame
     | .window view =>
       pure (.window view.index)
+    | .bottom rows =>
+      pure (.bottom rows)
     | .position view marker =>
       match state.target? view with
       | none =>
@@ -381,6 +385,7 @@ def Frame.Record.mapViews (record : Frame.Record) (map : Nat → Nat) : Frame.Re
     | .frame => .frame
     | .window view => .window (map view)
     | .position view spot => .position (map view) spot
+    | .bottom rows => .bottom rows
   { record with
     tabs :=
       record.tabs.map fun tab =>
@@ -437,7 +442,7 @@ def Frame.Record.check (record : Frame.Record) : Option String := do
     for float in tab.floats do
       let anchored :=
         match float.anchor with
-        | .frame => true
+        | .frame | .bottom _ => true
         | .window view | .position view _ => anchors view
       if !anchored then
         return s!"{named}'s float {float.view} is anchored outside it"

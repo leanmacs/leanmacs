@@ -2766,9 +2766,9 @@ list order, the third. An edge layout wraps any of them and gives the
 windows docked at one edge a strip, so a sidebar is an ordinary window
 that happens to be docked. Floating windows are kept apart from both, in
 a stacking order above the tiles, each placed against a position of a
-buffer, a window or the frame, transient or pinned. A transient's menu is
-a transient float anchored to the window it was opened from, its keys taken
-by a key capture ([keymaps-and-modes.md](keymaps-and-modes.md),
+buffer, a window or the frame, or docked across the bottom of the tiled
+area, transient or pinned. A transient's menu is a transient float docked
+across the bottom, as tall as its lines, its keys taken by a key capture ([keymaps-and-modes.md](keymaps-and-modes.md),
 "Transients (built)"). The window commands
 split, close, focus, reorder, zoom and resize the windows as the layout
 defines, dock them at an edge and back, float them and back, and the Vim
@@ -3225,15 +3225,27 @@ echo area, the preedit, and the prompt that is open, if one is.
     (`Tab`), and a tab left closes its transient floats.
   - **An anchor and a share.** A float is placed against the frame, a
     window, or a position of a window's buffer, an anchor marker of its
-    text (`Floating.Anchor`). An anchor window is a tiled or docked window,
+    text, or docked at the bottom edge of the tiled area with a number of
+    text rows (`Floating.Anchor`). An anchor window is a tiled or docked window,
     never a float, so placement never recurses. Its size is a share in
     percent (`Floating.Share`, 60 by 50 by default): of the tiled area for
     the frame and a position, of the window's rectangle for a window. It
     is the unit of an edge's size and main's share, since Lean knows no
     column width and handles no scale; a resize steps it by 5 percent,
-    clamped to 5..100. A share in text rows, or a float sized to its
-    content, waits for the completion floats that need it.
-  - **The placement** (`Floating.centred`, `Floating.beside`): centred in
+    clamped to 5..100. A float docked at the bottom is sized in text rows
+    instead (`Floating.Anchor.bottom rows`, built for the transient menu,
+    vc-porcelain-polish phase 3): the anchor keeps the rows, not pixels,
+    and the placement turns them into pixels with the row heights the last
+    publish measured (`Display.Heights`), so a new font re-sizes it. Its
+    share is unused. A float sized to its content in other ways waits for
+    the completion floats that need it.
+  - **The placement** (`Floating.centred`, `Floating.beside`,
+    `Floating.docked`): docked at the bottom, the tiled area's full width,
+    its last row on the area's last row, its rows and its status row tall,
+    clamped to the area; such a float is padded across and not down
+    (`EditorState.bottomPadding`), since a padding down in points, taken
+    off at a scale Lean never sees, would cut its last row, as for the
+    candidate list's strip. Otherwise centred in
     the tiled area for the frame, centred in its window's rectangle for a
     window (or in the area when monocle hides it), and beside a position:
     the share of the area wide and tall, at the position's x or shifted

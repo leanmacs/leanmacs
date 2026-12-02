@@ -94,10 +94,11 @@ def restoreFrameChecks : List Check :=
                   .edge .top 30 (.edge .left 25 (.splits resized)),
                   .edge .bottom 10 (.masterStack { side := .bottom, count := 0 })].all
               fun layout => roundTrips { tabs := #[{ windows := #[0], layout, focused := 0 }] } },
-    { name := "the floats' anchors round-trip: the frame, a window and a position"
+    { name :=
+        "the floats' anchors round-trip: the frame, a window, a position and the bottom edge with its rows"
       run :=
         pure <|
-          [Float.Anchor.frame, .window 2, .position 2 ⟨7, 9⟩].all fun anchor =>
+          [Float.Anchor.frame, .window 2, .position 2 ⟨7, 9⟩, .bottom 6].all fun anchor =>
             roundTrips
               {
                 tabs :=
@@ -133,7 +134,7 @@ def restoreFrameChecks : List Check :=
                 elsewhere := #[(25, "*vc-status*")] } &&
             renumbered.check.isNone },
     { name :=
-        "check takes a well-formed record, and refuses each break of what a state keeps: no tab, the tab in view past the tabs, a view in two places, no tiled window, a layout that does not fit, a docked side with no edge, a float anchored outside its tab, a focus not the tab's"
+        "check takes a well-formed record, a float docked at the bottom among its floats, and refuses each break of what a state keeps: no tab, the tab in view past the tabs, a view in two places, no tiled window, a layout that does not fit, a docked side with no edge, a float anchored outside its tab, a focus not the tab's"
       run :=
         pure <|
           let first : Tab.Record :=
@@ -152,7 +153,10 @@ def restoreFrameChecks : List Check :=
               { sample with
                 tabs := #[{ first with floats := #[{ view := 4, anchor := .window 9 }] }] },
               { sample with tabs := #[{ first with focused := 9 }] }]
-          sample.check.isNone && breaks.all (·.check.isSome) },
+          let bottom : Tab.Record :=
+            { first with floats := first.floats.push { view := 5, anchor := .bottom 6 } }
+          sample.check.isNone && { sample with tabs := #[bottom] }.check.isNone &&
+            breaks.all (·.check.isSome) },
     { name :=
         "the record of a state: its tabs in order, the one in view, manual splits after a resize at an edge, a docked window, a pinned float at a position as a spot, a named tab, the window focused before, and a window whose buffer is not kept elsewhere"
       run :=

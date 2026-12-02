@@ -334,8 +334,9 @@ a value, with their `LayoutRefusal`.
   target opens a float centred in the frame; the spot is handed through.
 - `BufferId.float buffer at share pinned focus` opens a buffer in a new
   float on top of the others (`Editor/Floating.lean`), placed against
-  `at`: the frame, a window, or a byte offset of a window's buffer
-  (`Floating.At`), of `share`, pinned or transient, and focused when
+  `at`: the frame, a window, a byte offset of a window's buffer, or the
+  bottom edge of the tiled area with a row count (`Floating.At`), of
+  `share`, which a float at the bottom edge ignores, pinned or transient, and focused when
   `focus` says, and returns its view. The refusals that apply are checked
   first, so nothing is marked when one does: `ofMinibuffer` for the
   minibuffer's buffer, `noSuchBuffer`, `noSuchWindow` for an anchor
@@ -349,6 +350,12 @@ a value, with their `LayoutRefusal`.
   closes when the focus leaves it or the window it was opened from, or
   when its position scrolls out of its window (`Editor/State.lean`, "A
   floating window"). Completion in a float is to be built on it.
+- `BufferId.fitsAtBottom buffer` asks the display whether every line of
+  the buffer's text lies on one row of a float docked at the bottom edge:
+  the tiled area's width, padded as such a float is. A command that writes
+  a docked float's text chooses a layout with it (the transient menu draws
+  its groups side by side when they fit), since Lean knows no column
+  width and cannot weigh a count of characters against pixels.
 
 A view's id is never used again (`Editor/State.lean`).
 
@@ -2593,6 +2600,9 @@ inductive Floating.At where
   | window (view : ViewId)
   /-- Beside the position `offset` of the window's buffer. -/
   | position (view : ViewId) (offset : Nat)
+  /-- Docked to the bottom edge of the tiled area, its full width, `rows`
+  text rows and its status row tall, clamped to the area. -/
+  | bottom (rows : Nat)
   deriving DecidableEq, Repr
 
 /-- The window a float placed against `at_` is anchored to, if it is one. -/
@@ -2600,6 +2610,7 @@ def Floating.At.view? : Floating.At → Option ViewId
   | .frame => none
   | .window view => some view
   | .position view _ => some view
+  | .bottom _ => none
 
 /-- Opens the buffer `buffer` in a new float on top of the others, placed
 against `at_`, of `share`, pinned or transient, and returns its view; the
@@ -2639,6 +2650,8 @@ def BufferId.float (buffer : BufferId) (at_ : Floating.At) (share : Floating.Sha
       pure .frame
     | .window view =>
       pure (.window view)
+    | .bottom rows =>
+      pure (.bottom rows)
     | .position view offset =>
       let some target := state.target? view | return .error (.noSuchWindow view)
       pure (.position view (← target.buffer.text.mark (.anchor { offset, bias := .before })))
@@ -2650,6 +2663,35 @@ def BufferId.float (buffer : BufferId) (at_ : Floating.At) (share : Floating.Sha
     return .ok view
   | .error refusal =>
     return .error refusal
+
+/-- Whether the display lays every line of the buffer `buffer`'s text on one
+row in a float docked at the bottom (`Floating.At.bottom`): a view the width
+of the tiled area, padded as such a float is (`EditorState.bottomPadding`),
+asked for its rows from the text's start (`Scroll.Area.rows`) with room for
+every line, so the first wrap, if any, is among the rows answered. It fits
+when no row starts in the middle of a line. A buffer there is none of, and
+any buffer while the tiled area is no pixel wide (a frame never resized),
+does not fit. The snapshot it asks with is released before it returns
+(`TextId.withSnapshot`). It is how a command chooses a layout for a docked
+float's lines without counting characters, which Lean cannot weigh against
+pixels (the module docs, "Windows"). -/
+def BufferId.fitsAtBottom (buffer : BufferId) : EditorM Bool := do
+  let state ← editorState
+  let some shown := state.buffer? buffer | return false
+  let tiled := state.tiled
+  if tiled.width == 0 then
+    return false
+  let contents ← shown.text.read
+  let bytes := contents.toUTF8
+  let lines := (bytes.toList.filter (· == 10)).length + 1
+  let rect : Rect :=
+    { tiled with height := (lines + 1) * state.heights.text + state.heights.status }
+  let rows ←
+    shown.text.withSnapshot fun snapshot =>
+        (Scroll.Area.ofRect snapshot rect state.heights.status state.bottomPadding).rows 0
+  -- A row starts a line when it is the text's first or follows a line break.
+  let startsLine (row : Display.Row) : Bool := row.start == 0 || bytes[row.start - 1]? == some 10
+  return rows.all startsLine
 
 /-! ## Workspaces -/
 

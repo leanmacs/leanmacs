@@ -614,7 +614,32 @@ def windowCases : List Case :=
         let after ← editorState
         return focused == made && (after.frame.floating? made).isNone &&
             after.frame.floats.isEmpty &&
-            after.wellFormed }]
+            after.wellFormed },
+    { name :=
+        "a buffer opened in a float at the bottom edge is anchored there with its rows, to no window, docked across the foot of the tiled area, and focused when asked"
+      start := holding "first" (selection #[(0, 0)])
+      run := do
+        let .ok other ← createBuffer "other" "sécond" | return false
+        let .ok made ← other.float (.bottom 3) | return false
+        let opened ← editorState
+        let some float := opened.frame.floating? made | return false
+        return float.anchor == .bottom 3 && Floating.At.view? (.bottom 3) == none &&
+            opened.frame.focused == made &&
+            opened.rect? made == some (Floating.docked 3 opened.heights opened.tiled) &&
+            opened.wellFormed },
+    { name :=
+        "a buffer fits at the bottom when the display lays each of its lines on one row across the tiled area: two short lines fit, a line far wider than the frame wraps and does not, and a buffer there is none of does not"
+      run := do
+        let .ok short ← createBuffer "short" "ab\ncd\n" | return false
+        let .ok long ← createBuffer "long" ("ab\n" ++ "".pushn 'x' 2000 ++ "\ncd\n") | return false
+        return (← short.fitsAtBottom) && !(← long.fitsAtBottom) && !(← BufferId.fitsAtBottom ⟨9⟩) },
+    { name :=
+        "in a frame never resized, 0 by 0, no buffer fits at the bottom, not even an empty one"
+      start := EditorState.initial ⟨0, 0⟩
+      run := do
+        let .ok short ← createBuffer "short" "ab\ncd\n" | return false
+        let .ok empty ← createBuffer "empty" "" | return false
+        return !(← short.fitsAtBottom) && !(← empty.fitsAtBottom) }]
 
 /-- The cases of breaking a line: the break a command inserts is its
 buffer's line ending. -/

@@ -88,6 +88,44 @@ def floatChecks : List Check :=
               rect 320 56 320 116 &&
             Floating.beside tall { x := 40, y := 100, height := 16 } area == rect 40 116 320 348 &&
             Floating.beside tall { x := 40, y := 400, height := 16 } area == rect 40 0 320 400 },
+    { name :=
+        "criterion 1: a float docked at the bottom spans the area's full width with its last row on the area's last row, its rows and status row tall when that fits, for every sample area, 0, 1, 3 and 28 rows and two sets of row heights; 6 rows of 16 px in 640 by 464 is 640 by 112 at 0, 352"
+      run :=
+        pure <|
+          let heightsList : List Display.Heights :=
+            [{ text := 16, status := 16, message := 16 },
+              { text := 17, status := 20, message := 16 }]
+          (sampleRects.all fun area =>
+              heightsList.all fun heights =>
+                [0, 1, 3, 28].all fun rows =>
+                  let docked := Floating.docked rows heights area
+                  let wanted := rows * heights.text + heights.status
+                  docked.x == area.x && docked.width == area.width &&
+                    docked.y + docked.height == area.y + area.height &&
+                    (wanted ≤ area.height → docked.height == wanted)) &&
+            Floating.docked 6 { text := 16, status := 16, message := 16 } area ==
+              rect 0 352 640 112 },
+    { name :=
+        "criterion 2: a bottom float asking for more rows than the area holds is clamped to the area: as tall as the smaller of the area and its rows and status row, and inside the area, for every sample area; 100 rows in 640 by 464 is the whole area"
+      run :=
+        pure <|
+          let heights : Display.Heights := { text := 16, status := 16, message := 16 }
+          (sampleRects.all fun area =>
+              [0, 1, 3, 28, 100].all fun rows =>
+                let docked := Floating.docked rows heights area
+                docked.height == min area.height (rows * heights.text + heights.status) &&
+                  inside area docked) &&
+            Floating.docked 100 heights area == area },
+    { name :=
+        "a float anchored at the bottom is placed docked, whatever the laid windows, its share and its spot"
+      run :=
+        pure <|
+          let heights : Display.Heights := { text := 16, status := 16, message := 16 }
+          let float : Floating :=
+            { view := ⟨3⟩, anchor := .bottom 6, share := { width := 10, height := 10 }
+              spot := some { x := 4, y := 4, height := 16 } }
+          [#[], #[(⟨0⟩, rect 0 0 320 464)], #[(⟨3⟩, rect 10 10 20 20)]].all fun laid =>
+            float.placed area laid heights == Floating.docked 6 heights area },
     { name := "a float centred: 60 by 50 percent of 640 by 464 is 384 by 232 at 128, 116"
       run := pure <| Floating.centred {} area == rect 128 116 384 232 },
     { name := "a float's share resized steps by 5 percent on its axis and clamps to 5 and 100"

@@ -13,14 +13,18 @@ over any rectangles.
 - **An anchor** (`Floating.Anchor`) is what a float is placed against: the
   frame, centred in the area floats are kept in; a window, centred in that
   window's rectangle; or a position of a window's buffer, an anchor marker
-  of its text, beside which the float goes. An anchor window is a tiled or
-  docked window, never a float, so placement never recurses.
+  its text, beside which the float goes; or the bottom edge of
+  that area, a number of text rows tall, across its full width (a transient
+  menu's panel, as magit draws one). An anchor window is a tiled or docked
+  window, never a float, so placement never recurses.
 - **A size** (`Floating.Share`) is a share in percent of what the float is
   placed in: the area for the frame and a position, the window's rectangle
   for a window. It is the same unit as an edge's size and main's share,
   since Lean knows no column width and handles no scale. A resize steps it
   by 5 on one axis, clamped to 5..100 (`Share.resized`), so a float never
-  shrinks to nothing.
+  shrinks to nothing. A float docked at the bottom ignores its share: its
+  size is its anchor's row count and the area's width, so a resize of its
+  share changes nothing it shows.
 - **Pinned or transient** (`Floating.pinned`). A pinned float stays until it
   is closed. A transient one closes when the focus leaves it or the window
   it was opened from, or when its anchor goes off screen
@@ -43,6 +47,11 @@ over any rectangles.
      flipped, its bottom at the row's top, when it fits there.
   4. Else it goes on the side with more room, below on a tie, its height
      clamped to that room: corfu's and Vim's popup rule.
+- `docked rows heights area` is the float docked at the bottom: the area's
+  full width, its last row on the area's last row, `rows` text rows and its
+  status row tall (`Display.Heights`, the row heights of the last publish),
+  clamped to the area. It keeps rows rather than pixels, so a new font
+  re-sizes it at the next publish.
 
 The area a float is kept in is the tiled area (`EditorState.tiled`), not
 the whole frame, so a float never covers the echo row, the minibuffer's
@@ -64,6 +73,9 @@ inductive Anchor where
   /-- Beside a position of the buffer of the window `view`: `marker` is an
   anchor marker of that buffer's text. -/
   | position (view : ViewId) (marker : MarkerId)
+  /-- Docked to the bottom edge of the area floats are kept in, its full
+  width, `rows` text rows and its status row tall, clamped to the area. -/
+  | bottom (rows : Nat)
   deriving DecidableEq, Repr
 
 /-- The window an anchor is placed against, if it is one. -/
@@ -71,6 +83,7 @@ def Anchor.view? : Anchor → Option ViewId
   | .frame => none
   | .window view => some view
   | .position view _ => some view
+  | .bottom _ => none
 
 /-- The marker a position anchor holds, if it is one. -/
 def Anchor.marker? : Anchor → Option MarkerId
@@ -133,6 +146,13 @@ def beside (share : Share) (spot : Display.Spot) (area : Rect) : Rect :=
       if above ≤ below then { x, y := rowBottom, width, height := below }
       else { x, y := area.y, width, height := above }
 
+/-- A float docked at the bottom of `area`: its full width, its last row on
+the area's last row, `rows` rows of `heights.text` and a status row of
+`heights.status` tall, clamped to the area (the module docs, "Placement"). -/
+def docked (rows : Nat) (heights : Display.Heights) (area : Rect) : Rect :=
+  let height := min area.height (rows * heights.text + heights.status)
+  { x := area.x, y := area.y + area.height - height, width := area.width, height }
+
 end Floating
 
 /-- A floating window: a window of the frame kept apart from the tiled list
@@ -156,8 +176,10 @@ structure Floating where
 `laid` the layout gave the tiles and the docked windows: centred in the
 area for the frame; centred in its window's rectangle for a window, or in
 the area when the window has none (monocle hides it); beside its spot for a
-position, or as for its window before it has a spot. -/
-def Floating.placed (float : Floating) (area : Rect) (laid : Array (ViewId × Rect)) : Rect :=
+position, or as for its window before it has a spot; docked at the bottom
+of the area for the bottom edge, its rows tall in `heights`. -/
+def Floating.placed (float : Floating) (area : Rect) (laid : Array (ViewId × Rect))
+    (heights : Display.Heights) : Rect :=
   let inWindow (view : ViewId) : Rect :=
     match laid.find? (·.1 == view) with
     | some (_, rect) => Floating.centred float.share rect
@@ -169,5 +191,6 @@ def Floating.placed (float : Floating) (area : Rect) (laid : Array (ViewId × Re
     match float.spot with
     | some spot => Floating.beside float.share spot area
     | none => inWindow view
+  | .bottom rows => Floating.docked rows heights area
 
 end Editor

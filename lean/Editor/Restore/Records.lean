@@ -73,6 +73,8 @@ inductive Float.Anchor where
   | window (view : Nat)
   /-- A position of the window of the view `view`'s buffer. -/
   | position (view : Nat) (spot : Spot)
+  /-- The bottom edge of the area floats are kept in, `rows` text rows tall. -/
+  | bottom (rows : Nat)
   deriving DecidableEq, Repr
 
 /-- A floating window as the index records it. -/

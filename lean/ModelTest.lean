@@ -328,7 +328,11 @@ each, rows of 1, 16 and the window's height, and every share of a sweep on
 each axis, that the float is inside the area, against the row and clear of
 it, at the position or shifted left just enough, the share wide, and the
 share tall below when it fits there and above when it fits there; and by
-examples of each case, centred, and a share resized.
+examples of each case, centred, and a share resized; and docked at the
+bottom, as a property over the sample areas, row counts and row heights,
+that it spans the area's width with its last row on the area's last row,
+its rows and status row tall, clamped to the area, and placed so whatever
+the laid windows, its share and its spot.
 
 The syntax tree interface's contract (`Editor/SyntaxTree/Contract.lean`)
 is run against its model here (`syntaxTreeFailures`), with each property's
@@ -398,7 +402,8 @@ edge, and a window opened at a spot. The floating windows
 (`floatingWindowChecks`, part of `stateChecks`): the focus rule, a float
 moved into the tiles and out of them, each operation's rule for a float,
 what happens when an anchor goes, a float opened at each anchor and its
-refusals, the floats' rectangles, and the spots a publish sets; the
+refusals, the floats' rectangles, a float docked at the bottom re-placed
+above a prompt's strip, and the spots a publish sets; the
 direction property runs over states with none to two floats. The loop's
 placing of floats (`floatViewChecks`) is checked on its driver.
 `stateChecks` also checks a buffer marked as restored, and that every change
