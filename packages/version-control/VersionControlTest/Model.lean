@@ -171,10 +171,11 @@ the core's list).
   starting no job, and a commit made and `vc-commit-abort` with no buffers
   implementation, which keep the message buffer;
 - `dispatchChecks`: `vc-dispatch` (`VersionControl/Dispatch.lean`): the
-  transient at the point with its seven suffixes, registered right after
+  transient at the point with its twelve suffixes, registered right after
   `vc-status-parent` and on the mode's `?`, and, on the status buffer's
   driver with `transient-api`'s fake, each suffix pressed doing what its
-  command does run directly, stage running `git add` of the file at point
+  command does run directly, `b` and `z` opening the branch and stash
+  transients, stage running `git add` of the file at point
   alone;
 - `commitTransientChecks`: the commit transient
   (`VersionControl/CommitTransient.lean`), on the status buffer's driver

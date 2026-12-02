@@ -1289,7 +1289,12 @@ operation: each suffix runs its command in the status buffer's window with
 no arguments, so it does what the command does run directly. The phase
 that added fetching, pulling and pushing gave it the group Remote, whose
 three suffixes open the fetch, pull and push transients, as the status
-buffer's `f`, `F` and `P` do.
+buffer's `f`, `F` and `P` do. The polish roadmap's phase 8 gave it the
+group Branch, whose `b` and `z` open the branch and stash transients as the
+status buffer's `b` and `z` do, so it reaches every transient the porcelain
+has, as magit's does. Its keys are magit's where they are free, otherwise
+the status buffer's suffix: magit-dispatch's stash is `z` (its `Z` is the
+worktrees), which is also the status buffer's.
 
 | Group | Key | Command |
 |---|---|---|
@@ -1303,14 +1308,16 @@ buffer's `f`, `F` and `P` do.
 | Remote | `f` | `vc-fetch-transient` |
 | Remote | `F` | `vc-pull-transient` |
 | Remote | `P` | `vc-push-transient` |
+| Branch | `b` | `vc-branch-transient` |
+| Branch | `z` | `vc-stash-transient` |
 
 Pinned by `VersionControlTest.dispatchChecks`: the transient at the point
 with exactly those suffixes, registered after `vc-status-parent` and on
 the mode's `?`, and, on the status buffer's driver with `transient-api`'s
 fake, each suffix pressed doing what its command does run directly (the
 same git commands, buffers, focus, prompt, echo and transient open: none
-for the seven commands, the fetch, pull or push transient for `f`, `F`
-and `P`), stage running `git add` of the file at point alone. The headless fixture
+for the seven commands, the fetch, pull, push, branch or stash transient
+for `f`, `F`, `P`, `b` and `z`), stage running `git add` of the file at point alone. The headless fixture
 `packages/version-control/tests/headless/vc-dispatch`, with the package's
 fixture support (`VersionControlTest.FixtureSupport`, pinned by
 `fixtureSupportChecks`), opens it from the status buffer of a repository
@@ -1321,8 +1328,9 @@ status buffer is focused, and the status read after the stage shows
 `HEAD` unborn (the fixture support's git exits 1 on its resolve) and no
 remote (its git prints none), so no Recent commits section is drawn and
 nothing is said. The frame is resized to 640 by 480 first, so the scenes
-show the float docked across the bottom of the frame, its three groups,
-Status, Open and Remote, side by side. The float lists the ten commands, Remote's three last. Its git is scripted from version control's own
+show the float docked across the bottom of the frame, its four groups,
+Status, Open, Remote and Branch, side by side. The float lists the twelve
+commands, Branch's two last. Its git is scripted from version control's own
 command lines and the repository model, the status read after the stage
 answered only once `git add` of `a.txt` has run (`Process.Script.after`),
 so the scene shows that the write happened, as real git's did when the
@@ -1851,8 +1859,8 @@ a success said and the status read again, a refused checkout's output
 buffer and echo, a second refusal replacing its text, a delete refused as
 not fully merged asking to force it, and a run that could not start said
 alone and reading nothing); and what git does of each request is the
-version-control contract's over real git. `vc-dispatch` has no Branch
-group yet (rdm task `vc-dispatch-branch-group`).
+version-control contract's over real git. `vc-dispatch` opens it on its
+group Branch's `b` ("The dispatch transient").
 
 ## Stashes: `vc-stash-transient`
 
@@ -1928,7 +1936,8 @@ the status read again, a refused pop's output buffer and echo, and a stale
 drop said, running no `git stash`); by `VersionControlTest.stashSectionChecks`
 (the Stashes section, and a stash row opening its change); and what git
 does of each request is the version-control contract's over real git.
-`vc-dispatch` has no Stash group yet, as it has no Branch group.
+`vc-dispatch` opens it on its group Branch's `z` ("The dispatch
+transient").
 
 ## The worktree list: `vc-worktrees`
 

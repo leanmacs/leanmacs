@@ -90,7 +90,7 @@ def comparedOf (driver : TestDriver) :
 /-- The checks of `vc-dispatch` (`VersionControl/Dispatch.lean`). -/
 def dispatchChecks : List Check :=
   [{  name :=
-        "vc-dispatch is the transient of its name at the point once the package version-control is installed, its suffixes running exactly stage, unstage, discard, refresh, commit, log, worktrees and the fetch, pull and push transients, its keys distinct and nothing wrong with it"
+        "vc-dispatch is the transient of its name at the point once the package version-control is installed, its suffixes running exactly stage, unstage, discard, refresh, commit, log, worktrees, the fetch, pull and push transients and the branch and stash transients, its keys distinct and nothing wrong with it"
       run :=
         pure <|
           let registry := hostedRegistry #[VersionControl.package]
@@ -100,9 +100,9 @@ def dispatchChecks : List Check :=
             VersionControl.dispatch.suffixes.map (·.command) ==
               #["vc-status-stage", "vc-status-unstage", "vc-status-discard", "vc-status-refresh",
                 "vc-commit", "vc-log", "vc-worktrees", "vc-fetch-transient", "vc-pull-transient",
-                "vc-push-transient"] &&
+                "vc-push-transient", "vc-branch-transient", "vc-stash-transient"] &&
             VersionControl.dispatch.suffixes.map (·.key) ==
-              #["s", "u", "x", "g", "c", "l", "w", "f", "F", "P"] &&
+              #["s", "u", "x", "g", "c", "l", "w", "f", "F", "P", "b", "z"] &&
             VersionControl.dispatch.infixes.isEmpty &&
             VersionControl.dispatch.problem? == none },
     { name :=
@@ -115,14 +115,15 @@ def dispatchChecks : List Check :=
           parent.map (· + 1) == dispatch && dispatch.isSome &&
             VersionControl.mode.locals.contains ("?", VersionControl.dispatchName) },
     { name :=
-        "each suffix of vc-dispatch, pressed in the status buffer, does what its command does run directly: the same git commands, the same buffers and texts, the same focused buffer, the same prompt, the same echo and the same transient open, none for the seven commands and the fetch, pull or push transient for f, F and P"
+        "each suffix of vc-dispatch, pressed in the status buffer, does what its command does run directly: the same git commands, the same buffers and texts, the same focused buffer, the same prompt, the same echo and the same transient open, none for the seven commands and the fetch, pull, push, branch or stash transient for f, F, P, b and z"
       run :=
         pure <|
           match dispatchStart with
           | some start =>
             let opens :=
               [("f", VersionControl.fetchTransientName), ("F", VersionControl.pullTransientName),
-                ("P", VersionControl.pushTransientName)]
+                ("P", VersionControl.pushTransientName), ("b", VersionControl.branchTransientName),
+                ("z", VersionControl.stashTransientName)]
             VersionControl.dispatch.suffixes.all fun suffix =>
               let pressed := settledAfter start s!"C-c ? {suffix.key}"
               let opened := (opens.find? (·.1 == suffix.key)).map (·.2)
@@ -130,6 +131,21 @@ def dispatchChecks : List Check :=
                 (comparedOf pressed).2.2.2.2.2 == opened &&
                 (pressed.loop.state.captureFor? pressed.loop.state.frame.focused).map (·.label) ==
                   opened
+          | none => false },
+    { name :=
+        "b and z pressed in vc-dispatch open vc-branch-transient and vc-stash-transient, in the status buffer's window, and start no git command"
+      run :=
+        pure <|
+          match dispatchStart with
+          | some start =>
+            [("b", VersionControl.branchTransientName),
+                  ("z", VersionControl.stashTransientName)].all
+              fun (key, name) =>
+                let pressed := settledAfter start s!"C-c ? {key}"
+                (comparedOf pressed).2.2.2.2.2 == some name &&
+                (pressed.loop.state.captureFor? pressed.loop.state.frame.focused).map (·.label) ==
+                  some name &&
+                gitStarted pressed == gitStarted start
           | none => false },
     { name :=
         "stage pressed through vc-dispatch on a.txt's row runs git add of a.txt alone, after the status read, and no write of b.txt"

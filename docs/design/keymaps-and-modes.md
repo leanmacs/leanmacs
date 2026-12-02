@@ -5780,14 +5780,16 @@ with version control as its first user.
   buffer last read as candidates ([version-control.md](version-control.md),
   "Fetch, pull and push").
 - **The sixth user**, `vc-branch-transient`, is magit's branch transient on
-  the status buffer's localleader `b`, `SPC m b` under the Vim scheme: it
+  the status buffer's localleader `b`, `SPC m b` under the Vim scheme, and
+  on `vc-dispatch`'s group Branch: it
   has no infixes; its suffixes check out, create, rename and delete a
   branch and set its upstream, each picking a branch through the prompt
   with the branches and remotes the status buffer last read as candidates,
   and one continuation command serves every prompt and question
   ([version-control.md](version-control.md), "Branches").
 - **The seventh user**, `vc-stash-transient`, is magit's stash transient
-  on the status buffer's localleader `z`, `SPC m z` under the Vim scheme:
+  on the status buffer's localleader `z`, `SPC m z` under the Vim scheme,
+  and on `vc-dispatch`'s group Branch:
   one switch (`- u` `--include-untracked`), three suffixes that save (both,
   the index alone, or both keeping the index), each asking a message
   through the prompt, and three that apply, pop and drop the stash of the
