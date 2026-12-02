@@ -104,6 +104,21 @@ def evilReplaceChecks : List Check :=
           replaced "a|bc" "R x RET y <Escape>" == some ("ax\n|y", "normal") &&
             replaced "a|bc" "R x RET <Backspace>" == some ("ax|\nc", "replace") },
     { name :=
+        "the store follows the edits insert state's keys make in a replace session: <Backspace> after a RET or a TAB put in before cells the session overwrote only moves back over it, never deleting the line break or the tab, and the cells after it are given back where they moved to"
+      run :=
+        pure <|
+          replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> RET <Backspace>" ==
+              some ("x|\nyz", "replace") &&
+            replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> RET <Backspace> <Backspace>" ==
+              some ("|a\nyz", "replace") &&
+            replaced "|abc"
+                "R x y z <ArrowLeft> <ArrowLeft> RET <ArrowRight> <ArrowRight> <Backspace>" ==
+              some ("x\ny|c", "replace") &&
+            replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace>" ==
+              some ("x|\tyz", "replace") &&
+            replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace> <Backspace>" ==
+              some ("|a\tyz", "replace") },
+    { name :=
         "a cell C-w deleted in a replace session is not given back: <Backspace> over a character typed where the deleted word was deletes it"
       run :=
         pure <|
@@ -163,7 +178,7 @@ def evilReplaceChecks : List Check :=
         "the store of what a session overwrote is given back by its decoding as it was encoded, and a value of another shape decodes to none"
       run :=
         let store : Evil.Replaced :=
-          { view := ⟨3⟩, cells := [(1, some "b"), (4, none), (5, some "é")] }
+          { view := ⟨3⟩, revision := 7, cells := [(1, some "b"), (4, none), (5, some "é")] }
         pure
           (Evil.Replaced.decode? store.encode == some store &&
             Evil.Replaced.decode? ({ view := ⟨0⟩ } : Evil.Replaced).encode ==
@@ -178,6 +193,28 @@ def evilReplaceChecks : List Check :=
           ((store.shifted 1 1 2).cells == [(1, some "b"), (3, some "c"), (6, none)] &&
             (store.shifted 2 2 1).cells == [(1, some "b"), (2, some "c"), (4, none)] &&
             (store.shifted 0 1 1).cells == store.cells &&
-            (store.shifted 5 1 3).cells == store.cells) }]
+            (store.shifted 5 1 3).cells == store.cells) },
+    { name :=
+        "the store carried through what changed in the text since its revision drops a cell whose typed character was replaced or deleted, moves the others by the edits before them, text inserted where a cell starts going before it, and takes the patch's revision"
+      run :=
+        let store : Evil.Replaced :=
+          { view := ⟨0⟩, revision := 3, cells := [(1, some "b"), (2, some "c"), (5, none)] }
+        -- An edit of one row, whose points the store does not read.
+        let edit (oldStart oldStop newStart newStop : Nat) : Edit :=
+          { old :=
+              { start := oldStart, stop := oldStop, startPoint := ⟨0, oldStart⟩,
+                stopPoint := ⟨0, oldStop⟩ }
+            new :=
+              { start := newStart, stop := newStop, startPoint := ⟨0, newStart⟩,
+                stopPoint := ⟨0, newStop⟩ } }
+        let patch (edits : Array Edit) : Patch := { since := 3, revision := 5, edits }
+        pure
+          (store.followed (patch #[edit 2 2 2 3]) ==
+              { store with
+                revision := 5, cells := [(1, some "b"), (3, some "c"), (6, none)] } &&
+            (store.followed (patch #[edit 1 3 1 1])).cells == [(3, none)] &&
+            (store.followed (patch #[edit 0 0 0 2, edit 3 4 5 7])).cells ==
+              [(3, some "b"), (4, some "c"), (8, none)] &&
+            (store.followed (patch #[])).cells == store.cells) }]
 
 end EvilTest

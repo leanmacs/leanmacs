@@ -23,12 +23,22 @@ the buffer's (`BufferId.setValue`, `Editor/Api.lean`) under the name
 `replacedLocal`, `evil-replaced`, which is rolled back with a command that
 does not run to its end, as any request of the command's is.
 
-- **The store** (`Replaced`) names the view whose session it is and holds
-  one cell for each position typed text overwrote or appended at in the
-  session: the byte offset where the typed character now starts, and the
-  text of the cell it overwrote there, or none when it was appended at
-  the line's end. This is evil's `evil-replace-alist`, a position and its
-  original character, nil for one appended, and not Vim's replace stack.
+- **The store** (`Replaced`) names the view whose session it is and the
+  revision of the text its offsets are of, and holds one cell for each
+  position typed text overwrote or appended at in the session: the byte
+  offset where the typed character now starts, and the text of the cell it
+  overwrote there, or none when it was appended at the line's end. This is
+  evil's `evil-replace-alist`, a position and its original character, nil
+  for one appended, and not Vim's replace stack.
+- **The store follows every other edit** (`Replaced.followed`): before a
+  command of the session reads it, it is carried through what changed in
+  the text since its revision (`TextId.changesSince`). A cell whose typed
+  character an edit replaced or deleted is dropped, and every other moves
+  by the edits before it, text inserted where a cell starts going before
+  it. So insert state's `RET`, `TAB` and `C-w`, and an edit from another
+  view, move the cells after them, and no cell names a line break or a tab
+  they put in. When the log no longer reaches the store's revision, its
+  cells are dropped.
 - **One store a buffer**: a second view's `R` on the same buffer takes it
   over, and the first view's `<Backspace>` then only moves.
 - **`R`** (`replaceState`, `replace-state`) starts an empty store for the
@@ -69,12 +79,11 @@ Each is recorded in the design doc (`docs/design/keymaps-and-modes.md`,
 
 - A count before `R`, which Vim repeats the typed text by, is ignored.
 - `RET` and `TAB` are insert state's: they insert a line break and a tab,
-  overwriting nothing, and `<Backspace>` after `RET` only moves back. `C-w`
-  is insert state's too: it deletes the word before the bar and the store
-  is not adjusted.
+  overwriting nothing, and `<Backspace>` after either only moves back over
+  it. `C-w` is insert state's too: it deletes the word before the bar, and
+  what the session overwrote there is not given back.
 - A committed text, an input method's or completion at point's, is
   inserted and not overwritten: the loop inserts it itself.
-- An edit from elsewhere does not move the store's offsets.
 - After an arrow key the restarted change still overwrites, where Vim
   restarts it as `1i`.
 
@@ -89,13 +98,17 @@ overwrote ("What a session overwrote", in the module docs). -/
 def replacedLocal : String :=
   "evil-replaced"
 
-/-- What a replace session overwrote: the view whose session it is, and,
-for each position typed text overwrote or appended at, the offset where
-the typed character starts and the text of the cell it overwrote, or none
-for one appended at the line's end. -/
+/-- What a replace session overwrote: the view whose session it is, the
+revision of the text its cells are offsets of, and, for each position typed
+text overwrote or appended at, the offset where the typed character starts
+and the text of the cell it overwrote, or none for one appended at the
+line's end. -/
 structure Replaced where
   /-- The view whose session it is. -/
   view : ViewId
+  /-- The text's revision when the session's commands last wrote it: the
+  cells are offsets of the text then. -/
+  revision : Nat := 0
   /-- Each position typed at, and what was there. -/
   cells : List (Nat × Option String) := []
   deriving DecidableEq, Repr
@@ -105,7 +118,7 @@ namespace Replaced
 /-- The store as a buffer's value. -/
 def encode (replaced : Replaced) : Value :=
   .record
-    [("view", .nat replaced.view.index),
+    [("view", .nat replaced.view.index), ("revision", .nat replaced.revision),
       ("cells",
         .list
           (replaced.cells.map fun (offset, was) =>
@@ -113,13 +126,13 @@ def encode (replaced : Replaced) : Value :=
 
 /-- The store a buffer's value holds, if it is one. -/
 def decode? : Value → Option Replaced
-  | .record [("view", .nat view), ("cells", .list cells)] => do
+  | .record [("view", .nat view), ("revision", .nat revision), ("cells", .list cells)] => do
     let cells ←
       cells.mapM fun
           | .list [.nat offset, .str was] => some (offset, some was)
           | .list [.nat offset, .null] => some (offset, none)
           | _ => none
-    return { view := ⟨view⟩, cells }
+    return { view := ⟨view⟩, revision, cells }
   | _ => none
 
 /-- The store once the text at `offset` was replaced, `removed` bytes by
@@ -131,28 +144,56 @@ def shifted (replaced : Replaced) (offset removed added : Nat) : Replaced :=
       replaced.cells.map fun (at_, was) =>
         if at_ > offset then (at_ + added - removed, was) else (at_, was) }
 
+/-- The store carried through `patch`, what changed in the text since its
+revision, to the revision the patch reaches ("What a session overwrote", in
+the module docs): a cell whose typed character an edit replaced or deleted
+is dropped, and every other moves by the edits before it, text inserted
+where a cell starts going before the cell. -/
+def followed (replaced : Replaced) (patch : Patch) : Replaced :=
+  { replaced with
+    revision := patch.revision
+    cells :=
+      replaced.cells.filterMap fun (at_, was) =>
+        if patch.edits.any fun edit => edit.old.start ≤ at_ && at_ < edit.old.stop then none
+        else
+          match patch.edits.toList.reverse.find? (·.old.stop ≤ at_) with
+          | some edit => some (at_ + edit.new.stop - edit.old.stop, was)
+          | none => some (at_, was) }
+
 end Replaced
 
-/-- Starts an empty store for the call's window ("What a session
-overwrote", in the module docs). -/
-def beginReplace (call : Call) : EditorM Unit :=
+/-- Starts an empty store for the call's window, of the text as it is
+("What a session overwrote", in the module docs). -/
+def beginReplace (call : Call) : EditorM Unit := do
+  let revision ← call.target.buffer.text.revision
   discard <|
-    call.target.window.buffer.setValue replacedLocal
-      (Replaced.encode { view := call.target.window.id })
+      call.target.window.buffer.setValue replacedLocal
+        (Replaced.encode { view := call.target.window.id, revision })
 
-/-- The store of the call's window: the buffer's, when it is that
-window's, and an empty one otherwise. -/
+/-- The store of the call's window, carried through what changed in the text
+since the session's commands last wrote it (`Replaced.followed`): the
+buffer's, when it is that window's, with no cells when the text's log no
+longer says what changed, and an empty one otherwise. -/
 private def storeOf (call : Call) : EditorM Replaced := do
   let view := call.target.window.id
+  let text := call.target.buffer.text
+  let revision ← text.revision
   match (← call.target.window.buffer.value? replacedLocal).bind Replaced.decode? with
   | some replaced =>
-    return if replaced.view == view then replaced else { view }
+    if replaced.view != view then
+      return { view, revision }
+    try
+      return replaced.followed (← text.changesSince replaced.revision)
+    catch _ =>
+      return { view, revision }
   | none =>
-    return { view }
+    return { view, revision }
 
-/-- Keeps `replaced` as the buffer's store. -/
-private def keep (call : Call) (replaced : Replaced) : EditorM Unit :=
-  discard <| call.target.window.buffer.setValue replacedLocal replaced.encode
+/-- Keeps `replaced`, whose cells are offsets of the text as it is, as the
+buffer's store. -/
+private def keep (call : Call) (replaced : Replaced) : EditorM Unit := do
+  let revision ← call.target.buffer.text.revision
+  discard <| call.target.window.buffer.setValue replacedLocal { replaced with revision }.encode
 
 /-- The selection of the call's window and the head of its primary
 range. -/
@@ -189,10 +230,8 @@ private def overwriteChar (call : Call) (replaced : Replaced) (char : String) : 
       else { replaced with cells := replaced.cells ++ [(head, some was)] }
   else
     call.target.replaceCarrying ⟨head, head⟩ char selection bar
-    -- No cell of the session starts at the line's end, but one a `C-w`
-    -- left behind there would now name the appended character.
     let replaced := replaced.shifted head 0 char.utf8ByteSize
-    return { replaced with cells := replaced.cells.filter (·.1 != head) ++ [(head, none)] }
+    return { replaced with cells := replaced.cells ++ [(head, none)] }
 
 /-- The command typed text runs in replace state, as it is called ("What a
 session overwrote", in the module docs): each character of its first

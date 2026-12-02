@@ -2472,15 +2472,28 @@ section), and the cursor is an underline in `cursor.replace`, evil's
 - **Where what was overwritten is kept.** A command cannot read the scheme
   and the scheme cannot read text, so the session's commands keep it, as a
   buffer's value (`BufferId.setValue`) named `evil-replaced`
-  (`Evil.replacedLocal`): the view whose session it is, and for each
-  position typed at, the offset where the typed character starts and the
-  text it overwrote, or none for one appended. It is evil's
-  `evil-replace-alist`, not Vim's replace stack. Being editor state, it is
-  rolled back with a command that does not run to its end. Cells after an
-  edit of the session are moved by the edit's change in length, so a
-  restore after an arrow key stays on its cell. A store from an earlier
-  session is inert: only `R` and the repeat command start one, and only
-  replace state's commands read it.
+  (`Evil.replacedLocal`): the view whose session it is, the revision of
+  the text its offsets are of, and for each position typed at, the offset
+  where the typed character starts and the text it overwrote, or none for
+  one appended. It is evil's `evil-replace-alist`, not Vim's replace stack.
+  Being editor state, it is rolled back with a command that does not run
+  to its end. Cells after an edit of the session are moved by the edit's
+  change in length, so a restore after an arrow key stays on its cell.
+- **The store follows every other edit** (`Replaced.followed`): before a
+  command of the session reads it, it is carried through what changed in
+  the text since its revision, the text's patch
+  ([text-and-display.md](text-and-display.md), "The edit log"). A cell
+  whose typed character was deleted or replaced is dropped, and the others
+  move by the edits before them, text inserted where a cell starts going
+  before it.
+  So insert state's `RET`, `TAB` and `C-w`, and an edit from another view,
+  move the cells after them, and `<Backspace>` over a line break or a tab
+  they put in only moves: it never deletes a line break, and never gives a
+  character back over one. When the log no longer reaches the store's
+  revision, the store's cells are dropped and `<Backspace>` only moves.
+  evil's alist holds plain positions, which such an edit leaves stale.
+- **A store from an earlier session is inert**: only `R` and the repeat
+  command start one, and only replace state's commands read it.
 - **`<Escape>` steps back one cell**, by the entering rule, as from insert
   state ("Vim states").
 - **One step of the history** ("Insert sessions"): `u` takes the whole
@@ -2496,12 +2509,10 @@ section), and the cursor is an underline in `cursor.replace`, evil's
     Vim's `RET` in Replace mode replaces no character either but its `TAB`
     overwrites one; `<Backspace>` after `RET` only moves back over the line
     break, as in evil. `C-w` is insert state's: it deletes the word before
-    the bar, and the store is not adjusted.
+    the bar, and what the session overwrote there is not given back.
   - A committed text (an input method's, or completion at point's
     preview) is inserted, not overwritten: the loop inserts a commit
     itself.
-  - An edit from elsewhere during the session does not move the store's
-    offsets.
   - One store a buffer: a second view's `R` on the same buffer takes it
     over, and the first view's `<Backspace>` then only moves.
   - After an arrow key the restarted change still overwrites when `.`
