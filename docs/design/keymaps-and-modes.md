@@ -2821,7 +2821,8 @@ literal port of Vim 9.1's `textobject.c`:
   the span's reach is `lines`, the selection becomes one line-wise range,
   and `v` enters `V` (`Bound.textObject` with `lines`,
   `StateRecord.lineObjectEnters`); a selection of more than one line is
-  extended from its head by a paragraph, on or back.
+  extended from its head by a paragraph, on or back, and made line-wise
+  too, as evil makes it (a recorded departure from Vim, below).
 - **Blocks search forward** with no pair round the cursor, for every kind,
   and across lines: Vim 9.1's `:help ib` ("If the cursor is not inside a
   () block, then find the next `(`"), which the installed Vim 9.1.1752
@@ -2846,6 +2847,15 @@ literal port of Vim 9.1's `textobject.c`:
   - `V i p` and `V a p` over a `V` area of one line take the paragraph
     under it, as from `v`; Vim's `current_par` extends such an area by
     one more paragraph (`VIsual_mode == 'V'`).
+  - `i p` and `a p` that extend a `v` area of more than one line make it
+    line-wise and enter `visual-line`, as evil does: evil's text objects
+    change the visual state's type to their own
+    (`evil-text-object-change-visual-type`, `t` by default, applied in
+    `evil-define-text-object`), and `evil-a-paragraph` and
+    `evil-inner-paragraph` are `:type line`. Vim 9.1's `current_par`
+    keeps an area it extends charwise, so in a/blank/b/c with the cursor
+    on c, `v k a p d` deletes all four lines here and leaves one empty
+    line in Vim.
 
 #### The syntax tree's objects
 

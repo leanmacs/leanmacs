@@ -39,10 +39,16 @@ over the port's `quoted` walk, and the blocks from `current_block` over its
   do (`:help ap`, "When used in Visual mode it is made linewise"); the
   scheme decides that from the binding (`Bound.textObject` with `lines`,
   `StateRecord.lineObjectEnters`). An area of more than one line is
-  extended from its head by a paragraph, on or back, as Vim's is; Vim's
-  further case for a `V` area of one line (`VIsual_mode == 'V'`), which
-  extends it, is not built (a recorded departure): such an area takes the
-  paragraph under it, as from `v`.
+  extended from its head by a paragraph, on or back, as Vim's is, and is
+  made line-wise too, entering `visual-line` from `visual`, as evil makes
+  it (a recorded departure from Vim): evil's text objects change the
+  visual state's type to their own (`evil-text-object-change-visual-type`,
+  `t` by default, applied in `evil-define-text-object`), where Vim's
+  `current_par` keeps an area it extends charwise, so `v k a p d` takes
+  whole lines here and Vim's takes a charwise range. Vim's further case
+  for a `V` area of one line (`VIsual_mode == 'V'`), which extends it, is
+  not built (a recorded departure): such an area takes the paragraph under
+  it, as from `v`.
 - **A word's cells are classed as Vim's `cls`**: 0 for a blank and for
   where a line's content ends, 2 for a word character, 1 for any other
   character; for a WORD every cell that is not a blank is 1. Word classes

@@ -355,7 +355,10 @@ empty row, and a count past the text, which takes to the text's end; `ip`
 and `ap` as whole rows: a paragraph and the blank rows after it, the last
 paragraph with the blank rows before it, on blank rows the run and with
 `ap` the paragraph after it, a row of only blanks as a blank row, counts,
-and a count the text cannot satisfy, which is no object. -/
+and a count the text cannot satisfy, which is no object. The last row is
+evil's, a recorded departure from Vim: `a p` over a `v` area of more than
+one line makes it line-wise, so `d` takes whole lines, where Vim keeps the
+area charwise and its `d` leaves one empty line. -/
 def proseObjectRows : List OperatorRow :=
   [.rests sentenceObjectText "d i s" "One two.  |  Five?" (charwise "Three four!"),
     .inserts sentenceObjectText "c i s" "One two.  |  Five?" (charwise "Three four!"),
@@ -385,7 +388,8 @@ def proseObjectRows : List OperatorRow :=
     .rests "a\n|  \nb\n" "d i p" "a\n|b\n" (linewise "  \n"),
     .rests "|a\n\nb\n\nc\n" "d 2 a p" "|c\n" (linewise "a\n\nb\n\n"),
     .rests "|a\n\nb\n" "d 2 i p" "|b\n" (linewise "a\n\n"), .givesUp "|a\n\nb\n" "d 3 a p",
-    .rests "|a" "d a p" "|" (linewise "a\n")]
+    .rests "|a" "d a p" "|" (linewise "a\n"),
+    .rests "a\n\nb\n|c\n" "v k a p d" "|" (linewise "a\n\nb\nc\n")]
 
 /-- The pairs of an operator's key and a text object's name that the rows of
 `objectOperatorRows`, `treeObjectOperatorRows`, `indentObjectRows` and
@@ -406,7 +410,9 @@ bracket too. Each word, WORD and block object has rows over a selection
 made wider forward by a motion or an object, and over one made wider
 backward, its head before its anchor, where a block's search starts from
 the head and one no bigger than the selection is the next one out; Vim
-leaves such a block's selection forward. The last four are an object that is not there, where
+leaves such a block's selection forward. A sentence object over one white
+cell before a sentence, the area `current_sent` hands on to be extended,
+leaves `is` on that cell, again and again, as Vim's does. The last four are an object that is not there, where
 the selection is as it was, and the recorded departure of a quote object
 over a selection wider than one cell, which is left as it was too. -/
 def objectSelectionRows : List (String × String × List (Nat × Nat) × List String) :=
@@ -474,14 +480,21 @@ def objectSelectionRows : List (String × String × List (Nat × Nat) × List St
     ("|One two.  Three four!  Five?", "v 2 i s", [(0, 9)], ["One two.  "]),
     ("One two.|  Three four!  Five?", "v i s", [(8, 9)], ["  "]),
     ("One two.|  Three four!  Five?", "v a s", [(8, 20)], ["  Three four!"]),
+    ("A b.| C d.", "v i s", [(4, 4)], [" "]), ("A b.| C d.", "v a s", [(4, 8)], [" C d."]),
+    ("| A b.", "v i s", [(0, 4)], [" A b."]), ("| A b.", "v i s i s", [(0, 4)], [" A b."]),
+    ("A b.| ", "v 2 i s", [(4, 3)], [". "]), ("A b.\n|\nC d.", "v i s", [(5, 5)], ["\n"]),
+    ("A b.| C d.", "v i s i s", [(4, 4)], [" "]),
     (sentenceObjectText, "V i s", [(10, 20)], ["Three four!"])]
 
-/-- The rows of the line-wise text objects `ip` and `ap` in a visual state,
-each run through Vim 9.1.1752 headless and read off its marks: the text and
-the cursor, the keys, the selection's one range as an anchor and a head,
-line-wise, and the rows it covers. From `v` and from `V`, an area of one
-line, one made wider on by an object or a motion, and one made wider back,
-its head above its anchor. -/
+/-- The rows of the line-wise text objects `ip` and `ap` in a visual state:
+the text and the cursor, the keys, the selection's one range as an anchor
+and a head, line-wise, and the rows it covers. From `v` and from `V`, an
+area of one line, one made wider on by an object or a motion, and one made
+wider back, its head above its anchor. Each range is the one Vim 9.1.1752
+headless selects, read off its marks. The shape is evil's: every row ends
+in `visual-line`, where Vim keeps a `v` area of more than one line that a
+paragraph extends charwise (`v j i p` and `v k a p`), a recorded departure
+(`evil-text-object-change-visual-type`). -/
 def paragraphSelectionRows : List (String × String × List (Nat × Nat) × List String) :=
   [("a\n|b\n\nc\n", "v i p", [(0, 2)], ["a\nb\n"]),
     ("a\n|b\n\nc\n", "v a p", [(0, 4)], ["a\nb\n\n"]),
@@ -600,7 +613,7 @@ def evilObjectChecks : List Check :=
         "an operator over is, as, ip and ap takes what Vim 9.1 takes: the sentence and its white, on white the white and the sentence after it, counts and a count past the text; the paragraph's whole rows and the blank rows after it, or before it for the last, on blank rows the run, counts, and none where the count runs out"
       run := operatorRows proseObjectRows },
     { name :=
-        "in v and V, ip and ap set the selection line-wise, with the view in visual-line, as Vim 9.1 makes them: one range over the paragraph's rows, and an area of more than one line extended on or back by a paragraph"
+        "in v and V, ip and ap set the selection line-wise, with the view in visual-line: one range over the paragraph's rows, as Vim 9.1 makes it, and an area of more than one line extended on or back by a paragraph, made line-wise from v too as evil makes it, a recorded departure"
       run := do
         let visualLine := evilBadge "V"
         let wrong :=
