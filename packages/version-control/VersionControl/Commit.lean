@@ -39,8 +39,11 @@ summary line's length, trailers) are config's business.
   workspace, in the mode `vc-commit`, shown where the display rules say for
   the opener `vc-commit`, and focused. An amend or a reword opens it the
   same way with `HEAD`'s message as its text, in one edit undo takes back.
-  A buffer made, or whose text was replaced, asks for `vc-commit-help`
-  with its number, which writes the help block.
+  A buffer made, or whose text was replaced, or one shown again for a
+  pending spec of another kind or another `--all` (a reword's asked again
+  as a new commit, a commit asked again with `--all`), asks for
+  `vc-commit-help` with its number, which writes the help block in place of
+  the one it holds.
   The record keeps the window it was shown in (`MessageWindow`): whether
   that window was opened for it or reused, and then the buffer it showed
   before, and the window `vc-commit` was asked from. Showing it where it is
@@ -116,8 +119,10 @@ dropped, the branch, and the files to be committed.
   an amend's or a reword's open is a job's command, which is answered
   none; the invoked step starts from the state the open left.
 - **`vc-commit-help-read`** reads the status through git (`helpWork`), and
-  its command (`helpRead`) appends the block at the text's end, after an
-  empty line (`helpSuffix`), in one edit, putting back each window's
+  its command (`helpRead`) drops the block the text holds, the last run of
+  `#` lines and the empty line before it (`helpSplit`), and appends the new
+  one at the text's end, after an empty line (`helpSuffix`), text typed
+  after the old block kept above it, in one edit, putting back each window's
   selection on the buffer, so an empty buffer's cursor stays on its first,
   empty line and text typed meanwhile stays above the block. It writes
   nothing once the buffer is no longer its workspace's kept message buffer
@@ -279,6 +284,21 @@ An empty text takes an empty line and the block, so the cursor's line is
 empty. -/
 def helpSuffix (text block : String) : String :=
   (if text.isEmpty || text.endsWith "\n" then "" else "\n") ++ "\n" ++ block
+
+/-- `text` split around the help block it holds: the text before it, through
+the line feed ending its last line, and the text after it. The block is the
+last run of lines that start with `#`, with the empty line `helpSuffix` put
+before it; with no such line, the whole text is before and none after. -/
+def helpSplit (text : String) : String × String :=
+  let lines := text.splitOn "\n"
+  let after := (lines.reverse.takeWhile (!·.startsWith "#")).reverse
+  let through := lines.take (lines.length - after.length)
+  if through.isEmpty then (text, "")
+  else
+    let block := through.reverse.takeWhile (·.startsWith "#")
+    let before := through.take (through.length - block.length)
+    let before := if before.getLast? == some "" then before.dropLast else before
+    (String.join (before.map (· ++ "\n")), "\n".intercalate after)
 
 /-- The spans of `text`'s comment lines, the lines that start with `#`, each
 without its line feed, in the comment face. -/
@@ -643,7 +663,12 @@ def commitSpecOf (kind : CommitKind) (call : Call) : CommitSpec :=
 `label`, in `view`, made if it has none (`*vc-commit: <label>*`: editable,
 with no file, in the mode `vc-commit`), with `pending` the spec its next
 accept sends; with `text`, the buffer's text is replaced by it in one edit,
-which undo takes back. -/
+which undo takes back. A buffer made, or whose text was replaced, or whose
+pending spec's kind or `--all` differs from what the record held, then asks
+for `vc-commit-help` with its number (`invoke`), which writes the help block
+in place of the one it holds as an edit of its own ("The help block", in the
+module docs); a re-show of a live buffer with no `text` and the same kind
+and `--all` asks for nothing. -/
 def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
     (pending : CommitSpec) (text : Option String := none) : EditorM Unit := do
   let location := Location.local root
@@ -683,8 +708,11 @@ def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
   -- The help block is written by a step of its own, once this one has run:
   -- the keys it names are looked up over the keymaps that step starts
   -- with, the message buffer's mode among them ("The help block", in the
-  -- module docs).
-  if made || text.isSome then
+  -- module docs). A pending spec of another kind or `--all` lists other
+  -- files, so its block is written again.
+  if
+      made || text.isSome || pending.kind != record.pending.kind ||
+        pending.flags.all != record.pending.flags.all then
     invoke { command := helpName, arguments := [.nat id.index] }
 
 /-- `vc-commit` ("The commands", in the module docs), under `vc-status`'s
@@ -829,7 +857,9 @@ def helpRead (order : HelpOrder) (reply : Except Error Status) : EditorM Unit :=
         kept := kept.push (window.id, selection)
   let text := buffer.text
   let current ← text.read
-  text.insert (← text.byteLength) (helpSuffix current block)
+  let (before, after) := helpSplit current
+  text.replaceRange before.utf8ByteSize (← text.byteLength)
+      (after ++ helpSuffix (before ++ after) block)
   for (view, selection) in kept do
     discard <| view.select selection
 

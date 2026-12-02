@@ -184,6 +184,16 @@ def commitBufferChecks : List Check :=
               keys ++ "#\n# On branch main\n#\n# No changes staged.\n" &&
             VersionControl.helpBlock {} == keys },
     { name :=
+        "helpSplit splits a text around its last run of # lines, the empty line before it going with the block; a text with no # line is all before"
+      run :=
+        pure <|
+          VersionControl.helpSplit "\n#a\n#b\n" == ("", "") &&
+            VersionControl.helpSplit "Subject\n\n#a\n" == ("Subject\n", "") &&
+            VersionControl.helpSplit "Subject\n#a\n" == ("Subject\n", "") &&
+            VersionControl.helpSplit "# mine\nbody\n\n#a\n#b\ntyped" ==
+              ("# mine\nbody\n", "typed") &&
+            VersionControl.helpSplit "Subject" == ("Subject", "") },
+    { name :=
         "the comment spans of a text are its lines that start with #, line feeds left out, each in the comment face"
       run :=
         pure <|

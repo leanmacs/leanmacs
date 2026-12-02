@@ -231,6 +231,43 @@ def commitTransientChecks : List Check :=
                     "edited\n".toUTF8)] &&
               echoOf accepted == some "vc-commit: reworded HEAD: edited" },
     { name :=
+        "vc-commit asked while a reword's message buffer is shown rewrites its help block for a new commit: the staged files listed, the reword's line gone, HEAD's message kept above one block"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let reshown := settledAfter (settledAfter start "C-c c w") "C-v c"
+            let text := (namedText reshown messageBufferName).getD ""
+            let lines := text.splitOn "\n"
+            text.startsWith (headFullMessage ++ "\n# Press ") &&
+              lines.contains "#\tmodified:   src/a.lean" &&
+              !lines.contains "# Rewording HEAD: its tree is kept, the index is not committed." &&
+              (lines.filter (·.startsWith "# Press ")).length == 2 },
+    { name :=
+        "commit asked again with --all while its message buffer is kept rewrites its help block to list a tracked file's unstaged change too, the text typed above it kept"
+      run :=
+        pure <|
+          let repository :=
+            { transientRepository with
+              committed := #[("src/a.lean", "one\n"), ("src/u.lean", "u\n")]
+              index := #[("src/a.lean", .file "two\n"), ("src/u.lean", .file "u\n")]
+              worktree := #[("src/a.lean", "two\n"), ("src/u.lean", "changed\n")] }
+          match transientStart repository with
+          | none => false
+          | some start =>
+            let typed := settledAfter (settledAfter start "C-c c c") "C-v i"
+            let plain := (namedText typed messageBufferName).getD ""
+            let reshown := settledAfter (settledAfter typed "C-v s") "C-c c - a c"
+            let text := (namedText reshown messageBufferName).getD ""
+            let lines := text.splitOn "\n"
+            !(plain.splitOn "\n").contains "#\tmodified:   src/u.lean" &&
+              (showingFocused reshown).map (·.buffer.name) == some messageBufferName &&
+              text.startsWith "Subject line\n" &&
+              lines.contains "#\tmodified:   src/a.lean" &&
+              lines.contains "#\tmodified:   src/u.lean" &&
+              (lines.filter (·.startsWith "# Press ")).length == 2 },
+    { name :=
         "fixup with the cursor on a commit row of Recent commits commits a fixup of that commit at once: git commit --fixup=<its id> --no-edit, fed nothing"
       run :=
         pure <|

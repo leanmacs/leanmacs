@@ -1548,7 +1548,10 @@ empty line, then the block for an amend or a reword):
   opens the buffer, whose keymaps are those of the state it started with,
   before the buffer had its mode, nor in a job's finishing command (an
   amend's or a reword's), which is answered no keys. So whenever
-  `vc-commit` makes the buffer or replaces its text, it asks for
+  `vc-commit` makes the buffer or replaces its text, or shows a live one
+  again for a pending spec of another kind or another `--all` (a reword's
+  buffer asked again as a new commit, a commit asked again with `--all`),
+  whose files differ, it asks for
   `vc-commit-help` to run as a step of its own after it, with the buffer's
   number; that command asks the keys and starts the keyed job
   `vc-commit-help-read`.
@@ -1566,7 +1569,10 @@ empty line, then the block for an amend or a reword):
   named gap. Extend, fixup and squash open no buffer, so they have no
   block.
 - **The block is appended** at the text's end by the job's command, one
-  edit, so what the user typed meanwhile is kept above it, and each
+  edit, in place of the block the text holds (its last run of `#` lines
+  and the empty line before it), so a block written again for another
+  pending spec is the only one; what the user typed meanwhile, before or
+  after the old block, is kept above it, and each
   window's selection on the buffer is put back where it was. It is not
   written once the buffer is closed or while a commit is in flight. Being
   its own edit, an undo straight after opening takes the block back (and a
@@ -1631,7 +1637,9 @@ Pinned by `VersionControlTest.commitTransientChecks` on the models, the
 status buffer's driver with `transient-api`'s fake (the localleader `c`
 opening the transient, the help block naming the mode's `C-c c` and
 `C-c k` under keys whose localleader is `C-c`, an amend's listing the
-staged files and a reword's none, commit with `--signoff` sending it and each other
+staged files and a reword's none, the block written again for a new
+commit asked over a reword's buffer and for `--all` asked over a commit's,
+commit with `--signoff` sending it and each other
 switch sending its own argument, amend filling the buffer with `HEAD`'s
 whole message and sending an amend once accepted, reword, extend starting
 the commit at once, the amending kinds, fixup and squash refused on an
@@ -1643,6 +1651,7 @@ an empty or a dashed answer, a commit in flight, a read of `HEAD`'s
 message refused); by
 `VersionControlTest.commitBufferChecks` (the help block's keys, looked
 up, its staged files, the cursor at the start and one block only, the
+text around the block it replaces (`helpSplit`), the
 comment face, a message of `#` lines alone refused before any job, the
 bytes `git commit --file=-` is fed are the buffer's text with its `#`
 lines dropped, a help read after an abort or during a commit editing
