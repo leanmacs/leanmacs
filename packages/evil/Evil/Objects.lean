@@ -610,11 +610,14 @@ def innerAngle : Vocabulary.TextObject :=
 def anAngle : Vocabulary.TextObject :=
   blockObject "an-angle" .angle true
 
-/-- The element of `elements` the tag objects take from `within`, by Vim
-9.1's `current_tagblock` ("Text objects as built"): of the elements round
-the cell at the area's low end, innermost first, the `count`th; and of a
-visual area wider than one cell, the first from there out whose closing tag
-does not start before the area's last cell. `none` when they run out. -/
+/-- The element the tag objects take, by Vim 9.1's `current_tagblock`
+("Text objects as built"): of `elements` round the cell at `lo`, innermost
+first, the `count`th; when `wider` (a visual area wider than one cell,
+whose last cell is `last`), the first from that one out whose closing tag
+does not start before `last`. The count is taken before the area is
+covered, as Vim's backward search runs `count` times before it checks the
+closing tag, so a count passes over elements the area would have passed
+anyway. `none` when they run out. -/
 def taggedElement (elements : Array XmlElement) (lo last : Nat) (wider : Bool) (count : Nat) :
     Option XmlElement :=
   ((enclosingTags elements lo (lo + 1)).drop (count - 1)).find? fun element =>

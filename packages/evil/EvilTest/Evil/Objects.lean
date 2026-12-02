@@ -510,8 +510,11 @@ cell before a sentence, the area `current_sent` hands on to be extended,
 leaves `is` on that cell, again and again, as Vim's does. The angle
 brackets' rows are the blocks' rules. The tags' rows are Vim's
 `current_tagblock`, run through evil too: of the elements round the area's
-low end, the first whose closing tag does not start before the area's last
-cell, and an inner span no bigger than the area takes the tags too. Evil
+low end, the count first goes that many out from the innermost, and from
+there the first whose closing tag does not start before the area's last
+cell is taken, so `v l l l l 2 i t` passes `b` by the count and takes the
+inside of `a`, as Vim and evil both do; an inner span no bigger than the
+area takes the tags too. Evil
 departs from them where a third `i t` goes back to the innermost element's
 inside, where a count past the elements or an area that ends past the
 closing tags round its low end falls back to the innermost element, and
@@ -587,6 +590,9 @@ def objectSelectionRows : List (String × String × List (Nat × Nat) × List St
     (tagSelectionText, "v l l l l i t", [(3, 11)], ["<b>xy</b>"]),
     (tagSelectionText, "v l l l l l l i t", [(7, 13)], ["y</b></"]),
     (tagSelectionText, "v 3 i t", [(7, 7)], ["y"]),
+    (tagSelectionText, "v l l l l 2 i t", [(3, 11)], ["<b>xy</b>"]),
+    (tagSelectionText, "v l l l l 2 a t", [(0, 15)], ["<a><b>xy</b></a>"]),
+    (tagSelectionText, "v l 2 a t", [(0, 15)], ["<a><b>xy</b></a>"]),
     ("<div>\n  te|xt\n</div>", "v i t", [(5, 12)], ["\n  text\n"]),
     (tagSelectionText, "v h i t", [(3, 11)], ["<b>xy</b>"]),
     (tagSelectionText, "v h a t", [(3, 11)], ["<b>xy</b>"]),

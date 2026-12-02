@@ -2892,7 +2892,10 @@ literal port of Vim 9.1's `textobject.c`, and the tags of evil's
   neither evil nor Vim searches forward for a tag. In a visual state, of
   the elements round the area's low end, the first from the `count`th out
   whose closing tag does not start before the area's last cell, as Vim's
-  `current_tagblock`; an inner span no bigger than the area takes the tags
+  `current_tagblock`. The count is taken first and the area covered from
+  there, not the other way round, so over `<a><b>x|y</b></a>`
+  `v l l l l 2 i t` passes `b` by the count and selects `a`'s inside,
+  as Vim and evil both do. An inner span no bigger than the area takes the tags
   too, so `v i t i t` selects the element and a third `i t` the one round
   it; an empty inner span is none. Under an operator the span is exclusive
   and taken by the operate command's rules, as every object's.
