@@ -1520,14 +1520,15 @@ the message, as it is.
 | Command | Suffix | What it does |
 |---|---|---|
 | `vc-commit-accept` | localleader `c` | Commits with the buffer's text and the pending kind, switches and author, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
-| `vc-commit-abort` | localleader `k` | Closes the message buffer, as magit's `C-c C-k`; refused while a commit runs |
+| `vc-commit-abort` | localleader `k` | Closes the message buffer and gives its window back as a commit made does, as magit's `C-c C-k`; refused while a commit runs |
 
 - **Accepting** reads the text and its revision, records the commit as in
   flight in the workspace's store, and starts the unkeyed job
   `vc-commit-run`, which asks for the commit. An extend, a fixup and a
   squash start the same job with no buffer.
-- **A commit made** closes the message buffer if its text is still at the
-  revision accepted, and otherwise keeps it and says so; it says, by its
+- **A commit made** closes the message buffer and gives its window back
+  (below) if its text is still at the revision accepted, and otherwise
+  keeps both and says so; it says, by its
   kind, `vc-commit: committed <first line>`, `amended HEAD: <first line>`,
   `reworded HEAD: <first line>`, `extended HEAD` or `committed a fixup of
   <id8>` (`a squash of`), and reads the kept status buffer again, whose
@@ -1538,12 +1539,25 @@ the message, as it is.
   `vc-commit` without the focus, and keeps the message buffer with its
   text, to be fixed and accepted again. The echo area names the output
   buffer. A run that could not happen is said in the echo area only.
+- **Accept and abort give the message window back**, as magit restores the
+  window configuration from before the message buffer opened. `vc-commit`
+  records which window showed the message buffer, whether it was opened
+  for it (a new split, by the fallback `stack` or a rule) or reused (a
+  rule's `main` or `focused`), the buffer a reused one showed, and the
+  window `vc-commit` was asked from. A commit made that closes the buffer,
+  and `vc-commit-abort`, close a window opened for it, so the frame's tiles
+  are as they were, or have a reused one show its buffer again, and then
+  focus the window `vc-commit` was asked from. A window that shows another
+  buffer by then is left alone, and the last window of a tab is not closed:
+  it shows what the buffer's close leaves it. A refusal keeps the window
+  with its message, to be fixed. This lives in the package's record, not a
+  general save and restore of window configurations in the core.
 - **Accept and abort are the mode's locals**, not roles: they are actions
   of one mode family (`lean/Editor/Role.lean`, "The rule for adding a
   role").
 - **The workspace's store** keeps the message buffer's number, the output
-  buffer's, whether a commit is in flight, and the pending spec, as the
-  shell keeps what it runs; its version is 2.
+  buffer's, whether a commit is in flight, the pending spec and the
+  message window, as the shell keeps what it runs; its version is 3.
 
 Pinned by `VersionControlTest.commitTransientChecks` on the models, the
 status buffer's driver with `transient-api`'s fake (the localleader `c`
@@ -1558,7 +1572,10 @@ command line git is run with, and the refusals: no recent commit to pick,
 an empty or a dashed answer, a commit in flight, a read of `HEAD`'s
 message refused); by
 `VersionControlTest.commitBufferChecks` (the bytes `git commit --file=-` is
-fed are the buffer's text, and a refused commit's output shown); and what
+fed are the buffer's text, a refused commit's output shown with the
+message window kept, and a commit made and an abort each closing a split
+opened for the message, giving a reused window its buffer back, and
+focusing the window `vc-commit` was asked from); and what
 git does of each kind and switch is the version-control contract's over
 real git (`VersionControlTest.Linked.versionControlContractChecks`), a
 hook's lines on both streams with `HEAD` as it was among it. A commit run

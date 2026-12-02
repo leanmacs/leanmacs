@@ -37,6 +37,10 @@ is.
   workspace, in the mode `vc-commit`, shown where the display rules say for
   the opener `vc-commit`, and focused. An amend or a reword opens it the
   same way with `HEAD`'s message as its text, in one edit undo takes back.
+  The record keeps the window it was shown in (`MessageWindow`): whether
+  that window was opened for it or reused, and then the buffer it showed
+  before, and the window `vc-commit` was asked from. Showing it where it is
+  shown already keeps what was kept.
 - **`vc-commit-accept`** (`acceptName`; the mode's leader suffix `c`, as
   magit's `C-c C-c`): only in its workspace's kept message buffer, else
   `vc-commit-accept: <buffer> is not a commit message buffer`. With a
@@ -77,16 +81,24 @@ is.
   `vc-commit-abort: no buffers implementation`) and forgets it; refused
   while a commit runs. A commit made closes it the same way, and keeps it
   with no buffers implementation.
+- **The message window is given back** by a commit made that closes the
+  buffer and by `vc-commit-abort`, before the close, as magit restores the
+  window configuration (`restoreLayout`): while the kept window still shows
+  the message buffer, one opened for it is closed (the last window of a tab
+  is not, and shows what the close leaves it), and one reused shows the
+  buffer it showed before, while that buffer is there; then the window
+  `vc-commit` was asked from is focused, while it is there. A refusal, and
+  a message edited since its accept, keep the window with the buffer.
 
 ## The record
 
 Each workspace keeps a `CommitRecord` in its store (`commitStore`), as the
 shell keeps what it runs (`Shell.runningStore`): the numbers of its message
 buffer and its output buffer, each found by its number and never by its
-name, whether a commit is in flight, and the pending spec (`CommitSpec`:
-the kind, switches and author the next accept sends), reset when the buffer
-is closed by a commit or an abort. Its version is 2 since it took the
-pending spec.
+name, whether a commit is in flight, the pending spec (`CommitSpec`: the
+kind, switches and author the next accept sends) and the message window
+(`MessageWindow`), the last two reset when the buffer is closed by a commit
+or an abort. Its version is 3 since it took the message window.
 
 ## The mode
 
@@ -131,6 +143,19 @@ def outputBufferName (label : String) : String :=
 
 /-! ## The record -/
 
+/-- The window the message buffer was shown in, and how to give it back
+("The commands", in the module docs). -/
+structure MessageWindow where
+  /-- The window's view. -/
+  view : Nat
+  /-- The view `vc-commit` was asked from, focused again when the window is
+  given back. -/
+  origin : Nat
+  /-- The buffer the window showed before the message buffer, or none when the
+  window was opened for it. -/
+  previous : Option Nat := none
+  deriving DecidableEq, Repr
+
 /-- What a workspace keeps of its message buffer ("The record", in the module
 docs). -/
 structure CommitRecord where
@@ -143,6 +168,9 @@ structure CommitRecord where
   /-- The kind, switches and author the message buffer's next accept sends;
   its message is unused, the buffer's text taking its place. -/
   pending : CommitSpec := {}
+  /-- The window the message buffer was shown in, while it is to be given
+  back. -/
+  window : Option MessageWindow := none
   deriving DecidableEq, Repr
 
 /-- A buffer's number that may be none, as a tree. -/
@@ -209,28 +237,43 @@ def CommitSpec.decode? : Value → Option CommitSpec
         flags := { all, allowEmpty, noVerify, signoff }, author }
   | _ => none
 
+/-- A message window that may be none, as a tree: its view, its origin and
+the buffer it showed before (`encodeNumber`). -/
+def MessageWindow.encode : Option MessageWindow → Value
+  | some window => .list [.nat window.view, .nat window.origin, encodeNumber window.previous]
+  | none => .null
+
+/-- The message window that may be none a tree is (`MessageWindow.encode`),
+if it is one. -/
+def MessageWindow.decode? : Value → Option (Option MessageWindow)
+  | .list [.nat view, .nat origin, previous] => do
+    return some { view, origin, previous := ← decodeNumber? previous }
+  | .null => some none
+  | _ => none
+
 /-- A record as a tree. -/
 def CommitRecord.encode (record : CommitRecord) : Value :=
   .record
     [("buffer", encodeNumber record.buffer), ("output", encodeNumber record.output),
-      ("committing", .bool record.committing), ("pending", record.pending.encode)]
+      ("committing", .bool record.committing), ("pending", record.pending.encode),
+      ("window", MessageWindow.encode record.window)]
 
 /-- The record a tree is (`CommitRecord.encode`), if it is one. -/
 def CommitRecord.decode? : Value → Option CommitRecord
   |
   .record
       [("buffer", buffer), ("output", output), ("committing", .bool committing),
-        ("pending", pending)] =>
+        ("pending", pending), ("window", window)] =>
     do
     return {
         buffer := ← decodeNumber? buffer, output := ← decodeNumber? output, committing
-        pending := ← CommitSpec.decode? pending }
+        pending := ← CommitSpec.decode? pending, window := ← MessageWindow.decode? window }
   | _ => none
 
-/-- A workspace's record of its message buffer. Its version is 2 since it
-took the pending spec. -/
+/-- A workspace's record of its message buffer. Its version is 3 since it
+took the message window. -/
 def commitStore : Store CommitRecord :=
-  { name := "vc-commit", version := 2, initial := {}, encode := CommitRecord.encode
+  { name := "vc-commit", version := 3, initial := {}, encode := CommitRecord.encode
     decode := CommitRecord.decode? }
 
 /-- The buffer `index` names, while it names one. -/
@@ -361,6 +404,27 @@ def CommitSpec.made (spec : CommitSpec) : String :=
   | .fixup target => s!"committed a fixup of {shortId target}"
   | .squash target => s!"committed a squash of {shortId target}"
 
+/-- Gives back the window the message buffer `message` was shown in
+(`window`), while it still shows it: closes it when it was opened for the
+message, a refusal such as the last window's leaving it to the buffer's
+close; has it show the buffer it showed before, while that buffer is
+there, when it was reused; then focuses the window `vc-commit` was asked
+from, while it is there ("The commands", in the module docs). -/
+def restoreLayout (window : Option MessageWindow) (message : BufferId) : EditorM Unit := do
+  let some window := window | return
+  let state ← editorState
+  let view : ViewId := ⟨window.view⟩
+  if (state.window? view).map (·.buffer) == some message then
+    match window.previous with
+    | none =>
+      discard <| view.close
+    | some previous =>
+      if let some buffer := live state (some previous) then
+        discard <| view.show buffer
+  let origin : ViewId := ⟨window.origin⟩
+  if ((← editorState).window? origin).isSome then
+    discard <| origin.focus
+
 /-- The command a finished commit hands the loop ("The commands", in the
 module docs). -/
 def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit := do
@@ -376,12 +440,13 @@ def committed (order : CommitOrder) (reply : Except Error Unit) : EditorM Unit :
       let some buffer := state.buffer? id | return
       if id == asked && (← buffer.text.revision) == order.revision then
         if let some buffers← BuffersApi.buffers? then
+          restoreLayout record.window id
           buffers.close id
         let record := (← editorState).workspaces.get commitStore location
         discard <|
             Workspace.set commitStore location
               { record with
-                buffer := none, pending := {} }
+                buffer := none, pending := {}, window := none }
         message said
       else
         message s!"{said}; the message buffer was edited since, and is kept"
@@ -438,11 +503,25 @@ def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
   if let some content := text then
     if let .ok target← id.text then
       target.replaceRange 0 (← target.byteLength) content
+  let before ← editorState
+  let shown ← id.display view commitName
+  -- A window that had none before the display was opened for the message;
+  -- one that showed another buffer was reused; one that showed the message
+  -- already keeps what was recorded of it.
+  let window :=
+    match shown with
+    | .ok shownIn =>
+      let origin := (before.shownIn view).index
+      match before.window? shownIn with
+      | none => some { view := shownIn.index, origin }
+      | some was =>
+        if was.buffer == id then record.window
+        else some { view := shownIn.index, origin, previous := some was.buffer.index }
+    | .error _ => record.window
   discard <|
       Workspace.set commitStore location
         { record with
-          buffer := some id.index, pending }
-  discard <| id.display view commitName
+          buffer := some id.index, pending, window }
 
 /-- `vc-commit` ("The commands", in the module docs), under `vc-status`'s
 gate (`readOrder`): with a transient's arguments, the switches and author of
@@ -503,11 +582,12 @@ def abortCommand (call : Call) : EditorM Unit := do
     message s!"{abortName}: a commit is running"
     return
   let some buffers ← BuffersApi.buffers? | message (BuffersApi.noImplementation abortName)
+  restoreLayout record.window call.target.window.buffer
   buffers.close call.target.window.buffer
   discard <|
       Workspace.set commitStore (.local root)
         { record with
-          buffer := none, pending := {} }
+          buffer := none, pending := {}, window := none }
 
 /-- The `vc-commit` mode ("The mode", in the module docs). -/
 def commitMode : Mode :=

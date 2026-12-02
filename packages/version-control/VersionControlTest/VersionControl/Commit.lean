@@ -57,7 +57,67 @@ of a repository in `/r`. -/
 def commitBufferChecks : List Check :=
   let buffers (driver : TestDriver) (lead : String) : Nat :=
     ((driver.loop.state.buffers.filterMap id).filter (·.name.startsWith lead)).size
+  -- `finish` (an accept or an abort) after vc-commit opened the message
+  -- buffer in a new split, beside a.lean: the frame's tiles as before, the
+  -- focus on a.lean's window.
+  let split (finish : String) : Bool :=
+    match stagingDriverOf committingRepository with
+    | none => false
+    | some driver =>
+      let before := settledAfter driver "C-o a"
+      let opened := settledAfter before "C-v c"
+      let finished := settledAfter opened finish
+      opened.loop.state.frame.windows.size == before.loop.state.frame.windows.size + 1 &&
+        (finished.loop.state.findBuffer messageBufferName).isNone &&
+        finished.loop.state.frame.windows == before.loop.state.frame.windows &&
+        finished.loop.state.frame.focused == before.loop.state.frame.focused &&
+        (showingFocused finished).map (·.buffer.name) == some "a.lean"
+  -- `finish` after vc-commit, asked from the status buffer's window, showed
+  -- the message buffer in a.lean's window (the main one) by a display rule:
+  -- that window shows a.lean again, and the focus is back on the status
+  -- buffer's.
+  let reused (finish : String) : Bool :=
+    match stagingDriverOf committingRepository with
+    | none => false
+    | some driver =>
+      let ruled :=
+        withDisplayRules driver #[{ opener := some VersionControl.commitName, target := .main }]
+      let shown := settledAfter (settledAfter ruled "C-o a") "C-v s"
+      let main := shown.loop.state.frame.windows[0]?.getD ⟨0⟩
+      let opened := settledAfter shown "C-v c"
+      let finished := settledAfter opened finish
+      shown.loop.state.frame.focused != main &&
+        (showing opened main).map (·.buffer.name) == some messageBufferName &&
+        opened.loop.state.frame.windows == shown.loop.state.frame.windows &&
+        (finished.loop.state.findBuffer messageBufferName).isNone &&
+        finished.loop.state.frame.windows == shown.loop.state.frame.windows &&
+        finished.loop.state.frame.focused == shown.loop.state.frame.focused &&
+        (showing finished main).map (·.buffer.name) == some "a.lean"
   [{  name :=
+        "a commit made whose message buffer opened in a new split closes that split: the frame's tiles are as they were before vc-commit, with the focus on the window it was started from"
+      run := pure <| split "C-v m C-v y" },
+    { name :=
+        "a commit made whose message buffer reused a window gives that window back the buffer it showed before vc-commit, and focuses the window vc-commit was started from"
+      run := pure <| reused "C-v m C-v y" },
+    { name :=
+        "vc-commit-abort restores the layout as a commit made does: a split made for the message is closed, a reused window shows its buffer again, and the window vc-commit was started from is focused"
+      run := pure <| split "C-v q" && reused "C-v q" },
+    { name :=
+        "a commit git refuses keeps the message window open with its text, and the record keeps that window"
+      run :=
+        pure <|
+          match stagingDriverOf (committingRepository (some "no\n")) with
+          | none => false
+          | some driver =>
+            let opened := messageOpen driver
+            let view := opened.loop.state.frame.focused
+            let refused := settledAfter opened "C-v m C-v y"
+            let record := refused.loop.state.workspaces.get VersionControl.commitStore (.local "/r")
+            refused.loop.state.frame.windows.contains view &&
+              (showing refused view).map (·.buffer.name) == some messageBufferName &&
+              (showing refused view).bind (·.text) == some stagingMessage &&
+              record.window.map (·.view) == some view.index },
+    { name :=
         "vc-commit opens *vc-commit: r@main*: empty, editable, with no file, in the mode vc-commit, of the workspace /r, focused; asked again, it shows that buffer and makes no other"
       run :=
         pure <|
@@ -239,7 +299,7 @@ def commitBufferChecks : List Check :=
             VersionControl.package.registered.modes.map (·.name) ==
               #["vc-status", "vc-commit", "vc-worktrees", "vc-review", "vc-log", "vc-blame"] },
     { name :=
-        "a commit record with a pending spec of every switch and an author is the record its tree decodes to, and the store's version is 2"
+        "a commit record with a pending spec of every switch and an author, and a message window opened for it or reused, is the record its tree decodes to, and the store's version is 3"
       run :=
         pure <|
           let record : VersionControl.CommitRecord :=
@@ -247,11 +307,14 @@ def commitBufferChecks : List Check :=
               pending :=
                 { kind := .reword, message := "unused"
                   flags := { all := true, allowEmpty := true, noVerify := true, signoff := true }
-                  author := some "b <b@example.com>" } }
+                  author := some "b <b@example.com>" }
+              window := some { view := 5, origin := 2, previous := some 1 } }
+          let opened := { record with window := some { view := 5, origin := 2, previous := none } }
           VersionControl.CommitRecord.decode? record.encode == some record &&
+            VersionControl.CommitRecord.decode? opened.encode == some opened &&
             VersionControl.CommitRecord.decode? ({} : VersionControl.CommitRecord).encode ==
               some {} &&
-            VersionControl.commitStore.version == 2 },
+            VersionControl.commitStore.version == 3 },
     { name :=
         "a commit order round-trips through its job arguments for every kind, with and without a message buffer and an author, and arguments with more after them are no order"
       run :=

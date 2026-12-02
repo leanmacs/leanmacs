@@ -151,8 +151,11 @@ the core's list).
   (`VersionControl/Stage.lean`) and `commitBufferChecks` (the
   message buffer, `VersionControl/Commit.lean`): the commands, the status
   buffer's stage and discard on a heading, a hunk and a selection, a
-  discard's question answered no and yes, and a staged discard git refuses
-  after its unstage succeeded, read again and shown unstaged, among them, on
+  discard's question answered no and yes, a staged discard git refuses
+  after its unstage succeeded, read again and shown unstaged, and a commit
+  made and an abort giving the message window back (a split opened for it
+  closed, a reused window showing its buffer again, the window
+  `vc-commit` was asked from focused) while a refusal keeps it, among them, on
   the loop's driver over the editor's models, the job model, the model of
   files and the model of a repository in `/r`, whose git answers as the
   model does; and, with no implementation of an interface they reach
