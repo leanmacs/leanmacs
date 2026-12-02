@@ -46,7 +46,7 @@ registers, undo and dot repeat, on the editor API:
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
 | Evil's twenty-seven motions and their table | `packages/evil/Evil/Motions.lean` |
-| Evil's three operators and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
+| Evil's operators (`d`, `c`, `y`, `=`, and the join operators of `J` and `gJ`) and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's `r` and `~` | `packages/evil/Evil/Characters.lean` |
 | Evil's undo and redo | `packages/evil/Evil/Undo.lean` |
@@ -3086,11 +3086,27 @@ commands"):
   stopped at the line's end, so a count past the line toggles what there
   is, and the cursor rests past them, or on the line's last cell. On an
   empty line it gives up.
+- **`J` and `gJ` join lines** (`Evil.join`, `Evil.joinRaw`, the operators
+  `join` and `join-raw`, `packages/evil/Evil/Operators.lean`): bound with
+  `Bound.composed` over lines, as evil's `evil-join` is an operator over
+  `evil-line`, so the count, `.` and `u` follow from the composition. They
+  join the cursor's line and `count - 1` below, at least two lines, so `J`
+  and `2J` are one; a count past the text stops at the last line. `J`
+  drops the next line's leading blanks and puts one space at the join
+  (`Evil.joinSeparator`, Vim's `do_join`), none when the line joined so
+  far is empty or ends in a blank, when the next line is empty or
+  blank-only, or when its text starts with `)`. `gJ` takes the line
+  breaks only. A CRLF line break goes whole. All the joins are one edit,
+  so one `u`; the cursor goes to the last join, on the space put or the
+  first character the last line brought, rested. No register is read or
+  written. On the last line, with no line below, they give up (`no line
+  below`) and nothing changes.
 - **Deferred**: `r` then `RET`, which splits the line in Vim, resets here
   as `r <Escape>` does, since the key names no character; `~` as an
   operator under `tildeop`; and these keys in the visual states, where
-  evil's `D`, `C`, `Y`, `S`, `X`, `r` and `~` act on the selection's lines
-  or the selection; the visual tables do not bind them.
+  evil's `D`, `C`, `Y`, `S`, `X`, `r`, `~`, `J` and `gJ` act on the
+  selection's lines or the selection; the visual tables do not bind them.
+  `J`'s removal of comment leaders (`formatoptions` `j`) and `:join`.
 
 **Departures from Vim that the checks name**, beside those of "Motions as
 built":
@@ -3106,6 +3122,14 @@ built":
   `Char.toUpper` and `Char.toLower` know no other, so a letter outside
   ASCII is left as it is where Vim and evil would toggle it. Task
   `evil-unicode-case`.
+- **The white space at a join is Vim's, not evil's**: evil's `join-line`
+  runs `fixup-whitespace`, which collapses the first line's trailing
+  blanks to one space and adds none after an opening bracket. Here, as in
+  Vim, trailing blanks are kept with no space after them, and a space goes
+  after `(`.
+- **`J` on the last line gives up** with "no line below", where evil does
+  nothing silently (Vim beeps).
+- **`joinspaces` is not honoured**: one space after a `.`, as in evil.
 
 ### Undo and redo
 
@@ -3798,7 +3822,7 @@ Which names have something behind them:
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
-| The operators (`delete`, `change`, `yank`, `indent`, bound to `d`, `c`, `y` and `=`) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
+| The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`; `d`, `c`, `y` and `=` bind the first four, and `J` and `g J` bind `join` and `join-raw` through `Bound.composed`) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
 | The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
@@ -3827,7 +3851,7 @@ Which names have something behind them:
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
-| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
+| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |

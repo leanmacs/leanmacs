@@ -184,8 +184,13 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   indents query, or a tree not delivered yet (`undeliveredDriver`); and the
   new lines `RET`, `o` and `O` start at their level, at the row's own indent
   while the tree is not delivered, and as before this phase with neither;
+- `evilJoinChecks`: `J` and `gJ` by key (`operatorRows`): the space at the
+  join and the indent dropped, `gJ` adding and removing no white space,
+  counts, the give-up on the last line, a CRLF line break taken whole, the
+  pure rule `Evil.joinSeparator`, and that every operator a normal-state key
+  binds composed is in `Evil.operators`;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
-  (`undoRows`, `D C S s X`, `r` and `~` among them): the text and the cursor from before the change, and those
+  (`undoRows`, `D C S s X`, `r`, `~`, `J` and `gJ` among them): the text and the cursor from before the change, and those
   the change left; `u` at the root of a buffer a restore made, which
   says its history starts there; and, in an excerpt buffer
   (`evilExcerptDriver`, on the kit's `excerptRegistrations`), what `u` and
@@ -298,6 +303,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilRegisterChecks ++
     EvilTest.evilOpenChecks ++
     EvilTest.evilIndentChecks ++
+    EvilTest.evilJoinChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++

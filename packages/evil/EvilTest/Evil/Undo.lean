@@ -51,7 +51,8 @@ def undoRows : List (String × String × String) :=
     ("foo |bar baz", "v e c X <Escape>", "foo ba|r baz"), ("a|bc\nde", "D", "a|bc\nde"),
     ("a|bc\nde", "C X <Escape>", "a|bc\nde"), ("ab\nc|d\nef", "S X <Escape>", "ab\nc|d\nef"),
     ("a|bc", "s X <Escape>", "a|bc"), ("ab|c", "X", "ab|c"), ("a|bcd", "3 r x", "a|bcd"),
-    ("a|bCd", "3 ~", "a|bCd")]
+    ("a|bCd", "3 ~", "a|bCd"), ("a|b\ncd", "J", "a|b\ncd"),
+    ("a|b\n  cd\nef", "3 J", "a|b\n  cd\nef"), ("a|b\n  cd", "g J", "a|b\n  cd")]
 
 /-- The checks of evil's undo and redo (`Evil/Undo.lean`), by key,
 on the loop's driver over the editor's models, under the Vim scheme that
@@ -59,7 +60,7 @@ ships with evil's commands. What `u` leaves is the phase's rule and not
 Vim's, which leaves the cursor at the start of the changed text. -/
 def evilUndoChecks : List Check :=
   [{  name :=
-        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
+        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count, J, 3 J and g J; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
       run := do
         let wrong :=
           undoRows.filterMap fun (fixture, typed, before) =>

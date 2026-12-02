@@ -32,7 +32,7 @@ import EvilTest.Support.Vim
 # Model tests: `Evil/Operators.lean`
 
 The model tests of `Evil/Operators.lean`: `evilOperatorChecks`,
-`evilSelectionChecks` and `evilIndentChecks`. The root module `EvilTest.Model` runs
+`evilSelectionChecks`, `evilIndentChecks` and `evilJoinChecks`. The root module `EvilTest.Model` runs
 them; its module doc says what each shows.
 -/
 
@@ -1174,5 +1174,61 @@ def evilIndentChecks : List Check :=
             (indentEdited "[\n  |1\n]" "A RET" noQuery).map (·.shown) == some "[\n  1\n|\n]" &&
             (indentEdited "[\n  |1\n]" "o" noQuery).map (·.shown) == some "[\n  1\n|\n]" &&
             (indentEdited "[\n  |1\n]" "O" noQuery).map (·.shown) == some "[\n|\n  1\n]" }]
+
+/-- The checks of evil's `J` and `gJ` (`Evil.join`, `Evil.joinRaw` and
+`Evil.joinSeparator`, `Evil/Operators.lean`), by key, on the plain evil
+driver, and of the rule for the white space at a join. -/
+def evilJoinChecks : List Check :=
+  [{  name :=
+        "J joins the cursor's line with the next: the next line's indent goes and one space is put between, none when the line ends in a blank, the next line starts with ) or is empty or blank-only, or the line is empty; the cursor is at the join; a register named before it is ignored"
+      run :=
+        operatorRows
+          [.rests "a|b\n  cd" "J" "ab| cd" asItWas, .rests "|a\n\tb" "J" "a| b" asItWas,
+            .rests "|a  \nb" "J" "a  |b" asItWas, .rests "|f(\n  )" "J" "f(|)" asItWas,
+            .rests "|ab\n\ncd" "J" "a|b\ncd" asItWas, .rests "|ab\n   \ncd" "J" "a|b\ncd" asItWas,
+            .rests "|\nab" "J" "|ab" asItWas, .rests "a|b\ncd" "\" + J" "ab| cd" asItWas] },
+    { name := "g J joins lines adding and removing no white space, with a count as J's"
+      run :=
+        operatorRows
+          [.rests "a|b\n  cd" "g J" "ab|  cd" asItWas, .rests "|a  \nb" "g J" "a  |b" asItWas,
+            .rests "|ab\n\ncd" "g J" "a|b\ncd" asItWas,
+            .rests "|a\n b\n c" "3 g J" "a b| c" asItWas] },
+    { name :=
+        "3 J joins three lines into one and 2 J two, as J does; the space rule reads the line joined so far; a count past the text stops at the last line"
+      run :=
+        operatorRows
+          [.rests "|a\nb\nc\nd" "3 J" "a b| c\nd" asItWas,
+            .rests "|a\nb\nc" "2 J" "a| b\nc" asItWas, .rests "|a\n\nb" "3 J" "a| b" asItWas,
+            .rests "a\n|b\nc" "5 J" "a\nb| c" asItWas] },
+    { name :=
+        "J and g J on the last line, in a one-line text and in the empty text give up and leave the text unchanged"
+      run :=
+        operatorRows
+          [.givesUp "a\n|b" "J", .givesUp "|ab" "J", .givesUp "a\n|b\n" "J", .givesUp "|" "J",
+            .givesUp "a\n|b" "2 J", .givesUp "a\n|b" "g J"] },
+    { name :=
+        "in a buffer whose lines end in a carriage return and line feed, J and g J take the whole line break"
+      run :=
+        pure <|
+          ((evilCrlfDriver "a\r\n  b" 0).map fun driver => evilShown (evilFed driver "J")) ==
+              some "a| b" &&
+            ((evilCrlfDriver "a\r\n  b" 0).map fun driver => evilShown (evilFed driver "g J")) ==
+              some "a|  b" },
+    { name :=
+        "the white space at a join is one space, and none after an empty line or a blank, before an empty rest or before )"
+      run :=
+        pure <|
+          Evil.joinSeparator (some 'a') "b" == " " && Evil.joinSeparator none "b" == "" &&
+            Evil.joinSeparator (some ' ') "b" == "" &&
+            Evil.joinSeparator (some '\t') "b" == "" &&
+            Evil.joinSeparator (some 'a') "" == "" &&
+            Evil.joinSeparator (some 'a') ")x" == "" },
+    { name := "every operator a default key binds composed in normal state is in evil's operators"
+      run :=
+        pure <|
+          Vim.Default.normalCommands.all fun (_, bound) =>
+            match bound with
+            | .composed operator _ => Evil.operators.any (·.name == operator.name)
+            | _ => true }]
 
 end EvilTest

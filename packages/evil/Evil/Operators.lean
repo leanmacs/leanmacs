@@ -168,6 +168,7 @@ order:
 | `change` | The register is the cells' text. They are deleted. The selection is a bar at their start | Nothing is deleted. The register is as it was, unless the reach is `inclusive` and the text is not empty, when it is the empty text. The selection is a bar where the cells would start | The register is the lines, line-wise. The text from the first line's start to where the last line's content ends is deleted, so one line break stays, and the buffer's lowercase marks on the lines after the first are erased and those on the first kept (`Jumps.deleteRows`), so the edit, which stops at a row's start when the last line is empty, does not erase them. The selection is a bar at that line's start |
 | `replace` | The text of the register the call names (`fetch`) goes in place of the cells, as it is, line breaks included. The cursor goes on the last cell put, or on the first when the text holds a line break, as a character-wise `P` leaves it. The unnamed register is the cells' text | The text is put where the cells would start, as for cells | The text goes in place of the lines, with the buffer's line ending added to a character-wise one; below a last line with no line break its last line break is left out, so the text ends the way it ended. The cursor goes to the first non-blank of the first line put. The unnamed register is the lines, line-wise |
 | `indent` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
+| `join`, `join-raw` | The rows of the cells, joined, at least two; no key reaches this yet | The row the cells would start on and the next | The lines, joined, at least two |
 
 - **`indent` is Vim's `=`.** Whatever it is handed, it acts on whole rows,
   as Vim's `=` does: each row's leading whitespace becomes its level times
@@ -186,6 +187,8 @@ order:
   cursor, as for any operator; over a visual selection it is not repeated.
   Vim's own `=` reads `indentexpr` or `cindent`, so its levels are its own;
   ours are the indents query's, a recorded departure.
+- **`join` and `join-raw` are Vim's `J` and `gJ`** ("Joining lines",
+  below).
 - **`replace` is the visual Paste** (`Evil/Clipboard.lean`), which
   no default key binds. It fetches the register first, before any edit,
   so with nothing to put (`nothingToPut`, `clipboardUnavailable`) it gives
@@ -226,9 +229,34 @@ order:
   report (`Target.replaceCarrying`).
 - **The register is set last** (`store`, `Evil/Registers.lean`).
 
+## Joining lines
+
+`join` and `join-raw` (`joining`) take the rows of what they are handed,
+and the row below when that is one row, so `J` and `2J` both join two
+lines. With no line below the last row (`lastLine`) they give up
+(`noLineBelow`), having changed nothing. Each line break between the rows
+goes:
+
+- **`join`, `J`**, takes the next line's leading blanks with it, so a
+  blank-only line goes whole, and puts `joinSeparator` in their place: one
+  space, or none when the line joined so far is empty or ends in a blank,
+  when the next line's rest is empty, or when it starts with `)`, as Vim's
+  `do_join` rules. The rule reads the joined line's ending, so `3J` over
+  `a`, an empty line and `b` gives `a b`.
+- **`join-raw`, `gJ`**, takes only the line break and puts nothing.
+
+Rows are cells, so a CRLF line break goes whole. All the joins are one
+edit that carries the selection from before the command
+(`Target.replaceEachCarrying`), so one `u` gives them back. The cursor goes
+to the last join: on the space put, or on the first character the last
+line brought, or rested on the line's last cell when it brought none. No
+register is read or written. Comment-leader removal (`formatoptions` `j`)
+is deferred.
+
 Pinned by `EvilTest.evilOperatorChecks`, by key, under the Vim scheme
-that ships, and `indent` by `EvilTest.evilIndentChecks` and, over the
-library's Rust grammar, `EvilTest.Linked.evilIndentChecks`.
+that ships, `indent` by `EvilTest.evilIndentChecks` and, over the
+library's Rust grammar, `EvilTest.Linked.evilIndentChecks`, and `join` and
+`join-raw` by `EvilTest.evilJoinChecks`.
 -/
 
 namespace Editor.Evil
@@ -521,11 +549,71 @@ def indent : Vocabulary.Operator :=
           call.target.replaceEachCarrying edits operand.before (cursorAt call cursor)
         settle call cursor }
 
+/-- The white space `J` puts at a join (Vim's `do_join`): one space, or
+none when the line joined so far is empty (`ending` is none) or ends in a
+blank, or when `next`, the next line's text once its leading blanks are
+dropped, is empty or starts with `)`. -/
+def joinSeparator (ending : Option Char) (next : String) : String :=
+  match ending with
+  | none => ""
+  | some char =>
+    if char == ' ' || char == '\t' || next.isEmpty || next.startsWith ")" then "" else " "
+
+/-- The operator that joins the rows of what it is handed, at least two,
+Vim's `J`, or with `raw` its `gJ` ("Joining lines", in the module docs).
+Each line break goes with, for `J`, the next line's leading blanks, and
+`joinSeparator` is put in its place; for `gJ` nothing is put and no blank
+goes. All the joins are one edit that carries the selection from before
+the command, and the cursor goes to the last join, rested. No register is
+read or written. With no line below the last row it gives up
+(`noLineBelow`), having changed nothing. -/
+def joining (name : String) (raw : Bool) : Vocabulary.Operator :=
+  { name
+    act := fun call operand => do
+      let text := call.target.buffer.text
+      let (first, last) ← rowsOf text operand.stretch
+      let last := if last == first then first + 1 else last
+      if last > (← lastLine text) then
+        giveUp noLineBelow
+      let firstStart ← text.offsetOf ⟨first, 0⟩
+      let firstEnd ← text.motion .lineEnd firstStart
+      let mut ending := (← text.slice firstStart firstEnd).toList.getLast?
+      let mut edits : Array (Extent × String) := #[]
+      let mut cursor := firstEnd
+      let mut added := 0
+      let mut removed := 0
+      for row in [first:last] do
+        let stop ← text.motion .lineEnd (← text.offsetOf ⟨row, 0⟩)
+        let nextStart ← text.offsetOf ⟨row + 1, 0⟩
+        let cut ←
+          if raw then
+            pure nextStart
+          else
+            text.motion .lineFirstNonBlank nextStart
+        let rest ← text.slice cut (← text.motion .lineEnd nextStart)
+        let separator := if raw then "" else joinSeparator ending rest
+        cursor := stop + added - removed
+        edits := edits.push (⟨stop, cut⟩, separator)
+        added := added + separator.utf8ByteSize
+        removed := removed + (cut - stop)
+        ending := (rest.toList.getLast?).orElse fun _ => ending
+      call.target.replaceEachCarrying edits operand.before (cursorAt call cursor)
+      settle call cursor }
+
+/-- The operator `join`, Vim's `J` (`joining`). -/
+def join : Vocabulary.Operator :=
+  joining "join" false
+
+/-- The operator `join-raw`, Vim's `gJ` (`joining`). -/
+def joinRaw : Vocabulary.Operator :=
+  joining "join-raw" true
+
 /-- The table the operate command looks an operator's name up in: one entry
-for each name the Vim scheme's default tables bind a key to, and `replace`,
+for each name the Vim scheme's default tables bind a key to (`join` and
+`join-raw` through `Bound.composed`), and `replace`,
 which the clipboard commands' run tables name (`Evil/Clipboard.lean`). -/
 def operators : Array Vocabulary.Operator :=
-  #[delete, change, yank, replace, indent]
+  #[delete, change, yank, replace, indent, join, joinRaw]
 
 /-- The operate command over the vocabulary `operators`, `motions` and
 `objects`, as it is called ("The operate command", in the module docs): its

@@ -505,6 +505,26 @@ def vimDefaultChecks : List Check :=
                 (vimDefault text).1.operator == none &&
                 (vimDefault text).1.typed == []) },
     { name :=
+        "the default keys J and g J complete the operator join and join-raw over lines, with a count of 1 when none is typed and the typed count otherwise, and a register; each is the last change and leaves the view in normal state; g g is still first-line; after an operator J and g J reset"
+      run :=
+        let join : Vim.Operator := { name := "join" }
+        let joinRaw : Vim.Operator := { name := "join-raw" }
+        pure
+          (vimDefaultEdit "J" == some (.operate join .lines (some 1) none) &&
+            vimDefaultEdit "3 J" == some (.operate join .lines (some 3) none) &&
+            vimDefaultEdit "\" a J" == some (.operate join .lines (some 1) (some "a")) &&
+            vimDefaultEdit "g J" == some (.operate joinRaw .lines (some 1) none) &&
+            vimDefaultEdit "2 g J" == some (.operate joinRaw .lines (some 2) none) &&
+            ["J", "g J"].all
+              (fun text =>
+                (vimDefault text).1.lastChange == vimDefaultEdit text &&
+                  (vimDefault text).1.current == []) &&
+            vimDefaultEdit "g g" == some (.move "first-line" none) &&
+            ["d J", "d g J"].all fun text =>
+              (vimDefault text).2.getLast? == some .nothing &&
+                (vimDefault text).1.operator == none &&
+                (vimDefault text).1.typed == []) },
+    { name :=
         "the default key r takes the character after it, a digit included, and runs a command of its own that changes text and enters no state, with the count typed before it; <Escape> and RET after it, and r after an operator, reset"
       run :=
         let replaced (text : String) : Option (Bool × Option String × Option Nat × Option String) :=
