@@ -14,7 +14,9 @@ finder, which steps out to the picker; `project-buffer-switch` and
 project, across its worktrees; `project-forget`, which drops a project from
 the remembered projects, the editor-wide record of the projects whose
 workspaces were found, kept under the state directory across restarts;
-their sources and jobs; and the
+`project-switch`, a prompt over the remembered projects that opens the
+finder in the chosen one's most recently used workspace; their sources and
+jobs; and the
 value of the interface library `project-api` (`ProjectApi.Workspaces`),
 through which version control, the working sets and the shell reach the
 workspace at a path. An editor without it attaches no workspace to any
@@ -66,8 +68,10 @@ what a workspace is in [projects.md](../../docs/design/projects.md).
 12. [`Workspace/RememberedDisk.lean`](Workspace/RememberedDisk.lean): their
     file under the state directory, read once lazily and written on change
     by the jobs `remembered-projects-load` and `remembered-projects-save`,
-    and the use attach calls.
+    the use attach calls, and how the commands over them say a sentence.
 13. [`Workspace/Forget.lean`](Workspace/Forget.lean): `project-forget`.
+14. [`Workspace/Switch.lean`](Workspace/Switch.lean): `project-switch`, its
+    check of the chosen root and its reach of the workspace there.
 
 The workspace data (`lean/Editor/Workspace.lean`, `Editor.Workspace`) and
 what a search covers (`lean/Editor/SearchRoot.lean`) are the core's. The
@@ -82,7 +86,9 @@ were modules of the core.
   the library, on the workspace's test kit,
   [`WorkspaceTest/Kit.lean`](WorkspaceTest/Kit.lean), and the finder
   checks' driver,
-  [`WorkspaceTest/Support/FindFile.lean`](WorkspaceTest/Support/FindFile.lean);
+  [`WorkspaceTest/Support/FindFile.lean`](WorkspaceTest/Support/FindFile.lean),
+  and the remembered projects' checks' driver over it,
+  [`WorkspaceTest/Support/Remembered.lean`](WorkspaceTest/Support/Remembered.lean);
   and the finder's contract, held by its pure model
   ([`WorkspaceTest/Finder/`](WorkspaceTest/Finder)); and the remembered
   projects' store's contract, held by its pure model and by its file

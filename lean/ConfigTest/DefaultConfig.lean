@@ -74,8 +74,9 @@ the core cannot import a package. The interface packages of the features
 declare them: `execute-command-api` and `binding-search-api` the first two,
 `files-api` `open-file`, `save-buffer` and `reload-buffer`, `buffers-api`
 `switch-buffer`, `list-buffers` and `close-buffer`, `project-api`
-`find-file-in-workspace`, `find-file-in-project` and `project-buffer-switch`
-(bound to `<leader> p b`), `project-search-api`
+`find-file-in-workspace`, `find-file-in-project` (bound to `<leader> p w`),
+`project-buffer-switch` (bound to `<leader> p b`) and `project-switch`
+(bound to `<leader> p p`), `project-search-api`
 `project-search` and `project-search-symbol`, `working-set-api`
 `working-set-add` and `working-set-open`, `themes-api` `load-theme`
 (bound to `<leader> h t`), and `tab-commands-api` the tab commands the
@@ -89,28 +90,28 @@ reruns into the docked panel is `CompileTest.runHostChecks`'), and the
 default package `version-control`'s nine bound under `<leader> g`,
 `vc-status`, `vc-commit`, `vc-log`, `vc-blame`, `vc-worktrees`,
 `vc-stage-hunk`, `vc-unstage-hunk`, `vc-review` and `vc-review-since`
-(`packages/version-control/VersionControl/Compiled.lean`). That the default editor runs the first fifteen
+(`packages/version-control/VersionControl/Compiled.lean`). That the default editor runs the first sixteen
 for their keys under the Vim scheme's leader (`SPC :`, `SPC ?`, `SPC f f`,
-`SPC p f`, `SPC SPC`, `SPC p p`, `SPC p b`, `SPC s p`, `SPC /`, `SPC *`, `SPC k a`,
+`SPC p f`, `SPC SPC`, `SPC p p`, `SPC p w`, `SPC p b`, `SPC s p`, `SPC /`, `SPC *`, `SPC k a`,
 `SPC k o`) is the headless fixture
 `tests/headless/default-config`'s. -/
 def defaultPackageCommands : Array String :=
   #["execute-command", "search-bindings", "open-file", "save-buffer", "reload-buffer",
     "switch-buffer", "list-buffers", "close-buffer", "find-file-in-workspace",
-    "find-file-in-project", "project-buffer-switch", "project-search", "project-search-symbol",
-    "working-set-add", "working-set-open", "load-theme", "tab-switch", "tab-new", "tab-close",
-    "tab-rename", "tab-next", "tab-previous", "tab-select-1", "tab-select-2", "tab-select-3",
-    "tab-select-4", "tab-select-5", "tab-select-6", "tab-select-7", "tab-select-8", "tab-select-9",
-    "window-split", "window-split-vertically", "window-new", "window-close", "window-quit",
-    "window-only", "window-focus-left", "window-focus-down", "window-focus-up",
-    "window-focus-right", "window-focus-next", "window-focus-previous", "window-focus-top",
-    "window-focus-bottom", "window-focus-last", "window-exchange", "window-rotate",
-    "window-rotate-back", "window-balance", "window-taller", "window-shorter", "window-wider",
-    "window-narrower", "window-zoom", "window-promote", "window-demote", "window-main-more",
-    "window-main-fewer", "window-edge-left", "window-edge-bottom", "window-edge-top",
-    "window-edge-right", "window-float", "run", "run-command", "kill-run", "vc-status", "vc-commit",
-    "vc-log", "vc-blame", "vc-worktrees", "vc-stage-hunk", "vc-unstage-hunk", "vc-review",
-    "vc-review-since"]
+    "find-file-in-project", "project-buffer-switch", "project-switch", "project-search",
+    "project-search-symbol", "working-set-add", "working-set-open", "load-theme", "tab-switch",
+    "tab-new", "tab-close", "tab-rename", "tab-next", "tab-previous", "tab-select-1",
+    "tab-select-2", "tab-select-3", "tab-select-4", "tab-select-5", "tab-select-6", "tab-select-7",
+    "tab-select-8", "tab-select-9", "window-split", "window-split-vertically", "window-new",
+    "window-close", "window-quit", "window-only", "window-focus-left", "window-focus-down",
+    "window-focus-up", "window-focus-right", "window-focus-next", "window-focus-previous",
+    "window-focus-top", "window-focus-bottom", "window-focus-last", "window-exchange",
+    "window-rotate", "window-rotate-back", "window-balance", "window-taller", "window-shorter",
+    "window-wider", "window-narrower", "window-zoom", "window-promote", "window-demote",
+    "window-main-more", "window-main-fewer", "window-edge-left", "window-edge-bottom",
+    "window-edge-top", "window-edge-right", "window-float", "run", "run-command", "kill-run",
+    "vc-status", "vc-commit", "vc-log", "vc-blame", "vc-worktrees", "vc-stage-hunk",
+    "vc-unstage-hunk", "vc-review", "vc-review-since"]
 
 /-- The commands of opt-in packages (not in the default set) the default
 config binds, by name: the package `lsp`'s `diagnostic-show`, bound to
@@ -141,7 +142,7 @@ def defaultConfigChecks (context : Context) : List Check :=
             let clean := !output.any (·.startsWith "diagnostic:")
             return installed && clean },
     { name :=
-        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to find-file-in-project, described Switch workspace, <leader> p b to project-buffer-switch, described Switch project buffer, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d and <leader> c x to the opt-in diagnostic-show and diagnostics-list (optInPackageCommands), described Show diagnostic and List diagnostics, and <leader> g g, c, l, B, w, s, u, r and R to vc-status, vc-commit, vc-log, vc-blame, vc-worktrees, vc-stage-hunk, vc-unstage-hunk, vc-review and vc-review-since"
+        "the default config: every binding names a command registered compiled, by the config, or one of the default packages' commands it binds, by name (defaultPackageCommands); <leader> f f is bound to open-file, <leader> : to execute-command, described Execute command, and <leader> ? to search-bindings, described Search bindings, <leader> p f and <leader> SPC to find-file-in-workspace, described Find file in workspace, <leader> p p to project-switch, described Switch project, <leader> p w to find-file-in-project, described Switch workspace, <leader> p b to project-buffer-switch, described Switch project buffer, <leader> s p and <leader> / to project-search, described Search workspace, <leader> * to project-search-symbol, described Search symbol in workspace, <leader> k a to working-set-add, described Add to working set, <leader> k o and <leader> RET to working-set-open, described Open working set, <leader> r r, <leader> r c and <leader> r k to run, run-command and kill-run, described Run, Run command and Kill run, and <leader> c d and <leader> c x to the opt-in diagnostic-show and diagnostics-list (optInPackageCommands), described Show diagnostic and List diagnostics, and <leader> g g, c, l, B, w, s, u, r and R to vc-status, vc-commit, vc-log, vc-blame, vc-worktrees, vc-stage-hunk, vc-unstage-hunk, vc-review and vc-review-since"
       run := do
         let registrations ← defaultBuilt context
         let registry ← defaultRegistry registrations
@@ -181,6 +182,11 @@ def defaultConfigChecks (context : Context) : List Check :=
             registrations.bindings.any
               (fun binding =>
                 Key.strokeNotations binding.keys == "<leader> p p" &&
+                  binding.command == "project-switch" &&
+                  binding.desc == some "Switch project") &&
+            registrations.bindings.any
+              (fun binding =>
+                Key.strokeNotations binding.keys == "<leader> p w" &&
                   binding.command == "find-file-in-project" &&
                   binding.desc == some "Switch workspace") &&
             registrations.bindings.any

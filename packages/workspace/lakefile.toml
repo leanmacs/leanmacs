@@ -3,7 +3,8 @@
 # modes its markers name (`find-mode-markers`, with the compile mode's listing
 # `compile-list`), `workspace-current`, `find-file-in-workspace`,
 # `find-file-in-project`, `find-file-in-another-workspace`,
-# `project-buffer-switch`, `project-buffers` and `project-forget`, the
+# `project-buffer-switch`, `project-buffers`, `project-forget` and
+# `project-switch`, the
 # remembered projects (an editor-wide record of the projects whose workspaces
 # were found, kept in `<state>/remembered-projects.json`), and the value
 # of the interface library `project-api` that reaches a workspace at a path: a

@@ -42,8 +42,9 @@ value of the name wins. With none a caller says so.
 ## Its names
 
 `find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch`,
-`project-buffers`, which the default config reaches, and `project-forget`
-(since project-switching phase 2), and the job `compile-list`, the interface package
+`project-buffers`, which the default config reaches, `project-forget`
+(since project-switching phase 2) and `project-switch` (since phase 3, which
+the default config reaches too), and the job `compile-list`, the interface package
 `compile-api`'s (`Compile.listJob`, `packages/compile-api/CompileApi/Listing.lean`),
 which turning on-modes on starts and the workspace registers.
 
@@ -191,6 +192,10 @@ def projectBuffersName : String :=
 def projectForgetName : String :=
   "project-forget"
 
+/-- The name of the command that switches to a remembered project. -/
+def projectSwitchName : String :=
+  "project-switch"
+
 /-- The name of the job that lists a mode's computed commands: `compile-api`'s
 (`Compile.listJob`). -/
 def compileListJob : String :=
@@ -199,7 +204,7 @@ def compileListJob : String :=
 /-- Every command name this interface declares. -/
 def names : Array String :=
   #[findFileInWorkspaceName, findFileInProjectName, projectBufferSwitchName, projectBuffersName,
-    projectForgetName]
+    projectForgetName, projectSwitchName]
 
 /-- Every job name this interface declares. -/
 def jobs : Array String :=

@@ -3766,7 +3766,7 @@ Which names have something behind them:
 | `ex` | Built and registered (the `ex` package): `:` opens the ex command line ("The ex command line"). The key hands the command a count and a register, which it does not read |
 | `execute-command`, which no table names | Built and registered (the `execute-command` package; "Running a command by name"). The scheme binds no key to it (the owner, 2026-11-17); the default config binds `SPC :` |
 | `search-bindings`, which no table names | Built and registered (the `binding-search` package; "Searching the bindings"). The scheme binds no key to it, as for `execute-command`; the default config binds `SPC ?` |
-| `find-file-in-workspace`, `find-file-in-project` and `project-buffer-switch`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace`, `SPC p p` to `find-file-in-project` and `SPC p b` to `project-buffer-switch` |
+| `find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch` and `project-switch`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace`, `SPC p p` to `project-switch`, `SPC p w` to `find-file-in-project` and `SPC p b` to `project-buffer-switch` |
 | `project-search`, `project-search-symbol` and `project-search-visit`, which no table names | Built and registered (the `project-search` package, `packages/project-search/ProjectSearch/Run.lean`). The scheme binds no key to the first two; the default config binds `SPC s p` and `SPC /` to `project-search` and `SPC *` to `project-search-symbol`. The results buffer's mode, `project-search`, binds its activate role (`RET` in normal state) to `project-search-visit` |
 | `working-set-add`, `working-set-open`, `working-set-visit`, `working-set-remove`, `working-set-note` and `working-set-refresh`, which no table names | Built and registered (the `working-set` package, `packages/working-set/WorkingSet/Run.lean`). The scheme binds no key to them; the default config binds `SPC k a` to `working-set-add` and `SPC k o` and `SPC RET` to `working-set-open`. A set's buffer's mode, `working-set`, binds its activate role (`RET` in normal state) to `working-set-visit`, its refresh role to `working-set-refresh`, and its locals `d` and `n` (after the localleader, `SPC m`) to `working-set-remove` and `working-set-note` |
 | `find-file-in-another-workspace`, which no table names | Built and registered (the `workspace` package). Compiled code binds `C-x C-d` to it in the prompt category `workspace-file` (the `workspace` package), not in a state's table, so it holds in the `minibuffer` state while the workspace finder is open and nowhere else ("The minibuffer", under Modes) |
@@ -6418,8 +6418,10 @@ under the default config).
     `SPC :` executes a command by name ("Running a command by name");
     `SPC ?` searches the bindings ("Searching the bindings");
     `SPC SPC` finds a file in the buffer's workspace; `SPC p` project
-    (`p f` find a file in the workspace, `p p` switch workspace: pick
-    another workspace of the project and find a file in it); `SPC s`
+    (`p f` find a file in the workspace, `p p` switch project: pick a
+    remembered project and find a file in its most recently used
+    workspace, `p w` switch workspace: pick another workspace of the
+    project and find a file in it); `SPC s`
     search (`s p` searches the workspace's files for a pattern, as `SPC /`
     does) and `SPC *` searches them for the word under the cursor, into an
     editable excerpt buffer (`project-search`, `project-search-symbol`;
@@ -6461,10 +6463,13 @@ under the default config).
     on the letters `C-w` gives them. Keys with no registered command are
     left out. `Config/Leader.lean` holds the full list. Doom labels `SPC :` `M-x`; here it is
     `Execute command`, since a Vim-first editor has no `M-x`. Doom's
-    "project" is the repository and its `SPC SPC`, `SPC p f` and
-    `SPC p p` read "Find file in project" and "Switch project"; here the
-    finder searches one workspace (worktree) of the project, so they read
-    "Find file in workspace" and "Switch workspace"; for the same reason
+    "project" is the repository and its `SPC SPC` and `SPC p f` read
+    "Find file in project"; here the finder searches one workspace
+    (worktree) of the project, so they read "Find file in workspace".
+    `SPC p p` is Doom's "Switch project", over the remembered projects
+    (`project-switch`), and moving between the workspaces of one project,
+    which Doom has no key for, is `SPC p w`, "Switch workspace"; for the
+    same reason
     Doom's `SPC s p`, `SPC /` and `SPC *` ("Search project", "Search
     symbol in project") read "Search workspace" and "Search symbol in
     workspace". `SPC k` (working set: `k a` adds the selection to a
@@ -6489,9 +6494,10 @@ under the default config).
     is cancelled, `SPC :` opens the command prompt and, once that is
     cancelled, `SPC ?` opens the binding search; `SPC p f` and, once that
     is cancelled, `SPC SPC` open the workspace finder and, once that is
-    cancelled, `SPC p p` runs `find-file-in-project`; every binding names a
+    cancelled, `SPC p p` runs `project-switch` and `SPC p w`
+    `find-file-in-project`; every binding names a
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
-    `<leader> p f`, `<leader> p p`, `<leader> p b`, `<leader> s p`, `<leader> /` and
+    `<leader> p f`, `<leader> p p`, `<leader> p w`, `<leader> p b`, `<leader> s p`, `<leader> /` and
     `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
     `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
     `<leader> c d` and `<leader> c x` (`ConfigTest.optInPackageCommands`), among

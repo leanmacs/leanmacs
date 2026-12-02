@@ -61,6 +61,13 @@ workspace: the read is ensured, and the use is applied to the document at
 once (`Document.use`), written when it changed and the store is read, or,
 while the store is being read, queued.
 
+## Saying
+
+`say` is how the commands over the store, `project-forget` and
+`project-switch`, say a sentence: with no state directory the first
+sentence said in a run also says that projects are kept for this run only
+(`Remembered.memoryOnlySentence`, `Kept.said`).
+
 Pinned by `WorkspaceTest.rememberedChecks`, on the finder checks' driver
 over the job model, and by the store's contract
 (`WorkspaceTest/Remembered/Contract.lean`) against this adapter on the job
@@ -211,6 +218,16 @@ def use (project : Project) (root : System.FilePath) : EditorM Unit := do
       setKept { kept with document }
       if kept.disk == .read then
         writeNow
+
+/-- Says `text`, and, the first time a run with no state directory, that
+projects are kept for this run only. -/
+def say (text : String) : EditorM Unit := do
+  let kept := keptOf (← editorState)
+  if kept.disk == .memoryOnly && !kept.said then
+    setKept { kept with said := true }
+    message s!"{text}; {memoryOnlySentence}"
+  else
+    message text
 
 /-- What a switcher lists now (`Remembered.listed`): the kept projects and
 config's roots. -/

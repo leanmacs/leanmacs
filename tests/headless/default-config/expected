@@ -110,6 +110,11 @@ status 16: minibuffer.prompt "Find file in @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
+scene 0x0, focused 0, echo "project-switch: no project is remembered; remembered projects are kept for this run only: no state directory", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+run search-bindings: ok
+key arrived: <Enter> Enter -
 scene 0x0, focused 0, echo "find-file-in-project: scratch is in no project", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
@@ -120,19 +125,19 @@ view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 run search-bindings: ok
 key arrived: <Enter> Enter -
-scene 0x0, focused 20, echo "", echo padding 8, preedit -, theme "default"
+scene 0x0, focused 21, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
-view 20 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
-status 20: minibuffer.prompt "Search @DIR@/cwd: "
+view 21 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
+status 21: minibuffer.prompt "Search @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
-scene 0x0, focused 22, echo "", echo padding 8, preedit -, theme "default"
+scene 0x0, focused 23, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
-view 22 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
-status 22: minibuffer.prompt "Search @DIR@/cwd: "
+view 23 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
+status 23: minibuffer.prompt "Search @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -

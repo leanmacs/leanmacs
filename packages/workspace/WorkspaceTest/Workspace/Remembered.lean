@@ -2,13 +2,13 @@ import Editor.Command.Call
 import Editor.Invocation
 import Editor.Test.Driver
 import Editor.Test.Keys
-import Editor.Test.Prompts
 import Workspace.Forget
 import Workspace.Remembered
 import Workspace.RememberedDisk
 import WorkspaceTest.Check
 import WorkspaceTest.Kit
 import WorkspaceTest.Support.FindFile
+import WorkspaceTest.Support.Remembered
 
 /-!
 # Model tests: `Workspace/Remembered.lean`
@@ -28,6 +28,8 @@ open Editor.Workspace.Remembered
 
 namespace RememberedTest
 
+open RememberedSupport
+
 /-- The project of the workspace driver's world, `r`, with its main checkout
 `/r` and its worktree `/w`. -/
 def rProject : Project :=
@@ -37,14 +39,6 @@ def rProject : Project :=
 directory. -/
 def qProject : Project :=
   { identity := .commonDir "/q/.git", name := "q" }
-
-/-- The state directory of the checks. -/
-def state : System.FilePath :=
-  "/state"
-
-/-- The file the checks' remembered projects are kept in. -/
-def storePath : System.FilePath :=
-  storeFile state
 
 /-- A document with a record of each identity kind. -/
 def everyKind : Document :=
@@ -72,10 +66,7 @@ def listingName : String :=
 /-- The jobs of the checks: the finder checks', and the remembered projects'
 load and save. -/
 def jobs (name : String) : Option (List Argument → Work) :=
-  if name == Workspace.RememberedDisk.loadJob then some Workspace.RememberedDisk.loadWork
-  else
-    if name == Workspace.RememberedDisk.saveJob then some Workspace.RememberedDisk.saveWork
-    else FindFileTest.jobs name
+  jobsWith (fun _ => none) name
 
 /-- The commands of the checks: the finder checks', `project-forget` and the
 listing's. -/
@@ -99,63 +90,16 @@ roots `roots`, and `files` as its world when given. -/
 def driver (directory : Option System.FilePath := some state)
     (roots : Array Workspace.ConfigRoot := #[]) (files : Option FileModel := none) :
     Option TestDriver :=
-  (FindFileTest.driver (registered := jobs) (commands := commands) (bindings := bindings)).map
-    fun driver =>
-    { driver with
-      loop := { driver.loop with state := { driver.loop.state with stateDirectory := directory } }
-      keys :=
-        { driver.keys with registered := { driver.keys.registered with workspaceRoots := roots } }
-      jobs := { driver.jobs with files := files.getD driver.jobs.files } }
-
-/-- `driver` once every post it holds has arrived and every job it holds has
-finished, but those called `but`, oldest first, with those they start. -/
-def settledExcept (driver : TestDriver) (but : String := "") : TestDriver :=
-  (List.range 64).foldl
-    (fun driver _ =>
-      match driver.posting[0]? with
-      | some job => (driver.posted job.id).1
-      | none =>
-        match driver.pending.find? (·.name != but) with
-        | some job => (driver.finish job.id).1
-        | none => driver)
-    driver
-
-/-- `driver` once everything it holds is settled. -/
-def drained (driver : TestDriver) : TestDriver :=
-  settledExcept driver
-
-/-- `driver` once `keys` are pressed, and drained. -/
-def after (driver : TestDriver) (keys : String) : TestDriver :=
-  drained (fedTo driver (presses keys)).1
-
-/-- `driver` once `command` is invoked with `arguments`, and drained. -/
-def ran (driver : TestDriver) (command : String) (arguments : List Argument := []) : TestDriver :=
-  drained (driver.stepped (driver.loop.invoke driver.handed { command, arguments })).1
-
-/-- The bytes of the store file in `driver`'s world. -/
-def storeBytes (driver : TestDriver) : Option ByteArray :=
-  (driver.jobs.files.file? storePath).map (·.bytes)
-
-/-- The document the store file holds in `driver`'s world. -/
-def storeOf (driver : TestDriver) : Option Document := do
-  (Document.read (← storeBytes driver)).toOption
-
-/-- What `driver` keeps of the remembered projects. -/
-def kept (driver : TestDriver) : Kept :=
-  keptOf driver.loop.state
+  driverWith jobs commands bindings (directory := directory) (roots := roots) (files := files)
 
 /-- A fresh driver over the world `driver` left, as after a restart: a new
 state, no buffers, the same files. -/
 def restarted (driver : TestDriver) : Option TestDriver :=
   RememberedTest.driver (files := some driver.jobs.files)
 
-/-- The texts and annotations the prompt open in `driver` lists. -/
-def listed (driver : TestDriver) : Option (Array (String × Option String)) :=
-  (candidatesOf driver).map (·.listed.map fun shown => (shown.text, shown.candidate.annotation))
-
 end RememberedTest
 
-open RememberedTest in
+open RememberedTest RememberedSupport in
 /-- The checks of the remembered projects (`Workspace/Remembered.lean`,
 `Workspace/RememberedDisk.lean`, `Workspace/Forget.lean`): the pure core,
 then the acceptance criteria of project-switching phase 2 on the finder

@@ -195,12 +195,15 @@ def escapeCommands : List (String × Dispatched) :=
       ("ask-category", asks [.category "pick" [.ofTexts "pick" "pick" #["wq", "w"]]])]
 
 /-- The keys of the escape checks: the picker checks', `C-o 1` asks a prompt
-with no source, `C-o 2` one of the category `pick`, and `C-o 3` runs the
-escape by name, from any prompt or none. -/
+with no source, `C-o 2` one of the category `pick`, `C-o 3` runs the
+escape by name, from any prompt or none, and `C-o 4` runs the workspace's
+finder by name rooted at `/r`, whatever the buffer. -/
 def escapeBindings : List (String × Invocation) :=
   projectBindings ++
     [("C-o 1", invoke "ask-plain"), ("C-o 2", invoke "ask-category"),
-      ("C-o 3", invoke Workspace.FindInProject.escapeName)]
+      ("C-o 3", invoke Workspace.FindInProject.escapeName),
+      ("C-o 4",
+        { command := Workspace.FindFile.name, arguments := (Location.local "/r").arguments })]
 
 /-- The driver of the escape checks: the picker checks', with the escape among
 its commands, the active keymaps `registry` makes from the loop's state
@@ -509,6 +512,20 @@ def findInProjectChecks : List Check :=
                 cancelled.loop.state.prompt.isNone &&
                 cancelled.pending.size + cancelled.posting.size == 0 &&
                 cancelled.jobs.processes.started == escaped.jobs.processes.started },
+      { name :=
+          "the escape from a finder opened by name at /r, from a buffer of /x, which has no project, closes it and opens the picker of r, the project of the workspace the finder searches, listing r@fix, r@feature and r@main"
+        run :=
+          pure <|
+            match escapeDriver shipped with
+            | none => false
+            | some driver =>
+              let finding :=
+                drainedAfter (settledAfter (settledAfter driver "C-o a") "C-o x") "C-o 4"
+              let escaped := drainedAfter finding "C-x C-d"
+              labelOf finding == some "Find file in r@main: " &&
+                ((showing finding).map (·.buffer.name)) == some "a.txt" &&
+                labelOf escaped == some "Find file in a workspace of r: " &&
+                listedTexts escaped == some #["r@fix", "r@feature", "r@main"] },
       { name :=
           "phase 4 criterion 2 on the models: after the escape, choosing r@feature, which the table does not have, opens its finder with b typed and the list matched against it; choosing r@main, which it has, does the same there"
         run :=

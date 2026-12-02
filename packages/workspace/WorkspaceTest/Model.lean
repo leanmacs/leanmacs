@@ -11,6 +11,7 @@ import WorkspaceTest.Workspace.ProjectBuffers
 import WorkspaceTest.Workspace.Projects
 import WorkspaceTest.Workspace.Reach
 import WorkspaceTest.Workspace.Remembered
+import WorkspaceTest.Workspace.Switch
 import WorkspaceTest.WorkspaceTest.FixtureSupport
 
 /-!
@@ -50,7 +51,8 @@ them.
   project buffer commands and source, in the category `project-buffer`
   alone, none in `buffer`; and `project-forget`, its source in the
   category `remembered-project` alone, and the remembered projects' load,
-  restarted by its owner, and save;
+  restarted by its owner, and save; and `project-switch`, its source in the
+  category `project` alone, and its check and find jobs, counted;
 - `workspaceChecks`: a file's workspace found and attached at `files-api`'s
   `Opened` hook, and `workspace-current` (`Workspace/Attach.lean`), on the
   workspace driver;
@@ -93,7 +95,8 @@ them.
   accept lists again said by the command, with no prompt and no find; and
   the four criteria of phase 4: the escape key in the finder opening the
   picker, the choice opening the finder with the typed text, through a
-  reach or the table, the key doing nothing new in any other prompt, under
+  reach or the table, the escape from a finder rooted at another project's
+  workspace asking of that project, the key doing nothing new in any other prompt, under
   the Vim scheme too, and config's key in the category stepping out;
 - `projectBufferChecks`: `project-buffer-switch` and `project-buffers`
   (`Workspace/ProjectBuffers.lean`) on the finder checks' driver over a
@@ -122,6 +125,22 @@ them.
   is loading the store waiting for the load, an unparseable store said once
   and never written over, and with no state directory nothing written and
   the memory-only sentence said once;
+- `projectSwitchChecks`: `project-switch` (`Workspace/Switch.lean`): pure,
+  the candidates in the listing's order with the current project moved to
+  the end, annotated with the most recently used root, two of one name told
+  apart; then on the finder checks' driver over a world of the projects `r`
+  and `q`, with the state directory `/state` holding `r`, `gone` (no
+  directory) and `e` (a directory in no repository) and config's root `/c`,
+  the criteria of project-switching phase 3: from a buffer of `q` every
+  project listed with `q` last, the choice of `r` checked, found under
+  `project-switch-find` and opening its finder, whose file opens in the
+  asking window, a second switch to `r` finding nothing again, a gone root
+  said with no prompt and the window unchanged, and the completion sources'
+  contract over its source (the binding is `ConfigTest`'s); and nothing
+  remembered said, a typed text resolved exactly or by the category's style
+  or said to match nothing, a root in no workspace said, a switch run while
+  the store loads waiting for it, and `C-x C-d` in the switched-to finder
+  stepping out to `r`'s workspaces;
 - `reachChecks`: reaching the workspace at a path the table has no
   answer for (`Workspace/Reach.lean`), with a probe continuation,
   on the workspace driver: the find job started and its answer recorded
@@ -167,6 +186,7 @@ def WorkspaceTest.checks : List WorkspaceTest.Check :=
     WorkspaceTest.findInProjectChecks ++
     WorkspaceTest.projectBufferChecks ++
     WorkspaceTest.rememberedChecks ++
+    WorkspaceTest.projectSwitchChecks ++
     WorkspaceTest.reachChecks ++
     WorkspaceTest.workspaceModesChecks ++
     WorkspaceTest.fixtureSupportChecks

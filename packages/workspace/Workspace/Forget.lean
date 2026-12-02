@@ -37,7 +37,7 @@ adapter (`Workspace/RememberedDisk.lean`).
   there.
 - **With no state directory** the first sentence it says also says, once a
   run, that projects are kept for this run only
-  (`Remembered.memoryOnlySentence`, `Kept.said`).
+  (`RememberedDisk.say`).
 
 Pinned by `WorkspaceTest.rememberedChecks`.
 -/
@@ -108,16 +108,6 @@ def resolve (kept : Kept) (text : String) : EditorM (Option Record) := do
   let hits ← matchByCategory category text (all.map (·.2.text))
   return (hits[0]?.bind (all[·.index]?)).map (·.1)
 
-/-- Says `text`, and, the first time a run with no state directory, that
-projects are kept for this run only. -/
-def say (text : String) : EditorM Unit := do
-  let kept := keptOf (← editorState)
-  if kept.disk == .memoryOnly && !kept.said then
-    setKept { kept with said := true }
-    message s!"{text}; {memoryOnlySentence}"
-  else
-    message text
-
 /-- `project-forget` as it is called (the module docs). -/
 def forgetCommand (call : Call) : EditorM Unit := do
   unless
@@ -130,17 +120,17 @@ def forgetCommand (call : Call) : EditorM Unit := do
     message (unreadableSentence path reason)
     return
   if kept.document.projects.isEmpty then
-    say noneRemembered
+    RememberedDisk.say noneRemembered
     return
   match call.arguments with
   | .str text :: _ =>
     match ← resolve kept text with
     | none =>
-      say (noMatch text)
+      RememberedDisk.say (noMatch text)
     | some record =>
       setKept { kept with document := kept.document.forget record.identity }
       RememberedDisk.writeNow
-      say (forgot record.name)
+      RememberedDisk.say (forgot record.name)
   | _ =>
     if let .error refusal←
         prompt forgetPrompt { command := forgetName } (sources :=

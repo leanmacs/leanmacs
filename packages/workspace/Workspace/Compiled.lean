@@ -6,6 +6,7 @@ import Workspace.FindFile
 import Workspace.FindInProject
 import Workspace.Forget
 import Workspace.ProjectBuffers
+import Workspace.Switch
 
 /-!
 # The `workspace` package: the workspace commands, jobs and sources
@@ -20,7 +21,8 @@ picks a workspace of the project to find files in
 `project-buffers` switch among and list the project's open buffers
 (`Workspace/ProjectBuffers.lean`), and so that the projects whose
 workspaces were found are remembered across restarts and `project-forget`
-drops one (`Workspace/RememberedDisk.lean`, `Workspace/Forget.lean`). A host of a set that holds this Lake
+drops one (`Workspace/RememberedDisk.lean`, `Workspace/Forget.lean`), and
+so that `project-switch` switches to one (`Workspace/Switch.lean`). A host of a set that holds this Lake
 package registers it for the owner `workspace` when its loop starts, before
 any config (`Editor/Config/Packages.lean`), after the `files` and `buffers`
 packages (`packages/files/`, `packages/buffers/`).
@@ -41,7 +43,10 @@ packages (`packages/files/`, `packages/buffers/`).
   the project's list buffer (`ProjectBuffers.listCommand`). The package
   binds neither; the default config binds `SPC p b`. And `project-forget`,
   which opens a prompt over the remembered projects and drops the one
-  chosen (`Forget.forgetCommand`), which nothing binds.
+  chosen (`Forget.forgetCommand`), which nothing binds. And `project-switch`,
+  which opens a prompt over the remembered projects and config's roots and
+  opens `find-file-in-workspace` at the chosen one's most recently used root
+  (`Switch.switchCommand`); the default config binds `SPC p p`.
 - **The binding**: `C-x C-d` runs `find-file-in-another-workspace`,
   in the prompt category `workspace-file` alone (`bindKeys`'s `category`), so
   it holds only while the workspace finder is open.
@@ -66,29 +71,33 @@ packages (`packages/files/`, `packages/buffers/`).
   (`FindInProject.findWork`). And the remembered projects' two:
   `remembered-projects-load`, which reads their file the first time it is
   needed (`RememberedDisk.loadWork`), and `remembered-projects-save`, which
-  writes it (`RememberedDisk.saveWork`).
+  writes it (`RememberedDisk.saveWork`). And the switch's two:
+  `project-switch-check`, which checks the chosen root is still a directory
+  (`Switch.checkWork`), and `project-switch-find`, which finds the
+  workspace at a root not yet found (`Switch.findWork`).
 - **Which jobs a restart counts.** `find-workspace`, `find-mode-markers`,
   `compile-list` and `remembered-projects-load` are registered restarted
   (`workJob … (restarted := true)`): a file's open starts them, and a
   restore opens every file buffer it puts back the same way
   (`Files.takeIn`), so it starts them again; one running at a restart is
-  not counted as stopped by it. The finder's and the picker's jobs and
-  `remembered-projects-save` are counted.
+  not counted as stopped by it. The finder's, the picker's and the switch's
+  jobs and `remembered-projects-save` are counted.
 - **The sources**: `workspace-files`, in the category
   `workspace-file`, `project-workspaces`, in the category
   `project-workspace`, and `project-buffers`, in the category
   `project-buffer`, kept apart from the global switch's `buffer` so that
   `switch-buffer` still lists every open buffer, and
-  `remembered-projects`, in the category `remembered-project`, which the
-  package gives no style or display of their own: config picks them as for
-  any category.
+  `remembered-projects`, in the category `remembered-project`, and
+  `projects`, in the category `project`, which the package gives no style
+  or display of their own: config picks them as for any category.
 
 This module is apart from `Workspace/Attach.lean` because it is what
 a host is handed, not what config calls.
 
 Pinned by `WorkspaceTest.workspaceChecks`, `WorkspaceTest.workspaceModesChecks`,
 `WorkspaceTest.findFileChecks`, `WorkspaceTest.findInProjectChecks`,
-`WorkspaceTest.projectBufferChecks` and `WorkspaceTest.rememberedChecks`, on the
+`WorkspaceTest.projectBufferChecks`, `WorkspaceTest.rememberedChecks` and
+`WorkspaceTest.projectSwitchChecks`, on the
 models, and by `WorkspaceTest.workspacePackageChecks` over the registry the
 package makes alone.
 -/
@@ -100,9 +109,9 @@ namespace Editor.Workspace
 file's open starts to find its directory's workspace and its buffer's modes
 on markers, the job that lists a mode's computed commands, the finder's
 source's job and the picker's jobs; the project's buffer switch and list;
-`project-forget` and the remembered projects' load and save; and the
-finder's source, the picker's, the project buffer source and the remembered
-projects'. -/
+`project-forget` and the remembered projects' load and save; `project-switch`
+and its check and find jobs; and the finder's source, the picker's, the
+project buffer source, the remembered projects' and the switch's. -/
 def package : Package :=
   { name := "workspace"
     setup := do
@@ -119,6 +128,7 @@ def package : Package :=
       commandWith ProjectBuffers.switchName ProjectBuffers.switchCommand
       commandWith ProjectBuffers.listName ProjectBuffers.listCommand
       commandWith Forget.forgetName Forget.forgetCommand
+      commandWith Switch.switchName Switch.switchCommand
       bindKeys FindInProject.escapeKeys FindInProject.escapeName (desc :=
           some FindInProject.escapeDesc) (category := some FindFile.category)
       workJob findJob findWork (restarted := true)
@@ -132,9 +142,12 @@ def package : Package :=
       workJob FindInProject.findJob FindInProject.findWork
       workJob RememberedDisk.loadJob RememberedDisk.loadWork (restarted := true)
       workJob RememberedDisk.saveJob RememberedDisk.saveWork
+      workJob Switch.checkJob Switch.checkWork
+      workJob Switch.findJob Switch.findWork
       defineSource FindFile.source
       defineSource FindInProject.source
       defineSource ProjectBuffers.source
-      defineSource Forget.source }
+      defineSource Forget.source
+      defineSource Switch.source }
 
 end Editor.Workspace

@@ -97,10 +97,18 @@ join
 scene
 key <Escape> Escape -
 
-# `SPC p p` runs `find-file-in-project`, which says the scratch buffer is
+# `SPC p p` runs `project-switch`, which says no project is remembered and,
+# with no state directory, that projects are kept for this run only.
+run search-bindings
+commit SPC p p  project-switch
+key <Enter> Enter -
+join
+scene
+
+# `SPC p w` runs `find-file-in-project`, which says the scratch buffer is
 # in no project.
 run search-bindings
-commit SPC p p  find-file-in-project
+commit SPC p w  find-file-in-project
 key <Enter> Enter -
 join
 scene
