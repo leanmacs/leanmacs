@@ -128,7 +128,10 @@ read with the files.
   head and files, the folds pruned to the nodes still in it
   (`Folds.prune`) and no hunks: those read before a stage would be stale.
   It replaces the kept buffer's text inside `BufferId.writing`, each view
-  of it keeping its cursor's row, clamped to the text; or makes the
+  of it keeping its cursor's row, clamped to the text, and marks the
+  drawn text as the buffer's saved state (`UndoTree.markSaved`), so a
+  redraw, which is not an edit the user made, leaves the buffer unmodified
+  and its mode line shows no modified mark; or makes the
   buffer: read-only, named `*vc-status: <label>*` or the first free name
   of that (`EditorState.freeName`), given the workspace, in the mode
   `vc-status`. Its spans are set. Each file that is open, still there and
@@ -1095,7 +1098,9 @@ def cursorRow (view : ViewId) (text : TextId) : EditorM (Option Nat) := do
 
 /-- Replaces the text of the status buffer `id` with `content`, inside
 `writing`, each view of it keeping its cursor's row, clamped to the
-text. -/
+text. The drawn text is marked as the buffer's saved state
+(`UndoTree.markSaved`): a redraw is not an edit the user made, so the buffer
+stays unmodified and its mode line shows no modified mark. -/
 def replace (id : BufferId) (content : String) : EditorM Unit := do
   let .ok text ← id.text | return
   let state ← editorState
@@ -1105,6 +1110,8 @@ def replace (id : BufferId) (content : String) : EditorM Unit := do
       rows := rows.push (window.id, row)
   id.writing do
       text.replaceRange 0 (← text.byteLength) content
+  if let .ok synced← id.synced then
+    discard <| EditorState.ask (.setHistory id synced.history.markSaved)
   let count ← text.lineCount
   for (view, row) in rows do
     Jumps.placeCursor view (← text.offsetOf ⟨min row (count - 1), 0⟩)

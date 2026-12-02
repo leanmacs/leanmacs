@@ -632,7 +632,27 @@ def statusBufferChecks : List Check :=
               namedText accepted statusBufferName ==
                 some
                   ("r@main: on main\nUnstaged changes (1)\n  modified: src/a.lean\n" ++ headRecent))
-            s!"{repr (namedText accepted statusBufferName)} {echoOf accepted} {repr started}" }]
+            s!"{repr (namedText accepted statusBufferName)} {echoOf accepted} {repr started}" },
+    { name :=
+        "a status buffer redrawn by a fold toggle and again after a stage reports itself unmodified: a redraw is not an edit the user made"
+      run :=
+        match statusDriverOf stagingRepository stagingWrites with
+        | none => pure false
+        | some driver =>
+          let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
+          let opened := settledAfter shown "C-v 2 C-v t"
+          let staged := settledAfter opened "C-v 3 C-v a"
+          let modified (d : TestDriver) : Option Bool :=
+            (d.loop.state.findBuffer statusBufferName).bind fun id =>
+              (d.loop.state.buffer? id).map (·.isModified)
+          saw
+            (namedText shown statusBufferName == some stagingClosedText &&
+              namedText opened statusBufferName == some stagingOpenText &&
+              (gitStarted staged).contains (gitApplyRun false) &&
+              modified shown == some false &&
+              modified opened == some false &&
+              modified staged == some false)
+            s!"{modified shown} {modified opened} {modified staged} {repr (gitStarted staged)}" }]
 
 /-- The file sections of `stagedFirstSettledText`, before its Recent commits
 section. -/

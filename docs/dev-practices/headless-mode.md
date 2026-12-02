@@ -2433,7 +2433,8 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   and the cursor goes to `a.txt`'s Unstaged row; `SPC m ?`, run from the
   binding search as its keys would run, opens the `vc-dispatch` float
   listing its ten commands; and `s` stages `a.txt`, the float closes, and
-  the status read after the stage shows `a.txt` staged alone. Each read is
+  the status read after the stage shows `a.txt` staged alone, the status
+  buffer's mode line showing no modified mark. Each read is
   followed by `vc-status-recent`, the read of `HEAD`'s recent commits and
   the remotes, which finds no commit and no remote, so the buffer draws no
   Recent commits section and says nothing. Its git

@@ -1172,7 +1172,12 @@ in the major mode `vc-status`.
   first. What it comes to replaces the buffer's text, or makes the buffer
   and shows it where the display rules say for the opener `vc-status`. A
   failure is said in the echo area, and a buffer already shown keeps its
-  text.
+  text. A redraw (a read, or a fold toggle) marks the drawn text as the
+  buffer's saved state (`UndoTree.markSaved`): it is not an edit the user
+  made, so the buffer stays unmodified and its mode line shows no modified
+  mark (`VersionControlTest.statusBufferChecks`). Other generated buffers
+  rewritten in place still show the mark, tracked by the task
+  `generated-buffer-shows-modified-mark`.
 - **Stage, unstage and discard act at every level**, as a pure module says
   (`VersionControl/StatusAction.lean`). A heading acts on every file of its
   section: stage on Untracked, Unstaged or Unmerged stages them, unstage on

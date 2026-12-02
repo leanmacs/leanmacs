@@ -46,5 +46,5 @@ view 0 0,0 318x464: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
 view 3 320,0 320x464: "r@r: on main\nUntracked files (1)\n  b.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 41..41, padding 8 8
 decorations 3: vc-status.branch 8..12 vc-status.section 13..32 vc-status.file 35..40 vc-status.section 41..59 vc-status.change 62..67 vc-status.file 69..74
-status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4, mode-line.modified "●" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "4:1" +4, mode-line.secondary "80%" +4
+status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "4:1" +4, mode-line.secondary "80%" +4
 divider 318,0 2x464 in window-divider
