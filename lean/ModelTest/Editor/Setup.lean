@@ -517,7 +517,7 @@ def setupChecks : List Check :=
           defineMode { name := "listing", parent := some "other" }
         pure (refusal setup == some "the mode `listing` is defined twice") },
     { name :=
-        "a setup that defines a mode with an unregistered role, a suffix used twice or a suffix that is not keys is refused, naming the mode and the problem"
+        "a setup that defines a mode with an unregistered role, a suffix used twice, a suffix that is not keys, a hand-tuned key used twice for one scheme or a hand-tuned key that is not keys is refused, naming the mode and the problem; the same key tuned for two schemes is taken"
       run :=
         let refused (mode : Mode) (problem : Mode.Problem) : Bool :=
           refusal (defineMode mode) ==
@@ -528,7 +528,22 @@ def setupChecks : List Check :=
             refused { name := "twice", locals := [("x", "a"), ("x", "b")] }
               (.duplicateSuffix (keys "x")) &&
             refused { name := "unreadable", locals := [("S-a", "a")] } (.unreadableSuffix "S-a") &&
-            refusal (defineMode { name := "fine", locals := [("x", "a")] }) == none) },
+            refused { name := "tuned", tuned := [{ scheme := "vim", keys := [("S-a", "a")] }] }
+              (.unreadableTuned "vim" "S-a") &&
+            refused
+              { name := "tunedTwice"
+                tuned :=
+                  [{ scheme := "vim", keys := [("x", "a")] },
+                    { scheme := "vim", keys := [("x", "b")] }] }
+              (.duplicateTuned "vim" (keys "x")) &&
+            refusal (defineMode { name := "fine", locals := [("x", "a")] }) == none &&
+            refusal
+                (defineMode
+                  { name := "tunedForTwo"
+                    tuned :=
+                      [{ scheme := "vim", keys := [("x", "a")] },
+                        { scheme := "emacs", keys := [("x", "a")] }] }) ==
+              none) },
     { name :=
         "a setup's faces are collected in the order it set them, each with what it sets, beside its commands"
       run :=
