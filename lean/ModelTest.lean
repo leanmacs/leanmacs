@@ -1591,14 +1591,22 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
 - `foldChecks`: the pure functions over a buffer's foldable ranges
   (`Editor/Fold.lean`): a declaration merged by key, the shown folds of
   nested and overlapping ranges, a step of rows over shown folds, the range
-  a toggle acts on, and the rows a range covers through the text model;
-  `foldToggleChecks` and `foldRegenerateChecks`, `fold-toggle`
-  (`Editor/Folds.lean`) on a hosted driver over the core's `Folds.setup`:
-  a folded range unfolded and an unfolded one folded by the `toggle` role's
-  key with the text and its revision unchanged, nested ranges unfolded
-  outer first, the buffer's own `toggle` off every range, a mode of the
-  buffer's own that fills `toggle` with `fold-toggle` itself not running
-  it again, and a regeneration keeping each surviving key's toggled state;
+  an open, a close and a toggle act on, the next fold's start and the
+  previous fold's end counting a closed fold as one, and the rows a range
+  covers through the text model;
+  `foldToggleChecks`, `foldOpenCloseChecks` and `foldRegenerateChecks`,
+  `fold-toggle`, `fold-open`, `fold-close`, `fold-open-all` and
+  `fold-close-all` (`Editor/Folds.lean`) on a hosted driver over the core's
+  `Folds.setup`: a folded range unfolded and an unfolded one folded by the
+  `toggle` role's key with the text and its revision unchanged, nested
+  ranges unfolded outer first, the buffer's own `toggle` off every range, a
+  mode of the buffer's own that fills `toggle` with `fold-toggle` itself not
+  running it again, open and close on nested ranges (close inner then
+  outer, each moving the cursor to its start), each saying nothing when
+  there is nothing to do and saying there is no fold off every range,
+  close-all moving the cursor to the shown fold that holds it, open-all
+  and close-all in a buffer with none saying so, and a regeneration keeping
+  each surviving key's toggled state;
 - `columnsChecks`: the column arithmetic of align-to stops
   (`Editor/Columns.lean`), pure and on the display model, and a generated
   buffer's stops and spans reaching its view; `stopChecks`, beside the
@@ -2131,6 +2139,7 @@ def checks : List Check :=
     linkMoveChecks ++
     foldChecks ++
     foldToggleChecks ++
+    foldOpenCloseChecks ++
     foldRegenerateChecks ++
     markdownCaseChecks ++
     markdownParseChecks ++

@@ -112,6 +112,15 @@ def evilJumpChecks : List Check :=
                 evilJumpOffsets (evilFed driver "H")) ==
               some (some ([], 0)) },
     { name :=
+        "z j onto a closed fold records no jump, so C-o after it goes nowhere, and the fold stays folded"
+      run :=
+        return ((foldedEvilDriver (withBar (numbered 10) 0) #[foldLines "C" 3 5 true]).map
+              fun driver =>
+              let moved := evilFed driver "z j"
+              let back := evilFed moved "C-o"
+              (evilJumpOffsets moved, evilShown back, evilFolded back)) ==
+            some (some ([], 0), withBar (numbered 10) 9, some [true]) },
+    { name :=
         "the jumps G records are entries of the list, and so is the one } records under an operator; C-o records the cursor's place first"
       run :=
         return ((evilDriver "a\n|b\nc").map fun driver => evilJumpOffsets (evilFed driver "G")) ==

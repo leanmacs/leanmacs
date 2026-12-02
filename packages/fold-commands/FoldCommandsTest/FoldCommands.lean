@@ -55,12 +55,12 @@ def foldCommandsDriver : Option TestDriver :=
 `FoldCommands/Compiled.lean`). -/
 def foldCommandsChecks : List Check :=
   [{  name :=
-        "the package fold-commands registers fold-toggle and the mode folds, under the core's names, and nothing else"
+        "the package fold-commands registers the five fold commands and the mode folds, under the core's names, and nothing else"
       run :=
         let registered := FoldCommands.package.registered
         pure
           (FoldCommands.package.name == "fold-commands" &&
-            registered.commands.map (·.name) == #[Folds.toggleName] &&
+            registered.commands.map (·.name) == Folds.names.toArray &&
             registered.jobs.isEmpty &&
             registered.modes.map (·.name) == #[Folds.modeName] &&
             registered.modes.map (·.roles) == #[Folds.mode.roles] &&
@@ -76,6 +76,25 @@ def foldCommandsChecks : List Check :=
             let folded (driver : TestDriver) : Option Bool :=
               (driver.loop.state.target? ⟨0⟩).bind fun target =>
                 target.buffer.folds[0]?.map (·.folded)
-            folded filled == some true && folded pressed == some false }]
+            folded filled == some true && folded pressed == some false },
+    { name :=
+        "on a host with the package, fold-open, fold-close, fold-open-all and fold-close-all unfold and fold a declared range"
+      run :=
+        pure <|
+          match foldCommandsDriver with
+          | none => false
+          | some driver =>
+            let filled := hostedRan driver { command := "fill" }
+            let ran (driver : TestDriver) (name : String) := hostedRan driver { command := name }
+            let folded (driver : TestDriver) : Option Bool :=
+              (driver.loop.state.target? ⟨0⟩).bind fun target =>
+                target.buffer.folds[0]?.map (·.folded)
+            let opened := ran filled Folds.openName
+            let closed := ran opened Folds.closeName
+            let allOpened := ran closed Folds.openAllName
+            let allClosed := ran allOpened Folds.closeAllName
+            folded opened == some false && folded closed == some true &&
+              folded allOpened == some false &&
+              folded allClosed == some true }]
 
 end FoldCommandsTest

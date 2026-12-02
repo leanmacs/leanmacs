@@ -4,6 +4,7 @@ import Editor.Config.Packages
 import Editor.Event
 import Editor.Face
 import Editor.Face.Vocabulary
+import Editor.Folds
 import Editor.InputScheme
 import Editor.Keymap
 import Editor.Role
@@ -19,6 +20,7 @@ import Evil.Vim
 import Evil.Vim.Default
 import EvilApi
 import EvilTest.Check
+import EvilTest.Support.Evil
 import EvilTest.Support.Vim
 import MinibufferApi
 import ShellApi
@@ -28,7 +30,8 @@ import WindowCommandsApi
 /-!
 # Model tests: `Evil/Vim/Default.lean`
 
-The model tests of `Evil/Vim/Default.lean`: `vimDefaultChecks`.
+The model tests of `Evil/Vim/Default.lean`: `vimDefaultChecks` and
+`vimDefaultFoldChecks`.
 The root module `EvilTest.Model` runs them; its module doc says what each shows.
 -/
 
@@ -464,6 +467,30 @@ def vimDefaultChecks : List Check :=
             (vimParsedFrom told "z" (view := ⟨5⟩) (states := Vim.Default.states)).2 ==
               [.text "z"]) },
     { name :=
+        "every row of the fold commands' table binds its keys in normal state to the command it names, and every name it binds is one of the core's fold names: z a, z o, z c, z R and z M run fold-toggle, fold-open, fold-close, fold-open-all and fold-close-all"
+      run :=
+        pure <|
+          !Vim.Default.foldCommands.isEmpty &&
+            (Vim.Default.keymap Vim.Default.foldCommands).bindings.length ==
+              Vim.Default.foldCommands.length &&
+            (Vim.Default.foldCommands.all fun (text, _) =>
+              (vimDefaultCommand text).any fun command => Folds.names.contains command.name) &&
+            [("z a", Folds.toggleName), ("z o", Folds.openName), ("z c", Folds.closeName),
+                  ("z R", Folds.openAllName), ("z M", Folds.closeAllName)].all
+              fun (text, name) => vimDefaultCommand text == some { name } },
+    { name :=
+        "each of z a, z o, z c, z R and z M changes no text and enters no state in the initial state, leaving nothing pending; after an operator's key z a resets and leaves nothing pending; in a visual state z a runs no command"
+      run :=
+        pure <|
+          ["z a", "z o", "z c", "z R", "z M"].all
+              (fun text =>
+                (vimDefault text).1.current == [] && (vimDefault text).1.lastChange == none &&
+                  (Vim.Default.scheme.pending (vimDefault text).1).isEmpty) &&
+            (vimDefault "d z a").2.getLast? == some .nothing &&
+            (vimDefault "d z a").1.typed == [] &&
+            vimDefaultCommand "v z a" == none &&
+            vimDefaultCommand "V z a" == none },
+    { name :=
         "each default motion key yields a move with no count, each by a motion of another name: h j k l w b e W B E 0 ^ $ gg G"
       run :=
         let motionKeys :=
@@ -822,6 +849,55 @@ def vimDefaultChecks : List Check :=
               "window-top", "window-middle", "window-bottom"]
           jumping.all documented.contains && documented.all jumping.contains &&
             jumping.size == documented.size }]
+
+/-- The fold commands as the package `fold-commands` registers them, the
+core's `Folds.setup`, for the fold key checks to hand the driver. -/
+def vimFoldCommands : Array Config.Registration :=
+  ({ name := "folds", setup := Folds.setup } : Package).registered.commands
+
+/-- The ranges of the fold key checks over `numbered 10`: `A` over lines 2
+to 6 and `B` over line 4 inside it, both open. -/
+def vimFoldRanges : Array Foldable :=
+  #[foldLines "A" 2 6 false, foldLines "B" 4 4 false]
+
+/-- The checks of the Vim scheme's fold keys (`Vim.Default.foldCommands`)
+over the core's fold commands, on a driver whose buffer declares
+`vimFoldRanges`. -/
+def vimDefaultFoldChecks : List Check :=
+  let ten := numbered 10
+  let after (head : Nat) (typed : String) : Option (String × List Bool × String) :=
+    (foldedEvilDriver (withBar ten head) vimFoldRanges vimFoldCommands).bind fun driver =>
+      let fed := evilFed driver typed
+      (evilFolded fed).map (evilShown fed, ·, fed.loop.state.echo)
+  let folded (head : Nat) (typed : String) : Option (List Bool) := (after head typed).map (·.2.1)
+  [{  name := "z a on a foldable range folds it, and z a again unfolds it"
+      run :=
+        pure <|
+          after 12 "z a" == some (withBar ten 12, [false, true], "") &&
+            after 12 "z a z a" == some (withBar ten 12, [false, false], "") },
+    { name :=
+        "z c folds the range at the cursor and puts the cursor at its start, and z o unfolds it; z c twice closes the inner range, then the outer, and z o then opens the outer, the inner still closed"
+      run :=
+        pure <|
+          after 13 "z c" == some (withBar ten 12, [false, true], "") &&
+            after 13 "z c z o" == some (withBar ten 12, [false, false], "") &&
+            after 13 "z c z c" == some (withBar ten 6, [true, true], "") &&
+            folded 13 "z c z c z o" == some [false, true] },
+    { name :=
+        "z M folds every foldable range of the buffer and z R unfolds them all, the text unchanged"
+      run :=
+        pure <|
+          folded 12 "z M" == some [true, true] &&
+            (after 12 "z M z R").map (fun (shown, states, _) => (shown.replace "|" "", states)) ==
+              some (ten, [false, false]) },
+    { name :=
+        "off every foldable range z o and z c say there is no fold at the cursor; a count before z c is ignored; and z a in visual state folds nothing"
+      run :=
+        pure <|
+          (after 0 "z o").map (·.2.2) == some "fold-open: no fold at the cursor" &&
+            (after 0 "z c").map (·.2.2) == some "fold-close: no fold at the cursor" &&
+            folded 12 "3 z c" == some [false, true] &&
+            folded 12 "v z a" == some [false, false] }]
 
 /-- The strict prefixes of `keys` that are not empty, shortest first. -/
 def vimStrictPrefixes (keys : List Key) : List (List Key) :=

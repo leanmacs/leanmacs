@@ -8,8 +8,8 @@ convention `<P>.EditorPackage` (`docs/design/packages.md`, "A package's
 entry module"), and writes it into the root of every set that holds this
 Lake package, after the core's. It is also a module of that set's config
 base: it imports `FoldCommands.Compiled`, and through it `FoldCommands`
-and the core's `Editor.Folds`, so config names the fold command
-(`Folds.toggleName`) through the set's base.
+and the core's `Editor.Folds`, so config names the fold commands
+(`Folds.names`) through the set's base.
 -/
 
 namespace FoldCommands.EditorPackage

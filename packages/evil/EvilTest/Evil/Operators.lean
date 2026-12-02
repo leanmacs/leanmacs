@@ -537,6 +537,18 @@ def findAgainTableRows : List OperatorRow :=
         .givesUp before
           (" ".intercalate ([operator] ++ (if counted then ["2"] else []) ++ [motion]))
 
+/-- The oracle table's rows for each operator over `z j` and `z k` in its
+five situations: their texts declare no foldable range, so there is no fold
+to go to, Vim fails the motion and cancels the operator, and the command
+gives up in every one. What they take over a fold is `evilOperatorChecks`'
+fold check. -/
+def foldMoveTableRows : List OperatorRow :=
+  operatorSituations.flatMap fun (before, counted) =>
+    ["d", "c", "y"].flatMap fun operator =>
+      ["z j", "z k"].map fun motion =>
+        .givesUp before
+          (" ".intercalate ([operator] ++ (if counted then ["2"] else []) ++ [motion]))
+
 /-- The oracle table's rows for each operator over `n` and `N` in its five
 situations: no search was made before the keys, so there is none to repeat
 (`E35`), and the command gives up in every one. -/
@@ -737,6 +749,7 @@ def operatorTable : List OperatorRow :=
     boundaryForwardTableRows ++
     boundaryBackwardTableRows ++
     screenOperatorRows ++
+    foldMoveTableRows ++
     indentTableRows
 
 /-- The pairs of an operator's key and a motion's key that the rows of
@@ -1228,7 +1241,26 @@ def evilOperatorChecks : List Check :=
             ((fed "ab0\nab1\nab2\n|ab3\nab4\nab5" "2 d d" lastRows).map fun driver =>
                 (evilText driver, (evilLeft driver).register,
                   (evilLeft driver).echo.endsWith Evil.noLineBelow)) ==
-              some (some "ab0\nab1\nab2\nab3\nab4\nab5", none, true) }]
+              some (some "ab0\nab1\nab2\nab3\nab4\nab5", none, true) },
+    { name :=
+        "an operator over z j or z k is exclusive and so takes whole lines from a line's start: with lines 3 to 5 folded, d z j from line 0 deletes lines 0 to 2, d z k from line 7 deletes the fold whole and line 6 (Vim's z k lands on the fold's last line and takes from there, a recorded departure), y z j yanks lines 0 to 2 and leaves the cursor, V z j d takes the fold whole, and with no fold d z j gives up"
+      run :=
+        pure <|
+          let ten := numbered 10
+          let fold := foldLines "C" 3 5 true
+          let left (head : Nat) (typed : String) (folds : Array Foldable := #[fold]) :
+            Option EvilEdited :=
+            (foldedEvilDriver (withBar ten head) folds).map fun driver =>
+              evilLeft (evilFed driver typed)
+          left 0 "d z j" ==
+              some ⟨"|03\n04\n05\n06\n07\n08\n09", linewise "00\n01\n02\n", false, ""⟩ &&
+            left 21 "d z k" ==
+              some ⟨"00\n01\n02\n|07\n08\n09", linewise "03\n04\n05\n06\n", false, ""⟩ &&
+            left 0 "y z j" == some ⟨withBar ten 0, linewise "00\n01\n02\n", false, ""⟩ &&
+            left 0 "V z j d" ==
+              some ⟨"|06\n07\n08\n09", linewise "00\n01\n02\n03\n04\n05\n", false, ""⟩ &&
+            ((left 0 "d z j" #[]).map fun left => (left.shown, left.register)) ==
+              some (withBar ten 0, none) }]
 
 /-- The oracle table's rows for the operators over a visual selection: a
 `v` selection is acted on through the cell under its head, and a `V`

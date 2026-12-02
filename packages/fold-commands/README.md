@@ -1,13 +1,17 @@
 # fold-commands
 
-A default package: the fold commands. `fold-toggle` folds or unfolds the
-section under the cursor in a buffer whose owner declared foldable ranges
-(a section drawn as one placeholder row while folded), and the folds mode
-puts it on the role `toggle`, whose keymaps go after the links mode's in a
-buffer with foldable ranges. Off every range, `toggle` runs the buffer's
-own. An editor without it still draws a buffer's folded ranges as their
-placeholders, and motion, jumps and search still honour them, but nothing
-toggles one from the keyboard.
+A default package: the fold commands. In a buffer whose owner declared
+foldable ranges (a section drawn as one placeholder row while folded),
+`fold-toggle` folds or unfolds the section under the cursor, `fold-open`
+and `fold-close` unfold and fold it, and `fold-open-all` and
+`fold-close-all` unfold and fold every one. The folds mode puts
+`fold-toggle` on the role `toggle`, whose keymaps go after the links mode's
+in a buffer with foldable ranges; off every range, `toggle` runs the
+buffer's own. A scheme binds the others by name (the Vim scheme's `z a`,
+`z o`, `z c`, `z R` and `z M`). An editor without it still draws a
+buffer's folded ranges as their placeholders, and motion, jumps and search
+still honour them, but nothing folds or unfolds one from the keyboard, and
+the Vim scheme's `z` fold keys say there is no such command.
 
 Its design record is in [packages.md](../../docs/design/packages.md), and
 what a fold is and how motion, selection, jumps and search treat one in
@@ -41,7 +45,7 @@ built".
   run by `lake test`: `foldCommandsChecks`, in
   [`FoldCommandsTest/FoldCommands.lean`](FoldCommandsTest/FoldCommands.lean),
   on the core's test kit: what the package registers, and that a declared
-  fold is toggled on a host with the package.
+  fold is toggled, opened and closed on a host with the package.
 
 The gate runs the driver over the fixture set and the default set
 ([the-gate.md](../../docs/dev-practices/the-gate.md), "The package steps").
@@ -49,5 +53,5 @@ The gate runs the driver over the fixture set and the default set
 ## Dropping it
 
 `:package-remove fold-commands` rebuilds your editor without it; a
-buffer's folded ranges are then drawn but toggled by nothing
+buffer's folded ranges are then drawn but folded and unfolded by nothing
 ([installing-packages.md](../../docs/packages/installing-packages.md)).

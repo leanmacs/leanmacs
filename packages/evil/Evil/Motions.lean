@@ -53,6 +53,7 @@ means, and what a motion does when it cannot go the whole way, is Vim's
 | `section-forward`, `section-backward` | `findPar` over sections, rows whose first cell is `{`, then `lineFirstNonBlank` of the row it stops on | As above |
 | `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor (`Area.rows` through `Target.onArea`), less the empty row after a final line feed (`windowRows`), then `lineFirstNonBlank` of the row's line, not above the first row shown, or a fold's start (`rowTarget`) | `H` and `L`: rows from the top and from the bottom, stopped at the rows shown and kept the margin in force from the edges, and a cursor its line would put inside the top margin moved to the next line that starts below it, or the row's start. `M` ignores the count |
 | `next-visual-line`, `previous-visual-line` | `Display.linesFrom` over the view's area, at its width, aiming for the wanted column's x; `down` and `up`'s target where the view is not laid out or shows no row | Display rows, a shown fold one row. Stops at the last row and at the first |
+| `fold-next`, `fold-previous` | The buffer's foldable ranges (`BufferId.foldsCovered`), then `Fold.nextStart` or `Fold.previousEnd` from the head's row, then that row's start: a closed fold is one, the ranges inside it skipped, and the previous fold's end on a closed fold is its placeholder | Repeats. A count past the last fold stops at the last one found |
 
 What each says of itself for an operator (`Editor/Vocabulary.lean`,
 "Motions"; what an operator then takes is `Evil/Operators.lean`):
@@ -83,11 +84,15 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
 | `section-forward`, `section-backward` | exclusive | The start of the row `findPar` stops on, or where the last line's content ends, not its first non-blank (`sectionTaken`) | As the paragraph motions of its direction |
 | `window-top`, `window-middle`, `window-bottom` | lines | | In a view that is not laid out, and in one that shows no row: where it starts, saying nothing |
 | `next-visual-line`, `previous-visual-line` | exclusive | | On the last display row, and on the first, the empty row after a final line feed no row. A count past the text stops there and does not fail |
+| `fold-next`, `fold-previous` | exclusive | | With no fold after (or before) the head's row, and in a buffer with no foldable range: where it starts, saying nothing |
 
 - **The jump motions** (`Vocabulary.Motion.jumps`, Vim's `jump-motions`):
   `first-line`, `last-line`, the six searches, `matching-bracket`, the
   two marks, the six by paragraphs, sentences and sections, and the three
-  to a row of the view.
+  to a row of the view. `fold-next` and `fold-previous` are no jumps, a
+  recorded departure from Vim's `zj` and `zk`, which set the previous
+  context mark: a jump unfolds a folded range it lands in, and these step
+  over a closed fold as one.
 - **The last line** (`lastLine`) is the last row a cursor may rest in
   outside insert state: the row before the empty last row of a text that
   ends in a line feed, and the last row otherwise.
@@ -1151,6 +1156,34 @@ def nextVisualLine : Vocabulary.Motion :=
 def previousVisualLine : Vocabulary.Motion :=
   visualLine "previous-visual-line" false
 
+/-- The motion called `name` to a fold (`Editor/Fold.lean`, "The next and
+the previous fold"): the row `row` answers from the buffer's foldable
+ranges, the head's row and the count, 1 with none, then that row's start,
+which for a closed fold is its placeholder. With no fold to go to it stays
+and has failed, saying nothing. It keeps no wanted column and is no jump:
+a jump unfolds a folded range it lands in, and these step over a closed
+fold as one. An operator takes up to its target, exclusive. -/
+def foldMotion (name : String) (row : Array Fold.Covered → Nat → Nat → Option Nat) :
+    Vocabulary.Motion :=
+  { name
+    target := fun text origin => do
+      let covered ← origin.buffer.foldsCovered
+      let here := (← text.pointOf origin.head .cells).row
+      let some target :=
+        row covered here
+          (max 1 (origin.count.getD 1)) | return { head := origin.head, failed := true }
+      return { head := ← text.offsetOf ⟨target, 0⟩ } }
+
+/-- To the start of the next fold, a closed fold one and the ranges inside
+it skipped (`Fold.nextStart`): Vim's `zj`. -/
+def foldNext : Vocabulary.Motion :=
+  foldMotion "fold-next" Fold.nextStart
+
+/-- To the end of the previous fold, a closed fold one and shown on its
+placeholder (`Fold.previousEnd`): Vim's `zk`. -/
+def foldPrevious : Vocabulary.Motion :=
+  foldMotion "fold-previous" Fold.previousEnd
+
 /-- The table the move command looks a motion's name up in: one entry for
 each name the Vim scheme's default tables bind a key to. -/
 def motions : Array Vocabulary.Motion :=
@@ -1161,7 +1194,8 @@ def motions : Array Vocabulary.Motion :=
     matchingBracket, markExact, markLine, wordEndBackward, bigwordEndBackward, lineLastNonBlank,
     nextLineFirstNonBlank, previousLineFirstNonBlank, linesFirstNonBlank, toColumn,
     paragraphForward, paragraphBackward, sentenceForward, sentenceBackward, sectionForward,
-    sectionBackward, windowTop, windowMiddle, windowBottom, nextVisualLine, previousVisualLine]
+    sectionBackward, windowTop, windowMiddle, windowBottom, nextVisualLine, previousVisualLine,
+    foldNext, foldPrevious]
 
 /-- The table the move and operate commands look a motion's name up in when
 `contributed` are the motions registered at the vocabulary's point

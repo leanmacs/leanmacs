@@ -97,7 +97,14 @@ scheme, with no model:
   keys the default `g g`, `z t`, `j` and `k` keep their meaning, a role's
   `g r` and a tuned `g h` both complete, a tuned `?` runs the mode's
   command in place of the search prompt, and in visual-line state a tuned
-  key yields what the mode's suffix for the same command yields;
+  key yields what the mode's suffix for the same command yields; `z a`,
+  `z o`, `z c`, `z R` and `z M` run the core's fold names in normal state
+  alone, and reset after an operator's key;
+- `vimDefaultFoldChecks`: the fold keys over the core's fold commands
+  (`Folds.setup`) on a buffer with nested foldable ranges: `z a` folds and
+  unfolds, `z c` and `z o` fold and unfold, inner then outer, `z M` and
+  `z R` fold and unfold every range, off every range `z o` and `z c` say
+  so, a count is ignored, and `z a` in visual state folds nothing;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -131,7 +138,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   rest at; that every default motion key has a motion of its name; and
   the motions that read their view (`screenMotionChecks`): `H`, `M` and
   `L` and `g j` and `g k` in views of a few rows, scrolled, with the scroll
-  margin, over wrapped lines and a fold, and in a frame of no height;
+  margin, over wrapped lines and a fold, and in a frame of no height; and
+  `z j` and `z k` over open, nested and closed folds (`foldMotionChecks`),
+  with counts, a closed fold one and nothing unfolded;
 - `evilStateChecks`: `v`, `V` and `<Escape>`: the selection the scene
   shows, its shape and what it covers, and the scene's cursor and status
   field in each state; and, by the entering command called with a report
@@ -283,6 +292,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.vimHintChecks ++
     EvilTest.vimKeyBindingChecks ++
     EvilTest.vimDefaultChecks ++
+    EvilTest.vimDefaultFoldChecks ++
     EvilTest.vimDefaultHintChecks ++
     EvilTest.vimContractChecks ++
     EvilTest.treeObjectRuleChecks ++

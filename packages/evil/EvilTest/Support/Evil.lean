@@ -380,13 +380,21 @@ def evilExcerptDriver : Option EvilDriver :=
 
 /-- A driver of the evil checks over `fixture` whose buffer's owner has
 declared the foldable ranges `folds`, by a command handed to the driver
-(`declare-folds`), run once before any key. -/
-def foldedEvilDriver (fixture : String) (folds : Array Foldable) : Option EvilDriver := do
+(`declare-folds`), run once before any key. The commands of `more` are
+handed too (`evilHanded`): the fold key checks hand the core's fold
+commands, as the package `fold-commands` registers them. -/
+def foldedEvilDriver (fixture : String) (folds : Array Foldable)
+    (more : Array Config.Registration := #[]) : Option EvilDriver := do
   let declare : Dispatched := fun call => do
     discard <| call.target.window.buffer.setFolds folds
     return none
-  let driver ← evilDriver fixture (evilHanded #[] [("declare-folds", declare)])
+  let driver ← evilDriver fixture (evilHanded more [("declare-folds", declare)])
   return (driver.stepped (driver.loop.invoke driver.handed { command := "declare-folds" })).1
+
+/-- The foldable range keyed `key` over the lines `first` to `last` of a
+text of `numbered` lines (three bytes a line), folded or not. -/
+def foldLines (key : String) (first last : Nat) (folded : Bool) : Foldable :=
+  { start := 3 * first, stop := 3 * last + 2, key, text := s!"[{key}]", folded }
 
 /-- Whether each foldable range of the buffer of view 0 of `driver` is
 folded, in order. -/

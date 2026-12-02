@@ -34,9 +34,23 @@ This module is plain data and the pure functions over it:
   counting a shown fold as one row (evil's `j` and `k`, the follow's range);
   `Fold.startsAt` is the shown fold a row starts; `Fold.cover` the shown
   fold that holds a row (a selection end widened over a fold).
-- **Which range a toggle acts on** (`Fold.toggleTarget`), from the ranges
-  whose covered rows hold the cursor's row: the outermost folded one is
-  unfolded, and with none folded the innermost one is folded.
+- **Which range open, close and toggle act on**, from the ranges whose
+  covered rows hold the cursor's row, outermost first: an open
+  (`Fold.openTarget`) unfolds the outermost folded one; a close
+  (`Fold.closeTarget`) folds the innermost unfolded one outside the
+  outermost folded one (so a close on a closed fold closes the one around
+  it), or the innermost of all when none is folded, and does nothing when
+  the outermost is folded; a toggle (`Fold.toggleTarget`) is the open when
+  there is one, and otherwise the close.
+- **The next and the previous fold** (`Fold.nextStart`,
+  `Fold.previousEnd`, evil's `z j` and `z k`) count each range whose first
+  row no other shown fold covers (`Fold.counted`): a closed fold is one,
+  the ranges inside it skipped, and an open fold's nested ranges count.
+  The next is the least first row past the row, or past the end of the
+  shown fold holding it; the previous the greatest last row before the row,
+  or before the start of the shown fold holding it, shown as the first row
+  of the shown fold holding that row. A count repeats the step, stopping at
+  the last one found.
 - `Folds.modeName` is the name of the folds mode here, beside the data, so
   the registry can put that mode's keymaps in a buffer with foldable ranges
   without importing the mode (`Editor/Config/Registry.lean`, `activeMaps`).
@@ -178,14 +192,81 @@ def Fold.stepRows (shown : Array Fold.Covered) (row count last : Nat) (down : Bo
         if 0 < edge then land (edge - 1) else here)
     (land row)
 
-/-- The range a toggle at `row` acts on and the state it gives it: of the
-ranges of `covered` whose rows hold `row`, the outermost folded one is
-unfolded, and with none folded the innermost one is folded; `none` when no
-range holds `row`. -/
-def Fold.toggleTarget (covered : Array Fold.Covered) (row : Nat) : Option (String × Bool) :=
+/-- The key of the range an open at `row` unfolds: the outermost folded one
+of the ranges of `covered` whose rows hold `row`; `none` when none of them
+is folded. -/
+def Fold.openTarget (covered : Array Fold.Covered) (row : Nat) : Option String :=
+  ((Fold.covering covered row).find? (·.1.folded)).map (·.1.key)
+
+/-- The key of the range a close at `row` folds: of the ranges of `covered`
+whose rows hold `row`, outermost first, the innermost one outside the
+outermost folded one, or the innermost of all when none is folded; `none`
+when the outermost is folded or no range holds `row`. -/
+def Fold.closeTarget (covered : Array Fold.Covered) (row : Nat) : Option String :=
   let here := Fold.covering covered row
-  match here.find? (·.1.folded) with
-  | some (range, _) => some (range.key, false)
-  | none => here.back?.map fun (range, _) => (range.key, true)
+  let outside := here.takeWhile fun (range, _) => !range.folded
+  outside.back?.map (·.1.key)
+
+/-- The range a toggle at `row` acts on and the state it gives it: the
+range an open unfolds when there is one (`Fold.openTarget`), and otherwise
+the range a close folds (`Fold.closeTarget`), which is then the innermost
+of those whose rows hold `row`; `none` when no range holds `row`. -/
+def Fold.toggleTarget (covered : Array Fold.Covered) (row : Nat) : Option (String × Bool) :=
+  (Fold.openTarget covered row).map (·, false) <|> (Fold.closeTarget covered row).map (·, true)
+
+/-- The ranges of `covered` a move to the next or previous fold counts: each
+whose first row no shown fold other than itself covers, so a closed fold
+counts as one and the ranges inside it are skipped. -/
+def Fold.counted (covered : Array Fold.Covered) : Array Fold.Covered :=
+  let shown := Fold.shown covered
+  covered.filter fun (range, first, _) =>
+    match Fold.cover shown first with
+    | some (fold, _) => fold.key == range.key
+    | none => true
+
+/-- `step` repeated `count` times from `row`, stopping at the last row a
+step found; `none` when the first step finds none. It stops at the first
+step that finds none, so a count far past the folds costs no more than the
+folds. -/
+def Fold.repeatStep (step : Nat → Option Nat) (row : Nat) : Nat → Option Nat
+  | 0 => none
+  | count + 1 =>
+    match step row with
+    | none => none
+    | some next => some ((Fold.repeatStep step next count).getD next)
+
+/-- The first row of the `count`th next fold from `row`: each step goes to
+the least first row of a counted range (`Fold.counted`) past `row`, or past
+the last row of the shown fold that holds `row`. A count past the last fold
+stops at the last one found; `none` when there is no next fold. -/
+def Fold.nextStart (covered : Array Fold.Covered) (row count : Nat) : Option Nat :=
+  let shown := Fold.shown covered
+  let starts := (Fold.counted covered).map (·.2.1)
+  Fold.repeatStep
+    (fun row =>
+      let here := ((Fold.cover shown row).map (·.2.2)).getD row
+      starts.foldl
+        (fun best first => if here < first then some ((best.map (min first)).getD first) else best)
+        none)
+    row count
+
+/-- The row the `count`th previous fold's end is shown on from `row`: each
+step goes to the greatest last row of a counted range (`Fold.counted`)
+before `row`, or before the first row of the shown fold that holds `row`,
+and lands on the first row of the shown fold that holds that row when one
+does. A count past the first fold stops at the last one found; `none` when
+there is no previous fold. -/
+def Fold.previousEnd (covered : Array Fold.Covered) (row count : Nat) : Option Nat :=
+  let shown := Fold.shown covered
+  let ends := (Fold.counted covered).map (·.2.2)
+  Fold.repeatStep
+    (fun row =>
+      let here := ((Fold.cover shown row).map (·.2.1)).getD row
+      let found :=
+        ends.foldl
+          (fun best last => if last < here then some ((best.map (max last)).getD last) else best)
+          none
+      found.map fun last => ((Fold.cover shown last).map (·.2.1)).getD last)
+    row count
 
 end Editor

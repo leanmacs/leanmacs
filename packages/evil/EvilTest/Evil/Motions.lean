@@ -667,371 +667,419 @@ def screenMotionChecks : List Check :=
                   (headAnchor driver (typed.replace "g " "")).map (·.1) &&
                 (headAnchor driver typed).map (·.1) != some 9 }]
 
+/-- The ranges of the fold motion checks over `numbered 15`: `A` over lines
+2 to 4 and `B` over line 3, open; `C` over lines 7 to 9, closed, and `D`
+over line 8 inside it, closed; `E` over lines 11 to 12, open. -/
+def foldMotionRanges : Array Foldable :=
+  #[foldLines "A" 2 4 false, foldLines "B" 3 3 false, foldLines "C" 7 9 true,
+    foldLines "D" 8 8 true, foldLines "E" 11 12 false]
+
+/-- The checks of `z j` and `z k` (`fold-next`, `fold-previous`), each
+written by hand from Vim 9.1's `:help zj` and `:help zk`: a closed fold
+counts as one, the ranges inside it skipped. -/
+def foldMotionChecks : List Check :=
+  let fifteen := numbered 15
+  let after (head : Nat) (typed : String) (folds : Array Foldable := foldMotionRanges) :
+    Option (String × List Bool × String) :=
+    (foldedEvilDriver (withBar fifteen head) folds).bind fun driver =>
+      let fed := evilFed driver typed
+      (evilFolded fed).map (evilShown fed, ·, fed.loop.state.echo)
+  let unchanged := foldMotionRanges.toList.map (·.folded)
+  let at_ (head : Nat) : Option (String × List Bool × String) :=
+    some (withBar fifteen head, unchanged, "")
+  [{  name :=
+        "z j goes to the start of the next fold: into an open fold's nested one, onto a closed fold's placeholder, past the ranges inside a closed fold, and at the last fold it stays and says nothing; a count repeats it, stopping at the last fold found; none unfolds"
+      run :=
+        pure <|
+          after 0 "z j" == at_ 6 && after 0 "z j z j" == at_ 9 && after 0 "z j z j z j" == at_ 21 &&
+            after 0 "z j z j z j z j" == at_ 33 &&
+            after 0 "z j z j z j z j z j" == at_ 33 &&
+            after 0 "3 z j" == at_ 21 &&
+            after 0 "9 z j" == at_ 33 &&
+            after 1 "z j" == at_ 6 },
+    { name :=
+        "z k goes to the end of the previous fold, a closed fold's end shown on its placeholder; from inside a closed fold it counts from its start; at the first fold it stays; a count repeats it"
+      run :=
+        pure <|
+          after 39 "z k" == at_ 36 && after 33 "z k" == at_ 21 && after 24 "z k" == at_ 12 &&
+            after 12 "z k" == at_ 9 &&
+            after 6 "z k" == at_ 6 &&
+            after 30 "2 z k" == at_ 12 },
+    { name := "in a buffer with no foldable range z j and z k stay where they are and say nothing"
+      run :=
+        pure <|
+          after 9 "z j" #[] == some (withBar fifteen 9, [], "") &&
+            after 9 "z k" #[] == some (withBar fifteen 9, [], "") },
+    { name := "z j keeps no wanted column: z j j from a line's second cell goes to the first column"
+      run := pure (after 1 "z j j" == at_ 9) }]
+
 /-- The checks of evil's motions (`Evil.lean`, `Evil/Motions.lean`)
 on the loop's driver over the editor's models, under the Vim scheme that
 ships with the commands compiled code registers for evil: a motion's key
 is pressed in a text with the cursor written into it, and each expected
 text is written by hand from Vim's documented behaviour, case by case. -/
 def evilMotionChecks : List Check :=
-  [{    name :=
-          "in a buffer whose rows 2 to 4 are a folded range, j from row 1 lands on the fold's start in one step and a second j on row 5 at the column it aimed for, k mirrors this, 3 j counts the fold as one line, j on a fold that reaches the last line fails, and none of them unfolds it"
-        run :=
-          pure <|
-            let rows := "ab0\nab1\nab2\nab3\nab4\nab5\nab6"
-            let middle : Foldable :=
-              { start := 8, stop := 19, key := "f", text := "[2-4]", folded := true }
-            let last : Foldable :=
-              { start := 16, stop := 27, key := "f", text := "[4-6]", folded := true }
-            let after (fixture keys : String) (fold : Foldable := middle) :
-              Option (String × List Bool) :=
-              (foldedEvilDriver fixture #[fold]).bind fun driver =>
-                let fed := evilFed driver keys
-                (evilFolded fed).map (evilShown fed, ·)
-            let at_ (head : Nat) : String := withBar rows head
-            after (at_ 5) "j" == some (at_ 8, [true]) &&
-              after (at_ 5) "j j" == some (at_ 21, [true]) &&
-              after (at_ 21) "k" == some (at_ 8, [true]) &&
-              after (at_ 21) "k k" == some (at_ 5, [true]) &&
-              after (at_ 5) "3 j" == some (at_ 25, [true]) &&
-              after (at_ 13) "j" last == some (at_ 16, [true]) &&
-              after (at_ 13) "j j" last == some (at_ 16, [true]) },
-      { name :=
-          "% goes from the first bracket of the line at or after the cursor to its partner, across lines, both ways, counting only brackets of its escapedness, and does not move with no bracket on the line or no partner; N% goes to the first non-blank of the line N percent into the text, and above 100 does not move; brackets Vim guesses are quoted are passed over, as its default cpoptions has it; /* */ is not matched, a recorded departure"
-        run := evilRows percentRows },
-      { name :=
-          "h and l move by cells and stay on the line: with no count one cell, with a count that many, as far as the line allows; neither leaves an empty line, the empty text or the line of a text that is one line feed, and l does not go onto the line break"
-        run := evilRows leftRightRows },
-      { name :=
-          "w goes to the start of the next word, b to the start of the word before and e to the end of the next, a word being a run of word characters or a run of punctuation: each with a count repeats, and one past the text goes as far as there is a word; an empty line stops w and b and not e; where there is no word further on, w and e rest on the last character"
-        run := evilRows wordRows },
-      { name :=
-          "W, B and E go as w, b and e do, by runs of characters that are not blank: with no count, with a count of 1, with a count inside the text, and with one past it, which goes as far as there is such a run"
-        run := evilRows bigWordRows },
-      { name :=
-          "0 goes to the line's start and ^ to its first character that is not a blank, each whatever count was typed, and on a line of blanks only ^ rests on the last blank; $ goes to the last character of the line, or with a count of the line that many lines less one below, of the last line when the text has fewer, and does not move from the last line with a count above 1; none leaves an empty line"
-        run := evilRows lineRows },
-      { name :=
-          "j and k go one line down and up by lines of the text, or with a count that many, and stop at the last line and at the first; on a shorter line the cursor is on its last character, and on an empty line on its line break; the last line of a text that ends in a line feed is the line before its end; the column they aim for is the cursor's counted in cells, not in bytes, so a character of two bytes before the cursor is one column"
-        run := evilRows verticalRows },
-      { name :=
-          "j and k keep the column they aim for: j then k across a shorter line returns to the column it started in, and so does j twice across an empty line; an h or an l that cannot move keeps it, a motion along the line that moves keeps none, and after $ they stay at line ends; the column kept is counted in cells, not in bytes, so with a character of two bytes before the cursor j then k still returns to it"
-        run := evilRows wantedRows },
-      { name :=
-          "gg goes to the first line and G to the last, or with a count each to the line of that number, the last line when the text has fewer, and to that line's first character that is not a blank; the last line of a text that ends in a line feed is the line before its end; neither keeps a wanted column"
-        run := evilRows toLineRows },
-      { name :=
-          "ge goes back to the end of the word before and gE to the end of the WORD before, with a count repeating, and one past the text going to its start; an empty line stops them and a line of blanks only does not; at the text's start they do not move"
-        run := evilRows wordEndBackwardRows },
-      { name :=
-          "g_ goes to the line's last character that is not a blank, or with a count of the line that many lines less one below, of the last line when the text has fewer, and to the line's start on a line of blanks only; it does not move from the last line with a count above 1, and keeps no wanted column"
-        run := evilRows lastNonBlankRows },
-      { name :=
-          "+ and RET go to the first character that is not a blank of the line below, - of the line above and _ of this line, with a count that many lines (that many less one for _), stopped at the last line and the first; + and - do not move with no line to go to, nor _ with a count above 1 on the last line; none keeps a wanted column"
-        run := evilRows lineFirstNonBlankRows },
-      { name :=
-          "| goes to the column a count names, from 1, of the line, its first with no count, and where the line's content ends when it is shorter; a column is a cell, so a character of several bytes and a tab are one column each"
-        run := evilRows columnRows },
-      { name :=
-          "in a buffer whose rows 2 to 4 are a folded range, + from row 1 lands on the fold's start and a second + on row 5's first non-blank, - mirrors this, 2 + counts the fold as one line, 2 _ lands on the fold's start, and none of them unfolds it"
-        run :=
-          pure <|
-            let rows := "ab0\nab1\nab2\nab3\nab4\n  ab5\nab6"
-            let middle : Foldable :=
-              { start := 8, stop := 19, key := "f", text := "[2-4]", folded := true }
-            let after (fixture keys : String) : Option (String × List Bool) :=
-              (foldedEvilDriver fixture #[middle]).bind fun driver =>
-                let fed := evilFed driver keys
-                (evilFolded fed).map (evilShown fed, ·)
-            let at_ (head : Nat) : String := withBar rows head
-            after (at_ 5) "+" == some (at_ 8, [true]) &&
-              after (at_ 5) "+ +" == some (at_ 22, [true]) &&
-              after (at_ 5) "RET RET" == some (at_ 22, [true]) &&
-              after (at_ 23) "-" == some (at_ 8, [true]) &&
-              after (at_ 23) "- -" == some (at_ 4, [true]) &&
-              after (at_ 5) "2 +" == some (at_ 22, [true]) &&
-              after (at_ 23) "2 -" == some (at_ 4, [true]) &&
-              after (at_ 5) "2 _" == some (at_ 8, [true]) },
-      { name :=
-          "} and { go to the blank row after and before the paragraph, a count that many, past the text to its last character or start without failing, a row of only blanks a boundary; on the last character and at the start they fail and stay; neither keeps a wanted column"
-        run := evilRows paragraphRows },
-      { name :=
-          ") and ( go to the start of the next sentence and of this one or the one before: after . ! or ? with any closing ) ] \" ' and white or the line's end, or at an empty or blank row, a count that many, past the text without failing; at the start and on the last character they fail and stay"
-        run := evilRows sentenceRows },
-      { name :=
-          "] ] and [ [ go to the first non-blank of the next and previous row whose first cell is {, a count that many, past the text to the last line or the start without failing; on the last character and at the start they fail and stay"
-        run := evilRows sectionRows },
-      { name :=
-          "from an empty line every motion key leaves the cursor where Vim's does: h, l, 0, ^, $, g_, _ and | where it is, the others on the line they lead to"
-        run := evilRows emptyLineRows },
-      { name :=
-          "from the last character of the text, with a final line feed and with none, every motion key leaves the cursor where Vim's does, with a count as with none: a motion that would leave the text does not move, and the cursor is never past the last character"
-        run := evilRows (lastCharacterRows "" ++ lastCharacterRows "\n") },
-      { name :=
-          "every key the default tables bind to a motion has a motion of its name in the vocabulary: pressed in a text of three lines, a motion that takes a character with one, none says it has no such motion, and none but the searches and the marks says anything in the echo area (a search says its warning or its error: n and N with no last search, and * on the one occurrence of its word; a mark that is not set says so)"
-        run := do
-          let said :=
-            Vim.Default.motions.filterMap fun (typed, bound) =>
-              let typed :=
-                match bound with
-                | .charMotion _ => typed ++ " a"
-                | .promptMotion .. => typed ++ " e f RET"
-                | _ => typed
-              let name :=
-                match bound with
-                | .motion name | .charMotion name | .promptMotion name _ => name
-                | _ => ""
-              let searches := name.startsWith "search" || name.startsWith "word-search"
-              let marks := name == Evil.markExact.name || name == Evil.markLine.name
-              match evilDriver "ab cd\ne|f gh\nij kl" with
-              | none => some s!"{typed}: no driver"
+  [{      name :=
+            "in a buffer whose rows 2 to 4 are a folded range, j from row 1 lands on the fold's start in one step and a second j on row 5 at the column it aimed for, k mirrors this, 3 j counts the fold as one line, j on a fold that reaches the last line fails, and none of them unfolds it"
+          run :=
+            pure <|
+              let rows := "ab0\nab1\nab2\nab3\nab4\nab5\nab6"
+              let middle : Foldable :=
+                { start := 8, stop := 19, key := "f", text := "[2-4]", folded := true }
+              let last : Foldable :=
+                { start := 16, stop := 27, key := "f", text := "[4-6]", folded := true }
+              let after (fixture keys : String) (fold : Foldable := middle) :
+                Option (String × List Bool) :=
+                (foldedEvilDriver fixture #[fold]).bind fun driver =>
+                  let fed := evilFed driver keys
+                  (evilFolded fed).map (evilShown fed, ·)
+              let at_ (head : Nat) : String := withBar rows head
+              after (at_ 5) "j" == some (at_ 8, [true]) &&
+                after (at_ 5) "j j" == some (at_ 21, [true]) &&
+                after (at_ 21) "k" == some (at_ 8, [true]) &&
+                after (at_ 21) "k k" == some (at_ 5, [true]) &&
+                after (at_ 5) "3 j" == some (at_ 25, [true]) &&
+                after (at_ 13) "j" last == some (at_ 16, [true]) &&
+                after (at_ 13) "j j" last == some (at_ 16, [true]) },
+        { name :=
+            "% goes from the first bracket of the line at or after the cursor to its partner, across lines, both ways, counting only brackets of its escapedness, and does not move with no bracket on the line or no partner; N% goes to the first non-blank of the line N percent into the text, and above 100 does not move; brackets Vim guesses are quoted are passed over, as its default cpoptions has it; /* */ is not matched, a recorded departure"
+          run := evilRows percentRows },
+        { name :=
+            "h and l move by cells and stay on the line: with no count one cell, with a count that many, as far as the line allows; neither leaves an empty line, the empty text or the line of a text that is one line feed, and l does not go onto the line break"
+          run := evilRows leftRightRows },
+        { name :=
+            "w goes to the start of the next word, b to the start of the word before and e to the end of the next, a word being a run of word characters or a run of punctuation: each with a count repeats, and one past the text goes as far as there is a word; an empty line stops w and b and not e; where there is no word further on, w and e rest on the last character"
+          run := evilRows wordRows },
+        { name :=
+            "W, B and E go as w, b and e do, by runs of characters that are not blank: with no count, with a count of 1, with a count inside the text, and with one past it, which goes as far as there is such a run"
+          run := evilRows bigWordRows },
+        { name :=
+            "0 goes to the line's start and ^ to its first character that is not a blank, each whatever count was typed, and on a line of blanks only ^ rests on the last blank; $ goes to the last character of the line, or with a count of the line that many lines less one below, of the last line when the text has fewer, and does not move from the last line with a count above 1; none leaves an empty line"
+          run := evilRows lineRows },
+        { name :=
+            "j and k go one line down and up by lines of the text, or with a count that many, and stop at the last line and at the first; on a shorter line the cursor is on its last character, and on an empty line on its line break; the last line of a text that ends in a line feed is the line before its end; the column they aim for is the cursor's counted in cells, not in bytes, so a character of two bytes before the cursor is one column"
+          run := evilRows verticalRows },
+        { name :=
+            "j and k keep the column they aim for: j then k across a shorter line returns to the column it started in, and so does j twice across an empty line; an h or an l that cannot move keeps it, a motion along the line that moves keeps none, and after $ they stay at line ends; the column kept is counted in cells, not in bytes, so with a character of two bytes before the cursor j then k still returns to it"
+          run := evilRows wantedRows },
+        { name :=
+            "gg goes to the first line and G to the last, or with a count each to the line of that number, the last line when the text has fewer, and to that line's first character that is not a blank; the last line of a text that ends in a line feed is the line before its end; neither keeps a wanted column"
+          run := evilRows toLineRows },
+        { name :=
+            "ge goes back to the end of the word before and gE to the end of the WORD before, with a count repeating, and one past the text going to its start; an empty line stops them and a line of blanks only does not; at the text's start they do not move"
+          run := evilRows wordEndBackwardRows },
+        { name :=
+            "g_ goes to the line's last character that is not a blank, or with a count of the line that many lines less one below, of the last line when the text has fewer, and to the line's start on a line of blanks only; it does not move from the last line with a count above 1, and keeps no wanted column"
+          run := evilRows lastNonBlankRows },
+        { name :=
+            "+ and RET go to the first character that is not a blank of the line below, - of the line above and _ of this line, with a count that many lines (that many less one for _), stopped at the last line and the first; + and - do not move with no line to go to, nor _ with a count above 1 on the last line; none keeps a wanted column"
+          run := evilRows lineFirstNonBlankRows },
+        { name :=
+            "| goes to the column a count names, from 1, of the line, its first with no count, and where the line's content ends when it is shorter; a column is a cell, so a character of several bytes and a tab are one column each"
+          run := evilRows columnRows },
+        { name :=
+            "in a buffer whose rows 2 to 4 are a folded range, + from row 1 lands on the fold's start and a second + on row 5's first non-blank, - mirrors this, 2 + counts the fold as one line, 2 _ lands on the fold's start, and none of them unfolds it"
+          run :=
+            pure <|
+              let rows := "ab0\nab1\nab2\nab3\nab4\n  ab5\nab6"
+              let middle : Foldable :=
+                { start := 8, stop := 19, key := "f", text := "[2-4]", folded := true }
+              let after (fixture keys : String) : Option (String × List Bool) :=
+                (foldedEvilDriver fixture #[middle]).bind fun driver =>
+                  let fed := evilFed driver keys
+                  (evilFolded fed).map (evilShown fed, ·)
+              let at_ (head : Nat) : String := withBar rows head
+              after (at_ 5) "+" == some (at_ 8, [true]) &&
+                after (at_ 5) "+ +" == some (at_ 22, [true]) &&
+                after (at_ 5) "RET RET" == some (at_ 22, [true]) &&
+                after (at_ 23) "-" == some (at_ 8, [true]) &&
+                after (at_ 23) "- -" == some (at_ 4, [true]) &&
+                after (at_ 5) "2 +" == some (at_ 22, [true]) &&
+                after (at_ 23) "2 -" == some (at_ 4, [true]) &&
+                after (at_ 5) "2 _" == some (at_ 8, [true]) },
+        { name :=
+            "} and { go to the blank row after and before the paragraph, a count that many, past the text to its last character or start without failing, a row of only blanks a boundary; on the last character and at the start they fail and stay; neither keeps a wanted column"
+          run := evilRows paragraphRows },
+        { name :=
+            ") and ( go to the start of the next sentence and of this one or the one before: after . ! or ? with any closing ) ] \" ' and white or the line's end, or at an empty or blank row, a count that many, past the text without failing; at the start and on the last character they fail and stay"
+          run := evilRows sentenceRows },
+        { name :=
+            "] ] and [ [ go to the first non-blank of the next and previous row whose first cell is {, a count that many, past the text to the last line or the start without failing; on the last character and at the start they fail and stay"
+          run := evilRows sectionRows },
+        { name :=
+            "from an empty line every motion key leaves the cursor where Vim's does: h, l, 0, ^, $, g_, _ and | where it is, the others on the line they lead to"
+          run := evilRows emptyLineRows },
+        { name :=
+            "from the last character of the text, with a final line feed and with none, every motion key leaves the cursor where Vim's does, with a count as with none: a motion that would leave the text does not move, and the cursor is never past the last character"
+          run := evilRows (lastCharacterRows "" ++ lastCharacterRows "\n") },
+        { name :=
+            "every key the default tables bind to a motion has a motion of its name in the vocabulary: pressed in a text of three lines, a motion that takes a character with one, none says it has no such motion, and none but the searches and the marks says anything in the echo area (a search says its warning or its error: n and N with no last search, and * on the one occurrence of its word; a mark that is not set says so)"
+          run := do
+            let said :=
+              Vim.Default.motions.filterMap fun (typed, bound) =>
+                let typed :=
+                  match bound with
+                  | .charMotion _ => typed ++ " a"
+                  | .promptMotion .. => typed ++ " e f RET"
+                  | _ => typed
+                let name :=
+                  match bound with
+                  | .motion name | .charMotion name | .promptMotion name _ => name
+                  | _ => ""
+                let searches := name.startsWith "search" || name.startsWith "word-search"
+                let marks := name == Evil.markExact.name || name == Evil.markLine.name
+                match evilDriver "ab cd\ne|f gh\nij kl" with
+                | none => some s!"{typed}: no driver"
+                | some driver =>
+                  let echo := (evilFed driver typed).loop.state.echo
+                  if
+                      echo.isEmpty || searches && echo != Evil.noSuchMotion name ||
+                        marks && echo == Evil.markNotSet then
+                    none
+                  else some s!"{typed} said {repr echo}"
+            unless said.isEmpty do
+              throw (IO.userError ("; ".intercalate said))
+            return !Vim.Default.motions.isEmpty },
+        { name :=
+            "after j the window keeps the column the cursor started in, with the offset the cursor rests at; after $ it keeps the line's end; after w it keeps none"
+          run :=
+            pure <|
+              match evilDriver "abc|d\nx\nabcd" with
+              | none => false
               | some driver =>
-                let echo := (evilFed driver typed).loop.state.echo
-                if
-                    echo.isEmpty || searches && echo != Evil.noSuchMotion name ||
-                      marks && echo == Evil.markNotSet then
-                  none
-                else some s!"{typed} said {repr echo}"
-          unless said.isEmpty do
-            throw (IO.userError ("; ".intercalate said))
-          return !Vim.Default.motions.isEmpty },
-      { name :=
-          "after j the window keeps the column the cursor started in, with the offset the cursor rests at; after $ it keeps the line's end; after w it keeps none"
-        run :=
-          pure <|
-            match evilDriver "abc|d\nx\nabcd" with
-            | none => false
-            | some driver =>
-              let wanted (driver : EvilDriver) : Option (Option Window.Wanted) :=
-                (driver.loop.state.window? ⟨0⟩).map (·.wanted)
-              let down := evilFed driver "j"
-              let ended := evilFed down "j $"
-              wanted driver == some none && wanted down == (keptFrom "abc|d\nx\nabcd" 5).map some &&
-                evilShown down == "abcd\n|x\nabcd" &&
-                wanted ended == some (some { column := .lineEnd, head := 10 }) &&
-                evilShown ended == "abcd\nx\nabc|d" &&
-                wanted (evilFed down "w") == some none },
-      { name :=
-          "a kept column holds only while the cursor is where it was kept: once a command written here has placed the cursor elsewhere, the next j aims for the cursor's own column"
-        run :=
-          pure <|
-            let place : Dispatched := fun call => do
-              call.target.select { ranges := #[⟨5, 5⟩], shape := .inclusive }
+                let wanted (driver : EvilDriver) : Option (Option Window.Wanted) :=
+                  (driver.loop.state.window? ⟨0⟩).map (·.wanted)
+                let down := evilFed driver "j"
+                let ended := evilFed down "j $"
+                wanted driver == some none &&
+                  wanted down == (keptFrom "abc|d\nx\nabcd" 5).map some &&
+                  evilShown down == "abcd\n|x\nabcd" &&
+                  wanted ended == some (some { column := .lineEnd, head := 10 }) &&
+                  evilShown ended == "abcd\nx\nabc|d" &&
+                  wanted (evilFed down "w") == some none },
+        { name :=
+            "a kept column holds only while the cursor is where it was kept: once a command written here has placed the cursor elsewhere, the next j aims for the cursor's own column"
+          run :=
+            pure <|
+              let place : Dispatched := fun call => do
+                call.target.select { ranges := #[⟨5, 5⟩], shape := .inclusive }
+                return none
+              match evilDriver "abc|d\nxyz\nabcd" (evilHanded (commands := [("place", place)])) with
+              | none => false
+              | some driver =>
+                let down := evilFed driver "j"
+                let (placed, _) := down.stepped (down.loop.runNamed down.handed "place")
+                evilShown down == "abcd\nxy|z\nabcd" &&
+                  evilShown (evilFed down "j") == "abcd\nxyz\nabc|d" &&
+                  evilShown placed == "abcd\n|xyz\nabcd" &&
+                  (placed.loop.state.window? ⟨0⟩).map (·.wanted) ==
+                    (keptFrom "abc|d\nxyz\nabcd" 7).map some &&
+                  evilShown (evilFed placed "j") == "abcd\nxyz\n|abcd" },
+        { name :=
+            "the move command reads the column the window keeps when it is called, not the one the window kept when its command was called, so a command written here that calls it twice with one call moves as two keys do: down and then down across a shorter line lands in the column it started in, and the window then keeps what it keeps after j and j; down and then up returns to where it started; and neither says anything"
+          run := do
+            let fixture := "abc|d\nx\nabcd"
+            let moving (names : List String) : Dispatched := fun call => do
+              for name in names do
+                Evil.move Evil.motions { call with arguments := [.str name] }
               return none
-            match evilDriver "abc|d\nxyz\nabcd" (evilHanded (commands := [("place", place)])) with
-            | none => false
-            | some driver =>
-              let down := evilFed driver "j"
-              let (placed, _) := down.stepped (down.loop.runNamed down.handed "place")
-              evilShown down == "abcd\nxy|z\nabcd" &&
-                evilShown (evilFed down "j") == "abcd\nxyz\nabc|d" &&
-                evilShown placed == "abcd\n|xyz\nabcd" &&
-                (placed.loop.state.window? ⟨0⟩).map (·.wanted) ==
-                  (keptFrom "abc|d\nxyz\nabcd" 7).map some &&
-                evilShown (evilFed placed "j") == "abcd\nxyz\n|abcd" },
-      { name :=
-          "the move command reads the column the window keeps when it is called, not the one the window kept when its command was called, so a command written here that calls it twice with one call moves as two keys do: down and then down across a shorter line lands in the column it started in, and the window then keeps what it keeps after j and j; down and then up returns to where it started; and neither says anything"
-        run := do
-          let fixture := "abc|d\nx\nabcd"
-          let moving (names : List String) : Dispatched := fun call => do
-            for name in names do
-              Evil.move Evil.motions { call with arguments := [.str name] }
-            return none
-          let handed :=
-            evilHanded (commands :=
-              [("down-down", moving [Evil.down.name, Evil.down.name]),
-                ("down-up", moving [Evil.down.name, Evil.up.name])])
-          let some driver := evilDriver fixture handed | throw (IO.userError "no driver")
-          let ran (name : String) : EvilDriver :=
-            (driver.stepped (driver.loop.runNamed driver.handed name)).1
-          let wanted (driver : EvilDriver) : Option (Option Window.Wanted) :=
-            (driver.loop.state.window? ⟨0⟩).map (·.wanted)
-          let twice := ran "down-down"
-          let back := ran "down-up"
-          let keyed := evilFed driver "j j"
-          unless evilShown twice == "abcd\nx\nabc|d" && evilShown back == fixture do
-            throw
-                (IO.userError
-                  s!"down and down left {repr (evilShown twice)}, down and up {repr (evilShown back)}")
-          return evilShown keyed == evilShown twice && wanted twice == wanted keyed &&
-              wanted twice == (keptFrom fixture 10).map some &&
-              twice.loop.state.echo.isEmpty &&
-              back.loop.state.echo.isEmpty },
-      { name :=
-          "j and k aim for a display column, where Vim's do: from the character after a tab they land at the tab stop's column, and from the character after a wide character two columns further in; where the column is inside a tab or a wide character they land on that character; j then k returns across a shorter line and across a line with a tab, a count aims for the same column, the head of a visual selection goes there, and after $ they rest on a line's last character past a tab"
-        run := evilRows displayColumnRows },
-      { name :=
-          "a departure from Vim, recorded in keymaps-and-modes.md under The wanted column: a cursor on a tab counts at the tab's first display column, and Vim's at its last, so from the tab j lands one column in, where Vim's lands seven in"
-        run := evilRows [("j", "a|\tb\n0123456789", "a\tb\n0|123456789")] },
-      { name :=
-          "j aims for the display column in a frame of no width and no height, where no view is laid out: from the character after a tab it lands at the tab stop's column"
-        run := do
-          let (contents, head) := barred "a\t|b\n0123456789"
-          let unsized : TextM EditorState := do
-            let state ← evilState contents head
-            return { state with frame := { state.frame with size := ⟨0, 0⟩ } }
-          let .ok driver :=
-            Loop.Driver.over evilHanded (fun _ => none) unsized
-              editorModel | throw (IO.userError "no driver")
-          let down := evilFed driver "j"
-          unless evilShown down == "a\tb\n01234567|89" do
-            throw (IO.userError s!"j left {repr (evilShown down)}")
-          return down.loop.state.frame.size == ⟨0, 0⟩ },
-      { name :=
-          "what j asks: handed a goal it makes one request fewer than handed no column, since it does not ask the display for the cursor's own x; where it cannot move, handed a goal, it asks the display nothing and makes no more requests than handed the line's end; and j and k leave no snapshot held"
-        run := do
-          let asked (fixture : String) (wanted : Option WantedColumn) : Option Nat :=
-            let (contents, head) := barred fixture
-            let program : EditorM Nat := do
-              let text ← createText contents
-              let before ← Watch.now
-              discard <| Evil.down.target text { head, view := ⟨0⟩, buffer := ⟨0⟩, wanted }
-              return (← Watch.now) - before
-            (program.runModel countingModel).1.toOption
-          -- How many snapshots the motion took: a released one keeps its slot.
-          let taken (fixture : String) (wanted : Option WantedColumn) : Option Nat :=
-            let (contents, head) := barred fixture
-            let program : EditorM Unit := do
-              discard <|
-                  Evil.down.target (← createText contents)
-                    { head, view := ⟨0⟩, buffer := ⟨0⟩, wanted }
-            let (ended, model) := program.runModel editorModel
-            ended.toOption.map fun _ => model.texts.snapshots.size
-          let some driver := evilDriver "a\t|b\nxy\n0123456789" | throw (IO.userError "no driver")
-          let moving := "a|b\ncd"
-          let stuck := "ab\nc|d"
-          let (some kept, some bare) :=
-            (asked moving (some (.goal 1)),
-              asked moving none) | throw (IO.userError "a motion was refused")
-          let (some stopped, some ended) :=
-            (asked stuck (some (.goal 1)),
-              asked stuck
-                (some .lineEnd)) | throw (IO.userError "a motion that cannot move was refused")
-          unless kept + 1 == bare && stopped ≤ ended do
-            throw
-                (IO.userError
-                  s!"{kept} requests with a goal, {bare} with none; {stopped} stuck with a goal, {ended} with the line's end")
-          -- The snapshots still held: the loop holds those of the scene it
-          -- published, as it does after a motion that asks the display nothing.
-          let held (typed : String) : Nat :=
-            ((evilFed driver typed).model.texts.snapshots.filterMap id).size
-          return taken stuck (some (.goal 1)) == some 0 &&
-              taken moving (some (.goal 1)) == some 1 &&
-              held "j j k" == held "0 0 0" },
-      { name :=
-          "a motion may ask the display: one written here, whose target is where the display puts the head one row down, moves the cursor there when the move command runs it over the vocabulary with it added, and says nothing"
-        run := do
-          let rowDown : Vocabulary.Motion :=
-            { name := "row-down"
-              target := fun text origin => do
-                let moved ←
-                  text.withSnapshot fun snapshot =>
-                      Display.linesFrom
-                        { snapshot, width := 640, position := origin.head, lines := 1,
-                          goal := none }
-                return { head := moved.position } }
-          let moving : Dispatched := fun call => do
-            Evil.move (Evil.motions.push rowDown) { call with arguments := [.str rowDown.name] }
-            return none
-          let some driver :=
-            evilDriver "ab|cd\nwxyz"
-              (evilHanded (commands := [("row-down", moving)])) | throw (IO.userError "no driver")
-          let (ran, _) := driver.stepped (driver.loop.runNamed driver.handed "row-down")
-          unless evilShown ran == "abcd\nwx|yz" do
-            throw (IO.userError s!"the motion left {repr (evilShown ran)}")
-          return ran.loop.state.echo.isEmpty },
-      { name :=
-          "a move by a name the vocabulary has no motion of says so in the echo area, the name and then no such motion, and leaves the cursor where it was"
-        run :=
-          pure <|
-            match evilDriver "a|bc" with
-            | none => false
-            | some driver =>
-              let (driver, _) :=
-                driver.stepped
-                  (driver.loop.invoke driver.handed
-                    { command := Vim.moveCommand, arguments := [.str "nowhere", .nat 0] })
-              driver.loop.state.echo == "nowhere: no such motion" && evilShown driver == "a|bc" },
-      { name :=
-          "the move command run by its name, which hands it no argument, says that no motion was named and what it expects, which is not what it says of a name the vocabulary has no motion of, and leaves the cursor where it was"
-        run := do
-          let some driver := evilDriver "a|bc" | throw (IO.userError "no driver")
-          let (ran, _) := driver.stepped (driver.loop.runNamed driver.handed Vim.moveCommand)
-          let echo := ran.loop.state.echo
-          unless
-            echo == "move: no motion named (expects a motion's name, then an optional count)" do
-            throw (IO.userError s!"the echo area says {repr echo}")
-          return echo != Evil.noSuchMotion "" && evilShown ran == "a|bc" },
-      { name :=
-          "the move command called with a motion's name and no count after it moves with no count: every motion of the vocabulary, from the middle of a text of three lines, leaves the cursor where it leaves it when the count is 0, which is how a key with no count calls it, and says the same, which is nothing but for the searches and the marks, which with no mark named say so; by the name of the motion one cell on it goes where l does"
-        run := do
-          let here := "ab cd\ne|f gh\nij kl"
-          let wrong :=
-            Evil.motions.toList.filterMap fun motion =>
-              let alone := evilMoved here [.str motion.name]
-              let counted := evilMoved here [.str motion.name, .nat 0]
-              -- A search says its warning or its error, the same with no count
-              -- and with the count 0; every other motion says nothing.
-              let searches :=
-                motion.name.startsWith "search" || motion.name.startsWith "word-search"
-              let marks := motion.name == Evil.markExact.name || motion.name == Evil.markLine.name
-              if
-                  alone.isSome && alone == counted &&
-                    (searches || marks && alone.map (·.2) == some Evil.unknownMark ||
-                      alone.map (·.2) == some "") then
-                none
-              else
-                some s!"{motion.name} alone left {repr alone}, and with the count 0 {repr counted}"
-          unless wrong.isEmpty do
-            throw (IO.userError ("; ".intercalate wrong))
-          return !Evil.motions.isEmpty &&
-              evilMoved "a|bc" [.str Evil.right.name] == some ("ab|c", "") &&
-              evilKeys "a|bc" "l" == "ab|c" },
-      { name :=
-          "the move command called with a first argument that is not a string says that no motion was named, as it does handed no argument, and leaves the cursor where it was: a number alone, and a number before a motion's name, which is not read as the name"
-        run :=
-          pure <|
-            !Evil.noMotionNamed.isEmpty &&
-              evilMoved "a|bc" [.nat 1] == some ("a|bc", Evil.noMotionNamed) &&
-              evilMoved "a|bc" [.nat 1, .str Evil.right.name] ==
-                some ("a|bc", Evil.noMotionNamed) &&
-              evilMoved "a|bc" [] == some ("a|bc", Evil.noMotionNamed) },
-      { name :=
-          "a motion is no step of the history: after it the buffer's tree has no node more and nothing pending, and the buffer is not modified"
-        run :=
-          pure <|
-            match evilDriver "a|bc" with
-            | none => false
-            | some driver =>
-              let moved := evilFed driver "l"
-              let seen (driver : EvilDriver) : Option (Nat × Bool × Bool) :=
-                (driver.loop.state.buffer? ⟨0⟩).map fun buffer =>
-                  (buffer.history.nodes.size, buffer.history.pending, buffer.isModified)
-              evilShown moved == "ab|c" && seen moved == some (1, false, false) &&
-                seen driver == some (1, false, false) },
-      { name :=
-          "after every motion of the vocabulary, in normal state, from every position a cursor may rest at in each sample text, with no count and with counts of 1, 2 and 99, the selection is one cursor of normal state's shape, on a cell inside the text, or at 0 in the empty text, and never on the line break of a line that has content"
-        run := do
-          let mut wrong := #[]
-          for contents in sweepTexts do
-            let some moved :=
-              swept contents | throw (IO.userError s!"a move was refused in {repr contents}")
-            if moved.isEmpty then
-              throw (IO.userError s!"nothing was swept in {repr contents}")
-            for (name, count, position, selection) in moved do
-              let rests : Bool :=
-                match selection.ranges with
-                | #[range] =>
-                  range.anchor == range.head && selection.shape == .inclusive &&
-                    restsWell contents range.head
-                | _ => false
-              unless rests do
-                wrong :=
-                  wrong.push
-                    s!"{name} with {count} from {position} of {repr contents}: {repr selection}"
-          unless wrong.isEmpty do
-            throw (IO.userError ("; ".intercalate wrong.toList))
-          return !Evil.motions.isEmpty }] ++
-    screenMotionChecks
+            let handed :=
+              evilHanded (commands :=
+                [("down-down", moving [Evil.down.name, Evil.down.name]),
+                  ("down-up", moving [Evil.down.name, Evil.up.name])])
+            let some driver := evilDriver fixture handed | throw (IO.userError "no driver")
+            let ran (name : String) : EvilDriver :=
+              (driver.stepped (driver.loop.runNamed driver.handed name)).1
+            let wanted (driver : EvilDriver) : Option (Option Window.Wanted) :=
+              (driver.loop.state.window? ⟨0⟩).map (·.wanted)
+            let twice := ran "down-down"
+            let back := ran "down-up"
+            let keyed := evilFed driver "j j"
+            unless evilShown twice == "abcd\nx\nabc|d" && evilShown back == fixture do
+              throw
+                  (IO.userError
+                    s!"down and down left {repr (evilShown twice)}, down and up {repr (evilShown back)}")
+            return evilShown keyed == evilShown twice && wanted twice == wanted keyed &&
+                wanted twice == (keptFrom fixture 10).map some &&
+                twice.loop.state.echo.isEmpty &&
+                back.loop.state.echo.isEmpty },
+        { name :=
+            "j and k aim for a display column, where Vim's do: from the character after a tab they land at the tab stop's column, and from the character after a wide character two columns further in; where the column is inside a tab or a wide character they land on that character; j then k returns across a shorter line and across a line with a tab, a count aims for the same column, the head of a visual selection goes there, and after $ they rest on a line's last character past a tab"
+          run := evilRows displayColumnRows },
+        { name :=
+            "a departure from Vim, recorded in keymaps-and-modes.md under The wanted column: a cursor on a tab counts at the tab's first display column, and Vim's at its last, so from the tab j lands one column in, where Vim's lands seven in"
+          run := evilRows [("j", "a|\tb\n0123456789", "a\tb\n0|123456789")] },
+        { name :=
+            "j aims for the display column in a frame of no width and no height, where no view is laid out: from the character after a tab it lands at the tab stop's column"
+          run := do
+            let (contents, head) := barred "a\t|b\n0123456789"
+            let unsized : TextM EditorState := do
+              let state ← evilState contents head
+              return { state with frame := { state.frame with size := ⟨0, 0⟩ } }
+            let .ok driver :=
+              Loop.Driver.over evilHanded (fun _ => none) unsized
+                editorModel | throw (IO.userError "no driver")
+            let down := evilFed driver "j"
+            unless evilShown down == "a\tb\n01234567|89" do
+              throw (IO.userError s!"j left {repr (evilShown down)}")
+            return down.loop.state.frame.size == ⟨0, 0⟩ },
+        { name :=
+            "what j asks: handed a goal it makes one request fewer than handed no column, since it does not ask the display for the cursor's own x; where it cannot move, handed a goal, it asks the display nothing and makes no more requests than handed the line's end; and j and k leave no snapshot held"
+          run := do
+            let asked (fixture : String) (wanted : Option WantedColumn) : Option Nat :=
+              let (contents, head) := barred fixture
+              let program : EditorM Nat := do
+                let text ← createText contents
+                let before ← Watch.now
+                discard <| Evil.down.target text { head, view := ⟨0⟩, buffer := ⟨0⟩, wanted }
+                return (← Watch.now) - before
+              (program.runModel countingModel).1.toOption
+            -- How many snapshots the motion took: a released one keeps its slot.
+            let taken (fixture : String) (wanted : Option WantedColumn) : Option Nat :=
+              let (contents, head) := barred fixture
+              let program : EditorM Unit := do
+                discard <|
+                    Evil.down.target (← createText contents)
+                      { head, view := ⟨0⟩, buffer := ⟨0⟩, wanted }
+              let (ended, model) := program.runModel editorModel
+              ended.toOption.map fun _ => model.texts.snapshots.size
+            let some driver := evilDriver "a\t|b\nxy\n0123456789" | throw (IO.userError "no driver")
+            let moving := "a|b\ncd"
+            let stuck := "ab\nc|d"
+            let (some kept, some bare) :=
+              (asked moving (some (.goal 1)),
+                asked moving none) | throw (IO.userError "a motion was refused")
+            let (some stopped, some ended) :=
+              (asked stuck (some (.goal 1)),
+                asked stuck
+                  (some .lineEnd)) | throw (IO.userError "a motion that cannot move was refused")
+            unless kept + 1 == bare && stopped ≤ ended do
+              throw
+                  (IO.userError
+                    s!"{kept} requests with a goal, {bare} with none; {stopped} stuck with a goal, {ended} with the line's end")
+            -- The snapshots still held: the loop holds those of the scene it
+            -- published, as it does after a motion that asks the display nothing.
+            let held (typed : String) : Nat :=
+              ((evilFed driver typed).model.texts.snapshots.filterMap id).size
+            return taken stuck (some (.goal 1)) == some 0 &&
+                taken moving (some (.goal 1)) == some 1 &&
+                held "j j k" == held "0 0 0" },
+        { name :=
+            "a motion may ask the display: one written here, whose target is where the display puts the head one row down, moves the cursor there when the move command runs it over the vocabulary with it added, and says nothing"
+          run := do
+            let rowDown : Vocabulary.Motion :=
+              { name := "row-down"
+                target := fun text origin => do
+                  let moved ←
+                    text.withSnapshot fun snapshot =>
+                        Display.linesFrom
+                          { snapshot, width := 640, position := origin.head, lines := 1,
+                            goal := none }
+                  return { head := moved.position } }
+            let moving : Dispatched := fun call => do
+              Evil.move (Evil.motions.push rowDown) { call with arguments := [.str rowDown.name] }
+              return none
+            let some driver :=
+              evilDriver "ab|cd\nwxyz"
+                (evilHanded (commands := [("row-down", moving)])) | throw (IO.userError "no driver")
+            let (ran, _) := driver.stepped (driver.loop.runNamed driver.handed "row-down")
+            unless evilShown ran == "abcd\nwx|yz" do
+              throw (IO.userError s!"the motion left {repr (evilShown ran)}")
+            return ran.loop.state.echo.isEmpty },
+        { name :=
+            "a move by a name the vocabulary has no motion of says so in the echo area, the name and then no such motion, and leaves the cursor where it was"
+          run :=
+            pure <|
+              match evilDriver "a|bc" with
+              | none => false
+              | some driver =>
+                let (driver, _) :=
+                  driver.stepped
+                    (driver.loop.invoke driver.handed
+                      { command := Vim.moveCommand, arguments := [.str "nowhere", .nat 0] })
+                driver.loop.state.echo == "nowhere: no such motion" && evilShown driver == "a|bc" },
+        { name :=
+            "the move command run by its name, which hands it no argument, says that no motion was named and what it expects, which is not what it says of a name the vocabulary has no motion of, and leaves the cursor where it was"
+          run := do
+            let some driver := evilDriver "a|bc" | throw (IO.userError "no driver")
+            let (ran, _) := driver.stepped (driver.loop.runNamed driver.handed Vim.moveCommand)
+            let echo := ran.loop.state.echo
+            unless
+              echo == "move: no motion named (expects a motion's name, then an optional count)" do
+              throw (IO.userError s!"the echo area says {repr echo}")
+            return echo != Evil.noSuchMotion "" && evilShown ran == "a|bc" },
+        { name :=
+            "the move command called with a motion's name and no count after it moves with no count: every motion of the vocabulary, from the middle of a text of three lines, leaves the cursor where it leaves it when the count is 0, which is how a key with no count calls it, and says the same, which is nothing but for the searches and the marks, which with no mark named say so; by the name of the motion one cell on it goes where l does"
+          run := do
+            let here := "ab cd\ne|f gh\nij kl"
+            let wrong :=
+              Evil.motions.toList.filterMap fun motion =>
+                let alone := evilMoved here [.str motion.name]
+                let counted := evilMoved here [.str motion.name, .nat 0]
+                -- A search says its warning or its error, the same with no count
+                -- and with the count 0; every other motion says nothing.
+                let searches :=
+                  motion.name.startsWith "search" || motion.name.startsWith "word-search"
+                let marks := motion.name == Evil.markExact.name || motion.name == Evil.markLine.name
+                if
+                    alone.isSome && alone == counted &&
+                      (searches || marks && alone.map (·.2) == some Evil.unknownMark ||
+                        alone.map (·.2) == some "") then
+                  none
+                else
+                  some
+                    s!"{motion.name} alone left {repr alone}, and with the count 0 {repr counted}"
+            unless wrong.isEmpty do
+              throw (IO.userError ("; ".intercalate wrong))
+            return !Evil.motions.isEmpty &&
+                evilMoved "a|bc" [.str Evil.right.name] == some ("ab|c", "") &&
+                evilKeys "a|bc" "l" == "ab|c" },
+        { name :=
+            "the move command called with a first argument that is not a string says that no motion was named, as it does handed no argument, and leaves the cursor where it was: a number alone, and a number before a motion's name, which is not read as the name"
+          run :=
+            pure <|
+              !Evil.noMotionNamed.isEmpty &&
+                evilMoved "a|bc" [.nat 1] == some ("a|bc", Evil.noMotionNamed) &&
+                evilMoved "a|bc" [.nat 1, .str Evil.right.name] ==
+                  some ("a|bc", Evil.noMotionNamed) &&
+                evilMoved "a|bc" [] == some ("a|bc", Evil.noMotionNamed) },
+        { name :=
+            "a motion is no step of the history: after it the buffer's tree has no node more and nothing pending, and the buffer is not modified"
+          run :=
+            pure <|
+              match evilDriver "a|bc" with
+              | none => false
+              | some driver =>
+                let moved := evilFed driver "l"
+                let seen (driver : EvilDriver) : Option (Nat × Bool × Bool) :=
+                  (driver.loop.state.buffer? ⟨0⟩).map fun buffer =>
+                    (buffer.history.nodes.size, buffer.history.pending, buffer.isModified)
+                evilShown moved == "ab|c" && seen moved == some (1, false, false) &&
+                  seen driver == some (1, false, false) },
+        { name :=
+            "after every motion of the vocabulary, in normal state, from every position a cursor may rest at in each sample text, with no count and with counts of 1, 2 and 99, the selection is one cursor of normal state's shape, on a cell inside the text, or at 0 in the empty text, and never on the line break of a line that has content"
+          run := do
+            let mut wrong := #[]
+            for contents in sweepTexts do
+              let some moved :=
+                swept contents | throw (IO.userError s!"a move was refused in {repr contents}")
+              if moved.isEmpty then
+                throw (IO.userError s!"nothing was swept in {repr contents}")
+              for (name, count, position, selection) in moved do
+                let rests : Bool :=
+                  match selection.ranges with
+                  | #[range] =>
+                    range.anchor == range.head && selection.shape == .inclusive &&
+                      restsWell contents range.head
+                  | _ => false
+                unless rests do
+                  wrong :=
+                    wrong.push
+                      s!"{name} with {count} from {position} of {repr contents}: {repr selection}"
+            unless wrong.isEmpty do
+              throw (IO.userError ("; ".intercalate wrong.toList))
+            return !Evil.motions.isEmpty }] ++
+      screenMotionChecks ++ foldMotionChecks
 
 /-- The motion keys of the default tables that take the character the next
 key names (`Bound.charMotion`) as a find does: all but the two that go to a

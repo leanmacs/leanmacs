@@ -45,7 +45,7 @@ registers, undo and dot repeat, on the editor API:
 | A window's wanted column | `lean/Editor/State.lean` (`Window.wanted`), `lean/Editor/Api.lean` (`ViewId.setWanted`) |
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
-| Evil's forty-eight motions and their table | `packages/evil/Evil/Motions.lean` |
+| Evil's fifty motions and their table | `packages/evil/Evil/Motions.lean` |
 | The boundaries of paragraphs, sentences and sections that evil's motions and objects walk, and Vim's cursor steps | `packages/evil/Evil/Boundaries.lean` |
 | Evil's three operators and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
@@ -808,7 +808,7 @@ structure Vocabulary.Motion where
   it did not move: `l` at a line's last character answers the line break,
   which normal state's resting rule brings back. Only the command knows
   where the cursor came to rest.
-- **The table is compiled** (`Evil.motions`, forty-eight entries under the
+- **The table is compiled** (`Evil.motions`, fifty entries under the
   names the default tables bind; "Motions as built"). The move command is
   a function of the table it looks names up in (`Evil.move motions`), so
   the caller supplies the vocabulary. A name with no entry says
@@ -2434,7 +2434,7 @@ that has no tree, and the syntax tree port gains nothing.
 Status: built, by the command loop's phase 11
 (`packages/evil/Evil/Motions.lean`; pinned by `evilMotionChecks`).
 
-Forty-six motions are vocabulary entries, beside the two mark motions
+Forty-eight motions are vocabulary entries, beside the two mark motions
 ("The jump list and marks"). Twenty-two are composed from the
 text port's motion primitives ([text-and-display.md](text-and-display.md),
 "Motion primitives"), the six character finds walk the line's content
@@ -2444,8 +2444,9 @@ Vim's boundaries (`packages/evil/Evil/Boundaries.lean`, Vim 9.1's
 `findpar` and `findsent`) over the text port, and the five by the rows of
 the view, `H`, `M`, `L`, `gj` and `gk` (vim-motions phase 3), ask the
 display about the view they are made in, through its area
-(`Target.onArea`). What a count means, and what a motion does when it cannot go the
-whole way, is Vim's:
+(`Target.onArea`), and the two by folds, `zj` and `zk` (vim-motions phase 5),
+read the buffer's foldable ranges ("Fold keys as built"). What a count
+means, and what a motion does when it cannot go the whole way, is Vim's:
 
 | Key | Motion | Composed from | Count |
 |---|---|---|---|
@@ -2474,6 +2475,7 @@ whole way, is Vim's:
 | `] ]`, `[ [` | `section-forward`, `section-backward` | `findpar` over rows whose first cell is `{`, then the row's first non-blank; under an operator, the row's start. Exclusive, a jump | Repeats, stopped at the text's end or start |
 | `H`, `M`, `L` | `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor, a shown fold one row and a wrapped line as many as it wraps to, less the empty row after a final line feed; then the first non-blank of the row's line, not above the first row shown, or a fold's start. Line-wise, a jump | `H` and `L`: rows from the top and from the bottom, 1 with none, stopped at the rows shown. `M` (the middle row, the upper of two) ignores it. The row is no nearer an edge than the scroll margin in force, except at the text's start and end. Where the row continues a line that starts inside the top margin, the next line that starts below it, or the row's start where none does before the bottom margin. In a view not laid out, or that shows no row, they fail |
 | `g j`, `g k` | `next-visual-line`, `previous-visual-line` | The display's move query at the view's width, from the cursor, aiming for the wanted column's x ("The wanted column"); `j` and `k`'s target in a view not laid out or that shows no row. Exclusive | Display rows, a shown fold one row. Stopped at the last row and the first, the empty row after a final line feed no row; on the last row or the first they fail |
+| `z j`, `z k` | `fold-next`, `fold-previous` | The buffer's foldable ranges (`Fold.nextStart`, `Fold.previousEnd`, `lean/Editor/Fold.lean`): the start of the next fold's first line, or the start of the previous fold's last line, a closed fold one fold and the ranges inside it skipped, an open fold's nested ranges counted, and the previous fold's end on a closed fold its placeholder. Exclusive, no jump, no wanted column, nothing unfolded ("Fold keys as built") | Repeats; a count past the last fold stops at the last one found. With no fold to go to, and in a buffer with none, they fail where they are, saying nothing |
 
 **`H`, `M` and `L`** follow evil's `evil-window-top`, `-middle` and
 `-bottom`, which respect `scroll-margin`, and Vim's `H`, `M`, `L` with
@@ -3464,6 +3466,68 @@ Not built: `z^` and `z+`; `zh`, `zl` and horizontal wheel scrolling;
 `C-e` and `C-y` in insert state (Vim's copy from the line below and above); smooth scrolling, which would need an
 anchor finer than a row; `scrolljump` and `sidescroll`.
 
+### Fold keys as built
+
+Status: built, by the vim-motions roadmap's phase 5 (the commands in
+`lean/Editor/Folds.lean` over the lookups in `lean/Editor/Fold.lean`,
+registered by the package `fold-commands`; the keys in
+`packages/evil/Evil/Vim/Default.lean`'s `foldCommands` and, for `z j` and
+`z k`, the motions `fold-next` and `fold-previous` of
+`packages/evil/Evil/Motions.lean`; pinned by `ModelTest.foldChecks`,
+`foldOpenCloseChecks`, `FoldCommandsTest.foldCommandsChecks`,
+`EvilTest.foldMotionChecks` and `vimDefaultFoldChecks`). Which ranges a
+buffer can fold is its owner's ([text-and-display.md](text-and-display.md),
+"Folds, as built"); nothing derives folds for a plain file buffer yet, so
+there every key here answers that there is no fold.
+
+Each acts on the ranges whose rows hold the cursor's row, outermost first:
+
+| Key | Command | Acts on | State and cursor | Nothing to do | No range at the cursor |
+|---|---|---|---|---|---|
+| `z a` | `fold-toggle` | An open when one is folded, otherwise a close (`Fold.toggleTarget`) | As the open or the close | n/a | The buffer's own `toggle`, or `fold-toggle: no fold at the cursor` |
+| `z o` | `fold-open` | The outermost folded one (`Fold.openTarget`) | Unfolded; the cursor stays | Every one open: no change, nothing said | `fold-open: no fold at the cursor` |
+| `z c` | `fold-close` | The innermost open one outside the outermost folded one, or the innermost when none is folded (`Fold.closeTarget`), so `z c` on a closed fold closes the one round it | Folded; the cursor to its first line's start, its placeholder | The outermost folded: no change, nothing said | `fold-close: no fold at the cursor` |
+| `z R` | `fold-open-all` | Every range of the buffer | All unfolded; the cursor stays | | In a buffer with none: `fold-open-all: no fold in the buffer` |
+| `z M` | `fold-close-all` | Every range of the buffer | All folded; the cursor to the start of the shown fold that then holds its row, if one does | | In a buffer with none: `fold-close-all: no fold in the buffer` |
+
+None touches the text. `z j` and `z k` are motions ("Motions as built"):
+they count every range whose first line no other closed fold holds, so a
+closed fold is one and the ranges inside it are skipped, go to the start
+of the next fold's first line, or of the previous fold's last line, shown
+on the placeholder of the closed fold that holds it, and repeat a count,
+stopping at the last fold found. They are exclusive, so `d z j` from a
+line's start takes whole lines up to the fold, by the exclusive rule at a
+line's start (`:help exclusive-linewise`).
+
+**The binding route.** The core declares the five names (`Folds.names`)
+and holds every decision; the package `fold-commands` registers them; the
+Vim scheme binds `z a`, `z o`, `z c`, `z R` and `z M` to the names in
+normal state alone (`Vim.Default.foldCommands`), as it binds the window
+commands' names. They are not roles: a role has one key in a scheme (so
+`z a` could not share `toggle` with `TAB`), open and close have no second
+user in an unrelated mode ("Roles"), and a role key is live only where the
+folds mode is, where Vim's keys answer in every buffer. So `z a` reaches
+`fold-toggle` in every buffer, and in a list buffer with no foldable range
+falls through to its own `toggle`, as evil-collection's magit `za` toggles
+a section. With `fold-commands` left out the keys say there is no such
+command, as `C-w s` does without `window-commands`. `z` stays a prefix
+shared with `scrollCommands`.
+
+Recorded departures, each pinned by a check that shows the editor's
+behaviour:
+
+| | Vim, evil | Here |
+|---|---|---|
+| `z o`, `z c`, `z a` in a visual state | Vim acts on every fold in the selected lines | Unbound in the visual states: the `z` prefix resets |
+| A count before a fold command | `z o` opens that many levels; `z M` and `z R` set `foldlevel` | Ignored |
+| `z O`, `z C`, `z A`, `z r`, `z m` and the other fold keys (`z v`, `z x`, `z n`, `z N`, `z i`, `z d`, `z E`, `z f`, `z F`, `[z`, `]z`) | Built in Vim (evil binds `z O`, `z r`, `z m` among them) | Not built: nested levels and fold creation are later work |
+| `z j`, `z k` and the jump list | Vim's `foldMoveTo` sets the previous context mark | No jump: a jump here unfolds a folded range it lands in, which would defeat a closed fold counting as one, so `C-o` after one goes back past it |
+| `z k` onto a closed fold | Vim lands on the fold's last line, inside it, so `d z k` takes from that line | Lands on the fold's placeholder, its first line's start, where a cursor in a closed fold rests anyway, so `d z k` takes the fold whole |
+| The motion type of `z j` and `z k` under an operator | Vim leaves the operator's motion type as the last motion left it (charwise exclusive in a fresh one) | Always exclusive |
+
+Evil binds no `z j` or `z k`, so for those Vim 9.1 is the bar; evil's
+`z o`, `z c` and `z a` agree with the table above.
+
 ### Window commands as built
 
 Status: built, by window management's phases 2, 3 and 4
@@ -3969,7 +4033,7 @@ Which names have something behind them:
 
 | Names | State |
 |---|---|
-| The forty-four motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
+| The forty-six motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
 | `insert`, `append`, `insert-line-start`, `append-line-end`; `visual`, `visual-line`; `normal` | Built and registered (the `evil` package) |
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
@@ -3991,6 +4055,7 @@ Which names have something behind them:
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| The fold commands `foldCommands` names: `fold-toggle`, `fold-open`, `fold-close`, `fold-open-all`, `fold-close-all`, bound to `z a`, `z o`, `z c`, `z R` and `z M` | Built and registered (the `fold-commands` package, `packages/fold-commands/FoldCommands.lean`), under the names the core declares (`Folds.names`, `lean/Editor/Folds.lean`), which the table names; `fold-toggle` is also the folds mode's `toggle` role, on `TAB` ("Fold keys as built") |
 | `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
 | `wheel-scroll-down`, `wheel-scroll-up`, bound to `<WheelDown>` and `<WheelUp>` | Built and registered (the `evil` package, `packages/evil/Evil/Scroll.lean`; "Scrolling as built", "The wheel") |
 | The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
@@ -4190,7 +4255,11 @@ keymaps", "The links mode"). No other action has two unrelated users yet.
 `toggle` is also taken by the folds mode (`lean/Editor/Folds.lean`), whose
 keymaps go after the links mode's where a buffer has foldable ranges: there
 it folds or unfolds the section under the cursor, and off every range runs
-the buffer's own `toggle` ("Active keymaps", "The folds mode").
+the buffer's own `toggle` ("Active keymaps", "The folds mode"). Opening,
+closing, opening all and closing all folds are no roles: they have no
+second user in an unrelated mode, so the Vim scheme binds their names
+directly (`z o`, `z c`, `z R`, `z M`, and `z a` for `fold-toggle`; "Fold
+keys as built").
 
 **The rule for adding a role.** A role is a standard action that recurs,
 with one meaning, in modes that have nothing else in common. An action of
@@ -4719,8 +4788,11 @@ walked after the active ones ("Which keymaps a key is looked up in").
   A buffer with no foldable range, such as `version-control`'s status
   buffer, keeps its own `toggle`. acp's conversation declares each tool
   call a foldable range (agent-chat-interface phase 3), so `toggle` there
-  is this mode's and its major mode fills only `activate`. With the package
-  `fold-commands` left out it contributes nothing. Built by the rich text
+  is this mode's and its major mode fills only `activate`. `toggle` stays
+  the folds mode's only role; the Vim scheme's `z` fold keys are scheme
+  bindings of the core's fold names, which answer in every buffer ("Fold
+  keys as built"). With the package `fold-commands` left out it contributes
+  nothing. Built by the rich text
   display roadmap's phase 4.
 - **A prompt category's keymap comes first** for the open prompt's
   minibuffer view, when the prompt has a category

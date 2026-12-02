@@ -2743,13 +2743,24 @@ its own faces (`crates/editor-layout/src/folds.rs`, `src/query.rs`,
   at its start; off every range it runs the buffer's own `toggle`. Its
   keymaps go after the links mode's in a buffer with foldable ranges
   ([keymaps-and-modes.md](keymaps-and-modes.md), "Active keymaps").
-  Producers of folds are the rendered-markdown view (a fence, a section)
+  The package also registers `fold-open` and `fold-close`, which unfold
+  the outermost folded range at the cursor and fold the innermost open one
+  outside it (so a close on a closed fold closes the one round it), and
+  `fold-open-all` and `fold-close-all`, which unfold and fold every range
+  of the buffer (`Fold.openTarget`, `Fold.closeTarget`,
+  `lean/Editor/Folds.lean`); the Vim scheme binds them, with `fold-toggle`,
+  to `z o`, `z c`, `z R`, `z M` and `z a`, and its motions `z j` and `z k`
+  go to the next fold's start and the previous fold's end, stepping over a
+  closed fold as one and never unfolding (`Fold.nextStart`,
+  `Fold.previousEnd`; [keymaps-and-modes.md](keymaps-and-modes.md), "Fold
+  keys as built"). Producers of folds are the rendered-markdown view (a fence, a section)
   and acp's agent conversation, which declares each tool call a fold
   under its summary row, folded, and never regenerates its buffer to hide
   one ([agent-hosting.md](agent-hosting.md), "Tool calls fold, show their
   output in place, and link").
-- **Not built**: fold commands beyond the toggle (fold all, unfold all),
-  folds over a range of a row rather than whole rows, `foldopen` for
+- **Not built**: folds of a plain file buffer (no fold source derives
+  them from syntax, indent or markers yet), nested fold levels (`zO`,
+  `zC`, `zr`, `zm`), folds over a range of a row rather than whole rows, `foldopen` for
   horizontal motion, and folds that move with edits of a buffer the user
   writes.
 

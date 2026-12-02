@@ -15,10 +15,12 @@ Its one test module mirrors the modules it tests: the checks of
 `FoldCommandsTest/FoldCommands.lean`. They run on the core's test kit.
 
 - `foldCommandsChecks`: what the `Package` value registers, the core's
-  names for `fold-toggle` and the folds mode, and nothing else; and, on a
-  hosted driver over the package, that the `toggle` role's key on a
-  declared folded range unfolds it, which shows the wiring. What toggling
-  does is the core's (`ModelTest.foldToggleChecks`).
+  names for the five fold commands and the folds mode, and nothing else;
+  and, on a hosted driver over the package, that the `toggle` role's key on
+  a declared folded range unfolds it, and that `fold-open`, `fold-close`,
+  `fold-open-all` and `fold-close-all` unfold and fold it, which shows the
+  wiring. What each does is the core's (`ModelTest.foldToggleChecks`,
+  `ModelTest.foldOpenCloseChecks`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
