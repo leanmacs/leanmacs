@@ -471,6 +471,44 @@ other open workspaces by label. A buffer with no workspace says so, with
 the directory used instead, or that it has no file. Here a workspace is
 open when the table has it: found or registered this session.
 
+## The project's buffers: `project-buffer-switch` and `project-buffers`
+
+The workspace package's `project-buffer-switch` and `project-buffers`
+(`packages/workspace/Workspace/ProjectBuffers.lean`) are the buffer switch
+and list of one project. The project is the asking buffer's: the project of
+the workspace of the buffer of the window the command was called with
+("A buffer's workspace"). Its buffers are the open buffers whose workspace
+belongs to that project, across all of its worktrees, most recently used
+first; a buffer outside any workspace belongs to no project. No new store
+is kept: the workspace table already holds every buffer's workspace and
+project.
+
+- **The switch** opens a prompt labelled `Project buffer: ` over the
+  completion source `project-buffers`, whose candidates are the project's
+  buffers' names, the asking buffer last, each annotated with its
+  workspace's label (`name@branch`), so a buffer of one worktree is told
+  from one of another. A typed text accepted with nothing chosen is
+  resolved by the style of the category `project-buffer`; a buffer of
+  another project is never matched. Switching is a jump, as
+  `switch-buffer`'s is.
+- **The source's category is `project-buffer`, not `buffer`.**
+  `switch-buffer`'s prompt asks every source of the category `buffer`,
+  so a source registered there would add to the global list. The global
+  `buffers` source, `switch-buffer` and `list-buffers`
+  (`packages/buffers/Buffers.lean`) are unchanged and list every open
+  buffer; the buffers package knows nothing of projects.
+- **No project.** From a buffer with no workspace, `*scratch*` among them,
+  each says `<command>: <buffer> is in no project`, and the switch opens
+  no prompt.
+- **The list** is a buffer with no file, one per project, whose text is
+  one line per buffer of the project: a mark (`+` for unsaved changes), the
+  name, the workspace's label and, for a file, its path. It is marked with
+  the buffer-local value `project-buffers` and given the asking buffer's
+  workspace, so a later list from any buffer of the project, the list
+  among them, finds it by the mark and its project and replaces its text.
+- **Keys.** The package binds none. The default config binds `SPC p b` to
+  `project-buffer-switch`; the `SPC b` keys stay the global ones.
+
 ## Who uses it
 
 - `navigation-and-windows` phase 3 (the project and file picker): the
@@ -548,8 +586,13 @@ open when the table has it: found or registered this session.
   steps out to the project's workspaces, and the finder of the one chosen
   opens with the text typed before the escape ("Stepping out of the
   finder").
-- Tasks `project-scoped-buffers-and-pickers` (scoping pickers by workspace)
-  and `remote-workspace-execution` (running in a `reachable` location).
+- `project-switching` phase 1 (built): `project-buffer-switch` and
+  `project-buffers` list the open buffers of the asking buffer's project,
+  across its worktrees, each with its workspace label ("The project's
+  buffers"); `SPC p b` in the default config.
+- Tasks `project-scoped-buffers-and-pickers` (scoping the other pickers by
+  workspace; the buffer list is the project buffer list above) and
+  `remote-workspace-execution` (running in a `reachable` location).
 
 ## Open questions
 

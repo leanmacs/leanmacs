@@ -673,8 +673,9 @@ and it is not routed through an extension point.**
   `saveName`, `editName`, `reloadName`, `autoReloadName`, and the jobs
   `checkJob` and `followJob`, the core's), `buffers-api`
   (`BuffersApi.switchName`, `listName`, `closeName`), `project-api`
-  (`ProjectApi.findFileInWorkspaceName`, `findFileInProjectName`, and the
-  job `compileListJob`, the core's `Compile.listJob`) and `vc-api`
+  (`ProjectApi.findFileInWorkspaceName`, `findFileInProjectName`, since
+  project-switching phase 1 `projectBufferSwitchName` and
+  `projectBuffersName`, and the job `compileListJob`, the core's `Compile.listJob`) and `vc-api`
   (`VcApi.gutterJobs`, the core's gutter job names, and
   `reviewSegmentName`). Each publishes a fake and a contract check that
   holds the implementation to the names and to what its extension points

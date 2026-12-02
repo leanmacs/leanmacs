@@ -7,6 +7,7 @@ import WorkspaceTest.Workspace.FindFile
 import WorkspaceTest.Workspace.FindInProject
 import WorkspaceTest.Workspace.Lister
 import WorkspaceTest.Workspace.Modes
+import WorkspaceTest.Workspace.ProjectBuffers
 import WorkspaceTest.Workspace.Projects
 import WorkspaceTest.Workspace.Reach
 import WorkspaceTest.WorkspaceTest.FixtureSupport
@@ -42,7 +43,9 @@ them.
   finder's command, source and job, the picker's command, source and three
   jobs, the escape's command and its one binding, `C-x C-d` in the category
   `workspace-file` (these four were `ConfigTest.shippedChecks`' over the
-  core's hosts while the workspace package was among the core's);
+  core's hosts while the workspace package was among the core's); and the
+  project buffer commands and source, in the category `project-buffer`
+  alone, none in `buffer`;
 - `workspaceChecks`: a file's workspace found and attached at `files-api`'s
   `Opened` hook, and `workspace-current` (`Workspace/Attach.lean`), on the
   workspace driver;
@@ -87,6 +90,14 @@ them.
   picker, the choice opening the finder with the typed text, through a
   reach or the table, the key doing nothing new in any other prompt, under
   the Vim scheme too, and config's key in the category stepping out;
+- `projectBufferChecks`: `project-buffer-switch` and `project-buffers`
+  (`Workspace/ProjectBuffers.lean`) on the finder checks' driver over a
+  world of two projects: the switch listing exactly the asking buffer's
+  project's buffers, another worktree's among them, each annotated with its
+  workspace label, the choice shown and a jump recorded, another project's
+  buffer never matched, no project said and no prompt opened; the list's
+  text, one list per project replaced in place; and the completion
+  sources' contract over the project buffer source;
 - `reachChecks`: reaching the workspace at a path the table has no
   answer for (`Workspace/Reach.lean`), with a probe continuation,
   on the workspace driver: the find job started and its answer recorded
@@ -124,6 +135,7 @@ def WorkspaceTest.checks : List WorkspaceTest.Check :=
     WorkspaceTest.findFileChecks ++
     WorkspaceTest.projectWorkspaceChecks ++
     WorkspaceTest.findInProjectChecks ++
+    WorkspaceTest.projectBufferChecks ++
     WorkspaceTest.reachChecks ++
     WorkspaceTest.workspaceModesChecks ++
     WorkspaceTest.fixtureSupportChecks

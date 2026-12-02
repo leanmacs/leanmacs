@@ -41,8 +41,8 @@ value of the name wins. With none a caller says so.
 
 ## Its names
 
-`find-file-in-workspace` and `find-file-in-project`, which the default
-config reaches, and the job `compile-list`, the interface package
+`find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch`
+and `project-buffers`, which the default config reaches, and the job `compile-list`, the interface package
 `compile-api`'s (`Compile.listJob`, `packages/compile-api/CompileApi/Listing.lean`),
 which turning on-modes on starts and the workspace registers.
 
@@ -177,6 +177,15 @@ def findFileInWorkspaceName : String :=
 def findFileInProjectName : String :=
   "find-file-in-project"
 
+/-- The name of the command that switches to an open buffer of the
+project. -/
+def projectBufferSwitchName : String :=
+  "project-buffer-switch"
+
+/-- The name of the command that lists the project's open buffers. -/
+def projectBuffersName : String :=
+  "project-buffers"
+
 /-- The name of the job that lists a mode's computed commands: `compile-api`'s
 (`Compile.listJob`). -/
 def compileListJob : String :=
@@ -184,7 +193,7 @@ def compileListJob : String :=
 
 /-- Every command name this interface declares. -/
 def names : Array String :=
-  #[findFileInWorkspaceName, findFileInProjectName]
+  #[findFileInWorkspaceName, findFileInProjectName, projectBufferSwitchName, projectBuffersName]
 
 /-- Every job name this interface declares. -/
 def jobs : Array String :=

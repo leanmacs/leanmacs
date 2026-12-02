@@ -3766,7 +3766,7 @@ Which names have something behind them:
 | `ex` | Built and registered (the `ex` package): `:` opens the ex command line ("The ex command line"). The key hands the command a count and a register, which it does not read |
 | `execute-command`, which no table names | Built and registered (the `execute-command` package; "Running a command by name"). The scheme binds no key to it (the owner, 2026-11-17); the default config binds `SPC :` |
 | `search-bindings`, which no table names | Built and registered (the `binding-search` package; "Searching the bindings"). The scheme binds no key to it, as for `execute-command`; the default config binds `SPC ?` |
-| `find-file-in-workspace` and `find-file-in-project`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace` and `SPC p p` to `find-file-in-project` |
+| `find-file-in-workspace`, `find-file-in-project` and `project-buffer-switch`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace`, `SPC p p` to `find-file-in-project` and `SPC p b` to `project-buffer-switch` |
 | `project-search`, `project-search-symbol` and `project-search-visit`, which no table names | Built and registered (the `project-search` package, `packages/project-search/ProjectSearch/Run.lean`). The scheme binds no key to the first two; the default config binds `SPC s p` and `SPC /` to `project-search` and `SPC *` to `project-search-symbol`. The results buffer's mode, `project-search`, binds its activate role (`RET` in normal state) to `project-search-visit` |
 | `working-set-add`, `working-set-open`, `working-set-visit`, `working-set-remove`, `working-set-note` and `working-set-refresh`, which no table names | Built and registered (the `working-set` package, `packages/working-set/WorkingSet/Run.lean`). The scheme binds no key to them; the default config binds `SPC k a` to `working-set-add` and `SPC k o` and `SPC RET` to `working-set-open`. A set's buffer's mode, `working-set`, binds its activate role (`RET` in normal state) to `working-set-visit`, its refresh role to `working-set-refresh`, and its locals `d` and `n` (after the localleader, `SPC m`) to `working-set-remove` and `working-set-note` |
 | `find-file-in-another-workspace`, which no table names | Built and registered (the `workspace` package). Compiled code binds `C-x C-d` to it in the prompt category `workspace-file` (the `workspace` package), not in a state's table, so it holds in the `minibuffer` state while the workspace finder is open and nowhere else ("The minibuffer", under Modes) |
@@ -6491,7 +6491,7 @@ under the default config).
     is cancelled, `SPC SPC` open the workspace finder and, once that is
     cancelled, `SPC p p` runs `find-file-in-project`; every binding names a
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
-    `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
+    `<leader> p f`, `<leader> p p`, `<leader> p b`, `<leader> s p`, `<leader> /` and
     `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
     `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
     `<leader> c d` and `<leader> c x` (`ConfigTest.optInPackageCommands`), among

@@ -67,8 +67,8 @@ view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 view 10 0,0 0x0: "SPC b", scroll 0, selections 5..5, padding 8 0
 status 10: minibuffer.prompt "Binding: "
-view 2 0,0 0x0: "SPC b b  switch-buffer        Switch buffer\nSPC b i  list-buffers         List buffers\nSPC b k  close-buffer         Kill buffer\nSPC b d  close-buffer         Kill buffer\nSPC b s  save-buffer          Save buffer\nSPC b r  reload-buffer        Revert buffer\nSPC w b  window-focus-bottom  Bottom window\nSPC g B  vc-blame             Blame\nSPC ,  switch-buffer          Switch buffer\nSPC ?  search-bindings        Search bindings", scroll 0, selections , padding 8 0
-decorations 2: minibuffer.candidate 0..43 minibuffer.match 0..5 minibuffer.annotation 30..43 minibuffer.candidate 44..86 minibuffer.match 44..49 minibuffer.annotation 74..86 minibuffer.candidate 87..128 minibuffer.match 87..92 minibuffer.annotation 117..128 minibuffer.candidate 129..170 minibuffer.match 129..134 minibuffer.annotation 159..170 minibuffer.candidate 171..212 minibuffer.match 171..176 minibuffer.annotation 201..212 minibuffer.candidate 213..256 minibuffer.match 213..218 minibuffer.annotation 243..256 minibuffer.candidate 257..300 minibuffer.match 257..261 minibuffer.match 263..264 minibuffer.annotation 287..300 minibuffer.candidate 301..336 minibuffer.match 301..305 minibuffer.match 313..314 minibuffer.annotation 331..336 minibuffer.candidate 337..380 minibuffer.match 337..341 minibuffer.match 351..352 minibuffer.annotation 367..380 minibuffer.candidate 381..426 minibuffer.match 381..385 minibuffer.match 395..396 minibuffer.annotation 411..426
+view 2 0,0 0x0: "SPC b b  switch-buffer          Switch buffer\nSPC b i  list-buffers           List buffers\nSPC b k  close-buffer           Kill buffer\nSPC b d  close-buffer           Kill buffer\nSPC b s  save-buffer            Save buffer\nSPC b r  reload-buffer          Revert buffer\nSPC p b  project-buffer-switch  Switch project buffer\nSPC w b  window-focus-bottom    Bottom window\nSPC g B  vc-blame               Blame\nSPC ,  switch-buffer            Switch buffer", scroll 0, selections , padding 8 0
+decorations 2: minibuffer.candidate 0..45 minibuffer.match 0..5 minibuffer.annotation 32..45 minibuffer.candidate 46..90 minibuffer.match 46..51 minibuffer.annotation 78..90 minibuffer.candidate 91..134 minibuffer.match 91..96 minibuffer.annotation 123..134 minibuffer.candidate 135..178 minibuffer.match 135..140 minibuffer.annotation 167..178 minibuffer.candidate 179..222 minibuffer.match 179..184 minibuffer.annotation 211..222 minibuffer.candidate 223..268 minibuffer.match 223..228 minibuffer.annotation 255..268 minibuffer.candidate 269..322 minibuffer.match 269..273 minibuffer.match 275..276 minibuffer.annotation 301..322 minibuffer.candidate 323..368 minibuffer.match 323..327 minibuffer.match 329..330 minibuffer.annotation 355..368 minibuffer.candidate 369..406 minibuffer.match 369..373 minibuffer.match 381..382 minibuffer.annotation 401..406 minibuffer.candidate 407..452 minibuffer.match 407..411 minibuffer.match 421..422 minibuffer.annotation 439..452
 status 2: -
 key arrived: <Escape> Escape -
 run search-bindings: ok
@@ -113,19 +113,24 @@ view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
 run search-bindings: ok
 key arrived: <Enter> Enter -
-scene 0x0, focused 19, echo "", echo padding 8, preedit -, theme "default"
+scene 0x0, focused 0, echo "project-buffer-switch: scratch is in no project", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
-view 19 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
-status 19: minibuffer.prompt "Search @DIR@/cwd: "
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 0x0, focused 20, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 20 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
+status 20: minibuffer.prompt "Search @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
-scene 0x0, focused 21, echo "", echo padding 8, preedit -, theme "default"
+scene 0x0, focused 22, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
-view 21 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
-status 21: minibuffer.prompt "Search @DIR@/cwd: "
+view 22 0,0 0x0: "", scroll 0, selections 0..0, padding 8 0
+status 22: minibuffer.prompt "Search @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -

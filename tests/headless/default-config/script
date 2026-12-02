@@ -101,6 +101,14 @@ key <Enter> Enter -
 join
 scene
 
+# `SPC p b` runs `project-buffer-switch`, which says the scratch buffer is
+# in no project.
+run search-bindings
+commit SPC p b  project-buffer-switch
+key <Enter> Enter -
+join
+scene
+
 # `SPC s p` and `SPC /` run `project-search`, which asks for a pattern,
 # labelled with what it searches, as the finder's is. `<Escape>` cancels
 # each. `SPC *` runs `project-search-symbol`, which says there is no word

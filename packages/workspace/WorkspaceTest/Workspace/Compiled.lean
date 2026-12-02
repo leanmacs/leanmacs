@@ -29,7 +29,8 @@ the contract of the interface library `project-api`
 (`ProjectApiTest.contractChecks`), with a check that it bites, which of
 its jobs a restart leaves to it to start again, and what it registers, in
 the registry it makes alone (`workspaceRegistry`): its commands, sources,
-jobs and binding, each for its owner. -/
+jobs and binding, each for its owner, and the project buffer source in its
+own category, none in the global switch's. -/
 def workspacePackageChecks : List Check :=
   -- The contract of `project-api`, which workspace implements, over its
   -- package, each of its sentences one check.
@@ -80,6 +81,17 @@ def workspacePackageChecks : List Check :=
               jobs.all fun name =>
                 registry.jobs.any
                   (fun entry => entry.registration.name == name && entry.owner == owner) },
+      { name :=
+          "the workspace package registers project-buffer-switch and project-buffers, and the source project-buffers in the category project-buffer, which it alone is in; it registers no source in the category buffer, so switch-buffer's prompt lists every open buffer as before"
+        run := do
+          let registry := workspaceRegistry
+          let owner := Workspace.package.owner
+          return ["project-buffer-switch", "project-buffers"].all
+                (fun name => (registry.find? name).any (·.owner == owner)) &&
+              registry.sources.any
+                (fun entry => entry.source.name == "project-buffers" && entry.owner == owner) &&
+              registry.sourcesIn "project-buffer" == #["project-buffers"] &&
+              registry.sourcesIn "buffer" == #[] },
       { name :=
           "the workspace package registers find-file-in-another-workspace and one binding of it, C-x C-d in the prompt category workspace-file, described Find in another workspace; the global keymap does not bind C-x"
         run := do

@@ -4982,9 +4982,9 @@ points it registers at and reads, and the names it declares or reaches.
 | `files` | implementation | `buffers-api` | `FilesApi.Files` | `FilesApi.Opened`, `FilesApi.Saved` | registers `files-api`'s names (`open-file`, `save-buffer`, `edit-file`, `reload-buffer`, `auto-reload-mode`), an interface the core holds, and the jobs the loop starts under the core's names |
 | `buffers` | implementation | `buffers-api` | `BuffersApi.Buffers` | `BuffersApi.Closing` | registers `buffers-api`'s names |
 | `compile-api` | interface | none | none | none | declares the points `Compile.Contribution` and `Compile.ProjectCommands`, the setup operations that register at them, the hook that reads them, and the listing job's name, `compile-list` |
-| `project-api` | interface | `compile-api` | none | none | declares the point `ProjectApi.Workspaces`, and `find-file-in-workspace` and `find-file-in-project`; names `compile-api`'s listing job |
+| `project-api` | interface | `compile-api` | none | none | declares the point `ProjectApi.Workspaces`, and `find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch` and `project-buffers`; names `compile-api`'s listing job |
 | `vc-api` | interface | none | none | none | declares the point `VcApi.Backend`, the version-control port, its model and its contract, and the backend's name `git` |
-| `workspace` | implementation | `project-api`, `vc-api`, `compile-api` | `FilesApi.Opened`, `ProjectApi.Workspaces` | `Compile.Contribution`, `Compile.ProjectCommands`, `VcApi.Backend` | registers `project-api`'s names and the listing job under `compile-api`'s name |
+| `workspace` | implementation | `project-api`, `vc-api`, `compile-api` | `FilesApi.Opened`, `ProjectApi.Workspaces` | `Compile.Contribution`, `Compile.ProjectCommands`, `VcApi.Backend` | registers `project-api`'s names and the listing job under `compile-api`'s name, and the sources `workspace-files`, `project-workspaces` and `project-buffers` (category `project-buffer`, apart from the global `buffer`) |
 | `project-search-api` | interface | none | none | none | declares `project-search` and `project-search-symbol` |
 | `project-search` | implementation | `project-search-api` | none | `FilesApi.Files` | registers `project-search-api`'s names |
 | `working-set-api` | interface | none | none | none | declares `working-set-add` and `working-set-open` |

@@ -6,8 +6,10 @@
 -- name, and `SPC ?` the binding search, which lists every binding the view
 -- can reach and runs the one chosen as its key would. `SPC SPC` and
 -- `SPC p f` find a file in the buffer's workspace, and `SPC p p` picks
--- another workspace of the project and finds a file in it. `SPC s p` and
--- `SPC /` search the workspace's files for a pattern, and `SPC *` for the
+-- another workspace of the project and finds a file in it. `SPC p b`
+-- switches among the open buffers of the buffer's project, across its
+-- worktrees, each shown with its workspace label (`name@branch`). `SPC s p`
+-- and `SPC /` search the workspace's files for a pattern, and `SPC *` for the
 -- word under the cursor, into an excerpt buffer whose `RET` visits a match.
 -- `SPC k a` adds the selection to a named working set and `SPC k o` (or
 -- `SPC RET`) opens one as an excerpt buffer of its ranges, kept per
@@ -67,6 +69,7 @@ def leaderMap : SetupM Unit := do
   -- project
   bindKey "<leader> p f" "find-file-in-workspace" (desc := "Find file in workspace")
   bindKey "<leader> p p" "find-file-in-project" (desc := "Switch workspace")
+  bindKey "<leader> p b" "project-buffer-switch" (desc := "Switch project buffer")
   -- search
   bindKey "<leader> s p" "project-search" (desc := "Search workspace")
   -- working set

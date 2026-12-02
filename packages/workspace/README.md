@@ -9,7 +9,9 @@ workspace; `find-file-in-workspace`, a prompt over the workspace's files,
 listed by git or `find` and filtered by fzf; `find-file-in-project`, a
 picker over the project's worktrees that opens that finder in the one
 chosen; `find-file-in-another-workspace`, bound to `C-x C-d` in the
-finder, which steps out to the picker; their sources and jobs; and the
+finder, which steps out to the picker; `project-buffer-switch` and
+`project-buffers`, the switch and list of the open buffers of a buffer's
+project, across its worktrees; their sources and jobs; and the
 value of the interface library `project-api` (`ProjectApi.Workspaces`),
 through which version control, the working sets and the shell reach the
 workspace at a path. An editor without it attaches no workspace to any
@@ -52,6 +54,8 @@ what a workspace is in [projects.md](../../docs/design/projects.md).
 9. [`Workspace/Projects.lean`](Workspace/Projects.lean),
    [`Workspace/FindInProject.lean`](Workspace/FindInProject.lean): the
    project's workspaces, and `find-file-in-project` over them.
+10. [`Workspace/ProjectBuffers.lean`](Workspace/ProjectBuffers.lean): the
+    project's open buffers, `project-buffer-switch` and `project-buffers`.
 
 The workspace data (`lean/Editor/Workspace.lean`, `Editor.Workspace`) and
 what a search covers (`lean/Editor/SearchRoot.lean`) are the core's. The

@@ -2293,10 +2293,11 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   and `SPC ?`, run from the binding search as their keys would run, open
   the command prompt and the binding search. The binding search lists its
   workspace, project-search, working-set and `SPC b` keys, and `SPC f f`,
-  `SPC p f`, `SPC SPC`, `SPC p p`, `SPC s p`, `SPC /`, `SPC *`, `SPC k a`
-  and `SPC k o`, run the same way, open their prompts (`Open file: `,
+  `SPC p f`, `SPC SPC`, `SPC p p`, `SPC p b`, `SPC s p`, `SPC /`, `SPC *`,
+  `SPC k a` and `SPC k o`, run the same way, open their prompts (`Open file: `,
   `Find file in @DIR@/cwd: `, `Search @DIR@/cwd: `) or say why they
-  cannot (`find-file-in-project: scratch is in no project`, `E348: No
+  cannot (`find-file-in-project: scratch is in no project`,
+  `project-buffer-switch: scratch is in no project`, `E348: No
   string under cursor`, `working-set-add: scratch has no file`,
   `working-set-open: scratch has no workspace`). The editor runs in an
   empty working directory, written `@DIR@/cwd`, so what starts at the

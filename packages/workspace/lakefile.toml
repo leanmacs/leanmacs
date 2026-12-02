@@ -2,7 +2,8 @@
 # attaching it to the buffer at `files-api`'s `Opened` hook, turning on the
 # modes its markers name (`find-mode-markers`, with the compile mode's listing
 # `compile-list`), `workspace-current`, `find-file-in-workspace`,
-# `find-file-in-project` and `find-file-in-another-workspace`, and the value
+# `find-file-in-project`, `find-file-in-another-workspace`,
+# `project-buffer-switch` and `project-buffers`, and the value
 # of the interface library `project-api` that reaches a workspace at a path: a
 # default package, a Lake package outside the core that the default package
 # set requires (../lakefile.toml; docs/design/packages.md, "The package set

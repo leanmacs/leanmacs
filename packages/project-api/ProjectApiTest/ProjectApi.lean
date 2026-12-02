@@ -37,10 +37,12 @@ def silentWorkspaces : Package :=
 /-- The checks of `project-api` (`ProjectApi.lean`). -/
 def projectApiChecks : List Check :=
   [{  name :=
-        "the names project-api declares: find-file-in-workspace and find-file-in-project, and the job compile-list, the core's"
+        "the names project-api declares: find-file-in-workspace, find-file-in-project, project-buffer-switch and project-buffers, and the job compile-list, the core's"
       run :=
         pure
-          (ProjectApi.names == #["find-file-in-workspace", "find-file-in-project"] &&
+          (ProjectApi.names ==
+              #["find-file-in-workspace", "find-file-in-project", "project-buffer-switch",
+                "project-buffers"] &&
             ProjectApi.jobs == #[Compile.listJob] &&
             ProjectApi.implementationName == "workspace") },
     { name := "the fake keeps the contract: every check of it holds"
@@ -52,7 +54,8 @@ def projectApiChecks : List Check :=
           let lacking : Package :=
             { name := ProjectApi.implementationName
               setup := do
-                command ProjectApi.findFileInWorkspaceName (pure ())
+                for name in ProjectApi.names.filter (· != ProjectApi.findFileInProjectName) do
+                  command name (pure ())
                 for job in ProjectApi.jobs do
                   workJob job fun _ _ => pure (pure ())
                 Extension.add (ProjectApiTest.workspacesOver ProjectApiTest.fakeFound) }

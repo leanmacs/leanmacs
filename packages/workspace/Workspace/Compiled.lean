@@ -4,6 +4,7 @@ import Editor.Package
 import Workspace.Attach
 import Workspace.FindFile
 import Workspace.FindInProject
+import Workspace.ProjectBuffers
 
 /-!
 # The `workspace` package: the workspace commands, jobs and sources
@@ -14,7 +15,9 @@ that `workspace-current` says it (`Workspace/Attach.lean`), so
 that `find-file-in-workspace` lists the workspace's files
 (`Workspace/FindFile.lean`), and so that `find-file-in-project`
 picks a workspace of the project to find files in
-(`Workspace/FindInProject.lean`). A host of a set that holds this Lake
+(`Workspace/FindInProject.lean`), and so that `project-buffer-switch` and
+`project-buffers` switch among and list the project's open buffers
+(`Workspace/ProjectBuffers.lean`). A host of a set that holds this Lake
 package registers it for the owner `workspace` when its loop starts, before
 any config (`Editor/Config/Packages.lean`), after the `files` and `buffers`
 packages (`packages/files/`, `packages/buffers/`).
@@ -28,7 +31,12 @@ packages (`packages/files/`, `packages/buffers/`).
   (`FindInProject.command`); and `find-file-in-another-workspace`, which
   closes the open workspace finder and opens that picker, carrying the
   text typed in the finder to the finder the choice opens
-  (`FindInProject.escapeCommand`).
+  (`FindInProject.escapeCommand`); and `project-buffer-switch`, which
+  opens a prompt over the open buffers of the project of the buffer it was
+  called from, each annotated with its workspace's label
+  (`ProjectBuffers.switchCommand`), and `project-buffers`, which shows
+  the project's list buffer (`ProjectBuffers.listCommand`). The package
+  binds neither; the default config binds `SPC p b`.
 - **The binding**: `C-x C-d` runs `find-file-in-another-workspace`,
   in the prompt category `workspace-file` alone (`bindKeys`'s `category`), so
   it holds only while the workspace finder is open.
@@ -58,15 +66,18 @@ packages (`packages/files/`, `packages/buffers/`).
   starts them again; one running at a restart is not counted as stopped
   by it. The finder's and the picker's jobs are counted.
 - **The sources**: `workspace-files`, in the category
-  `workspace-file`, and `project-workspaces`, in the category
-  `project-workspace`, which the package gives no style or display of
+  `workspace-file`, `project-workspaces`, in the category
+  `project-workspace`, and `project-buffers`, in the category
+  `project-buffer`, kept apart from the global switch's `buffer` so that
+  `switch-buffer` still lists every open buffer, which the package gives no style or display of
   their own: config picks them as for any category.
 
 This module is apart from `Workspace/Attach.lean` because it is what
 a host is handed, not what config calls.
 
 Pinned by `WorkspaceTest.workspaceChecks`, `WorkspaceTest.workspaceModesChecks`,
-`WorkspaceTest.findFileChecks` and `WorkspaceTest.findInProjectChecks`, on the
+`WorkspaceTest.findFileChecks`, `WorkspaceTest.findInProjectChecks` and
+`WorkspaceTest.projectBufferChecks`, on the
 models, and by `WorkspaceTest.workspacePackageChecks` over the registry the
 package makes alone.
 -/
@@ -77,8 +88,8 @@ namespace Editor.Workspace
 `C-x C-d`, in the workspace finder's prompt category alone; the jobs a
 file's open starts to find its directory's workspace and its buffer's modes
 on markers, the job that lists a mode's computed commands, the finder's
-source's job and the picker's jobs; and the finder's source and the
-picker's. -/
+source's job and the picker's jobs; the project's buffer switch and list; and the finder's
+source, the picker's and the project buffer source. -/
 def package : Package :=
   { name := "workspace"
     setup := do
@@ -92,6 +103,8 @@ def package : Package :=
       commandWith FindFile.name FindFile.command
       commandWith FindInProject.name FindInProject.command
       commandWith FindInProject.escapeName FindInProject.escapeCommand
+      commandWith ProjectBuffers.switchName ProjectBuffers.switchCommand
+      commandWith ProjectBuffers.listName ProjectBuffers.listCommand
       bindKeys FindInProject.escapeKeys FindInProject.escapeName (desc :=
           some FindInProject.escapeDesc) (category := some FindFile.category)
       workJob findJob findWork (restarted := true)
@@ -104,6 +117,7 @@ def package : Package :=
           FindInProject.chooseWork (VcApi.connect? backends)
       workJob FindInProject.findJob FindInProject.findWork
       defineSource FindFile.source
-      defineSource FindInProject.source }
+      defineSource FindInProject.source
+      defineSource ProjectBuffers.source }
 
 end Editor.Workspace
