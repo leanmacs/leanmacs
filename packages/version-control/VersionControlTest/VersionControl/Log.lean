@@ -64,6 +64,16 @@ def logViewChecks : List Check :=
             LogView.spans "r@main" "feature" entries 1 ==
               #[{ start := 23, stop := 31, face := hashFace }] },
     { name :=
+        "a log's spans cover the short ids its text shows: with every commit shown, with more commits past the limit, and with no commits"
+      run :=
+        pure <|
+          let linesUp (shownEntries : Array LogEntry) (limit : Nat) : Bool :=
+            let text := (LogView.render "r@main" "feature" shownEntries limit).toUTF8
+            let spans := LogView.spans "r@main" "feature" shownEntries limit
+            spans.map (fun span => String.fromUTF8? (text.extract span.start span.stop)) ==
+              (LogView.shown shownEntries limit).map (some <| shortId ·.id)
+          linesUp entries Log.limit && linesUp entries 1 && linesUp #[] Log.limit },
+    { name :=
         "the commit on a row is the shown one before it: none on the head row or past the last"
       run :=
         pure <|

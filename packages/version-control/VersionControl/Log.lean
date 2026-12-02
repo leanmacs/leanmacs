@@ -126,28 +126,37 @@ def shown (entries : Array LogEntry) (limit : Nat := Log.limit) : Array LogEntry
 def headRow (label revision : String) : String :=
   s!"{label}: log of {revision}"
 
-/-- The text of the log of `revision` in the workspace labelled `label`,
-each row ended by a line feed ("The view", in the module docs). -/
-def render (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
-    String :=
-  let rows :=
+/-- The rows of the log of `revision` in the workspace labelled `label`,
+each ended by a line feed ("The view", in the module docs): the head row,
+then each shown commit's row, or `no commits`, then `more commits past
+<limit>` when some are not shown. -/
+def rows (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
+    Array String :=
+  let body :=
     if entries.isEmpty then #["no commits"]
     else
       (shown entries limit).map line ++
         if entries.size > limit then #[s!"more commits past {limit}"] else #[]
-  String.join ((#[headRow label revision] ++ rows).toList.map (· ++ "\n"))
+  (#[headRow label revision] ++ body).map (· ++ "\n")
+
+/-- The text of the log of `revision` in the workspace labelled `label`,
+each row ended by a line feed ("The view", in the module docs). -/
+def render (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
+    String :=
+  String.join (rows label revision entries limit).toList
 
 /-- The spans of the log of `revision` in the workspace labelled `label`
 ("The view", in the module docs): each shown commit's short id in
-`hashFace`, at its row's start. -/
+`hashFace`, at the start of its row of `rows`, the one after the head
+row. -/
 def spans (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
     Array Decoration :=
-  let first := (headRow label revision).utf8ByteSize + 1
-  ((shown entries limit).foldl
-      (fun (spans, start) entry =>
-        (spans.push { start, stop := start + (shortId entry.id).utf8ByteSize, face := hashFace },
-          start + (line entry).utf8ByteSize + 1))
-      ((#[] : Array Decoration), first)).1
+  let laid := rows label revision entries limit
+  let starts :=
+    (laid.foldl (fun (starts, start) row => (starts.push start, start + row.utf8ByteSize))
+        ((#[] : Array Nat), 0)).1
+  ((shown entries limit).zip (starts.extract 1 starts.size)).map fun (entry, start) =>
+    { start, stop := start + (shortId entry.id).utf8ByteSize, face := hashFace }
 
 /-- The commit on row `row` of a log showing the commits `ids`: none on the
 head row, or past the last. -/
