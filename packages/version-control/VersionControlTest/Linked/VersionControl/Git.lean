@@ -6,6 +6,7 @@ import Editor.Test.Linked.Trees
 import VcApi
 import VcApiTest.Contract
 import VcApiTest.Fake
+import VersionControl.Commit
 import VersionControl.Git
 import VersionControlTest.Check
 import VersionControlTest.Git.Model
@@ -122,12 +123,20 @@ def versionControlChecks (services : Job.Services) : List Check :=
                     { path := "c.txt", state := .changed none (some .added) },
                     { path := "d.txt", state := .changed none (some .added) }] } },
     { name :=
-        "a commit's message is the message given, a line that starts with # kept, under a user config whose commit.cleanup is strip"
+        "criterion: a commit of a message followed by the help block records the message alone, every # line dropped and a line starting with ; kept, under a user config whose core.commentChar is ; and commit.cleanup is strip"
       run :=
         withConfiguredRepository services
           { committed := #[("a.txt", "one\n")], index := #[("a.txt", .file "two\n")]
             worktree := #[("a.txt", "two\n")] } fun home config directory => do
-          let message := "Subject\n\n# kept\nbody\n"
+          let kept := "Subject\n\n; kept\nbody\n"
+          let block :=
+            VersionControl.helpBlock
+              { accept := #["C-c c"], abort := #["C-c k"]
+                status :=
+                  some
+                    { head := .branch "main"
+                      files := #[{ path := "a.txt", state := .changed (some .modified) none }] } }
+          let message := kept ++ VersionControl.helpSuffix kept block
           let committed : JobM Bool := do
             return (←
                   Program.runM (VersionControl.Git.handler "git" directory)
@@ -135,7 +144,7 @@ def versionControlChecks (services : Job.Services) : List Check :=
                 .ok ()
           let ran ← runOnTimers (onIsolatedGit services home config) committed
           let object ← gitIn home directory #["cat-file", "commit", "HEAD"]
-          return ran == .finished true && object.endsWith s!"\n\n{message}" },
+          return ran == .finished true && object.endsWith s!"\n\n{kept}" },
     { name :=
         "a delete without force of a branch a linked worktree is rebasing, with either backend, or bisecting, which git refuses as used by that worktree though the worktree list shows it detached, is git's refusal and not not fully merged; once that worktree is detached with nothing in progress, the same delete is not fully merged"
       run :=

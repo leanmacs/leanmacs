@@ -55,8 +55,10 @@ running`).
   parameter, git's by default (`commitMessageWork`), with the spec chosen
   (`MessageOrder`). What it comes to (`messageRead`): the message buffer
   opened and focused, its text `HEAD`'s message, subject and body, in one
-  edit, and the amend or reword spec pending, which its accept sends; or the
-  refusal said.
+  edit, then its help block (`VersionControl/Commit.lean`, "The help
+  block"), and the amend or reword spec pending, which its accept sends;
+  or the refusal said. Extend, fixup and squash open no buffer, so they
+  write no help block.
 - **`vc-commit-extend`**: the unborn refusal; otherwise the commit job at
   once, with no message buffer (`CommitOrder.buffer` none) and the extend
   spec, the record's commit in flight set.

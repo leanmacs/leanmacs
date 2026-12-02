@@ -1,6 +1,8 @@
 import BuffersApi
 import Editor.Api
+import Editor.BeforeScene
 import Editor.Command.Call
+import Editor.Key.Notation
 import Editor.Mode
 import TransientApi
 import VersionControl.Git
@@ -16,10 +18,10 @@ the commands that commit with it or give it up. Written over the editor API
 `commit` (`VcApi.lean`), through its git implementation. The commit
 transient (`VersionControl/CommitTransient.lean`) opens it for a new commit,
 an amend and a reword, and runs the kinds that need no message through the
-same commit job. Message conventions (a template, a summary line's length,
-trailers) are config's business: the buffer starts empty, or with `HEAD`'s
-message for an amend or a reword, and what it holds is the message, as it
-is.
+same commit job. The buffer starts with a help block of `#` lines ("The
+help block"), after `HEAD`'s message for an amend or a reword, and what it
+holds less its `#` lines is the message. Other message conventions (a
+summary line's length, trailers) are config's business.
 
 ## The commands
 
@@ -33,10 +35,12 @@ is.
   said (`vc-commit: <author> is not Name <email>`) and nothing opens. When
   the workspace's record names a live message buffer it is shown and
   focused (`openMessageBuffer`). Otherwise it makes `*vc-commit: <label>*`
-  (`EditorState.freeName`): empty, editable, with no file, given the
+  (`EditorState.freeName`): empty but for its help block, editable, with no file, given the
   workspace, in the mode `vc-commit`, shown where the display rules say for
   the opener `vc-commit`, and focused. An amend or a reword opens it the
   same way with `HEAD`'s message as its text, in one edit undo takes back.
+  A buffer made, or whose text was replaced, asks for `vc-commit-help`
+  with its number, which writes the help block.
   The record keeps the window it was shown in (`MessageWindow`): whether
   that window was opened for it or reused, and then the buffer it showed
   before, and the window `vc-commit` was asked from. Showing it where it is
@@ -45,8 +49,10 @@ is.
   magit's `C-c C-c`): only in its workspace's kept message buffer, else
   `vc-commit-accept: <buffer> is not a commit message buffer`. With a
   commit in flight it says `a commit is running`. Otherwise it reads the
-  buffer's text and its revision, makes the pending spec with that text its
-  message (an invalid one is said before any job), records the commit as in
+  buffer's text, less each line that starts with `#` (`stripComments`); a
+  text blank once they are dropped is said (`vc-commit-accept: the message
+  is empty`) and nothing starts. It makes the pending spec with that text
+  its message (an invalid one is said before any job), records the commit as in
   flight, and starts the unkeyed job `vc-commit-run` with the root, the git
   program, the label, the view, the buffer, the revision and the spec
   (`CommitOrder`). A commit no buffer asked for (an extend, a fixup, a
@@ -90,6 +96,50 @@ is.
   `vc-commit` was asked from is focused, while it is there. A refusal, and
   a message edited since its accept, keep the window with the buffer.
 
+## The help block
+
+git's and magit's comment block, as `#` lines after the message's text
+(`helpBlock`): the keys of accept and abort, a line saying `#` lines are
+dropped, the branch, and the files to be committed.
+
+- **`vc-commit-help`** (`helpName`), which no key runs: its argument is a
+  buffer's number, the call's own buffer with none; refused unless it is
+  its workspace's kept message buffer (`vc-commit-help: <buffer> is not a
+  commit message buffer`). It asks the key sequences that reach
+  `vc-commit-accept` and `vc-commit-abort` in the call's window when it
+  shows the buffer, else in any window that does (`keyBindings`), each
+  written as `Key.notations` writes it, and starts the job
+  `vc-commit-help-read` (`helpJob`, keyed by the workspace) with them, the
+  pending kind and `--all` (`HelpOrder`). `openMessageBuffer` asks for it
+  (`invoke`) rather than writing the block itself: a step is answered the
+  keys of the state it started with, before the buffer had its mode, and
+  an amend's or a reword's open is a job's command, which is answered
+  none; the invoked step starts from the state the open left.
+- **`vc-commit-help-read`** reads the status through git (`helpWork`), and
+  its command (`helpRead`) appends the block at the text's end, after an
+  empty line (`helpSuffix`), in one edit, putting back each window's
+  selection on the buffer, so an empty buffer's cursor stays on its first,
+  empty line and text typed meanwhile stays above the block. It writes
+  nothing once the buffer is no longer its workspace's kept message buffer
+  or while a commit is in flight. Undo takes the block back as an edit of
+  its own.
+- **The lines**: `# Press <keys> to commit (vc-commit-accept).` and the
+  same for abort, `or` between sequences (`# Run <command> to <what>.`
+  with none); `# Lines starting with '#' are dropped from the message.`;
+  `# On branch <name>` or `# HEAD detached`; then `# Changes to be
+  committed:` and each staged change in git status's words (`new file:`,
+  `modified:`, `deleted:`, `renamed:` as `<origin> -> <path>`), with
+  `--all` a tracked file's change in the working tree too, never an
+  untracked file or a conflict, or `# No changes staged.`. A reword lists
+  no file: `# Rewording HEAD: its tree is kept, the index is not
+  committed.` A refused status read leaves the branch and the files out.
+  An amend lists the index against `HEAD`, not against its parent as git
+  does: a gap.
+- **The comment face**: the value before the scene `vc-commit-comments`
+  (`commentScene`) sets each buffer of the mode `vc-commit`'s spans to its
+  `#` lines in `syntax.comment` (`commentSpans`) when they differ, so they
+  follow each edit, typed `#` lines too.
+
 ## The record
 
 Each workspace keeps a `CommitRecord` in its store (`commitStore`), as the
@@ -106,7 +156,9 @@ or an abort. Its version is 3 since it took the message window.
 Accept and abort are actions of this mode alone, so they are its locals,
 not roles (`Editor/Role.lean`, "The rule for adding a role").
 
-Pinned by `VersionControlTest.commitBufferChecks` on the loop's driver over the
+Pinned by `VersionControlTest.commitBufferChecks` (and, for the help
+block's localleader keys and an amend's and a reword's block,
+`VersionControlTest.commitTransientChecks`) on the loop's driver over the
 editor's models, the job model and the model of a repository; what git does
 of each request is the version-control contract's over real git
 (`VersionControlTest.Linked.versionControlContractChecks`).
@@ -131,6 +183,112 @@ def commitJob : String :=
 /-- The name of the message buffer's major mode. -/
 def commitModeName : String :=
   "vc-commit"
+
+/-- The name of the command that writes the help block into the message
+buffer. -/
+def helpName : String :=
+  "vc-commit-help"
+
+/-- The name of the job that reads the status the help block lists. -/
+def helpJob : String :=
+  "vc-commit-help-read"
+
+/-- The face the message buffer's comment lines are drawn in: the
+vocabulary's `syntax.comment`. -/
+def commentFace : FaceName :=
+  ⟨"syntax.comment"⟩
+
+/-- `text` with each line that starts with `#`, a comment line, dropped, as
+git's `--cleanup=strip` drops them. -/
+def stripComments (text : String) : String :=
+  "\n".intercalate ((text.splitOn "\n").filter (!·.startsWith "#"))
+
+/-- What the help block is made of. -/
+structure HelpInput where
+  /-- The key sequences that run `vc-commit-accept`, each written out. -/
+  accept : Array String := #[]
+  /-- The key sequences that run `vc-commit-abort`, each written out. -/
+  abort : Array String := #[]
+  /-- The kind of commit the buffer's accept makes. -/
+  kind : CommitKind := .new
+  /-- Whether the commit stages every tracked path first (`--all`). -/
+  all : Bool := false
+  /-- The repository's status, or none when its read was refused. -/
+  status : Option Status := none
+  deriving DecidableEq, Repr
+
+/-- The help block's line of the command `command`, which does `what`: the
+key sequences `keys` that run it, or, with none, its name. -/
+def keysLine (keys : Array String) (command what : String) : String :=
+  if keys.isEmpty then s!"# Run {command} to {what}."
+  else s!"# Press {" or ".intercalate keys.toList} to {what} ({command})."
+
+/-- The word git status lists a change to be committed under. -/
+def changeWord : Change → String
+  | .added => "new file"
+  | .modified => "modified"
+  | .deleted => "deleted"
+
+/-- A file's line of the help block, as git status writes it: a tab, the
+word and its colon padded to twelve columns, and the path. -/
+def fileLine (word path : String) : String :=
+  let label := word ++ ":"
+  s!"#\t{label.pushn ' ' (12 - label.length)}{path}"
+
+/-- The line `file` is listed under in the help block, if it is to be
+committed: a staged change, or with `all` a tracked file's change in the
+working tree; a rename as `<origin> -> <path>`. An untracked file and a
+conflict are not listed. -/
+def committedLine? (all : Bool) (file : FileStatus) : Option String :=
+  match file.state with
+  | .changed (some change) _ => some (fileLine (changeWord change) file.path)
+  | .changed none (some change) =>
+    if all then some (fileLine (changeWord change) file.path) else none
+  | .renamed origin _ => some (fileLine "renamed" s!"{origin} -> {file.path}")
+  | _ => none
+
+/-- The help block ("The help block", in the module docs): each line starts
+with `#`, and each ends with a line feed. -/
+def helpBlock (input : HelpInput) : String :=
+  let keys :=
+    [keysLine input.accept acceptName "commit", keysLine input.abort abortName "abort",
+      "# Lines starting with '#' are dropped from the message."]
+  let branch :=
+    match input.status with
+    | some status =>
+      ["#",
+        match status.head with
+        | .branch name => s!"# On branch {name}"
+        | .detached => "# HEAD detached"]
+    | none => []
+  let files :=
+    if input.kind == .reword then
+      ["#", "# Rewording HEAD: its tree is kept, the index is not committed."]
+    else
+      match input.status with
+      | some status =>
+        let lines := (status.files.filterMap (committedLine? input.all)).toList
+        "#" ::
+          if lines.isEmpty then ["# No changes staged."] else "# Changes to be committed:" :: lines
+      | none => []
+  String.join ((keys ++ branch ++ files).map (· ++ "\n"))
+
+/-- What the help block `block` is appended to `text` with: a line feed
+ending `text`'s last line when it has none, an empty line, then the block.
+An empty text takes an empty line and the block, so the cursor's line is
+empty. -/
+def helpSuffix (text block : String) : String :=
+  (if text.isEmpty || text.endsWith "\n" then "" else "\n") ++ "\n" ++ block
+
+/-- The spans of `text`'s comment lines, the lines that start with `#`, each
+without its line feed, in the comment face. -/
+def commentSpans (text : String) : Array Decoration :=
+  ((text.splitOn "\n").foldl
+      (fun ((spans, start) : Array Decoration × Nat) line =>
+        let stop := start + line.utf8ByteSize
+        (if line.startsWith "#" then spans.push { start, stop, face := commentFace } else spans,
+          stop + 1))
+      (#[], 0)).1
 
 /-- The name of the message buffer of the workspace labelled `label`. -/
 def messageBufferName (label : String) : String :=
@@ -491,15 +649,15 @@ def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
   let location := Location.local root
   let state ← editorState
   let record := state.workspaces.get commitStore location
-  let id ←
+  let (id, made) ←
     match live state record.buffer with
     | some id =>
-      pure id
+      pure (id, false)
     | none =>
       let .ok id ← createBuffer (state.freeName (messageBufferName label)) | return
       Workspace.setBufferWorkspace id location
       discard <| id.setMajorMode commitModeName
-      pure id
+      pure (id, true)
   if let some content := text then
     if let .ok target← id.text then
       target.replaceRange 0 (← target.byteLength) content
@@ -522,6 +680,12 @@ def openMessageBuffer (root : System.FilePath) (label : String) (view : ViewId)
       Workspace.set commitStore location
         { record with
           buffer := some id.index, pending, window }
+  -- The help block is written by a step of its own, once this one has run:
+  -- the keys it names are looked up over the keymaps that step starts
+  -- with, the message buffer's mode among them ("The help block", in the
+  -- module docs).
+  if made || text.isSome then
+    invoke { command := helpName, arguments := [.nat id.index] }
 
 /-- `vc-commit` ("The commands", in the module docs), under `vc-status`'s
 gate (`readOrder`): with a transient's arguments, the switches and author of
@@ -535,14 +699,14 @@ def commitCommand (call : Call) : EditorM Unit := do
     return
   openMessageBuffer order.root order.label call.target.window.id pending
 
-/-- The message buffer `call` was made in, its workspace's root, label and
-record, as the command `name` asks it; said and `none` when the buffer is
-not its workspace's kept message buffer. -/
-def messageOf (call : Call) (name : String) :
+/-- The workspace's root, label and record of the message buffer `buffer`,
+as the command `name` asks it; said and `none` when the buffer is not its
+workspace's kept message buffer. -/
+def messageBufferOf (buffer : BufferId) (name : String) :
     EditorM (Option (System.FilePath × String × CommitRecord)) := do
   let state ← editorState
-  let buffer := call.target.window.buffer
-  let notMessage := s!"{name}: {call.target.buffer.name} is not a commit message buffer"
+  let shown := ((state.buffer? buffer).map (·.name)).getD s!"buffer {buffer.index}"
+  let notMessage := s!"{name}: {shown} is not a commit message buffer"
   let some (workspace, _) := state.workspaceOf? buffer |
     message notMessage;
     return none
@@ -555,6 +719,12 @@ def messageOf (call : Call) (name : String) :
     return none
   return some (root, workspace.label, record)
 
+/-- The message buffer `call` was made in, its workspace's root, label and
+record, as the command `name` asks it (`messageBufferOf`). -/
+def messageOf (call : Call) (name : String) :
+    EditorM (Option (System.FilePath × String × CommitRecord)) :=
+  messageBufferOf call.target.window.buffer name
+
 /-- `vc-commit-accept` ("The commands", in the module docs). -/
 def acceptCommand (call : Call) : EditorM Unit := do
   let some (root, label, record) ← messageOf call acceptName | return
@@ -562,7 +732,11 @@ def acceptCommand (call : Call) : EditorM Unit := do
     message s!"{acceptName}: a commit is running"
     return
   let text := call.target.buffer.text
-  let spec := { record.pending with message := ← text.read }
+  let stripped := stripComments (← text.read)
+  if stripped.trimAscii.toString.isEmpty then
+    message s!"{acceptName}: the message is empty"
+    return
+  let spec := { record.pending with message := stripped }
   if let some why := (Request.commit spec).invalid? then
     message s!"{acceptName}: {why}"
     return
@@ -588,6 +762,133 @@ def abortCommand (call : Call) : EditorM Unit := do
       Workspace.set commitStore (.local root)
         { record with
           buffer := none, pending := {}, window := none }
+
+/-! ## The help block -/
+
+/-- What the read of the help block's status is started with. -/
+structure HelpOrder where
+  /-- The repository's root, the workspace's. -/
+  root : System.FilePath
+  /-- The git program. -/
+  git : String
+  /-- The message buffer the block is for. -/
+  buffer : BufferId
+  /-- The kind of commit its accept makes. -/
+  kind : CommitKind := .new
+  /-- Whether the commit stages every tracked path first. -/
+  all : Bool := false
+  /-- The key sequences that run `vc-commit-accept`, each written out. -/
+  accept : Array String := #[]
+  /-- The key sequences that run `vc-commit-abort`, each written out. -/
+  abort : Array String := #[]
+  deriving DecidableEq, Repr
+
+/-- Key sequences written out, as one argument: joined by line feeds, which
+no written key holds. -/
+def joinedKeys (keys : Array String) : Argument :=
+  .str ("\n".intercalate keys.toList)
+
+/-- The key sequences `joinedKeys` joined. -/
+def splitKeys (joined : String) : Array String :=
+  if joined.isEmpty then #[] else (joined.splitOn "\n").toArray
+
+/-- The order as the arguments a job is started with. -/
+def HelpOrder.arguments (order : HelpOrder) : List Argument :=
+  let (kind, target) := order.kind.encode
+  [.str order.root.toString, .str order.git, .nat order.buffer.index, .str kind, .str target,
+    .bool order.all, joinedKeys order.accept, joinedKeys order.abort]
+
+/-- The order `arguments` are, if they are one (`HelpOrder.arguments`). -/
+def HelpOrder.ofArguments? : List Argument → Option HelpOrder
+  |
+  [.str root, .str git, .nat buffer, .str kind, .str target, .bool all, .str accept, .str abort] =>
+    do
+    return {
+        root, git, buffer := ⟨buffer⟩, kind := ← CommitKind.decode? kind target, all
+        accept := splitKeys accept, abort := splitKeys abort }
+  | _ => none
+
+/-- The command a finished read of the status hands the loop ("The help
+block", in the module docs): the block appended to the message buffer's
+text, while it is still its workspace's kept message buffer and no commit is
+in flight, each window's selection on it kept where it was. -/
+def helpRead (order : HelpOrder) (reply : Except Error Status) : EditorM Unit := do
+  let state ← editorState
+  let record := state.workspaces.get commitStore (.local order.root)
+  if live state record.buffer != some order.buffer || record.committing then
+    return
+  let some buffer := state.buffer? order.buffer | return
+  let block :=
+    helpBlock
+      { accept := order.accept, abort := order.abort, kind := order.kind, all := order.all
+        status := reply.toOption }
+  let mut kept : Array (ViewId × Selection) := #[]
+  for window in state.windows do
+    if window.buffer == order.buffer then
+      if let .ok selection← window.id.selection then
+        kept := kept.push (window.id, selection)
+  let text := buffer.text
+  let current ← text.read
+  text.insert (← text.byteLength) (helpSuffix current block)
+  for (view, selection) in kept do
+    discard <| view.select selection
+
+/-- The job that reads the status the help block lists, through git, and
+finishes with what it comes to (`helpRead`). It fails only for arguments
+that are not a help order. -/
+def helpWork (arguments : List Argument) : Work := fun _ => do
+  let some order :=
+    HelpOrder.ofArguments? arguments | throw s!"{helpJob}: its arguments are not a help order"
+  return helpRead order (← Program.runM (Git.handler order.git order.root) status)
+
+/-- `vc-commit-help` ("The help block", in the module docs): for the message
+buffer its argument numbers, or the call's own buffer with none, the key
+sequences that run accept and abort in a window showing it, and the read of
+the status, which writes the block. -/
+def helpCommand (call : Call) : EditorM Unit := do
+  let buffer : BufferId :=
+    match call.arguments with
+    | .nat index :: _ => ⟨index⟩
+    | _ => call.target.window.buffer
+  let some (root, _, record) ← messageBufferOf buffer helpName | return
+  let state ← editorState
+  let view :=
+    if call.target.window.buffer == buffer then some call.target.window.id
+    else (state.windows.find? (·.buffer == buffer)).map (·.id)
+  let bindings ←
+    match view with
+    | some view =>
+      keyBindings view
+    | none =>
+      pure #[]
+  let keysOf (command : String) : Array String :=
+    (bindings.filter (·.command == command)).map (Key.notations ·.keys)
+  let order : HelpOrder :=
+    { root, git := ← gitProgram, buffer, kind := record.pending.kind,
+      all := record.pending.flags.all
+      accept := keysOf acceptName, abort := keysOf abortName }
+  if let .error refusal←
+      startJob helpJob order.arguments (key :=
+        some s!"{helpJob} {(Location.local root).describe}") then
+    message s!"{helpName}: {refusal.describe}"
+
+/-- Draws the comment lines of each message buffer in the comment face
+(`commentSpans`), its spans set only when they differ. -/
+def commentSettle : EditorM Unit := do
+  let state ← editorState
+  for index in List.range state.buffers.size do
+    let id : BufferId := ⟨index⟩
+    let some buffer := state.buffer? id | continue
+    if buffer.major != some commitModeName then
+      continue
+    let spans := commentSpans (← buffer.text.read)
+    if spans != buffer.spans then
+      discard <| id.setSpans spans
+
+/-- The value before the scene the package registers: `vc-commit-comments`,
+which draws the message buffers' comment lines (`commentSettle`). -/
+def commentScene : BeforeScene :=
+  { name := "vc-commit-comments", settle := commentSettle }
 
 /-- The `vc-commit` mode ("The mode", in the module docs). -/
 def commitMode : Mode :=

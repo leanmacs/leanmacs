@@ -99,19 +99,19 @@ def gitRun (arguments : Array String) : Process.Command :=
       { unset := #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
         set := #[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_LITERAL_PATHSPECS", "1")] } }
 
-/-- The command a commit runs in `/r`: `git commit --file=- --cleanup=whitespace`,
-with the environment of every git run but `GIT_LITERAL_PATHSPECS`. -/
-def gitCommitRun : Process.Command :=
-  { gitRun #["commit", "--file=-", "--cleanup=whitespace"] with
+/-- The command a commit runs in `/r` with `arguments` after `commit`: `git
+-c core.commentChar=# commit` and `arguments`, with the environment of every
+git run but `GIT_LITERAL_PATHSPECS`. -/
+def gitCommitWith (arguments : Array String) : Process.Command :=
+  { gitRun (#["-c", "core.commentChar=#", "commit"] ++ arguments) with
     environment :=
       { unset := #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
         set := #[("GIT_OPTIONAL_LOCKS", "0")] } }
 
-/-- The command a commit runs in `/r` with `arguments` after `commit`, under
-the commit's environment: `gitCommitRun` is `gitCommitWith #["--file=-",
-"--cleanup=whitespace"]`. -/
-def gitCommitWith (arguments : Array String) : Process.Command :=
-  { gitCommitRun with arguments := #["commit"] ++ arguments }
+/-- The command a new commit runs in `/r`: `gitCommitWith #["--file=-",
+"--cleanup=strip"]`. -/
+def gitCommitRun : Process.Command :=
+  gitCommitWith #["--file=-", "--cleanup=strip"]
 
 /-- The command a fetch, a pull or a push runs in `/r` with `arguments`: the
 commit's environment, which git hands its hooks, with terminal prompts

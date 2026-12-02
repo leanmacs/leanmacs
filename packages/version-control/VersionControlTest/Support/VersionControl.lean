@@ -255,7 +255,7 @@ def liveSnapshots (driver : TestDriver) : Nat :=
 
 /-- The message `C-v m` types in the hunk and message buffer checks. -/
 def stagingMessage : String :=
-  "Subject line\n\n# kept, as git's own cleanup keeps it\n"
+  "Subject line\n\nThe body.\n"
 
 /-- The name of the message buffer of `/r`. -/
 def messageBufferName : String :=
@@ -275,9 +275,10 @@ def stagingJobs (name : String) : Option (List Argument → Work) :=
 /-- The bindings of the hunk and message buffer checks: the open driver
 checks', and `C-v s` (`vc-status`), `C-v t` (`vc-status-toggle`), `C-v g` (`vc-stage-hunk`), `C-v G`
 (`vc-unstage-hunk`), `C-v c` (`vc-commit`), `C-v y` (`vc-commit-accept`),
-`C-v q` (`vc-commit-abort`), `C-v z`, which puts `0\n` at the start of the
-window's text, `C-v m` and `C-v n`, which make the window's text the
-messages `stagingMessage` and `edited\n`, `C-v d` and `C-v D`, which hand
+`C-v q` (`vc-commit-abort`), `C-v H` (`vc-commit-help`), `C-v z`, which
+puts `0\n` at the start of the window's text, `C-v i`, which puts `Subject
+line` there, `C-v m`, `C-v n` and `C-v l`, which make the window's text the
+messages `stagingMessage`, `edited\n` and one of `#` lines alone, `C-v d` and `C-v D`, which hand
 the loop what a check of the window's file finds when another program has
 changed it or removed it (`BufferId.markChanged`, as the files
 feature's check records it), `C-v k`, which gives the window's buffer a
@@ -293,7 +294,9 @@ def stagingBindings : List (String × Invocation) :=
       ("C-v z", invoke "top-line"),
       ("C-v m", { command := "set-text", arguments := [.str stagingMessage] }),
       ("C-v n", { command := "set-text", arguments := [.str "edited\n"] }),
-      ("C-v d", invoke "disk-changed"),
+      ("C-v l", { command := "set-text", arguments := [.str "# a comment alone\n\n#\n"] }),
+      ("C-v i", { command := "insert-text", arguments := [.str "Subject line"] }),
+      ("C-v H", invoke VersionControl.helpName), ("C-v d", invoke "disk-changed"),
       ("C-v D", { command := "disk-changed", arguments := [.bool true] }),
       ("C-v k", invoke "kube")] ++
     (List.range 10).map
@@ -301,12 +304,16 @@ def stagingBindings : List (String × Invocation) :=
     [("C-r t", { command := "to-row", arguments := [.nat 10] })]
 
 /-- The commands of the hunk and message buffer checks (`stagingBindings`):
-the status buffer checks', and `top-line`, `set-text` and
+the status buffer checks', and `top-line`, `insert-text`, `set-text` and
 `disk-changed`. -/
 def stagingCommands : List (String × Dispatched) :=
   statusCommands ++
     [("top-line", fun call => do
         call.target.buffer.text.insert 0 "0\n"
+        return none),
+      ("insert-text", fun call => do
+        if let .str text :: _ := call.arguments then
+          call.target.buffer.text.insert 0 text
         return none),
       ("set-text", fun call => do
         if let .str text :: _ := call.arguments then

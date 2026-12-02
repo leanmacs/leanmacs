@@ -199,15 +199,15 @@ def hunkChecks : List Check :=
                     (VersionControl.Git.gitTime + 1))).1 ==
               .finished (.error (.couldNotRun (.timedOut VersionControl.Git.gitTime))) },
     { name :=
-        "a commit runs git commit --file=- --cleanup=whitespace in the root, without GIT_LITERAL_PATHSPECS, fed exactly the message, and may take past the git time limit"
+        "a commit runs git -c core.commentChar=# commit --file=- --cleanup=strip in the root, without GIT_LITERAL_PATHSPECS, fed exactly the message, and may take past the git time limit"
       run :=
         pure <|
           let (reply, after) :=
-            gitCommit "a message\n\n# kept\n"
+            gitCommit "a message\n\n# dropped by git\n"
               (answering gitCommitRun (VersionControl.Model.Repository.ran .empty)
                 (VersionControl.Git.gitTime + 1))
           reply == .finished (.ok ()) &&
-            after.processes.fed == #[(gitCommitRun, "a message\n\n# kept\n".toUTF8)] &&
+            after.processes.fed == #[(gitCommitRun, "a message\n\n# dropped by git\n".toUTF8)] &&
             VersionControl.Git.commitTime > VersionControl.Git.gitTime },
     { name :=
         "a refused commit failed with git's standard error and then its standard output, each trimmed"

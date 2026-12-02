@@ -360,7 +360,8 @@ with a path given. It makes each kind of commit, with its switches and
 author, and refuses one in git's order: an amend of an unborn branch, a
 conflict, its hook, a target that is not a commit (looked up after the
 hook, as git does), a tree equal to its base, then a message blank once
-cleaned as `--cleanup=whitespace` cleans it. Each commit and `HEAD` keep a
+cleaned as `--cleanup=strip` cleans it, its lines that start with `#`
+dropped. Each commit and `HEAD` keep a
 message (none for one that is its subject and a line feed, the writer's),
 which gives the commit its subject as git's `%s` gives it, and a
 committer, the hostile config's user, signs off. Its gaps are named in
@@ -524,8 +525,9 @@ the repository it starts from, run three ways:
   the command line pins away: copies found by `status.renames` and
   `diff.renames`, no untracked files listed, a patch's whitespace fixed
   (`apply.whitespace=fix`) and its context matched loosely
-  (`apply.ignoreWhitespace=change`), and a message's `#` lines stripped
-  (`commit.cleanup=strip`), remote branches guessed for a new worktree
+  (`apply.ignoreWhitespace=change`), a message's comment lines stripped
+  (`commit.cleanup=strip`), the comment lines those that start with `;`
+  (`core.commentChar=;`), which `-c core.commentChar=#` pins away, remote branches guessed for a new worktree
   (`worktree.guessRemote`) and for a checkout of a name only a remote has
   (`checkout.defaultRemote=origin`), which `--no-guess` pins away, and
   every new branch tracking its start (`branch.autoSetupMerge=always`),
@@ -597,8 +599,8 @@ a fixup's target and a parent come from `log`, and a message is read back
 whole with `fullMessage`. They sign off, commit past a refusing hook with
 `--no-verify`, read the full message of `HEAD` and of another commit (and
 refuse a name that is not one, a dashed one and an unborn `HEAD`), clean a
-message of white space alone with a `#` line kept under the hostile
-`commit.cleanup=strip`, amend over the same parent keeping `HEAD`'s author
+message as `--cleanup=strip` does, its `#` lines dropped, refuse one of `#`
+lines alone as empty, amend over the same parent keeping `HEAD`'s author
 and author time, extend with `HEAD`'s message kept byte for byte (a `#`
 line and trailing spaces among it), reword with a change staged, which
 stays staged, make a fixup and a squash of a commit taken from the log,
@@ -736,11 +738,11 @@ cancelled. No binding is added.
 | watched | `git rev-parse --git-dir --git-common-dir` |
 | stageHunk | `git -c apply.whitespace=nowarn -c apply.ignoreWhitespace=false apply --cached -`, fed the hunk's patch |
 | unstageHunk | The same with `--reverse`, fed the patch of the hunk of the index against `HEAD` |
-| commit, new | `git commit --file=- --cleanup=whitespace`, fed the message |
-| commit, amend | `git commit --amend --file=- --cleanup=whitespace`, fed the message |
-| commit, reword | `git commit --amend --only --file=- --cleanup=whitespace`, fed the message |
-| commit, extend | `git commit --amend --no-edit --cleanup=verbatim`, fed nothing |
-| commit, fixup or squash | `git commit --fixup=<target> --no-edit` or `--squash=<target> --no-edit`, fed nothing |
+| commit, new | `git -c core.commentChar=# commit --file=- --cleanup=strip`, fed the message |
+| commit, amend | `git -c core.commentChar=# commit --amend --file=- --cleanup=strip`, fed the message |
+| commit, reword | `git -c core.commentChar=# commit --amend --only --file=- --cleanup=strip`, fed the message |
+| commit, extend | `git -c core.commentChar=# commit --amend --no-edit --cleanup=verbatim`, fed nothing |
+| commit, fixup or squash | `git -c core.commentChar=# commit --fixup=<target> --no-edit` or `--squash=<target> --no-edit`, fed nothing |
 | commit's switches | After the kind's: `--all` (never for a reword), `--allow-empty`, `--no-verify`, `--signoff`, in that order, then `--author=<author>` |
 | fullMessage | The name resolved, then `git cat-file commit <id>`, the message read after the headers' empty line |
 | worktrees | `git worktree list --porcelain -z` |
@@ -842,10 +844,14 @@ cancelled. No binding is added.
 - **The message reaches git on its standard input**, as git's message
   file: never an argument, so no length limit and no leading `-` read as
   an option, and no temporary file to write, clean up or race another
-  commit for. `--cleanup=whitespace` is git's own default for a message
-  from a file; pinning it stops a user's `commit.cleanup=strip` from
-  dropping a line that starts with `#`, since the buffer has no comment
-  template to strip.
+  commit for. git keeps a `#` line of a message from a file under its
+  default cleanup, `whitespace`, so `--cleanup=strip` is passed: the
+  message buffer's help block is `#` lines, which the buffer drops at
+  accept already, and git drops any that reach it, whatever a user's
+  `commit.cleanup` says. `-c core.commentChar=#`, on every commit, holds
+  the comment lines to those that start with `#`, whatever a user's
+  `core.commentChar` or `core.commentString`, so the buffer and git agree
+  on which lines are comments.
 - **No commit launches an editor.** A message given is fed; an extend,
   a fixup and a squash pass `--no-edit` (a squash opens an editor without
   it). An extend also pins `--cleanup=verbatim`: `--no-edit` reuses
@@ -1513,14 +1519,76 @@ otherwise makes `*vc-commit: <label>*`: empty, editable, with no file,
 given the workspace, in the major mode `vc-commit`, shown where the display
 rules say for the opener `vc-commit`, and focused. The switches and author
 it was handed are kept as the pending spec its next accept sends; with none
-it asks a plain commit, as it always did. Message conventions (a template,
-a summary's length, trailers) are config's business: the buffer's text is
-the message, as it is.
+it asks a plain commit, as it always did. Other message conventions (a
+summary's length, trailers) are config's business.
+
+The buffer opens with a help block, as git's and magit's do: `#` lines
+after the message text (an empty line, then the block, in an empty buffer,
+so the cursor, at the start, is on an empty line; `HEAD`'s message, an
+empty line, then the block for an amend or a reword):
+
+```
+# Press <keys> to commit (vc-commit-accept).
+# Press <keys> to abort (vc-commit-abort).
+# Lines starting with '#' are dropped from the message.
+#
+# On branch <name>
+#
+# Changes to be committed:
+#	modified:   <path>
+```
+
+- **The keys** are every sequence the active scheme binds to
+  `vc-commit-accept` and to `vc-commit-abort` in the window showing the
+  buffer (`keyBindings`), written as the key hints write them and joined by
+  `or` (`SPC m c` under Vim, `C-c c` under the Emacs-style scheme, with
+  any global binding beside it); a command bound to none is named
+  (`# Run vc-commit-accept to commit.`). They are looked up, not written
+  in, so a user's rebinding shows. The lookup cannot run in the step that
+  opens the buffer, whose keymaps are those of the state it started with,
+  before the buffer had its mode, nor in a job's finishing command (an
+  amend's or a reword's), which is answered no keys. So whenever
+  `vc-commit` makes the buffer or replaces its text, it asks for
+  `vc-commit-help` to run as a step of its own after it, with the buffer's
+  number; that command asks the keys and starts the keyed job
+  `vc-commit-help-read`.
+- **The branch and files** are read fresh from git by that job (the status
+  record is only as fresh as the status buffer's last read): `# On branch
+  <name>` or `# HEAD detached`, and under `# Changes to be committed:` each
+  staged change in git status's words and order (`new file:`,
+  `modified:`, `deleted:`, `renamed:` with `<origin> -> <path>`), or
+  `# No changes staged.`. With `--all` a tracked file's change in the
+  working tree is listed too, as `git commit -a`'s template lists it; an
+  untracked file and a conflict never are. A reword lists no file and says
+  `# Rewording HEAD: its tree is kept, the index is not committed.` A
+  refused read leaves the branch and the files out. An amend lists the
+  index against `HEAD`, where git lists it against `HEAD`'s parent: a
+  named gap. Extend, fixup and squash open no buffer, so they have no
+  block.
+- **The block is appended** at the text's end by the job's command, one
+  edit, so what the user typed meanwhile is kept above it, and each
+  window's selection on the buffer is put back where it was. It is not
+  written once the buffer is closed or while a commit is in flight. Being
+  its own edit, an undo straight after opening takes the block back (and a
+  second one an amend's message): accepted, as the block is only help.
+- **Accept strips it**: the text with every line that starts with `#`
+  dropped is the message validated and committed, and one blank once
+  stripped is refused before any job starts (`vc-commit-accept: the
+  message is empty`), the buffer kept. git is passed `--cleanup=strip`
+  too, with its comment character pinned to `#` ("The command lines",
+  above), so the two strips agree.
+- **The `#` lines are drawn in the comment face** (`syntax.comment`), the
+  block's and any the user types: the package's value before the scene
+  (`Editor.BeforeScene`, named `vc-commit-comments`) sets each message
+  buffer's spans to its comment lines whenever they differ, so the spans
+  follow every edit and are in the same step's scene. Spans, not a layer,
+  so the window gets no gutter column.
 
 | Command | Suffix | What it does |
 |---|---|---|
 | `vc-commit-accept` | localleader `c` | Commits with the buffer's text and the pending kind, switches and author, as magit's `C-c C-c`; refused outside the workspace's message buffer and while a commit runs |
 | `vc-commit-abort` | localleader `k` | Closes the message buffer and gives its window back as a commit made does, as magit's `C-c C-k`; refused while a commit runs |
+| `vc-commit-help` | none | Writes the help block into the message buffer its argument numbers (the help block, above); `vc-commit` asks for it, and it is refused outside a message buffer |
 
 - **Accepting** reads the text and its revision, records the commit as in
   flight in the workspace's store, and starts the unkeyed job
@@ -1561,7 +1629,9 @@ the message, as it is.
 
 Pinned by `VersionControlTest.commitTransientChecks` on the models, the
 status buffer's driver with `transient-api`'s fake (the localleader `c`
-opening the transient, commit with `--signoff` sending it and each other
+opening the transient, the help block naming the mode's `C-c c` and
+`C-c k` under keys whose localleader is `C-c`, an amend's listing the
+staged files and a reword's none, commit with `--signoff` sending it and each other
 switch sending its own argument, amend filling the buffer with `HEAD`'s
 whole message and sending an amend once accepted, reword, extend starting
 the commit at once, the amending kinds, fixup and squash refused on an
@@ -1571,8 +1641,12 @@ begins no recent id, an author given and one refused, each as the literal
 command line git is run with, and the refusals: no recent commit to pick,
 an empty or a dashed answer, a commit in flight, a read of `HEAD`'s
 message refused); by
-`VersionControlTest.commitBufferChecks` (the bytes `git commit --file=-` is
-fed are the buffer's text, a refused commit's output shown with the
+`VersionControlTest.commitBufferChecks` (the help block's keys, looked
+up, its staged files, the cursor at the start and one block only, the
+comment face, a message of `#` lines alone refused before any job, the
+bytes `git commit --file=-` is fed are the buffer's text with its `#`
+lines dropped, a help read after an abort or during a commit editing
+nothing, a refused commit's output shown with the
 message window kept, and a commit made and an abort each closing a split
 opened for the message, giving a reused window its buffer back, and
 focusing the window `vc-commit` was asked from); and what

@@ -52,7 +52,8 @@ The `version-control` package:
   on the cursor's line of a file buffer
   (`VersionControl/Stage.lean`); and `vc-commit`, which opens the message
   buffer, with `vc-commit-accept` and `vc-commit-abort`, its mode's
-  suffixes `c` and `k` (`VersionControl/Commit.lean`); `vc-commit-amend`,
+  suffixes `c` and `k`, and `vc-commit-help`, which no key runs, the step
+  that writes its help block (`VersionControl/Commit.lean`); `vc-commit-amend`,
   `vc-commit-reword`, `vc-commit-extend`, `vc-commit-fixup` and
   `vc-commit-squash`, the commit transient's suffixes, with
   `vc-commit-fixup-pick`, which no key runs, the continuation of the
@@ -177,6 +178,10 @@ interface library `vc-api` (`VcApi.Backend`, named `git`, connecting with
 connect through. Together with the gutter's package it is held to
 `vc-api`'s registration check (`VcApiTest.registrationChecks`).
 
+It registers a value before the scene at `Editor.BeforeScene`,
+`vc-commit-comments` (`commentScene`, `VersionControl/Commit.lean`), which
+draws the message buffers' `#` lines in the comment face.
+
 The `version-control-gutter` package: the gutter's command,
 `vc-gutter-moved`, which its watch job posts
 (`VersionControl/Gutter.lean`), and its jobs, `vc-gutter-head`,
@@ -194,11 +199,13 @@ namespace Editor.VersionControl
 
 /-- The package `version-control`: the status buffer's commands and those
 of the buffers it opens and the transients it defines, their jobs, their modes, the mode line's segment
-`review`, the `vc-…` ex names, and the backend `git` at `VcApi.Backend`. -/
+`review`, the `vc-…` ex names, the backend `git` at `VcApi.Backend`, and
+the message buffers' comment face before the scene. -/
 def package : Package :=
   { name := "version-control"
     setup := do
       Extension.add ({ name := VcApi.gitBackendName, connect := Git.handler } : VcApi.Backend)
+      Extension.add commentScene
       commandWith statusName statusCommand
       commandWith refreshName refreshCommand
       commandWith visitName
@@ -218,6 +225,7 @@ def package : Package :=
       commandWith commitName commitCommand
       commandWith acceptName acceptCommand
       commandWith abortName abortCommand
+      commandWith helpName helpCommand
       commandWith amendName amendCommand
       commandWith rewordName rewordCommand
       commandWith extendName extendCommand
@@ -278,6 +286,7 @@ def package : Package :=
       workJob hunkApplyJob hunkApplyWork (reported := true)
       workJob commitJob commitWork (reported := true)
       workJob commitMessageJob commitMessageWork
+      workJob helpJob helpWork
       workJob remoteJob remoteWork (reported := true)
       workJob branchJob branchWork (reported := true)
       workJob stashJob stashWork (reported := true)

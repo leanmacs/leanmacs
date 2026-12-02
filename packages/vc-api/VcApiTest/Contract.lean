@@ -85,10 +85,13 @@ nothing.
 The properties of committing (`commitProperties`, magit-porcelain phase
 4) never write an id either: a fixup's target and a parent are taken from
 `log`, and a message is read back whole with `fullMessage`, so a commit's
-body, its cleanup and a sign-off are compared exactly. The config they run
-under over real git asks for `commit.cleanup=strip`, so a message that
-keeps a line starting with `#` shows the command line pinning cleanup away,
-for an extend, which keeps `HEAD`'s message, as for a message given. Two of
+body, its cleanup and a sign-off are compared exactly. A message given is
+cleaned as `--cleanup=strip` cleans it, its lines that start with `#`
+dropped. The config they run under over real git asks for
+`commit.cleanup=strip` and `core.commentChar=;`: an extend that keeps a
+line starting with `#` of `HEAD`'s message shows the command line pinning
+cleanup away for it, and a message given whose `#` lines are dropped shows
+the comment character pinned to `#`. Two of
 them pin the order git refuses in, which the model follows: a hook runs
 before a fixup's target is looked up, and a tree equal to its base is
 refused before a blank message is.
@@ -1100,11 +1103,22 @@ def commitProperties : List Property :=
       repository := { index := #[("a.txt", .file "a\n")], worktree := #[("a.txt", "a\n")] }
       holds := return (← fullMessage "HEAD") == .error (Error.notACommit "HEAD") },
     { name :=
-        "a commit's message is cleaned of white space alone: leading and trailing empty lines and trailing spaces dropped, runs of empty lines made one, a line that starts with # kept"
+        "a commit's message is cleaned as git's --cleanup=strip cleans it: lines that start with # dropped, leading and trailing empty lines and trailing spaces dropped, runs of empty lines made one, a # inside a line or after a space kept"
       repository := overB
       holds := do
-        let committed ← commit { message := "\nsubject   \n\n\n# kept\nbody\n\n" }
-        return succeeded committed && (← fullMessage "HEAD") == .ok "subject\n\n# kept\nbody\n" },
+        let committed ←
+          commit { message := "\nsubject   \n\n\n# dropped\nbody # kept\n #kept\n\n#\n" }
+        return succeeded committed &&
+            (← fullMessage "HEAD") == .ok "subject\n\nbody # kept\n #kept\n" },
+    { name :=
+        "a message of lines that start with # alone is refused with status 1 as empty, with a change staged, and HEAD is as it was"
+      repository := overB
+      holds := do
+        let some before ← logEntries "HEAD" 1 | return false
+        let refused ← commit { message := "# Press C-c c to commit.\n#\n# On branch main\n" }
+        return refused matches .error (.failed (.code 1) _) &&
+            saidEach "Aborting commit due to empty commit message.\n" refused &&
+            (← logEntries "HEAD" 1) == some before },
     { name :=
         "an amend replaces HEAD with a commit of the index over the same parent, with the new message, HEAD's author and author time"
       repository :=

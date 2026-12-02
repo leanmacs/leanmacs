@@ -116,7 +116,7 @@ def commitTransientChecks : List Check :=
                 some (some VersionControl.commitTransient) &&
               VersionControl.commitTransient.problem? == none },
     { name :=
-        "criterion: commit chosen in the commit transient with --signoff toggled opens an empty message buffer, focused, and its accept feeds git commit --file=- --cleanup=whitespace --signoff the buffer's text; with no switch it feeds the plain commit"
+        "criterion: commit chosen in the commit transient with --signoff toggled opens a message buffer of an empty line and the help block, focused, and its accept feeds git commit --file=- --cleanup=strip --signoff the buffer's text; with no switch it feeds the plain commit"
       run :=
         pure <|
           match transientStart with
@@ -126,13 +126,26 @@ def commitTransientChecks : List Check :=
             let accepted := settledAfter opened "C-v m C-v y"
             let plain := settledAfter (settledAfter start "C-c c c") "C-v m C-v y"
             (showingFocused opened).map (·.buffer.name) == some messageBufferName &&
-              namedText opened messageBufferName == some "" &&
+              (namedText opened messageBufferName).map (·.startsWith "\n# Press ") == some true &&
               fedOf opened == #[] &&
               fedOf accepted ==
-                #[(gitCommitWith #["--file=-", "--cleanup=whitespace", "--signoff"],
+                #[(gitCommitWith #["--file=-", "--cleanup=strip", "--signoff"],
                     stagingMessage.toUTF8)] &&
               echoOf accepted == some "vc-commit: committed Subject line" &&
               fedOf plain == #[(gitCommitRun, stagingMessage.toUTF8)] },
+    { name :=
+        "criterion: under keys whose localleader is C-c, a new message buffer's help block names the mode's C-c c for vc-commit-accept and C-c k for vc-commit-abort, beside the global keys bound to them"
+      run :=
+        pure <|
+          match transientStart with
+          | none => false
+          | some start =>
+            let lines :=
+              ((namedText (settledAfter start "C-c c c") messageBufferName).map
+                    (·.splitOn "\n")).getD
+                []
+            lines.contains "# Press C-c c or C-v y to commit (vc-commit-accept)." &&
+              lines.contains "# Press C-c k or C-v q to abort (vc-commit-abort)." },
     { name :=
         "each of the switches - a, - e and - n toggled alone before commit sends its own argument, --all, --allow-empty or --no-verify, and the four together send all four, in the order git is run with"
       run :=
@@ -143,13 +156,13 @@ def commitTransientChecks : List Check :=
             let fedWith (switches : String) :=
               fedOf (settledAfter (settledAfter start s!"C-c c {switches} c") "C-v m C-v y")
             let commitWith (arguments : Array String) :=
-              #[(gitCommitWith (#["--file=-", "--cleanup=whitespace"] ++ arguments),
+              #[(gitCommitWith (#["--file=-", "--cleanup=strip"] ++ arguments),
                   stagingMessage.toUTF8)]
             [("- a", #["--all"]), ("- e", #["--allow-empty"]), ("- n", #["--no-verify"]),
                   ("- a - e - n - s", #["--all", "--allow-empty", "--no-verify", "--signoff"])].all
               fun (switches, arguments) => fedWith switches == commitWith arguments },
     { name :=
-        "criterion: amend opens the message buffer filled with HEAD's full message, subject and body, and starts no commit until its accept, which feeds git commit --amend --file=- --cleanup=whitespace the buffer's text"
+        "criterion: amend opens the message buffer filled with HEAD's full message, subject and body, an empty line and the help block listing the staged files, and starts no commit until its accept, which feeds git commit --amend --file=- --cleanup=strip the buffer's text, its # lines dropped"
       run :=
         pure <|
           match transientStart with
@@ -157,13 +170,16 @@ def commitTransientChecks : List Check :=
           | some start =>
             let opened := settledAfter start "C-c c a"
             let accepted := settledAfter opened "C-v y"
+            let text := (namedText opened messageBufferName).getD ""
             (showingFocused opened).map (·.buffer.name) == some messageBufferName &&
-              namedText opened messageBufferName == some headFullMessage &&
+              text.startsWith (headFullMessage ++ "\n# Press ") &&
+              (text.splitOn "\n").contains "#\tmodified:   src/a.lean" &&
+              (showingFocused opened).bind (·.cursors) == some #[⟨0, 0⟩] &&
               fedOf opened == #[] &&
               !opened.pending.any (·.name == VersionControl.commitJob) &&
               fedOf accepted ==
-                #[(gitCommitWith #["--amend", "--file=-", "--cleanup=whitespace"],
-                    headFullMessage.toUTF8)] &&
+                #[(gitCommitWith #["--amend", "--file=-", "--cleanup=strip"],
+                    (headFullMessage ++ "\n").toUTF8)] &&
               echoOf accepted == some "vc-commit: amended HEAD: Amended subject" &&
               (accepted.loop.state.findBuffer messageBufferName).isNone },
     { name :=
@@ -197,7 +213,7 @@ def commitTransientChecks : List Check :=
                 refused.pending.isEmpty &&
                 (refused.loop.state.findBuffer messageBufferName).isNone },
     { name :=
-        "reword fills the message buffer with HEAD's message, and its accept feeds git commit --amend --only --file=- --cleanup=whitespace the text as edited"
+        "reword fills the message buffer with HEAD's message and the help block, which says the index is not committed and lists no file, and its accept feeds git commit --amend --only --file=- --cleanup=strip the text as edited"
       run :=
         pure <|
           match transientStart with
@@ -205,9 +221,13 @@ def commitTransientChecks : List Check :=
           | some start =>
             let opened := settledAfter start "C-c c w"
             let accepted := settledAfter opened "C-v n C-v y"
-            namedText opened messageBufferName == some headFullMessage &&
+            let text := (namedText opened messageBufferName).getD ""
+            text.startsWith (headFullMessage ++ "\n# Press ") &&
+              (text.splitOn "\n").contains
+                "# Rewording HEAD: its tree is kept, the index is not committed." &&
+              !(text.splitOn "\n").any (·.startsWith "#\t") &&
               fedOf accepted ==
-                #[(gitCommitWith #["--amend", "--only", "--file=-", "--cleanup=whitespace"],
+                #[(gitCommitWith #["--amend", "--only", "--file=-", "--cleanup=strip"],
                     "edited\n".toUTF8)] &&
               echoOf accepted == some "vc-commit: reworded HEAD: edited" },
     { name :=
@@ -286,8 +306,7 @@ def commitTransientChecks : List Check :=
                 ([.commit "b"] ++ presses "C-p y" ++ presses "c")
             asked.loop.state.prompt.map (·.label) == some "Author: " &&
               fedOf authored ==
-                #[(gitCommitWith
-                      #["--file=-", "--cleanup=whitespace", "--author=b <b@example.com>"],
+                #[(gitCommitWith #["--file=-", "--cleanup=strip", "--author=b <b@example.com>"],
                     stagingMessage.toUTF8)] &&
               echoOf malformed == some "vc-commit: b is not Name <email>" &&
               (malformed.loop.state.findBuffer messageBufferName).isNone &&

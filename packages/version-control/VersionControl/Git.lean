@@ -115,12 +115,18 @@ change:
   directory. No paths runs nothing: a `git clean` of no path would delete
   every untracked file, and a `checkout-index` of none does nothing, so
   discarding no files runs nothing either.
-- **commit** (`commitArguments`), by kind: a new commit `git commit
-  --file=- --cleanup=whitespace`, fed the message: never an argument, so
-  no length limit and no leading `-` read as an option, and no temporary
-  file. `--cleanup=whitespace` is git's own default for a message from a
-  file; pinning it stops a user's `commit.cleanup=strip` from dropping a
-  line that starts with `#`. An amend adds `--amend` first; a reword
+- **commit** (`commitArguments`), every kind run as `git -c
+  core.commentChar=# commit`: the message buffer writes its help block
+  as lines that start with `#` (`VersionControl/Commit.lean`), so a
+  user's `core.commentChar` (or `core.commentString`) may not change which
+  lines are comments. By kind: a new commit `--file=- --cleanup=strip`,
+  fed the message: never an argument, so no length limit and no leading
+  `-` read as an option, and no temporary file. git keeps a `#` line of a
+  message given with `--file` under its default cleanup, `whitespace`;
+  `--cleanup=strip` drops those lines and cleans white space as
+  `whitespace` does, whatever a user's `commit.cleanup` says. The message
+  buffer has already dropped them at accept, so this is the second of two
+  strips, which agree. An amend adds `--amend` first; a reword
   `--amend --only`, which with no path commits `HEAD`'s tree with the new
   message and leaves the index staged. An extend is `--amend --no-edit
   --cleanup=verbatim`: `--no-edit` reuses `HEAD`'s message with no editor,
@@ -489,19 +495,20 @@ def cleanArguments (paths : Array String) : Array String :=
   #["clean", "--force", "--quiet", "--"] ++ paths
 
 /-- The arguments of the commit `spec` asks for ("The command lines", in the
-module docs): its kind's, then its switches in a fixed order, then its
-author. A new commit, an amend and a reword are fed their message. -/
+module docs): the comment character pinned to `#`, then `commit`, its
+kind's, then its switches in a fixed order, then its author. A new commit, an amend and a reword are fed their message. -/
 def commitArguments (spec : CommitSpec) : Array String :=
   let kind :=
     match spec.kind with
-    | .new => #["--file=-", "--cleanup=whitespace"]
-    | .amend => #["--amend", "--file=-", "--cleanup=whitespace"]
-    | .reword => #["--amend", "--only", "--file=-", "--cleanup=whitespace"]
+    | .new => #["--file=-", "--cleanup=strip"]
+    | .amend => #["--amend", "--file=-", "--cleanup=strip"]
+    | .reword => #["--amend", "--only", "--file=-", "--cleanup=strip"]
     | .extend => #["--amend", "--no-edit", "--cleanup=verbatim"]
     | .fixup target => #[s!"--fixup={target}", "--no-edit"]
     | .squash target => #[s!"--squash={target}", "--no-edit"]
   let switch (on : Bool) (argument : String) : Array String := if on then #[argument] else #[]
-  #["commit"] ++ kind ++ switch (spec.flags.all && !(spec.kind matches .reword)) "--all" ++
+  #["-c", "core.commentChar=#", "commit"] ++ kind ++
+    switch (spec.flags.all && !(spec.kind matches .reword)) "--all" ++
     switch spec.flags.allowEmpty "--allow-empty" ++
     switch spec.flags.noVerify "--no-verify" ++
     switch spec.flags.signoff "--signoff" ++

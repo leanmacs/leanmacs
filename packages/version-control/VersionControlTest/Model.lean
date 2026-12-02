@@ -156,7 +156,11 @@ the core's list).
   made and an abort giving the message window back (a split opened for it
   closed, a reused window showing its buffer again, the window
   `vc-commit` was asked from focused, also after `vc-commit` asked again
-  while the message was shown) while a refusal keeps it, among them, on
+  while the message was shown) while a refusal keeps it, and the message
+  buffer's help block (its keys looked up, its staged files, the comment
+  face, a message of `#` lines alone refused, the `#` lines dropped at
+  accept, a help read after an abort or during a commit editing nothing),
+  among them, on
   the loop's driver over the editor's models, the job model, the model of
   files and the model of a repository in `/r`, whose git answers as the
   model does; and, with no implementation of an interface they reach
@@ -173,7 +177,8 @@ the core's list).
   alone;
 - `commitTransientChecks`: the commit transient
   (`VersionControl/CommitTransient.lean`), on the status buffer's driver
-  with `transient-api`'s fake: the localleader `c` opening it, commit with
+  with `transient-api`'s fake: the localleader `c` opening it, the help
+  block naming the mode's localleader keys, commit with
   `--signoff` and with no switch, each other switch sending its own
   argument and the four together, amend filling the message buffer with
   `HEAD`'s full message and sending an amend once accepted, reword, extend

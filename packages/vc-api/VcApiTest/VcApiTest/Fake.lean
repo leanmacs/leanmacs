@@ -357,11 +357,14 @@ def commitModelChecks : List Check :=
   let messageOf (repository : VersionControl.Model.Repository) :=
     repository.messageOf repository.headId
   [{  name :=
-        "the model cleans a message as git's --cleanup=whitespace does: each line's trailing white space dropped, runs of empty lines made one, leading and trailing empty lines dropped, a final line feed; a blank message is empty"
+        "the model cleans a message as git's --cleanup=strip does: each line that starts with # dropped, each line's trailing white space dropped, runs of empty lines made one, leading and trailing empty lines dropped, a final line feed; a blank message, or one of # lines alone, is empty"
       run :=
         pure <|
           VersionControl.Model.cleanedOf "\n\n  subject  \n\n\n\nbody\t\r\n\n\n" ==
               "  subject\n\nbody\n" &&
+            VersionControl.Model.cleanedOf "\nsubject\n# dropped\n\n#\n\n # kept\nbody # kept\n" ==
+              "subject\n\n # kept\nbody # kept\n" &&
+            VersionControl.Model.cleanedOf "# one\n\n#two\n" == "" &&
             VersionControl.Model.cleanedOf "one" == "one\n" &&
             VersionControl.Model.cleanedOf " \n\t\n\n" == "" &&
             VersionControl.Model.cleanedOf "" == "" },
@@ -498,13 +501,14 @@ def commitModelChecks : List Check :=
             (committedBy { message := "m\n", flags.allowEmpty := true } clean).1 == .ok () &&
             (committedBy { kind := .extend, flags.allowEmpty := true } emptied).1 == .ok () },
     { name :=
-        "a message blank after cleanup is refused with status 1 for a new commit, an amend and a reword, and nothing changes"
+        "a message blank after cleanup, white space or # lines alone, is refused with status 1 for a new commit, an amend and a reword, and nothing changes"
       run :=
         pure <|
           [VersionControl.CommitKind.new, .amend, .reword].all fun kind =>
-            committedBy { kind, message := "\n  \n" } amendable ==
-              (.error (.failed (.code 1) "Aborting commit due to empty commit message."),
-                amendable) },
+            ["\n  \n", "# help\n\n#\n"].all fun message =>
+              committedBy { kind, message } amendable ==
+                (.error (.failed (.code 1) "Aborting commit due to empty commit message."),
+                  amendable) },
     { name :=
         "a commit's message is its own when it has one, else its subject and a line feed; HEAD's likewise, and a tag's its name"
       run :=

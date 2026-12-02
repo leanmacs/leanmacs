@@ -94,7 +94,7 @@ the blame's reads, `packages/version-control/VersionControl/Review.lean`,
   (or none) for the kinds that replace `HEAD`, unless `allowEmpty` (1,
   `nothing to commit`, or git's sentence that the amend would make the
   commit empty), checked before the message as git checks it; a message
-  blank once cleaned (`cleanedOf`, git's `--cleanup=whitespace`) for
+  blank once cleaned (`cleanedOf`, git's `--cleanup=strip`) for
   `new`, `amend` and `reword` (1, `Aborting commit due to empty commit
   message.`). Otherwise the message is the cleaned one, `HEAD`'s
   (`extend`), or `fixup! `/`squash! ` and the target's subject and a line
@@ -551,12 +551,12 @@ def changeOf (old new : Option String) : Option Change :=
   | some _, none => some .deleted
   | some old, some new => if old == new then none else some .modified
 
-/-- `message` as git's `--cleanup=whitespace` leaves it: each line's
-trailing white space dropped, runs of empty lines made one, leading and
-trailing empty lines dropped, and a final line feed; empty when it is
-blank. -/
+/-- `message` as git's `--cleanup=strip` leaves it, its comment character
+`#`: each line that starts with `#` dropped, each line's trailing white
+space dropped, runs of empty lines made one, leading and trailing empty
+lines dropped, and a final line feed; empty when it is blank. -/
 def cleanedOf (message : String) : String :=
-  let lines := (message.splitOn "\n").map (·.trimAsciiEnd.toString)
+  let lines := ((message.splitOn "\n").filter (!·.startsWith "#")).map (·.trimAsciiEnd.toString)
   let kept :=
     lines.foldl
       (fun (kept : List String) line =>

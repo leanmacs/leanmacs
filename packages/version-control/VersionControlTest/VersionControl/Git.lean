@@ -98,14 +98,14 @@ author, and of its full-message read (`VersionControl/Git.lean`), on the job
 model: the literal command lines. -/
 def versionControlCommitGitChecks : List Check :=
   [{  name :=
-        "a new commit, an amend and a reword feed the message to git commit --file=- --cleanup=whitespace, the amend with --amend first, the reword with --amend --only"
+        "every commit runs git -c core.commentChar=# commit; a new commit, an amend and a reword feed the message to it with --file=- --cleanup=strip, the amend with --amend first, the reword with --amend --only"
       run :=
         pure <|
-          commitsWith { message := "m\n" } #["--file=-", "--cleanup=whitespace"] "m\n" &&
+          commitsWith { message := "m\n" } #["--file=-", "--cleanup=strip"] "m\n" &&
             commitsWith { kind := .amend, message := "a\n\nbody\n" }
-              #["--amend", "--file=-", "--cleanup=whitespace"] "a\n\nbody\n" &&
+              #["--amend", "--file=-", "--cleanup=strip"] "a\n\nbody\n" &&
             commitsWith { kind := .reword, message := "r\n" }
-              #["--amend", "--only", "--file=-", "--cleanup=whitespace"] "r\n" },
+              #["--amend", "--only", "--file=-", "--cleanup=strip"] "r\n" },
     { name :=
         "an extend runs git commit --amend --no-edit --cleanup=verbatim, and a fixup and a squash --fixup=<target> or --squash=<target> --no-edit, each fed nothing, whatever message the spec holds"
       run :=
@@ -122,14 +122,14 @@ def versionControlCommitGitChecks : List Check :=
           let every : VersionControl.CommitFlags :=
             { all := true, allowEmpty := true, noVerify := true, signoff := true }
           commitsWith { message := "m\n", flags := every, author := some "b <b@example.com>" }
-              #["--file=-", "--cleanup=whitespace", "--all", "--allow-empty", "--no-verify",
-                "--signoff", "--author=b <b@example.com>"]
+              #["--file=-", "--cleanup=strip", "--all", "--allow-empty", "--no-verify", "--signoff",
+                "--author=b <b@example.com>"]
               "m\n" &&
             commitsWith { message := "m\n", flags.signoff := true }
-              #["--file=-", "--cleanup=whitespace", "--signoff"] "m\n" &&
+              #["--file=-", "--cleanup=strip", "--signoff"] "m\n" &&
             commitsWith { kind := .reword, message := "r\n", flags := every }
-              #["--amend", "--only", "--file=-", "--cleanup=whitespace", "--allow-empty",
-                "--no-verify", "--signoff"]
+              #["--amend", "--only", "--file=-", "--cleanup=strip", "--allow-empty", "--no-verify",
+                "--signoff"]
               "r\n" &&
             commitsWith { kind := .fixup "abc", flags.all := true }
               #["--fixup=abc", "--no-edit", "--all"] "" },

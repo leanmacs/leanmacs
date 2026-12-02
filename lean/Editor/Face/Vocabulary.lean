@@ -46,7 +46,9 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   the status buffer's section headings, hunk headers and added and removed
   lines (`vc-status.section`, `diff.hunk-header`, `diff.added`,
   `diff.removed`; `packages/version-control/VersionControl/StatusTree.lean`),
-  the last two also the gutter's marks.
+  the last two also the gutter's marks, and the commit message buffer's
+  `#` lines (`syntax.comment`, also a syntax capture's;
+  `packages/version-control/VersionControl/Commit.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
   `compilation.` and `cursor.`: `text.heading.1` to `text.heading.6`,
   `text.emphasis`, `text.strong`, `text.code-span`, `text.code-block`,

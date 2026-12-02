@@ -100,9 +100,11 @@ against it.
   the same with `HEAD`'s message; `reword` the same with `HEAD`'s tree, the
   index untouched; `fixup target` and `squash target` make a new commit of
   the index whose message is `fixup! ` or `squash! ` and `target`'s
-  subject. A message given is cleaned of white space alone (trailing white
-  space, leading, trailing and doubled empty lines; a line that starts with
-  `#` is kept), and the kinds that make their own ignore it. The switches
+  subject. A message given is cleaned as git's `--cleanup=strip` cleans it:
+  each line that starts with `#`, a comment line, is dropped, then white
+  space (trailing white space, leading, trailing and doubled empty lines);
+  a `#` after a space or inside a line is kept. The kinds that make their
+  own ignore it. The switches
   (`CommitFlags`): `all` first stages every tracked path as the working
   tree has it (`reword` ignores it); `allowEmpty` lifts the refusals of a
   tree equal to its base's; `noVerify` skips the pre-commit hook; `signoff`
@@ -113,7 +115,8 @@ against it.
   conflict (128); a hook that says no (1); a target that is not a commit
   (128); a tree equal to its base's, `HEAD`'s or, for the kinds that
   replace `HEAD`, its first parent's (1, nothing to commit, or the commit
-  would be made empty); a message blank once cleaned (1). Each is `failed`,
+  would be made empty); a message blank once cleaned, one of comment
+  lines alone among them (1). Each is `failed`,
   with everything the system printed.
 - **The status's upstream** (`Upstream`) is the checked-out branch's
   upstream, named as the system names it (`<remote>/<branch>`, or a local

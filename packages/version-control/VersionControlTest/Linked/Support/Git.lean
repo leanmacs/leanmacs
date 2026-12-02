@@ -28,7 +28,10 @@ open VcApiTest.Linked
 command line pins away (`VersionControl/Git.lean`, "The command
 lines"): copies found as well as renames, by `status.renames` and by
 `diff.renames`, and no untracked files listed; a commit's message
-stripped of lines that start with `#`; and a patch's whitespace fixed and
+stripped of its comment lines, `HEAD`'s kept by an extend among them, and
+those lines the ones that start with `;` (`core.commentChar`, quoted,
+since a bare `;` starts a comment of the config file), where the
+message buffer writes and drops lines that start with `#`; and a patch's whitespace fixed and
 its context matched loosely; and remote branches guessed for a new worktree
 and for a checkout of a name only a remote has, on `origin`
 (`checkout.defaultRemote`), and every new branch tracking its start, none
@@ -45,6 +48,7 @@ def pinnedAwayConfig : String :=
     "[checkout]\n\tdefaultRemote = origin\n" ++
     "[user]\n\tname = a\n\temail = a@example.com\n" ++
     "[commit]\n\tgpgSign = false\n\tcleanup = strip\n" ++
+    "[core]\n\tcommentChar = \";\"\n" ++
     "[apply]\n\twhitespace = fix\n\tignoreWhitespace = change\n" ++
     "[blame]\n\tignoreRevsFile = ~/ignore-revs\n" ++
     "[pull]\n\trebase = true\n" ++

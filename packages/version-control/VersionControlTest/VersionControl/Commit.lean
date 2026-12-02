@@ -1,3 +1,5 @@
+import BuffersApiTest.Fake
+import Editor.BeforeScene
 import Editor.Config.Packages
 import Editor.Event
 import Editor.InputScheme.Test
@@ -10,10 +12,13 @@ import Editor.Role
 import Editor.State
 import Editor.Test.Driver
 import Editor.Test.Files
+import Editor.Test.Hosted
 import Editor.Test.Keys
 import Editor.Test.Shell
 import Editor.Test.Workspace
 import Editor.Workspace
+import FilesApiTest.Fake
+import ProjectApiTest.Fake
 import VcApi
 import VcApiTest.Fake
 import VersionControl.Commit
@@ -45,6 +50,21 @@ change, and `hook` as its pre-commit hook. -/
 def committingRepository (hook : Option String := none) : VersionControl.Model.Repository :=
   { committed := #[("src/a.lean", "one\n")], index := #[("src/a.lean", .file "two\n")]
     worktree := #[("src/a.lean", "two\n")], hook }
+
+/-- The repository of the help block's file list: `src/n.lean` staged as
+added, `src/a.lean` as modified and `src/d.lean` as deleted, `src/u.lean`
+changed in the working tree alone, and `src/x.lean` untracked. -/
+def helpRepository : VersionControl.Model.Repository :=
+  { committed := #[("src/a.lean", "one\n"), ("src/d.lean", "d\n"), ("src/u.lean", "u\n")]
+    index :=
+      #[("src/a.lean", .file "two\n"), ("src/n.lean", .file "n\n"), ("src/u.lean", .file "u\n")]
+    worktree :=
+      #[("src/a.lean", "two\n"), ("src/n.lean", "n\n"), ("src/u.lean", "changed\n"),
+        ("src/x.lean", "x\n")] }
+
+/-- The lines of the text of `driver`'s buffer `name`; none without one. -/
+def namedLines (driver : TestDriver) (name : String) : List String :=
+  ((namedText driver name).map (·.splitOn "\n")).getD []
 
 /-- `driver` with `src/a.lean` open, and its message buffer open over it,
 settled. -/
@@ -114,6 +134,197 @@ def commitBufferChecks : List Check :=
         finished.loop.state.frame.focused == shown.loop.state.frame.focused &&
         (showing finished main).map (·.buffer.name) == some "a.lean"
   [{  name :=
+        "stripComments drops each line that starts with #, and keeps a # after a space or inside a line"
+      run :=
+        pure <|
+          VersionControl.stripComments "Subject\n# dropped\n\n #kept\nbody # kept\n#\n" ==
+              "Subject\n\n #kept\nbody # kept\n" &&
+            VersionControl.stripComments "# one\n#\n" == "" &&
+            VersionControl.stripComments "" == "" },
+    { name :=
+        "the help block names the keys of accept and abort, says # lines are dropped, the branch, and each staged file in git status's words, a rename as origin -> path; an unstaged change, an untracked file and a conflict are not listed"
+      run :=
+        pure <|
+          let files : Array VersionControl.FileStatus :=
+            #[{ path := "a", state := .changed (some .added) none },
+              { path := "b", state := .changed (some .modified) (some .modified) },
+              { path := "c", state := .changed (some .deleted) none },
+              { path := "d", state := .renamed "e" none },
+              { path := "f", state := .changed none (some .modified) },
+              { path := "g", state := .untracked },
+              { path := "h", state := .conflicted .bothModified }]
+          VersionControl.helpBlock
+              { accept := #["C-c c", "C-v y"], abort := #["C-c k"]
+                status := some { head := .branch "main", files } } ==
+            "# Press C-c c or C-v y to commit (vc-commit-accept).\n" ++
+              "# Press C-c k to abort (vc-commit-abort).\n" ++
+              "# Lines starting with '#' are dropped from the message.\n" ++
+              "#\n# On branch main\n#\n# Changes to be committed:\n" ++
+              "#\tnew file:   a\n#\tmodified:   b\n#\tdeleted:    c\n#\trenamed:    e -> d\n" },
+    { name :=
+        "with --all the help block lists a tracked file's unstaged change too; a reword lists no files and says the index is not committed; no keys names the commands; a detached HEAD, nothing staged and no status are said so"
+      run :=
+        pure <|
+          let keys :=
+            "# Run vc-commit-accept to commit.\n# Run vc-commit-abort to abort.\n" ++
+              "# Lines starting with '#' are dropped from the message.\n"
+          let files : Array VersionControl.FileStatus :=
+            #[{ path := "a", state := .changed (some .added) none },
+              { path := "f", state := .changed none (some .deleted) },
+              { path := "g", state := .untracked }]
+          VersionControl.helpBlock
+                { all := true, status := some { head := .branch "main", files } } ==
+              keys ++ "#\n# On branch main\n#\n# Changes to be committed:\n" ++
+                "#\tnew file:   a\n#\tdeleted:    f\n" &&
+            VersionControl.helpBlock
+                { kind := .reword, status := some { head := .detached, files } } ==
+              keys ++ "#\n# HEAD detached\n#\n" ++
+                "# Rewording HEAD: its tree is kept, the index is not committed.\n" &&
+            VersionControl.helpBlock { status := some { head := .branch "main" } } ==
+              keys ++ "#\n# On branch main\n#\n# No changes staged.\n" &&
+            VersionControl.helpBlock {} == keys },
+    { name :=
+        "the comment spans of a text are its lines that start with #, line feeds left out, each in the comment face"
+      run :=
+        pure <|
+          VersionControl.commentSpans "Subject\n# one\n\n#two" ==
+              #[{ start := 8, stop := 13, face := VersionControl.commentFace },
+                { start := 15, stop := 19, face := VersionControl.commentFace }] &&
+            VersionControl.commentFace.name == "syntax.comment" &&
+            VersionControl.commentSpans "no comment\n #x\n" == #[] },
+    { name :=
+        "criterion: a new message buffer holds a # line naming the keys the active scheme binds to vc-commit-accept and one naming those bound to vc-commit-abort, looked up, not written in"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let lines := namedLines (messageOpen driver) messageBufferName
+            lines.contains "# Press C-v y to commit (vc-commit-accept)." &&
+              lines.contains "# Press C-v q to abort (vc-commit-abort)." },
+    { name :=
+        "criterion: a new message buffer lists each staged file in a # line, as git status words it, under the branch; a change in the working tree alone and an untracked file are not listed"
+      run :=
+        pure <|
+          match stagingDriverOf helpRepository with
+          | none => false
+          | some driver =>
+            let lines := namedLines (messageOpen driver) messageBufferName
+            lines.contains "# On branch main" && lines.contains "# Changes to be committed:" &&
+              lines.contains "#\tmodified:   src/a.lean" &&
+              lines.contains "#\tdeleted:    src/d.lean" &&
+              lines.contains "#\tnew file:   src/n.lean" &&
+              !lines.any (fun line => line.endsWith "src/u.lean" || line.endsWith "src/x.lean") },
+    { name :=
+        "a new message buffer is an empty line, then the help block, with the cursor at its start; vc-commit asked again while it is shown adds no second block"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let opened := messageOpen driver
+            let again := settledAfter opened "C-v c"
+            let text := (namedText opened messageBufferName).getD ""
+            text.startsWith "\n# Press " && text.endsWith "\n" &&
+              (text.splitOn "\n").all (fun line => line.isEmpty || line.startsWith "#") &&
+              (showingFocused opened).bind (·.cursors) == some #[⟨0, 0⟩] &&
+              namedText again messageBufferName == some text },
+    { name :=
+        "criterion: a message empty once its # lines are dropped is refused before any job starts: the echo area says so, nothing is committing, and the buffer and its window are kept"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let opened := messageOpen driver
+            let refusedOf (keys : String) :=
+              let refused := settledAfter opened keys
+              let record :=
+                refused.loop.state.workspaces.get VersionControl.commitStore (.local "/r")
+              echoOf refused == some "vc-commit-accept: the message is empty" &&
+                refused.next == opened.next &&
+                !refused.pending.any (·.name == VersionControl.commitJob) &&
+                refused.jobs.processes.fed == #[] &&
+                !record.committing &&
+                (showingFocused refused).map (·.buffer.name) == some messageBufferName
+            refusedOf "C-v y" && refusedOf "C-v l C-v y" },
+    { name :=
+        "criterion on the models: a subject typed above the help block is committed alone: git -c core.commentChar=# commit --file=- --cleanup=strip is fed the text with its # lines dropped"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let accepted := settledAfter (messageOpen driver) "C-v i C-v y"
+            accepted.jobs.processes.fed == #[(gitCommitRun, "Subject line\n".toUTF8)] &&
+              echoOf accepted == some "vc-commit: committed Subject line" },
+    { name :=
+        "criterion: the # lines of the message buffer are drawn in the comment face, and still are once text is typed above them"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let faced :=
+              { driver with
+                keys :=
+                  withExtensionsOf driver.keys
+                    #[openAttachPackage, FilesApiTest.fake, BuffersApiTest.fake,
+                      ProjectApiTest.fakeWith openFound, VersionControl.package] }
+            let spansHold (driver : TestDriver) : Bool :=
+              match driver.loop.state.findBuffer messageBufferName,
+                namedText driver messageBufferName with
+              | some id, some text =>
+                let spans := ((driver.loop.state.buffer? id).map (·.spans)).getD #[]
+                let comments := (text.splitOn "\n").filter (·.startsWith "#")
+                spans.size == comments.length && spans.all (·.face == VersionControl.commentFace) &&
+                  spans.toList.map (fun span => (text.toUTF8.extract span.start span.stop)) ==
+                    comments.map (·.toUTF8)
+              | _, _ => false
+            let opened := messageOpen faced
+            let typed := settledAfter opened "C-v i"
+            spansHold opened && spansHold typed &&
+              (namedText typed messageBufferName).map (·.startsWith "Subject line\n#") ==
+                some true },
+    { name := "a help read that ends after an abort, or while a commit is in flight, edits nothing"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let (asked, _) := fedTo (settledAfter driver "C-o a") (presses "C-v c")
+            let opening := settledBut asked VersionControl.helpJob
+            let (aborted, _) := fedTo opening (presses "C-v q")
+            let afterAbort := finishNamed aborted VersionControl.helpJob
+            let (committing, _) := fedTo opening (presses "C-v i C-v y")
+            let helped := finishNamed committing VersionControl.helpJob
+            opening.pending.any (·.name == VersionControl.helpJob) &&
+              namedText opening messageBufferName == some "" &&
+              (afterAbort.loop.state.findBuffer messageBufferName).isNone &&
+              buffers afterAbort "*vc-commit" == 0 &&
+              committing.pending.any (·.name == VersionControl.commitJob) &&
+              !helped.pending.any (·.name == VersionControl.helpJob) &&
+              namedText helped messageBufferName == some "Subject line" },
+    { name :=
+        "version control's setup registers its value before the scene, vc-commit-comments, and the command vc-commit-help and the job vc-commit-help-read"
+      run :=
+        pure <|
+          let registry := hostedRegistry #[VersionControl.package]
+          (BeforeScene.registered registry.extensionsAt).map (·.name) == #["vc-commit-comments"] &&
+            (registry.entries.map (·.registration.name)).contains VersionControl.helpName &&
+            VersionControl.package.registered.jobs.any (·.name == VersionControl.helpJob) },
+    { name := "vc-commit-help outside a message buffer says it is not one and edits nothing"
+      run :=
+        pure <|
+          match stagingDriverOf committingRepository with
+          | none => false
+          | some driver =>
+            let opened := settledAfter driver "C-o a"
+            let asked := settledAfter opened "C-v H"
+            echoOf asked == some "vc-commit-help: a.lean is not a commit message buffer" &&
+              namedText asked "a.lean" == namedText opened "a.lean" &&
+              asked.next == opened.next },
+    { name :=
         "a commit made whose message buffer opened in a new split closes that split: the frame's tiles are as they were before vc-commit, with the focus on the window it was started from"
       run := pure <| split "C-v m C-v y" },
     { name :=
@@ -141,7 +352,7 @@ def commitBufferChecks : List Check :=
               (showing refused view).bind (·.text) == some stagingMessage &&
               record.window.map (·.view) == some view.index },
     { name :=
-        "vc-commit opens *vc-commit: r@main*: empty, editable, with no file, in the mode vc-commit, of the workspace /r, focused; asked again, it shows that buffer and makes no other"
+        "vc-commit opens *vc-commit: r@main*: an empty line and the help block, editable, with no file, in the mode vc-commit, of the workspace /r, focused; asked again, it shows that buffer and makes no other"
       run :=
         pure <|
           match stagingDriverOf (committingRepository) with
@@ -158,7 +369,7 @@ def commitBufferChecks : List Check :=
                 (state.buffer? id).bind (·.major) == some VersionControl.commitModeName &&
                 (state.workspaceOf? id).map (·.1.location) == some (.local "/r") &&
                 (showingFocused opened).map (·.id) == some id &&
-                namedText opened messageBufferName == some "" &&
+                (namedText opened messageBufferName).map (·.startsWith "\n# Press ") == some true &&
                 (showingFocused again).map (·.id) == some id &&
                 buffers again "*vc-commit" == 1 },
     { name :=
@@ -274,11 +485,13 @@ def commitBufferChecks : List Check :=
           | none => false
           | some driver =>
             let shown := settledAfter (settledAfter driver "C-o a") "C-v s"
-            let committed := settledAfter (messageOpen shown) "C-v m C-v y"
+            let opened := messageOpen shown
+            let committed := settledAfter opened "C-v m C-v y"
             let statusRead := gitRun VersionControl.Git.statusArguments
+            let reads (driver : TestDriver) := ((gitStarted driver).filter (· == statusRead)).size
             echoOf committed == some "vc-commit: committed Subject line" &&
               (gitStarted committed).back? == some statusRead &&
-              ((gitStarted committed).filter (· == statusRead)).size == 2 },
+              reads committed == reads opened + 1 },
     { name :=
         "vc-commit-abort closes the message buffer, and the next vc-commit makes a new one; accept and abort outside a message buffer say it is not one; vc-commit with no workspace says so"
       run :=
