@@ -51,7 +51,7 @@ means, and what a motion does when it cannot go the whole way, is Vim's
 | `paragraph-forward`, `paragraph-backward` | `findPar` (`Evil/Boundaries.lean`): to the start of the next or previous blank row after a row that is not blank, or on the last line to where its content ends | Repeats. A count past the text stops at its end or start, and does not fail |
 | `sentence-forward`, `sentence-backward` | `findSent` (`Evil/Boundaries.lean`): to the start of the next sentence, or of this one or the one before | As above |
 | `section-forward`, `section-backward` | `findPar` over sections, rows whose first cell is `{`, then `lineFirstNonBlank` of the row it stops on | As above |
-| `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor (`Area.rows` through `Target.onArea`), less the empty row after a final line feed (`windowRows`), then `lineFirstNonBlank` of the row's line, not above the first row shown, or a fold's start (`rowTarget`) | `H` and `L`: rows from the top and from the bottom, stopped at the rows shown and kept the margin in force from the edges. `M` ignores it |
+| `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor (`Area.rows` through `Target.onArea`), less the empty row after a final line feed (`windowRows`), then `lineFirstNonBlank` of the row's line, not above the first row shown, or a fold's start (`rowTarget`) | `H` and `L`: rows from the top and from the bottom, stopped at the rows shown and kept the margin in force from the edges, and a cursor its line would put inside the top margin moved to the next line that starts below it, or the row's start. `M` ignores the count |
 | `next-visual-line`, `previous-visual-line` | `Display.linesFrom` over the view's area, at its width, aiming for the wanted column's x; `down` and `up`'s target where the view is not laid out or shows no row | Display rows, a shown fold one row. Stops at the last row and at the first |
 
 What each says of itself for an operator (`Editor/Vocabulary.lean`,
@@ -1020,8 +1020,11 @@ view shows from its scroll anchor that hold a line (`windowRows`), handed
 how many there are and the count, 1 with none, and then to where
 `rowTarget` puts the cursor on it. The row is no nearer the first row shown
 than the margin in force (`Scroll.inForce`) unless that row is the text's
-first, nor nearer the last unless that holds the text's last line, so the
-follow before the next scene keeps the anchor. An operator takes the whole
+first, nor nearer the last unless that holds the text's last line; where the
+cursor would go back up the row's line into the top margin, it goes to the
+next line that starts below the margin, as Vim's `cursor_correct`, or to
+the row's start where none does before the bottom margin. So the follow
+before the next scene keeps the anchor. An operator takes the whole
 lines of both ends, and it is a jump. In a view that is not laid out or
 shows no row it stays and has failed. -/
 def windowLine (name : String) (pick : Nat → Nat → Nat) : Vocabulary.Motion :=
@@ -1050,7 +1053,24 @@ def windowLine (name : String) (pick : Nat → Nat → Nat) : Vocabulary.Motion 
             let index :=
               min (max (pick rows.size (max 1 (origin.count.getD 1))) top) (rows.size - 1 - bottom)
             let some row := rows[index]? | return none
-            return some ({ head := ← rowTarget text folds first row } : Vocabulary.To)
+            let head ← rowTarget text folds first row
+            -- The cursor goes back up the row's line to its first non-blank,
+            -- which may be inside the top margin: then, as Vim's
+            -- `cursor_correct`, to the next line that starts below it, or,
+            -- where none does before the bottom margin, to the row's start.
+            if (rows.findIdx? (·.start > head)).getD rows.size ≥ top + 1 then
+              return some ({ head } : Vocabulary.To)
+            let below := (rows.extract (index + 1) (rows.size - bottom)).toList
+            let starts ←
+              below.filterM fun row => do
+                  return (← text.motion .lineStart row.start) == row.start
+            let head ←
+              match starts.head? with
+              | some next =>
+                rowTarget text folds first next
+              | none =>
+                pure row.start
+            return some ({ head } : Vocabulary.To)
       return answered.join.getD { head := origin.head, failed := true } }
 
 /-- To the first non-blank of the first line the view shows, or of the line

@@ -555,19 +555,38 @@ def screenMotionChecks : List Check :=
               headAnchor driver typed == some (head, 30) &&
                 (evilFed driver typed).loop.state.echo == "" },
     { name :=
-        "with the scroll margin set to two, H and L stop two rows from the edges of a view scrolled to line 10 and the anchor stays; at the text's start H goes to the first line, and at its end L to the last, where the margin gives way"
+        "with the scroll margin set to two, H and L stop two rows from the edges of a view scrolled to line 10 and the anchor stays; at the text's start H goes to the first line, and at its end L to the last, where the margin gives way, also where the empty row after a final line feed is shown, for L and for 9 H"
       run :=
         pure <|
           let forty := numbered 40
           match scrollDriver forty ⟨10, 6⟩ (margin := 2) (head := 39) (anchor := 30),
             scrollDriver forty ⟨10, 6⟩ (margin := 2) (head := 36) (anchor := 30),
-            scrollDriver forty ⟨10, 6⟩ (margin := 2) (head := 9) with
-          | some low, some high, some start =>
+            scrollDriver forty ⟨10, 6⟩ (margin := 2) (head := 9),
+            scrollDriver (numbered 40 "\n") ⟨10, 6⟩ (margin := 2) (head := 111) (anchor := 105) with
+          | some low, some high, some start, some ended =>
             headAnchor low "H" == some (36, 30) && headAnchor low "3 H" == some (36, 30) &&
               headAnchor high "L" == some (39, 30) &&
               headAnchor start "H" == some (0, 0) &&
-              (headAnchor start "G k k k L").map (·.1) == some 117
-          | _, _, _ => false },
+              (headAnchor start "G k k k L").map (·.1) == some 117 &&
+              headAnchor ended "L" == some (117, 105) &&
+              headAnchor ended "9 H" == some (117, 105)
+          | _, _, _, _ => false },
+    { name :=
+        "with the scroll margin set to two, in a view of seven rows four cells wide whose first five rows are one wrapped line, H and M, whose rows continue that line, go to the next line that starts below the margin, q, and the anchor stays"
+      run :=
+        pure <|
+          match scrollDriver ragged ⟨4, 7⟩ (margin := 2) (head := 47) (anchor := 29) with
+          | none => false
+          | some driver =>
+            ["H", "M", "L", "2 H"].all fun typed => headAnchor driver typed == some (47, 29) },
+    { name :=
+        "with the scroll margin set to one, in a view of three rows four cells wide that shows only rows of one wrapped line, H and L go to the start of the row the margin leaves them, as no line starts below it, and the anchor stays"
+      run :=
+        pure <|
+          match scrollDriver ragged ⟨4, 3⟩ (margin := 1) (head := 33) (anchor := 29) with
+          | none => false
+          | some driver =>
+            ["H", "M", "L"].all fun typed => headAnchor driver typed == some (33, 29) },
     { name :=
         "over wrapped lines H, M and L count visual rows: in a view of three rows four cells wide that starts on the second row of a line, H goes to that row's start and not above the view, M to the same where the middle row is that line's third, and L to the next line's first non-blank; and M from the text's start goes to the first non-blank of the line whose third row is the middle one"
       run :=
