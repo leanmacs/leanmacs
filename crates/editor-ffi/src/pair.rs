@@ -9,6 +9,7 @@
 //! | 0 | `(` `)` | `"` |
 //! | 1 | `[` `]` | `'` |
 //! | 2 | `{` `}` | `` ` `` |
+//! | 3 | `<` `>` | |
 //!
 //! A kind is built from its tag and the enums are never matched on here, so
 //! a kind the text gains later changes nothing in this crate until it is
@@ -32,9 +33,12 @@ pub enum PairStatus {
     Refused = 2,
 }
 
-/// How many tags name a bracket, and how many a quote: the tags from 0 up
-/// to, not including, this.
-pub const TAGS: u8 = 3;
+/// How many tags name a bracket: the tags from 0 up to, not including,
+/// this.
+pub const BRACKET_TAGS: u8 = 4;
+
+/// How many tags name a quote: the tags from 0 up to, not including, this.
+pub const QUOTE_TAGS: u8 = 3;
 
 /// The bracket `tag` stands for, if it is one.
 pub fn bracket_of(tag: u8) -> Option<Bracket> {
@@ -42,6 +46,7 @@ pub fn bracket_of(tag: u8) -> Option<Bracket> {
         0 => Bracket::Round,
         1 => Bracket::Square,
         2 => Bracket::Curly,
+        3 => Bracket::Angle,
         _ => return None,
     })
 }
@@ -62,12 +67,18 @@ mod tests {
 
     #[test]
     fn each_tag_names_the_bracket_and_the_quote_its_row_of_the_table_says() {
-        let brackets: Vec<_> = (0..TAGS).map(bracket_of).collect();
-        let quotes: Vec<_> = (0..TAGS).map(quote_of).collect();
+        let brackets: Vec<_> = (0..BRACKET_TAGS).map(bracket_of).collect();
+        let quotes: Vec<_> = (0..QUOTE_TAGS).map(quote_of).collect();
 
         assert_eq!(
             brackets,
-            [Bracket::Round, Bracket::Square, Bracket::Curly].map(Some)
+            [
+                Bracket::Round,
+                Bracket::Square,
+                Bracket::Curly,
+                Bracket::Angle
+            ]
+            .map(Some)
         );
         assert_eq!(
             quotes,
@@ -77,9 +88,9 @@ mod tests {
 
     #[test]
     fn a_tag_that_names_no_bracket_and_no_quote_is_refused() {
-        assert_eq!(bracket_of(TAGS), None);
+        assert_eq!(bracket_of(BRACKET_TAGS), None);
         assert_eq!(bracket_of(u8::MAX), None);
-        assert_eq!(quote_of(TAGS), None);
+        assert_eq!(quote_of(QUOTE_TAGS), None);
         assert_eq!(quote_of(u8::MAX), None);
     }
 }

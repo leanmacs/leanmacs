@@ -2311,6 +2311,11 @@ def quotedBracketAnswers : List (String × Bracket × Bool × Nat × Option Nat)
     -- backslash escapes nothing.
     ("(a \\\"b)\" c)", .round, true, 0, some 6), ("(a \\\"b) \\\" c)", .round, false, 12, none),
     ("(\"a\\\\\" b) \")\"", .round, true, 0, some 8),
+    -- Angle brackets the same way, as Vim's `%` answers with
+    -- `matchpairs+=<:>`: a quoted `>` passed over both ways, and a nested
+    -- pair.
+    ("<a \">\" b>", .angle, true, 0, some 8), ("<a \">\" b>", .angle, false, 8, some 0),
+    ("<x<a>>", .angle, true, 2, some 4),
     -- A double quote between single quotes is not counted, and single-quoted
     -- characters are passed over.
     ("(a '\"' \")\" b)", .round, true, 0, some 12), ("(a ')' b)", .round, true, 0, some 8),
@@ -2405,7 +2410,7 @@ def pairPropertiesOver (make : String → TextM TextId) : List Property :=
           for offset in
             (List.range (contents.utf8ByteSize + 1)).filter fun offset =>
               (String.Pos.Raw.mk offset).IsValid contents do
-            for bracket in [Bracket.round, .square, .curly] do
+            for bracket in [Bracket.round, .square, .curly, .angle] do
               for opening in [false, true] do
                 for forward in [false, true] do
                   for escaped in [false, true] do

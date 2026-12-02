@@ -561,7 +561,7 @@ the text port: the undo tree (`lean/Editor/UndoTree.lean`, decided
   the text port, beside the motions, answer what Vim's `%` and its block
   and quote objects need (the rules are in `lean/Editor/Text.lean`,
   "Pairs"): the bracket a walk leaves unbalanced (`unmatched`: a kind of
-  bracket, which side is sought, a direction and an escapedness; strictly
+  bracket, `(` `)`, `[` `]`, `{` `}` or `<` `>`, which side is sought, a direction and an escapedness; strictly
   after or before the position; the brackets of the other side raise the
   depth; a bracket after an odd number of backslashes is escaped, and
   only the escapedness asked is counted; quotes are characters like any
@@ -581,7 +581,8 @@ the text port: the undo tree (`lean/Editor/UndoTree.lean`, decided
   `contract-test` also compares the library's answer with the model's at
   every position of those texts, for every question the walk can be asked
   (`ContractTest.pairChecks`). What a key makes of
-  them is evil's: `%` (`matching-bracket`) and the sixteen text objects
+  them is evil's: `%` (`matching-bracket`), which pairs `(` `[` `{` only, as
+  Vim's default `matchpairs`, and the block and quote text objects
   ([keymaps-and-modes.md](keymaps-and-modes.md), "Text objects as
   built"); the word objects need no pair and are composed in Lean.
 - Why this rule for a word character. The pure Lean model answers every

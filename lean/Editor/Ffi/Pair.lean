@@ -21,6 +21,8 @@ inductive Bracket where
   | square
   /-- `{` and `}`. -/
   | curly
+  /-- `<` and `>`. -/
+  | angle
   deriving DecidableEq, Repr
 
 /-- A kind of quote of the library (`crates/editor-text`, `Quote`). -/
@@ -39,6 +41,7 @@ private def Bracket.tag : Bracket → UInt8
   | .round => 0
   | .square => 1
   | .curly => 2
+  | .angle => 3
 
 /-- A quote as it crosses: its tag, from the same table. -/
 private def Quote.tag : Quote → UInt8
