@@ -27,6 +27,7 @@ registers is moved in by the same commands.
 | `Evil/Motions.lean` | The motions, as vocabulary entries, and their table (`Evil.motions`) |
 | `Evil/Operators.lean` | The operators, as vocabulary entries, their table (`Evil.operators`), and the operate command |
 | `Evil/Registers.lean` | The registers a yank and a deletion set |
+| `Evil/Replace.lean` | `R` and replace state's typing and `<Backspace>`, which overwrite and give back what they overwrote |
 | `Evil/Scroll.lean` | The commands that scroll a view, the wheel's among them, over the scroll policy of `Editor/Scroll.lean` |
 | `Evil/Jumps.lean` | `C-o` and `C-i`, steps through the window's jump list (`Editor/Jumps.lean`) |
 | `Evil/Marks.lean` | Marks: `m`, which sets one, and the motions `` ` `` and `'`, which go to one |
@@ -177,6 +178,10 @@ wants one does; no other sets or clears one.
   the loop runs it with the minibuffer's window as its target.
 - **Leaving insert state is `enter`**: rule 3 steps the head back one cell
   on its line.
+- **Overwriting is replace state's** (`Evil/Replace.lean`): `R` enters a
+  state whose typed text overwrites the cell under the bar, with commands
+  of its own for typing and `<Backspace>`; every other key there is insert
+  state's, and runs the commands here.
 - **Not built: a count before a key that begins an insert.** Vim repeats
   the inserted text, which is the replay of an insert session. The
   commands ignore their count and their register, and so do the two that

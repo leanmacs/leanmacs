@@ -1,0 +1,124 @@
+import Editor.Value
+import Evil.Replace
+import Evil.Vim
+import Evil.Vim.Default
+import EvilTest.Check
+import EvilTest.Kit
+import EvilTest.Support.Evil
+
+/-!
+# Model tests: `Evil/Replace.lean`
+
+The model tests of `Evil/Replace.lean`: `evilReplaceChecks`. The root
+module `EvilTest.Model` runs them; its module doc says what each shows.
+The driver and what a view shows (`evilDriver`, `evilFed`, `evilShown`)
+are evil's test kit's (`EvilTest/Kit.lean`); the rows, the scene and the
+history (`evilRows`, `evilSeen`, `evilText`) its support's
+(`EvilTest/Support/Evil.lean`).
+-/
+
+namespace EvilTest
+
+open Editor
+open Editor.Test
+
+/-- The name of the Vim state view 0 of `driver` is in. -/
+def replaceStateOf (driver : EvilDriver) : String :=
+  (driver.loop.input : Vim.State).stateOf Vim.Default.states ⟨0⟩
+
+/-- What view 0 shows after the keys `typed`, pressed from `fixture`, and
+the name of the Vim state it is left in. -/
+def replaced (fixture typed : String) : Option (String × String) :=
+  (evilDriver fixture).map fun driver =>
+    let after := evilFed driver typed
+    (evilShown after, replaceStateOf after)
+
+/-- The checks of Vim's `R` and replace state (`Evil/Replace.lean`), by
+key, on the loop's driver over the editor's models, under the Vim scheme
+that ships with evil's commands; and the store of what a session
+overwrote, pure. -/
+def evilReplaceChecks : List Check :=
+  [{  name :=
+        "criterion 1: R enters replace state, which the mode line's badge names REPLACE, with an underline cursor, the bar where the cursor was; <Escape> returns to normal state, stepping back one as it does from insert state"
+      run :=
+        pure <|
+          match evilDriver "a|bc" with
+          | none => false
+          | some driver =>
+            let replacing := evilFed driver "R"
+            let left := evilFed replacing "<Escape>"
+            replaceStateOf replacing == SchemeState.replace.name && evilShown replacing == "a|bc" &&
+              ((evilSeen replacing).bind (·.status[0]?)).map (·.text) == some "REPLACE" &&
+              (evilSeen replacing).map (·.cursor) == some (evilLooks "R").1 &&
+              replaceStateOf left == SchemeState.normal.name &&
+              evilShown left == "|abc" },
+    { name :=
+        "criterion 2: typing in replace state overwrites the character under the bar, a character of several bytes whole, and typing at the line's end appends, never over its line break; the view stays in replace state, and <Escape> steps the cursor back one, as it leaves insert state"
+      run :=
+        pure <|
+          replaced "|abcd" "R x y" == some ("xy|cd", "replace") &&
+            replaced "|abcd" "R x y <Escape>" == some ("x|ycd", "normal") &&
+            replaced "a|b" "R x y z" == some ("axyz|", "replace") &&
+            replaced "a|b" "R x y z <Escape>" == some ("axy|z", "normal") &&
+            replaced "a|b\ncd" "R x y z <Escape>" == some ("axy|z\ncd", "normal") &&
+            replaced "a|b\r\ncd" "R x y z <Escape>" == some ("axy|z\r\ncd", "normal") &&
+            replaced "a|éc" "R x" == some ("ax|c", "replace") &&
+            replaced "a|bc" "R é" == some ("aé|c", "replace") &&
+            replaced "a|\tc" "R x" == some ("ax|c", "replace") &&
+            replaced "|" "R x y" == some ("xy|", "replace") },
+    { name :=
+        "criterion 3: <Backspace> in replace state moves back one and gives back the character typing overwrote there, a character of several bytes whole, deletes a character typing appended, and only moves before where the session began, across a line break too, which it never deletes; at the text's start it does nothing; the view stays in replace state"
+      run :=
+        pure <|
+          replaced "a|bcd" "R x y <Backspace> <Backspace>" == some ("a|bcd", "replace") &&
+            replaced "a|bcd" "R x y <Backspace>" == some ("ax|cd", "replace") &&
+            replaced "a|b" "R x y <Backspace>" == some ("ax|", "replace") &&
+            replaced "a|b" "R x y <Backspace> <Backspace>" == some ("a|b", "replace") &&
+            replaced "ab|c" "R <Backspace> <Backspace>" == some ("|abc", "replace") &&
+            replaced "|abc" "R <Backspace>" == some ("|abc", "replace") &&
+            replaced "ab\n|cd" "R x <Backspace> <Backspace>" == some ("ab|\ncd", "replace") &&
+            replaced "ab\r\n|cd" "R <Backspace>" == some ("ab|\r\ncd", "replace") &&
+            replaced "a|éc" "R x y <Backspace> <Backspace>" == some ("a|éc", "replace") &&
+            replaced "a|bc" "R é <Backspace>" == some ("a|bc", "replace") },
+    { name :=
+        "after an arrow key moves back in replace state, typing over a cell the session already overwrote keeps the first original, which <Backspace> gives back; a cell recorded after an edit that changed the text's length keeps its place"
+      run :=
+        pure <|
+          replaced "a|bcd" "R x y <ArrowLeft> z <Backspace>" == some ("ax|cd", "replace") &&
+            replaced "a|bcd" "R x y <ArrowLeft> <ArrowLeft> é <ArrowRight> <Backspace>" ==
+              some ("aé|cd", "replace") &&
+            replaced "a|bcd" "R x y <ArrowLeft> <ArrowLeft> é <Backspace>" ==
+              some ("a|byd", "replace") &&
+            replaced "|éb" "R x y <ArrowLeft> <ArrowLeft> z <ArrowRight> <Backspace>" ==
+              some ("z|b", "replace") },
+    { name :=
+        "RET in replace state breaks the line at the bar and overwrites nothing, and <Backspace> after it only moves back over the line break"
+      run :=
+        pure <|
+          replaced "a|bc" "R x RET y <Escape>" == some ("ax\n|y", "normal") &&
+            replaced "a|bc" "R x RET <Backspace>" == some ("ax|\nc", "replace") },
+    { name :=
+        "R ignores a count before it: the session overwrites what is typed once, as with no count"
+      run := pure (replaced "|abcd" "3 R x <Escape>" == some ("|xbcd", "normal")) },
+    { name :=
+        "the store of what a session overwrote is given back by its decoding as it was encoded, and a value of another shape decodes to none"
+      run :=
+        let store : Evil.Replaced :=
+          { view := ⟨3⟩, cells := [(1, some "b"), (4, none), (5, some "é")] }
+        pure
+          (Evil.Replaced.decode? store.encode == some store &&
+            Evil.Replaced.decode? ({ view := ⟨0⟩ } : Evil.Replaced).encode ==
+              some { view := ⟨0⟩ } &&
+            Evil.Replaced.decode? (.str "x") == none) },
+    { name :=
+        "an edit at an offset that changed the text's length moves only the cells recorded after it"
+      run :=
+        let store : Evil.Replaced :=
+          { view := ⟨0⟩, cells := [(1, some "b"), (2, some "c"), (5, none)] }
+        pure
+          ((store.shifted 1 1 2).cells == [(1, some "b"), (3, some "c"), (6, none)] &&
+            (store.shifted 2 2 1).cells == [(1, some "b"), (2, some "c"), (4, none)] &&
+            (store.shifted 0 1 1).cells == store.cells &&
+            (store.shifted 5 1 3).cells == store.cells) }]
+
+end EvilTest

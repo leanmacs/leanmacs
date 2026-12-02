@@ -189,6 +189,8 @@ def vocabulary : Array Entry :=
         meaning := "The cursor in the shipped Vim scheme's normal state (`Vim.cursorFace`)." },
       { name := ⟨"cursor.insert"⟩, cursor := true
         meaning := "The cursor in the shipped Vim scheme's insert state (`Vim.cursorFace`)." },
+      { name := ⟨"cursor.replace"⟩, cursor := true
+        meaning := "The cursor in the shipped Vim scheme's replace state (`Vim.cursorFace`)." },
       { name := ⟨"cursor.visual"⟩, cursor := true
         meaning := "The cursor in the shipped Vim scheme's visual state (`Vim.cursorFace`)." },
       { name := ⟨"cursor.visual-line"⟩, cursor := true
@@ -202,6 +204,9 @@ def vocabulary : Array Entry :=
       { name := ⟨"mode-line.state.insert"⟩
         meaning :=
           "The mode line's badge of a view in the shipped Vim scheme's insert state (`Vim.stateFace`, the `state` segment)." },
+      { name := ⟨"mode-line.state.replace"⟩
+        meaning :=
+          "The mode line's badge of a view in the shipped Vim scheme's replace state (`Vim.stateFace`, the `state` segment)." },
       { name := ⟨"mode-line.state.visual"⟩
         meaning :=
           "The mode line's badge of a view in the shipped Vim scheme's visual state (`Vim.stateFace`, the `state` segment)." },

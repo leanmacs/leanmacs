@@ -56,7 +56,8 @@ def undoRows : List (String × String × String) :=
     ("foo b|ar baz", "g U i w", "foo b|ar baz"), ("ab\nc|d\nef", "g ~ ~", "ab\nc|d\nef"),
     ("a\n|b\nc", "> >", "a\n|b\nc"),
     ("    |a\n    b\n    c\nd", "3 < <", "    |a\n    b\n    c\nd"),
-    ("ab\nc|d\nef", "V j >", "ab\ncd\ne|f")]
+    ("ab\nc|d\nef", "V j >", "ab\ncd\ne|f"), ("a|bcd", "R x y <Escape>", "a|bcd"),
+    ("a|b", "R x y z <Escape>", "a|b"), ("a|bcd", "R x y <Backspace> z <Escape>", "a|bcd")]
 
 /-- The checks of evil's undo and redo (`Evil/Undo.lean`), by key,
 on the loop's driver over the editor's models, under the Vim scheme that
@@ -64,7 +65,7 @@ ships with evil's commands. What `u` leaves is the phase's rule and not
 Vim's, which leaves the cursor at the start of the changed text. -/
 def evilUndoChecks : List Check :=
   [{  name :=
-        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count, J, 3 J and g J, g U i w, g ~ ~, > >, 3 < < and V j >; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
+        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count, J, 3 J and g J, g U i w, g ~ ~, > >, 3 < < and V j >, and a replace session, with typed text appended and a <Backspace> in it; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
       run := do
         let wrong :=
           undoRows.filterMap fun (fixture, typed, before) =>
@@ -94,6 +95,19 @@ def evilUndoChecks : List Check :=
             evilKeys "a|bc" "a X Y <Escape> u" == "ab|c" &&
             evilKeys "a|bc" "i X Y <Escape> u C-r" == evilKeys "a|bc" "i X Y <Escape>" &&
             evilKeys "a|bc" "i X Y <Escape>" == "aX|Ybc" },
+    { name :=
+        "criterion 4: a replace session is one step of the history: after R, typed text, a <Backspace> and <Escape> the tree has one node more and nothing pending, and one u takes the whole session back with the cursor from before R; R and <Escape> with nothing typed make no step"
+      run :=
+        pure <|
+          match evilDriver "a|bcd" with
+          | none => false
+          | some driver =>
+            let replaced := evilFed driver "R x y <Backspace> z <Escape>"
+            let idle := evilFed driver "R <Escape>"
+            evilHistory driver == some (1, false) && evilHistory replaced == some (2, false) &&
+              evilShown replaced == "ax|zd" &&
+              evilShown (evilFed replaced "u") == "a|bcd" &&
+              evilHistory idle == some (1, false) },
     { name :=
         "a count before u or C-r takes that many steps: 2 u takes two back, a count past the history stops at the first step, and 2 C-r takes two forward"
       run :=

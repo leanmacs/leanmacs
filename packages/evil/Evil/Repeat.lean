@@ -1,4 +1,5 @@
 import Evil.Registers
+import Evil.Replace
 import Evil.Vim
 
 /-!
@@ -9,7 +10,8 @@ change"). The last change is the Vim scheme's, which keeps it with the text
 typed in the insert session it began (`Evil/Vim.lean`, "The
 last change"). A command cannot read the scheme, so the scheme hands the
 change to the command in the invocation its repeat key yields: whether the
-change began an insert session, the text typed in it, the name of the
+change began an insert session, whether that session overwrote (replace
+state's, `Evil/Replace.lean`), the text typed in it, the name of the
 command the change compiles to, and then that command's own arguments.
 
 ## The repeat command
@@ -54,6 +56,16 @@ table of them.
   which is inserted as text. So `.` makes the session's result, as Vim
   9.1's does. A line feed or a backspace character in a committed text is
   read the same way.
+- **A replace session** (`R`, or an arrow key's restart in replace state,
+  which the scheme says overwrites) is replayed as it was typed too, but
+  over the text: once the change ran, an empty store of what the session
+  overwrote is started for the call's window (`beginReplace`), so the
+  replay's `<Backspace>` gives back only what the replay overwrote; then
+  each run of typed text overwrites as replace state's typing does
+  (`overwrite`), appending at the line's end, and the backspace character
+  gives back what it overwrote (`replaceBackward`). `C-w` and a line feed
+  are replayed as in an insert session, as replace state's keys are
+  insert state's.
 - **It is one command in normal state**, so it is one step of the history
   and is rolled back whole when any part of it gives up or is refused.
 - **The clipboard is written last** (`Evil/Registers.lean`, "The
@@ -110,17 +122,24 @@ def overSelection : String :=
 
 /-- Replays `text`, the text typed in an insert session with the marks of
 its editing keys in it, at the bar of the call's target ("The typed text is
-replayed as it was typed", in the module docs). -/
-private def replayTyped (call : Call) (text : String) : EditorM Unit := do
+replayed as it was typed", in the module docs), overwriting as replace
+state does where `overwrites` ("A replace session", in the module docs). -/
+private def replayTyped (call : Call) (text : String) (overwrites : Bool) : EditorM Unit := do
   let insert (run : String) : EditorM Unit := do
     unless run.isEmpty do
-      call.target.insertAtSelections run
+      if overwrites then
+        overwrite { call with arguments := [.str run] }
+      else
+        call.target.insertAtSelections run
   let mut run := ""
   for char in text.toList do
     if char.toString == Vim.backspaceTyped then
       insert run
       run := ""
-      deleteBackward call
+      if overwrites then
+        replaceBackward call
+      else
+        deleteBackward call
     else if char.toString == Vim.wordDeleteTyped then
       insert run
       run := ""
@@ -135,8 +154,8 @@ private def replayTyped (call : Call) (text : String) : EditorM Unit := do
 
 /-- The repeat command, as it is called ("The repeat command", in the
 module docs): its arguments are whether the change began an insert session,
-the text typed in it, the name of the command the change compiles to, and
-then that command's own arguments. The change is run again from where the
+whether that session overwrote, the text typed in it, the name of the
+command the change compiles to, and then that command's own arguments. The change is run again from where the
 cursor is, by the command the registry holds for that name, with the text
 typed after it, as one command. A call that hands it no change, a name no
 command is registered under, its own name and a change over a selection
@@ -145,7 +164,7 @@ each give it up.
 Its name is written `«repeat»` because `repeat` is a keyword of Lean's: it
 is `Evil.repeat` to whoever calls it. -/
 def «repeat» (call : Call) : EditorM Unit := do
-  let .bool session :: .str text :: .str command :: arguments :=
+  let .bool session :: .bool overwrites :: .str text :: .str command :: arguments :=
     call.arguments | giveUp nothingToRepeat
   if command == Vim.repeatCommand then
     giveUp (notRepeated command)
@@ -172,7 +191,10 @@ def «repeat» (call : Call) : EditorM Unit := do
           report :=
             { call.report with
               shape := .exclusive, selecting := false } }
-    replayTyped call text
+    -- A replace session's restores read only what the replay overwrote.
+    if overwrites then
+      beginReplace call
+    replayTyped call text overwrites
     -- The session ends as `<Escape>` ends one, for the state the view is in.
     enter call
     if later then

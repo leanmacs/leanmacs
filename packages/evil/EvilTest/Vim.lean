@@ -230,6 +230,25 @@ def vimFed (text : String) (maps : ViewId → List (Keymap Vim.Bound) := vimNoMa
     Vim.State × List (Option Invocation) :=
   vimFedFrom (Vim.scheme states).init text maps view states
 
+/-- `vimStates` with a state whose record overwrites, `overwriting`, where
+typing is text, and normal state's `R`, a command that changes text and
+enters it, and `.`, the repeat key: the checks' own names, no default's. -/
+def vimOverwriting : Vim.States :=
+  (vimStates.register
+        { name := "overwriting"
+          keymaps := [vimKeymap vimEscapeTable]
+          cursor := .underline
+          insertsText := true
+          overwrites := true
+          shape := .exclusive }).register
+    { vimStates.initial with
+      keymaps :=
+        [vimKeymap
+            (vimNormalTable ++
+              [("R",
+                  .command { name := "overwrite", changes := true, enters := some "overwriting" }),
+                (".", .repeat)])] }
+
 /-- The keys the Vim scheme over `vimStates` reports as pending after the
 keys `text` names, with `maps` the active keymaps. -/
 def vimPending (text : String) (maps : ViewId → List (Keymap Vim.Bound) := vimNoMaps) : List Key :=
@@ -1112,6 +1131,19 @@ def vimStateChecks : List Check :=
             (vimFedFrom inserting "SPC w").2 ==
               [some (Vim.selfInsert " "), some (Vim.selfInsert "w")] &&
             fromWindow.2 == [some (Vim.selfInsert "A")]) },
+    { name :=
+        "in a state whose record overwrites an unbound printable key yields an overwrite of the text it prints, a digit among them, and in a state that inserts text without overwriting a self-insert"
+      run :=
+        let (overwriting, _) := vimFed "R" (states := vimOverwriting)
+        let (inserting, _) := vimFed "i" (states := vimOverwriting)
+        pure
+          (Vim.overwrite "a" == { command := "replace-self-insert", arguments := [.str "a"] } &&
+            Vim.overwriteCommand == "replace-self-insert" &&
+            (vimFedFrom overwriting "a 2" (states := vimOverwriting)).2 ==
+              [some (Vim.overwrite "a"), some (Vim.overwrite "2")] &&
+            (vimFedFrom inserting "a" (states := vimOverwriting)).2 ==
+              [some (Vim.selfInsert "a")] &&
+            !(vimStates.get "insert").overwrites) },
     { name := "in a state that does not insert text an unbound printable key yields nothing"
       run :=
         pure
@@ -1299,18 +1331,25 @@ def vimStateChecks : List Check :=
             decide (there = typed) &&
             decide (idle = vimInit)) },
     { name :=
-        "a replay compiles to the repeat command, with whether the change began an insert session, the text typed in it, the command the change compiles to and then the change's own arguments; it changes no text and enters no state"
+        "a replay compiles to the repeat command, with whether the change began an insert session, whether that session overwrites, the text typed in it, the command the change compiles to and then the change's own arguments; it changes no text and enters no state, and a count before it keeps whether it overwrites"
       run :=
         let change : Vim.Edit := .operate vimChange (.motion "word") (some 2) (some "a")
         pure
           ((Vim.Edit.replay change (some "xy")).compile ==
               { command := Vim.repeatCommand
                 arguments :=
-                  [.bool true, .str "xy", .str Vim.operateCommand, .str "change", .str "motion",
-                    .str "word", .nat 2, .str "a"] } &&
+                  [.bool true, .bool false, .str "xy", .str Vim.operateCommand, .str "change",
+                    .str "motion", .str "word", .nat 2, .str "a"] } &&
             (Vim.Edit.replay (.run vimInsert none none) none).compile ==
               { command := Vim.repeatCommand
-                arguments := [.bool false, .str "", .str "insert", .nat 0, .str ""] } &&
+                arguments :=
+                  [.bool false, .bool false, .str "", .str "insert", .nat 0, .str ""] } &&
+            (Vim.Edit.replay (.run vimInsert none none) (some "ab") true).compile ==
+              { command := Vim.repeatCommand
+                arguments :=
+                  [.bool true, .bool true, .str "ab", .str "insert", .nat 0, .str ""] } &&
+            (Vim.Edit.replay change (some "xy") true).withCount 3 ==
+              .replay change (some "xy") true &&
             !(Vim.Edit.replay change (some "xy")).changes &&
             (Vim.Edit.replay change (some "xy")).enters == none &&
             !Vim.repeatCommand.isEmpty) },
@@ -1328,14 +1367,29 @@ def vimStateChecks : List Check :=
           (nothing == [none] && decide (idle = vimInit) &&
             (vimFedFrom deleted "." dot).2 ==
               replayed
-                [.bool false, .str "", .str Vim.operateCommand, .str "delete", .str "motion",
-                  .str "word", .nat 2, .str ""] &&
+                [.bool false, .bool false, .str "", .str Vim.operateCommand, .str "delete",
+                  .str "motion", .str "word", .nat 2, .str ""] &&
             decide ((vimFedFrom deleted "." dot).1 = deleted) &&
             yielded ==
               replayed
-                [.bool true, .str "ab", .str Vim.operateCommand, .str "change", .str "motion",
-                  .str "word", .nat 0, .str ""] &&
+                [.bool true, .bool false, .str "ab", .str Vim.operateCommand, .str "change",
+                  .str "motion", .str "word", .nat 0, .str ""] &&
             decide (again = changed)) },
+    { name :=
+        "the repeat key after a change that entered a state whose record overwrites yields a replay that says so, and after a change that entered a state that only inserts text one that does not"
+      run :=
+        let replayed (overwrites : Bool) (command text : String) : List (Option Invocation) :=
+          [some {
+                command := Vim.repeatCommand
+                arguments :=
+                  [.bool true, .bool overwrites, .str text, .str command, .nat 0, .str ""] }]
+        let (overwritten, _) := vimFed "R a b <Escape>" (states := vimOverwriting)
+        let (inserted, _) := vimFed "i a b <Escape>" (states := vimOverwriting)
+        pure
+          ((vimFedFrom overwritten "." (states := vimOverwriting)).2 ==
+              replayed true "overwrite" "ab" &&
+            (vimFedFrom inserted "." (states := vimOverwriting)).2 ==
+              replayed false "insert" "ab") },
     { name :=
         "a count typed before the repeat key replaces the last change's count, in what is yielded and in the last change, so a later bare repeat carries it; and while an operator waits the repeat key resets and yields nothing"
       run :=
@@ -1345,8 +1399,8 @@ def vimStateChecks : List Check :=
           some
             { command := Vim.repeatCommand
               arguments :=
-                [.bool false, .str "", .str Vim.operateCommand, .str "delete", .str "motion",
-                  .str "word", .nat 3, .str ""] }
+                [.bool false, .bool false, .str "", .str Vim.operateCommand, .str "delete",
+                  .str "motion", .str "word", .nat 3, .str ""] }
         let (counted, yielded) := vimFedFrom deleted "3 ." dot
         let (waiting, reset) := vimFedFrom deleted "d ." dot
         pure

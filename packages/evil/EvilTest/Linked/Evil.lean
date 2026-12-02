@@ -64,7 +64,7 @@ def setup : SetupM Unit := do
   commandWith \"again\" fun call =>
     Evil.repeat
       { call with
-        arguments := [.bool false, .str \"\", .str Vim.operateCommand] ++ deleteWord }
+        arguments := [.bool false, .bool false, .str \"\", .str Vim.operateCommand] ++ deleteWord }
   commandWith \"back\" Evil.undo
 "
 
@@ -92,7 +92,7 @@ def setup : SetupM Unit := do
   commandWith \"again\" fun call =>
     Evil.repeat
       { call with
-        arguments := [.bool false, .str \"\", .str Vim.operateCommand] ++ eraseWord }
+        arguments := [.bool false, .bool false, .str \"\", .str Vim.operateCommand] ++ eraseWord }
 "
 
 /-- The checks of evil from config through the headless host

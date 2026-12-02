@@ -56,7 +56,7 @@ dark names, and `+` marks a definition appended after the shared ones
 | Vocabulary face | Shared | Solarized | Source of the choice |
 |---|---|---|---|
 | `selection` | bg base02 | bg base02 | Emacs `region` bg base02, and the specification's background highlight. Vim's `Visual` (base01 reversed) needs a selection foreground, which the shared mapping does not set: not followed |
-| `cursor`, `cursor.normal/insert/visual/visual-line/minibuffer` | base03 on base0 | base03 on base0 | Vim `Cursor` fg base03 bg base0; Emacs `cursor-color` base0. Vim and Emacs colour the cursor the same in every state |
+| `cursor`, `cursor.normal/insert/replace/visual/visual-line/minibuffer` | base03 on base0 | base03 on base0 | Vim `Cursor` fg base03 bg base0; Emacs `cursor-color` base0. Vim and Emacs colour the cursor the same in every state |
 | `mode-line` | base1 on base02, padded 3 | base1 on base02, padded 3 | Emacs `mode-line` fg base1 bg base02. Vim's `StatusLine` is the same pair reversed: not followed, because `echo-area` and `mode-line.buffer` share `strong`. The padding is the owner's picked look, shared |
 | `mode-line.active` | base1 on base02 | base1 on base02 | Neither theme has one: both predate Emacs 29's `mode-line-active`, which inherits `mode-line`. The shared mapping is kept, which is `mode-line`'s pair |
 | `mode-line.inactive` | base01 on base03 | + base0 on base03 | Emacs `mode-line-inactive` fg base0. Its bg base02 is not followed: here `selected` is `raised`, base02, so the selected window's bar (`mode-line.active`) would not differ, and it must (`Themes.problems`, `modeLinesAlike`). The paper, base03, is a choice |
@@ -65,6 +65,7 @@ dark names, and `+` marks a definition appended after the shared ones
 | `preedit` | single underline in the text's own foreground | the same | Neither theme has one. The shared mapping is kept |
 | `mode-line.state.normal` | base03 on blue, bold | base03 on blue, bold | lualine.nvim `solarized_dark` section `a` of `normal` (below) |
 | `mode-line.state.insert` | base03 on green, bold | base03 on green, bold | lualine.nvim `solarized_dark` `insert` |
+| `mode-line.state.replace` | base03 on red, bold | base03 on red, bold | lualine.nvim `solarized_dark` `replace` |
 | `mode-line.state.visual`, `mode-line.state.visual-line` | base03 on magenta, bold | base03 on magenta, bold | lualine.nvim `solarized_dark` `visual`, which Vim's visual-line state shares |
 | `mode-line.state.minibuffer` | base03 on cyan, bold | base03 on cyan, bold | lualine.nvim has no such mode; the shared mapping is kept, and the minibuffer's view draws no badge |
 | `mode-line.buffer` | base1, bold | base1, bold | Emacs `mode-line-buffer-id` base1, bold |
@@ -130,8 +131,8 @@ dark names, and `+` marks a definition appended after the shared ones
 **The badges follow lualine.nvim**, since neither of Schoonover's themes
 colours a mode line by state. Its `lua/lualine/themes/solarized_dark.lua`
 (by shadmansaleh, MIT, crediting itchyny's lightline) gives section `a`
-`base03` on `blue` in normal, on `green` in insert and on `magenta` in
-visual, all bold, and section `c` `base1` on `base02`, which is
+`base03` on `blue` in normal, on `green` in insert, on `red` in replace and
+on `magenta` in visual, all bold, and section `c` `base1` on `base02`, which is
 `mode-line` here. The shared mapping already gives exactly these (the
 paper, base03, on the accents), so no `+` row is needed, and the light
 variant's swap gives base3 on them. `solarized_light.lua` agrees with the

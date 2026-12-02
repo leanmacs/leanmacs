@@ -282,7 +282,7 @@ def Theme.defines (theme : Theme) (name : FaceName) : Bool :=
 mapping gives each a cursor face; the completeness check reads the states
 from the scheme itself, so a state added there and not here fails it. -/
 def Theme.cursorStates : Array String :=
-  #["normal", "insert", "visual", "visual-line", "minibuffer"]
+  #["normal", "insert", "replace", "visual", "visual-line", "minibuffer"]
 
 /-- The named colours a theme is written from (`Palette.theme`), so that one
 mapping serves a light and a dark variant. -/
@@ -329,7 +329,8 @@ mode line and the echo area are padded 3 points above and below, the owner's
 picked look, so the bottom row is the same height whether it holds a
 window's mode line, a prompt or the echo. Each Vim state's badge
 (`mode-line.state.<state>`) is the paper on an accent, bold: normal blue,
-insert green, visual and visual-line magenta, the minibuffer's cyan. The
+insert green, replace red, as lualine's replace section, visual and
+visual-line magenta, the minibuffer's cyan. The
 selected window's status row (`mode-line.active`) is strong on selected, and
 every other window's (`mode-line.inactive`) faint on the paper, so the
 selected bar is lit and the others recede into the paper; the divider
@@ -385,8 +386,8 @@ def Palette.theme (palette : Palette) : Theme :=
     { name := ⟨s!"mode-line.state.{state}"⟩
       face := { foreground := some palette.paper, background := some accent, weight := some 700 } }
   let badges :=
-    #[("normal", palette.blue), ("insert", palette.green), ("visual", palette.magenta),
-      ("visual-line", palette.magenta), ("minibuffer", palette.cyan)]
+    #[("normal", palette.blue), ("insert", palette.green), ("replace", palette.red),
+      ("visual", palette.magenta), ("visual-line", palette.magenta), ("minibuffer", palette.cyan)]
   let headingSizes : Array (Option Pixels) := #[some 24, some 20, some 18, none, none, none]
   let headings :=
     headingSizes.mapIdx fun level size =>

@@ -11,6 +11,7 @@ import EvilTest.Evil.Operators
 import EvilTest.Evil.Pointer
 import EvilTest.Evil.Registers
 import EvilTest.Evil.Repeat
+import EvilTest.Evil.Replace
 import EvilTest.Evil.Scroll
 import EvilTest.Evil.TreeObjects
 import EvilTest.Evil.Undo
@@ -64,8 +65,9 @@ scheme, with no model:
   target (`Bound.composed`), its count, register, last change and state;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
-  reads of a state's record (typed text, an operator over the selection),
-  the last change, and a mode's keys under the Vim scheme: a key a mode
+  reads of a state's record (typed text, typed text that overwrites, an
+  operator over the selection), the last change and whether its replay
+  overwrites, and a mode's keys under the Vim scheme: a key a mode
   tunes for it by its name runs the mode's command, over the state's
   binding of the key (`u` over undo), and is typed text in insert state,
   keys tuned for another scheme's name bind nothing, and `Mode.check`
@@ -99,7 +101,9 @@ scheme, with no model:
   command in place of the search prompt, and in visual-line state a tuned
   key yields what the mode's suffix for the same command yields. `D C Y S
   s X` complete what `d$ c$ yy cc cl dh` complete, with a count and a
-  register, and `r` takes the character after it, as `m` does;
+  register, and `r` takes the character after it, as `m` does; `R` enters
+  a state reported as `REPLACE` with an underline cursor, where typing
+  overwrites, `<Backspace>` is its own and every other key insert state's;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -156,6 +160,14 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   count, stopped at the line's end, over what is no letter, and giving up
   on an empty line; and `invertCase`, `upcase` and `downcase`, ASCII
   letters only;
+- `evilReplaceChecks`: `R` and replace state (`Evil/Replace.lean`), by
+  key: the state and its badge, typed text overwriting a cell, one of
+  several bytes whole, and appending at the line's end, never over a line
+  break; `<Backspace>` giving back what was overwritten, deleting what was
+  appended and only moving before the session's start and across a line
+  break; the first original kept after an arrow key; `RET` overwriting
+  nothing; a count before `R` ignored; and the store of what a session
+  overwrote, its encoding and how an edit moves its cells;
 - `evilFindChecks`: `f`, `t`, `F`, `T`, `;` and `,` (`Evil/Motions.lean`)
   as moves (`findRows`) and under each operator (`findOperatorRows`, which
   `findOperatorPairs` holds to the default tables), and the last find they
@@ -206,8 +218,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   and the pure rules `Evil.indentColumns` and `Evil.shiftedIndent`;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
   (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`
-  and a visual `>` among them): the text and the cursor from before the change, and those
-  the change left; `u` at the root of a buffer a restore made, which
+  and a visual `>` among them, and a replace session): the text and the
+  cursor from before the change, and those the change left; that a replace
+  session is one step; `u` at the root of a buffer a restore made, which
   says its history starts there; and, in an excerpt buffer
   (`evilExcerptDriver`, on the kit's `excerptRegistrations`), what `u` and
   `C-r` say of a step refused because a source moved or was removed
@@ -218,7 +231,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   S s X`, `r`, `~`, `gUiw`, `guu`, `>>` and `3>>` among them, and `Y`, a yank, not repeated), a
   count before it, a change with an insert session and its typed and
   committed text, the editing keys of insert state in a session
-  (`insertKeysRepeatRows`), and what is not repeated;
+  (`insertKeysRepeatRows`), a replace session replayed over the text, and
+  what is not repeated;
 - `evilJumpChecks`: `C-o`, `C-i` and `TAB` through the jumps that `gg`,
   `G`, the searches and `%` record (`Evil/Jumps.lean`), to the
   exact column, with a count, under an operator, as `:help jumplist`'s
@@ -311,6 +325,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilInsertChecks ++
     EvilTest.evilOperatorChecks ++
     EvilTest.evilCharacterChecks ++
+    EvilTest.evilReplaceChecks ++
     EvilTest.evilFindChecks ++
     EvilTest.evilSearchChecks ++
     EvilTest.evilContributedChecks ++

@@ -23,8 +23,8 @@ background as the table gives them, read from `c`. -/
 def fairyFlossChoices (c : ShippedThemes.FairyFloss.Colours) :
     List (String × Option Color × Option Color) :=
   let cursors :=
-    ["cursor", "cursor.normal", "cursor.insert", "cursor.visual", "cursor.visual-line",
-      "cursor.minibuffer"]
+    ["cursor", "cursor.normal", "cursor.insert", "cursor.replace", "cursor.visual",
+      "cursor.visual-line", "cursor.minibuffer"]
   [("default", some c.foreground, some c.background), ("selection", none, some c.selection)] ++
     cursors.map (·, some c.background, some c.caret) ++
     [("mode-line", some c.foreground, some c.lineHighlight),
@@ -33,6 +33,7 @@ def fairyFlossChoices (c : ShippedThemes.FairyFloss.Colours) :
       ("window-divider", some c.lavender, none), ("echo-area", some c.foreground, none),
       ("mode-line.state.normal", some c.background, some c.pink),
       ("mode-line.state.insert", some c.background, some c.added),
+      ("mode-line.state.replace", some c.background, some c.removed),
       ("mode-line.state.visual", some c.background, some c.lavender),
       ("mode-line.state.visual-line", some c.background, some c.lavender),
       ("mode-line.state.minibuffer", some c.background, some c.mint),

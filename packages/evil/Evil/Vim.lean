@@ -26,7 +26,7 @@ A key sequence parses to an `Edit`, and an edit compiles to an invocation
 | `run cmd c r` | `cmd.name`, with `[.nat c, .str r]`, or `[.str a, .nat c, .str r]` when the command takes a character `a` |
 | `select obj c` | `selectObjectCommand` (`select-object`), with `[.str obj, .nat c]` |
 | A motion that asks | `askCommand` (`minibuffer-ask`), with `[.str label]`; the edit is compiled when the answer comes ("Motions that ask") |
-| `replay change inserted` | `repeatCommand`, with `[.bool session, .str text, .str command]` and then the change's own arguments: whether the change began an insert session, the text typed in it, and the command the change compiles to |
+| `replay change inserted overwrites` | `repeatCommand`, with `[.bool session, .bool overwrites, .str text, .str command]` and then the change's own arguments: whether the change began an insert session, whether that session's typed text overwrites (the record of the state the change entered, `StateRecord.overwrites`), the text typed in it, and the command the change compiles to |
 
 - **Every part of speech is named by its vocabulary name**, a `String`, so
   no vocabulary entry need exist for the grammar to parse.
@@ -119,7 +119,12 @@ is `parse` with the edit compiled, and `scheme` packages it as an
   `self-insert` with the text as its argument). It is yielded for a key
   that is unbound and prints (`Key.printed?`), typed with no edit begun,
   for a view whose Vim state inserts text (`StateRecord.insertsText`). It
-  leaves the state as it was. Text typed is not an `Edit`. An unbound key
+  leaves the state as it was. Text typed is not an `Edit`. Where the
+  state's record overwrites (`StateRecord.overwrites`, replace state's) it
+  is an overwrite instead (`overwrite`, the invocation
+  `replace-self-insert` with the text as its argument); that, and the
+  replay's `overwrites` ("The last change"), is all the grammar reads of
+  the field. An unbound key
   after a prefix is dropped with the prefix there too, and is not text.
 
 ## Counts
@@ -351,8 +356,10 @@ cannot match on a command's name and a command cannot read the scheme:
 
 - With no last change, and while an operator waits, the key resets and
   yields nothing.
-- Otherwise it yields `Edit.replay change inserted`: the last change, and
-  the text kept for it. The scheme hands the change to the command in the
+- Otherwise it yields `Edit.replay change inserted overwrites`: the last
+  change, the text kept for it, and whether the state the change entered
+  overwrites (`StateRecord.overwrites`), so the repeat command replays a
+  replace session's typed text as overwriting. The scheme hands the change to the command in the
   invocation, since the command cannot ask for it.
 - **A count typed before it replaces the change's count**
   (`Edit.withCount`) in what is yielded and in the last change, so the
@@ -574,8 +581,10 @@ inductive Edit where
   run (command : Command) (count : Option Nat) (register : Option String)
     (argument : Option String := none)
   /-- Replay `change`, the last change, with `inserted`, the text typed in
-  the insert session it began, or none when it began none. -/
-  | replay (change : Edit) (inserted : Option String)
+  the insert session it began, or none when it began none, and
+  `overwrites`, whether that session was in a state whose typed text
+  overwrites (`StateRecord.overwrites`). -/
+  | replay (change : Edit) (inserted : Option String) (overwrites : Bool := false)
   /-- Set a visual selection to the text object of this vocabulary name. -/
   | select (object : String) (count : Option Nat)
   deriving DecidableEq, Repr
@@ -621,7 +630,7 @@ def withCount (count : Nat) : Edit → Edit
   | .move motion _ argument => .move motion (some count) argument
   | .operate operator over _ register => .operate operator over (some count) register
   | .run command _ register argument => .run command (some count) register argument
-  | .replay change inserted => .replay change inserted
+  | .replay change inserted overwrites => .replay change inserted overwrites
   | .select object _ => .select object (some count)
 
 /-- The invocation the edit compiles to (the table in the module docs). -/
@@ -643,11 +652,11 @@ def compile : Edit → Invocation
   | .run command count register argument =>
     { command := command.name
       arguments := argument.toList.map .str ++ [.nat (count.getD 0), .str (register.getD "")] }
-  | .replay change inserted =>
+  | .replay change inserted overwrites =>
     let compiled := change.compile
     { command := repeatCommand
       arguments :=
-        [.bool inserted.isSome, .str (inserted.getD ""), .str compiled.command] ++
+        [.bool inserted.isSome, .bool overwrites, .str (inserted.getD ""), .str compiled.command] ++
           compiled.arguments }
   | .select object count =>
     { command := selectObjectCommand, arguments := [.str object, .nat (count.getD 0)] }
@@ -667,6 +676,12 @@ structure StateRecord where
   /-- Whether typing is text in the state: an unbound printable key is
   text, and a digit is not a count. -/
   insertsText : Bool := false
+  /-- Whether typed text overwrites in the state: an unbound printable key
+  yields `overwrite` in place of `selfInsert`, and the repeat key's replay
+  of a change that entered the state says so (`Edit.replay`). The grammar
+  reads nothing else of it; the rest of what such a state does is its
+  commands'. -/
+  overwrites : Bool := false
   /-- Whether an operator acts on the view's selection at once, and waits
   for no motion. A motion in such a state extends the selection. -/
   operatesOnSelection : Bool := false
@@ -1110,7 +1125,10 @@ private def State.reached (states : States) (view : ViewId) (state : State) (typ
       -- A count typed before the key replaces the change's own, for this
       -- replay and for those after it.
       let change := (state.count.map change.withCount).getD change
-      let (next, parsed) := state.finish states view (.replay change state.inserted)
+      -- Whether the session the change began overwrites: the record of the
+      -- state it entered says.
+      let overwrites := (change.enters.map fun name => (states.get name).overwrites) == some true
+      let (next, parsed) := state.finish states view (.replay change state.inserted overwrites)
       ({ next with lastChange := some change }, parsed)
     | _, _ => (state.reset, .nothing)
   | .mode bound => State.reached states view state typed bound
@@ -1235,6 +1253,17 @@ the text a key printed as its argument. -/
 def selfInsert (text : String) : Invocation :=
   { command := selfInsertCommand, arguments := [.str text] }
 
+/-- The name of the command typed text runs in a state whose typed text
+overwrites (`StateRecord.overwrites`). -/
+def overwriteCommand : String :=
+  "replace-self-insert"
+
+/-- The invocation typed text yields in a state whose typed text
+overwrites: the command `overwriteCommand`, with the text a key printed as
+its argument. -/
+def overwrite (text : String) : Invocation :=
+  { command := overwriteCommand, arguments := [.str text] }
+
 /-- One key of the Vim scheme: `parse`, with the edit it completed compiled
 to its invocation. -/
 def step (states : States) (maps : ViewId → List (Keymap Bound)) (view : ViewId) (state : State)
@@ -1242,7 +1271,10 @@ def step (states : States) (maps : ViewId → List (Keymap Bound)) (view : ViewI
   match parse states maps view state key with
   | (next, .nothing) => (next, none)
   | (next, .edit edit) => (next, some edit.compile)
-  | (next, .text text) => (next, some (selfInsert text))
+  | (next, .text text) =>
+    -- Typed text leaves the view in its state, whose record says whether it
+    -- overwrites.
+    (next, some (if (next.record states view).overwrites then overwrite text else selfInsert text))
   | (next, .ask label) => (next, some { command := askCommand, arguments := [.str label] })
 
 /-- The state once `answer` came to the prompt the scheme asked for, and the

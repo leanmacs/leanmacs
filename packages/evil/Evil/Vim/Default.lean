@@ -12,7 +12,7 @@ import WindowCommandsApi
 /-!
 # The Vim scheme's default states and bindings
 
-The Vim scheme that ships: the five Vim states and what their keymaps bind,
+The Vim scheme that ships: the six Vim states and what their keymaps bind,
 as data, and the scheme over them (`scheme`). The grammar is
 `Evil/Vim.lean`, which knows none of these keys
 (`docs/design/keymaps-and-modes.md`, "Default bindings").
@@ -46,8 +46,9 @@ to the table's by its parsed chords. No table that ships has any yet.
 | `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), and `>` and `<` (`shift-right`, `shift-left`). `c` names the state `insert`, and `y` changes no text |
 | `caseOperators` | The case operators' one-key forms, `~`, `u` and `U`, over the same `Operator` records `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys, and in normal state's pending keymaps the second key of `g~~`, `guu` and `gUU`, which the grammar takes as the doubled operator because it names the waiting operator. Normal state's own keymaps do not have it, so there `~` is `invert-char` and `u` undo |
 | `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
-| `normalCommands` | Normal state's commands: those that begin an insert, those that change text (`~`, `invert-char`, among them, and `r`, `replace-char`, a command that takes a character, `Bound.charCommand`), the single-key edits `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`: `d$`, `c$`, `yy`, `cc`, `cl`, `dh`, over the same `Operator` records `operators` binds), `J` and `g J`, the operators `join` and `join-raw` composed over lines like `Y` and `S`, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
+| `normalCommands` | Normal state's commands: those that begin an insert, those that change text (`~`, `invert-char`, among them, and `r`, `replace-char`, a command that takes a character, `Bound.charCommand`), the single-key edits `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`: `d$`, `c$`, `yy`, `cc`, `cl`, `dh`, over the same `Operator` records `operators` binds), `J` and `g J`, the operators `join` and `join-raw` composed over lines like `Y` and `S`, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, `R`, which begins a replace session (`replace-state`, `Evil/Replace.lean`), changing text and entering `replace` as `i` enters `insert`, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
 | `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says, and so do `<PrimaryPress>`, a click, which runs `pointer-set-cursor`, and the wheel's `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below) |
+| `replaceCommands` | Replace state's own: `<Backspace>`, which gives back what the session overwrote (`replace-delete-backward`), and adds `backspaceTyped` to the recording as insert state's does. The state walks `insertCommands` after it, so every other key, `<Escape>` among them, is insert state's, shared and not copied |
 | `visualCommands`, `visualLineCommands` | A visual state's: the keys that return to normal state, the key that enters the other visual state, the register prefix, and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` entering `normal` |
 | `minibufferCommands` | The minibuffer state's: `RET`, which accepts the prompt, `<Escape>`, which cancels it, `TAB`, which puts the chosen candidate, or the first listed, in the input (`minibuffer-insert`), as Doom's vertico does, `C-n`, which moves to the next of its candidates, `C-p`, which moves to the previous, `<Backspace>`, which deletes the character before the bar, and cancels the prompt when the minibuffer is empty, as Vim's command line does, `<ArrowLeft>` and `<ArrowRight>`, the motions `left` and `right`, and `C-u`, which deletes from the bar to the input's start |
 | `windowCommands` | Normal state's window commands under `C-w`, Vim 9.1's keys (`windowKeys`, a key string and a command name each, `Editor/WindowCommands.lean`): split (`s`, `S`, `C-s`), split vertically (`v`, `C-v`), new (`C-n`), close (`C-c`), quit (`q`, `C-q`), only (`o`, `C-o`), focus by direction (`h j k l`, their control spellings and the arrow keys, and `<Backspace>` left), next (`C-w`), previous (`W`), top (`t`, `C-t`), bottom (`b`, `C-b`), last (`C-p`), exchange (`x`, `C-x`), rotate (`r`, `C-r`) and back (`R`), balance (`=`), taller and shorter (`+`, `-`), wider and narrower (`>`, `<`), move to the left, bottom, top or right edge and back (`H`, `J`, `K`, `L`, which dock the window at that edge of an edge layout), float and back into the tiles (`F`, the capital of that family, which displaces Vim's `CTRL-W F`, not built here), and three keys Vim does not bind this way: zoom (`z`, which displaces Vim's preview close), promote and demote (`m`, `M`), and main's count up and down (`,`, `.`, xmonad's). `C-w n`, `C-w p`, `C-w c` and `C-w w` are tmux's tab keys (`tabKeys`), and Vim's commands of those keys keep their control spellings. Each changes no text and enters no state. It is not in the pending keymaps, so `d C-w s` resets |
@@ -60,6 +61,7 @@ to the table's by its parsed chords. No table that ships has any yet.
 |---|---|---|---|---|---|
 | `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `motions` | Block | Inclusive | | `normalRuns` |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text | `insertRuns` |
+| `replace` | `replaceCommands`, `insertCommands` | Underline, evil's `hbar` | Exclusive | Typing is text, and overwrites (`replace-self-insert`) | `insertRuns` |
 | `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection | `visualRuns` |
 | `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object enters `visual` | `visualRuns` |
 | `minibuffer`, the state of the minibuffer's view | `minibufferCommands` | Bar | Exclusive | Typing is text | None |
@@ -80,9 +82,9 @@ report of the state the binding leaves the view in. Normal state's binding
 enters no state, so the cursor rests off the line break; insert state's
 enters none and restarts the last change as `i`, as the arrow keys do, so
 the cursor stays after the line's last character and text typed after the
-click is what `.` replays; the visual states' enter `normal`, so the
-selection ends there. A state added later that inserts text binds it as
-insert state does. The minibuffer's state does not bind it: the loop drops
+click is what `.` replays; replace state's is insert state's, through the
+table the two share, and its restart enters `replace` again; the visual
+states' enter `normal`, so the selection ends there. The minibuffer's state does not bind it: the loop drops
 a press while a prompt is open. It is not in normal state's pending
 keymaps, and needs not be: the grammar resets the edit begun before a
 press (`Evil/Vim.lean`, "The grammar"), so no operator waits when it is
@@ -94,7 +96,8 @@ and `wheel-scroll-up` (`Evil/Scroll.lean`, "Scrolling by the wheel"),
 which scroll the window under the pointer and pull its cursor inside the
 scroll margin only where the scroll leaves it outside; in a visual state
 the pulled cursor extends the selection, as `C-d` does there. Insert
-state's `insertCommands` binds both too, restarting the last change as `i`
+state's `insertCommands`, which replace state shares, binds both too,
+restarting the last change as `i`
 (`Command.restarts`), as the arrow keys and a click do: text typed after a
 wheel is what `.` replays, even where the wheel did not move the cursor,
 which departs from Vim, whose restart follows a move. The minibuffer's
@@ -182,8 +185,8 @@ The link roles are on `] l` and `[ l`, vim-unimpaired's keys for the next
 and previous entry of the location list; no default state binds `]` or
 `[`, and `TAB` is `toggle`'s.
 
-`SchemeState.normal`, `insert`, `visual`, `visualLine` and `minibuffer`
-are the names of the five states, as config names one for a binding that
+`SchemeState.normal`, `insert`, `replace`, `visual`, `visualLine` and
+`minibuffer` are the names of the six states, as config names one for a binding that
 holds only there (`bindKey … (states := [.insert])`). The records of
 `states` take their names from them, so the two cannot drift.
 
@@ -231,6 +234,11 @@ binding. -/
 def SchemeState.insert : SchemeState :=
   ⟨"insert"⟩
 
+/-- Replace state, where typing is text that overwrites, as config names it
+for a binding. -/
+def SchemeState.replace : SchemeState :=
+  ⟨"replace"⟩
+
 /-- Visual state, as config names it for a binding. -/
 def SchemeState.visual : SchemeState :=
   ⟨"visual"⟩
@@ -257,6 +265,11 @@ private def entering (state : String) : Bound :=
 `insert`. -/
 private def inserting (name : String) : Bound :=
   .command { name, changes := true, enters := some "insert" }
+
+/-- A command that begins a replace session: it changes text, and enters
+the state `replace`. -/
+private def replacing (name : String) : Bound :=
+  .command { name, changes := true, enters := some SchemeState.replace.name }
 
 /-- A command that changes text and enters no state. -/
 private def changing (name : String) : Bound :=
@@ -391,7 +404,8 @@ def normalCommands : List (String × Bound) :=
     ("Y", .composed yank .lines), ("S", .composed change .lines),
     ("s", .composed change (.motion "right")), ("X", .composed delete (.motion "left")),
     ("J", .composed join .lines), ("g J", .composed joinRaw .lines),
-    ("r", .charCommand { name := "replace-char", changes := true }), ("~", changing "invert-char")]
+    ("r", .charCommand { name := "replace-char", changes := true }), ("~", changing "invert-char"),
+    ("R", replacing "replace-state")]
 
 /-- Insert state's commands: the key that returns to normal state, and the
 editing keys. -/
@@ -405,6 +419,12 @@ def insertCommands : List (String × Bound) :=
     ("C-p", running AtPointApi.previousName), ("S-TAB", running AtPointApi.backtabName),
     ("C-g", running AtPointApi.quitName), ("<PrimaryPress>", restarting "pointer-set-cursor"),
     ("<WheelDown>", restarting "wheel-scroll-down"), ("<WheelUp>", restarting "wheel-scroll-up")]
+
+/-- Replace state's own commands, walked before insert state's table, which
+it shares for every other key: `<Backspace>`, which restores what the
+session overwrote. -/
+def replaceCommands : List (String × Bound) :=
+  [("<Backspace>", typing "replace-delete-backward" backspaceTyped)]
 
 /-- The commands of the character-wise visual state, and the register
 prefix. -/
@@ -551,6 +571,13 @@ def states : States :=
           keymaps := [keymap insertCommands]
           cursor := .bar
           insertsText := true
+          shape := .exclusive
+          runs := insertRuns },
+        { name := SchemeState.replace.name
+          keymaps := [keymap replaceCommands, keymap insertCommands]
+          cursor := .underline
+          insertsText := true
+          overwrites := true
           shape := .exclusive
           runs := insertRuns },
         { name := SchemeState.visual.name

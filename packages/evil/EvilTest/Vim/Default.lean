@@ -118,7 +118,8 @@ def vimDefaultChecks : List Check :=
         let fed (text : String) : Vim.State :=
           (scheme.feed (fun _ => []) ⟨0⟩ scheme.init (keys text)).1
         let told : Vim.State := scheme.openMinibuffer ⟨0⟩ scheme.init
-        let reports := #[scheme.init, fed "i", fed "v", fed "V", told].map (scheme.report · ⟨0⟩)
+        let reports :=
+          #[scheme.init, fed "i", fed "R", fed "v", fed "V", told].map (scheme.report · ⟨0⟩)
         let states := Vim.Default.states.initial :: Vim.Default.states.others
         let drawn :=
           reports.map (·.cursor.face) ++ reports.flatMap (·.status.map (·.face)) ++
@@ -741,11 +742,11 @@ def vimDefaultChecks : List Check :=
             vimDefaultReport "v v" == vimDefaultReport "" &&
             vimDefaultReport "V V" == vimDefaultReport "") },
     { name :=
-        "the default Vim scheme reports the minibuffer's view as a bar with an exclusive selection, in an insert session, taking text; and the status fields and the cursor faces of its five states all differ"
+        "the default Vim scheme reports the minibuffer's view as a bar with an exclusive selection, in an insert session, taking text; and the status fields and the cursor faces of its six states all differ"
       run :=
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
         let minibuffer := Vim.Default.scheme.report told ⟨5⟩
-        let reports := minibuffer :: ["", "i", "v", "V"].map vimDefaultReport
+        let reports := minibuffer :: ["", "i", "R", "v", "V"].map vimDefaultReport
         pure
           (minibuffer.cursor.shape == .bar && minibuffer.shape == .exclusive &&
             !minibuffer.selecting &&
@@ -753,8 +754,51 @@ def vimDefaultChecks : List Check :=
             minibuffer.takesText &&
             Vim.Default.scheme.report told ⟨0⟩ == vimDefaultReport "" &&
             reports.all (·.status.size == 1) &&
-            (reports.map (·.status)).eraseDups.length == 5 &&
-            (reports.map (·.cursor.face)).eraseDups.length == 5) },
+            (reports.map (·.status)).eraseDups.length == 6 &&
+            (reports.map (·.cursor.face)).eraseDups.length == 6) },
+    { name :=
+        "criterion 1: R enters a state the mode line names REPLACE, in the badge face of its name, with an underline cursor in the cursor face of its name; typing is text there and overwrites, and the view is in an insert session over an exclusive selection; R changes text, so it begins the last change and its recording as i does; and <Escape> reports the initial state again"
+      run :=
+        let replacing := vimDefaultReport "R"
+        let record := vimDefaultRecord "R"
+        let scheme := Vim.Default.scheme
+        let yields := (scheme.feed (fun _ => []) ⟨0⟩ scheme.init (keys "R x 1")).2.drop 1
+        pure
+          ((replacing.status.map fun field => (field.text, field.face)) ==
+              #[("REPLACE", Vim.stateFace "replace")] &&
+            replacing.cursor == { shape := .underline, face := Vim.cursorFace "replace" } &&
+            replacing.shape == .exclusive &&
+            replacing.session &&
+            replacing.takesText &&
+            !replacing.selecting &&
+            record.name == "replace" &&
+            record.overwrites &&
+            !(vimDefaultRecord "i").overwrites &&
+            yields == [some (Vim.overwrite "x"), some (Vim.overwrite "1")] &&
+            (vimDefaultEdit "R").map (·.changes) == some true &&
+            (vimDefault "R").1.lastChange == vimDefaultEdit "R" &&
+            (vimDefault "R").1.inserted == some "" &&
+            (vimDefault "R x").1.inserted == some "x" &&
+            vimDefaultReport "R <Escape>" == vimDefaultReport "") },
+    { name :=
+        "in the state R enters, <Backspace> runs a command other than insert state's, which adds to the recording what insert state's adds; every other named key of insert state yields there what it yields in insert state, <Escape>, C-w, RET, TAB, the arrow keys, completion at point's keys, a click and the wheel among them; and an arrow key's restart enters the state R entered"
+      run :=
+        let shared :=
+          ["<Escape>", "C-w", "RET", "TAB", "<ArrowLeft>", "<ArrowRight>", "<ArrowUp>",
+            "<ArrowDown>", "C-SPC", "C-n", "C-p", "S-TAB", "C-g", "<PrimaryPress>", "<WheelDown>",
+            "<WheelUp>"]
+        let replaced := vimDefaultCommand "R <Backspace>"
+        let inserted := vimDefaultCommand "i <Backspace>"
+        pure
+          (replaced.isSome && inserted.isSome && replaced.map (·.name) != inserted.map (·.name) &&
+            replaced.bind (·.typed) == inserted.bind (·.typed) &&
+            (vimDefault "R x <Backspace>").1.inserted ==
+              (vimDefault "i x <Backspace>").1.inserted &&
+            (shared.all fun key =>
+              vimDefaultEdit s!"R {key}" == vimDefaultEdit s!"i {key}" &&
+                (vimDefaultEdit s!"i {key}").isSome) &&
+            ((vimDefault "R x <ArrowLeft> y").1.lastChange.bind (·.enters)) ==
+              some (vimDefaultRecord "R").name) },
     { name :=
         "criterion 2: in normal state C-w C-n, C-w C-p, C-w C-c and C-w C-w run the window commands Vim binds to C-w n, C-w p, C-w c and C-w w, each changing no text and entering no state"
       run :=

@@ -24,14 +24,15 @@ read from the light colours is the light theme's. -/
 def solarizedChoices (c : ShippedThemes.Solarized.Colours) :
     List (String × Option Color × Option Color) :=
   let cursors :=
-    ["cursor", "cursor.normal", "cursor.insert", "cursor.visual", "cursor.visual-line",
-      "cursor.minibuffer"]
+    ["cursor", "cursor.normal", "cursor.insert", "cursor.replace", "cursor.visual",
+      "cursor.visual-line", "cursor.minibuffer"]
   [("default", some c.base0, some c.base03), ("selection", none, some c.base02)] ++
     cursors.map (·, some c.base03, some c.base0) ++
     [("mode-line", some c.base1, some c.base02), ("mode-line.active", some c.base1, some c.base02),
       ("mode-line.inactive", some c.base0, some c.base03), ("window-divider", some c.base01, none),
       ("echo-area", some c.base0, none), ("mode-line.state.normal", some c.base03, some c.blue),
       ("mode-line.state.insert", some c.base03, some c.green),
+      ("mode-line.state.replace", some c.base03, some c.red),
       ("mode-line.state.visual", some c.base03, some c.magenta),
       ("mode-line.state.visual-line", some c.base03, some c.magenta),
       ("mode-line.state.minibuffer", some c.base03, some c.cyan),

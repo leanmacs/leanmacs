@@ -136,6 +136,15 @@ def evilRepeatChecks : List Check :=
           | some driver => evilShown (evilFed driver "i RET <Escape> .") == "ab\r\n\r\n|c"
         return rows && crlf },
     { name :=
+        ". after a replace session overwrites as the session did: the typed text over the characters at the cursor, appending past the line's end, a <Backspace> giving back what the replay overwrote, and, after an arrow key that moved and a text typed after it, the restarted change overwriting too; the replay leaves the view in normal state, stepped back as <Escape> does"
+      run :=
+        evilRows
+          [("R x y <Escape> l .", "|abcdef", "xyx|yef"),
+            ("R x y <Backspace> <Escape> l .", "|abcd", "x|xcd"),
+            ("R x y <Escape> $ .", "|ab", "xx|y"),
+            ("R x <ArrowLeft> y <Escape> w .", "|ab cd", "yb |yd"),
+            ("R x y <Escape> j 0 .", "|abc\nd", "xyc\nx|y")] },
+    { name :=
         "a replayed change that itself gives up gives the replay up and changes nothing: after d j, G and . on the last line, where j fails, the text, the cursor, the register and the history are as they were, the view is in normal state, and the echo area says why under the repeat command's name; after c j, a text, <Escape> and G, . likewise, with no text inserted and the view left in normal state; and the change is still the last change, which . replays from the first line"
       run :=
         pure <|
@@ -195,7 +204,8 @@ def evilRepeatChecks : List Check :=
                     (driver.loop.invoke driver.handed
                       { command := Vim.repeatCommand
                         arguments :=
-                          [.bool false, .str "", .str "frobnicate", .nat 0, .str ""] })).1
+                          [.bool false, .bool false, .str "", .str "frobnicate", .nat 0,
+                            .str ""] })).1
           let selected :=
             (evilDriver "foo |bar baz qux").map fun driver =>
               let deleted := evilFed driver "v e d w"
@@ -320,8 +330,8 @@ def evilRepeatChecks : List Check :=
                     (driver.loop.invoke driver.handed
                       { command := Vim.repeatCommand
                         arguments :=
-                          [.bool false, .str "", .str Vim.repeatCommand, .bool false, .str "",
-                            .str "delete-char", .nat 0, .str ""] })).1
+                          [.bool false, .bool false, .str "", .str Vim.repeatCommand, .bool false,
+                            .bool false, .str "", .str "delete-char", .nat 0, .str ""] })).1
           evilGaveUp named "a|bc" (Evil.notRepeated Vim.repeatCommand) },
     { name :=
         "every command a default key of the Vim scheme is bound to as changing text is one evil registers, and so is the command an operator's keys run: . finds each in the registry"
