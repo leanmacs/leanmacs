@@ -1451,15 +1451,61 @@ def stashSectionChecks : List Check :=
 
 /-- The test scheme under the Vim scheme's name (`EvilApi.schemeName`): the
 stand-in the status buffer's Vim key checks run under, so the mode's
-keymaps bind the keys it tunes for Vim, as keys of the test scheme. How the
-real Vim scheme treats a mode's tuned key is evil's checks'. -/
+keymaps bind the keys it tunes for Vim, as keys of the test scheme. Its
+`refresh` role is on `g r`, where the Vim scheme puts it, so the role's key
+shares its prefix `g` with the tuned `g h` as it does under Vim; its other
+roles are the test scheme's. How the real Vim scheme treats a mode's tuned
+key is evil's checks'. -/
 def vimNamed : InputScheme :=
-  { TestScheme.scheme with name := EvilApi.schemeName }
+  { TestScheme.scheme with
+    name := EvilApi.schemeName
+    roles :=
+      TestScheme.roles.map fun (role, held) =>
+        (role, if role == Role.refresh then Editor.Test.keys "g r" else held) }
 
 /-- The keys of the status buffer checks with the mode's keymaps made for
 `vimNamed` (`statusKeysFor`). -/
 def statusVimKeys : Loop.Keys TestScheme.scheme :=
   statusKeysFor vimNamed
+
+/-- The stand-in for the Vim scheme's own keys that `vc-status` keeps
+(`VersionControl/Status.lean`, "The mode": `j`, `k`, `n`, `p`, `^`, `g g`,
+`v` and `V` stay Vim's), which the test scheme has none of: `j` and `k`
+move the cursor to the start of the next and the previous row (`row-down`,
+`row-up`), `g g` to the first row (`to-row` 0), and `n`, `p`, `^`, `v` and
+`V` each yield an invocation of their own (`vim-own <key>`), which no
+command runs. It sits behind the mode's keymaps in the same walk, as the
+Vim scheme's own keymaps sit behind a mode's, so a tuned key bound to the
+same keys takes them from it; a tuned key that begins with one of them, or
+one that one of them begins, is the mode's record check's to refuse. -/
+def vimOwnBindings : List (String × Invocation) :=
+  [("j", invoke "row-down"), ("k", invoke "row-up"),
+      ("g g", { command := "to-row", arguments := [.nat 0] })] ++
+    ["n", "p", "^", "v", "V"].map fun key => (key, invoke s!"vim-own {key}")
+
+/-- The stand-in commands `row-down` (`down`) and `row-up`: the cursor of
+the window to the start of the row after, or before, its row; on the first
+row `row-up` leaves it there. -/
+def rowStep (down : Bool) : Dispatched := fun call => do
+  let selection ← call.target.selection
+  let text := call.target.buffer.text
+  let head := ((selection.ranges[selection.primary]?).map (·.head)).getD 0
+  let row := (← text.pointOf head).row
+  let offset ← text.offsetOf ⟨if down then row + 1 else row - 1, 0⟩
+  discard <| call.target.window.id.select { ranges := #[⟨offset, offset⟩] }
+  return none
+
+/-- `statusVimKeys` with the stand-in for the Vim scheme's own keys
+(`vimOwnBindings`) behind every other keymap, and its commands. -/
+def statusVimOwnKeys : Loop.Keys TestScheme.scheme :=
+  { statusVimKeys with
+    maps := fun state view =>
+      let own : Keymap TestScheme.scheme.Binding :=
+        Keymap.ofList (vimOwnBindings.map fun (text, invocation) => (keys text, invocation))
+      statusVimKeys.maps state view ++ [own]
+    command? := fun name =>
+      if name == "row-down" then some (rowStep true)
+      else if name == "row-up" then some (rowStep false) else statusVimKeys.command? name }
 
 /-- The status buffer's keys the mode tunes for the Vim scheme, each with
 the command it runs. -/
@@ -1541,7 +1587,7 @@ def statusVimKeyChecks : List Check :=
               yields.all fun yield => (yield.map (·.command)) != some command)
             s!"{repr yielded}" },
     { name :=
-        "under the Vim scheme's name, the localleader suffix s still stages the row's file, and the role keys still run vc-status-toggle, vc-status-visit and vc-status-refresh"
+        "under the Vim scheme's name, the localleader suffix s still stages the row's file, the role keys TAB, RET and g r still run vc-status-toggle, vc-status-visit and vc-status-refresh, and g r reads the status again"
       run :=
         match shownUnder statusVimKeys with
         | none => pure false
@@ -1550,13 +1596,87 @@ def statusVimKeyChecks : List Check :=
           let suffixed :=
             settledOn (settledAfter shown "C-v 4") ((localLeader ++ keys "s").map press)
           let role (role : Role) : Option (Option Invocation) :=
-            (yieldedIn shown statusVimKeys (Key.notations (roleKeys role))).1.getLast?
+            (yieldedIn shown statusVimKeys
+                (Key.notations ((vimNamed.roleKey role).getD []))).1.getLast?
           saw
             (gitStarted suffixed ==
                 #[statusRead, gitRun #["add", "--all", "--", "unstaged.txt"], statusRead] &&
+              [Role.toggle, Role.activate, Role.refresh].map vimNamed.roleKey ==
+                [some (keys "TAB"), some (keys "RET"), some (keys "g r")] &&
               role Role.toggle == some (some (invoke VersionControl.toggleName)) &&
               role Role.activate == some (some (invoke VersionControl.visitName)) &&
-              role Role.refresh == some (some (invoke VersionControl.refreshName)))
-            s!"{repr (gitStarted suffixed)}" }]
+              role Role.refresh == some (some (invoke VersionControl.refreshName)) &&
+              gitStarted (settledAfter shown "g r") == #[statusRead, statusRead])
+            s!"{repr (gitStarted suffixed)}" },
+    { name :=
+        "under the Vim scheme's name, beside the mode's tuned keys, the Vim scheme's own j and k (a stand-in) still move the cursor a row down and up, and its g g still goes to the first row past the tuned g h and the role's g r"
+      run :=
+        match shownUnder statusVimOwnKeys with
+        | none => pure false
+        | some shown =>
+          let row := rowOffset criterionShown
+          saw
+            (cursorHeads (settledAfter shown "C-v 4 j") == some #[row 5] &&
+              cursorHeads (settledAfter shown "C-v 4 j j") == some #[row 6] &&
+              cursorHeads (settledAfter shown "C-v 4 k") == some #[row 3] &&
+              cursorHeads (settledAfter shown "C-v 9 g g") == some #[row 0] &&
+              yieldedIn shown statusVimOwnKeys "g g" ==
+                ([none, some { command := "to-row", arguments := [.nat 0] }], []))
+            s!"{repr (cursorHeads (settledAfter shown "C-v 4 j"))} {repr (cursorHeads (settledAfter shown "C-v 9 g g"))}" },
+    { name :=
+        "under the Vim scheme's name, a bare n, p, ^, v or V reaches the Vim scheme's own key (a stand-in) and nothing of the mode's, and the localleader suffixes n, p and ^ still move as vc-status-next, vc-status-previous and vc-status-parent: next from the head row to the first heading, previous from a line to its hunk's header, parent from a hunk to its file and from a file to its heading"
+      run :=
+        match shownUnder statusVimOwnKeys with
+        | none => pure false
+        | some shown =>
+          let opened := settledAfter shown "C-v 7 C-v t"
+          let row := rowOffset criterionStagedText
+          let localLeader := vimNamed.leaders.localLeader
+          let moved (driver : TestDriver) (from_ : Nat) (suffix : String) : Option (Array Nat) :=
+            cursorHeads
+              (settledOn (settledAfter driver s!"C-v {from_}")
+                ((localLeader ++ keys suffix).map press))
+          let own :=
+            ["n", "p", "^", "v", "V"].map fun key => (key, yieldedIn shown statusVimOwnKeys key)
+          saw
+            (own.all (fun (key, yielded) => yielded == ([some (invoke s!"vim-own {key}")], [])) &&
+              moved shown 0 "n" == some #[row 1] &&
+              moved opened 9 "p" == some #[row 8] &&
+              moved opened 8 "^" == some #[row 7] &&
+              moved opened 7 "^" == some #[row 5])
+            s!"{repr own} {repr (moved shown 0 "n")} {repr (moved opened 9 "p")}" },
+    { name :=
+        "under the Vim scheme's name, a selection of a hunk's lines staged by the bare s feeds git apply --cached - the same partial hunk the localleader suffix s feeds, and a selection over several file rows is refused by both alike, starting no write"
+      run :=
+        let localLeader := vimNamed.leaders.localLeader
+        let bySuffix (driver : TestDriver) (selection : String) : TestDriver :=
+          settledOn (settledAfter driver selection) ((localLeader ++ keys "s").map press)
+        match (statusDriverOf twoByTwoRepository stagingWrites (keys := statusVimKeys)),
+          shownUnder statusVimKeys with
+        | some driver, some shown =>
+          let opened :=
+            settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 2 C-v t"
+          let bare := settledAfter opened "C-w 6 7 s"
+          let suffixed := bySuffix opened "C-w 6 7"
+          let part :=
+            ((VersionControlContract.lineHunks .stage VersionControlContract.tenLines
+                    VersionControlContract.twoByTwo)[0]?).bind
+              (·.partial .stage #[1] #[0])
+          let refusedBare := settledAfter shown "C-w 2 4 s"
+          let refusedSuffixed := bySuffix shown "C-w 2 4"
+          let refusal := some "vc-status-stage: the selection is not inside one hunk"
+          saw
+            (part.map
+                  (fun hunk =>
+                    #[(gitApplyRun false,
+                        (VersionControl.Git.patch "src/a.lean" hunk false).toUTF8)]) ==
+                some bare.jobs.processes.fed &&
+              suffixed.jobs.processes.fed == bare.jobs.processes.fed &&
+              echoOf refusedBare == refusal &&
+              echoOf refusedSuffixed == refusal &&
+              gitStarted refusedBare == #[statusRead] &&
+              gitStarted refusedSuffixed == #[statusRead])
+            s!"{repr bare.jobs.processes.fed} {echoOf refusedBare} {repr (gitStarted refusedBare)}"
+        | _, _ => pure false }]
 
 end VersionControlTest

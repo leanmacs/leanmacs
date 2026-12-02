@@ -147,7 +147,13 @@ the core's list).
   staged file's row unstages it, each of the fourteen keys the mode tunes
   yields its command with nothing pending, none of them runs its command
   under the test scheme by its own name, and the localleader's `s` and the
-  role keys still run their commands;
+  role keys `TAB`, `RET` and `g r` still run their commands; and, with a
+  stand-in for the Vim scheme's own keys behind the mode's keymaps, `j`,
+  `k` and `g g` still move the cursor, a bare `n`, `p`, `^`, `v` or `V`
+  still reaches the scheme's own key, the localleader's `n`, `p` and `^`
+  still move between sections, and a selection of a hunk's lines staged by
+  the bare `s` feeds what the localleader's `s` feeds, a selection over
+  several file rows refused by both alike;
 - `stashSectionChecks`: the Stashes section on that driver: a repository
   with two stashes listing both, newest first, after the last file section
   and before the commit sections, one with none drawing no heading, a

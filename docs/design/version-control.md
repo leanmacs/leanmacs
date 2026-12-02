@@ -1320,7 +1320,15 @@ driver under the test scheme given the Vim scheme's name: `s` on an
 unstaged file's row stages it and `u` on a staged file's row unstages it,
 each of the fourteen keys yields its command with nothing pending, none of
 them runs its command under the test scheme by its own name, and the
-localleader's `s` and the role keys still run theirs; the check that the
+localleader's `s` and the role keys `TAB`, `RET` and `g r` still run
+theirs. Beside the tuning, with a stand-in for the Vim scheme's own keys
+behind the mode's keymaps, `j` and `k` still move a row, `g g` still goes
+to the first row past the tuned `g h` and the role's `g r`, a bare `n`,
+`p`, `^`, `v` or `V` still reaches the scheme's own key, `SPC m n`, `p`
+and `^` (the localleader's) still move between sections, and a selection
+of a hunk's lines staged by the bare `s` feeds the same partial hunk as
+`SPC m s`, a selection over several file rows being refused by both
+alike. The check that the
 mode fills its roles and suffixes pins the table itself and that no tuned
 key collides with `j`, `k`, `g g`, `g r`, `TAB`, `RET`, `n`, `p`, `^`,
 `v`, `V` or the leader. How the real Vim scheme treats any mode's tuned
