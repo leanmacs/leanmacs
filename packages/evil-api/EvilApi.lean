@@ -1,3 +1,5 @@
+import Editor.Extension
+
 /-!
 # The interface package `evil-api`
 
@@ -27,8 +29,18 @@ does, for `vc-status`'s keys
 (`packages/version-control/VersionControl/Status.lean`). It is no command's name, so it
 is not among `names`, which the contract check holds an implementation to.
 
-It registers no behaviour. A package that supplies another input scheme
-implements it to answer those reaches in evil's place.
+It declares one package's setting (`docs/design/extension-points.md`, "A
+package's setting"), the text width the Vim scheme's format operators `gq`
+and `gw` fill to: the extension point `TextWidth`, and the setting
+`EvilApi.textWidth`, which config calls as `EvilApi.textWidth 20` and which
+registers its value at that point. Config gives it at most once: a `setup`
+that calls it twice is refused (`Config.Registrations.settingTwice`), so no
+value silently wins over another. With no value registered the width is
+`defaultTextWidth`, 79, and a value of 0 reads as that default, as Vim reads
+`textwidth=0` (`packages/evil/Evil/Fill.lean`, `Evil.Fill.width`).
+
+It still registers no behaviour. A package that supplies another input
+scheme implements it to answer those reaches in evil's place.
 
 Its test library publishes a fake (`EvilApiTest.fake`) and the contract
 check every implementation runs (`EvilApiTest.contractChecks`).
@@ -61,6 +73,25 @@ hand-tuned keys for it name (`Mode.Tuning.scheme`), and the name of the
 scheme package evil supplies. -/
 def schemeName : String :=
   "vim"
+
+/-- The extension point of the text width the format operators fill to:
+its value is a number of columns. -/
+structure TextWidth where
+  /-- The columns a filled line may take at most. -/
+  columns : Nat
+  deriving TypeName
+
+/-- The text width with no value registered, or with 0: Vim's width when
+`textwidth` is 0 on an 80-column screen. -/
+def defaultTextWidth : Nat :=
+  79
+
+/-- The package's setting, called in config: the format operators fill to
+`columns`, 0 meaning `defaultTextWidth`. It registers a value at
+`TextWidth`, named after this function so that a `setup` that calls it
+twice is refused (`Extension.setting`, `Config.Registrations.settingTwice`). -/
+def textWidth (columns : Nat) : Editor.SetupM Unit :=
+  Editor.Extension.setting "EvilApi.textWidth" ({ columns } : TextWidth)
 
 /-- Every command name this interface declares: the names an implementation must
 register, which the contract check holds it to. -/

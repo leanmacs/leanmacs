@@ -1,3 +1,4 @@
+import EvilApi
 import EvilApiTest.Contract
 import EvilApiTest.Fake
 
@@ -25,6 +26,27 @@ def evilApiChecks : List (String × Bool) :=
         EvilApi.names == #["insert-newline", "insert-tab", "undo", "redo"]),
     ("the Vim scheme's name, which a mode's hand-tuned keys for it name, is `vim`, and is no command's name the contract holds an implementation to",
       EvilApi.schemeName == "vim" && !EvilApi.names.contains EvilApi.schemeName),
+    ("the text width with no value registered is 79", EvilApi.defaultTextWidth == 79),
+    ("EvilApi.textWidth 20 registers one value at the point TextWidth, of 20 columns, under the setting EvilApi.textWidth",
+      match Config.Registrations.ofSetup (EvilApi.textWidth 20) with
+      | .ok collected =>
+        collected.settings == #["EvilApi.textWidth"] &&
+          match collected.extensions.toList with
+          | [(key, value)] =>
+            key == TypeName.typeName EvilApi.TextWidth &&
+              (value.get? EvilApi.TextWidth).map (·.columns) == some 20
+          | _ => false
+      | .error _ => false),
+    ("a setup that calls EvilApi.textWidth twice is refused with a message naming the setting, whatever the widths",
+      let refused (first second : Nat) : Option String :=
+        match
+          Config.Registrations.ofSetup do
+            EvilApi.textWidth first
+            EvilApi.textWidth second with
+        | .error said => some said
+        | .ok _ => none
+      refused 20 40 == some (Config.Registrations.settingTwice "EvilApi.textWidth") &&
+        refused 20 20 == some (Config.Registrations.settingTwice "EvilApi.textWidth")),
     ("the fake keeps the contract: every check of it holds", keeps fake),
     ("a package that registers nothing fails the contract, with the check for each of the four names false",
       let missing : Package := { name := "missing", setup := pure () }

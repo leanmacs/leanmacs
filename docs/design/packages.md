@@ -4966,7 +4966,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `ex` | implementation | `ex-api`, `buffers-api`, `shell-api` | none | `FilesApi.Files` | registers `ex-api`'s two names; its ex names reach the files' commands by `files-api`'s constants, the buffers' by `buffers-api`'s and the shell's by `shell-api`'s |
 | `frame-commands-api` | interface | none | none | none | declares `toggle-fullscreen` and `minimise-window` |
 | `frame-commands` | implementation | `frame-commands-api` | none | none | registers `frame-commands-api`'s two names; binds `s-q` to the core's `quit` |
-| `evil-api` | interface | none | none | none | declares `insert-newline`, `insert-tab`, `undo` and `redo` |
+| `evil-api` | interface | none | none | none | declares `insert-newline`, `insert-tab`, `undo` and `redo`, and the point `EvilApi.TextWidth`; its setting, `EvilApi.textWidth`, registers at that point |
 | `menu` | implementation | `evil-api`, `frame-commands-api` | none | none | reaches `open-file` and `save-buffer` by `files-api`'s constants, the clipboard four by the core's, `undo` and `redo` by `evil-api`'s, and `minimise-window` and `toggle-fullscreen` by `frame-commands-api`'s |
 | `window-commands-api` | interface | none | none | none | declares the thirty-three window commands' names, `window-split` to `window-float` |
 | `window-commands` | implementation | `window-commands-api` | none | none | registers `window-commands-api`'s names; `window-quit` runs the core's `quit` |
