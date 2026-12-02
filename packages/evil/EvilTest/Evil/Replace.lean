@@ -1,3 +1,8 @@
+import Editor.Api
+import Editor.Layout
+import Editor.Loop.Driver
+import Editor.Test.Models
+import Editor.Test.States
 import Editor.Value
 import Evil.Replace
 import Evil.Vim
@@ -5,6 +10,7 @@ import Evil.Vim.Default
 import EvilTest.Check
 import EvilTest.Kit
 import EvilTest.Support.Evil
+import WindowCommandsApi
 
 /-!
 # Model tests: `Evil/Replace.lean`
@@ -97,6 +103,59 @@ def evilReplaceChecks : List Check :=
         pure <|
           replaced "a|bc" "R x RET y <Escape>" == some ("ax\n|y", "normal") &&
             replaced "a|bc" "R x RET <Backspace>" == some ("ax|\nc", "replace") },
+    { name :=
+        "a cell C-w deleted in a replace session is not given back: <Backspace> over a character typed where the deleted word was deletes it"
+      run :=
+        pure <|
+          replaced "ab |cd" "R x y C-w z <Backspace>" == some ("ab |", "replace") &&
+            replaced "ab |cd" "R x y C-w z" == some ("ab z|", "replace") },
+    { name :=
+        "one store a buffer: once a second view's R on the same buffer takes the store over, the first view's <Backspace> only moves, and the first view's typing then starts a store of its own, which <Backspace> gives back"
+      run :=
+        pure <|
+          let focusing (name : String) (view : Nat) : Config.Registration :=
+            { name, action := .call fun _ => discard <| (⟨view⟩ : ViewId).focus }
+          let handed : Loop.Keys Vim.Default.scheme :=
+            {
+              evilHanded
+                #[focusing WindowCommandsApi.rightName 1,
+                  focusing WindowCommandsApi.leftName
+                    0] with
+              layout := some Layout.default
+              maps := fun _ _ =>
+                [Vim.Default.keymap
+                    (Vim.Default.windowKeys.map fun (text, name) => (text, .command { name }))] }
+          match
+            (Loop.Driver.over handed (fun _ => none) (windowsUnder 2 Layout.default)
+                editorModel).toOption with
+          | none => false
+          | some driver =>
+            -- View 0 overwrites `ab` with `xy`; view 1 then overwrites the
+            -- `y` with `q` in a session of its own.
+            let typed := evilFed driver "i a b c <Escape> 0 R x y"
+            let alone := evilFed typed "<Backspace>"
+            let taken := evilFed typed "C-w l 0 l R q C-w h <Backspace>"
+            let retyped := evilFed taken "z <Backspace>"
+            evilShown alone == "x|bc" && evilShown taken == "x|qc" &&
+              taken.loop.state.frame.focused == ⟨0⟩ &&
+              replaceStateOf taken == "replace" &&
+              evilShown retyped == "x|qc" },
+    { name :=
+        "replace-self-insert run by its name, with no store of a session, starts one and records what it overwrote, which replace-delete-backward gives back; called with no string it writes nothing and says so in the echo area"
+      run :=
+        pure <|
+          match evilDriver "a|bc" with
+          | none => false
+          | some driver =>
+            let invoked (driver : EvilDriver) (command : String) (arguments : List Argument) :
+              EvilDriver :=
+              (driver.stepped (driver.loop.invoke driver.handed { command, arguments })).1
+            let typed := invoked driver Vim.overwriteCommand [.str "xy"]
+            let back := invoked typed "replace-delete-backward" []
+            let empty := invoked driver Vim.overwriteCommand []
+            evilShown typed == "axy|" && evilShown back == "ax|c" &&
+              empty.loop.state.echo == Evil.noText &&
+              evilShown empty == "a|bc" },
     { name :=
         "R ignores a count before it: the session overwrites what is typed once, as with no count"
       run := pure (replaced "|abcd" "3 R x <Escape>" == some ("|xbcd", "normal")) },
