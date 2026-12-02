@@ -11,6 +11,8 @@ status 2: -
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
+job 1 completion-match: started
+job 1 completion-match: ok
 scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
@@ -73,11 +75,11 @@ status 2: -
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
-job 1 files: started
-job 1 files: ok
-key arrived: u KeyU control
 job 2 files: started
 job 2 files: ok
+key arrived: u KeyU control
+job 3 files: started
+job 3 files: ok
 scene 0x0, focused 12, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
@@ -86,9 +88,9 @@ status 12: minibuffer.prompt "Open file: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
-job 3 workspace-files: started
-job 3 workspace-files: ok
-job 3 workspace-files: ok
+job 4 workspace-files: started
+job 4 workspace-files: ok
+job 4 workspace-files: ok
 scene 0x0, focused 14, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
@@ -97,9 +99,9 @@ status 14: minibuffer.prompt "Find file in @DIR@/cwd: "
 key arrived: <Escape> Escape -
 run search-bindings: ok
 key arrived: <Enter> Enter -
-job 4 workspace-files: started
-job 4 workspace-files: ok
-job 4 workspace-files: ok
+job 5 workspace-files: started
+job 5 workspace-files: ok
+job 5 workspace-files: ok
 scene 0x0, focused 16, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4

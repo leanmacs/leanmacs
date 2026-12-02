@@ -1,5 +1,6 @@
 import EvilTest.Check
 import EvilTest.Evil
+import EvilTest.Evil.Characters
 import EvilTest.Evil.Clipboard
 import EvilTest.Evil.Compiled
 import EvilTest.Evil.Jumps
@@ -58,8 +59,9 @@ scheme, with no model:
   character (`m`) among them, and what the scheme binds a key bound to a
   vocabulary motion to, which a registry's keymap gives the grammar as a
   move, a counted move, an operator's target, a move in visual state, and
-  typed text in insert state; and that a pointer press and a wheel begin
-  afresh, whatever edit was begun;
+  typed text in insert state; that a pointer press and a wheel begin
+  afresh, whatever edit was begun; and a key bound to an operator and its
+  target (`Bound.composed`), its count, register, last change and state;
 - `vimStateChecks`: Vim states: which state a view is in, how one is
   entered, what the scheme reports of a view in a state, what the grammar
   reads of a state's record (typed text, an operator over the selection),
@@ -95,7 +97,9 @@ scheme, with no model:
   keys the default `g g`, `z t`, `j` and `k` keep their meaning, a role's
   `g r` and a tuned `g h` both complete, a tuned `?` runs the mode's
   command in place of the search prompt, and in visual-line state a tuned
-  key yields what the mode's suffix for the same command yields;
+  key yields what the mode's suffix for the same command yields. `D C Y S
+  s X` complete what `d$ c$ yy cc cl dh` complete, with a count and a
+  register, and `r` takes the character after it, as `m` does;
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -139,7 +143,15 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   special cases, the calls of the operate command that give up, and that an
   operator is one step of the history. `operatorSweep` presses every default
   operator key with every default motion key from every resting position of
-  a few texts, a motion that takes a character with one;
+  a few texts, a motion that takes a character with one. `D C Y S s X` are
+  held to `d$ c$ yy cc cl dh` by key, with a count and a register, and by
+  rows of their own;
+- `evilCharacterChecks`: `r` and `~` (`Evil/Characters.lean`), by the same
+  rows: `r` and a character with and without a count, giving up on a line
+  too short, a digit, `TAB` and a character of more than one byte named,
+  `<Escape>` resetting and a register ignored; `~` with and without a
+  count, stopped at the line's end, over what is no letter, and giving up
+  on an empty line; and `invertCase`, ASCII letters only;
 - `evilFindChecks`: `f`, `t`, `F`, `T`, `;` and `,` (`Evil/Motions.lean`)
   as moves (`findRows`) and under each operator (`findOperatorRows`, which
   `findOperatorPairs` holds to the default tables), and the last find they
@@ -173,7 +185,7 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   new lines `RET`, `o` and `O` start at their level, at the row's own indent
   while the tree is not delivered, and as before this phase with neither;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
-  (`undoRows`): the text and the cursor from before the change, and those
+  (`undoRows`, `D C S s X`, `r` and `~` among them): the text and the cursor from before the change, and those
   the change left; `u` at the root of a buffer a restore made, which
   says its history starts there; and, in an excerpt buffer
   (`evilExcerptDriver`, on the kit's `excerptRegistrations`), what `u` and
@@ -181,7 +193,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   (`Evil.sourceMovedSays`, `sourceRemovedSays`), and of nothing left to
   undo or redo after it. They are the phase's rule and are not compared with
   Vim, which leaves the cursor at the start of the changed text;
-- `evilRepeatChecks`: `.` after a change of each kind (`repeatRows`), a
+- `evilRepeatChecks`: `.` after a change of each kind (`repeatRows`, `D C
+  S s X`, `r` and `~` among them, and `Y`, a yank, not repeated), a
   count before it, a change with an insert session and its typed and
   committed text, the editing keys of insert state in a session
   (`insertKeysRepeatRows`), and what is not repeated;
@@ -276,6 +289,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilStateChecks ++
     EvilTest.evilInsertChecks ++
     EvilTest.evilOperatorChecks ++
+    EvilTest.evilCharacterChecks ++
     EvilTest.evilFindChecks ++
     EvilTest.evilSearchChecks ++
     EvilTest.evilContributedChecks ++

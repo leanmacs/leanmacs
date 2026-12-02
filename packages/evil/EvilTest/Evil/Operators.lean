@@ -512,6 +512,33 @@ def evilOperatorChecks : List Check :=
         "an operator's key and a motion's run the operate command: d l deletes the cell under the cursor into the unnamed register, and nothing is said in the echo area"
       run := pure (evilEdited "a|bc" "d l" == some ⟨"a|c", charwise "b", false, ""⟩) },
     { name :=
+        "D C Y S s X do what d $, c $, y y, c c, c l and d h do, with no count, a count of 2 and a named register, in the five situations of the table and in an indented middle line"
+      run :=
+        let pairs :=
+          [("D", "d $"), ("C", "c $"), ("Y", "y y"), ("S", "c c"), ("s", "c l"), ("X", "d h")]
+        let wrong :=
+          pairs.flatMap fun (short, long) =>
+            ["", "2 ", "\" a "].flatMap fun before =>
+              [plainText, emptyLineText, endText, bareEndText, "ab\n  c|d\nef"].filterMap
+                fun fixture =>
+                let got := evilEdited fixture (before ++ short)
+                if got.isSome && got == evilEdited fixture (before ++ long) then none
+                else some s!"{before ++ short} from {repr fixture} left {repr got}"
+        do
+        unless wrong.isEmpty do
+          throw (IO.userError ("; ".intercalate wrong))
+        return true },
+    { name :=
+        "D deletes to the line's end and with a count to the end of the lines below, giving up past the last line; C changes to the line's end; Y yanks the line; S changes the line; s changes the cell under the cursor; X deletes the cell before it, and nothing at the line's start"
+      run :=
+        operatorRows
+          [.rests "a|bc\nde" "D" "|a\nde" (charwise "bc"),
+            .rests "a|bc\nde\nfg" "2 D" "|a\nfg" (charwise "bc\nde"), .givesUp "ab\n|cd" "2 D",
+            .inserts "a|bc" "C" "a|" (charwise "bc"), .rests "a|bc" "Y" "a|bc" (linewise "abc\n"),
+            .inserts "ab\nc|d\nef" "S" "ab\n|\nef" (linewise "cd\n"),
+            .inserts "a|bc" "s" "a|c" (charwise "b"), .rests "a|bc" "X" "|bc" (charwise "a"),
+            .rests "|abc" "X" "|abc" asItWas] },
+    { name :=
         "each operator over each motion, in five situations (no count, a count of 2, on an empty line, on the buffer's last character with and without a final line feed), leaves the text, the cursor and the unnamed register Vim leaves"
       run := operatorRows operatorTable },
     { name :=

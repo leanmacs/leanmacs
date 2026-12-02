@@ -478,13 +478,58 @@ def vimDefaultChecks : List Check :=
               (vimDefaultRecord text).insertsText && (vimDefault text).1.lastChange.isSome &&
                 (vimDefault text).1.lastChange == vimDefaultEdit text) },
     { name :=
-        "each of the default keys x p P runs a command of its own that changes text and enters no state"
+        "each of the default keys x p P ~ runs a command of its own that changes text and enters no state"
       run :=
-        let changeKeys := ["x", "p", "P"]
+        let changeKeys := ["x", "p", "P", "~"]
         pure
           (vimDefaultCommands changeKeys &&
             changeKeys.all fun text =>
               (vimDefault text).1.current == [] && (vimDefault text).1.lastChange.isSome) },
+    { name :=
+        "each of the default keys D C Y S s X completes the edit its two-key spelling completes, d $, c $, y y, c c, c l and d h, with a count and a register, the same last change and the same state; and after an operator D and S reset"
+      run :=
+        let pairs :=
+          [("D", "d $"), ("C", "c $"), ("Y", "y y"), ("S", "c c"), ("s", "c l"), ("X", "d h")]
+        pure
+          ((pairs.all fun (short, long) =>
+              ["", "3 ", "\" a "].all fun before =>
+                let (shortState, _) := vimDefault (before ++ short)
+                let (longState, _) := vimDefault (before ++ long)
+                (vimDefaultEdit (before ++ short)).isSome &&
+                  vimDefaultEdit (before ++ short) == vimDefaultEdit (before ++ long) &&
+                  shortState.lastChange == longState.lastChange &&
+                  shortState.stateOf Vim.Default.states ⟨0⟩ ==
+                    longState.stateOf Vim.Default.states ⟨0⟩) &&
+            ["d D", "c S"].all fun text =>
+              (vimDefault text).2.getLast? == some .nothing &&
+                (vimDefault text).1.operator == none &&
+                (vimDefault text).1.typed == []) },
+    { name :=
+        "the default key r takes the character after it, a digit included, and runs a command of its own that changes text and enters no state, with the count typed before it; <Escape> and RET after it, and r after an operator, reset"
+      run :=
+        let replaced (text : String) : Option (Bool × Option String × Option Nat × Option String) :=
+          match vimDefaultEdit text with
+          | some (.run command count none argument) =>
+            some (command.changes, command.enters, count, argument)
+          | _ => none
+        let named (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.run command ..) => some command.name
+          | _ => none
+        pure
+          (replaced "r x" == some (true, none, none, some "x") &&
+            replaced "3 r x" == some (true, none, some 3, some "x") &&
+            replaced "r 1" == some (true, none, none, some "1") &&
+            (vimDefault "r x").1.current == [] &&
+            (vimDefault "r x").1.lastChange.isSome &&
+            named "r x" != named "x" &&
+            named "r x" != named "~" &&
+            named "r x" != named "m x" &&
+            ["r <Escape>", "r RET", "d r"].all fun text =>
+              (vimDefault text).2.getLast? == some .nothing &&
+                (vimDefault text).1.awaitsChar == none &&
+                (vimDefault text).1.typed == [] &&
+                (vimDefault text).1.lastChange == none) },
     { name :=
         "each of the default keys u C-r : runs a command of its own that changes no text and enters no state"
       run :=
@@ -678,12 +723,15 @@ def vimDefaultChecks : List Check :=
             Vim.Default.tabKeys.all fun (text, name) =>
               vimDefaultCommand text == some { name } && registered.contains name },
     { name :=
-        "C-w alone is pending in normal state; after an operator's key C-w s resets and leaves nothing pending; in the state i enters C-w runs a command that changes no text and enters no state, so the view stays there"
+        "C-w alone is pending in normal state; after an operator's key C-w resets and leaves nothing pending, so the s after it is read afresh and runs no window command; in the state i enters C-w runs a command that changes no text and enters no state, so the view stays there"
       run :=
         pure <|
           (vimDefault "C-w").2 == [.nothing] && (vimDefault "C-w").1.typed == keys "C-w" &&
-            (vimDefault "d C-w s").2.getLast? == some .nothing &&
-            (vimDefault "d C-w s").1.typed == [] &&
+            (vimDefault "d C-w").2.getLast? == some .nothing &&
+            (vimDefault "d C-w").1.typed == [] &&
+            (vimDefault "d C-w").1.operator == none &&
+            vimDefaultEdit "d C-w s" == vimDefaultEdit "s" &&
+            vimDefaultEdit "d C-w s" != vimDefaultEdit "C-w s" &&
             (vimDefaultCommand "i C-w").any
               (fun command => !command.changes && command.enters.isNone) &&
             (vimDefaultRecord "i C-w").name == (vimDefaultRecord "i").name },
