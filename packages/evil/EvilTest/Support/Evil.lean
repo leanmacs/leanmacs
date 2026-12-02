@@ -24,6 +24,7 @@ import Editor.Test.Keys
 import Editor.Test.Loop
 import Editor.Test.Models
 import Editor.Test.Modes
+import Editor.Test.Views
 import Editor.Text
 import Editor.Text.Model
 import Editor.UndoTree
@@ -40,7 +41,8 @@ import EvilTest.Support.Vim
 The fixtures of evil's checks: texts with the cursor written into them as a bar,
 the driver under the Vim scheme that ships (evil's kit, `EvilTest/Kit.lean`),
 and what a check reads of its state, scene, history and registers, a
-buffer's folds among them (`foldedEvilDriver`). Shared by several test modules under
+buffer's folds among them (`foldedEvilDriver`), and views of a few rows in a
+sized frame (`scrollDriver`). Shared by several test modules under
 `EvilTest/`; it holds no checks of its own.
 -/
 
@@ -419,5 +421,31 @@ published. -/
 def evilSceneFolds (driver : EvilDriver) : Option (List String) :=
   driver.model.display.scenes.back?.bind fun scene =>
     (scene.views.find? (·.id == ⟨0⟩)).map (·.folds.toList.map (·.text))
+
+/-- The shape the Vim scheme that ships reports of a view before any key:
+the shape of the selection a state of the scroll checks starts with. -/
+def scrollShape : Shape :=
+  (Vim.Default.scheme.report Vim.Default.scheme.init ⟨0⟩).shape
+
+/-- A driver of the scroll checks over `viewState`, under the Vim scheme that
+ships, each step handed `handed`, on `model`; `none` if making the state was
+refused. `size` is the window's text area (`frameAround`), and the view's
+scroll anchor is placed at `anchor`, the text's start by default. -/
+def scrollDriver (contents : String) (size : Size) (margin : Nat := 0) (head : Nat := 0)
+    (handed : Loop.Keys Vim.Default.scheme := evilHanded) (model : EditorModel := editorModel)
+    (anchor : Nat := 0) : Option EvilDriver :=
+  let frame := frameAround size model.display.cells
+  let start : TextM EditorState := do
+    let state ← viewState contents frame margin head scrollShape
+    if anchor != 0 then
+      let some target := state.focusedTarget? | throw .noSuchText
+      target.scrollTo anchor
+    return state
+  (Loop.Driver.over handed (fun _ => none) start model).toOption
+
+/-- Where the cursor of view 0 of `driver` is and where its scroll anchor
+is, in the scene after the keys `typed`. -/
+def headAnchor (driver : EvilDriver) (typed : String) : Option (Nat × Nat) :=
+  (viewSeen (evilFed driver typed)).map fun seen => (seen.head, seen.anchor)
 
 end EvilTest

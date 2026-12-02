@@ -45,6 +45,8 @@ when config fails to load, and a reload does not replace them.
   | `scroll-down`, `scroll-up` | `Evil.scroll .half`, down and up: the view and its cursor by half the rows the view fits, or by the count (`Evil/Scroll.lean`) |
   | `scroll-page-down`, `scroll-page-up` | `Evil.scroll .page`, down and up: the view and its cursor by the rows the view fits |
   | `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | `Evil.scrollLineTo`, with `.top`, `.middle` and `.bottom`: the view placed so that the cursor's row is the first row shown, the middle one or the last, with nothing else changed |
+  | `scroll-line-to-top-first-non-blank`, `scroll-line-to-center-first-non-blank`, `scroll-line-to-bottom-first-non-blank` | `Evil.scrollLineToFirstNonBlank`, with `.top`, `.middle` and `.bottom`: the cursor put on its line's first non-blank, and the view placed so that the line's first row is the first row shown, the middle one or the last |
+  | `scroll-line-down`, `scroll-line-up` | `Evil.scrollLines`, down and up: the view by the count's rows, 1 with none, its cursor pulled inside the scroll margin only where the scroll left it outside, by the wheel's rule (`Evil/Scroll.lean`, "Scrolling by lines") |
   | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab` | `Evil.deleteBackward`, `Evil.deleteWordBackward`, `Evil.newline`, `Evil.insertTab`: insert state's `<Backspace>`, `C-w`, `RET` and `TAB` (`Evil.lean`, "Editing keys") |
   | `insert-left`, `insert-right`, `insert-up`, `insert-down` | `Evil.insertMove` over `Evil.motions`, by the motions `left`, `right`, `up` and `down`: insert state's arrow keys, each a move that starts a new step of the history once it moved |
   | `clipboard-cut`, `clipboard-copy` (`Evil.cutName`, `Evil.copyName`) | `Evil.cut`, `Evil.copy`: they give up, nothing being selected, where no run table runs `"+d` or `"+y` in their place (`Evil/Clipboard.lean`) |
@@ -130,6 +132,11 @@ def package : Package :=
       commandWith "scroll-line-to-top" (scrollLineTo .top)
       commandWith "scroll-line-to-center" (scrollLineTo .middle)
       commandWith "scroll-line-to-bottom" (scrollLineTo .bottom)
+      commandWith "scroll-line-to-top-first-non-blank" (scrollLineToFirstNonBlank .top)
+      commandWith "scroll-line-to-center-first-non-blank" (scrollLineToFirstNonBlank .middle)
+      commandWith "scroll-line-to-bottom-first-non-blank" (scrollLineToFirstNonBlank .bottom)
+      commandWith "scroll-line-down" (scrollLines true)
+      commandWith "scroll-line-up" (scrollLines false)
       commandWith "insert-delete-backward" deleteBackward
       commandWith "insert-delete-word-backward" deleteWordBackward
       commandWith EvilApi.insertNewlineName newline

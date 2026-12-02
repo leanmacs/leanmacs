@@ -333,6 +333,22 @@ def scrollChecks : List Check :=
           follow folds 22 == some none && follow folds 24 == some (some 2) &&
             follow #[] 22 == some (some 14) },
     { name :=
+        "the margin in force is none with no margin set, the rows shown standing for the rows the view fits; at most half the rows a full view fits, so 99 in a view of five rows is two; and as set in a view that shows its whole text scrolled away from its start"
+      run :=
+        pure <|
+          let inForce (text : String) (height margin anchor : Nat) : Option Scroll.InForce :=
+            onDisplay text do
+              let area := areaOf 10 height
+              Scroll.inForce area margin (← area.rows anchor)
+          -- Four lines and a line feed in a view of ten rows, scrolled to
+          -- the third: it shows the third, the fourth and the empty row.
+          let short := "a\nb\nc\nd\n"
+          inForce sixteen 5 0 0 == some { size := 5, margin := 0 } &&
+            inForce sixteen 5 99 0 == some { size := 5, margin := 2 } &&
+            inForce sixteen 5 1 3 == some { size := 5, margin := 1 } &&
+            inForce short 10 3 4 == some { size := 5, margin := 3 } &&
+            inForce short 10 3 0 == some { size := 5, margin := 2 } },
+    { name :=
         "the area of a view asks with the snapshot of its text, its rectangle's width and its rectangle's height less its bottom row"
       run :=
         pure

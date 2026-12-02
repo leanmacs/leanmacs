@@ -7,8 +7,10 @@ The commands that scroll a view, each a function of its call
 (`Evil.lean`): Vim's `C-d`, `C-u`, `C-f` and `C-b`, which move the
 view and its cursor by rows, `z t`, `z z` and `z b`, which put the
 cursor's row at the top, in the middle and at the bottom of the view, and
-the wheel's two, which move the view and pull the cursor along only to keep
-it inside the scroll margin. Where
+`z RET`, `z .` and `z -`, which do so with the cursor on its line's first
+non-blank, and the wheel's two and Vim's `C-e` and `C-y`, which move the
+view and pull the cursor along only to keep it inside the scroll margin.
+Where
 a view's scroll anchor goes is the policy of `Editor/Scroll.lean`; a
 command here asks it and places the anchor (`Target.scrollTo`,
 `Editor/Api.lean`). It asks the display through its view's area
@@ -116,6 +118,55 @@ or the last (`Scroll.lineTo`), and does nothing else.
   Vim's does with `scrolloff`. In a view that shows its whole text the
   margin is held as set, and not at half the text's rows.
 - **A view that shows no row**: nothing moves and nothing is said.
+
+`scrollLineToFirstNonBlank place` is the command `z RET`, `z .` and `z -`
+run (`scroll-line-to-top-first-non-blank`, `-center-` and `-bottom-`):
+`z t`, `z z` and `z b` that first move the cursor.
+
+- **The cursor** goes to the first non-blank of its line
+  (`lineFirstNonBlank`), or, on a line a shown fold covers, to that fold's
+  start, as a motion rests on a fold's placeholder; it is rested by the
+  rule of the call's report, the selection is one range of the report's
+  shape with its other end kept where the report says a motion extends it,
+  and the window then keeps no wanted column.
+- **Then the anchor** is placed as `scrollLineTo place` places it from the
+  new head, so on a wrapped line the line's first row, and not the row the
+  cursor was on, is the one put at the top, the middle or the bottom.
+- **It ignores its count and its register**, as `z t` does. In a view that
+  shows no row nothing moves, the cursor neither, and nothing is said.
+
+Where these depart from Vim, beside the rows of `z t`'s above:
+
+| | Vim | Here |
+|---|---|---|
+| A count | A line number: the cursor goes to that line first | Ignored, as for `z t`: not built |
+| `z -` on a wrapped line | The line's last screen row at the bottom | Its first row, where the cursor rests |
+
+## Scrolling by lines
+
+`scrollLines down` is the command `C-e` (`scroll-line-down`) and `C-y`
+(`scroll-line-up`) run, evil's `evil-scroll-line-down` and `-up`. It is
+the wheel's command with the call's count as its rows, 1 with none
+(`scrollAnchor`, which the two share, "Scrolling by the wheel" below):
+
+- **The anchor** moves the rows, going down no further than where the
+  text's last row is the last row shown, going up no further than its
+  first row. Where it stays, nothing changes and nothing is said.
+- **A cursor that stays shown, with the scroll margin, keeps its place**,
+  the selection and the wanted column. One the scroll leaves outside the
+  margin is pulled to the nearest row that holds it, at its own x, and
+  rested by the rule of the call's report; the selection extends in a
+  visual state, and the window then keeps no wanted column.
+- **They are commands and not motions**: an operator's key before one is
+  dropped, neither is the last change, and neither is a jump. In a view
+  that shows no row nothing moves.
+
+Where this departs from Vim:
+
+| | Vim | Here |
+|---|---|---|
+| At the text's end | `C-e` scrolls on until the last line is the first line shown | It stops where the text's last row is the last row shown, as `C-d` does |
+| A pulled cursor's column | `curswant`, the wanted column | Its own x, as the wheel's |
 
 ## Scrolling by the wheel
 
@@ -229,6 +280,40 @@ def scrollLineTo (place : Scroll.Place) (call : Call) : EditorM Unit := do
         if let some offset← Scroll.lineTo place area range.head then
           call.target.scrollTo offset
 
+/-- The command that scrolls the call's view to its cursor's line with the
+cursor on its first non-blank, as it is called ("Scrolling to the cursor's
+row", in the module docs): Vim's `z RET`, `z .` and `z -`. The head of the
+primary range of its selection first goes to the first non-blank of its
+line (`lineFirstNonBlank`), or to the start of the shown fold that covers
+it, rested by the rule of the call's report, the selection one range of the
+report's shape from the anchor it had where the report says a motion
+extends the selection, and the window then keeps no wanted column; then the
+anchor is placed as `scrollLineTo place` places it, from the new head, so
+the line's first row is the one placed. It ignores its count and its
+register. In a view that shows no row nothing moves. -/
+def scrollLineToFirstNonBlank (place : Scroll.Place) (call : Call) : EditorM Unit := do
+  discard <|
+      call.target.onArea fun area => do
+        if (← area.fits) == 0 then
+          return
+        let selection ← call.target.selection
+        let some range := selection.ranges[selection.primary]? | throw .badSelection
+        let text := call.target.buffer.text
+        let row := (← text.pointOf range.head .cells).row
+        let folds ← call.target.window.buffer.shownFolds
+        let first ←
+          match Fold.cover folds row with
+          | some (_, line, _) =>
+            text.offsetOf ⟨line, 0⟩
+          | none =>
+            text.motion .lineFirstNonBlank range.head
+        let head ← Vocabulary.rested (restOf call.report) text first
+        let start := if call.report.selecting then range.anchor else head
+        call.target.select { ranges := #[⟨start, head⟩], shape := call.report.shape }
+        discard <| call.target.window.id.setWanted none
+        if let some offset← Scroll.lineTo place area head then
+          call.target.scrollTo offset
+
 /-- The name evil's command for a wheel turned down is registered under
 (`Evil/Compiled.lean`), the one the Vim scheme's default tables bind
 `<WheelDown>` to. -/
@@ -245,18 +330,18 @@ a wheel turned: run by name, not by a wheel. -/
 def noWheel : String :=
   "no wheel turn to scroll by"
 
-/-- The command the wheel's keys run, as it is called ("Scrolling by the
-wheel", in the module docs): the view's scroll anchor moves the rows the
-wheel turned (`Call.wheelRows`), down when `down` and up otherwise, and the
-head of the primary range of its selection is pulled inside the scroll
-margin where the scroll left it outside (`Scroll.pull`), rested by the rule
-of the call's report, the selection one range of the report's shape from
-the anchor it had where the report says a motion extends the selection, and
-the window then keeps no wanted column. Where the anchor stays, or in a view
-that shows no row, nothing changes. It gives up (`noWheel`) when the call
-carries no rows. -/
-def wheelScroll (down : Bool) (call : Call) : EditorM Unit := do
-  let some rows := call.wheelRows | giveUp noWheel
+/-- Scrolls the call's view by `rows` rows, down when `down` and up
+otherwise, by the rule the wheel's commands, `C-e` and `C-y` share
+("Scrolling by the wheel", in the module docs): the view's scroll anchor
+moves those rows (`Scroll.down`, `Scroll.up`), and the head of the primary
+range of its selection is pulled inside the scroll margin where the scroll
+left it outside (`Scroll.pull`), rested by the rule of the call's report,
+the selection one range of the report's shape from the anchor it had where
+the report says a motion extends the selection, and the window then keeps
+no wanted column. A cursor that is not pulled keeps its place, the
+selection and the wanted column. Where the anchor stays, or in a view that
+shows no row, nothing changes. -/
+def scrollAnchor (rows : Nat) (down : Bool) (call : Call) : EditorM Unit := do
   discard <|
       call.target.onArea fun area => do
         let fits ← area.fits
@@ -278,5 +363,21 @@ def wheelScroll (down : Bool) (call : Call) : EditorM Unit := do
         let start := if call.report.selecting then range.anchor else head
         call.target.select { ranges := #[⟨start, head⟩], shape := call.report.shape }
         discard <| call.target.window.id.setWanted none
+
+/-- The command the wheel's keys run, as it is called ("Scrolling by the
+wheel", in the module docs): the view scrolled by the rows the wheel turned
+(`Call.wheelRows`), down when `down` and up otherwise, its cursor pulled
+inside the scroll margin where the scroll left it outside (`scrollAnchor`).
+It gives up (`noWheel`) when the call carries no rows. -/
+def wheelScroll (down : Bool) (call : Call) : EditorM Unit := do
+  let some rows := call.wheelRows | giveUp noWheel
+  scrollAnchor rows down call
+
+/-- The command that scrolls the call's view by lines, as it is called
+("Scrolling by lines", in the module docs): Vim's `C-e` down when `down`,
+and `C-y` up, the count's rows, 1 with none, by the wheel's rule
+(`scrollAnchor`). -/
+def scrollLines (down : Bool) (call : Call) : EditorM Unit :=
+  scrollAnchor (max 1 (countOf call)) down call
 
 end Editor.Evil

@@ -45,7 +45,7 @@ registers, undo and dot repeat, on the editor API:
 | A window's wanted column | `lean/Editor/State.lean` (`Window.wanted`), `lean/Editor/Api.lean` (`ViewId.setWanted`) |
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
-| Evil's forty-three motions and their table | `packages/evil/Evil/Motions.lean` |
+| Evil's forty-eight motions and their table | `packages/evil/Evil/Motions.lean` |
 | The boundaries of paragraphs, sentences and sections that evil's motions and objects walk, and Vim's cursor steps | `packages/evil/Evil/Boundaries.lean` |
 | Evil's three operators and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
@@ -66,7 +66,8 @@ Vim scheme ships, and so does every command a default key names,
 compiled into the executable: the motions, the operators `d c y` over a
 motion, over lines and over a visual selection, `x p P o O`, `u` and
 `C-r`, `.`, `i a I A`, `v V`, `<Escape>`, `:`, typed text, and the scroll
-keys `C-d C-u C-f C-b` and `z t`, `z z`, `z b`. So with no
+keys `C-d C-u C-f C-b C-e C-y` and `z t`, `z z`, `z b`, `z RET`, `z .`,
+`z -`. So with no
 config the editor moves, edits, undoes, repeats and scrolls, and `:` opens
 the ex command line ("The ex command line"). No default key names a command
 that is not registered ("Default bindings"). The system clipboard is
@@ -807,7 +808,7 @@ structure Vocabulary.Motion where
   it did not move: `l` at a line's last character answers the line break,
   which normal state's resting rule brings back. Only the command knows
   where the cursor came to rest.
-- **The table is compiled** (`Evil.motions`, forty-three entries under the
+- **The table is compiled** (`Evil.motions`, forty-eight entries under the
   names the default tables bind; "Motions as built"). The move command is
   a function of the table it looks names up in (`Evil.move motions`), so
   the caller supplies the vocabulary. A name with no entry says
@@ -1855,8 +1856,18 @@ character widths are layout's, and Lean keeps no copy of layout.
   asked about at a second width, and layout keeps one width for a text:
   unmeasured ([text-and-display.md](text-and-display.md), open questions).
 - **Visual states** go through the same motion: the head of `vj` aims for
-  the display column. Block-wise columns are not built. `gj` and `gk`, by
-  visual lines, are not built either.
+  the display column. Block-wise columns are not built.
+- **`gj` and `gk`** (`next-visual-line`, `previous-visual-line`) move by
+  display rows over wrapped lines: they ask the same move query at the
+  view's width, over its area (`Target.onArea`), so the x they aim for and
+  keep is one of the display row, counted from the row's start. Handed a
+  goal they aim for it; handed the line's end or none, for the cursor's own
+  x; they keep the x the display passed back. The empty row after a final
+  line feed is no row for them, and in a view that is not laid out, or
+  shows no row, they go where `j` and `k` go. **A recorded departure**: the
+  one wanted column is shared by `j k` and `gj gk`, so on a wrapped line
+  alternating them may shift the column, where Vim keeps `curswant` across
+  both.
 - **Set aside: a new display query by buffer line.** It states the
   question most directly, and the real binding would have to answer it.
   The existing query answers it.
@@ -2423,14 +2434,17 @@ that has no tree, and the syntax tree port gains nothing.
 Status: built, by the command loop's phase 11
 (`packages/evil/Evil/Motions.lean`; pinned by `evilMotionChecks`).
 
-Forty-one motions are vocabulary entries, beside the two mark motions
+Forty-six motions are vocabulary entries, beside the two mark motions
 ("The jump list and marks"). Twenty-two are composed from the
 text port's motion primitives ([text-and-display.md](text-and-display.md),
 "Motion primitives"), the six character finds walk the line's content
 in Lean, the six searches ask the text port's `search`, `%` its
-`unmatched`, and the six by paragraphs, sentences and sections walk
+`unmatched`, the six by paragraphs, sentences and sections walk
 Vim's boundaries (`packages/evil/Evil/Boundaries.lean`, Vim 9.1's
-`findpar` and `findsent`) over the text port. What a count means, and what a motion does when it cannot go the
+`findpar` and `findsent`) over the text port, and the five by the rows of
+the view, `H`, `M`, `L`, `gj` and `gk` (vim-motions phase 3), ask the
+display about the view they are made in, through its area
+(`Target.onArea`). What a count means, and what a motion does when it cannot go the
 whole way, is Vim's:
 
 | Key | Motion | Composed from | Count |
@@ -2458,6 +2472,20 @@ whole way, is Vim's:
 | `}`, `{` | `paragraph-forward`, `paragraph-backward` | Vim's `findpar`: to the start of the next or previous blank row after a row that is not blank; forward on the last line, to where its content ends. Exclusive, a jump | Repeats, stopped at the text's end or start |
 | `)`, `(` | `sentence-forward`, `sentence-backward` | Vim's `findsent`: a sentence ends at `.`, `!` or `?`, any of `) ] " '` after it, then a blank or the line's end; an empty row is a sentence of its own. Exclusive, a jump | Repeats, stopped at the text's end or start |
 | `] ]`, `[ [` | `section-forward`, `section-backward` | `findpar` over rows whose first cell is `{`, then the row's first non-blank; under an operator, the row's start. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `H`, `M`, `L` | `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor, a shown fold one row and a wrapped line as many as it wraps to, less the empty row after a final line feed; then the first non-blank of the row's line, not above the first row shown, or a fold's start. Line-wise, a jump | `H` and `L`: rows from the top and from the bottom, 1 with none, stopped at the rows shown. `M` (the middle row, the upper of two) ignores it. The row is no nearer an edge than the scroll margin in force, except at the text's start and end. In a view not laid out, or that shows no row, they fail |
+| `g j`, `g k` | `next-visual-line`, `previous-visual-line` | The display's move query at the view's width, from the cursor, aiming for the wanted column's x ("The wanted column"); `j` and `k`'s target in a view not laid out or that shows no row. Exclusive | Display rows, a shown fold one row. Stopped at the last row and the first, the empty row after a final line feed no row; on the last row or the first they fail |
+
+**`H`, `M` and `L`** follow evil's `evil-window-top`, `-middle` and
+`-bottom`, which respect `scroll-margin`, and Vim's `H`, `M`, `L` with
+`scrolloff`, so the follow before the next scene does not scroll after
+them. Recorded departures, each pinned by a row that shows the editor's
+behaviour:
+
+| | Vim, evil | Here |
+|---|---|---|
+| The column | Evil (`evil-start-of-line` nil) and Neovim keep it; Vim under `startofline` goes to the first non-blank | The first non-blank, Vim's documented behaviour, since `dL` and `yH` are line-wise and `z RET` goes there too |
+| `scrolloff` under an operator | Vim drops it, so `dL` reaches the last line shown | Kept, as evil's, so `dL` and `L` go to the same row |
+| Onto a closed fold | Leaves it closed | Opens it, as every jump that lands in a folded range does here |
 
 **`%`** (`:help %`): with no bracket on the line at or after the cursor,
 and with no partner, it fails where it is and says nothing, as Vim only
@@ -3284,7 +3312,20 @@ its height less its bottom row, as tall as the display answers
 - **None reads the scroll margin.** The follow at the next scene applies
   it, so `z t` with a margin of two leaves two rows above the cursor's
   row.
-- **A view that shows no row is left alone**: the seven change nothing and
+- **`z RET`, `z .` and `z -`** (`Evil.scrollLineToFirstNonBlank`) are
+  `z t`, `z z` and `z b` that first put the cursor on its line's first
+  non-blank, or on the start of the shown fold that covers its line, rested
+  by the state's rule, with a visual selection's other end kept and no
+  wanted column; the anchor is then placed from the new head, so on a
+  wrapped line the line's first row is the one placed. They ignore their
+  count.
+- **`C-e` and `C-y`** (`Evil.scrollLines`, `scroll-line-down` and
+  `scroll-line-up`) move the anchor alone by the count's rows, 1 with none,
+  by the wheel's rule below (`scrollAnchor`): a cursor still shown with the
+  scroll margin keeps its place, its selection and its wanted column; one
+  the scroll leaves outside the margin is pulled to the nearest row that
+  holds it.
+- **A view that shows no row is left alone**: the twelve change nothing and
   say nothing. That is every headless run that does not resize its frame.
 - **They are commands and not motions**, so an operator's key before one
   is dropped: `d C-d` deletes nothing. They change no text, so none is the
@@ -3307,7 +3348,10 @@ it was not read again for this, and no check runs Vim.
 | A text shorter than its view | Moves the cursor half the window's height | Half the text's rows: how many rows fit a view that is not full is not asked |
 | A text that ends in a line feed | No row after the last line | The empty row the display lays out after it is the last row shown |
 | `C-f` and `C-b` | Keep two lines of the page before in view and put the cursor on the new page's first line | The anchor moves a whole view and the cursor keeps its row of the view |
-| A count before `z t`, `z z`, `z b` | A line number | Ignored |
+| A count before `z t`, `z z`, `z b`, `z RET`, `z .`, `z -` | A line number | Ignored |
+| `z -` on a wrapped line | The line's last screen row at the bottom | Its first row, where the cursor rests |
+| `C-e` at the text's end | Scrolls on until the last line is the first line shown | Stops where the text's last row is the last row shown, as `C-d` does |
+| The cursor `C-e` and `C-y` pull | Keeps `curswant` | Its own x, as the wheel's; no wanted column kept after a pull |
 | After a far jump | Centres the cursor's line | The least movement: the cursor is at the edge it came in by |
 
 **The wheel.** Built by mouse support's phase 3
@@ -3345,10 +3389,10 @@ which need not be the focused window, and the focus stays.
 | Insert state | Restarts the change only when the cursor moved | Restarts it always: a binding cannot depend on whether the cursor moved |
 | A trackpad | Its pixel deltas, as the GUI reports them | Whole rows of the default face's line height, the part row kept until a key or a line wheel |
 
-`C-e` and `C-y` would be the same command with the count for its rows.
+`C-e` and `C-y` share it: the same command with the count for its rows.
 
-Not built: `C-e` and `C-y`; `z<CR>`, `z.` and `z-`; `H`, `M` and `L`; `gj`
-and `gk`; horizontal wheel scrolling; smooth scrolling, which would need an
+Not built: `z^` and `z+`; `zh`, `zl` and horizontal wheel scrolling;
+`C-e` and `C-y` in insert state (Vim's copy from the line below and above); smooth scrolling, which would need an
 anchor finer than a row; `scrolljump` and `sidescroll`.
 
 ### Window commands as built
@@ -3543,9 +3587,10 @@ the commands that start editing another file: opening a file
 (`open-file`, the `find-file-*` commands and compile's visits, all through
 `Files.open` and `Files.visit`) and `switch-buffer`. `(`, `)`, `{`, `}`,
 `[[` and `]]` are jump motions too (vim-motions phase 2), with an
-operator or without, and record nothing when they fail. `H`, `M`, `L`,
-`:s` and `:tag` are not built, and whoever
-builds one sets `jumps` on its entry.
+operator or without, and record nothing when they fail. So are `H`, `M`
+and `L` (vim-motions phase 3), which fail, and record nothing, only in a
+view that is not laid out or shows no row. `:s` and `:tag` are not built,
+and whoever builds one sets `jumps` on its entry.
 
 **The jump list**, one per window, of at most 100 entries:
 
@@ -3873,7 +3918,7 @@ Which names have something behind them:
 | `working-set-add`, `working-set-open`, `working-set-visit`, `working-set-remove`, `working-set-note` and `working-set-refresh`, which no table names | Built and registered (the `working-set` package, `packages/working-set/WorkingSet/Run.lean`). The scheme binds no key to them; the default config binds `SPC k a` to `working-set-add` and `SPC k o` and `SPC RET` to `working-set-open`. A set's buffer's mode, `working-set`, binds its activate role (`RET` in normal state) to `working-set-visit`, its refresh role to `working-set-refresh`, and its locals `d` and `n` (after the localleader, `SPC m`) to `working-set-remove` and `working-set-note` |
 | `find-file-in-another-workspace`, which no table names | Built and registered (the `workspace` package). Compiled code binds `C-x C-d` to it in the prompt category `workspace-file` (the `workspace` package), not in a state's table, so it holds in the `minibuffer` state while the workspace finder is open and nowhere else ("The minibuffer", under Modes) |
 | `keyboard-quit` | Built and registered (the `shell` package): `C-g` in normal state cancels the `:!` or filter running in the focused buffer's workspace, and says `<line>: interrupted`, or `Quit` with nothing running ("The ex command line"). `C-g` is also the interrupt key, which lowers the flag before the key is stepped ([concurrency.md](concurrency.md), "Interrupt") |
-| `scroll-down`, `scroll-up`, `scroll-page-down`, `scroll-page-up`; `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | Built and registered (the `evil` package; "Scrolling as built"). The names are evil's own for these commands, without its prefix |
+| `scroll-down`, `scroll-up`, `scroll-page-down`, `scroll-page-up`; `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom`; `scroll-line-to-top-first-non-blank`, `scroll-line-to-center-first-non-blank`, `scroll-line-to-bottom-first-non-blank`; `scroll-line-down`, `scroll-line-up` | Built and registered (the `evil` package; "Scrolling as built"). The names are evil's own for these commands, without its prefix |
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
@@ -3893,7 +3938,7 @@ Which names have something behind them:
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
-| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
+| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `z RET` scroll-line-to-top-first-non-blank, `z .` scroll-line-to-center-first-non-blank, `z -` scroll-line-to-bottom-first-non-blank, `C-e` scroll-line-down, `C-y` scroll-line-up, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |
 | `tabCommands` | `tabKeys` as normal state's table, tmux's tab keys under `C-w`, each running its tab command, which changes no text and enters no state: the table under "Tab commands as built" (window management's phase 5) |
 
@@ -6776,7 +6821,7 @@ keys are pressed against a text:
 | List | Checks |
 |---|---|
 | `evilRestChecks` | Where a cursor rests under each rule, from every position of a few small texts, on the text model; the rule a report gives |
-| `evilMotionChecks` | Each motion's key, with and without a count, in a text with the cursor written into it ("Keys against the model"); the wanted column, by keys and by a command that calls the move command twice; the display column `j` and `k` aim for, by rows of Vim's results with a tab and with wide characters (`displayColumnRows`), in a frame of 0 by 0, and by what `down` asks of the ports; a motion written in a check that asks the display; a sweep of every motion of the table from every resting position; that every default motion key has an entry |
+| `evilMotionChecks` | Each motion's key, with and without a count, in a text with the cursor written into it ("Keys against the model"); the wanted column, by keys and by a command that calls the move command twice; the display column `j` and `k` aim for, by rows of Vim's results with a tab and with wide characters (`displayColumnRows`), in a frame of 0 by 0, and by what `down` asks of the ports; a motion written in a check that asks the display; a sweep of every motion of the table from every resting position; that every default motion key has an entry; `H`, `M`, `L`, `gj` and `gk` in views of a few rows, scrolled, with the scroll margin, over wrapped lines and a fold, and in a frame of no height |
 | `evilStateChecks` | `v`, `V` and `<Escape>`: the selection the scene shows, its shape and what it covers; the scene's cursor and status field in each state; and, by `Evil.enter` called with a report written by hand, a state that keeps both ends entered from an exclusive selection, which no default key does: where the anchor rests, and that the head steps back |
 | `evilInsertChecks` | `i a I A`, typed text and `<Escape>`; that a session is one step of the history, by an undo request; `<Backspace>`, `RET` (in a buffer of each line ending), `TAB` and the four arrow keys in insert state, by rows of Vim's results, and that an arrow key that moves starts a new step and one that fails does not; a key typed into a prompt; `<Backspace>`, `<ArrowLeft>`, `<ArrowRight>` and `C-u` in a prompt, each in the minibuffer and on the ex line; a committed text in normal state and in a session |
 
@@ -6803,7 +6848,7 @@ the command loop's phase 15):
 |---|---|
 | `scrollChecks` | On the display model alone, with a view's anchor and cursor as offsets: the follow policy (which anchors are kept, how far one moves, a wrapped line's last row, the margin, swept from every row and every position, and what it costs in requests), and the anchors a scroll by rows and a scroll to the cursor's row place |
 | `viewChecks` | On the loop's driver over the editor's models, under the test scheme with the kit's editing keys (`Editor.Test.Editing`), in frames a few rows tall: a view follows its cursor after a move, a resize and an edit through another window; the margin after every move of the kit's editing keys; a failed command and a view whose selection marker was given up; and what following costs |
-| `evilScrollChecks` | On the same driver under the Vim scheme that ships with evil's commands: the margin after every motion of the vocabulary; `C-d`, `C-u`, `C-f` and `C-b`, by key, at the text's two ends, with a count, in a visual state and stopped by the interrupt; and `z t`, `z z` and `z b` |
+| `evilScrollChecks` | On the same driver under the Vim scheme that ships with evil's commands: the margin after every motion of the vocabulary; `C-d`, `C-u`, `C-f` and `C-b`, by key, at the text's two ends, with a count, in a visual state and stopped by the interrupt; `C-e` and `C-y`; and `z t`, `z z`, `z b`, `z RET`, `z .` and `z -` |
 
 - **A check asks the model and restates no layout.** What a view shows is
   read by asking the display model for the rows of the scene's view from

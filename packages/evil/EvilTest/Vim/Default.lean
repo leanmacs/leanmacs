@@ -266,9 +266,9 @@ def vimDefaultChecks : List Check :=
             fun table =>
             !table.isEmpty && (Vim.Default.keymap table).bindings.length == table.length },
     { name :=
-        "each of the default keys C-d C-u C-f C-b runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command; and in the minibuffer's state C-d C-f C-b run none and C-u runs the minibuffer's command that deletes to the input's start"
+        "each of the default keys C-d C-u C-f C-b C-e C-y runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command; and in the minibuffer's state C-d C-f C-b C-e C-y run none and C-u runs the minibuffer's command that deletes to the input's start"
       run :=
-        let scrollKeys := ["C-d", "C-u", "C-f", "C-b"]
+        let scrollKeys := ["C-d", "C-u", "C-f", "C-b", "C-e", "C-y"]
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
         let runsNone (parsed : List Vim.Parsed) : Bool :=
           match parsed.getLast? with
@@ -429,9 +429,9 @@ def vimDefaultChecks : List Check :=
             fed [escaping] == [none, some "escape"] &&
             fed [other] == fed []) },
     { name :=
-        "each of the default key sequences z t, z z and z b runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; z alone yields nothing and is pending; and in the state i enters and in the minibuffer's state z is typed text"
+        "each of the default key sequences z t, z z, z b, z RET, z . and z - runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; z alone yields nothing and is pending; and in the state i enters and in the minibuffer's state z is typed text"
       run :=
-        let sequences := ["z t", "z z", "z b"]
+        let sequences := ["z t", "z z", "z b", "z RET", "z .", "z -"]
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
         pure
           (vimDefaultCommands sequences &&
@@ -794,7 +794,7 @@ def vimDefaultChecks : List Check :=
                 (vimDefault text).1.current == [] && (vimDefault text).1.lastChange == none
           | _, _, _ => false },
     { name :=
-        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s, the two that go to a mark (` and '), and the sentence, paragraph and section motions' (( ) { } [[ ]]), Vim 9.1's jump motions that are built"
+        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s, the two that go to a mark (` and '), the sentence, paragraph and section motions' (( ) { } [[ ]]), and H's, M's and L's, Vim 9.1's jump motions that are built"
       run :=
         pure <|
           let jumping := (Evil.motions.filter (·.jumps)).map (·.name)
@@ -802,7 +802,8 @@ def vimDefaultChecks : List Check :=
             #["first-line", "last-line", "search-forward", "search-backward", "search-next",
               "search-previous", "word-search-forward", "word-search-backward", "matching-bracket",
               "mark-exact", "mark-line", "paragraph-forward", "paragraph-backward",
-              "sentence-forward", "sentence-backward", "section-forward", "section-backward"]
+              "sentence-forward", "sentence-backward", "section-forward", "section-backward",
+              "window-top", "window-middle", "window-bottom"]
           jumping.all documented.contains && documented.all jumping.contains &&
             jumping.size == documented.size }]
 

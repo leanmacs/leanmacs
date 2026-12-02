@@ -123,7 +123,10 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   count inside the text and a count past it; the wanted column, by keys
   and by a command that calls the move command twice with one call; a
   sweep of every motion of the vocabulary from every position a cursor may
-  rest at; and that every default motion key has a motion of its name;
+  rest at; that every default motion key has a motion of its name; and
+  the motions that read their view (`screenMotionChecks`): `H`, `M` and
+  `L` and `g j` and `g k` in views of a few rows, scrolled, with the scroll
+  margin, over wrapped lines and a fold, and in a frame of no height;
 - `evilStateChecks`: `v`, `V` and `<Escape>`: the selection the scene
   shows, its shape and what it covers, and the scene's cursor and status
   field in each state; and, by the entering command called with a report
@@ -192,7 +195,7 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   committed text, the editing keys of insert state in a session
   (`insertKeysRepeatRows`), and what is not repeated;
 - `evilJumpChecks`: `C-o`, `C-i` and `TAB` through the jumps that `gg`,
-  `G`, the searches and `%` record (`Evil/Jumps.lean`), to the
+  `G`, the searches, `%` and `H`, `M` and `L` record (`Evil/Jumps.lean`), to the
   exact column, with a count, under an operator, as `:help jumplist`'s
   example scaled to eight lines, an entry following lines inserted above
   it, a failed search and the motions that are no jump recording nothing,
@@ -249,7 +252,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   a wheel (`evilWheeled`): the anchor by three rows a notch, the cursor
   pulled inside the margin and rested by the state's rule, nothing at the
   text's start and end, giving up when run by name, the restart in insert
-  state, the wanted column, and the interrupt's rollback;
+  state, the wanted column, and the interrupt's rollback; `C-e` and `C-y`,
+  which share the wheel's rule; and `z RET`, `z .` and `z -`, which put
+  the cursor on its line's first non-blank first;
 - `treeObjectRuleChecks`: the syntax tree's text-object rule
   (`Evil.TreeObjects.choose`, `Evil/TreeObjects.lean`), pure, over
   hand-built rows;

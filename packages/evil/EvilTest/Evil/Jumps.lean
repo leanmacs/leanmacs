@@ -1,3 +1,4 @@
+import Editor.Test.Views
 import Editor.Test.Windows
 import EvilTest.Check
 import EvilTest.Support.Evil
@@ -43,9 +44,12 @@ def jumpRows : List (String × String × String) :=
     ("} C-o", "|a\n\nb", "|a\n\nb"), ("{ C-o", "a\n\n|b", "a\n\n|b"),
     (") C-o", "|A b.  C d.", "|A b.  C d."), ("( C-o", "A b.  C |d.", "A b.  C |d."),
     ("] ] C-o", "|a\n{\nb", "|a\n{\nb"), ("[ [ C-o", "{\na\n|b", "{\na\n|b"),
-    ("} } C-o", "|a\n\nb\n\nc", "a\n|\nb\n\nc"),
+    ("} } C-o", "|a\n\nb\n\nc", "a\n|\nb\n\nc"), ("L C-o", "|a\nb\nc", "|a\nb\nc"),
+    ("H C-o", "a\nb\n|c", "a\nb\n|c"), ("M C-o", "|a\nb\nc", "|a\nb\nc"),
+    ("L C-o C-i", "|a\nb\nc", "a\nb\n|c"),
     -- A motion that is no jump records nothing.
     ("j j C-o", "|a\nb\nc", "a\nb\n|c"), ("w f c C-o", "|a b c", "a b |c"),
+    ("g j C-o", "|a\nb", "a\n|b"),
     -- A count steps that many.
     ("3 G 5 G 6 G 2 C-o", eightLines, onLine 3),
     -- :help jumplist's example, scaled to eight lines.
@@ -64,7 +68,7 @@ def jumpRows : List (String × String × String) :=
     ("g g O x <Escape> C-o", "r0\nr1\nr2\nr|3\nr4", "x\nr0\nr1\nr2\nr|3\nr4"),
     ("G k O x <Escape> C-o", "r0\n|r1\nr2", "r0\nx\n|r1\nr2"),
     -- A jump under an operator records.
-    ("/ x RET y n C-o", "|ab\nx\nx", "ab\n|x\nx")]
+    ("/ x RET y n C-o", "|ab\nx\nx", "ab\n|x\nx"), ("y H C-o", "a\n|b\nc", "a\n|b\nc")]
 
 /-- The jump list of the view `view` of `driver`, as the offsets its entries'
 markers are at, and its index; `none` when an entry is no held place. -/
@@ -96,13 +100,16 @@ def evilJumpChecks : List Check :=
         "C-o and C-i go back and forth through the jumps the jump motions record, to the exact column, as :help jumplist's example scaled to eight lines, and an entry follows the lines inserted above it"
       run := evilRows jumpRows },
     { name :=
-        "a search that fails records no jump, nor does a { that fails at the text's start, and a motion that is no jump records none"
+        "a search that fails records no jump, nor does a { that fails at the text's start, nor an H in a frame of no height, which shows no row, and a motion that is no jump records none"
       run :=
         return ((evilDriver "a|b\nc").map fun driver => evilJumpOffsets (evilFed driver "/ z RET")) ==
               some (some ([], 0)) &&
             ((evilDriver "|a\nb").map fun driver => evilJumpOffsets (evilFed driver "{")) ==
               some (some ([], 0)) &&
             ((evilDriver "|a\nb\nc").map fun driver => evilJumpOffsets (evilFed driver "j w")) ==
+              some (some ([], 0)) &&
+            ((scrollDriver (numbered 20) ⟨10, 0⟩ (head := 9)).map fun driver =>
+                evilJumpOffsets (evilFed driver "H")) ==
               some (some ([], 0)) },
     { name :=
         "the jumps G records are entries of the list, and so is the one } records under an operator; C-o records the cursor's place first"
