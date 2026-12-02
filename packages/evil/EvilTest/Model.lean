@@ -7,6 +7,7 @@ import EvilTest.Evil.Fill
 import EvilTest.Evil.Jumps
 import EvilTest.Evil.Marks
 import EvilTest.Evil.Motions
+import EvilTest.Evil.Numbers
 import EvilTest.Evil.Objects
 import EvilTest.Evil.Operators
 import EvilTest.Evil.Pointer
@@ -240,6 +241,11 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   `sort` accepted there hands the fake `shell-filter` lines 4 to 6 and
   `sort`; the ranges of `!!`, `3!!`, `Vj!` and `!k`; `<Escape>` leaving the
   text; `.` after it not repeating it; and `Evil.filterRange`;
+- `evilNumberChecks`: `C-a` and `C-x` (`Evil/Numbers.lean`): the pure rule
+  `Evil.addToNumber` over hand-written rows, one per class of head position
+  (before, inside and at the end of a number, on its `-`, on the `x` of
+  `0x`, after the only number), the sign, the width a leading zero keeps,
+  hex's case, width and 64-bit wrap, and no number found;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
   (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`,
   a visual `>`, `gq2j`, `gwgw` and a visual `gq` among them, and a replace session): the text and the
@@ -364,6 +370,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilFillChecks ++
     EvilTest.evilFormatChecks ++
     EvilTest.evilFilterChecks ++
+    EvilTest.evilNumberChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++
