@@ -72,6 +72,26 @@ def commitBufferChecks : List Check :=
         finished.loop.state.frame.windows == before.loop.state.frame.windows &&
         finished.loop.state.frame.focused == before.loop.state.frame.focused &&
         (showingFocused finished).map (·.buffer.name) == some "a.lean"
+  -- `finish` after vc-commit, asked a second time while its message buffer
+  -- was shown in the split the first opened: the second keeps the record's
+  -- window as the first made it, and `finish` closes that split as `split`
+  -- does.
+  let again (finish : String) : Bool :=
+    match stagingDriverOf committingRepository with
+    | none => false
+    | some driver =>
+      let before := settledAfter driver "C-o a"
+      let opened := settledAfter before "C-v c"
+      let reopened := settledAfter opened "C-v c"
+      let finished := settledAfter reopened finish
+      let window (driver : TestDriver) :=
+        (driver.loop.state.workspaces.get VersionControl.commitStore (.local "/r")).window
+      (window opened).isSome && window reopened == window opened &&
+        reopened.loop.state.frame.windows == opened.loop.state.frame.windows &&
+        (finished.loop.state.findBuffer messageBufferName).isNone &&
+        finished.loop.state.frame.windows == before.loop.state.frame.windows &&
+        finished.loop.state.frame.focused == before.loop.state.frame.focused &&
+        (showingFocused finished).map (·.buffer.name) == some "a.lean"
   -- `finish` after vc-commit, asked from the status buffer's window, showed
   -- the message buffer in a.lean's window (the main one) by a display rule:
   -- that window shows a.lean again, and the focus is back on the status
@@ -102,6 +122,9 @@ def commitBufferChecks : List Check :=
     { name :=
         "vc-commit-abort restores the layout as a commit made does: a split made for the message is closed, a reused window shows its buffer again, and the window vc-commit was started from is focused"
       run := pure <| split "C-v q" && reused "C-v q" },
+    { name :=
+        "vc-commit asked again while its message buffer is shown keeps the window the first opened: a commit made or vc-commit-abort then closes the split, with the focus on the window the first was started from"
+      run := pure <| again "C-v m C-v y" && again "C-v q" },
     { name :=
         "a commit git refuses keeps the message window open with its text, and the record keeps that window"
       run :=
