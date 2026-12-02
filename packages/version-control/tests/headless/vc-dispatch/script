@@ -15,6 +15,10 @@
 # changed since, and `b.txt` is untracked. So the `.git` marker finds the
 # workspace, which has no branch, and the gutter tracks nothing.
 
+# The frame is sized, so the scenes show where the dispatch menu's float
+# sits.
+resize 640 480
+
 # `:e` opens `a.txt`; the load and the workspace's find are waited for.
 key : Semicolon shift
 commit e @DIR@/r/a.txt
@@ -32,9 +36,11 @@ key j KeyJ -
 scene
 
 # `SPC m ?`, the status buffer's leader suffix `?`, run from the binding
-# search as its keys would run, opens `vc-dispatch`: a float listing the
-# ten commands, each with its key, the fetch, pull and push transients'
-# under Remote.
+# search as its keys would run, opens `vc-dispatch`: a float docked across
+# the bottom of the frame, as tall as its six lines and its status row,
+# listing the ten commands, each with its key, its three groups Status, Open
+# and Remote side by side, the fetch, pull and push transients' under
+# Remote.
 run search-bindings
 commit SPC m ?  vc-dispatch
 key <Enter> Enter -

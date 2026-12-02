@@ -20,8 +20,11 @@ beside the interface's probe and the kit's minibuffer as the contract does
 suffix `x` runs the probe's recorder, and `C-y` accepts a prompt. The
 failing suffixes run on a probe written here instead (`failingProbe`,
 `failingAfter`): `C-t` opens its transient, whose suffixes name a command
-no package registers, one that gives up and one that throws. The test
-driver's root, `TransientMenuTest/Model.lean`, runs them.
+no package registers, one that gives up and one that throws. The layout
+checks run on a probe of two groups written here too (`columnsProbe`,
+`columnsAfter`), its frame resized to a width that holds its columns or
+does not. The test driver's root, `TransientMenuTest/Model.lean`, runs
+them.
 -/
 
 namespace TransientMenuTest
@@ -80,6 +83,43 @@ def failingAfter (text : String) : Option TestDriver :=
   (hostedDriver #[TransientMenu.package, failingProbe] [("C-t", invoke failingName)]).map
     fun driver => hostedSettled (fedTo driver (presses text)).1
 
+/-- The name of the columns probe's transient. -/
+def columnsName : String :=
+  "columns-transient"
+
+/-- The columns probe's transient: two groups, the first with a switch and a
+suffix, the second with a suffix, whose lines side by side are some 40
+characters wide. -/
+def columnsTransient : Transient :=
+  { name := columnsName, title := "Columns"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- s", description := "A switch", argument := "--switch", kind := .switch }]
+          suffixes :=
+            #[{ key := "x", description := "Record", command := TransientApiTest.recorderName }] },
+        { title := "More"
+          suffixes :=
+            #[{ key := "y", description := "Again", command := TransientApiTest.recorderName }] }] }
+
+/-- The columns probe: a package that defines `columnsTransient`. -/
+def columnsProbe : Package :=
+  { name := "transient-columns-probe"
+    setup := define columnsTransient }
+
+/-- The driver of the columns probe's transient, bound to `C-t`, its frame
+resized to `width` by 480 pixels (the display model lays a character in a
+pixel), once the keys `text` are pressed, every job settled. -/
+def columnsAfter (width : Nat) (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, columnsProbe] [("C-t", invoke columnsName)]).map
+    fun driver =>
+      let resize : Event := .resize { width, height := 480, scale := 1.0 }
+      hostedSettled (fedTo driver (resize :: presses text)).1
+
+/-- The anchors of the floats of `driver`, in stacking order. -/
+def anchorsOf (driver : TestDriver) : Array Floating.Anchor :=
+  driver.loop.state.frame.floats.map (·.anchor)
+
 /-- The driver of the command checks once the keys `text` are pressed. -/
 def menuAfter (text : String) : Option TestDriver :=
   TransientApiTest.pressedOn TransientMenu.package text
@@ -99,7 +139,7 @@ def contractMenu (chosen : Chosen) : String :=
 /-- The checks of the transient's commands (the module docs). -/
 def commandChecks : List Check :=
   [{  name :=
-        "the prefix opens a transient float anchored to the window it was pressed in, focused, showing the menu with nothing chosen, read-only, and its keys captured under the transient's name"
+        "criterion 3: the prefix opens the menu in a transient float docked at the bottom edge, as many rows tall as the menu has lines, focused, showing the menu with nothing chosen, read-only, and its keys captured under the transient's name, the window it was pressed in its origin"
       run :=
         pure <|
           match menuAfter "C-t" with
@@ -108,11 +148,38 @@ def commandChecks : List Check :=
             let float := state.frame.focused
             state.frame.floats.map
                   (fun floating => (floating.view, floating.anchor, floating.pinned)) ==
-                #[(float, .window ⟨0⟩, false)] &&
+                #[(float, .bottom (rowCount TransientApiTest.contractTransient false), false)] &&
+              rowCount TransientApiTest.contractTransient false == 5 &&
               focusedText driver == some (contractMenu {}) &&
               ((state.target? float).map (·.buffer.readOnly)) == some true &&
               (state.captureFor? float).map (·.label) == some TransientApiTest.contractName &&
               (recordOf driver).open?.map (·.origin) == some ⟨0⟩
+          | none => false },
+    { name :=
+        "a transient whose groups fit side by side in the frame's width opens as columns, its float as tall as their rows, and the record says so; one whose frame is narrower than its columns opens stacked, as tall as the stacked lines"
+      run :=
+        pure <|
+          match columnsAfter 640 "C-t", columnsAfter 30 "C-t", columnsAfter 0 "C-t" with
+          | some wide, some narrow, some empty =>
+            focusedText wide == some (render columnsTransient {} true) &&
+              anchorsOf wide == #[.bottom (rowCount columnsTransient true)] &&
+              rowCount columnsTransient true == 4 &&
+              (recordOf wide).open?.map (·.columns) == some true &&
+              [narrow, empty].all fun driver =>
+                focusedText driver == some (render columnsTransient {} false) &&
+                  anchorsOf driver == #[.bottom (rowCount columnsTransient false)] &&
+                  (recordOf driver).open?.map (·.columns) == some false
+          | _, _, _ => false },
+    { name :=
+        "a switch toggled in a menu drawn as columns redraws it as columns, the float's rows unchanged"
+      run :=
+        pure <|
+          let on := ({} : Chosen).toggle columnsTransient 0
+          match columnsAfter 640 "C-t - s" with
+          | some driver =>
+            focusedText driver == some (render columnsTransient on true) &&
+              anchorsOf driver == #[.bottom (rowCount columnsTransient true)] &&
+              (recordOf driver).open?.map (·.columns) == some true
           | none => false },
     { name := "a switch's key redraws its row to on, and again to off"
       run :=
@@ -135,6 +202,7 @@ def commandChecks : List Check :=
                 some ("An option: ", float) &&
               asking.loop.state.frame.floats.size == 1 &&
               answered.loop.state.frame.focused == float &&
+              anchorsOf answered == #[.bottom 5] &&
               focusedText answered == some (contractMenu set) &&
               (answered.loop.state.captureFor? float).isSome
           | _, _, _ => false },

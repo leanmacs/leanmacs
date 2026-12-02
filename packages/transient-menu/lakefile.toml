@@ -3,8 +3,8 @@
 # outside the core that the default package set requires (../lakefile.toml;
 # docs/design/packages.md, "The package set and its build";
 # docs/design/keymaps-and-modes.md, "Transients (built)"). It registers
-# `transient-open`, which draws a transient's menu in a float anchored to the
-# window it was opened from, takes the float's keys through the core's key
+# `transient-open`, which draws a transient's menu in a float docked across
+# the bottom of the frame, takes the float's keys through the core's key
 # capture, keeps the values chosen for the session and runs the suffixes,
 # and the four commands the menu's keys run. The gate's package steps build,
 # test, lint, format-check and run it headless through the fixture set,

@@ -21,8 +21,18 @@ editor API (`Editor/Api.lean`) and the core's key capture
   left open, takes the values remembered for the name, or none, writes the
   menu (`Menu.render`) into the transient's own buffer, made once,
   read-only, under the first free name of `*transient: <name>*` and kept
-  for the session, and opens it in a transient float anchored to the
-  window it was called in, the origin, focused. It then captures the
+  for the session, and opens it in a transient float docked at the bottom
+  edge of the tiled area (`Floating.At.bottom`), across its full width and
+  as many rows tall as the menu has lines (`Menu.rowCount`), focused; the
+  window it was called in is its origin. The menu's groups are side by
+  side when the display lays those lines across the float unwrapped
+  (`BufferId.fitsAtBottom`), and stacked otherwise. The layout and the
+  height are chosen once, at the opening: a redraw keeps both, since the
+  number of lines does not change with the values, and the float is never
+  resized. A value set later that is wider than the frame makes its row
+  wrap, and the menu's last row is then hidden until the menu is opened
+  again. The float's size share is unused, so resizing it does nothing.
+  It then captures the
   float's keys (`ViewId.capture`, labelled with the transient's name): each
   infix's key runs `transient-infix` with its index, each suffix's
   `transient-suffix` with its index, and the quit keys
@@ -32,8 +42,9 @@ editor API (`Editor/Api.lean`) and the core's key capture
   menu redrawn; an option asks for its value through the prompt, labelled
   with its description and holding its value, with `transient-option` as
   the continuation. The prompt is asked from the float, which stays open
-  ("Opening and closing a prompt is no move", `Editor/State.lean`), and the
-  focus comes back to it.
+  ("Opening and closing a prompt is no move", `Editor/State.lean`),
+  re-placed above the minibuffer's strip while the prompt shrinks the
+  tiled area, and the focus comes back to it.
 - **`transient-option`**, with the answer and the option's index: the value
   is set, the empty answer unsetting it, and the menu redrawn.
 - **`transient-suffix`**, with a suffix's index: the values chosen are
@@ -55,8 +66,8 @@ called in, and says `<name>: no transient is open` otherwise.
 What the commands keep (`Record`), in an unscoped store with no codec
 (`recordStore`), so for the session alone: the values each transient's
 last suffix ran with (`remembered`), each transient's buffer (`buffers`),
-and the menu open (`open?`): its name, its origin, its float, its buffer
-and the values chosen so far.
+and the menu open (`open?`): its name, its origin, its float, its buffer,
+the values chosen so far and whether its groups are side by side.
 
 Pinned by `TransientMenuTest.commandChecks` on the loop's driver, and by
 the interface's contract (`TransientMenuTest.compiledChecks`).
@@ -96,6 +107,8 @@ structure Open where
   buffer : BufferId
   /-- The values chosen so far. -/
   chosen : Chosen
+  /-- Whether its groups are drawn side by side. -/
+  columns : Bool := false
   deriving DecidableEq, Repr
 
 /-- What the commands keep for the session ("The record", in the module
@@ -138,7 +151,7 @@ def encode (record : Record) : Value :=
         | some opened =>
           .list
             [.str opened.name, .nat opened.origin.index, .nat opened.float.index,
-              .nat opened.buffer.index, strings opened.chosen.arguments])]
+              .nat opened.buffer.index, strings opened.chosen.arguments, .bool opened.columns])]
 
 /-- The record a tree stands for; `none` for a tree no record makes. -/
 def decode? : Value → Option Record
@@ -155,11 +168,11 @@ def decode? : Value → Option Record
       match opened with
       | .null =>
         some none
-      | .list [.str name, .nat origin, .nat float, .nat buffer, chosen] =>
+      | .list [.str name, .nat origin, .nat float, .nat buffer, chosen, .bool columns] =>
         (stringsOf chosen).map fun arguments =>
             some
               { name, origin := ⟨origin⟩, float := ⟨float⟩, buffer := ⟨buffer⟩
-                chosen := { arguments } }
+                chosen := { arguments }, columns }
       | _ =>
         none
     return { remembered, buffers, open? }
@@ -170,7 +183,7 @@ end Record
 /-- The store of the record: unscoped, with no codec, so it is kept for the
 session alone. -/
 def recordStore : Store Record :=
-  { name := "transient-menu", version := 1, initial := {}, encode := Record.encode
+  { name := "transient-menu", version := 2, initial := {}, encode := Record.encode
     decode := Record.decode? }
 
 /-- The record as the state holds it. -/
@@ -190,13 +203,19 @@ def kept {α : Type} (entries : Array (String × α)) (name : String) (value : �
     Array (String × α) :=
   (entries.filter (·.1 != name)).push (name, value)
 
-/-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its cursor
-at its start in `float`. -/
-def redraw (t : Transient) (chosen : Chosen) (buffer : BufferId) (float : ViewId) : EditorM Unit :=
+/-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
+side by side when `columns` says. -/
+def write (t : Transient) (chosen : Chosen) (columns : Bool) (buffer : BufferId) : EditorM Unit :=
   do
   let .ok text ← buffer.text | return
   buffer.writing do
-      text.replaceRange 0 (← text.byteLength) (render t chosen)
+      text.replaceRange 0 (← text.byteLength) (render t chosen columns)
+
+/-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
+side by side when `columns` says, its cursor at its start in `float`. -/
+def redraw (t : Transient) (chosen : Chosen) (columns : Bool) (buffer : BufferId) (float : ViewId) :
+    EditorM Unit := do
+  write t chosen columns buffer
   discard <| float.select { ranges := #[⟨0, 0⟩] }
 
 /-- The menu open in the window `call` is called in, with its transient,
@@ -251,13 +270,18 @@ def openCommand (call : Call) : EditorM Unit := do
       | .error _ =>
         message s!"{openName}: the menu's buffer could not be made"
         return
-  let at_ : Floating.At := if state.frame.anchors origin then .window origin else .frame
+  -- The groups side by side when the display lays those lines across the
+  -- frame unwrapped, else stacked; the float as tall as the lines.
+  write t chosen true buffer
+  let columns ← buffer.fitsAtBottom
+  unless columns do
+    write t chosen false buffer
   match
-    ← BufferId.float buffer at_ { width := 60, height := 40 } (pinned := false) (focus := true) with
+    ← BufferId.float buffer (.bottom (rowCount t columns)) (pinned := false) (focus := true) with
   | .error refusal =>
     message s!"{openName}: {refusal.describe}"
   | .ok float =>
-    redraw t chosen buffer float
+    redraw t chosen columns buffer float
     let named (command : String) (index : Nat) : Invocation :=
       { command, arguments := [.nat index] }
     let infixes :=
@@ -272,7 +296,7 @@ def openCommand (call : Call) : EditorM Unit := do
       keep
           { record with
             buffers := kept record.buffers name buffer
-            open? := some { name, origin, float, buffer, chosen } }
+            open? := some { name, origin, float, buffer, chosen, columns } }
 
 /-- `transient-infix` ("The commands", in the module docs). -/
 def infixCommand (call : Call) : EditorM Unit := do
@@ -282,7 +306,7 @@ def infixCommand (call : Call) : EditorM Unit := do
   match declared.kind with
   | .switch =>
     let chosen := opened.chosen.toggle t index
-    redraw t chosen opened.buffer opened.float
+    redraw t chosen opened.columns opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
   | .option =>
     discard <|
@@ -294,7 +318,7 @@ def optionCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn optionName call | return
   let (.str answer :: _, some index) := (call.arguments, indexOf call) | return
   let chosen := opened.chosen.set t index answer
-  redraw t chosen opened.buffer opened.float
+  redraw t chosen opened.columns opened.buffer opened.float
   keep { record with open? := some { opened with chosen } }
 
 /-- `transient-suffix` ("The commands", in the module docs). -/

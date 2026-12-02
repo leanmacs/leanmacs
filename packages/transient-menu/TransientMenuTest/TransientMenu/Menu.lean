@@ -57,6 +57,36 @@ def menuChecks : List Check :=
             ((render twoGroups {}).splitOn "\n").take 6 ==
               ["Two groups", "Arguments", infixRow twoGroups {} 0 switch,
                 "  - o    An option  --option= (unset)", suffixRow twoGroups run, "More"] },
+    { name :=
+        "criterion 4: groups side by side: the title, then each group's title on one line, then their rows side by side, each group's cell padded to its widest line and two spaces, the last unpadded, a shorter group's cell blank, and no line ending in spaces"
+      run :=
+        pure <|
+          render twoGroups {} (columns := true) ==
+            "Two groups\n" ++ "Arguments                              More\n" ++
+                  "  - s    A switch   --switch (off)       <Tab>  Tab\n" ++
+                "  - o    An option  --option= (unset)\n" ++
+              "  x      Run\n" },
+    { name :=
+        "the row count is the number of lines render writes, in either layout, and does not change with the values chosen: 5 side by side and 7 stacked for two groups of three rows and one"
+      run :=
+        pure <|
+          let set := (({} : Chosen).toggle twoGroups 0).set twoGroups 1 ("".pushn 'v' 300)
+          let lines (text : String) : Nat :=
+            (text.splitOn "\n").length - 1
+          rowCount twoGroups true == 5 && rowCount twoGroups false == 7 &&
+            [({} : Chosen), set].all fun chosen =>
+              [true, false].all fun columns =>
+                lines (render twoGroups chosen columns) == rowCount twoGroups columns },
+    { name := "a transient of one group draws the same text in either layout, and so does one of none"
+      run :=
+        pure <|
+          let empty : Transient := { name := "none", title := "None", groups := #[] }
+          render TransientApiTest.contractTransient {} true ==
+              render TransientApiTest.contractTransient {} false &&
+            rowCount TransientApiTest.contractTransient true ==
+              rowCount TransientApiTest.contractTransient false &&
+            render empty {} true == "None\n" && render empty {} false == "None\n" &&
+            rowCount empty true == 1 && rowCount empty false == 1 },
     { name := "the contract's transient, as its menu opens: its three rows"
       run :=
         pure <|

@@ -1304,7 +1304,9 @@ status buffer is focused, and the status read after the stage shows
 `a.txt` staged alone. Each read is followed by the recent read, which finds
 `HEAD` unborn (the fixture support's git exits 1 on its resolve) and no
 remote (its git prints none), so no Recent commits section is drawn and
-nothing is said. The float lists the ten commands, Remote's three last. Its git is scripted from version control's own
+nothing is said. The frame is resized to 640 by 480 first, so the scenes
+show the float docked across the bottom of the frame, its three groups,
+Status, Open and Remote, side by side. The float lists the ten commands, Remote's three last. Its git is scripted from version control's own
 command lines and the repository model, the status read after the stage
 answered only once `git add` of `a.txt` has run (`Process.Script.after`),
 so the scene shows that the write happened, as real git's did when the

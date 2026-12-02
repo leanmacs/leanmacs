@@ -5713,13 +5713,32 @@ with version control as its first user.
   `--option=<value>` for an option that is set. Nothing is global state.
   A suffix decodes them with `Chosen.ofCall`, `switchOn` and
   `optionValue?`.
-- **The menu is a transient float**, anchored to the window the prefix was
-  pressed in, focused, showing a read-only buffer the transient keeps for
-  the session (`*transient: <name>*`): the title, each group's title and
-  its rows, each infix's key, description and value, `--switch (on)` or
-  `(off)`, `--option=v` or `--option= (unset)`, then each suffix's key and
-  description (`TransientMenu.render`). The values are text: no face is
-  added to the core's vocabulary or to the themes for them.
+- **The menu is a transient float docked across the bottom of the
+  frame**, as magit's is: the tiled area's full width, its last row on the
+  tiled area's last row, and as many rows tall as the menu has lines,
+  clamped to the tiled area (`Floating.At.bottom rows`, which the core lays
+  out as `Floating.docked`, padded across and not down). It is focused and
+  shows a read-only buffer the transient keeps for the session
+  (`*transient: <name>*`): the title, then the groups side by side, magit's
+  columns (every group's title on one line, then row `i` of every group on
+  one line, each group's cell as wide as its widest line and two spaces),
+  each infix's key, description and value, `--switch (on)` or `(off)`,
+  `--option=v` or `--option= (unset)`, and each suffix's key and
+  description (`TransientMenu.render`). The window the prefix was pressed
+  in is its origin. The values are text: no face is added to the core's
+  vocabulary or to the themes for them.
+- **Columns when they fit, stacked otherwise, chosen at the opening.** The
+  core knows no column width, so `transient-open` writes the columns and
+  asks the display whether it lays each line on one row at the float's
+  width (`BufferId.fitsAtBottom`); if not, it writes the groups stacked,
+  each group's title above its rows. The layout and the float's height
+  are kept across redraws: the number of lines depends on the groups
+  alone, never on the values. An option set to a value wider than the
+  frame can make its row wrap and hide the menu's last row until the menu
+  is opened again. The float's size share is unused, so `C-w <`, `>`, `+`
+  and `-` change nothing it shows. While a prompt asked from it is open,
+  the minibuffer's strip shrinks the tiled area and the float is placed
+  above the strip by the same rule.
 - **Its keys are a key capture of the float.** An infix's key changes the
   values and redraws; an option's asks for its value through the prompt,
   labelled with its description, the float kept and the focus back on it
@@ -5773,10 +5792,16 @@ with version control as its first user.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
 `define`, and the contract holding of the fake and failing where it must),
-`TransientMenuTest.menuChecks` (the menu's text), `commandChecks` (opening,
+`TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
+and its row count), `commandChecks` (opening at the bottom edge as tall as
+the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, on the loop's driver), `compiledChecks` (the contract over
-the package), `ModelTest.keyCaptureLoopChecks` (the capture in the loop),
+the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
+bottom placement, full width and clamped), `paddingChecks` (no padding
+down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models
+and on the real binding with the display recorder),
+`ModelTest.keyCaptureLoopChecks` (the capture in the loop),
 and the headless fixture `packages/transient-menu/tests/headless/transient`,
 a transient config defines through the interface, driven by its keys on
 the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
