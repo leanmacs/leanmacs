@@ -119,6 +119,9 @@ inductive Derivation where
   | case (map : String → String)
   /-- Moves each row's indent one unit of four spaces right, or left. -/
   | shift (right : Bool)
+  /-- Refills the rows at the text width, 79, the cursor going to the last
+  row's first non-blank, or with `keep` staying on its character. -/
+  | format (keep : Bool)
 
 /-- `text` with the case of each ASCII letter toggled, as the test rule of
 `g ~` has it. -/
@@ -128,10 +131,12 @@ def toggledCase (text : String) : String :=
 
 /-- The operator keys of the default tables whose rows are derived from
 `y`'s, and what each does: `g U`, `g u` and `g ~` map ASCII letters as
-`Char.toUpper` and `Char.toLower` do, and `>` and `<` shift. -/
+`Char.toUpper` and `Char.toLower` do, `>` and `<` shift, and `g q` and
+`g w` refill. -/
 def derivedOperators : List (String × Derivation) :=
   [("g U", .case (String.map Char.toUpper)), ("g u", .case (String.map Char.toLower)),
-    ("g ~", .case toggledCase), (">", .shift true), ("<", .shift false)]
+    ("g ~", .case toggledCase), (">", .shift true), ("<", .shift false), ("g q", .format false),
+    ("g w", .format true)]
 
 /-- The number of line feeds in `text`. -/
 def breaksIn (text : String) : Nat :=
@@ -148,6 +153,37 @@ after four spaces when `right`. -/
 def shiftedLine (right : Bool) (line : String) : String :=
   let rest := String.ofList (line.toList.dropWhile isBlank)
   if rest.isEmpty then "" else if right then "    " ++ rest else rest
+
+/-- `rows` refilled by the test rule of `OperatorRow.derived`, which holds
+for texts whose refilled lines fit in 79 columns, as every text the derived
+rows run on does: each run of rows that are not blank becomes its first
+row's indent and then its words, one space between two, and a blank row
+stays as it is. -/
+def refilledRows (rows : List String) : List String :=
+  let flush (out : List String) (run : List String) : List String :=
+    match run with
+    | [] => out
+    | head :: _ =>
+      let indent := String.ofList (head.toList.takeWhile isBlank)
+      let words := run.flatMap fun row => (row.splitOn " ").flatMap (·.splitOn "\t")
+      out ++ [indent ++ " ".intercalate (words.filter (!·.isEmpty))]
+  let (out, run) :=
+    rows.foldl
+      (fun (out, run) row =>
+        if row.all isBlank then (flush out run ++ [row], []) else (out, run ++ [row]))
+      (([] : List String), ([] : List String))
+  flush out run
+
+/-- Whether a refill keeps `char` where it is among the characters it
+keeps: no blank and no line feed. -/
+def keptByFill (char : Char) : Bool :=
+  !isBlank char && char != '\n'
+
+/-- The index among `chars` of the character a refill keeps with `count`
+such characters before it, if there is one. -/
+def keptIndex (chars : List Char) (count : Nat) : Option Nat :=
+  let kept := (List.range chars.length).filter fun index => keptByFill (chars.getD index ' ')
+  kept[count]?
 
 /-- The row of the operator `key` whose rule is `derivation`, derived from
 the `y` row `row`, if `row`'s keys have a `y`: the same keys with their
@@ -168,6 +204,15 @@ so what they leave follows from what `y` left:
   from `p`'s through that of `R`'s last character, or `p`'s alone for an
   empty `R`; from a line-wise row as for the case operators. The cursor
   goes to the first row's first non-blank.
+- **The format operators** refill the rows the shift operators take by the
+  rule of `refilledRows`, which holds only for texts whose refilled lines
+  fit in 79 columns, as every text the derived rows run on does. `g q`'s
+  cursor goes to the first non-blank of the last row the refilled rows
+  take; `g w`'s stays on the character it was on before the keys, the
+  `before` row's bar: before the rows, where it was; after them, moved by
+  the change in length; inside them, on the character a refill keeps
+  (`keptByFill`) with as many such characters before it, or on the
+  refilled rows' last character when there is none.
 
 The register is as it was, and the echo area says what `y`'s did. A
 derived row that does not hold is a real difference, written by hand in
@@ -204,6 +249,13 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
             String.ofList (line.toList.drop (column line))
         else line)
   let blanks (line : String) : Nat := (line.toList.takeWhile isBlank).length
+  -- The text of `lines` with the bar at the character `index`.
+  let barred (lines : List String) (index : Nat) : String :=
+    let chars := ("\n".intercalate lines).toList
+    String.ofList (chars.take index) ++ "|" ++ String.ofList (chars.drop index)
+  -- Where the row `row` of `lines` starts, in characters.
+  let rowStart (lines : List String) (row : Nat) : Nat :=
+    (lines.take row).foldl (fun count line => count + line.length + 1) 0
   let after :=
     match derivation with
     | .case map =>
@@ -211,6 +263,27 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
       else
         before ++ "|" ++ map register.text ++ String.ofList (after.toList.drop register.text.length)
     | .shift right => shown (rewritten (shiftedLine right)) blanks
+    | .format keep =>
+      let rows := refilledRows ((lines.drop first).take (last + 1 - first))
+      let filled := lines.take first ++ rows ++ lines.drop (last + 1)
+      if keep then
+        let bar := (row.before.toList.findIdx? (· == '|')).getD 0
+        let start := rowStart lines first
+        let old := ("\n".intercalate ((lines.drop first).take (last + 1 - first))).toList
+        let new := ("\n".intercalate rows).toList
+        let index :=
+          if bar < start then bar
+          else
+            if bar ≥ start + old.length then bar + new.length - old.length
+            else
+              let seen := ((old.take (bar - start)).filter keptByFill).length
+              match keptIndex new seen with
+              | some index => start + index
+              | none => start + new.length - 1
+        barred filled index
+      else
+        let lastRow := first + rows.length - 1
+        barred filled (rowStart filled lastRow + blanks (filled.getD lastRow ""))
   return { row with
       keys, after, register := none }
 

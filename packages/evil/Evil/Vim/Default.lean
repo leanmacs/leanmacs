@@ -43,8 +43,9 @@ to the table's by its parsed chords. No table that ships has any yet.
 | Table | Binds |
 |---|---|
 | `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`) |
-| `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), and `>` and `<` (`shift-right`, `shift-left`). `c` names the state `insert`, and `y` changes no text |
+| `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), `>` and `<` (`shift-right`, `shift-left`), and `g q` and `g w` (`format`, `format-keep`). `c` names the state `insert`, and `y` changes no text |
 | `caseOperators` | The case operators' one-key forms, `~`, `u` and `U`, over the same `Operator` records `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys, and in normal state's pending keymaps the second key of `g~~`, `guu` and `gUU`, which the grammar takes as the doubled operator because it names the waiting operator. Normal state's own keymaps do not have it, so there `~` is `invert-char` and `u` undo |
+| `formatOperators` | The format operator's one-key form, `q`, over the `Operator` record `operators` binds `g q` to: in normal state's pending keymaps only, the second key of `gqq`. `gww` is not bound, since `w` is the word motion there; `g w g w` is the doubled form |
 | `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
 | `normalCommands` | Normal state's commands: those that begin an insert, those that change text (`~`, `invert-char`, among them, and `r`, `replace-char`, a command that takes a character, `Bound.charCommand`), the single-key edits `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`: `d$`, `c$`, `yy`, `cc`, `cl`, `dh`, over the same `Operator` records `operators` binds), `J` and `g J`, the operators `join` and `join-raw` composed over lines like `Y` and `S`, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, `R`, which begins a replace session (`replace-state`, `Evil/Replace.lean`), changing text and entering `replace` as `i` enters `insert`, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
 | `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says, and so do `<PrimaryPress>`, a click, which runs `pointer-set-cursor`, and the wheel's `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below) |
@@ -59,7 +60,7 @@ to the table's by its parsed chords. No table that ships has any yet.
 
 | State | Keymaps, in precedence order | Cursor | Selection | The grammar reads | Run table |
 |---|---|---|---|---|---|
-| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `motions` | Block | Inclusive | | `normalRuns` |
+| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `formatOperators`, `motions` | Block | Inclusive | | `normalRuns` |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text | `insertRuns` |
 | `replace` | `replaceCommands`, `insertCommands` | Underline, evil's `hbar` | Exclusive | Typing is text, and overwrites (`replace-self-insert`) | `insertRuns` |
 | `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection | `visualRuns` |
@@ -73,7 +74,9 @@ every other key of `normalCommands` resets there as an unbound key does,
 which is what it did as a command. `scrollCommands` stays, so `d z t`
 resets as before. `caseOperators` is added, so `~`, `u` and `U` after `g ~`,
 `g u` and `g U` double them; after any other operator they name a
-different operator, which resets, as `d u` did before.
+different operator, which resets, as `d u` did before. `formatOperators`
+is added too, so `q` after `g q` doubles it, and after any other operator
+resets, as `d q` did before.
 
 **The pointer press**, `<PrimaryPress>`, is bound in normal, insert and
 the two visual states to evil's `pointer-set-cursor` (`Evil/Pointer.lean`),
@@ -354,12 +357,21 @@ private def shiftRight : Operator :=
 private def shiftLeft : Operator :=
   { name := "shift-left" }
 
+/-- The operator `format`, `gq`: it changes text and enters no state. -/
+private def format : Operator :=
+  { name := "format" }
+
+/-- The operator `format-keep`, `gw`: it changes text and enters no
+state. -/
+private def formatKeep : Operator :=
+  { name := "format-keep" }
+
 /-- The operators. -/
 def operators : List (String × Bound) :=
   [("d", .operator delete), ("c", .operator change), ("y", .operator yank),
     ("=", .operator { name := "indent" }), ("g ~", .operator invertCase),
     ("g u", .operator downcase), ("g U", .operator upcase), (">", .operator shiftRight),
-    ("<", .operator shiftLeft)]
+    ("<", .operator shiftLeft), ("g q", .operator format), ("g w", .operator formatKeep)]
 
 /-- The case operators' one-key forms, over the same `Operator` records
 `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys `~`,
@@ -369,6 +381,15 @@ because it is bound to an operator of the waiting one's name
 (`Evil/Vim.lean`, "The grammar"). -/
 def caseOperators : List (String × Bound) :=
   [("~", .operator invertCase), ("u", .operator downcase), ("U", .operator upcase)]
+
+/-- The format operator's one-key form, `q`, over the `Operator` record
+`operators` binds `g q` to: in normal state's pending keymaps only, the
+second key of `gqq`, which the grammar takes as the doubled operator because
+it is bound to an operator of the waiting one's name (`Evil/Vim.lean`, "The
+grammar"). `gww` has no such key: `w` is the word motion there, so `g w w`
+is `gw` over a word, a recorded departure; `g w g w` is the doubled form. -/
+def formatOperators : List (String × Bound) :=
+  [("q", .operator format)]
 
 /-- The text objects: each key string, and the object's vocabulary name. -/
 def objects : List (String × Bound) :=
@@ -564,7 +585,8 @@ def states : States :=
         keymaps :=
           [normalCommands, windowCommands, tabCommands, scrollCommands, operators, motions].map
             keymap
-        pending := [objects, scrollCommands, operators, caseOperators, motions].map keymap
+        pending :=
+          [objects, scrollCommands, operators, caseOperators, formatOperators, motions].map keymap
         runs := normalRuns }
     others :=
       [{  name := SchemeState.insert.name

@@ -56,8 +56,10 @@ def undoRows : List (String × String × String) :=
     ("foo b|ar baz", "g U i w", "foo b|ar baz"), ("ab\nc|d\nef", "g ~ ~", "ab\nc|d\nef"),
     ("a\n|b\nc", "> >", "a\n|b\nc"),
     ("    |a\n    b\n    c\nd", "3 < <", "    |a\n    b\n    c\nd"),
-    ("ab\nc|d\nef", "V j >", "ab\ncd\ne|f"), ("a|bcd", "R x y <Escape>", "a|bcd"),
-    ("a|b", "R x y z <Escape>", "a|b"), ("a|bcd", "R x y <Backspace> z <Escape>", "a|bcd")]
+    ("ab\nc|d\nef", "V j >", "ab\ncd\ne|f"), ("|ab\ncd\nef\ngh", "g q 2 j", "|ab\ncd\nef\ngh"),
+    ("|a  b\nc", "g w g w", "|a  b\nc"), ("ab\nc|d\nef", "V j g q", "ab\ncd\ne|f"),
+    ("a|bcd", "R x y <Escape>", "a|bcd"), ("a|b", "R x y z <Escape>", "a|b"),
+    ("a|bcd", "R x y <Backspace> z <Escape>", "a|bcd")]
 
 /-- The checks of evil's undo and redo (`Evil/Undo.lean`), by key,
 on the loop's driver over the editor's models, under the Vim scheme that
@@ -65,7 +67,7 @@ ships with evil's commands. What `u` leaves is the phase's rule and not
 Vim's, which leaves the cursor at the start of the changed text. -/
 def evilUndoChecks : List Check :=
   [{  name :=
-        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count, J, 3 J and g J, g U i w, g ~ ~, > >, 3 < < and V j >, and a replace session, with typed text appended and a <Backspace> in it; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
+        "u after a change restores the text and the cursor from before the change's command, and C-r reapplies it, leaving the text and the cursor the change left: for d over a motion, lines and a selection, c with typed text, x, p, P, o and O, D, C, S, s and X, r with a count and ~ with a count, J, 3 J and g J, g U i w, g ~ ~, > >, 3 < < and V j >, g q 2 j, g w g w and V j g q, and a replace session, with typed text appended and a <Backspace> in it; for c over a selection; and for o, O, c c and c w at a line's start with nothing typed, whose session leaves its bar at a line's start, where C-r does not step back across the line break"
       run := do
         let wrong :=
           undoRows.filterMap fun (fixture, typed, before) =>

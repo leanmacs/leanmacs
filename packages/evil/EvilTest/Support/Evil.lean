@@ -20,6 +20,7 @@ import Editor.Scene
 import Editor.State
 import Editor.SyntaxTree.Model
 import Editor.Test.Excerpt
+import Editor.Test.Hosted
 import Editor.Test.Keys
 import Editor.Test.Loop
 import Editor.Test.Models
@@ -31,6 +32,7 @@ import Editor.Workspace
 import Evil.Registers
 import Evil.Vim
 import Evil.Vim.Default
+import EvilApi
 import EvilTest.Kit
 import EvilTest.Support.Vim
 
@@ -419,5 +421,17 @@ published. -/
 def evilSceneFolds (driver : EvilDriver) : Option (List String) :=
   driver.model.display.scenes.back?.bind fun scene =>
     (scene.views.find? (·.id == ⟨0⟩)).map (·.folds.toList.map (·.text))
+
+/-- A driver of the evil checks over the state the fixture `fixture` says,
+with the text width given by `evil-api`'s setting as config gives it
+(`EvilApi.textWidth`), or no value registered for `none`. -/
+def fillDriver (fixture : String) (columns : Option Nat) : Option EvilDriver :=
+  let set : Package :=
+    { name := "text-width"
+      setup :=
+        match columns with
+        | some columns => EvilApi.textWidth columns
+        | none => pure () }
+  evilDriver fixture (withExtensionsOf evilHanded #[set])
 
 end EvilTest

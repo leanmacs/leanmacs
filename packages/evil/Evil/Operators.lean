@@ -173,6 +173,7 @@ order:
 | `join`, `join-raw` | The rows of the cells, joined, at least two; no key reaches this yet | The row the cells would start on and the next | The lines, joined, at least two |
 | `upcase`, `downcase`, `invert-case` | The cells' text is mapped. The cursor goes to their start, rested | Nothing is changed, and the cursor rests where the cells would start | The lines' text is mapped, their line breaks kept. The cursor goes to the first line's start |
 | `shift-right`, `shift-left` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
+| `format`, `format-keep` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
 
 - **`indent` is Vim's `=`.** Whatever it is handed, it acts on whole rows,
   as Vim's `=` does: each row's leading whitespace becomes its level times
@@ -194,8 +195,9 @@ order:
 - **`join` and `join-raw` are Vim's `J` and `gJ`** ("Joining lines",
   below).
 - **`upcase`, `downcase` and `invert-case` are Vim's `gU`, `gu` and `g~`**
-  ("Changing case", below), and **`shift-right` and `shift-left` its `>`
-  and `<`** ("Shifting lines", below).
+  ("Changing case", below), **`shift-right` and `shift-left` its `>`
+  and `<`** ("Shifting lines", below), and **`format` and `format-keep`
+  its `gq` and `gw`** ("Filling lines", below).
 - **`replace` is the visual Paste** (`Evil/Clipboard.lean`), which
   no default key binds. It fetches the register first, before any edit,
   so with nothing to put (`nothingToPut`, `clipboardUnavailable`) it gives
@@ -307,12 +309,41 @@ written, and nothing gives up: a shift needs no syntax tree. A count is the
 stretch's: `3>>` is the doubled operator over three lines, and `2>>` on the
 last line gives up as `2dd` does.
 
+## Filling lines
+
+`format` and `format-keep` (`formatting`) take the rows of what they are
+handed as `=` does (`rowsOf`): whole lines, the rows of the first and last
+cells, or the row an empty stretch would start on. The rows' text, from the
+first's start to where the last's content ends, is split at the buffer's
+line ending, so a CRLF line break goes whole, refilled at the text width
+(`fill` and `Fill.width`, `Evil/Fill.lean`, which hold the rules), and
+joined again by the line ending. The text after the last row's content is
+not touched, so a last line with no line break keeps none.
+
+- **The text width** is `evil-api`'s package setting `EvilApi.textWidth`,
+  read at the extension point `EvilApi.TextWidth`; with none, or 0, it is
+  79 (`EvilApi.defaultTextWidth`).
+- **`format`, `gq`, leaves the cursor on the first non-blank of the last
+  row the refilled lines take**, rested, as evil's `evil-fill-and-move`
+  does.
+- **`format-keep`, `gw`, leaves the cursor on the character it was on**
+  (`keptHead`), as `evil-fill`'s `save-excursion` does: before the rows,
+  where it was; after them, moved by the change in length; inside them, on
+  the character with as many characters a fill keeps before it, since a
+  fill changes only blanks and line breaks.
+- **The edit is made only when the text changed**, and it carries the
+  selection from before the command, so one `u` gives back the text and
+  the cursor. No register is read or written: a register named before the
+  key is taken and ignored. Nothing gives up but the doubled operator with
+  a count on the last line.
+
 Pinned by `EvilTest.evilOperatorChecks`, by key, under the Vim scheme
 that ships, `indent` by `EvilTest.evilIndentChecks` and, over the
 library's Rust grammar, `EvilTest.Linked.evilIndentChecks`, `join` and
 `join-raw` by `EvilTest.evilJoinChecks`, the case operators by
-`EvilTest.evilCaseChecks` and the shift operators by
-`EvilTest.evilShiftChecks`.
+`EvilTest.evilCaseChecks`, the shift operators by
+`EvilTest.evilShiftChecks`, and the format operators by
+`EvilTest.evilFillChecks` and `EvilTest.evilFormatChecks`.
 -/
 
 namespace Editor.Evil
@@ -690,6 +721,86 @@ def shiftRight : Vocabulary.Operator :=
 def shiftLeft : Vocabulary.Operator :=
   shifting "shift-left" false
 
+/-- Whether `char` is white space a fill may change: a blank or a line
+break's character. -/
+def fillsAway (char : Char) : Bool :=
+  isBlankChar char || char == '\n' || char == '\r'
+
+/-- The byte offset in `text` of its character that a fill keeps
+(`fillsAway`) with `count` such characters before it, if it has one. -/
+def keptCharAt (text : String) (count : Nat) : Option Nat :=
+  (text.foldl
+      (fun (found, seen, offset) char =>
+        if found.isSome || fillsAway char then (found, seen, offset + char.utf8Size)
+        else
+          if seen == count then (some offset, seen, offset + char.utf8Size)
+          else (found, seen + 1, offset + char.utf8Size))
+      ((none : Option Nat), 0, 0)).1
+
+/-- Where `format-keep` leaves a head that was at `head` once the text
+`old`, from `start`, is replaced by `new` ("Filling lines", in the module
+docs): before the text, where it was; at or after its end, moved by the
+change in length; inside it, on the character of `new` that a fill keeps
+with as many kept characters before it as the head had in `old`, or on the
+new text's last cell when there is none. Filling changes only blanks and
+line breaks, so that is the character the head was on. -/
+def keptHead (head start : Nat) (old new : String) : Nat :=
+  if head < start then head
+  else
+    if head ≥ start + old.utf8ByteSize then head + new.utf8ByteSize - old.utf8ByteSize
+    else
+      let seen :=
+        (old.foldl
+            (fun (seen, offset) char =>
+              (if offset < head - start && !fillsAway char then seen + 1 else seen,
+                offset + char.utf8Size))
+            (0, 0)).1
+      match keptCharAt new seen with
+      | some offset => start + offset
+      | none => if new.isEmpty then start else start + new.utf8ByteSize - new.back.utf8Size
+
+/-- The operator that refills the rows of what it is handed at the text
+width (`Fill.width`), Vim's `gq`, or with `keep` its `gw` ("Filling
+lines", in the module docs): the rows' text, from the first's start to
+where the last's content ends, split at the buffer's line ending, is filled
+(`fill`) and joined again by it, in one edit made only when the text
+changed, carrying the selection from before the command. The cursor goes
+to the first non-blank of the last row the filled lines take, rested, or
+with `keep` stays on the character it was on (`keptHead`). No register is
+read or written. -/
+def formatting (name : String) (keep : Bool) : Vocabulary.Operator :=
+  { name
+    act := fun call operand => do
+      let text := call.target.buffer.text
+      let (first, last) ← rowsOf text operand.stretch
+      let lines ← linesOf call.target first last
+      let ending := call.target.buffer.lineEnding.text
+      let old ← text.slice lines.start lines.content
+      let filled := fill (← Fill.width) (old.splitOn ending)
+      let new := ending.intercalate filled
+      let cursor :=
+        if keep then keptHead operand.head lines.start old new
+        else
+          -- The first non-blank of the last row the filled lines take.
+          let lastRow := filled.length - 1
+          let before :=
+            (filled.take lastRow).foldl
+              (fun bytes line => bytes + line.utf8ByteSize + ending.utf8ByteSize) 0
+          let leading := ((filled.getD lastRow "").takeWhile isBlankChar).utf8ByteSize
+          lines.start + before + leading
+      if new != old then
+        call.target.replaceCarrying ⟨lines.start, lines.content⟩ new operand.before
+            (cursorAt call cursor)
+      settle call cursor }
+
+/-- The operator `format`, Vim's `gq` (`formatting`). -/
+def format : Vocabulary.Operator :=
+  formatting "format" false
+
+/-- The operator `format-keep`, Vim's `gw` (`formatting`). -/
+def formatKeep : Vocabulary.Operator :=
+  formatting "format-keep" true
+
 /-- The white space `J` puts at a join (Vim's `do_join`): one space, or
 none when the line joined so far is empty (`ending` is none) or ends in a
 blank, or when `next`, the next line's text once its leading blanks are
@@ -752,11 +863,11 @@ def joinRaw : Vocabulary.Operator :=
 /-- The table the operate command looks an operator's name up in: one entry
 for each name the Vim scheme's default tables bind a key to (`join` and
 `join-raw` through `Bound.composed`, and the case operators by two keys and
-one), and `replace`, which the clipboard commands' run tables name
+one, and the format operators), and `replace`, which the clipboard commands' run tables name
 (`Evil/Clipboard.lean`). -/
 def operators : Array Vocabulary.Operator :=
   #[delete, change, yank, replace, indent, join, joinRaw, upcaseOperator, downcaseOperator,
-    invertCaseOperator, shiftRight, shiftLeft]
+    invertCaseOperator, shiftRight, shiftLeft, format, formatKeep]
 
 /-- The operate command over the vocabulary `operators`, `motions` and
 `objects`, as it is called ("The operate command", in the module docs): its

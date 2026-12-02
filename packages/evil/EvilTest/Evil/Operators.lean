@@ -1397,4 +1397,116 @@ def evilShiftChecks : List Check :=
             Evil.shiftedIndent .tab "\t  " false == "\t" &&
             Evil.shiftedIndent .tab "    " true == "\t" }]
 
+/-- The three lines of the format checks' paragraph, about 240 characters,
+each wider than the text width or close to it. -/
+def longParagraph : List String :=
+  ["alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar",
+    "papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu alpha bravo charlie",
+    "delta echo foxtrot golf hotel india juliett kilo lima mike"]
+
+/-- The paragraph of `longParagraph` filled at 79, written out by hand: its
+words in order, packed one space apart, no line wider than 79. -/
+def filledParagraph : List String :=
+  ["alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike",
+    "november oscar papa quebec romeo sierra tango uniform victor whiskey xray",
+    "yankee zulu alpha bravo charlie delta echo foxtrot golf hotel india juliett", "kilo lima mike"]
+
+/-- The format checks' text: a line, the paragraph, an empty line and a
+last line, with the cursor at the paragraph's first character. -/
+def formatText : String :=
+  "top\n|" ++ "\n".intercalate longParagraph ++ "\n\nend\n"
+
+/-- `formatText` once `gq` has refilled its paragraph, written out by hand:
+the cursor on the first non-blank of the last row the refilled lines
+take. -/
+def formattedText : String :=
+  "top\n" ++ "\n".intercalate (filledParagraph.take 3) ++ "\n|kilo lima mike\n\nend\n"
+
+/-- `formatText` once `gw` has refilled its paragraph: the cursor where it
+was, on the paragraph's first character. -/
+def formattedKeptText : String :=
+  "top\n|" ++ "\n".intercalate filledParagraph ++ "\n\nend\n"
+
+/-- What `g q q` leaves of `fixture` on `fillDriver` with `columns`. -/
+def filledWith (columns : Option Nat) (fixture : String) : Option String :=
+  (fillDriver fixture columns).map fun driver => evilShown (evilFed driver "g q q")
+
+/-- The checks of evil's format operators, `gq` and `gw` (`Evil.format`,
+`Evil.formatKeep`, `Evil/Operators.lean`), by key, on the plain evil driver
+and, for the text width config gives, on `fillDriver`. A paragraph here is
+a run of whole rows: the paragraph objects `ap` and `ip` are not on this
+branch, so `2 j`, a doubled form with a count and `V j j` take its rows. -/
+def evilFormatChecks : List Check :=
+  [{  name :=
+        "criterion 1: g q 2 j refills a paragraph of three long lines to lines no wider than the text width, 79, its words in the same order, the rows outside it untouched and the cursor on the first non-blank of the last refilled row; V j j g q, 3 g q q and 3 g q g q do the same; and g q over the refilled rows changes nothing"
+      run := do
+        let rows ←
+          operatorRows
+              [.rests formatText "g q 2 j" formattedText asItWas,
+                .rests formatText "V j j g q" formattedText asItWas,
+                .rests formatText "3 g q q" formattedText asItWas,
+                .rests formatText "3 g q g q" formattedText asItWas]
+        let again :=
+          (evilDriver formatText).any fun driver =>
+            let once := evilFed driver "g q 2 j"
+            evilText (evilFed once "g g j g q 3 j") == evilText once
+        pure
+            (rows && again && filledParagraph.all (·.length ≤ 79) &&
+              filledParagraph.flatMap (·.splitOn " ") == longParagraph.flatMap (·.splitOn " ")) },
+    { name :=
+        "criterion 2: g w 2 j refills the paragraph as g q 2 j does and leaves the cursor on the cell it started on; from a character in the middle of the paragraph's second line g w k leaves it on that same character in the new text; 3 g w g w does as g w 2 j, and V j j g w leaves the cursor on the character the selection's head was on"
+      run :=
+        operatorRows
+          [.rests formatText "g w 2 j" formattedKeptText asItWas,
+            .rests formatText "3 g w g w" formattedKeptText asItWas,
+            .rests formatText "V j j g w"
+              ("top\n" ++ "\n".intercalate (filledParagraph.take 2) ++
+                "\nyankee zulu alpha bravo charlie |delta echo foxtrot golf hotel india juliett\nkilo lima mike\n\nend\n")
+              asItWas,
+            .rests
+              ("top\n" ++ longParagraph.headD "" ++
+                "\npapa quebec romeo sierra tango uniform victor |whiskey xray yankee zulu alpha bravo charlie\n" ++
+                longParagraph.getD 2 "" ++
+                "\n\nend\n")
+              "g w k"
+              ("top\n" ++ filledParagraph.headD "" ++
+                "\nnovember oscar papa quebec romeo sierra tango uniform victor |whiskey xray\nyankee zulu alpha bravo charlie\n" ++
+                longParagraph.getD 2 "" ++
+                "\n\nend\n")
+              asItWas] },
+    { name :=
+        "recorded departure: g w w is not gww, since w is the word motion while an operator waits: it is g w over the word motion, which refills the one row the word is on"
+      run :=
+        operatorRows
+          [.rests formatText "g w w"
+              ("top\n|" ++ filledParagraph.headD "" ++ "\nnovember oscar\n" ++
+                "\n".intercalate (longParagraph.drop 1) ++
+                "\n\nend\n")
+              asItWas] },
+    { name :=
+        "the text width is evil-api's setting: g q q refills at 20 where config gave 20, at 79 where it gave nothing, and at 79 where it gave 0"
+      run :=
+        let line := "alpha bravo charlie delta echo foxtrot golf hotel"
+        let long := longParagraph.headD ""
+        let atDefault := some ((filledParagraph.headD "") ++ "\n|november oscar")
+        pure
+          (filledWith (some 20) ("|" ++ line) ==
+              some "alpha bravo charlie\ndelta echo foxtrot\n|golf hotel" &&
+            filledWith none ("|" ++ long) == atDefault &&
+            filledWith (some 0) ("|" ++ long) == atDefault &&
+            filledWith none ("|" ++ line) == some ("|" ++ line)) },
+    { name :=
+        "g q j joins two short lines into one; a last line with no line feed keeps none; in the empty text g q q changes nothing; a register named before g q is ignored; on the last line 2 g q q gives up"
+      run :=
+        operatorRows
+          [.rests "|ab\ncd\nef\n" "g q j" "|ab cd\nef\n" asItWas,
+            .rests "|ab\ncd" "g q j" "|ab cd" asItWas, .rests "|" "g q q" "|" asItWas,
+            .rests "|a\nb" "\" + g q j" "|a b" asItWas, .givesUp "a\n|b" "2 g q q"] },
+    { name :=
+        "in a buffer whose lines end in a carriage return and line feed, g q j joins two lines and keeps the line break after them whole"
+      run := pure (crlfEdited "ab\r\ncd\r\nef" 0 "g q j" == some "ab cd\r\nef") },
+    { name :=
+        "a format operator that changes no text is no step of the history: g q q on a short line and g q q in the empty text leave the tree with no node more, nothing pending and the buffer not modified"
+      run := pure (leavesHistory "|ab cd" "g q q" && leavesHistory "|" "g q q") }]
+
 end EvilTest

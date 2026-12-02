@@ -146,8 +146,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   and whether the command gave up. `operatorTable` is every operator over
   every motion that takes no argument in five situations; beside it are the
   special cases, the calls of the operate command that give up, and that an
-  operator is one step of the history. The rows of the case and shift
-  operators in the table, and in the find, search and object tables, are
+  operator is one step of the history. The rows of the case, shift and
+  format operators in the table, and in the find, search and object tables, are
   derived from `y`'s (`derivedFromYank`), which takes the same stretch.
   `operatorSweep` presses every default
   operator key with every default motion key from every resting position of
@@ -223,9 +223,17 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   multiple of eight, paragraphs filled each on its own with the blank lines
   between them kept, a word wider than the width alone on its line, blanks
   collapsed, lines already filled, the empty list and blank lines unchanged;
+- `evilFormatChecks`: `gq` and `gw` by key: a paragraph of long lines
+  refilled to 79 columns over `2j`, `V j j` and the doubled forms with a
+  count, `gq`'s cursor on the last refilled row's first non-blank and
+  `gw`'s on the character it was on, `g w w` as `gw` over a word, the text
+  width config gives through `EvilApi.textWidth` (`fillDriver`), a join of
+  short lines, a last line with no line feed, the empty text, a register
+  ignored, the give-up on the last line, CRLF line breaks, and no step of
+  the history when nothing changed;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
-  (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`
-  and a visual `>` among them, and a replace session): the text and the
+  (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`,
+  a visual `>`, `gq2j`, `gwgw` and a visual `gq` among them, and a replace session): the text and the
   cursor from before the change, and those the change left; that a replace
   session is one step; `u` at the root of a buffer a restore made, which
   says its history starts there; and, in an excerpt buffer
@@ -235,7 +243,7 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   undo or redo after it. They are the phase's rule and are not compared with
   Vim, which leaves the cursor at the start of the changed text;
 - `evilRepeatChecks`: `.` after a change of each kind (`repeatRows`, `D C
-  S s X`, `r`, `~`, `gUiw`, `guu`, `>>` and `3>>` among them, and `Y`, a yank, not repeated), a
+  S s X`, `r`, `~`, `gUiw`, `guu`, `>>`, `3>>`, `gqq` and `gwgw` among them, and `Y`, a yank, not repeated), a
   count before it, a change with an insert session and its typed and
   committed text, the editing keys of insert state in a session
   (`insertKeysRepeatRows`), a replace session replayed over the text, and
@@ -345,6 +353,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilCaseChecks ++
     EvilTest.evilShiftChecks ++
     EvilTest.evilFillChecks ++
+    EvilTest.evilFormatChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++

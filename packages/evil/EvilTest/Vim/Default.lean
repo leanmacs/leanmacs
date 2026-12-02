@@ -248,7 +248,8 @@ def vimDefaultChecks : List Check :=
           [Vim.Default.motions, Vim.Default.operators, Vim.Default.objects,
                 Vim.Default.normalCommands, Vim.Default.insertCommands, Vim.Default.visualCommands,
                 Vim.Default.visualLineCommands, Vim.Default.minibufferCommands,
-                Vim.Default.scrollCommands, Vim.Default.caseOperators].all
+                Vim.Default.scrollCommands, Vim.Default.caseOperators,
+                Vim.Default.formatOperators].all
             fun table =>
             !table.isEmpty && (Vim.Default.keymap table).bindings.length == table.length },
     { name :=
@@ -556,6 +557,40 @@ def vimDefaultChecks : List Check :=
           (doubled && shifted && resets && selected &&
             (vimDefaultCommand "u").map (·.name) == some EvilApi.undoName &&
             (vimDefaultCommand "~").map (·.name) == some "invert-char") },
+    { name :=
+        "the default keys g q q, g q g q and 3 g q q complete the format operator over lines with a count of 1 or the typed one, and g w g w the keeping one; recorded departure: g w w is g w over the word motion, as w is a motion while an operator waits; d q resets and d w is still delete over a word; in v and V, g q and g w complete their operator over the selection; in normal state q alone is no format operator"
+      run :=
+        let format : Vim.Operator := { name := "format" }
+        let formatKeep : Vim.Operator := { name := "format-keep" }
+        let delete : Vim.Operator := { name := "delete" }
+        pure
+          (vimDefaultEdit "g q q" == some (.operate format .lines (some 1) none) &&
+            vimDefaultEdit "g q g q" == some (.operate format .lines (some 1) none) &&
+            vimDefaultEdit "3 g q q" == some (.operate format .lines (some 3) none) &&
+            vimDefaultEdit "g w g w" == some (.operate formatKeep .lines (some 1) none) &&
+            vimDefaultEdit "g w w" ==
+              some (.operate formatKeep (.motion "word-forward") none none) &&
+            (vimDefault "d q").2.getLast? == some .nothing &&
+            (vimDefault "d q").1.operator == none &&
+            vimDefaultEdit "d w" == some (.operate delete (.motion "word-forward") none none) &&
+            (["v", "V"].all fun state =>
+              [("g q", format), ("g w", formatKeep)].all fun (key, operator) =>
+                vimDefaultEdit s!"{state} {key}" ==
+                  some (.operate operator .selection none none)) &&
+            (vimDefault "q").1.operator == none) },
+    { name :=
+        "every operator the format operators' table binds has a key in the operators table bound to an operator of the same name"
+      run :=
+        pure <|
+          !Vim.Default.formatOperators.isEmpty &&
+            Vim.Default.formatOperators.all fun (_, bound) =>
+              match bound with
+              | .operator operator =>
+                Vim.Default.operators.any fun (_, other) =>
+                  match other with
+                  | .operator other => other.name == operator.name
+                  | _ => false
+              | _ => false },
     { name :=
         "every operator the case operators' table binds has a key in the operators table bound to an operator of the same name"
       run :=
