@@ -1,5 +1,6 @@
 import Evil
 import Evil.Motions
+import Evil.XmlTags
 
 /-!
 # Evil's text objects
@@ -16,8 +17,10 @@ key. What an operator does with an object is the operate command's
 
 Each entry is Vim 9.1's, ported literally from `textobject.c`, over the
 text port: the words from `current_word`, the quotes from `current_quote`
-over the port's `quoted` walk, and the blocks from `current_block` over its
-`unmatched` walk (`Editor/Text.lean`, "Pairs").
+over the port's `quoted` walk, the blocks from `current_block` over its
+`unmatched` walk (`Editor/Text.lean`, "Pairs"), and the tags from
+`current_tagblock` over the elements `Evil/XmlTags.lean` reads from the
+text's bytes.
 
 | Object | Composed origin | Count | Vim 9.1's rule |
 |---|---|---|---|
@@ -27,6 +30,9 @@ over the port's `quoted` walk, and the blocks from `current_block` over its
 | `a-double-quote`, `a-single-quote`, `a-backquote` | `quoted`, and the line's cells (`lineCells`) for the blanks | Ignored | The quoted string with its quotes and the blanks after it, or before it when none are after |
 | `inner-paren`, `inner-bracket`, `inner-brace` | The text port's `unmatched`, back to the `count`th unmatched opening bracket and forward to its partner | The `count`th enclosing pair | Between the two brackets. When the closing one is at or before its line's first non-blank, up to the start of that line, after a walk back over blank lines, so an operator takes whole lines |
 | `a-paren`, `a-bracket`, `a-brace` | The same | The same | The pair with its two brackets |
+| `inner-angle`, `an-angle` | `unmatched` of `<` `>`, as the blocks above | The same | As `inner-paren` and `a-paren`, between `<` and `>` |
+| `inner-tag` | The elements of `Evil/XmlTags.lean` (`scanTags`, `pairTags`, `enclosingTags`) round the cursor | The `count`th enclosing element; none past them | Between the element's opening and closing tags, exclusive; empty for an empty element |
+| `a-tag` | The same | The same | The element with its two tags |
 | `inner-sentence` | `current_sent` over `findSent` and the cursor steps (`Evil/Boundaries.lean`) | Each further count adds one sentence or one run of white | The sentence under the cursor; on white between sentences, the white. Under an operator up to the next line's start when the sentence ends its line, so the line break is taken |
 | `a-sentence` | The same | Each further count adds a sentence and its white | The sentence and the white after it, or before it when none is after; on white, the white and the sentence after it |
 | `inner-paragraph` | `current_par` over `blankRow` (`Evil/Boundaries.lean`), as whole rows (`.lines`) | Each further count adds the next paragraph or run of blank rows. A count the text cannot satisfy is no object | The paragraph's rows, or on blank rows the run of them |
@@ -84,6 +90,15 @@ over the port's `quoted` walk, and the blocks from `current_block` over its
   quote object with a selection wider than one cell is not built (a
   recorded departure): there is no object, and the selection is as it was.
   An inner block that is empty is none in a visual state, as in Vim.
+  A tag object takes, of the elements round the area's low end, innermost
+  first, the `count`th, and for an area wider than one cell the first from
+  there out whose closing tag does not start before the area's last cell;
+  an inner span no bigger than the area takes the element's tags too, so
+  `v i t i t` selects the element and a third `i t` the one round it. An
+  empty inner tag span is none, as evil's is.
+- **A tag object finds no element forward**: with no element round the
+  cursor there is none, as in evil and Vim. A cursor on either of an
+  element's tags is in it.
   A sentence object extends a wider area by sentences from its head,
   forward or backward as a word object does.
 - **A count is bounded by the text**: each step is a request of the text
@@ -587,6 +602,64 @@ def innerBrace : Vocabulary.TextObject :=
 def aBrace : Vocabulary.TextObject :=
   blockObject "a-brace" .curly true
 
+/-- Vim's `i<`. -/
+def innerAngle : Vocabulary.TextObject :=
+  blockObject "inner-angle" .angle false
+
+/-- Vim's `a<`. -/
+def anAngle : Vocabulary.TextObject :=
+  blockObject "an-angle" .angle true
+
+/-- The element of `elements` the tag objects take from `within`, by Vim
+9.1's `current_tagblock` ("Text objects as built"): of the elements round
+the cell at the area's low end, innermost first, the `count`th; and of a
+visual area wider than one cell, the first from there out whose closing tag
+does not start before the area's last cell. `none` when they run out. -/
+def taggedElement (elements : Array XmlElement) (lo last : Nat) (wider : Bool) (count : Nat) :
+    Option XmlElement :=
+  ((enclosingTags elements lo (lo + 1)).drop (count - 1)).find? fun element =>
+    !wider || element.closing.start ≥ last
+
+/-- Vim 9.1's `current_tagblock`, as evil's `evil-select-xml-tag`: the
+element round the cursor, with its tags when `around` and between them
+otherwise ("Text objects as built"; the tags are `Evil/XmlTags.lean`'s). In
+a visual state an inner span no bigger than the area is the element with
+its tags, and an empty one is none. -/
+def currentTag (text : TextId) (around : Bool) (within : Vocabulary.Within) :
+    TextM (Option Vocabulary.Span) := do
+  let elements := pairTags (scanTags (← text.slice 0 (← text.byteLength)))
+  let head := within.head
+  let anchor := within.anchor.getD head
+  let lo := min anchor head
+  let last := max anchor head
+  let some element :=
+    taggedElement elements lo last (anchor != head) (within.count.getD 1) | return none
+  let (outerStart, outerStop) := element.outer
+  let (start, stop) := element.inner
+  if around then
+    return some { start := outerStart, stop := outerStop }
+  if within.anchor.isNone then
+    return some { start, stop }
+  if start == stop then
+    return none
+  -- In a visual state, an inner span no bigger than the area takes the
+  -- tags too.
+  if start ≥ lo && (← text.motion .previousCell stop) ≤ last then
+    return some { start := outerStart, stop := outerStop }
+  return some { start, stop }
+
+/-- The tag object called `name`, with the tags when `around`. -/
+def tagObject (name : String) (around : Bool) : Vocabulary.TextObject :=
+  { name, span := fun text within => currentTag text around within }
+
+/-- The element round the cursor between its tags, Vim's `it`. -/
+def innerTag : Vocabulary.TextObject :=
+  tagObject "inner-tag" false
+
+/-- The element round the cursor with its tags, Vim's `at`. -/
+def aTag : Vocabulary.TextObject :=
+  tagObject "a-tag" true
+
 /-- Vim's `find_first_blank` from `p`: back to the first of the white cells
 before it (`sentenceCell`), or where it is when the cell before is not
 white. `last` is the text's last line (`lastLine`). -/
@@ -855,7 +928,8 @@ commands look a name up in, is these and the syntax tree's
 def vimObjects : Array Vocabulary.TextObject :=
   #[innerWord, aWord, innerBigword, aBigword, innerDoubleQuote, aDoubleQuote, innerSingleQuote,
     aSingleQuote, innerBackquote, aBackquote, innerParen, aParen, innerBracket, aBracket,
-    innerBrace, aBrace, innerSentence, aSentence, innerParagraph, aParagraph]
+    innerBrace, aBrace, innerAngle, anAngle, innerTag, aTag, innerSentence, aSentence,
+    innerParagraph, aParagraph]
 
 /-- The select command over the vocabulary `objects`, as it is called ("The
 select command", in the module docs): the selection's primary range is set

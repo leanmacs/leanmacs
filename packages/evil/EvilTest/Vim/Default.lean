@@ -213,16 +213,32 @@ def vimDefaultChecks : List Check :=
             (objectOver "2 d 3 i w").map (·.2.1) == some (some 6) &&
             (objectOver "\" a d a w").map (·.2.2) == some (some "a")) },
     { name :=
-        "each alias of a block object after an operator yields what its primary key yields: i ) and i b as i (, a ) and a b as a (, i ] as i [, a ] as a [, i } and i B as i {, a } and a B as a {"
+        "each alias of a block object after an operator yields what its primary key yields: i ) and i b as i (, a ) and a b as a (, i ] as i [, a ] as a [, i } and i B as i {, a } and a B as a {, i > as i <, a > as a <"
       run :=
         let aliases :=
           [("i )", "i ("), ("i b", "i ("), ("a )", "a ("), ("a b", "a ("), ("i ]", "i ["),
-            ("a ]", "a ["), ("i }", "i {"), ("i B", "i {"), ("a }", "a {"), ("a B", "a {")]
+            ("a ]", "a ["), ("i }", "i {"), ("i B", "i {"), ("a }", "a {"), ("a B", "a {"),
+            ("i >", "i <"), ("a >", "a <")]
         pure <|
           aliases.all fun (alias, primary) =>
             (vimDefaultEdit s!"d {alias}").isSome &&
               vimDefaultEdit s!"d {alias}" == vimDefaultEdit s!"d {primary}" &&
               vimDefaultEdit s!"d {alias}" != vimDefaultEdit "d i w" },
+    { name :=
+        "after an operator, i < and a < are the angle-bracket blocks and i t and a t the tag objects, each its own object; and v i t selects, leaving the view in v's state"
+      run :=
+        let objectOver (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.operate _ (.textObject name) _ _) => some name
+          | _ => none
+        pure
+          (objectOver "d i <" == some "inner-angle" && objectOver "d a <" == some "an-angle" &&
+            objectOver "d i t" == some "inner-tag" &&
+            objectOver "d a t" == some "a-tag" &&
+            (match vimDefaultEdit "v i t" with
+            | some (.select _ _) => true
+            | _ => false) &&
+            (vimDefaultRecord "v i t").name == (vimDefaultRecord "v").name) },
     { name :=
         "in a visual state a text object's keys select it: v i w yields an edit that is not the last change and leaves the view in v's state, v 2 i w carries the count, a register named before it is dropped, and V a ( leaves the view in v's state"
       run :=

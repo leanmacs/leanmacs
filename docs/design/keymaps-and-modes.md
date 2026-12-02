@@ -2801,15 +2801,19 @@ its owner:
 
 ### Text objects as built
 
-Status: built, by daily-driver-floor phase 4
+Status: built, by daily-driver-floor phase 4, with the angle brackets and
+tags by the vim-motions roadmap's phase 4
 (`packages/evil/Evil/Objects.lean`, over the text port's two pair questions,
-`lean/Editor/Text.lean`, "Pairs"; pinned by `evilObjectChecks`).
+`lean/Editor/Text.lean`, "Pairs", and the tag scanner
+`packages/evil/Evil/XmlTags.lean`; pinned by `evilObjectChecks` and
+`evilXmlTagChecks`).
 
-Twenty text objects are vocabulary entries (`Vocabulary.TextObject`): a
+Twenty-four text objects are vocabulary entries (`Vocabulary.TextObject`): a
 name and a function from where it is asked (`Within`: the head, the count
 and, in a visual state, the anchor) to what it covers (`Span`: a start, a
 stop and a reach, Vim's own end and inclusiveness), or none. Each is a
-literal port of Vim 9.1's `textobject.c`:
+literal port of Vim 9.1's `textobject.c`, and the tags of evil's
+`evil-select-xml-tag`:
 
 | Keys | Objects | Composed from | Count | Rule |
 |---|---|---|---|---|
@@ -2819,6 +2823,10 @@ literal port of Vim 9.1's `textobject.c`:
 | `a"`, `a'`, `` a` `` | `a-double-quote`, `a-single-quote`, `a-backquote` | `quoted`, and the line's cells for the blanks | Ignored | With its quotes and the blanks after it, or before it, indent included, when none are after |
 | `i(` `i)` `ib`, `i[` `i]`, `i{` `i}` `iB` | `inner-paren`, `inner-bracket`, `inner-brace` | The text port's `unmatched`: back to the `count`th unmatched opening bracket, or, with none round the cursor, forward to the `count`th next one, and forward to its partner | The `count`th pair out | Between the brackets; from the line after an opening bracket that ends its line; when the closing bracket is at or before its line's first non-blank, up to the start of the line after the last that has content, so an operator takes whole lines (`current_block`) |
 | `a(` `a)` `ab`, `a[` `a]`, `a{` `a}` `aB` | `a-paren`, `a-bracket`, `a-brace` | The same | The same | The pair with both brackets |
+| `i<` `i>` | `inner-angle` | `unmatched` of the fourth kind of bracket, `<` `>`, as the blocks above | The `count`th pair out | As `i(`, between `<` and `>` (`current_block`) |
+| `a<` `a>` | `an-angle` | The same | The same | The pair with both brackets |
+| `it` | `inner-tag` | The elements the tag scanner reads from the text's bytes (`scanTags`, `pairTags`, `enclosingTags`) | The `count`th element out; none past them | Between the element's opening and closing tags (`current_tagblock`, `evil-select-xml-tag`); empty for an empty element |
+| `at` | `a-tag` | The same | The same | The element with both tags |
 | `is` | `inner-sentence` | Vim's `findsent` and cursor steps over the text port (`packages/evil/Evil/Boundaries.lean`) | Each further count adds a sentence or a run of white | The sentence under the cursor; on white between sentences, the white (`current_sent`). Never none: a count past the text stops at its end |
 | `as` | `a-sentence` | The same | Each further count adds a sentence and its white | The sentence and the white after it, or before it when none is after; on white, the white and the sentence after it |
 | `ip` | `inner-paragraph` | Vim's `linewhite` over the text's rows (`blankRow`), as whole rows | Each further count adds a paragraph or a run of blank rows | The paragraph's rows, or the run of blank rows under the cursor (`current_par`). None when the count runs past the text |
@@ -2863,6 +2871,31 @@ literal port of Vim 9.1's `textobject.c`:
   default `cpo`: in `(a "b|)" c)`, `d i (` takes `a "b)" c`. A visual
   selection extended to the next pair out walks both ways with the
   default `cpo`, as Vim's does.
+- **What a tag is**: an opening tag is `<`, a name (bytes that are no
+  blank, `>`, `/` or `<`, the first no `!` or `?`), then `>`, or a blank or
+  `/` and attribute text to the first `>` outside a `"..."` or `'...'`
+  value, over lines if need be; an opening tag whose last non-blank before
+  `>` is `/` closes itself and is skipped; a closing tag is `</`, a name,
+  any blanks and `>`. Anything else at a `<` is no tag (`a < b`, `<>`,
+  `<!-- -->`, `<!DOCTYPE html>`, `<?xml ...?>`), and a `<` inside a tag's
+  quoted value is not read. Comments are not parsed: a tag inside one
+  counts, as in evil and Vim.
+- **How tags pair**: one walk from the text's start with a stack of open
+  tags. A closing tag closes the nearest open tag of its name, compared
+  ASCII case-insensitively, and drops the open tags above it, which never
+  closed (evil's free openers); one with no open tag of its name is passed
+  over (evil's free closing tag).
+- **A tag object takes the element round the cursor**: of the elements
+  whose outer range holds the cursor's cell, innermost first, the
+  `count`th, so a cursor on either tag is in that element; none when the
+  count runs past them, and none with no element round the cursor, as
+  neither evil nor Vim searches forward for a tag. In a visual state, of
+  the elements round the area's low end, the first from the `count`th out
+  whose closing tag does not start before the area's last cell, as Vim's
+  `current_tagblock`; an inner span no bigger than the area takes the tags
+  too, so `v i t i t` selects the element and a third `i t` the one round
+  it; an empty inner span is none. Under an operator the span is exclusive
+  and taken by the operate command's rules, as every object's.
 - **Dot repeat** replays an operator over an object by name, from where
   the cursor is then, with a count typed before `.` in place of the
   change's.
@@ -2872,7 +2905,39 @@ literal port of Vim 9.1's `textobject.c`:
     built (Vim's "another string is included"): there is none, and the
     selection is as it was.
   - Word classes beyond ASCII are the text's word class as it stands.
-  - `i<` `a<` and `it` `at` are not built.
+  - A `>` inside a single-quoted attribute value does not end a tag; evil
+    reads only double quotes there, and ends `<a t='1>2'>` at its first
+    `>`.
+  - An unquoted `/` inside an opening tag (`<a href=x/y>`) does not make it
+    self-closing; only a `/` last before its `>` does. Evil's `[^"/>]`
+    makes such a tag no tag.
+  - `<!...>` and `<?...>` are no tags; evil reads them as openers that
+    never close, which pair with nothing either way.
+  - Tag names pair ASCII case-insensitively (`<B>x</b>`), as Vim's `\c`
+    does; evil's walk forward compares names exactly.
+  - A count past the elements round the cursor gives up, as Vim's does and
+    as this editor's blocks do; evil's `evil-select-block` falls back to
+    the innermost element. A visual area that ends past the closing tags
+    round its low end is no object either, as in Vim, where evil falls
+    back the same way.
+  - Tags pair by one walk from the text's start; evil scans from the
+    cursor both ways and keeps the tightest pair, which can differ in
+    unbalanced text.
+  - `d i t` over an element whose closing tag starts a line keeps that
+    line's line break: the span stops at the line's start, so the
+    operate command takes it up to the line before's end, and
+    `<div>\n  text\n</div>` becomes `<div>\n</div>`. Vim and evil take an
+    inclusive span through the line break and leave `<div></div>`.
+  - In a visual state a third `i t` over `v i t i t` selects the element
+    round the one selected, as Vim's does; evil's goes back to the
+    innermost element's inside. A tag or block found from a head before
+    its anchor is left forward, as Vim leaves it; evil leaves it backward.
+  - An empty inner tag span in a visual state is none, as evil's is; Vim
+    takes the element with its tags.
+  - `i<` is Vim's `current_block`, as the other blocks here; evil's
+    `evil-inner-angle` is `evil-select-paren`, whose inner is
+    `exclusive-line` and which reads strings and comments by the buffer's
+    syntax.
   - `V i p` and `V a p` over a `V` area of one line take the paragraph
     under it, as from `v`; Vim's `current_par` extends such an area by
     one more paragraph (`VIsual_mode == 'V'`).
@@ -2894,8 +2959,8 @@ Status: built, by the syntax-tree-sitter roadmap's phase 3
 and `ConfigTest`'s `v a f`, and `v i f` from a `fn` line, through a host of
 the Vim scheme).
 
-Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the twenty
-above, and these) take their ranges from the syntax tree of a buffer's
+Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the
+twenty-four above, and these) take their ranges from the syntax tree of a buffer's
 text: the captures of the text objects query its major mode keeps
 (`Mode.SyntaxTree.textObjects`, the tree's own or its declared grammar's), asked of the
 library as plain rows (`SyntaxTree.capturesOf`), the rule Lean's:
@@ -3907,7 +3972,7 @@ Which names have something behind them:
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
 | The operators (`delete`, `change`, `yank`, `indent`, bound to `d`, `c`, `y` and `=`) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
-| The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
+| The thirty text objects of `objects` | Built: entries of `Evil.objects`, Vim's twenty-four and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `repeat`, which no table names: the repeat key's invocation | Built and registered |
 | The register prefix's registers | The unnamed register and the clipboard's (`+`) are built; any other name gives the command up |
@@ -3932,7 +3997,7 @@ Which names have something behind them:
 | Table | Keys |
 |---|---|
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark; `g e` word-end-backward, `g E` bigword-end-backward, `g _` line-last-non-blank, `+` and `RET` next-line-first-non-blank, `-` previous-line-first-non-blank, `_` lines-first-non-blank, `\|` to-column |
-| `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
+| `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `i <` `i >` inner-angle, `a <` `a >` an-angle, `i t` inner-tag, `a t` a-tag, `i s` inner-sentence, `a s` a-sentence, `i p` inner-paragraph, `a p` a-paragraph (line-wise), `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |

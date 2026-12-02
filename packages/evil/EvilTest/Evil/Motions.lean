@@ -476,7 +476,8 @@ the text after. The rows after the counts pass over brackets Vim guesses
 are quoted: inside a pair of double quotes, from outside and from inside,
 in a line with an odd number of quotes, past escaped quotes, across lines
 and in single quotes, and a first bracket inside quotes that has no
-partner. The last row is the recorded departure, which shows the editor's
+partner. `<` and `>` are no pair of `%`, as Vim's default `matchpairs` has
+none. The last row is the recorded departure, which shows the editor's
 behaviour: `/* */` is not matched. -/
 def percentRows : List (String × String × String) :=
   [("%", "|(a [b] c)", "(a [b] c|)"), ("%", "(a [b] c|)", "|(a [b] c)"),
@@ -495,7 +496,7 @@ def percentRows : List (String × String × String) :=
     ("%", "|(a \\\"b) \\\" c)", "(a \\\"b|) \\\" c)"),
     ("%", "(a \\\"b) \\\" c|)", "(a \\\"b) \\\" c|)"), ("%", "|{\n  \"}\"\n}", "{\n  \"}\"\n|}"),
     ("%", "{\n  \"|}\"\n}", "|{\n  \"}\"\n}"), ("%", "|(a ')' b)", "(a ')' b|)"),
-    ("%", "|x \"(\" (a)", "|x \"(\" (a)"), ("%", "|/* x */", "|/* x */")]
+    ("%", "|x \"(\" (a)", "|x \"(\" (a)"), ("%", "|<a>", "|<a>"), ("%", "|/* x */", "|/* x */")]
 
 /-- The rows of the oracle table for `H`, `M` and `L` in a view that shows
 its whole text from its start, unwrapped: to the first non-blank of the

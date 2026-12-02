@@ -14,6 +14,7 @@ import EvilTest.Evil.Repeat
 import EvilTest.Evil.Scroll
 import EvilTest.Evil.TreeObjects
 import EvilTest.Evil.Undo
+import EvilTest.Evil.XmlTags
 import EvilTest.Vim
 import EvilTest.Vim.Contract
 import EvilTest.Vim.Default
@@ -118,6 +119,10 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   objects `is as ip ap` share, on the text model alone: what a blank row
   is, and where `findPar` and `findSent` lead, with counts and past the
   text;
+- `evilXmlTagChecks`: the tag scanner of `it` and `at`
+  (`Evil/XmlTags.lean`), on strings alone: what is a tag, a self-closing
+  tag and no tag, how tags pair into elements, and which elements are
+  round a cell;
 - `evilMotionChecks`: each motion's key in a text with the cursor written
   into it as a bar (`evilKeys`, `evilRows`), with no count, a count of 1, a
   count inside the text and a count past it; the wanted column, by keys
@@ -284,6 +289,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.atPointRepeatChecks ++
     EvilTest.evilRestChecks ++
     EvilTest.evilBoundaryChecks ++
+    EvilTest.evilXmlTagChecks ++
     EvilTest.evilMotionChecks ++
     EvilTest.evilStateChecks ++
     EvilTest.evilInsertChecks ++
