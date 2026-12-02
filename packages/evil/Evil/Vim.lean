@@ -176,6 +176,23 @@ character waits (above).
 - **It is the last change only if its command changes text**, as any
   command: `m` changes none, so `.` after it repeats the change before.
 
+## Keys bound to an operator and its target
+
+`D`, `C`, `Y`, `S`, `s` and `X` are bound to `Bound.composed`: an operator
+and what it acts on, bound to one key, so the key completes the very edit
+its two-key spelling completes (`D` is `d$`, `Y` is `yy`).
+
+- **The key completes `Edit.operate`** at once, with the count and the
+  register typed before it, as an operator's key completes it
+  (`State.complete`): so a `.composed` over an operator that enters a state
+  enters it, one whose operator changes text is the last change, and the
+  count, the register, the repeat and undo are the operator's.
+- **Over lines the count is that of the doubled operator**: a count of 1
+  when none was typed, so `Y` is `yy` and `S` is `cc` exactly. Over
+  anything else the count is the one typed, or none.
+- **While an operator waits the key resets the edit begun**, as a command's
+  key does: `d D` does nothing.
+
 
 `/` and `?` are bound to `Bound.promptMotion`: the motion's argument is a
 text typed in the minibuffer, so the edit cannot complete at the key.
@@ -492,6 +509,19 @@ line ending. -/
 def lineBreakTyped : String :=
   "\n"
 
+/-- What an operator acts on. -/
+inductive Over where
+  /-- What the motion of this vocabulary name covers, given `argument` when
+  it takes one. -/
+  | motion (name : String) (argument : Option String := none)
+  /-- The text object of this vocabulary name. -/
+  | textObject (name : String)
+  /-- Whole lines: the operator's key typed twice. -/
+  | lines
+  /-- The view's selection, in a visual state. -/
+  | selection
+  deriving DecidableEq, Repr
+
 /-- What a key sequence is bound to in the Vim scheme's keymaps: a part of
 speech, named by its vocabulary name. -/
 inductive Bound where
@@ -509,6 +539,10 @@ inductive Bound where
   | promptMotion (name label : String)
   /-- An operator. -/
   | operator (operator : Operator)
+  /-- An operator and what it acts on, bound to one key: `D` is `d$`, `Y`
+  is `yy` ("Keys bound to an operator and its target", in the module
+  docs). -/
+  | composed (operator : Operator) (over : Over)
   /-- The text object of this vocabulary name. -/
   | textObject (name : String)
   /-- A command. -/
@@ -525,19 +559,6 @@ inductive Bound where
   /-- A binding that holds only in the Vim states of these names: the
   grammar reaches it as `bound`. -/
   | within (states : List String) (bound : Bound)
-  deriving DecidableEq, Repr
-
-/-- What an operator acts on. -/
-inductive Over where
-  /-- What the motion of this vocabulary name covers, given `argument` when
-  it takes one. -/
-  | motion (name : String) (argument : Option String := none)
-  /-- The text object of this vocabulary name. -/
-  | textObject (name : String)
-  /-- Whole lines: the operator's key typed twice. -/
-  | lines
-  /-- The view's selection, in a visual state. -/
-  | selection
   deriving DecidableEq, Repr
 
 /-- What a key sequence parses to. A count is absent when no digit was
@@ -1059,6 +1080,13 @@ private def State.reached (states : States) (view : ViewId) (state : State) (typ
             typed, multiplier := state.count, digits := none, operator := some operator,
             walked := [] },
           .nothing)
+  | .composed operator over =>
+    match state.operator with
+    | some _ => (state.reset, .nothing)
+    | none =>
+      -- Over lines the doubled operator's count rule holds, so `Y` is `y y`.
+      let count := if over == .lines then some (state.count.getD 1) else state.count
+      state.complete states view (.operate operator over count state.register)
   | .command command =>
     match state.operator with
     | some _ => (state.reset, .nothing)

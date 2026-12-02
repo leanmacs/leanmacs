@@ -907,7 +907,31 @@ def vimGrammarChecks : List Check :=
             fed "2 ] x" == [none, none, some (vimMove "m" 2)] &&
             fed "d ] x" == [none, none, some (vimOperate "delete" "motion" "m")] &&
             ((fed "v ] x").getLast?).join == some (vimMove "m") &&
-            (fed "i ] x").drop 1 == [some (Vim.selfInsert "]"), some (Vim.selfInsert "x")]) }]
+            (fed "i ] x").drop 1 == [some (Vim.selfInsert "]"), some (Vim.selfInsert "x")]) },
+    { name :=
+        "a key bound to an operator and its target completes the operator over that target at the key, with the count and the register typed before it, a count of 1 over lines when none was typed; it is the last change when its operator changes text, enters its operator's state, and after an operator resets"
+      run :=
+        let composed (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [vimKeymap
+              [("K", .composed vimDelete (.motion "m")), ("L", .composed vimYank .lines),
+                ("M", .composed vimChange (.motion "m"))]]
+        let parsed (text : String) : Option Vim.Parsed := (vimParsed text composed).2.getLast?
+        let (afterOperator, operatorYields) := vimFed "d K" composed
+        pure
+          (parsed "K" == some (.edit (.operate vimDelete (.motion "m") none none)) &&
+            parsed "3 K" == some (.edit (.operate vimDelete (.motion "m") (some 3) none)) &&
+            parsed "\" x K" == some (.edit (.operate vimDelete (.motion "m") none (some "x"))) &&
+            parsed "2 L" == some (.edit (.operate vimYank .lines (some 2) none)) &&
+            parsed "L" == some (.edit (.operate vimYank .lines (some 1) none)) &&
+            (vimFed "K" composed).1.lastChange ==
+              some (.operate vimDelete (.motion "m") none none) &&
+            (vimFed "L" composed).1.lastChange == none &&
+            (vimFed "x L" composed).1.lastChange ==
+              some (.run { name := "delete-char", changes := true } none none) &&
+            operatorYields == [none, none] &&
+            decide (afterOperator = vimInit) &&
+            (vimFed "M" composed).1.stateOf vimStates ⟨0⟩ == "insert" &&
+            (vimFed "K" composed).1.stateOf vimStates ⟨0⟩ == "normal") }]
 
 /-- `vimStates` with a state the checks register, `test`, whose keymap
 binds `m` to a motion and whose cursor is an underline, and with `q` bound
