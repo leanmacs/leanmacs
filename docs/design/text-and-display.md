@@ -3760,7 +3760,8 @@ decided 2026-11-13 by its phase 2):
   (`InputScheme.report`, built by the command loop's phase 11), in the
   scheme's state after the last key: under the Vim scheme the cursor shape
   of the view's Vim state, in the face `cursor.` followed by the state's
-  name (a block in `cursor.normal`, a bar in `cursor.insert`). A scheme
+  name (a block in `cursor.normal`, a bar in `cursor.insert`, an underline
+  in `cursor.replace`). A scheme
   that says nothing of a view gives it a bar in the face `cursor`. A view
   has no decorations until later phases choose them. The focused view is
   named only while the frame has the keyboard focus, and the preedit is

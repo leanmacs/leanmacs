@@ -1177,7 +1177,7 @@ scheme's one rule for it:
 | `move m c a` | `move`, with `[.str m, .nat c]`, or `[.str m, .str a, .nat c]` when the motion has an argument |
 | `operate o over c r` | `operate`, with `[.str o.name, .str kind, .str name, .nat c, .str r]`. Kind and name are `motion` and the motion, `text-object` and the object, `lines` and `""`, `selection` and `""`. A motion's argument, when it has one, is a string right after its name: `[.str o.name, .str "motion", .str m, .str a, .nat c, .str r]` |
 | `run cmd c r` | `cmd.name`, with `[.nat c, .str r]`, or `[.str a, .nat c, .str r]` when the command takes a character `a` (`charCommand`) |
-| `replay change inserted` | `repeat`, with `[.bool session, .str text, .str command]` and then the change's own arguments: whether the change began an insert session, the text typed in it, and the command the change compiles to |
+| `replay change inserted overwrites` | `repeat`, with `[.bool session, .bool overwrites, .str text, .str command]` and then the change's own arguments: whether the change began an insert session, whether that session overwrote (the record of the state the change entered, `StateRecord.overwrites`), the text typed in it, and the command the change compiles to |
 
 **A motion's argument, when it has one, is the string right after the
 motion's name.** So the register stays the last argument of the `operate`
@@ -1202,7 +1202,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
   any other state such a key yields nothing. An unbound key after a prefix
   is dropped with the prefix, in an inserting state too. The one thing of
   the state it changes is the text kept for the last change, when it is
-  typed in the session that change began ("The last change").
+  typed in the session that change began ("The last change"). In a state
+  whose record overwrites (`StateRecord.overwrites`, replace state's) it
+  is `Vim.overwrite text` instead, the invocation `replace-self-insert`
+  (`Vim.overwriteCommand`) with `[.str text]` ("Replace state").
 - **The command it runs is built** (`Evil.selfInsert`, registered under
   `self-insert`): it inserts its first argument, a string, at the head of
   each range of its target's selection, as one transaction that carries
@@ -1370,6 +1373,7 @@ structure StateRecord where
   keymaps             : List (Keymap Bound) := []
   cursor              : CursorShape := .block
   insertsText         : Bool := false   -- an unbound printable key is text, and a digit is not a count
+  overwrites          : Bool := false   -- typed text overwrites (replace state), and a replay of a change entering it does
   operatesOnSelection : Bool := false   -- an operator acts on the selection at once
   shape               : Shape := .inclusive  -- the shape of the view's selection
 
@@ -1400,8 +1404,8 @@ the record and the report, and by `evilStateChecks` and `evilInsertChecks`
 for the rule).
 
 - **The record has `shape : Shape := .inclusive`.** The defaults:
-  `normal` and `visual` inclusive, `visual-line` line, `insert` and
-  `minibuffer` exclusive, which is the table
+  `normal` and `visual` inclusive, `visual-line` line, `insert`, `replace`
+  and `minibuffer` exclusive, which is the table
   [text-and-display.md](text-and-display.md) has ("What a selection covers,
   and how evil maps onto it").
 - **The entering rule is one for every state**, run by the command the
@@ -1431,8 +1435,8 @@ for the rule).
   is text" and "a digit is not a count".
 - **The scheme reports the record**, because nothing outside the scheme
   can read one: the record's cursor shape in the face `cursor.` followed
-  by the state's name (`cursor.normal`, `cursor.insert`, `cursor.visual`,
-  `cursor.visual-line`, `cursor.minibuffer`), one status field with the
+  by the state's name (`cursor.normal`, `cursor.insert`, `cursor.replace`,
+  `cursor.visual`, `cursor.visual-line`, `cursor.minibuffer`), one status field with the
   state's name in capitals in the face `mode-line.state.` followed by the
   state's name (`NORMAL` in `mode-line.state.normal`, `Vim.stateFace`),
   the record's shape, `selecting` from `operatesOnSelection`, and
@@ -1660,8 +1664,11 @@ for). Typed text is no edit, so the change alone would not hold it.
 
 - With no last change, and while an operator waits, the key resets and
   yields nothing.
-- Otherwise it yields `Edit.replay change inserted`, which compiles to the
-  invocation `repeat` ("Edits"). The scheme hands the change to the
+- Otherwise it yields `Edit.replay change inserted overwrites`, which
+  compiles to the invocation `repeat` ("Edits"). `overwrites` says whether
+  the record of the state the change entered overwrites
+  (`StateRecord.overwrites`), read off the registry as data, so a replace
+  session is replayed as one ("Replace state"). The scheme hands the change to the
   command in the invocation, since a command cannot read the scheme.
 - **A count typed before `.` replaces the change's count**, in what is
   yielded and in the last change, so the repeats after it carry it; with
@@ -1710,6 +1717,14 @@ for). Typed text is no edit, so the change alone would not hold it.
   buffer's line ending, and the rest is inserted); and `Evil.enter`
   with the call's own report, which is normal state's and steps the head
   back as `<Escape>` does.
+- **A replace session is replayed over the text** (`R`, or an arrow key's
+  restart in replace state, whose replay says it overwrites): once the
+  change ran, an empty store of what the session overwrote is started for
+  the window (`Evil.beginReplace`), so the replay gives back only what it
+  overwrote itself; each run of typed text overwrites as replace state's
+  typing does (`Evil.overwrite`), appending at the line's end, and a
+  backspace character gives back what it overwrote (`Evil.replaceBackward`).
+  `C-w` and a line feed are replayed as in an insert session.
 - **It is one command in normal state**, so it is one step of the history
   and is rolled back whole.
 - **A change that breaks off breaks the replay off.** A replayed operator
@@ -1964,6 +1979,9 @@ scheme by `evilInsertChecks`).
 An insert session is the time a view is in a state where typing is text.
 What is edited in its buffer during one session is one step of the
 history.
+Replace state is such a state (`insertsText`), so `R`, what is typed after
+it and `<Escape>` are one step by the same rule, with nothing built for it
+("Replace state").
 
 **The loop leaves a buffer's undo group open while a view of it is in a
 session.** It closes the group of every other buffer after every event,
@@ -2421,6 +2439,74 @@ that has no tree, and the syntax tree port gains nothing.
 - **No electric closing bracket**: typing `}` as a row's first character
   does not re-indent the row, where Vim's `indentkeys` has `0}`; a later
   `=` does.
+
+### Replace state
+
+Status: built, by the vim-edits roadmap's phase 4
+(`packages/evil/Evil/Replace.lean`, the state's record and
+`replaceCommands` in `packages/evil/Evil/Vim/Default.lean`,
+`StateRecord.overwrites` and `Vim.overwrite` in
+`packages/evil/Evil/Vim.lean`; pinned by `evilReplaceChecks`,
+`vimDefaultChecks`, `vimStateChecks`, `vimEditChecks`, `evilUndoChecks` and
+`evilRepeatChecks`).
+
+`R` enters replace state, Vim's Replace mode: what is typed overwrites the
+characters under the bar, and `<Backspace>` gives back what it overwrote,
+as Vim and evil do. The mode line's badge reads `REPLACE`, in
+`mode-line.state.replace` (red in the shipped themes, as lualine's replace
+section), and the cursor is an underline in `cursor.replace`, evil's
+`hbar`.
+
+| Key | Command | What it does |
+|---|---|---|
+| `R` (normal state) | `replace-state` (`Evil.replaceState`) | Starts an empty store of what the session overwrites, then enters `replace` with the head where it is, as `i` enters `insert`. It changes text for the grammar, so it begins the last change and its recording |
+| Typed text | `replace-self-insert` (`Evil.overwrite`, `Vim.overwriteCommand`) | Before where the line's content ends, replaces the cell under the bar, a character of several bytes or a tab whole, with the character, and records what was there unless the session already recorded that position (the first original wins). Where the line's content ends, before its line break or at the text's end, inserts the character and records it as appended: a line break is never overwritten, whatever line ending the buffer has |
+| `<Backspace>` | `replace-delete-backward` (`Evil.replaceBackward`) | Moves the bar back one cell and gives back what the session recorded there: the original character, or, for one appended, deletes it. Where nothing is recorded, before where the session began or across a line break, it only moves, as evil's `evil-replace-backspace` does, so it never joins lines. At the text's start it does nothing |
+| Every other key | Insert state's | `<Escape>`, `C-w`, `RET`, `TAB`, the arrow keys, completion at point's keys, a click and the wheel: the state walks `insertCommands` after its own table, shared and not copied |
+
+- **The state is a record like insert's** (`insertsText`, an exclusive
+  selection, `insertRuns`), with one more fact, `overwrites`, which is all
+  the grammar reads of it: typed text there yields `Vim.overwrite`, and the
+  repeat key's replay of a change that entered it says it overwrites
+  ("Edits", "The last change").
+- **Where what was overwritten is kept.** A command cannot read the scheme
+  and the scheme cannot read text, so the session's commands keep it, as a
+  buffer's value (`BufferId.setValue`) named `evil-replaced`
+  (`Evil.replacedLocal`): the view whose session it is, and for each
+  position typed at, the offset where the typed character starts and the
+  text it overwrote, or none for one appended. It is evil's
+  `evil-replace-alist`, not Vim's replace stack. Being editor state, it is
+  rolled back with a command that does not run to its end. Cells after an
+  edit of the session are moved by the edit's change in length, so a
+  restore after an arrow key stays on its cell. A store from an earlier
+  session is inert: only `R` and the repeat command start one, and only
+  replace state's commands read it.
+- **`<Escape>` steps back one cell**, by the entering rule, as from insert
+  state ("Vim states").
+- **One step of the history** ("Insert sessions"): `u` takes the whole
+  session back and hands back the cursor from before `R`; `R <Escape>` with
+  nothing typed makes no step.
+- **`.` replays the session over the text** ("The last change"): the
+  typed text overwrites from the cursor, appending past the line's end,
+  and a `<Backspace>` gives back what the replay overwrote.
+- **Recorded departures from Vim and evil**:
+  - A count before `R`, which Vim repeats the typed text by, is ignored.
+  - `RET` and `TAB` are insert state's: they insert a line break (indented
+    as insert state's `RET` does) and a tab, overwriting nothing, where
+    Vim's `RET` in Replace mode replaces no character either but its `TAB`
+    overwrites one; `<Backspace>` after `RET` only moves back over the line
+    break, as in evil. `C-w` is insert state's: it deletes the word before
+    the bar, and the store is not adjusted.
+  - A committed text (an input method's, or completion at point's
+    preview) is inserted, not overwritten: the loop inserts a commit
+    itself.
+  - An edit from elsewhere during the session does not move the store's
+    offsets.
+  - One store a buffer: a second view's `R` on the same buffer takes it
+    over, and the first view's `<Backspace>` then only moves.
+  - After an arrow key the restarted change still overwrites when `.`
+    replays it, where Vim restarts the redo as `1i`.
+  - Only the primary range is edited; evil makes no multi-range insert.
 
 ### Motions as built
 
@@ -3837,11 +3923,10 @@ and the resting rule, never from a state's name:
   clicked column. It changes no text, so it is never the last change.
 - **A click on a fold's placeholder** lands on the fold's start, which is
   what the display answers there, and leaves the fold folded.
-- **There is no replace state at this point**: the default registry holds
-  normal, insert, visual, visual-line and minibuffer, and no key is bound to
-  `R`. The phase's rule that replace state keeps its state, as insert does,
-  holds by construction for every state that inserts text: such a state
-  binds the press as insert state's table does, entering no state.
+- **Replace state** binds the press as insert state does, through the
+  table the two share (`insertCommands`, walked after `replaceCommands`;
+  "Replace state"): it enters no state, so the view stays in replace state,
+  and restarts the last change, which still enters `replace`.
 - **The minibuffer's state binds no press**: the loop drops a press while a
   prompt is open.
 - **Run with no press** (by name, from a key string, from the command
@@ -3880,6 +3965,7 @@ Which names have something behind them:
 | The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
+| `replace-state`, `replace-delete-backward`; `replace-self-insert`, which no table names: typed text in replace state | Built and registered (the `evil` package, `packages/evil/Evil/Replace.lean`; "Replace state") |
 | `repeat`, which no table names: the repeat key's invocation | Built and registered |
 | The register prefix's registers | The unnamed register and the clipboard's (`+`) are built; any other name gives the command up |
 | `ex` | Built and registered (the `ex` package): `:` opens the ex command line ("The ex command line"). The key hands the command a count and a register, which it does not read |
@@ -3906,8 +3992,9 @@ Which names have something behind them:
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
-| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
+| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `replaceCommands` | `<Backspace>` replace-delete-backward (enters no state; adds the backspace character to the recording, as insert state's does). Replace state walks `insertCommands` after it, so every other key is insert state's |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
@@ -3954,9 +4041,9 @@ rows.
 
 `Vim.Default` also holds the role table (`roles`), the leader (`leader`,
 `SPC`), the localleader (`localLeader`, `<leader> m`, read with
-`Key.parseStrokes`), as key strings (the table under "Roles"), and the names of its five states as
+`Key.parseStrokes`), as key strings (the table under "Roles"), and the names of its six states as
 config names them for a binding (`SchemeState.normal`, `.insert`,
-`.visual`, `.visualLine`, `.minibuffer`), which the records of `states`
+`.replace`, `.visual`, `.visualLine`, `.minibuffer`), which the records of `states`
 take their names from. A role whose string is refused is on no key, which
 the scheme contract reports.
 
