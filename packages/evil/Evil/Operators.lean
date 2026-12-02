@@ -249,11 +249,6 @@ count above 1 is on the last line, where no line is below to count. -/
 def noLineBelow : String :=
   "no line below"
 
-/-- The row of `text` the position `offset` is in. Rows are asked in cells,
-so a carriage return and line feed is one line break. -/
-def rowOf (text : TextId) (offset : Nat) : TextM Nat :=
-  return (← text.pointOf offset .cells).row
-
 /-- Whether `text` holds only blanks, a blank being a space or a tab, which
 are the two characters Vim's rule for a deletion over lines names. -/
 def blanksOnly (text : String) : Bool :=

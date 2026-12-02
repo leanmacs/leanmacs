@@ -1,6 +1,7 @@
 import Editor.Api
 import Editor.Text.Word
 import Editor.Vocabulary
+import Evil.Boundaries
 import Evil.Marks
 
 /-!
@@ -46,6 +47,9 @@ means, and what a motion does when it cannot go the whole way, is Vim's
 | `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`), in its direction and in the other | As above |
 | `word-search-forward`, `word-search-backward` | The same, of the word under the cursor as a whole word (`starWord`, `starPattern`), from the word's start | As above |
 | `matching-bracket` | The first bracket of the line at or after the cursor (`lineCells`), then the text port's `unmatched` walk to its partner, counting only brackets of its escapedness | With a count, Vim's `N%`: the first non-blank of the line `(N * lines + 99) / 100`. A count above 100 fails |
+| `paragraph-forward`, `paragraph-backward` | `findPar` (`Evil/Boundaries.lean`): to the start of the next or previous blank row after a row that is not blank, or on the last line to where its content ends | Repeats. A count past the text stops at its end or start, and does not fail |
+| `sentence-forward`, `sentence-backward` | `findSent` (`Evil/Boundaries.lean`): to the start of the next sentence, or of this one or the one before | As above |
+| `section-forward`, `section-backward` | `findPar` over sections, rows whose first cell is `{`, then `lineFirstNonBlank` of the row it stops on | As above |
 
 What each says of itself for an operator (`Editor/Vocabulary.lean`,
 "Motions"; what an operator then takes is `Evil/Operators.lean`):
@@ -71,7 +75,13 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
 | `find-again`, `find-again-reverse` | that of the find it runs: inclusive forward, exclusive back | | As the find it runs, and with no last find |
 | The six searches | exclusive | | With no match (`E486`), a pattern the syntax refuses (its sentence), no last search to repeat (`E35`), and for `*` and `#` no word in the line (`E348`): where it starts, saying why |
 | `matching-bracket` | inclusive | With a count, the line it goes to, as whole lines | With no bracket on the line at or after the cursor, with no partner, and with a count above 100: where it starts, saying nothing |
+| `paragraph-forward`, `sentence-forward` | exclusive | | On the last line at or past its last cell (`boundaryStuck`, evil's `evil-signal-at-bob-or-eob`): where it starts, saying nothing |
+| `paragraph-backward`, `sentence-backward` | exclusive | | At offset 0: where it starts, saying nothing |
+| `section-forward`, `section-backward` | exclusive | The start of the row `findPar` stops on, or where the last line's content ends, not its first non-blank (`sectionTaken`) | As the paragraph motions of its direction |
 
+- **The jump motions** (`Vocabulary.Motion.jumps`, Vim's `jump-motions`):
+  `first-line`, `last-line`, the six searches, `matching-bracket`, the
+  two marks, and the six by paragraphs, sentences and sections.
 - **The last line** (`lastLine`) is the last row a cursor may rest in
   outside insert state: the row before the empty last row of a text that
   ends in a line feed, and the last row otherwise.
@@ -302,14 +312,6 @@ def wordEndBackward : Vocabulary.Motion :=
 /-- Back to the end of the WORD before, Vim's `gE`. -/
 def bigwordEndBackward : Vocabulary.Motion :=
   endBackward "bigword-end-backward" .bigWord
-
-/-- The last line of `text`, as a row: the last row a cursor may rest in
-outside insert state, the row of its last line (`TextId.lineCount`). A text
-that ends in a line feed has an empty last row with no cell, which is no
-line: the last line is then the row before it. It is row 0 for the empty
-text and for a text that is one line feed. -/
-def lastLine (text : TextId) : TextM Nat :=
-  return (← text.lineCount) - 1
 
 /-- To the line's start, whatever the count: a `0` typed after a digit is
 part of a count, so none is ever given. -/
@@ -876,6 +878,81 @@ def matchingBracket : Vocabulary.Motion :=
       return { head := taken.head, failed := taken.failed }
     taken := fun _ text origin => matchingBracketTaken text origin }
 
+/-- Whether a motion by sentences, paragraphs or sections from `head`, on
+when `forward` and back otherwise, can go nowhere and so fails: going on,
+on the last line (`lastLine`) at or past its last cell; going back, at
+offset 0. Evil's `evil-signal-at-bob-or-eob`. -/
+def boundaryStuck (text : TextId) (forward : Bool) (head : Nat) : TextM Bool := do
+  if !forward then
+    return head == 0
+  if (← rowOf text head) < (← lastLine text) then
+    return false
+  let stop ← text.motion .lineEnd head
+  return head ≥ stop || (← text.motion .nextCell head) ≥ stop
+
+/-- The motion called `name` on when `forward`, and back otherwise, to
+where `find` leads with the count, 1 with none (`Evil/Boundaries.lean`): a
+jump, exclusive, that fails where it can go nowhere (`boundaryStuck`) and
+stays. A count past the text stops at its end or its start. -/
+def boundaryMotion (name : String) (forward : Bool) (find : TextId → Nat → Nat → TextM Nat) :
+    Vocabulary.Motion :=
+  { name
+    jumps := true
+    target := fun text origin => do
+      if ← boundaryStuck text forward origin.head then
+        return { head := origin.head, failed := true }
+      return { head := ← find text (origin.count.getD 1) origin.head } }
+
+/-- To the blank row after the paragraph, Vim's `}`. -/
+def paragraphForward : Vocabulary.Motion :=
+  boundaryMotion "paragraph-forward" true fun text count head => findPar text true count false head
+
+/-- To the blank row before the paragraph, Vim's `{`. -/
+def paragraphBackward : Vocabulary.Motion :=
+  boundaryMotion "paragraph-backward" false fun text count head =>
+    findPar text false count false head
+
+/-- To the start of the next sentence, Vim's `)`. -/
+def sentenceForward : Vocabulary.Motion :=
+  boundaryMotion "sentence-forward" true fun text count head => findSent text true count head
+
+/-- To the start of the sentence, or of the one before, Vim's `(`. -/
+def sentenceBackward : Vocabulary.Motion :=
+  boundaryMotion "sentence-backward" false fun text count head => findSent text false count head
+
+/-- Where a section motion leads an operator, on when `forward` and back
+otherwise: the start of the row `findPar` stops on, or where the last
+line's content ends, exclusive; failed and where it starts where it can go
+nowhere (`boundaryStuck`). -/
+def sectionTaken (forward : Bool) (text : TextId) (origin : Vocabulary.From) :
+    TextM Vocabulary.Taken := do
+  if ← boundaryStuck text forward origin.head then
+    return { head := origin.head, reach := .exclusive, failed := true }
+  let head ← findPar text forward (origin.count.getD 1) true origin.head
+  return { head, reach := .exclusive }
+
+/-- The motion called `name` to the next row whose first cell is `{` when
+`forward`, and to the one before otherwise: alone, to that row's first
+non-blank, which is Vim's `beginline(BL_WHITE | BL_FIX)`; under an
+operator, to that row's start (`sectionTaken`). A jump. -/
+def sectionMotion (name : String) (forward : Bool) : Vocabulary.Motion :=
+  { name
+    jumps := true
+    target := fun text origin => do
+      let taken ← sectionTaken forward text origin
+      if taken.failed then
+        return { head := taken.head, failed := true }
+      return { head := ← text.motion .lineFirstNonBlank taken.head }
+    taken := fun _ text origin => sectionTaken forward text origin }
+
+/-- To the next `{` in the first column, Vim's `]]`. -/
+def sectionForward : Vocabulary.Motion :=
+  sectionMotion "section-forward" true
+
+/-- To the `{` in the first column before, Vim's `[[`. -/
+def sectionBackward : Vocabulary.Motion :=
+  sectionMotion "section-backward" false
+
 /-- The table the move command looks a motion's name up in: one entry for
 each name the Vim scheme's default tables bind a key to. -/
 def motions : Array Vocabulary.Motion :=
@@ -884,7 +961,9 @@ def motions : Array Vocabulary.Motion :=
     findBackward, tillForward, tillBackward, findAgain, findAgainReverse, searchForward,
     searchBackward, searchNext, searchPrevious, wordSearchForward, wordSearchBackward,
     matchingBracket, markExact, markLine, wordEndBackward, bigwordEndBackward, lineLastNonBlank,
-    nextLineFirstNonBlank, previousLineFirstNonBlank, linesFirstNonBlank, toColumn]
+    nextLineFirstNonBlank, previousLineFirstNonBlank, linesFirstNonBlank, toColumn,
+    paragraphForward, paragraphBackward, sentenceForward, sentenceBackward, sectionForward,
+    sectionBackward]
 
 /-- The table the move and operate commands look a motion's name up in when
 `contributed` are the motions registered at the vocabulary's point

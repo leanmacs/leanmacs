@@ -273,15 +273,24 @@ binds one. -/
 def objectNamed (key : String) : Option String :=
   Vim.Default.objects.findSome? fun (text, bound) =>
     match bound with
-    | .textObject name => if text == key then some name else none
+    | .textObject name _ => if text == key then some name else none
     | _ => none
 
 /-- Every name the default `objects` table binds a key to, once each. -/
 def objectNames : List String :=
   (Vim.Default.objects.filterMap fun (_, bound) =>
       match bound with
-      | .textObject name => some name
+      | .textObject name _ => some name
       | _ => none).eraseDups
+
+/-- Whether the default `objects` table binds the key string `key` to a
+line-wise object (`Bound.textObject` with `lines`), as `i p` and `a p`
+are. -/
+def lineObjectKey (key : String) : Bool :=
+  Vim.Default.objects.any fun (text, bound) =>
+    match bound with
+    | .textObject _ lines => text == key && lines
+    | _ => false
 
 /-- The JSON text of `indentObjectRows`, its rows mangled: a string holding
 a word, parentheses, single quotes and backquotes; an array over two rows;
@@ -326,13 +335,64 @@ def indentObjectRows : List OperatorRow :=
     .indents (indentObjectAt 51) "= i f" (indentObjectReindented [4] 4),
     .indents (indentObjectAt 36) "= a c" rows23, .indents (indentObjectAt 36) "= i c" rows23,
     .indents (indentObjectAt 39) "= i a" (indentObjectReindented [3] 3),
-    .indents (indentObjectAt 39) "= a a" rows23, .givesUp "a|b" "= a f"]
+    .indents (indentObjectAt 39) "= a a" rows23, .givesUp "a|b" "= a f",
+    .indents (indentObjectAt 8) "= i s" (indentObjectReindented [0, 1, 2, 3, 4, 5] 0),
+    .indents (indentObjectAt 8) "= a s" (indentObjectReindented [0, 1, 2, 3, 4, 5] 0),
+    .indents (indentObjectAt 8) "= i p" (indentObjectReindented [0, 1, 2, 3, 4, 5] 0),
+    .indents (indentObjectAt 8) "= a p" (indentObjectReindented [0, 1, 2, 3, 4, 5] 0)]
+
+/-- The text of the sentence rows of `proseObjectRows`: three sentences on a
+line, ended by `.`, `!` and `?`, the cursor inside the second. -/
+def sentenceObjectText : String :=
+  "One two.  Th|ree four!  Five?"
+
+/-- The rows of the sentence and paragraph objects under each operator, each
+run through Vim 9.1.1752 headless: `is` and `as` inside a sentence, on the
+white between two, the last sentence with no white after it, which takes
+the white before it, counts, across a line break (where `d` takes whole
+lines by Vim's rule for a deletion over lines), a sentence ended by an
+empty row, and a count past the text, which takes to the text's end; `ip`
+and `ap` as whole rows: a paragraph and the blank rows after it, the last
+paragraph with the blank rows before it, on blank rows the run and with
+`ap` the paragraph after it, a row of only blanks as a blank row, counts,
+and a count the text cannot satisfy, which is no object. -/
+def proseObjectRows : List OperatorRow :=
+  [.rests sentenceObjectText "d i s" "One two.  |  Five?" (charwise "Three four!"),
+    .inserts sentenceObjectText "c i s" "One two.  |  Five?" (charwise "Three four!"),
+    .rests sentenceObjectText "y i s" "One two.  |Three four!  Five?" (charwise "Three four!"),
+    .rests sentenceObjectText "d a s" "One two.  |Five?" (charwise "Three four!  "),
+    .inserts sentenceObjectText "c a s" "One two.  |Five?" (charwise "Three four!  "),
+    .rests sentenceObjectText "y a s" "One two.  |Three four!  Five?" (charwise "Three four!  "),
+    .rests "One two.|  Three four!  Five?" "d i s" "One two.|Three four!  Five?" (charwise "  "),
+    .rests "One two.|  Three four!  Five?" "d a s" "One two.|  Five?" (charwise "  Three four!"),
+    .rests "One two. |  Three" "d i s" "One two.|Three" (charwise "   "),
+    .rests "One two.  Th|ree." "d a s" "One two|." (charwise "  Three."),
+    .rests "One two.  Th|ree.\n" "d i s" "One two. | \n" (charwise "Three."),
+    .rests "|One two.  Three four!  Five?" "d 2 a s" "|Five?" (charwise "One two.  Three four!  "),
+    .rests "|One two.  Three four!  Five?" "d 2 i s" "|Three four!  Five?" (charwise "One two.  "),
+    .rests "One two.\nTh|ree four.\nFive." "d a s" "One two.\n|Five." (linewise "Three four.\n"),
+    .rests "One t|wo\n\nThree." "d i s" "|\nThree." (linewise "One two\n"),
+    .rests sentenceObjectText "d 9 a s" "One two|." (charwise "  Three four!  Five?"),
+    .rests "a\n|b\n\nc\n" "d a p" "|c\n" (linewise "a\nb\n\n"),
+    .inserts "a\n|b\n\nc\n" "c a p" "|\nc\n" (linewise "a\nb\n\n"),
+    .rests "a\n|b\n\nc\n" "y a p" "|a\nb\n\nc\n" (linewise "a\nb\n\n"),
+    .rests "a\n|b\n\nc\n" "d i p" "|\nc\n" (linewise "a\nb\n"),
+    .inserts "a\n|b\n\nc\n" "c i p" "|\n\nc\n" (linewise "a\nb\n"),
+    .rests "a\n|b\n\nc\n" "y i p" "|a\nb\n\nc\n" (linewise "a\nb\n"),
+    .rests "a\n\n|b\nc\n" "d a p" "|a\n" (linewise "\nb\nc\n"),
+    .rests "a\n|\n\nb\nc\n" "d i p" "a\n|b\nc\n" (linewise "\n\n"),
+    .rests "a\n|\n\nb\nc\n" "d a p" "|a\n" (linewise "\n\nb\nc\n"),
+    .rests "a\n|  \nb\n" "d i p" "a\n|b\n" (linewise "  \n"),
+    .rests "|a\n\nb\n\nc\n" "d 2 a p" "|c\n" (linewise "a\n\nb\n\n"),
+    .rests "|a\n\nb\n" "d 2 i p" "|b\n" (linewise "a\n\n"), .givesUp "|a\n\nb\n" "d 3 a p",
+    .rests "|a" "d a p" "|" (linewise "a\n")]
 
 /-- The pairs of an operator's key and a text object's name that the rows of
-`objectOperatorRows`, `treeObjectOperatorRows` and `indentObjectRows` have,
-with the counts left out. -/
+`objectOperatorRows`, `treeObjectOperatorRows`, `indentObjectRows` and
+`proseObjectRows` have, with the counts left out. -/
 def objectOperatorPairs : List (String × String) :=
-  (objectOperatorRows ++ treeObjectOperatorRows ++ indentObjectRows).filterMap fun row =>
+  (objectOperatorRows ++ treeObjectOperatorRows ++ indentObjectRows ++ proseObjectRows).filterMap
+    fun row =>
     match (row.keys.splitOn " ").filter (fun token => !token.all Char.isDigit) with
     | operator :: rest => (objectNamed (" ".intercalate rest)).map (operator, ·)
     | [] => none
@@ -404,25 +464,56 @@ def objectSelectionRows : List (String × String × List (Nat × Nat) × List St
     ("foo b|ar baz", "V i w", [(4, 6)], ["bar"]), ("f(|a)", "V i (", [(2, 2)], ["a"]),
     ("f(|a)", "V a b", [(1, 3)], ["(a)"]), ("a|b", "v i (", [(1, 1)], ["b"]),
     ("f|()", "v i (", [(1, 1)], ["("]), ("|{\n}", "v i {", [(0, 0)], ["{"]),
-    ("x = \"a|b c\" y", "v l i \"", [(6, 7)], ["b "])]
+    ("x = \"a|b c\" y", "v l i \"", [(6, 7)], ["b "]),
+    (sentenceObjectText, "v i s", [(10, 20)], ["Three four!"]),
+    (sentenceObjectText, "v a s", [(10, 22)], ["Three four!  "]),
+    (sentenceObjectText, "v i s i s", [(10, 22)], ["Three four!  "]),
+    (sentenceObjectText, "v a s a s", [(10, 27)], ["Three four!  Five?"]),
+    (sentenceObjectText, "v b a s", [(12, 0)], ["One two.  Thr"]),
+    (sentenceObjectText, "v b i s", [(12, 8)], ["  Thr"]),
+    ("|One two.  Three four!  Five?", "v 2 i s", [(0, 9)], ["One two.  "]),
+    ("One two.|  Three four!  Five?", "v i s", [(8, 9)], ["  "]),
+    ("One two.|  Three four!  Five?", "v a s", [(8, 20)], ["  Three four!"]),
+    (sentenceObjectText, "V i s", [(10, 20)], ["Three four!"])]
+
+/-- The rows of the line-wise text objects `ip` and `ap` in a visual state,
+each run through Vim 9.1.1752 headless and read off its marks: the text and
+the cursor, the keys, the selection's one range as an anchor and a head,
+line-wise, and the rows it covers. From `v` and from `V`, an area of one
+line, one made wider on by an object or a motion, and one made wider back,
+its head above its anchor. -/
+def paragraphSelectionRows : List (String × String × List (Nat × Nat) × List String) :=
+  [("a\n|b\n\nc\n", "v i p", [(0, 2)], ["a\nb\n"]),
+    ("a\n|b\n\nc\n", "v a p", [(0, 4)], ["a\nb\n\n"]),
+    ("a\n|b\n\nc\n", "V i p", [(0, 2)], ["a\nb\n"]),
+    ("a\n|b\n\nc\n", "V a p", [(0, 4)], ["a\nb\n\n"]),
+    ("a\n|b\n\nc\n", "v i p i p", [(0, 4)], ["a\nb\n\n"]),
+    ("|a\n\nb\n\nc\n", "v a p a p", [(0, 5)], ["a\n\nb\n\n"]),
+    ("a\n|b\nc\n\nd\n\ne\n", "v j i p", [(2, 6)], ["b\nc\n\n"]),
+    ("a\n|b\nc\n\nd\n\ne\n", "V j a p", [(2, 7)], ["b\nc\n\nd\n"]),
+    ("a\n\nb\n|c\n", "v k a p", [(5, 0)], ["a\n\nb\nc\n"]), ("a\n|\nb", "v i p", [(2, 2)], ["\n"])]
 
 /-- What is wrong, if anything, with each of `v` and `V` followed by each key
 of the default `objects` table, with no count and with a count of 2, from
 every position of a text holding `contents` where a normal-state cursor may
 rest: the echo area says no refusal, the selection is one range with both
-ends at positions of the text, and the view is in `visual`, or, where the
-object is not there after `V`, in the state it was in, with the give-up's
-sentence said. -/
+ends at positions of the text, and the view is in `visual`, or in
+`visual-line` after a line-wise object (`i p`, `a p`), or, where the object
+is not there and would change the selection's shape, in the state it was
+in, with the give-up's sentence said. -/
 def visualObjectSweep (contents : String) : List String :=
   let visual := evilBadge "v"
   let visualLine := evilBadge "V"
   ((List.range (contents.utf8ByteSize + 1)).filter (restsWell contents)).flatMap fun position =>
     ["v", "V"].flatMap fun state =>
       Vim.Default.objects.flatMap fun (objectKey, bound) =>
-        let name :=
+        let (name, lines) :=
           match bound with
-          | .textObject name => name
-          | _ => ""
+          | .textObject name lines => (name, lines)
+          | _ => ("", false)
+        -- The state the object enters, and the one a give-up keeps.
+        let (enters, other, otherState) :=
+          if lines then (visualLine, visual, "v") else (visual, visualLine, "V")
         [false, true].filterMap fun counted =>
           let typed := state ++ (if counted then " 2 " else " ") ++ objectKey
           let what := s!"{typed} at {position} of {repr contents}"
@@ -441,8 +532,8 @@ def visualObjectSweep (contents : String) : List String :=
               | _ => false
             let seen := (evilSeen after).bind (·.status[0]?)
             let kept :=
-              seen == visual ||
-                state == "V" && seen == visualLine &&
+              seen == enters ||
+                state == otherState && seen == other &&
                   after.loop.state.echo.endsWith (Evil.noObjectHere name)
             if !refused && atPositions && kept then none
             else
@@ -506,6 +597,22 @@ def evilObjectChecks : List Check :=
           throw (IO.userError ("; ".intercalate wrong))
         return true },
     { name :=
+        "an operator over is, as, ip and ap takes what Vim 9.1 takes: the sentence and its white, on white the white and the sentence after it, counts and a count past the text; the paragraph's whole rows and the blank rows after it, or before it for the last, on blank rows the run, counts, and none where the count runs out"
+      run := operatorRows proseObjectRows },
+    { name :=
+        "in v and V, ip and ap set the selection line-wise, with the view in visual-line, as Vim 9.1 makes them: one range over the paragraph's rows, and an area of more than one line extended on or back by a paragraph"
+      run := do
+        let visualLine := evilBadge "V"
+        let wrong :=
+          paragraphSelectionRows.filterMap fun (fixture, typed, ranges, covered) =>
+            let got := evilSelected fixture typed
+            let state := (evilScene fixture typed).bind (·.status[0]?)
+            if got == some (ranges, .line, covered) && state == visualLine then none
+            else some s!"{typed} from {repr fixture} left {repr got}, in {repr state}"
+        unless wrong.isEmpty do
+          throw (IO.userError ("; ".intercalate wrong))
+        return true },
+    { name :=
         "an object that is not there leaves the selection as the visual state had it: in v the view stays in visual and nothing is said; in V, where the object would make the selection charwise, the view stays in visual-line, as Vim 9.1.1752 does, and the give-up's sentence is said"
       run := do
         let visual := evilBadge "v"
@@ -537,7 +644,8 @@ def evilObjectChecks : List Check :=
       run :=
         pure <|
           objectNames.all fun name =>
-            (objectSelectionRows ++ treeSelectionRows).any fun (_, typed, _, _) =>
+            (objectSelectionRows ++ treeSelectionRows ++ paragraphSelectionRows).any
+              fun (_, typed, _, _) =>
               let tokens := (typed.splitOn " ").filter (fun token => !token.all Char.isDigit)
               (objectNamed (" ".intercalate (tokens.drop (tokens.length - 2)))) == some name },
     { name :=

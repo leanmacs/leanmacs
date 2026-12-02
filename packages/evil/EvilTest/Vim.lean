@@ -281,6 +281,23 @@ def vimRunStates : Vim.States :=
     { name := "visual-line", keymaps := visual.keymaps, operatesOnSelection := true, shape := .line
       runs }
 
+/-- `vimStates` with `I` bound in normal and `visual` to a line-wise text
+object, `inside` (`Bound.textObject` with `lines`), beside `t`, `thing`,
+which is not; `visual`'s record names `visual-line` for a line-wise object
+(`StateRecord.lineObjectEnters`) and `visual-char` for any other
+(`StateRecord.objectEnters`), and the checks register both states. -/
+def vimLineObjectStates : Vim.States :=
+  let visual := vimStates.get "visual"
+  let objects := vimKeymap [("I", .textObject "inside" true)]
+  (((vimStates.register
+                { vimStates.initial with keymaps := objects :: vimStates.initial.keymaps }).register
+            { visual with
+              keymaps := objects :: visual.keymaps, objectEnters := some "visual-char"
+              lineObjectEnters := some "visual-line" }).register
+        { name := "visual-line", keymaps := visual.keymaps, operatesOnSelection := true
+          shape := .line }).register
+    { name := "visual-char", keymaps := visual.keymaps, operatesOnSelection := true }
+
 /-- Active keymaps, for every view, that bind keys to command names alone,
 as the scheme binds a command name (`InputScheme.command`): `C` to
 `t-copy`, `X` to `t-cut`, `S` to `t-enter` and `N` to `t-none`, which no
@@ -1003,6 +1020,16 @@ def vimStateChecks : List Check :=
             (state.record vimWithTest ⟨0⟩).cursor == .underline &&
             (vimFed "q w" (states := vimWithTest)).2 == [some (vimRun "enter-test"), none]) },
     { name :=
+        "a text object bound line-wise, in a state where an operator acts on the selection, enters the state the record names for a line-wise object (lineObjectEnters), and any other object the state it names for an object (objectEnters); under an operator both are the operator's target alike"
+      run :=
+        let fed (text : String) := vimFed text vimNoMaps ⟨0⟩ vimLineObjectStates
+        let stateAfter (text : String) : String := (fed text).1.stateOf vimLineObjectStates ⟨0⟩
+        pure
+          (stateAfter "v I" == "visual-line" && stateAfter "v t" == "visual-char" &&
+            (fed "v I").2.getLast? == some (some (Vim.Edit.select "inside" none).compile) &&
+            (fed "d I").2 == [none, some (vimOperate "delete" "text-object" "inside")] &&
+            (fed "d t").2 == [none, some (vimOperate "delete" "text-object" "thing")]) },
+    { name :=
         "an operator and a command that name a state leave the view in it, and ones that name none leave it where it was"
       run :=
         pure
@@ -1506,7 +1533,7 @@ def vimHintChecks : List Check :=
             listed.all
               (fun c =>
                 match c.next with
-                | .bound (.textObject _) _ => true
+                | .bound (.textObject ..) _ => true
                 | _ => false) &&
             (vimHints "i" vimNoMaps Vim.Default.states).isEmpty) },
     { name :=

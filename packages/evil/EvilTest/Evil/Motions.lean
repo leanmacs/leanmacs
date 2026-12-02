@@ -352,7 +352,9 @@ def emptyLineRows : List (String × String × String) :=
     ("g e", here, "a|b\n\ncd"), ("g E", here, "a|b\n\ncd"), ("g _", here, here),
     ("2 g _", here, "ab\n\nc|d"), ("+", here, "ab\n\n|cd"), ("RET", here, "ab\n\n|cd"),
     ("-", here, "|ab\n\ncd"), ("_", here, here), ("2 _", here, "ab\n\n|cd"), ("|", here, here),
-    ("5 |", here, here)]
+    ("5 |", here, here), ("}", here, "ab\n\nc|d"), ("{", here, "|ab\n\ncd"),
+    (")", here, "ab\n\n|cd"), ("(", here, "|ab\n\ncd"), ("] ]", here, "ab\n\n|cd"),
+    ("[ [", here, "|ab\n\ncd")]
 
 /-- Rows for every motion key from the last character of a text that ends
 `ending`, which is nothing or a line feed: a motion that would leave the
@@ -369,7 +371,77 @@ def lastCharacterRows (ending : String) : List (String × String × String) :=
     ("g g", here, "|ab\ncd" ++ ending), ("G", here, lineStart), ("g e", here, "a|b\ncd" ++ ending),
     ("g E", here, "a|b\ncd" ++ ending), ("g _", here, here), ("3 g _", here, here),
     ("+", here, here), ("3 +", here, here), ("RET", here, here), ("-", here, "|ab\ncd" ++ ending),
-    ("_", here, lineStart), ("3 _", here, here), ("|", here, lineStart), ("9 |", here, here)]
+    ("_", here, lineStart), ("3 _", here, here), ("|", here, lineStart), ("9 |", here, here),
+    ("}", here, here), ("3 }", here, here), ("{", here, "|ab\ncd" ++ ending), (")", here, here),
+    ("3 )", here, here), ("(", here, "|ab\ncd" ++ ending), ("] ]", here, here),
+    ("3 ] ]", here, here), ("[ [", here, "|ab\ncd" ++ ending)]
+
+/-- The text of `paragraphRows`: two paragraphs of two rows, one empty row
+between them, two after the second, and a last paragraph of one row. -/
+def paragraphMotionText : String :=
+  "a\nb\n\nc\nd\n\n\ne\n"
+
+/-- The rows of `}` and `{`: to the blank row after the paragraph and the
+one before it, with counts, past the text to its last character or its
+start without failing (evil's, a recorded difference: Vim fails), from a
+blank row past the next paragraph, a row of only blanks as a boundary (a
+recorded difference: Vim's stops only at an empty row), on the last
+character and at the text's start, where it fails and does not move, a
+carriage return and line feed, the empty text, one line feed, and that
+neither keeps a wanted column. -/
+def paragraphRows : List (String × String × String) :=
+  let at_ := withBar paragraphMotionText
+  [("}", at_ 0, at_ 4), ("1 }", at_ 0, at_ 4), ("2 }", at_ 0, at_ 9), ("3 }", at_ 0, at_ 11),
+    ("9 }", at_ 0, at_ 11), ("}", "a\n|\nb\nc\n\nd", "a\n\nb\nc\n|\nd"),
+    ("}", "|a\n  \nb", "a\n|  \nb"), ("}", "a\n\n|e", "a\n\n|e"), ("}", "a\n\n|ef", "a\n\ne|f"),
+    ("{", at_ 11, at_ 10), ("2 {", at_ 11, at_ 4), ("9 {", at_ 11, at_ 0), ("{", "a\n|b", "|a\nb"),
+    ("{", "|a", "|a"), ("{", "a\n\t\n|b", "a\n|\t\nb"),
+    ("}", "|a\r\nb\r\n\r\nc", "a\r\nb\r\n|\r\nc"), ("{", "a\r\n\r\n|c", "a\r\n|\r\nc"),
+    ("}", "|", "|"), ("{", "|", "|"), ("}", "|\n", "|\n"),
+    ("} j", "ab|cd\n\nabcd", "abcd\n\n|abcd")]
+
+/-- The text of `sentenceRows`: three sentences on a line, ended by `.`, `!`
+and `?`, two on the next, an empty row, and one more. -/
+def sentenceMotionText : String :=
+  "One two.  Three four!  Five?\nSix seven.\n\nEight."
+
+/-- The rows of `)` and `(`: to the start of the next sentence and of this
+one or the one before, from a sentence's start and from inside one, with
+counts, across a line break and an empty row, past the text to its last
+character or its start without failing; a `.` with no white after it is no
+end, closing quotes after the end, one space or a tab enough, a row of only
+blanks bounding a sentence; failing at the text's start and on its last
+character; a carriage return and line feed, the empty text and one line
+feed. -/
+def sentenceRows : List (String × String × String) :=
+  let at_ := withBar sentenceMotionText
+  [(")", at_ 0, at_ 10), (")", at_ 5, at_ 10), ("2 )", at_ 0, at_ 23), (")", at_ 23, at_ 29),
+    (")", at_ 29, at_ 40), (")", at_ 40, at_ 41), ("9 )", at_ 0, at_ 46), ("(", at_ 12, at_ 10),
+    ("(", at_ 10, at_ 0), ("(", at_ 41, at_ 40), ("(", at_ 40, at_ 29), ("(", at_ 29, at_ 23),
+    ("9 (", at_ 41, at_ 0), ("(", at_ 0, at_ 0), (")", at_ 46, at_ 46),
+    (")", "|ab gh.ij kl", "ab gh.ij k|l"),
+    (")", "|He said \"no.\"  Then", "He said \"no.\"  |Then"), (")", "|A b! C? D", "A b! |C? D"),
+    ("2 )", "|A b! C? D", "A b! C? |D"), (")", "|A b.\tC", "A b.\t|C"),
+    (")", "|A b\n  \nC d", "A b\n|  \nC d"), ("(", "A b\n  \n|C d", "A b\n|  \nC d"),
+    (")", "|A b.\r\nC d.", "A b.\r\n|C d."), ("(", "A b.\r\n|C d.", "|A b.\r\nC d."),
+    (")", "|", "|"), ("(", "|", "|"), (")", "|\n", "|\n")]
+
+/-- The text of `sectionRows`: rows whose first cell is `{` at the offsets
+2 and 8. -/
+def sectionMotionText : String :=
+  "a\n{\nb\n}\n{\nc\n}\n"
+
+/-- The rows of `] ]` and `[ [`: to the next row whose first cell is `{` and
+to the one before, with counts, past the text to its last line's first
+non-blank or its start without failing; a `{` not in the first column and
+a `}` are no section; failing on the last character and at the text's
+start. -/
+def sectionRows : List (String × String × String) :=
+  let at_ := withBar sectionMotionText
+  [("] ]", at_ 0, at_ 2), ("2 ] ]", at_ 0, at_ 8), ("9 ] ]", at_ 0, at_ 12), ("[ [", at_ 10, at_ 8),
+    ("2 [ [", at_ 10, at_ 2), ("9 [ [", at_ 10, at_ 0), ("] ]", "|a\n  {\nb", "a\n  {\n|b"),
+    ("] ]", "|a\n}\nb", "a\n}\n|b"), ("9 ] ]", "|a\n  b", "a\n  |b"), ("] ]", "a\n|b", "a\n|b"),
+    ("[ [", "|a\nb", "|a\nb"), ("] ]", "|", "|"), ("[ [", "|", "|")]
 
 /-- The move command called with `arguments`, as an invocation no key
 yielded, under the Vim scheme that ships with evil's commands, from the
@@ -508,6 +580,15 @@ def evilMotionChecks : List Check :=
             after (at_ 5) "2 +" == some (at_ 22, [true]) &&
             after (at_ 23) "2 -" == some (at_ 4, [true]) &&
             after (at_ 5) "2 _" == some (at_ 8, [true]) },
+    { name :=
+        "} and { go to the blank row after and before the paragraph, a count that many, past the text to its last character or start without failing, a row of only blanks a boundary; on the last character and at the start they fail and stay; neither keeps a wanted column"
+      run := evilRows paragraphRows },
+    { name :=
+        ") and ( go to the start of the next sentence and of this one or the one before: after . ! or ? with any closing ) ] \" ' and white or the line's end, or at an empty or blank row, a count that many, past the text without failing; at the start and on the last character they fail and stay"
+      run := evilRows sentenceRows },
+    { name :=
+        "] ] and [ [ go to the first non-blank of the next and previous row whose first cell is {, a count that many, past the text to the last line or the start without failing; on the last character and at the start they fail and stay"
+      run := evilRows sectionRows },
     { name :=
         "from an empty line every motion key leaves the cursor where Vim's does: h, l, 0, ^, $, g_, _ and | where it is, the others on the line they lead to"
       run := evilRows emptyLineRows },

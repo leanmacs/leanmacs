@@ -42,9 +42,9 @@ to the table's by its parsed chords. No table that ships has any yet.
 
 | Table | Binds |
 |---|---|
-| `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`) |
+| `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`). `(` `)`, `{` `}` and `[ [` `] ]` are the motions by sentences, paragraphs and sections (`Evil/Boundaries.lean`); `[` and `]` begin two-stroke rows, as `g` does |
 | `operators` | The operators: `d`, `c`, `y` and `=` (`indent`). `c` names the state `insert`, and `y` changes no text |
-| `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
+| `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names; or `s` or `p`, Vim's sentence and paragraph, where `i p` and `a p` are bound line-wise (`Bound.textObject` with `lines`) |
 | `normalCommands` | Normal state's commands: those that begin an insert, those that change text, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
 | `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says, and so do `<PrimaryPress>`, a click, which runs `pointer-set-cursor`, and the wheel's `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below) |
 | `visualCommands`, `visualLineCommands` | A visual state's: the keys that return to normal state, the key that enters the other visual state, the register prefix, and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` entering `normal` |
@@ -59,8 +59,8 @@ to the table's by its parsed chords. No table that ships has any yet.
 |---|---|---|---|---|---|
 | `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `motions` | Block | Inclusive | | `normalRuns` |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text | `insertRuns` |
-| `visual` | `visualCommands`, `scrollCommands`, `operators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection | `visualRuns` |
-| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object enters `visual` | `visualRuns` |
+| `visual` | `visualCommands`, `scrollCommands`, `operators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection, and a line-wise text object (`i p`, `a p`) enters `visual-line` | `visualRuns` |
+| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object that is not line-wise enters `visual` | `visualRuns` |
 | `minibuffer`, the state of the minibuffer's view | `minibufferCommands` | Bar | Exclusive | Typing is text | None |
 
 **Normal state's pending keymaps** (`StateRecord.pending`) are what it
@@ -298,7 +298,10 @@ def motions : List (String × Bound) :=
     ("g e", .motion "word-end-backward"), ("g E", .motion "bigword-end-backward"),
     ("g _", .motion "line-last-non-blank"), ("+", .motion "next-line-first-non-blank"),
     ("RET", .motion "next-line-first-non-blank"), ("-", .motion "previous-line-first-non-blank"),
-    ("_", .motion "lines-first-non-blank"), ("|", .motion "to-column")]
+    ("_", .motion "lines-first-non-blank"), ("|", .motion "to-column"),
+    ("}", .motion "paragraph-forward"), ("{", .motion "paragraph-backward"),
+    (")", .motion "sentence-forward"), ("(", .motion "sentence-backward"),
+    ("] ]", .motion "section-forward"), ("[ [", .motion "section-backward")]
 
 /-- The operators. -/
 def operators : List (String × Bound) :=
@@ -321,6 +324,8 @@ def objects : List (String × Bound) :=
     ("i {", .textObject "inner-brace"), ("i }", .textObject "inner-brace"),
     ("i B", .textObject "inner-brace"), ("a {", .textObject "a-brace"),
     ("a }", .textObject "a-brace"), ("a B", .textObject "a-brace"),
+    ("i s", .textObject "inner-sentence"), ("a s", .textObject "a-sentence"),
+    ("i p", .textObject "inner-paragraph" true), ("a p", .textObject "a-paragraph" true),
     ("a f", .textObject "a-function"), ("i f", .textObject "inner-function"),
     ("a c", .textObject "a-class"), ("i c", .textObject "inner-class"),
     ("a a", .textObject "an-argument"), ("i a", .textObject "inner-argument")]
@@ -500,6 +505,7 @@ def states : States :=
         { name := SchemeState.visual.name
           keymaps := [visualCommands, scrollCommands, operators, motions, objects].map keymap
           operatesOnSelection := true
+          lineObjectEnters := some SchemeState.visualLine.name
           runs := visualRuns },
         { name := SchemeState.visualLine.name
           keymaps := [visualLineCommands, scrollCommands, operators, motions, objects].map keymap

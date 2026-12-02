@@ -240,6 +240,16 @@ def vimDefaultChecks : List Check :=
             (vimDefaultRecord "V a (").name == (vimDefaultRecord "v").name &&
             (vimDefaultRecord "V").name != (vimDefaultRecord "v").name) },
     { name :=
+        "the line-wise text objects i p and a p select into V's state, from v's and from V's, and i s and a s, as every other object, into v's state, from V's too"
+      run :=
+        pure
+          ((vimDefaultRecord "v i p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "v a p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V i p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V a p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V i s").name == (vimDefaultRecord "v").name &&
+            (vimDefaultRecord "v a s").name == (vimDefaultRecord "v").name) },
+    { name :=
         "C-g in the initial state runs the interrupt command, which changes no text and enters no state"
       run :=
         pure
@@ -471,6 +481,35 @@ def vimDefaultChecks : List Check :=
             operates "d RET" (move "RET") &&
             vimDefaultPending "g e" == [] &&
             vimDefaultPending "g" == keys "g") },
+    { name :=
+        "each of the default keys ( ) { } [ [ ] ] yields a move with no count, each by a motion of its own, none of them another motion key's; d } and d ] ] operate over those motions, d i s and d a p over the sentence and paragraph objects; and after [ or ] alone that key is pending, where after [ [ or ] ] nothing is"
+      run :=
+        let move (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.move name none) => some name
+          | _ => none
+        let added := ["(", ")", "{", "}", "[ [", "] ]"]
+        let others := (Vim.Default.motions.map (·.1)).filter (!added.contains ·) |>.filterMap move
+        let newer := added.filterMap move
+        let operates (text : String) (motion : Option String) : Bool :=
+          match vimDefaultEdit text, motion with
+          | some (.operate _ (.motion target) none none), some name => target == name
+          | _, _ => false
+        let operatesObject (text name : String) : Bool :=
+          match vimDefaultEdit text with
+          | some (.operate _ (.textObject target) none none) => target == name
+          | _ => false
+        pure
+          (newer.length == 6 && newer.eraseDups.length == 6 &&
+            newer.all (fun name => !others.contains name) &&
+            operates "d }" (move "}") &&
+            operates "d ] ]" (move "] ]") &&
+            operatesObject "d i s" Evil.innerSentence.name &&
+            operatesObject "d a p" Evil.aParagraph.name &&
+            vimDefaultPending "[" == keys "[" &&
+            vimDefaultPending "]" == keys "]" &&
+            vimDefaultPending "[ [" == [] &&
+            vimDefaultPending "] ]" == []) },
     { name :=
         "each default operator key followed by a motion operates over that motion, and typed twice over one line, each an operator of another name: d c y"
       run :=
@@ -755,14 +794,15 @@ def vimDefaultChecks : List Check :=
                 (vimDefault text).1.current == [] && (vimDefault text).1.lastChange == none
           | _, _, _ => false },
     { name :=
-        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s and the two that go to a mark (` and '), Vim 9.1's jump motions that are built"
+        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s, the two that go to a mark (` and '), and the sentence, paragraph and section motions' (( ) { } [[ ]]), Vim 9.1's jump motions that are built"
       run :=
         pure <|
           let jumping := (Evil.motions.filter (·.jumps)).map (·.name)
           let documented :=
             #["first-line", "last-line", "search-forward", "search-backward", "search-next",
               "search-previous", "word-search-forward", "word-search-backward", "matching-bracket",
-              "mark-exact", "mark-line"]
+              "mark-exact", "mark-line", "paragraph-forward", "paragraph-backward",
+              "sentence-forward", "sentence-backward", "section-forward", "section-backward"]
           jumping.all documented.contains && documented.all jumping.contains &&
             jumping.size == documented.size }]
 

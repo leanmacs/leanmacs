@@ -1,5 +1,6 @@
 import EvilTest.Check
 import EvilTest.Evil
+import EvilTest.Evil.Boundaries
 import EvilTest.Evil.Clipboard
 import EvilTest.Evil.Compiled
 import EvilTest.Evil.Jumps
@@ -112,6 +113,11 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
 
 - `evilRestChecks`: where a cursor rests under each rule, from every
   position of a few small texts, on the text model alone;
+- `evilBoundaryChecks`: Vim's sentence, paragraph and section boundaries
+  (`Evil/Boundaries.lean`), which the motions `( ) { } [[ ]]` and the
+  objects `is as ip ap` share, on the text model alone: what a blank row
+  is, and where `findPar` and `findSent` lead, with counts and past the
+  text;
 - `evilMotionChecks`: each motion's key in a text with the cursor written
   into it as a bar (`evilKeys`, `evilRows`), with no count, a count of 1, a
   count inside the text and a count past it; the wanted column, by keys
@@ -272,6 +278,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.treeObjectRuleChecks ++
     EvilTest.atPointRepeatChecks ++
     EvilTest.evilRestChecks ++
+    EvilTest.evilBoundaryChecks ++
     EvilTest.evilMotionChecks ++
     EvilTest.evilStateChecks ++
     EvilTest.evilInsertChecks ++

@@ -45,7 +45,8 @@ registers, undo and dot repeat, on the editor API:
 | A window's wanted column | `lean/Editor/State.lean` (`Window.wanted`), `lean/Editor/Api.lean` (`ViewId.setWanted`) |
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
-| Evil's thirty-seven motions and their table | `packages/evil/Evil/Motions.lean` |
+| Evil's forty-three motions and their table | `packages/evil/Evil/Motions.lean` |
+| The boundaries of paragraphs, sentences and sections that evil's motions and objects walk, and Vim's cursor steps | `packages/evil/Evil/Boundaries.lean` |
 | Evil's three operators and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's undo and redo | `packages/evil/Evil/Undo.lean` |
@@ -806,7 +807,7 @@ structure Vocabulary.Motion where
   it did not move: `l` at a line's last character answers the line break,
   which normal state's resting rule brings back. Only the command knows
   where the cursor came to rest.
-- **The table is compiled** (`Evil.motions`, thirty-seven entries under the
+- **The table is compiled** (`Evil.motions`, forty-three entries under the
   names the default tables bind; "Motions as built"). The move command is
   a function of the table it looks names up in (`Evil.move motions`), so
   the caller supplies the vocabulary. A name with no entry says
@@ -1081,7 +1082,7 @@ inductive Bound where
   | charCommand (command : Command) -- a command that takes the character the next key names
   | promptMotion (name label : String) -- a motion that takes a text typed in the minibuffer
   | operator   (operator : Operator)
-  | textObject (name : String)
+  | textObject (name : String) (lines : Bool := false) -- lines: a line-wise object (`ip`, `ap`)
   | command    (command : Command)
   | register
   | repeat                          -- the repeat key: it yields the last change, to replay
@@ -1146,8 +1147,11 @@ The rules of the grammar:
 - A text object after an operator is its target. With no operator waiting,
   in a state where operators act on the selection, it is `Edit.select`,
   which sets the selection to the object and enters the state the record
-  names for an object (`StateRecord.objectEnters`); elsewhere it is
-  dropped, and the input is reset.
+  names for an object (`StateRecord.objectEnters`), or for an object bound
+  line-wise (`Bound.textObject` with `lines`, `StateRecord.lineObjectEnters`);
+  elsewhere it is dropped, and the input is reset. The binding's `lines`
+  reaches no edit: `Over.textObject` is the object's name alone, and an
+  operator takes the span's own reach.
 - The operator that is waiting, typed again, acts on lines (`Over.lines`):
   `dd`.
 - A different operator, a command or the register prefix while an operator
@@ -1320,7 +1324,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
   change. The command sets the selection to the object, charwise, and the
   view enters the state the record names for an object
   (`StateRecord.objectEnters`): `visual-line` names `visual`, so `V i w`
-  is in `v` ("Text objects as built").
+  is in `v` ("Text objects as built"). A line-wise object (`ip`, `ap`)
+  sets it line-wise, and the view enters the state the record names for
+  one (`StateRecord.lineObjectEnters`): `visual` names `visual-line`, so
+  `v i p` is in `V`.
 
 **How entering and leaving a visual state changes the selection.**
 Decided 2026-11-14 and built, by the command loop's phase 11
@@ -1359,6 +1366,8 @@ structure StateRecord where
   insertsText         : Bool := false   -- an unbound printable key is text, and a digit is not a count
   operatesOnSelection : Bool := false   -- an operator acts on the selection at once
   shape               : Shape := .inclusive  -- the shape of the view's selection
+  objectEnters        : Option String := none  -- the state a text object enters
+  lineObjectEnters    : Option String := none  -- the state a line-wise text object (`ip`, `ap`) enters
 
 structure States where
   initial    : StateRecord
@@ -2414,12 +2423,14 @@ that has no tree, and the syntax tree port gains nothing.
 Status: built, by the command loop's phase 11
 (`packages/evil/Evil/Motions.lean`; pinned by `evilMotionChecks`).
 
-Thirty-five motions are vocabulary entries, beside the two mark motions
+Forty-one motions are vocabulary entries, beside the two mark motions
 ("The jump list and marks"). Twenty-two are composed from the
 text port's motion primitives ([text-and-display.md](text-and-display.md),
 "Motion primitives"), the six character finds walk the line's content
-in Lean, the six searches ask the text port's `search`, and `%` its
-`unmatched`. What a count means, and what a motion does when it cannot go the
+in Lean, the six searches ask the text port's `search`, `%` its
+`unmatched`, and the six by paragraphs, sentences and sections walk
+Vim's boundaries (`packages/evil/Evil/Boundaries.lean`, Vim 9.1's
+`findpar` and `findsent`) over the text port. What a count means, and what a motion does when it cannot go the
 whole way, is Vim's:
 
 | Key | Motion | Composed from | Count |
@@ -2444,6 +2455,9 @@ whole way, is Vim's:
 | `n`, `N` | `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`), in its direction and in the other | As above |
 | `*`, `#` | `word-search-forward`, `word-search-backward` | The same, of the word under the cursor as a whole word, searched from the word's start | As above |
 | `%` | `matching-bracket` | The first of `( [ { } ] )` on the line at or after the cursor, then the text port's `unmatched` walk to its partner, counting only brackets of its escapedness (`lean/Editor/Text.lean`, "Pairs") | With a count, Vim's `N%`: the first non-blank of the line `(N * lines + 99) / 100`, taken as whole lines. A count above 100 fails |
+| `}`, `{` | `paragraph-forward`, `paragraph-backward` | Vim's `findpar`: to the start of the next or previous blank row after a row that is not blank; forward on the last line, to where its content ends. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `)`, `(` | `sentence-forward`, `sentence-backward` | Vim's `findsent`: a sentence ends at `.`, `!` or `?`, any of `) ] " '` after it, then a blank or the line's end; an empty row is a sentence of its own. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `] ]`, `[ [` | `section-forward`, `section-backward` | `findpar` over rows whose first cell is `{`, then the row's first non-blank; under an operator, the row's start. Exclusive, a jump | Repeats, stopped at the text's end or start |
 
 **`%`** (`:help %`): with no bracket on the line at or after the cursor,
 and with no partner, it fails where it is and says nothing, as Vim only
@@ -2744,6 +2758,17 @@ its owner:
   What a word is for them is the text port's, as for `w` and `e`, so the
   open question on word classes outside ASCII
   (rdm:task/word-classes-outside-ascii) applies to them unchanged.
+- **`{`, `}`, `(`, `)`, `[[` and `]]` follow evil where it and Vim
+  differ** (vim-motions phase 2): a row of blanks only is a paragraph's
+  boundary, where Vim's `{` and `}` stop only at an empty row; a count past
+  the text stops at the text's start or end and does not fail, where Vim's
+  fails when it cannot take the first step; a forward one fails at the last
+  line's last cell or past it, and a backward one at offset 0, as evil's
+  `evil-signal-at-bob-or-eob`, so `]]` on the last character fails where
+  Vim's moves to the line's end; and `)` and `}` at the text's end go to
+  where its content ends, so `d)` in the last sentence takes its last
+  character, where Vim's `)` stops on it. Each was run through Vim 9.1.1752
+  headless.
 
 ### Text objects as built
 
@@ -2751,7 +2776,7 @@ Status: built, by daily-driver-floor phase 4
 (`packages/evil/Evil/Objects.lean`, over the text port's two pair questions,
 `lean/Editor/Text.lean`, "Pairs"; pinned by `evilObjectChecks`).
 
-Sixteen text objects are vocabulary entries (`Vocabulary.TextObject`): a
+Twenty text objects are vocabulary entries (`Vocabulary.TextObject`): a
 name and a function from where it is asked (`Within`: the head, the count
 and, in a visual state, the anchor) to what it covers (`Span`: a start, a
 stop and a reach, Vim's own end and inclusiveness), or none. Each is a
@@ -2765,7 +2790,14 @@ literal port of Vim 9.1's `textobject.c`:
 | `a"`, `a'`, `` a` `` | `a-double-quote`, `a-single-quote`, `a-backquote` | `quoted`, and the line's cells for the blanks | Ignored | With its quotes and the blanks after it, or before it, indent included, when none are after |
 | `i(` `i)` `ib`, `i[` `i]`, `i{` `i}` `iB` | `inner-paren`, `inner-bracket`, `inner-brace` | The text port's `unmatched`: back to the `count`th unmatched opening bracket, or, with none round the cursor, forward to the `count`th next one, and forward to its partner | The `count`th pair out | Between the brackets; from the line after an opening bracket that ends its line; when the closing bracket is at or before its line's first non-blank, up to the start of the line after the last that has content, so an operator takes whole lines (`current_block`) |
 | `a(` `a)` `ab`, `a[` `a]`, `a{` `a}` `aB` | `a-paren`, `a-bracket`, `a-brace` | The same | The same | The pair with both brackets |
+| `is` | `inner-sentence` | Vim's `findsent` and cursor steps over the text port (`packages/evil/Evil/Boundaries.lean`) | Each further count adds a sentence or a run of white | The sentence under the cursor; on white between sentences, the white (`current_sent`). Never none: a count past the text stops at its end |
+| `as` | `a-sentence` | The same | Each further count adds a sentence and its white | The sentence and the white after it, or before it when none is after; on white, the white and the sentence after it |
+| `ip` | `inner-paragraph` | Vim's `linewhite` over the text's rows (`blankRow`), as whole rows | Each further count adds a paragraph or a run of blank rows | The paragraph's rows, or the run of blank rows under the cursor (`current_par`). None when the count runs past the text |
+| `ap` | `a-paragraph` | The same | Each further count adds a paragraph and the blank rows after it | The paragraph and the blank rows after it, or before it when none follow; on blank rows, they and the paragraph after them |
 
+- **A row of blanks only is a blank row** for `{`, `}`, `ip` and `ap`, as
+  Vim's `linewhite` makes it for the objects and evil's paragraphs make it
+  for the motions; Vim's `{` and `}` stop only at an empty row.
 - **Under an operator** an object is taken as a motion's target is, from
   the span's start with the span's reach (`packages/evil/Evil/Operators.lean`, "A
   text object under an operator"): Vim's exclusive-linewise rule and Vi's
@@ -2783,7 +2815,13 @@ literal port of Vim 9.1's `textobject.c`:
   object from the selection's low end, and by the next pair out when the
   block found is no bigger. An object that is not there leaves the
   selection and says nothing, as Vim beeps; after `V` the command gives up
-  so the view stays in `visual-line`.
+  so the view stays in `visual-line`. A sentence object extends a wider
+  selection by sentences, as a word object does. `ip` and `ap` are
+  line-wise (`:help ap`, "When used in Visual mode it is made linewise"):
+  the span's reach is `lines`, the selection becomes one line-wise range,
+  and `v` enters `V` (`Bound.textObject` with `lines`,
+  `StateRecord.lineObjectEnters`); a selection of more than one line is
+  extended from its head by a paragraph, on or back.
 - **Blocks search forward** with no pair round the cursor, for every kind,
   and across lines: Vim 9.1's `:help ib` ("If the cursor is not inside a
   () block, then find the next `(`"), which the installed Vim 9.1.1752
@@ -2804,7 +2842,10 @@ literal port of Vim 9.1's `textobject.c`:
     built (Vim's "another string is included"): there is none, and the
     selection is as it was.
   - Word classes beyond ASCII are the text's word class as it stands.
-  - `i<` `a<`, `it` `at`, `is` `as` and `ip` `ap` are not built.
+  - `i<` `a<` and `it` `at` are not built.
+  - `V i p` and `V a p` over a `V` area of one line take the paragraph
+    under it, as from `v`; Vim's `current_par` extends such an area by
+    one more paragraph (`VIsual_mode == 'V'`).
 
 #### The syntax tree's objects
 
@@ -2814,7 +2855,7 @@ Status: built, by the syntax-tree-sitter roadmap's phase 3
 and `ConfigTest`'s `v a f`, and `v i f` from a `fn` line, through a host of
 the Vim scheme).
 
-Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the sixteen
+Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the twenty
 above, and these) take their ranges from the syntax tree of a buffer's
 text: the captures of the text objects query its major mode keeps
 (`Mode.SyntaxTree.textObjects`, the tree's own or its declared grammar's), asked of the
@@ -3491,7 +3532,9 @@ are not in `:help jump-motions`' list, and Vim 9.1's `nv_goto` and
 the commands that start editing another file: opening a file
 (`open-file`, the `find-file-*` commands and compile's visits, all through
 `Files.open` and `Files.visit`) and `switch-buffer`. `(`, `)`, `{`, `}`,
-`[[`, `]]`, `H`, `M`, `L`, `:s` and `:tag` are not built, and whoever
+`[[` and `]]` are jump motions too (vim-motions phase 2), with an
+operator or without, and record nothing when they fail. `H`, `M`, `L`,
+`:s` and `:tag` are not built, and whoever
 builds one sets `jumps` on its entry.
 
 **The jump list**, one per window, of at most 100 entries:
@@ -3802,7 +3845,7 @@ Which names have something behind them:
 
 | Names | State |
 |---|---|
-| The thirty-eight motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
+| The forty-four motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
 | `insert`, `append`, `insert-line-start`, `append-line-end`; `visual`, `visual-line`; `normal` | Built and registered (the `evil` package) |
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
