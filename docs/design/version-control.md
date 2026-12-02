@@ -1155,8 +1155,15 @@ in the major mode `vc-status`.
   the file`. A conflict UI is not this buffer's.
 - **The faces** are spans of the buffer: `vc-status.section` on headings,
   `diff.hunk-header` on hunk headers, and `diff.removed` and `diff.added`
-  on removed and added lines, each through the face vocabulary
-  ([text-and-display.md](text-and-display.md)).
+  on removed and added lines, each over its whole row; and spans inside a
+  row, as magit colours them: `vc-status.branch` on the head row's branch
+  and on a local upstream's name, `vc-status.remote` on a remote upstream's
+  name, `vc-status.hash` on a commit row's short id and a stash row's
+  `stash@{n}`, `vc-status.change` on a file row's change kind and
+  `vc-status.file` on its path and a rename's origin. A row is built from
+  pieces, each with a face or none, so no span covers another. Each face is
+  in the face vocabulary ([text-and-display.md](text-and-display.md)), with
+  a value in every shipped theme.
 - **The motions** stop at every visible heading, file and hunk row: next
   goes to the first below, previous to the nearest above, and parent from
   a line to its hunk, from a hunk to its file and from a file to its
@@ -2062,7 +2069,8 @@ buffer `*vc-log: <label> <revision>*` in the mode `vc-log`, magit's log.
 
 - **Its text** is `<label>: log of <revision>`, then one row per commit,
   `<id8> <day> <subject> (<author>)`, the day the author time's date in UTC;
-  `no commits` for none. It asks for 256 commits and one more, and when the
+  `no commits` for none. The short id is drawn in `vc-status.hash`, as the
+  status buffer's. It asks for 256 commits and one more, and when the
   one more is there shows 256 and a last row `more commits past 256`.
 - **Its read** is `vc-status`'s gate, a name that starts with `-` refused
   before any job, then a job keyed by the workspace (`vc-log-read`) that
@@ -2094,7 +2102,7 @@ commit that last changed it and that commit's author, in a read-only buffer
   <revision>`.
 - **Its text** has one row per line and no header row, so row r is line r:
   `<id8> <author> <day> | <line>`, the author cut at 16 characters and
-  padded to the widest. The buffer's value `vc-blame` holds each row's
+  padded to the widest, the short id drawn in `vc-status.hash`. The buffer's value `vc-blame` holds each row's
   commit.
 - **`activate`** (`vc-blame-visit`) opens the row's commit's change as a
   review buffer.

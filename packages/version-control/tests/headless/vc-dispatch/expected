@@ -19,7 +19,7 @@ scene 640x480, focused 3, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 318x464: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
 view 3 320,0 320x464: "r@r: on main\nUntracked files (1)\n  b.txt\nUnstaged changes (1)\n  modified: a.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 62..62, padding 8 8
-decorations 3: vc-status.section 13..32 vc-status.section 41..61 vc-status.section 80..98
+decorations 3: vc-status.branch 8..12 vc-status.section 13..32 vc-status.file 35..40 vc-status.section 41..61 vc-status.change 64..72 vc-status.file 74..79 vc-status.section 80..98 vc-status.change 101..106 vc-status.file 108..113
 status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "5:1" +4, mode-line.secondary "71%" +4
 divider 318,0 2x464 in window-divider
 run search-bindings: ok
@@ -28,7 +28,7 @@ scene 640x480, focused 5, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 318x464: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
 view 3 320,0 320x464: "r@r: on main\nUntracked files (1)\n  b.txt\nUnstaged changes (1)\n  modified: a.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 62..62, padding 8 8
-decorations 3: vc-status.section 13..32 vc-status.section 41..61 vc-status.section 80..98
+decorations 3: vc-status.branch 8..12 vc-status.section 13..32 vc-status.file 35..40 vc-status.section 41..61 vc-status.change 64..72 vc-status.file 74..79 vc-status.section 80..98 vc-status.change 101..106 vc-status.file 108..113
 status 3 in mode-line.inactive: mode-line.inactive "*vc-status: r@r*" +4 | mode-line.inactive "vc-status" +4, mode-line.inactive "5:1" +4, mode-line.inactive "71%" +4
 view 5 0,352 640x112: "Version control\nStatus        Open            Remote\n  s  Stage      c  Commit       f  Fetch\n  u  Unstage    l  Log          F  Pull\n  x  Discard    w  Worktrees    P  Push\n  g  Refresh\n", scroll 0, selections 0..0, padding 8 0
 status 5 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*transient: vc-dispatch*" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
@@ -44,6 +44,6 @@ scene 640x480, focused 3, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 318x464: "one\ntwo\n", scroll 0, selections 0..0, padding 8 8
 status 0 in mode-line.inactive: mode-line.inactive "a.txt" +4, mode-line.inactive "@DIR@/r" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "Top" +4
 view 3 320,0 320x464: "r@r: on main\nUntracked files (1)\n  b.txt\nStaged changes (1)\n  added: a.txt\n", scroll 0, selections 41..41, padding 8 8
-decorations 3: vc-status.section 13..32 vc-status.section 41..59
+decorations 3: vc-status.branch 8..12 vc-status.section 13..32 vc-status.file 35..40 vc-status.section 41..59 vc-status.change 62..67 vc-status.file 69..74
 status 3 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*vc-status: r@r*" +4, mode-line.modified "●" +4 | mode-line.secondary "vc-status" +4, mode-line.secondary "4:1" +4, mode-line.secondary "80%" +4
 divider 318,0 2x464 in window-divider

@@ -13,8 +13,8 @@ does no I/O; the commands forward to it.
 ## The tree
 
 - **The head** is row 0, `<label>: on <branch>` or `<label>: detached`
-  (`headText`). With an upstream (`Input.upstream`) a second head row
-  follows (`upstreamText`): `Upstream: <name>, ahead <a>, behind <b>`, or
+  (`headRow`). With an upstream (`Input.upstream`) a second head row
+  follows (`upstreamRow`): `Upstream: <name>, ahead <a>, behind <b>`, or
   `Upstream: <name>, not found` when its commit is not there. A status with
   no files has one more row, `no changes`, whose node is the head too. A
   separate push remote, magit's push target, has no row.
@@ -123,11 +123,28 @@ commit section's heading and the head have none.
 
 ## Faces
 
-Each span covers its row's bytes, not its line feed: a heading, the Stashes
-heading and the commit sections' among them, takes `vc-status.section`
-(`sectionFace`), a hunk header `diff.hunk-header`
-(`hunkHeaderFace`), a removed line `diff.removed` and an added line
-`diff.added` (`removedFace`, `addedFace`, `VersionControl/Hunk.lean`).
+A row is made of pieces (`pieced`), each with a face or none, and carries a
+span over the bytes of each piece with a face, never its line feed; `render`
+moves a row's spans by the row's first byte. No span covers another, and
+the spans come in the order of the text.
+
+- **A whole row**: a heading, the Stashes heading and the commit sections'
+  among them, takes `vc-status.section` (`sectionFace`), the upstream's
+  name in `Unpulled from <name>` included; a hunk header `diff.hunk-header`
+  (`hunkHeaderFace`); a removed line `diff.removed` and an added line
+  `diff.added` (`removedFace`, `addedFace`, `VersionControl/Hunk.lean`).
+- **The head rows**: the branch on the head row takes `vc-status.branch`
+  (`branchFace`); the upstream's name on its row `vc-status.remote`
+  (`remoteFace`) when it is a remote's branch, and `vc-status.branch` when
+  it is local. The rest of both, a detached head and `no changes` take
+  none.
+- **A file row**: its change kind (`modified`, `renamed`, `both modified`
+  and the rest) takes `vc-status.change` (`changeFace`), and its path and a
+  rename's origin `vc-status.file` (`fileFace`); the indent, the `: ` and
+  `(from`, none.
+- **A commit or a stash row**: the short id, or `stash@{n}`, takes
+  `vc-status.hash` (`hashFace`), as `vc-log`'s and `vc-blame`'s short ids
+  do; the subject or the message, none.
 
 Pinned by `VersionControlTest.statusTreeChecks`.
 -/
@@ -138,6 +155,11 @@ namespace Editor.VersionControl
 commit sections and a review name it. -/
 def shortId (id : String) : String :=
   (id.take 8).toString
+
+/-- The face of a commit's short id (`shortId`) and of a stash's
+`stash@{n}`: drawn by the status buffer, `vc-log` and `vc-blame`. -/
+def hashFace : FaceName :=
+  ⟨"vc-status.hash"⟩
 
 /-- The name the command that expands and collapses the node on the
 cursor's row is registered under: the status buffer's `toggle`, whose
@@ -446,53 +468,108 @@ def sectionFace : FaceName :=
 def hunkHeaderFace : FaceName :=
   ⟨"diff.hunk-header"⟩
 
-/-- What is checked out, as the head line says it. -/
-def headText : Head → String
-  | .branch name => s!"on {name}"
-  | .detached => "detached"
+/-- The face of the branch on the head row, and of a local upstream's name. -/
+def branchFace : FaceName :=
+  ⟨"vc-status.branch"⟩
 
-/-- The upstream's head row ("The tree", in the module docs): its name and
+/-- The face of a remote upstream's name on the upstream's row. -/
+def remoteFace : FaceName :=
+  ⟨"vc-status.remote"⟩
+
+/-- The face of a file row's change kind. -/
+def changeFace : FaceName :=
+  ⟨"vc-status.change"⟩
+
+/-- The face of a file row's path, and of a rename's origin. -/
+def fileFace : FaceName :=
+  ⟨"vc-status.file"⟩
+
+/-- A row made of `pieces` ("Faces", in the module docs): their texts
+joined, and a span of each piece with a face over its bytes, counted from
+the row's start. -/
+def pieced (pieces : Array (String × Option FaceName)) : String × Array Decoration :=
+  pieces.foldl
+    (fun (text, spans) (piece, face) =>
+      let start := text.utf8ByteSize
+      (text ++ piece,
+        match face with
+        | some face =>
+          if piece.isEmpty then spans
+          else spans.push { start, stop := start + piece.utf8ByteSize, face }
+        | none => spans))
+    ("", #[])
+
+/-- The head row of the workspace labelled `label` ("The tree", in the
+module docs): what is checked out, the branch in `branchFace`. -/
+def headRow (label : String) : Head → String × Array Decoration
+  | .branch name => pieced #[(s!"{label}: on ", none), (name, some branchFace)]
+  | .detached => pieced #[(s!"{label}: detached", none)]
+
+/-- The upstream's head row ("The tree", in the module docs): its name, in
+`remoteFace` when it is a remote's branch and `branchFace` when local, and
 the ahead and behind counts, or that its commit is not found. -/
-def upstreamText (upstream : Upstream) : String :=
-  match upstream.divergence with
-  | some counts => s!"Upstream: {upstream.name}, ahead {counts.ahead}, behind {counts.behind}"
-  | none => s!"Upstream: {upstream.name}, not found"
+def upstreamRow (upstream : Upstream) : String × Array Decoration :=
+  let face := if upstream.remote.isSome then remoteFace else branchFace
+  let rest :=
+    match upstream.divergence with
+    | some counts => s!", ahead {counts.ahead}, behind {counts.behind}"
+    | none => ", not found"
+  pieced #[("Upstream: ", none), (upstream.name, some face), (rest, none)]
+
+/-- A row of the commit or stash `name` and its text `rest`, the name in
+`hashFace`. -/
+def hashRow (name rest : String) : String × Array Decoration :=
+  pieced #[("  ", none), (name, some hashFace), (s!" {rest}", none)]
+
+/-- A whole row in `face`. -/
+def wholeRow (text : String) (face : FaceName) : String × Array Decoration :=
+  pieced #[(text, some face)]
 
 /-- The rows of the commit section `part` of `entries`, the upstream's
 name `upstream` in its heading: none when `entries` is empty, else its
 heading, with its count but for Recent commits, and a row of each
 commit. -/
 def commitRows (upstream : String) (part : CommitSection) (entries : Array LogEntry) :
-    Array (String × Node × Option FaceName) :=
+    Array (String × Node × Array Decoration) :=
   if entries.isEmpty then #[]
   else
-    let heading :=
+    let title :=
       if part == .recent then part.heading upstream
       else s!"{part.heading upstream} ({entries.size})"
-    #[(heading, .commits part entries.size, some sectionFace)] ++
+    let (text, spans) := wholeRow title sectionFace
+    #[(text, .commits part entries.size, spans)] ++
       entries.zipIdx.map fun (entry, index) =>
-        (s!"  {shortId entry.id} {entry.authored.subject}", .commit part index entry, none)
+        let (text, spans) := hashRow (shortId entry.id) entry.authored.subject
+        (text, .commit part index entry, spans)
 
 /-- The rows of the Stashes section of `stashes`: none when there is none,
 else its heading with its count, then a row `stash@{i} <message>` of each
 stash. -/
-def stashRows (stashes : Array Stash) : Array (String × Node × Option FaceName) :=
+def stashRows (stashes : Array Stash) : Array (String × Node × Array Decoration) :=
   if stashes.isEmpty then #[]
   else
-    #[(s!"Stashes ({stashes.size})", .stashes stashes.size, some sectionFace)] ++
+    let (text, spans) := wholeRow s!"Stashes ({stashes.size})" sectionFace
+    #[(text, .stashes stashes.size, spans)] ++
       stashes.zipIdx.map fun (stash, index) =>
-        (s!"  stash@\{{index}} {stash.message}", .stash index stash, none)
+        let (text, spans) := hashRow s!"stash@\{{index}}" stash.message
+        (text, .stash index stash, spans)
 
-/-- The row of `file` in the section `kind` ("The tree", in the module
-docs). -/
-def fileRow (kind : SectionKind) (file : FileStatus) : String :=
+/-- The row of `file` in the section `kind` ("The tree" and "Faces", in the
+module docs): its change kind in `changeFace`, its path and a rename's
+origin in `fileFace`. -/
+def fileRow (kind : SectionKind) (file : FileStatus) : String × Array Decoration :=
+  let path := (file.path, some fileFace)
+  let changed (word : String) := pieced #[("  ", none), (word, some changeFace), (": ", none), path]
   match kind, file.state with
   | .unstaged, .changed _ (some change) | .unstaged, .renamed _ (some change) =>
-    s!"  {change.describe}: {file.path}"
-  | .staged, .changed (some change) _ => s!"  {change.describe}: {file.path}"
-  | .staged, .renamed origin _ => s!"  renamed: {file.path} (from {origin})"
-  | .unmerged, .conflicted how => s!"  {how.describe}: {file.path}"
-  | _, _ => s!"  {file.path}"
+    changed change.describe
+  | .staged, .changed (some change) _ => changed change.describe
+  | .staged, .renamed origin _ =>
+    pieced
+      #[("  ", none), ("renamed", some changeFace), (": ", none), path, (" (from ", none),
+        (origin, some fileFace), (")", none)]
+  | .unmerged, .conflicted how => changed how.describe
+  | _, _ => pieced #[("  ", none), path]
 
 /-- The header row of `hunk` ("The tree", in the module docs). -/
 def hunkHeader (hunk : LineHunk) : String :=
@@ -510,29 +587,33 @@ def lineRows (hunk : LineHunk) : Array (String × Option FaceName) :=
     hunk.added.map (row "+" (some addedFace)) ++
     hunk.after.map (row " " none)
 
-/-- The rows `input` draws, each with its node and the face it takes. -/
-def rows (input : Input) : Array (String × Node × Option FaceName) :=
+/-- The rows `input` draws, each with its node and its spans, counted from
+the row's start ("Faces", in the module docs). -/
+def rows (input : Input) : Array (String × Node × Array Decoration) :=
   Id.run do
-    let mut rows :=
-      #[(s!"{input.label}: {headText input.head}", Node.head, (none : Option FaceName))]
+    let (headText, headSpans) := headRow input.label input.head
+    let mut rows := #[(headText, Node.head, headSpans)]
     if let some upstream := input.upstream then
-      rows := rows.push (upstreamText upstream, .head, none)
+      let (text, spans) := upstreamRow upstream
+      rows := rows.push (text, .head, spans)
     if input.files.isEmpty then
-      rows := rows.push ("no changes", .head, none)
+      rows := rows.push ("no changes", .head, #[])
     for (kind, files) in sectionsOf input.files do
-      rows :=
-        rows.push (s!"{kind.heading} ({files.size})", .section kind files.size, some sectionFace)
+      let (text, spans) := wholeRow s!"{kind.heading} ({files.size})" sectionFace
+      rows := rows.push (text, .section kind files.size, spans)
       if input.folds.isOpen (.section kind) then
         for file in files do
-          rows := rows.push (fileRow kind file, .file kind file, none)
+          let (text, spans) := fileRow kind file
+          rows := rows.push (text, .file kind file, spans)
           if input.folds.isOpen (.file kind file.path) then
             let hunks := ((input.diffs.find? kind file.path).getD #[]).map (·.hunk)
             for ((hunk, anchor), index) in (hunks.zip (hunkAnchors kind hunks)).zipIdx do
-              rows :=
-                rows.push (hunkHeader hunk, .hunk kind file index anchor hunk, some hunkHeaderFace)
+              let (text, spans) := wholeRow (hunkHeader hunk) hunkHeaderFace
+              rows := rows.push (text, .hunk kind file index anchor hunk, spans)
               if input.folds.isOpen (.hunk kind file.path anchor) then
-                for ((text, face), row) in (lineRows hunk).zipIdx do
-                  rows := rows.push (text, .line kind file index row, face)
+                for ((line, face), row) in (lineRows hunk).zipIdx do
+                  let (text, spans) := pieced #[(line, face)]
+                  rows := rows.push (text, .line kind file index row, spans)
     rows := rows ++ stashRows input.stashes
     if let some upstream := input.upstream then
       rows := rows ++ commitRows upstream.name .unpulled input.unpulled
@@ -547,10 +628,13 @@ def render (input : Input) : Rendered :=
     let mut text := ""
     let mut nodes := #[]
     let mut spans := #[]
-    for (row, node, face) in rows input do
+    for (row, node, rowSpans) in rows input do
       let start := text.utf8ByteSize
-      if let some face := face then
-        spans := spans.push { start, stop := start + row.utf8ByteSize, face }
+      spans :=
+        spans ++
+          rowSpans.map fun span =>
+            { span with
+              start := start + span.start, stop := start + span.stop }
       text := text ++ row ++ "\n"
       nodes := nodes.push node
     return { text, nodes, spans }

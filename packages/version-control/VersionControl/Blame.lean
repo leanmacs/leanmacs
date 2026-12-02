@@ -31,6 +31,8 @@ Pure, and tested on values (`BlameView`):
   widest author of the view, the author time's date in UTC (`dayOf`,
   `VersionControl/Views.lean`), a bar, and the line without its line
   feed.
+- **The faces**: each row's short id is drawn in `vc-status.hash`
+  (`hashFace`, `BlameView.spans`), as the status buffer's; the rest, none.
 - **The commit on a row** is its line's (`BlameView.idAt`); past the last
   row there is none.
 
@@ -111,17 +113,30 @@ def authorWidth : Nat :=
 def padded (text : String) (width : Nat) : String :=
   text ++ String.ofList (List.replicate (width - text.length) ' ')
 
-/-- The text of `blame`, each row ended by a line feed ("The view", in the
+/-- The rows of `blame`, each ended by a line feed ("The view", in the
 module docs). -/
-def render (blame : Blame) : String :=
+def rows (blame : Blame) : Array String :=
   let authoredOf (id : String) : Option Authored := (blame.commits.find? (·.1 == id)).map (·.2)
   let authorOf (id : String) : String :=
     (((authoredOf id).map (·.author)).getD "").take authorWidth |>.toString
   let widest := blame.lines.foldl (fun widest line => max widest (authorOf line.id).length) 0
-  String.join
-    (blame.lines.toList.map fun line =>
-      let time := ((authoredOf line.id).map (·.time)).getD 0
-      s!"{shortId line.id} {padded (authorOf line.id) widest} {dayOf time} | {line.text}\n")
+  blame.lines.map fun line =>
+    let time := ((authoredOf line.id).map (·.time)).getD 0
+    s!"{shortId line.id} {padded (authorOf line.id) widest} {dayOf time} | {line.text}\n"
+
+/-- The text of `blame`, each row ended by a line feed ("The view", in the
+module docs). -/
+def render (blame : Blame) : String :=
+  String.join (rows blame).toList
+
+/-- The spans of `blame` ("The view", in the module docs): each row's short
+id in `hashFace`, at the row's start. -/
+def spans (blame : Blame) : Array Decoration :=
+  ((blame.lines.zip (rows blame)).foldl
+      (fun (spans, start) (line, row) =>
+        (spans.push { start, stop := start + (shortId line.id).utf8ByteSize, face := hashFace },
+          start + row.utf8ByteSize))
+      ((#[] : Array Decoration), 0)).1
 
 /-- The commit on row `row` of a blame of the lines whose commits are `ids`;
 none past the last. -/
@@ -213,6 +228,7 @@ def blameShown (order : BlameOrder) (reply : Except Error (Option Blame)) : Edit
       readOnlyBufferOf s!"*{blameName}: {order.path}@{order.revision}*" (BlameView.render blame)
           (.local order.root) | return
     discard <| id.setMajorMode blameModeName
+    discard <| id.setSpans (BlameView.spans blame)
     let record : BlameRecord :=
       { root := order.root.toString, revision := order.revision, path := order.path
         ids := blame.lines.map (·.id) }

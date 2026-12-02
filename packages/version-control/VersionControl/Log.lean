@@ -33,6 +33,8 @@ Pure, and tested on values (`LogView`):
 - **The limit**: the read asks for `Log.limit` (256) commits and one more;
   when the one more is there, the first `Log.limit` are shown and a last
   row says `more commits past <limit>`.
+- **The faces**: each commit row's short id is drawn in `vc-status.hash`
+  (`hashFace`, `LogView.spans`), as the status buffer's; the rest, none.
 - **The commit on a row** is the shown one before it: row r ≥ 1 is commit
   r - 1 (`LogView.entryAt`); the head row, the last row and past it are
   none.
@@ -119,6 +121,11 @@ def line (entry : LogEntry) : String :=
 def shown (entries : Array LogEntry) (limit : Nat := Log.limit) : Array LogEntry :=
   entries.extract 0 limit
 
+/-- The head row of the log of `revision` in the workspace labelled
+`label`. -/
+def headRow (label revision : String) : String :=
+  s!"{label}: log of {revision}"
+
 /-- The text of the log of `revision` in the workspace labelled `label`,
 each row ended by a line feed ("The view", in the module docs). -/
 def render (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
@@ -128,7 +135,19 @@ def render (label revision : String) (entries : Array LogEntry) (limit : Nat := 
     else
       (shown entries limit).map line ++
         if entries.size > limit then #[s!"more commits past {limit}"] else #[]
-  String.join ((#[s!"{label}: log of {revision}"] ++ rows).toList.map (· ++ "\n"))
+  String.join ((#[headRow label revision] ++ rows).toList.map (· ++ "\n"))
+
+/-- The spans of the log of `revision` in the workspace labelled `label`
+("The view", in the module docs): each shown commit's short id in
+`hashFace`, at its row's start. -/
+def spans (label revision : String) (entries : Array LogEntry) (limit : Nat := Log.limit) :
+    Array Decoration :=
+  let first := (headRow label revision).utf8ByteSize + 1
+  ((shown entries limit).foldl
+      (fun (spans, start) entry =>
+        (spans.push { start, stop := start + (shortId entry.id).utf8ByteSize, face := hashFace },
+          start + (line entry).utf8ByteSize + 1))
+      ((#[] : Array Decoration), first)).1
 
 /-- The commit on row `row` of a log showing the commits `ids`: none on the
 head row, or past the last. -/
@@ -246,6 +265,7 @@ def logShown (order : LogOrder) (reply : Except Error (Array LogEntry)) : Editor
         let some id ← readOnlyBufferOf name content (.local order.root) | return
         discard <| id.setMajorMode logModeName
         pure id
+    discard <| id.setSpans (LogView.spans order.label order.revision entries)
     discard <| id.setValue LogRecord.localName record.encode
     if order.shows then
       displayFor id order.view logName

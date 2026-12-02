@@ -149,6 +149,11 @@ a later definition's set attributes are over an earlier one's
 | `diff.changed` | fg lemon | + fg modified | syntax-variables `@syntax-color-modified` |
 | `diff.hunk-header` | mint on lineHighlight | the same | Not covered: shared mapping kept |
 | `vc-status.section` | foreground, bold | the same | Not covered: shared mapping kept |
+| `vc-status.branch` | renamed, bold | the same | Not covered: shared mapping kept |
+| `vc-status.remote` | added | the same | Not covered: shared mapping kept |
+| `vc-status.hash` | lavender | the same | Not covered: shared mapping kept |
+| `vc-status.change` | lemon | the same | Not covered: shared mapping kept |
+| `vc-status.file` | mint | the same | Not covered: shared mapping kept |
 | `gutter` | lavender on lineHighlight | + foreground on background | syntax-variables gutter colours; base.less l.8–11 |
 | `search-match` | background on lemon | the same | Atom marks it with a border: shared mapping kept |
 | `review-unexamined` | peach single underline | the same | Not covered: shared mapping kept |

@@ -49,7 +49,10 @@ def fairyFlossChoices (c : ShippedThemes.FairyFloss.Colours) :
       ("syntax.string", some c.yellow, none), ("syntax.tag", some c.pink, none),
       ("syntax.type", some c.mint, none), ("syntax.variable", some c.foreground, none),
       ("diff.added", some c.added, none), ("diff.removed", some c.removed, none),
-      ("diff.changed", some c.modified, none), ("gutter", some c.foreground, some c.background),
+      ("diff.changed", some c.modified, none), ("vc-status.branch", some c.renamed, none),
+      ("vc-status.remote", some c.added, none), ("vc-status.hash", some c.lavender, none),
+      ("vc-status.change", some c.lemon, none), ("vc-status.file", some c.mint, none),
+      ("gutter", some c.foreground, some c.background),
       ("search-match", some c.background, some c.lemon), ("review-unexamined", none, none),
       ("block-header", some c.foreground, some c.lineHighlight),
       ("compilation.error", some c.removed, none), ("compilation.warning", some c.peach, none),
@@ -74,8 +77,8 @@ def fairyFlossChosen (theme : Theme) (c : ShippedThemes.FairyFloss.Colours) : Bo
     (badgeFaces ++
           ["mode-line.buffer", "minibuffer.prompt", "block-header", "compilation.error",
             "compilation.warning", "compilation.note", "diagnostic-mark.error",
-            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong",
-            "text.table-header"] ++
+            "diagnostic-mark.warning", "diagnostic-mark.info", "text.strong", "text.table-header",
+            "vc-status.branch"] ++
           markupHeadings).all
       (fun name => (face name).weight == some 700) &&
     markupKept face &&

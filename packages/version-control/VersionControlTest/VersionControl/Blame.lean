@@ -43,6 +43,15 @@ def blameViewChecks : List Check :=
                 "01234567 a                2026-01-01 | 3\n" &&
             BlameView.render {} == "" },
     { name :=
+        "a blame's rows draw their short id in vc-status.hash at each row's start, F's 1 byte and the others 8; an empty blame draws none"
+      run :=
+        pure <|
+          BlameView.spans blamed ==
+              #[{ start := 0, stop := 8, face := hashFace },
+                { start := 41, stop := 42, face := hashFace },
+                { start := 75, stop := 83, face := hashFace }] &&
+            BlameView.spans {} == #[] },
+    { name :=
         "the commit on a row is its line's, none past the last; a record decodes to what it encodes"
       run :=
         pure <|
@@ -58,7 +67,7 @@ loop's driver over the editor's models and the version-control interface's
 model (`Model.readHandler`). -/
 def blameBufferChecks : List Check :=
   [{  name :=
-        "criterion 3 on the models: vc-blame in a.txt opens *vc-blame: a.txt@HEAD*, read-only, in vc-blame, focused, one row per line naming the commit that last changed it and its author: the changed line's row F and b, the others B or head and a"
+        "criterion 3 on the models: vc-blame in a.txt opens *vc-blame: a.txt@HEAD*, read-only, in vc-blame, focused, one row per line naming the commit that last changed it and its author: the changed line's row F and b, the others B or head and a, each short id in vc-status.hash"
       run :=
         pure <|
           match logOpened with
@@ -74,7 +83,12 @@ def blameBufferChecks : List Check :=
                   some
                     ("B a 2026-01-01 | 1\n" ++ "F b 2026-01-02 | the second line, changed\n" ++
                       "B a 2026-01-01 | 3\n" ++
-                      "head a 2026-01-01 | 4\n") },
+                      "head a 2026-01-01 | 4\n") &&
+                shown.buffer.spans ==
+                  #[{ start := 0, stop := 1, face := hashFace },
+                    { start := 19, stop := 20, face := hashFace },
+                    { start := 61, stop := 62, face := hashFace },
+                    { start := 80, stop := 84, face := hashFace }] },
     { name :=
         "vc-blame-visit on a row opens the review of that row's commit, its hunks against its first parent"
       run :=

@@ -110,7 +110,8 @@ the core's list).
 - `statusTreeChecks`: the status buffer's tree
   (`VersionControl/StatusTree.lean`), on values: the sections and their
   rows, the node of every row, the hunk headers and anchors, the spans,
-  the folds and their pruning, `toggle`, and the next, previous and parent
+  whole rows' and those within a row (the branch, the upstream's name, a
+  commit's or stash's hash, a file's change kind and path), the folds and their pruning, `toggle`, and the next, previous and parent
   rows from every row; the Recent commits section, the upstream's head
   row and the Unpulled and Unpushed sections, and the Stashes section, its
   rows, stops and parent, drawn before the commit sections;
@@ -265,8 +266,8 @@ the core's list).
   `blameBufferChecks`: the log buffer (`VersionControl/Log.lean`)
   and the blame view (`VersionControl/Blame.lean`), their pure views
   on values and their commands on that driver, their reads over the
-  interface's model: what each lists, with each commit's author, and the
-  review a row's visit opens;
+  interface's model: what each lists, with each commit's author, the
+  short ids' spans in the hash face, and the review a row's visit opens;
 - `fixtureSupportChecks`: the package's fixture support
   (`VersionControlTest/FixtureSupport.lean`), pure: the fixture
   `vc-dispatch`'s setup, its directory and seeds, and its git, which

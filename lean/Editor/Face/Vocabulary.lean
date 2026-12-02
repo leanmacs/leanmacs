@@ -46,7 +46,11 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   the status buffer's section headings, hunk headers and added and removed
   lines (`vc-status.section`, `diff.hunk-header`, `diff.added`,
   `diff.removed`; `packages/version-control/VersionControl/StatusTree.lean`),
-  the last two also the gutter's marks, and the commit message buffer's
+  the last two also the gutter's marks, the spans inside its rows (the
+  branch, `vc-status.branch`; a remote upstream, `vc-status.remote`; a
+  commit's short id or a stash's name, `vc-status.hash`, also drawn by
+  `vc-log` and `vc-blame`; a file's change kind, `vc-status.change`; and its
+  path, `vc-status.file`), and the commit message buffer's
   `#` lines (`syntax.comment`, also a syntax capture's;
   `packages/version-control/VersionControl/Commit.lean`).
 - **The markup faces** (`markupEntries`), a group of their own beside
@@ -320,6 +324,21 @@ def vocabulary : Array Entry :=
       { name := ⟨"vc-status.section"⟩
         meaning :=
           "A section heading of the status buffer, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
+      { name := ⟨"vc-status.branch"⟩
+        meaning :=
+          "The branch name on the status buffer's head row, and a local upstream's name, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
+      { name := ⟨"vc-status.remote"⟩
+        meaning :=
+          "The upstream's name on the status buffer's upstream row when it is a remote's branch, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
+      { name := ⟨"vc-status.hash"⟩
+        meaning :=
+          "A commit's short id or a stash's `stash@{n}`, a span the status buffer, `vc-log` and `vc-blame` set (`packages/version-control/VersionControl/StatusTree.lean`, `hashFace`)." },
+      { name := ⟨"vc-status.change"⟩
+        meaning :=
+          "A file row's change kind in the status buffer, such as `modified` or `both modified`, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
+      { name := ⟨"vc-status.file"⟩
+        meaning :=
+          "A file row's path in the status buffer, and a rename's origin, a span the status buffer sets (`packages/version-control/VersionControl/StatusTree.lean`)." },
       { name := ⟨"gutter"⟩
         meaning :=
           "The gutter beside a view's text, and its line numbers and marks: declared ahead." },

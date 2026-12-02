@@ -65,6 +65,15 @@ def shippedThemesChecks : List Check :=
               ["diagnostic-mark.error", "diagnostic-mark.warning", "diagnostic-mark.info"].all
                 fun name =>
                 (named.theme.find? (·.name == ⟨name⟩)).any (·.face.foreground.isSome)) },
+    { name :=
+        "every theme of shipped-themes gives the status buffer's row faces (vc-status.branch, .remote, .hash, .change, .file) a foreground, each different from the others and from the default's"
+      run :=
+        let names := ["branch", "remote", "hash", "change", "file"].map ("vc-status." ++ ·)
+        pure
+          (ShippedThemes.themes.all fun named =>
+            let inks := names.filterMap fun name => (named.theme.merged ⟨name⟩).foreground
+            let all := inks ++ ((named.theme.merged ⟨"default"⟩).foreground.toList)
+            inks.length == names.length && all.eraseDups.length == all.length) },
     { name := "every theme of shipped-themes defines the tab bar's faces"
       run :=
         pure

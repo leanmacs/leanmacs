@@ -355,7 +355,10 @@ italic; its tool output (`agent.tool-output`) sets the monospace family and
 nothing else, so a tool's output stays monospace whatever it is drawn
 over. A diff's added lines are green, its removed lines red, its changed
 text yellow, and its header (`diff.header`, the path) bold in the strong
-ink. The markup faces (`text.`): a
+ink. The status buffer's row faces (`vc-status.`), as magit's: the branch
+bold in blue, a remote upstream green, a commit hash faint, a file's change
+kind yellow, as a diff's changed text, and its path cyan. The markup faces
+(`text.`): a
 heading is bold in blue, levels 1 to 3 at 24, 20 and 18 points and the rest
 at the default's size; emphasis is italic and strong bold; a code span is
 green and a code block on raised, each in the monospace family
@@ -439,7 +442,10 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "diff.added" palette.green, ink "diff.removed" palette.red,
       ink "diff.changed" palette.yellow, bold "diff.header" palette.strong,
       on "diff.hunk-header" palette.cyan palette.raised, bold "vc-status.section" palette.strong,
-      on "gutter" palette.faint palette.raised, on "search-match" palette.paper palette.yellow,
+      bold "vc-status.branch" palette.blue, ink "vc-status.remote" palette.green,
+      ink "vc-status.hash" palette.faint, ink "vc-status.change" palette.yellow,
+      ink "vc-status.file" palette.cyan, on "gutter" palette.faint palette.raised,
+      on "search-match" palette.paper palette.yellow,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },
       defined "working-set-drifted" { foreground := some palette.faint, slant := some .italic },

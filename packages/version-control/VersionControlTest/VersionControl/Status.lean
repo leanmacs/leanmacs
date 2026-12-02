@@ -465,7 +465,7 @@ def statusBufferChecks : List Check :=
                 ("^", VersionControl.parentName), ("?", VersionControl.dispatchName)] &&
             VersionControl.mode.problems == [] },
     { name :=
-        "the status buffer's spans, once a staged file is expanded, are the tree's spans of the record it shows"
+        "the status buffer's spans, once a staged file is expanded, are the tree's spans of the record it shows, 20 of them: 8 whole rows (5 headings, a hunk header, a removed and an added line), the branch, 4 change kinds (unstaged, renamed, staged, unmerged), 6 paths (untracked, unstaged, the rename's path and origin, staged, unmerged) and the Recent commit's hash"
       run :=
         pure <|
           match statusDriver with
@@ -475,9 +475,17 @@ def statusBufferChecks : List Check :=
               settledAfter (settledAfter (settledAfter driver "C-o a") "C-v s") "C-v 7 C-v t"
             let record := statusRecordOf opened
             let spans := (VersionControl.StatusTree.render (record.input "r@main")).spans
+            let count (face : String) := (spans.filter (·.face == ⟨face⟩)).size
             namedText opened statusBufferName == some criterionStagedText &&
               spansOf opened statusBufferName == some spans &&
-              spans.size == 8 },
+              spans.size == 20 &&
+              count "vc-status.section" + count "diff.hunk-header" + count "diff.removed" +
+                  count "diff.added" ==
+                8 &&
+              count "vc-status.branch" == 1 &&
+              count "vc-status.change" == 4 &&
+              count "vc-status.file" == 6 &&
+              count "vc-status.hash" == 1 },
     { name :=
         "criterion 1 on the driver: stage on the Unstaged changes heading runs git add --all -- with each file of the section"
       run :=

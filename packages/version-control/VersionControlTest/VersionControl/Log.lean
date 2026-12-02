@@ -54,6 +54,16 @@ def logViewChecks : List Check :=
                 "more commits past 1\n" &&
             (LogView.shown entries 1).map (·.id) == #["0123456789abcdef"] },
     { name :=
+        "a log's commit rows draw their short id in vc-status.hash, in bytes (Bé Two makes row 1 one byte longer than its characters); the head row, no commits and more commits past <n> draw none"
+      run :=
+        pure <|
+          LogView.spans "r@main" "feature" entries ==
+              #[{ start := 23, stop := 31, face := hashFace },
+                { start := 64, stop := 72, face := hashFace }] &&
+            LogView.spans "r@main" "x" #[] == #[] &&
+            LogView.spans "r@main" "feature" entries 1 ==
+              #[{ start := 23, stop := 31, face := hashFace }] },
+    { name :=
         "the commit on a row is the shown one before it: none on the head row or past the last"
       run :=
         pure <|
@@ -75,7 +85,7 @@ loop's driver over the editor's models and the version-control interface's
 model (`Model.readHandler`). -/
 def logBufferChecks : List Check :=
   [{  name :=
-        "criterion 1 on the models: vc-log feature opens *vc-log: r@main feature*, read-only, in vc-log, focused, listing feature's commits newest first, each with its author: F by b, then B by a"
+        "criterion 1 on the models: vc-log feature opens *vc-log: r@main feature*, read-only, in vc-log, focused, listing feature's commits newest first, each with its author: F by b, then B by a, each short id in vc-status.hash"
       run :=
         pure <|
           match logOpened with
@@ -88,9 +98,12 @@ def logBufferChecks : List Check :=
               shown.buffer.name == "*vc-log: r@main feature*" && shown.buffer.readOnly &&
                 shown.buffer.major == some logModeName &&
                 shown.text ==
-                  some "r@main: log of feature\nF 2026-01-02 F (b)\nB 2026-01-01 B (a)\n" },
+                  some "r@main: log of feature\nF 2026-01-02 F (b)\nB 2026-01-01 B (a)\n" &&
+                shown.buffer.spans ==
+                  #[{ start := 23, stop := 24, face := hashFace },
+                    { start := 42, stop := 43, face := hashFace }] },
     { name :=
-        "vc-log with no text logs HEAD along first parents, the merge once; vc-log-refresh reads it again into the same buffer and keeps the cursor's row"
+        "vc-log with no text logs HEAD along first parents, the merge once, each short id in vc-status.hash; vc-log-refresh reads it again into the same buffer, with the same spans, and keeps the cursor's row"
       run :=
         pure <|
           match logOpened with
@@ -105,7 +118,11 @@ def logBufferChecks : List Check :=
             (focusedShowing logged).bind (·.text) == some text &&
               (focusedShowing refreshed).bind (·.text) == some text &&
               (focusedShowing refreshed).map (·.id) == (focusedShowing logged).map (·.id) &&
-              (focusedShowing refreshed).bind cursorRowOf == some 3 },
+              (focusedShowing refreshed).bind cursorRowOf == some 3 &&
+              ((focusedShowing logged).map (·.buffer.spans.map (·.face))) ==
+                some #[hashFace, hashFace, hashFace, hashFace] &&
+              (focusedShowing refreshed).map (·.buffer.spans) ==
+                (focusedShowing logged).map (·.buffer.spans) },
     { name :=
         "criterion 2 on the models: vc-log-visit on a commit's row opens that commit's change as a review buffer, its hunks against its first parent alone, its new side read-only buffers of the commit, no round written and revert refused; a merge's row shows its change against its first parent, and the root commit's row its files added"
       run :=

@@ -1833,7 +1833,9 @@ tool call's diff (`diff.header` over its path, `diff.removed` and
 agent-chat-interface phase 3; version control's gutter marks draw
 `diff.added`, `diff.removed` and `diff.changed`, and its status buffer's
 hunk lines `diff.added` and `diff.removed`, beside the status buffer's own
-`vc-status.section` and `diff.hunk-header`,
+`vc-status.section` and `diff.hunk-header` and the spans inside its rows,
+`vc-status.branch`, `.remote`, `.hash`, `.change` and `.file`, the hash
+also drawn by `vc-log` and `vc-blame`,
 [version-control.md](version-control.md), "The status buffer"); a language
 server's diagnostics by severity, their
 underlines (`diagnostic-error` and `diagnostic-warning` curly,

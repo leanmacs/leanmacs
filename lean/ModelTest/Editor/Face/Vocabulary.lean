@@ -120,6 +120,23 @@ def faceVocabularyChecks : List Check :=
           (names.all Face.vocabularyNames.contains &&
             names.all fun name => Theme.builtin.any (·.name == name)) },
     { name :=
+        "the vocabulary lists the status buffer's row faces, vc-status.branch, .remote, .hash, .change and .file, each citing the status tree, and the built-in theme defines each once: the branch bold in blue, the remote green, the hash faint, the change yellow and the file cyan"
+      run :=
+        let palette := Palette.placeholder
+        let expected : List (String × Face) :=
+          [("vc-status.branch", { foreground := some palette.blue, weight := some 700 }),
+            ("vc-status.remote", { foreground := some palette.green }),
+            ("vc-status.hash", { foreground := some palette.faint }),
+            ("vc-status.change", { foreground := some palette.yellow }),
+            ("vc-status.file", { foreground := some palette.cyan })]
+        pure
+          (expected.all fun (name, face) =>
+            (Face.vocabulary.any fun entry =>
+                entry.name == ⟨name⟩ &&
+                  entry.meaning.contains
+                    "packages/version-control/VersionControl/StatusTree.lean") &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face]) },
+    { name :=
         "the vocabulary lists the markup faces: a heading face for each level 1 to 6, emphasis, strong, code span, code block, link, quote, list marker, table header, and the prose face"
       run :=
         let headings := (List.range 6).map fun level => s!"text.heading.{level + 1}"
