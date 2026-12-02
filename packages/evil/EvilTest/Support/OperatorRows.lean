@@ -249,9 +249,10 @@ so what they leave follows from what `y` left:
   goes by words (`wordSpans`), which a refill keeps in order: on a word's
   character, on the same character of the same word; on a blank or line
   feed after a word, on the space after that word in the refilled rows when
-  one follows it on its line, else on the word's last character; on a
-  blank before any word, at the same row and column, since all before it
-  is blank rows and the indent of a paragraph's first row.
+  one follows it on its line, else on the word's last character; in the
+  indent of a paragraph's first row (the stretch's first, or one after a
+  blank row), which the refill keeps, as far before that paragraph's first
+  word as it was, whatever words come before it.
 - **The filter operator** changes no text: the cursor goes to the first
   row's start, and the ex line's prompt holds the rows' range and `!`
   (`Evil.filterRange`). The echo area says nothing: the ex line opened
@@ -341,7 +342,13 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
                   -- On a word: the same character of the same word.
                   start + (newWords.getD word (0, 0)).1 + (offset - (oldWords.getD word (0, 0)).1)
                 | none =>
-                  if wordsBefore == 0 then start + rowStart rows barRow + column
+                  -- In the indent of a paragraph's first row, the
+                  -- stretch's first or one after a blank row: as far
+                  -- before the paragraph's first word as it was.
+                  let opens := barRow == 0 || blankRow (oldRows.getD (barRow - 1) "")
+                  if opens && column < blanks (oldRows.getD barRow "") then
+                    start + (newWords.getD wordsBefore (0, 0)).1 -
+                      ((oldWords.getD wordsBefore (0, 0)).1 - offset)
                   else
                     let (first, length) := newWords.getD (wordsBefore - 1) (0, 0)
                     if new.getD (first + length) '\n' == ' ' then start + first + length

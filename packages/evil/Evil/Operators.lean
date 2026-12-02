@@ -343,11 +343,16 @@ none.
   a blank row among them, on the same column of that row, since a fill
   keeps each blank row as it is and makes no row blank;
   elsewhere inside them, on the character with as many characters a fill
-  keeps before it, since a fill changes only blanks and line breaks. On a
-  blank of a row with words it stays on that row: before any word, where
-  it was, in the indent the fill keeps; after a word, on the space the fill
-  leaves after it, or on the word's last character when the word ends its
-  line.
+  keeps before it, since a fill changes only blanks and line breaks. In the
+  indent of a paragraph's first row (the rows' first, or one after a blank
+  row), which the fill keeps, it stays on the same column of the row that
+  paragraph starts on, whatever paragraphs come before it. On any other
+  blank of a row with words, or its line break, it goes after the word
+  before it: on the space the fill leaves after that word, or on the word's
+  last character when the word ends its line; so on trailing blanks and
+  between words it stays on its row, and in the indent of a paragraph's
+  later row, which the fill removes, it goes to the row the word before it
+  ends on.
 - **The edit is made only when the text changed**, and it carries the
   selection from before the command, so one `u` gives back the text and
   the cursor. No register is read or written: a register named before the
@@ -800,15 +805,17 @@ length. Inside it, on the row of `old` (`textRows`) the head is on:
   makes no row blank.
 - **On a kept character**, on the kept character of `new` with as many
   before it, which is that character.
-- **On a blank or the line break of a row with words, with no kept
-  character before it**, on the same column of the same row: all before
-  it is blank rows and the indent of the first row of a paragraph, which
-  the fill keeps.
-- **On a blank or the line break of a row with words, after a kept
-  character**, on the blank after that character in `new` when there is
-  one, the space the fill leaves between it and the next word on its line;
-  otherwise, the character ending its line, on that character, so it stays
-  on its row.
+- **In the indent of a paragraph's first row**, the leading blanks of the
+  range's first row or of a row with words after a blank row, on the same
+  column of the row that paragraph starts on in `new`, as far before its
+  first word as it was, whatever paragraphs come before it: the fill keeps
+  each paragraph's indent.
+- **On any other blank or the line break of a row with words**, which
+  comes after a kept character (trailing blanks, blanks between words, the
+  indent of a paragraph's later row), on the blank after that character in
+  `new` when there is one, the space the fill leaves between it and the
+  next word on its line; otherwise, the character ending its line, on that
+  character, so it stays on its row.
 
 A row or a kept character `new` does not have, which a fill never leaves,
 keeps the head where it was. -/
@@ -840,10 +847,15 @@ def keptHead (head start : Nat) (old new : String) : Nat :=
           | some (at_, _) => start + at_
           | none => head
         else
-          if seen == 0 then
-            match newRows[row]? with
-            | some (newStart, _) => start + newStart + column
-            | none => head
+          -- A paragraph's first row: the range's first, or one after a
+          -- blank row.
+          let opens := row == 0 || blanksOnly (oldRows.getD (row - 1) (0, "")).2
+          if opens && column < (content.takeWhile isBlankChar).utf8ByteSize then
+            -- In the indent the fill keeps: as far before the paragraph's
+            -- first word as it was.
+            match oldKept[seen]?, newKept[seen]? with
+            | some (oldAt, _), some (newAt, _) => start + newAt - (oldAt - offset)
+            | _, _ => head
           else
             match newKept[seen - 1]? with
             | some (at_, char) =>

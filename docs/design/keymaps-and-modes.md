@@ -3263,10 +3263,15 @@ commands"):
   first non-blank of the last refilled row (evil's `evil-fill-and-move`);
   `gw` leaves it on the character it was on (`evil-fill`'s
   `save-excursion`), and one on a blank row on the same column of that
-  row, which the fill keeps as it is; one on a blank of a row with words
-  stays on its row, in the indent where it was, on the space the fill
-  leaves after the word before it, or on that word's last character when
-  the word ends its line. `gqq`, `gqgq`, `gwgw` and their counts are the doubled
+  row, which the fill keeps as it is; one in the indent of any
+  paragraph's first row (the range's first, or one after a blank row),
+  which the fill keeps, on the same column of the row that paragraph
+  starts on; one on any other blank of a row with words, or its line
+  break, on the space the fill leaves after the word before it, or on
+  that word's last character when the word ends its line, so trailing
+  blanks and blanks between words stay on their row, and the indent of a
+  paragraph's later row, which the fill removes, goes to the row that
+  word ends on. `gqq`, `gqgq`, `gwgw` and their counts are the doubled
   forms; `q` is the second key of `gqq` through a pending-only table,
   `formatOperators`.
 - **`!` opens the ex line to filter lines** (`Evil.filter`, the operator

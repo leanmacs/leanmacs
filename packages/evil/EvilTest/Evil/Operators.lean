@@ -1540,6 +1540,22 @@ def evilFormatChecks : List Check :=
             .rests "ab| \ncd" "g w j" "ab| cd" asItWas, .rests "ab\n|  cd" "g w k" "ab| cd" asItWas,
             .rests "  |  ab\ncd" "g w j" "  |  ab cd" asItWas] },
     { name :=
+        "g w leaves a cursor in the indent of a later paragraph's first row where it was, on that row, after a paragraph before it is refilled into fewer rows: by key, on spaces and on a tab, and by keptHead on the row after a blank row with the paragraph refilled too; and each other head position lands as the module docs say: in the indent of a paragraph's non-first row, which the fill removes, on the space after the word before it or on that word's last character when it ends its line; on a blank row between two refilled paragraphs, on the same column of that blank row; on trailing blanks of a later paragraph's row, on the last character before them; between words of a later paragraph, on the space the fill keeps; on a row's line break after a word, on the space the join leaves"
+      run := do
+        let rows ←
+          operatorRows
+              [.rests "ab\ncd\n\n  |  ef" "g w 3 k" "ab cd\n\n  |  ef" asItWas,
+                .rests "ab\ncd\n\n|\tef" "g w 3 k" "ab cd\n\n|\tef" asItWas,
+                .rests "ab\n\ncd\n  |  ef" "g w 3 k" "ab\n\ncd| ef" asItWas,
+                .rests "ab\ncd\n\nef|  \ngh" "g w 3 k" "ab cd\n\ne|f\ngh" asItWas,
+                .rests "ab\ncd\n\nef |  gh" "g w 3 k" "ab cd\n\nef| gh" asItWas,
+                .rests "ab|\ncd" "g w j" "ab| cd" asItWas]
+        pure
+            (rows && Evil.keptHead 6 0 "ab\n\n    cd\nef" "ab\n\n    cd ef" == 6 &&
+              Evil.fill 5 ["abc", "  de", "f"] == ["abc", "de f"] &&
+              Evil.keptHead 5 0 "abc\n  de\nf" "abc\nde f" == 2 &&
+              Evil.keptHead 8 0 "ab\ncd\n  \nef\ngh" "ab cd\n  \nef gh" == 8) },
+    { name :=
         "with mixed line endings each row ends at its own line break, a line feed with or without a carriage return before it: in a buffer that is mostly line feeds, g q 2 j over a paragraph, a CRLF blank row and a paragraph keeps the blank row between them and changes nothing, and g q 4 j and g w 4 k refill the two paragraphs, the refilled rows joined by the buffer's line ending; in a buffer that is mostly CRLF, g q 2 j and g w 2 k over a line feed row refill three rows into one"
       run := do
         let rows ←
