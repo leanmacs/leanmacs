@@ -100,11 +100,12 @@ scheme, with no model:
   key yields what the mode's suffix for the same command yields; `z a`,
   `z o`, `z c`, `z R` and `z M` run the core's fold names in normal state
   alone, and reset after an operator's key;
-- `vimDefaultFoldChecks`: the fold keys over the core's fold commands
-  (`Folds.setup`) on a buffer with nested foldable ranges: `z a` folds and
-  unfolds, `z c` and `z o` fold and unfold, inner then outer, `z M` and
-  `z R` fold and unfold every range, off every range `z o` and `z c` say
-  so, a count is ignored, and `z a` in visual state folds nothing;
+- `vimDefaultFoldChecks`: the fold keys wired to the core's fold commands
+  (`Folds.setup`) on a buffer with nested foldable ranges: `z a`, `z c`
+  then `z o`, and `z M` then `z R` each change the folds, a count before
+  `z c` is taken by the key sequence, and `z a` in visual state folds
+  nothing; which range each acts on, the cursor and the messages are the
+  core's (`ModelTest.foldOpenCloseChecks`);
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;

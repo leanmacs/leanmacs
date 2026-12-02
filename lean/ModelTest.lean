@@ -1602,7 +1602,8 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   ranges unfolded outer first, the buffer's own `toggle` off every range, a
   mode of the buffer's own that fills `toggle` with `fold-toggle` itself not
   running it again, open and close on nested ranges (close inner then
-  outer, each moving the cursor to its start), each saying nothing when
+  outer, each moving the cursor to its start, a count ignored), each
+  saying nothing when
   there is nothing to do and saying there is no fold off every range,
   close-all moving the cursor to the shown fold that holds it, open-all
   and close-all in a buffer with none saying so, and a regeneration keeping

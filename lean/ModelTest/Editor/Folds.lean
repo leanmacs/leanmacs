@@ -299,6 +299,20 @@ def foldOpenCloseChecks : List Check :=
               foldHead again == some 3 &&
               again.loop.state.echo == outer.loop.state.echo
           | _, _, _, _, _ => false },
+    { name :=
+        "a count is ignored: on nested folded ranges open and close given a count act once, as with none"
+      run :=
+        pure <|
+          let counted (names : List String) :=
+            (foldAt 7).map fun driver =>
+              names.foldl (fun driver name => foldRan driver name [.nat 3]) driver
+          let o := Folds.openName
+          let c := Folds.closeName
+          [[o], [o, o, c]].all fun names =>
+            match counted names, foldRanAt 7 names with
+            | some withCount, some without =>
+              foldStates withCount == foldStates without && foldHead withCount == foldHead without
+            | _, _ => false },
     { name := "open with the cursor on a byte inside a folded range unfolds it"
       run := pure <| ((foldRanAt 10 [Folds.openName]).bind (foldStateOf · "outer")) == some false },
     { name :=
