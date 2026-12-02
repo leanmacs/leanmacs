@@ -2357,6 +2357,7 @@ text requests. Config sees it through
 | The permission audit log: every permission request and its answer, one record a line | A file, `<state>/agents/permissions.log`, appended by the job `agent-audit`, one write at a time, through the job port's file requests ([agent-hosting.md](agent-hosting.md), "Permissions, as built") | Untouched | Kept, and never read by the editor |
 | Closures registered by config | Compiled Lean, tagged with their owner | Replaced by the new config's | Re-registered by `setup` |
 | A workspace's working sets: each range's stored form and where it is held, what is known of the file on disk, the last set used | Compiled Lean, the workspace's store `working-sets` (`packages/working-set/WorkingSet/Places.lean`), its ranges held by anchor markers of their files' buffers | Untouched | Kept: written by jobs to `<state>/workspaces/<key>/working-sets.json` under the state directory, read lazily the first time a working-set command needs them, each range found again in its file's text or shown drifted (`packages/working-set/WorkingSet/Disk.lean`) |
+| The remembered projects: one record per project identity, with the roots of its workspaces that were found and their use order | Compiled Lean, the unscoped store `remembered-projects` (`packages/workspace/Workspace/Remembered.lean`), with no restart codec | Untouched | Kept: written by jobs to `<state>/remembered-projects.json` on each change, read lazily the first time a file is placed in a workspace or `project-forget` runs (`packages/workspace/Workspace/RememberedDisk.lean`; [projects.md](projects.md), "Remembered projects and `project-forget`") |
 | A user's package-set editors: `<data>/editors/<core>/<n>/`, each an executable with its records and its modules, and `<data>/editors/staging-<k>/` while a build installs ([packages.md](packages.md), "User package sets") | Files under the data directory (`--data`, else `$XDG_DATA_HOME/leanmacs` or `~/.local/share/leanmacs`), written by the job `package-build` and pruned after each publish to two versions of the current core and the running editor's | Untouched; a reload whose set differs starts a build | Kept: the launcher starts the newest of the shipped default's core at a cold start |
 | A cold start's record: `<data>/launch/cold-<pid>`, the hand-over record with no session | Written by the launcher before it starts a per-user editor, read and rewritten by its watcher, removed by the editor at its hand-shake | Untouched | Removed by the run it started; when every candidate failed, renamed `.failed` |
 | Values of types that config defines | See below | Converted or dropped | As for a reload |
@@ -2437,7 +2438,10 @@ fixture without `--state` is unchanged. Working sets are the first state
 kept there, per workspace ([projects.md](projects.md), "What lives where");
 session restore is the second (`<state>/session/`, `lean/Editor/Restore.lean`;
 its index is of format 2 since phase 2, which added the frame, the
-workspace table, the stores and the jobs);
+workspace table, the stores and the jobs); the remembered projects are the
+third (`<state>/remembered-projects.json`, project-switching phase 2), one
+file for the editor, read lazily as the rule below says, the first time a
+file is placed in a workspace or `project-forget` runs;
 the review record on disk is to reuse it. Its rules, which a later user
 follows:
 

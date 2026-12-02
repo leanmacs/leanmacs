@@ -24,10 +24,14 @@ scene
 key <Escape> Escape -
 
 # `SPC :`, accepted from the search, opens the command prompt: the
-# minibuffer's status line is `Command: `. `<Escape>` cancels.
+# minibuffer's status line is `Command: `. The default set registers more
+# commands than `Loop.inlineMatches`, so the prompt is matched by a
+# `completion-match` job, which `join` waits for before the scene.
+# `<Escape>` cancels.
 run search-bindings
 commit SPC :  execute-command
 key <Enter> Enter -
+join
 scene
 key <Escape> Escape -
 

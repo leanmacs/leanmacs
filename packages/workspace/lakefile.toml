@@ -3,7 +3,9 @@
 # modes its markers name (`find-mode-markers`, with the compile mode's listing
 # `compile-list`), `workspace-current`, `find-file-in-workspace`,
 # `find-file-in-project`, `find-file-in-another-workspace`,
-# `project-buffer-switch` and `project-buffers`, and the value
+# `project-buffer-switch`, `project-buffers` and `project-forget`, the
+# remembered projects (an editor-wide record of the projects whose workspaces
+# were found, kept in `<state>/remembered-projects.json`), and the value
 # of the interface library `project-api` that reaches a workspace at a path: a
 # default package, a Lake package outside the core that the default package
 # set requires (../lakefile.toml; docs/design/packages.md, "The package set

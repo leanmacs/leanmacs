@@ -37,12 +37,12 @@ def silentWorkspaces : Package :=
 /-- The checks of `project-api` (`ProjectApi.lean`). -/
 def projectApiChecks : List Check :=
   [{  name :=
-        "the names project-api declares: find-file-in-workspace, find-file-in-project, project-buffer-switch and project-buffers, and the job compile-list, the core's"
+        "the names project-api declares: find-file-in-workspace, find-file-in-project, project-buffer-switch, project-buffers and project-forget, and the job compile-list, the core's"
       run :=
         pure
           (ProjectApi.names ==
               #["find-file-in-workspace", "find-file-in-project", "project-buffer-switch",
-                "project-buffers"] &&
+                "project-buffers", "project-forget"] &&
             ProjectApi.jobs == #[Compile.listJob] &&
             ProjectApi.implementationName == "workspace") },
     { name := "the fake keeps the contract: every check of it holds"

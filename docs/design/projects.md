@@ -18,8 +18,13 @@ buffer's workspace and `workspace-current`),
 `packages/workspace/Workspace/Lister.lean` (which command lists a workspace's
 files), `packages/workspace/Workspace/FindFile.lean` (`find-file-in-workspace`),
 `packages/workspace/Workspace/Projects.lean` (the project's workspaces),
-`packages/workspace/Workspace/FindInProject.lean` (`find-file-in-project`) and
-`packages/workspace/Workspace/Compiled.lean` (their registrations).
+`packages/workspace/Workspace/FindInProject.lean` (`find-file-in-project`),
+`packages/workspace/Workspace/ProjectBuffers.lean` (the project's buffers),
+`packages/workspace/Workspace/Remembered.lean`,
+`packages/workspace/Workspace/RememberedDisk.lean` and
+`packages/workspace/Workspace/Forget.lean` (the remembered projects and
+`project-forget`) and `packages/workspace/Workspace/Compiled.lean` (their
+registrations).
 
 ## Three layers
 
@@ -403,6 +408,7 @@ list matched against it. Built by project navigation's phase 4
 | What belongs to one checkout | The workspace's store, keyed by location (for a local workspace, its root) | Buffers, shell output, the compilation buffer, its last line, its run in flight and the on-modes it started with, its error list and current location (`compile`), the commands each mode's listing gave at its root, such as mise's tasks (`compile-listings`), running jobs |
 | What belongs to the codebase whichever checkout is open | The project's store, keyed by identity | Command history (`:!` lines, `shell-history`; compile lines, `compile-history`) |
 | What a workspace keeps across a restart | A file under the editor's state directory, one directory a workspace: `<state>/workspaces/<key>/`, the key the workspace's root, absolute, with `%` written `%25` and `/` written `%2F` (`WorkingSet.key`), so one directory per root, reversible, and computable by an agent | Its working sets, `working-sets.json` (navigation-and-windows phase 5) |
+| The editor-wide record of projects, across restarts | One file under the editor's state directory, `<state>/remembered-projects.json`; while the editor runs, the unscoped store `remembered-projects` | The projects whose workspaces the finder has placed a buffer in, each with its roots and their use order (project-switching phase 2, "Remembered projects and `project-forget`") |
 | What belongs to the buffers outside any workspace, which have no project either | The unscoped store, one for the editor (`Workspace.Table.unscoped`) | The `:!` history and the `*shell output*` buffer of such buffers; their compile history (`compile-history`), each directory scope's compile record by directory (`compile-directories`), and their modes' listings by mode and root (`compile-listings`) |
 
 The stores are `Value` trees by name, as a buffer's locals are, so a
@@ -509,6 +515,88 @@ project.
 - **Keys.** The package binds none. The default config binds `SPC p b` to
   `project-buffer-switch`; the `SPC b` keys stay the global ones.
 
+## Remembered projects and `project-forget`
+
+The workspace table holds only the workspaces found or registered this run.
+A switcher across projects (project-switching phase 3) needs those opened in
+earlier runs too, as Projectile's known projects are. So the workspace
+package keeps one editor-wide record of projects
+(`packages/workspace/Workspace/Remembered.lean`, the pure core;
+`packages/workspace/Workspace/RememberedDisk.lean`, its file;
+`packages/workspace/Workspace/Forget.lean`, `project-forget`).
+
+- **The file** is `<state>/remembered-projects.json`, beside `workspaces/`
+  and `session/`: JSON, versioned as the working sets' file is,
+  `{"version":1,"projects":[{"identity":{"remote":"github.com/o/r"},"name":"r","workspaces":[{"root":"/r","used":7}]}]}`.
+  An identity is one of `{"remote":…}`, `{"commonDir":…}`, `{"root":…}` and
+  `{"declared":…}`. There is one record per project identity, never per
+  path, and each root of the project's workspaces that has been found
+  appears in it once. Only local workspaces are recorded: a registered one is
+  never found.
+- **When a project is recorded.** Each time the finder places a buffer in
+  a local workspace (`Workspace.attach`'s cached answer, or `found`), the
+  workspace's project and root are used (`RememberedDisk.use`): a new
+  identity is a new record, a new root is added to its record, and a root
+  that is not already the most recently used becomes so. Opening many
+  files of one workspace writes once.
+- **The time each workspace was last used is a use order, not a clock
+  time.** The job port has no wall clock ([agent-hosting.md](agent-hosting.md)),
+  so `used` is one more than the highest in the file, which carries across
+  runs because it is read from it. A switcher needs only the order: the
+  most recently used root of a project, and the projects most recently used
+  first. A wall clock on the job port is core work, not done here.
+- **Read once, lazily** ([lean-runtime.md](lean-runtime.md), "As built, the
+  state directory"): the first time a file is placed in a workspace, or
+  `project-forget` runs, the load job `remembered-projects-load` is started;
+  a session restore opens its files the same way, so in practice it is read
+  at start-up. A start waits on no disk, and no query reads it: the store is
+  held in the unscoped store `remembered-projects`, with no restart codec,
+  since the file is its persistence. Uses made while the load is under way
+  are queued and applied on top of the file's document, and a command that
+  asks for the store then (`project-forget`) waits for the load and runs
+  once it is done, never against an empty document. A missing file is an
+  empty document; one that does not parse, or is newer than this editor's,
+  is said once (`remembered projects: <path> cannot be read: <reason>; it is
+  left as it is`) and never written over. With no state directory the
+  projects are kept for this run only, and the first `project-forget` says
+  so once.
+- **Written on change**, by the save job `remembered-projects-save`: the
+  state directory made, then the file replaced by an atomic save. A refused
+  save says `remembered projects not saved: <reason>`.
+- **Config's roots are listed live.** A root declared in `setup` (`workspace
+  root (project)`) is listed among the remembered projects before any file
+  under it has been opened, and never written to the file: `Remembered.listed`
+  is the file's projects, most recently used first, then each config root
+  not already there, added to the record of its identity (`.declared name`,
+  or `.root path` with no name) or an entry of its own with no use. Phase 3's
+  switcher reads it (`RememberedDisk.listing`).
+- **A missing root stays listed.** Nothing checks or prunes directories, so
+  an unmounted volume does not lose its record; the switcher says a missing
+  root when it is chosen.
+- **`project-forget`** opens a prompt labelled `Forget project: ` over the
+  source `remembered-projects`, in its own category `remembered-project`:
+  the remembered projects, most recently used first, each by name annotated
+  with its most recently used root, two of one name each shown with its
+  identity. A typed text is resolved as the exact candidate, then by the
+  category's style. It says `project-forget: forgot <name>`,
+  `project-forget: no remembered project matches <text>` or
+  `project-forget: no project is remembered` (with no prompt), and writes
+  the file. Only the file's projects are listed: a config root cannot be
+  forgotten, since config would list it again. A forgotten project whose
+  workspace is still open is remembered again by the next file opened
+  there, as intended.
+
+Pinned by `WorkspaceTest.rememberedChecks` on the finder checks' driver over
+the job model (the phase's acceptance criteria 1 to 5); and the store's
+contract (`packages/workspace/WorkspaceTest/Remembered/Contract.lean`, its
+pure model `WorkspaceTest/Remembered/Model.lean`) against the model and the
+adapter on the job model by `workspace-test`
+(`WorkspaceTest.rememberedStoreFailures`), and against the adapter over the
+library's file service and text store by the package's linked test
+(`WorkspaceTest.Linked.rememberedStoreContractChecks`): criterion 6, with
+`workspace-test` and the linked test standing for `model-test` and
+`contract-test` in this package, as for the finder.
+
 ## Who uses it
 
 - `navigation-and-windows` phase 3 (the project and file picker): the
@@ -590,6 +678,10 @@ project.
   `project-buffers` list the open buffers of the asking buffer's project,
   across its worktrees, each with its workspace label ("The project's
   buffers"); `SPC p b` in the default config.
+- `project-switching` phase 2 (built): the remembered projects, an
+  editor-wide record of the projects whose workspaces were found, kept
+  under the state directory across restarts, with config's roots listed
+  live, and `project-forget` ("Remembered projects and `project-forget`").
 - Tasks `project-scoped-buffers-and-pickers` (scoping the other pickers by
   workspace; the buffer list is the project buffer list above) and
   `remote-workspace-execution` (running in a `reachable` location).
@@ -607,5 +699,7 @@ project.
   directory ask git twice and agree on the workspace.
 - **What "open" means.** `workspace-current` lists every workspace found or
   registered this session. `find-file-in-project` lists more: every
-  worktree of the repository, found or not. Scoping by the workspaces with a live buffer is
+  worktree of the repository, found or not. The remembered projects list
+  more again: every project whose workspace was found in any run, and
+  config's roots, opened or not ("Remembered projects and `project-forget`"). Scoping by the workspaces with a live buffer is
   `project-scoped-buffers-and-pickers`.

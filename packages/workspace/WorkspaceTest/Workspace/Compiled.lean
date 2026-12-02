@@ -29,8 +29,9 @@ the contract of the interface library `project-api`
 (`ProjectApiTest.contractChecks`), with a check that it bites, which of
 its jobs a restart leaves to it to start again, and what it registers, in
 the registry it makes alone (`workspaceRegistry`): its commands, sources,
-jobs and binding, each for its owner, and the project buffer source in its
-own category, none in the global switch's. -/
+jobs and binding, each for its owner, the project buffer source in its
+own category, none in the global switch's, and `project-forget` with its
+source and the remembered projects' two jobs. -/
 def workspacePackageChecks : List Check :=
   -- The contract of `project-api`, which workspace implements, over its
   -- package, each of its sentences one check.
@@ -42,15 +43,17 @@ def workspacePackageChecks : List Check :=
           let broken : Package := { name := Workspace.package.name, setup := pure () }
           pure ((ProjectApiTest.contractChecks broken).all (!·.2)) },
       { name :=
-          "the package workspace registers find-workspace, find-mode-markers and compile-list as restarted by their owner, since a restore opens each file it puts back as an open does, and reports none: the finder's and the picker's jobs running at a restart are counted among the other jobs"
+          "the package workspace registers find-workspace, find-mode-markers, compile-list and remembered-projects-load as restarted by their owner, since a restore opens each file it puts back as an open does, and reports none: the finder's and the picker's jobs and remembered-projects-save running at a restart are counted among the other jobs"
         run :=
           let jobs := Workspace.package.registered.jobs
           pure
             ((jobs.filter (·.restarted)).map (·.name) ==
-                #[Workspace.findJob, Workspace.markerJob, Compile.listJob] &&
+                #[Workspace.findJob, Workspace.markerJob, Compile.listJob,
+                  Workspace.RememberedDisk.loadJob] &&
               (jobs.filter (·.reported)).isEmpty &&
-              [Workspace.FindInProject.chooseJob, Workspace.FindInProject.findJob].all fun name =>
-                jobs.any fun job => job.name == name && !job.restarted) },
+              [Workspace.FindInProject.chooseJob, Workspace.FindInProject.findJob,
+                    Workspace.RememberedDisk.saveJob].all
+                fun name => jobs.any fun job => job.name == name && !job.restarted) },
       { name :=
           "the workspace package registers find-file-in-workspace, the source workspace-files in the category workspace-file, which it alone is in, filtered and answered later by its job workspace-files, registered by it"
         run := do
@@ -92,6 +95,17 @@ def workspacePackageChecks : List Check :=
                 (fun entry => entry.source.name == "project-buffers" && entry.owner == owner) &&
               registry.sourcesIn "project-buffer" == #["project-buffers"] &&
               registry.sourcesIn "buffer" == #[] },
+      { name :=
+          "the workspace package registers project-forget, the source remembered-projects in the category remembered-project, which it alone is in, and the jobs remembered-projects-load and remembered-projects-save"
+        run := do
+          let registry := workspaceRegistry
+          let owner := Workspace.package.owner
+          return (registry.find? "project-forget").any (·.owner == owner) &&
+              registry.sources.any
+                (fun entry => entry.source.name == "remembered-projects" && entry.owner == owner) &&
+              registry.sourcesIn "remembered-project" == #["remembered-projects"] &&
+              ["remembered-projects-load", "remembered-projects-save"].all fun name =>
+                (registry.findJob? name).any (·.owner == owner) },
       { name :=
           "the workspace package registers find-file-in-another-workspace and one binding of it, C-x C-d in the prompt category workspace-file, described Find in another workspace; the global keymap does not bind C-x"
         run := do
