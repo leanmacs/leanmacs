@@ -2,6 +2,7 @@ import Editor.Indent
 import Editor.Jumps
 import Evil
 import Evil.Characters
+import Evil.Fill
 import Evil.Motions
 import Evil.Objects
 import Evil.Registers
@@ -337,11 +338,6 @@ so a carriage return and line feed is one line break. -/
 def rowOf (text : TextId) (offset : Nat) : TextM Nat :=
   return (← text.pointOf offset .cells).row
 
-/-- Whether `text` holds only blanks, a blank being a space or a tab, which
-are the two characters Vim's rule for a deletion over lines names. -/
-def blanksOnly (text : String) : Bool :=
-  text.all fun char => char == ' ' || char == '\t'
-
 /-- What `operator` acts on in `text` when its head is at `head` and the
 motion it waits for leads to `taken` ("What an operator takes", in the
 module docs). -/
@@ -642,20 +638,6 @@ def downcaseOperator : Vocabulary.Operator :=
 /-- The operator `invert-case`, Vim's `g~` (`casing`). -/
 def invertCaseOperator : Vocabulary.Operator :=
   casing "invert-case" invertCase
-
-/-- The columns between tab stops a shift measures a tab by: Vim's default
-`tabstop`, and the display's tab stop (`Editor/Display/Model.lean`,
-`tabStop`). -/
-def tabWidth : Nat :=
-  8
-
-/-- The width of the leading blanks `leading` in columns: a space is one,
-and a tab goes to the next multiple of `tabWidth`. -/
-def indentColumns (leading : String) : Nat :=
-  leading.foldl
-    (fun column char =>
-      if char == '\t' then column + (tabWidth - column % tabWidth) else column + 1)
-    0
 
 /-- The columns one level of `unit` takes: its spaces, or a tab's
 `tabWidth`. -/

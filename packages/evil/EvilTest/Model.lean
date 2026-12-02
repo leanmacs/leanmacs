@@ -3,6 +3,7 @@ import EvilTest.Evil
 import EvilTest.Evil.Characters
 import EvilTest.Evil.Clipboard
 import EvilTest.Evil.Compiled
+import EvilTest.Evil.Fill
 import EvilTest.Evil.Jumps
 import EvilTest.Evil.Marks
 import EvilTest.Evil.Motions
@@ -216,6 +217,12 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   a tab measured to the next multiple of eight, motions and the brace
   objects, a register ignored, the give-up on the last line, a tab unit,
   and the pure rules `Evil.indentColumns` and `Evil.shiftedIndent`;
+- `evilFillChecks`: the pure rule the format operators refill lines by
+  (`Evil.fill`, `Evil/Fill.lean`): lines filled greedily to the width, a
+  paragraph's indent kept on every line with a tab measured to the next
+  multiple of eight, paragraphs filled each on its own with the blank lines
+  between them kept, a word wider than the width alone on its line, blanks
+  collapsed, lines already filled, the empty list and blank lines unchanged;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
   (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`
   and a visual `>` among them, and a replace session): the text and the
@@ -337,6 +344,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilJoinChecks ++
     EvilTest.evilCaseChecks ++
     EvilTest.evilShiftChecks ++
+    EvilTest.evilFillChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++
