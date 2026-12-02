@@ -64,7 +64,7 @@ packages, in this order, each with the interface packages it requires:
    (`project-search-api`), `working-set` (`working-set-api`, `vc-api`,
    `buffers-api`), `shell` (`shell-api`), `transient-menu`
    (`transient-api`) and `version-control` (`project-api`, `vc-api`,
-   `buffers-api`, `transient-api`), phase 6's and the magit-porcelain
+   `buffers-api`, `transient-api`, `evil-api`), phase 6's and the magit-porcelain
    roadmap's;
 4. `completion` (`completion-api`), `mode-line`, `minibuffer`
    (`minibuffer-api`), `shipped-themes`, `execute-command`
@@ -1964,6 +1964,11 @@ features-as-packages roadmap's phase 6", above). Who reaches the names:
   (`packages/at-point/AtPoint.lean`). It requires `evil-api` and names the
   constants, and its tests run on the fake. The core's at-point stand-in
   (`Editor.Test.AtPoint`) names them as text.
+- The Vim scheme's name, `schemeName`: the default package
+  `version-control`, which tunes `vc-status`'s bare keys for the Vim scheme
+  by it (`Mode.tuned`, `packages/version-control/VersionControl/Status.lean`).
+  It requires `evil-api` and names the constant; its tests run the mode
+  under the test scheme given that name.
 - `undo` and `redo`: the Edit menu, which is the default package `menu`
   since phase 8 (`packages/menu/Menu/Compiled.lean`). It requires
   `evil-api` and names the constants, `EvilApi.undoName` and
@@ -4987,7 +4992,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `shell` | implementation | `shell-api` | none | none | registers `shell-api`'s names and keeps its history |
 | `transient-api` | interface | none | none | none | declares the point `TransientApi.Transient` and `transient-open`, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
 | `transient-menu` | implementation | `transient-api` | none | `TransientApi.Transient` | registers `transient-api`'s name, `transient-open`, and the four commands the menu's keys run |
-| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
+| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
 | `completion-api` | interface | none | none | none | declares the path style's name, `path` |
 | `completion` | implementation | `completion-api` | none | none | registers the styles `fuzzy`, `orderless` and `path` and the display `minibuffer` |
 | `mode-line` | implementation | none | none | none | registers the mode line's segments |

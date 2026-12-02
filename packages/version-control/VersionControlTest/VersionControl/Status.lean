@@ -11,6 +11,7 @@ import Editor.Test.Shell
 import Editor.Test.Workspace
 import Editor.Text
 import Editor.Workspace
+import EvilApi
 import VcApi
 import VcApiTest.Contract
 import VcApiTest.Fake
@@ -26,7 +27,7 @@ import VersionControlTest.Support.VersionControl
 # Model tests: `VersionControl/Status.lean`
 
 The model tests of `VersionControl/Status.lean`: `statusViewChecks`,
-`statusBufferChecks` and `statusSectionChecks`. The test driver's root,
+`statusBufferChecks`, `statusSectionChecks` and `statusVimKeyChecks`. The test driver's root,
 `VersionControlTest/Model.lean`, runs them; its module doc says what each
 shows.
 -/
@@ -447,10 +448,30 @@ def statusBufferChecks : List Check :=
               refreshed.loop.state.findBuffer statusBufferName ==
                 shown.loop.state.findBuffer statusBufferName },
     { name :=
-        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, and has s, u, x, c, f, F, P, b, z, w, n, p, ^ and ? as its leader suffixes, with nothing wrong"
+        "the mode vc-status fills refresh, activate and toggle with the status buffer's commands, has s, u, x, c, f, F, P, b, z, w, n, p, ^ and ? as its leader suffixes, and tunes evil-collection-magit's fourteen bare keys for the Vim scheme, none of which is, begins with or begins j, k, g g, g r, TAB, RET, n, p, ^, v or V, nor begins with SPC, with nothing wrong"
       run :=
+        let kept := ["j", "k", "g g", "g r", "TAB", "RET", "n", "p", "^", "v", "V"].map keys
+        let tunedKeys := (VersionControl.mode.tuned.flatMap (·.keys)).map fun (text, _) => keys text
         pure <|
-          VersionControl.mode.name == "vc-status" &&
+          VersionControl.mode.tuned ==
+              [{  scheme := EvilApi.schemeName
+                  keys :=
+                    [("s", VersionControl.stageName), ("u", VersionControl.unstageName),
+                      ("x", VersionControl.discardName), ("c", VersionControl.commitTransientName),
+                      ("f", VersionControl.fetchTransientName),
+                      ("F", VersionControl.pullTransientName),
+                      ("P", VersionControl.pushTransientName),
+                      ("b", VersionControl.branchTransientName),
+                      ("Z", VersionControl.stashTransientName), ("%", VersionControl.worktreesName),
+                      ("?", VersionControl.dispatchName), ("C-j", VersionControl.nextName),
+                      ("C-k", VersionControl.previousName),
+                      ("g h", VersionControl.parentName)] }] &&
+            tunedKeys.length == 14 &&
+            tunedKeys.all
+              (fun tuned =>
+                !tuned.isEmpty && !(keys "SPC").isPrefixOf tuned &&
+                  kept.all fun key => !tuned.isPrefixOf key && !key.isPrefixOf tuned) &&
+            VersionControl.mode.name == "vc-status" &&
             VersionControl.mode.roles ==
               [(Role.refresh, VersionControl.refreshName),
                 (Role.activate, VersionControl.visitName),
@@ -1427,5 +1448,115 @@ def stashSectionChecks : List Check :=
                 paths.all (· == "s.txt") &&
                 !paths.contains "src/a.lean")
               s!"{repr (focused.map (·.buffer.name))} {repr paths} {echoOf visited}" }]
+
+/-- The test scheme under the Vim scheme's name (`EvilApi.schemeName`): the
+stand-in the status buffer's Vim key checks run under, so the mode's
+keymaps bind the keys it tunes for Vim, as keys of the test scheme. How the
+real Vim scheme treats a mode's tuned key is evil's checks'. -/
+def vimNamed : InputScheme :=
+  { TestScheme.scheme with name := EvilApi.schemeName }
+
+/-- The keys of the status buffer checks with the mode's keymaps made for
+`vimNamed` (`statusKeysFor`). -/
+def statusVimKeys : Loop.Keys TestScheme.scheme :=
+  statusKeysFor vimNamed
+
+/-- The status buffer's keys the mode tunes for the Vim scheme, each with
+the command it runs. -/
+def statusVimTable : List (String × String) :=
+  [("s", VersionControl.stageName), ("u", VersionControl.unstageName),
+    ("x", VersionControl.discardName), ("c", VersionControl.commitTransientName),
+    ("f", VersionControl.fetchTransientName), ("F", VersionControl.pullTransientName),
+    ("P", VersionControl.pushTransientName), ("b", VersionControl.branchTransientName),
+    ("Z", VersionControl.stashTransientName), ("%", VersionControl.worktreesName),
+    ("?", VersionControl.dispatchName), ("C-j", VersionControl.nextName),
+    ("C-k", VersionControl.previousName), ("g h", VersionControl.parentName)]
+
+/-- What the keys `text` yield, and the keys left pending, when typed from
+rest for the focused view of `driver` with `keys`'s active keymaps. -/
+def yieldedIn (driver : TestDriver) (keys : Loop.Keys TestScheme.scheme) (text : String) :
+    List (Option Invocation) × List Key :=
+  let state := driver.loop.state
+  let (after, yields) :=
+    TestScheme.scheme.feed (keys.maps state) state.frame.focused TestScheme.scheme.init
+      (Editor.Test.keys text)
+  (yields, TestScheme.scheme.pending after)
+
+/-- The checks of the status buffer's bare keys under the Vim scheme's name
+(`VersionControl.mode`'s `tuned`), on the loop's driver over the editor's
+models, the job model and the model of a repository in `/r`, under
+`vimNamed`. -/
+def statusVimKeyChecks : List Check :=
+  let statusRead := gitRun VersionControl.Git.statusArguments
+  let shownUnder (keys : Loop.Keys TestScheme.scheme) : Option TestDriver :=
+    (statusDriverOf VersionControlContract.criterionRepository statusWrites (keys := keys)).map
+      fun driver => settledAfter (settledAfter driver "C-o a") "C-v s"
+  [{  name :=
+        "under the Vim scheme's name, a bare s on an unstaged file's row stages it: git add --all -- and that path, then the status read again"
+      run :=
+        match shownUnder statusVimKeys with
+        | none => pure false
+        | some shown =>
+          let staged := settledAfter shown "C-v 4 s"
+          saw
+            (gitStarted staged ==
+                #[statusRead, gitRun #["add", "--all", "--", "unstaged.txt"], statusRead] &&
+              namedText staged statusBufferName == some criterionShown)
+            s!"{repr (gitStarted staged)}" },
+    { name :=
+        "under the Vim scheme's name, a bare u on a staged file's row unstages it: git reset -q -- and that path, then the status read again"
+      run :=
+        match shownUnder statusVimKeys with
+        | none => pure false
+        | some shown =>
+          let unstaged := settledAfter shown "C-v 7 u"
+          saw
+            (gitStarted unstaged ==
+              #[statusRead, gitRun #["reset", "-q", "--", "staged.txt"], statusRead])
+            s!"{repr (gitStarted unstaged)}" },
+    { name :=
+        "under the Vim scheme's name, each of the fourteen keys the mode tunes, typed in the status buffer, yields an invocation of its command and leaves nothing pending"
+      run :=
+        match shownUnder statusVimKeys with
+        | none => pure false
+        | some shown =>
+          let yielded :=
+            statusVimTable.map fun (text, command) => (command, yieldedIn shown statusVimKeys text)
+          saw
+            (statusVimTable.length == 14 &&
+              yielded.all fun (command, yields, pending) =>
+                yields.getLast? == some (some (invoke command)) && yields.dropLast.all (·.isNone) &&
+                  pending.isEmpty)
+            s!"{repr yielded}" },
+    { name :=
+        "under the plain test scheme, by its own name, none of the fourteen keys the mode tunes for Vim runs its command in the status buffer"
+      run :=
+        match shownUnder statusKeys with
+        | none => pure false
+        | some shown =>
+          let yielded :=
+            statusVimTable.map fun (text, command) => (command, (yieldedIn shown statusKeys text).1)
+          saw
+            (yielded.all fun (command, yields) =>
+              yields.all fun yield => (yield.map (·.command)) != some command)
+            s!"{repr yielded}" },
+    { name :=
+        "under the Vim scheme's name, the localleader suffix s still stages the row's file, and the role keys still run vc-status-toggle, vc-status-visit and vc-status-refresh"
+      run :=
+        match shownUnder statusVimKeys with
+        | none => pure false
+        | some shown =>
+          let localLeader := vimNamed.leaders.localLeader
+          let suffixed :=
+            settledOn (settledAfter shown "C-v 4") ((localLeader ++ keys "s").map press)
+          let role (role : Role) : Option (Option Invocation) :=
+            (yieldedIn shown statusVimKeys (Key.notations (roleKeys role))).1.getLast?
+          saw
+            (gitStarted suffixed ==
+                #[statusRead, gitRun #["add", "--all", "--", "unstaged.txt"], statusRead] &&
+              role Role.toggle == some (some (invoke VersionControl.toggleName)) &&
+              role Role.activate == some (some (invoke VersionControl.visitName)) &&
+              role Role.refresh == some (some (invoke VersionControl.refreshName)))
+            s!"{repr (gitStarted suffixed)}" }]
 
 end VersionControlTest

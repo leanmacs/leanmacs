@@ -2,6 +2,7 @@ import Editor.Api
 import Editor.Command.Call
 import Editor.Jumps
 import Editor.Mode
+import EvilApi
 import FilesApi
 import VersionControl.Git
 import VersionControl.StatusAction
@@ -264,12 +265,26 @@ stash transient (`VersionControl/StashTransient.lean`), `w` is
 (`VersionControl/Worktrees.lean`), `n`, `p` and `^` are the motions, and
 `?` is `vc-dispatch`, the transient that lists the status buffer's commands
 (`VersionControl/Dispatch.lean`; magit's `h` and `?`, `h` being a motion
-here). It
-needs no key of its own: each scheme's role table puts its keys on the
-roles.
+here). Each scheme's role table puts the roles' keys.
+
+Under the Vim scheme it has bare keys too, evil-collection-magit's
+(`vimKeys`, tuned for the scheme by its name, `EvilApi.schemeName`, in the
+mode's `tuned`; `docs/design/keymaps-and-modes.md`, "Hand-tuned keys"):
+each suffix that evil-collection gives a key gets it, and nothing new is
+added. `s` stages, `u` unstages, `x` discards (evil-collection's key for
+magit's `k`), `c`, `f`, `F`, `P` and `b` open the commit, fetch, pull,
+push and branch transients, `Z` the stash transient and `%` the worktree
+list (evil-collection's `use-z-for-folds` keys, since `z` is a live prefix
+of the scroll commands here), `?` opens `vc-dispatch`, and `C-j`, `C-k`
+and `g h` are the next, previous and parent motions. They shadow Vim's `u`,
+`x`, `c`, `f`, `F`, `P`, `b`, `%` and `?`, which in this read-only buffer is
+the point. `j`, `k`, `n`, `p`, `^`, `g g`, `v` and `V` stay Vim's, the roles
+keep `TAB`, `RET` and `g r`, and every suffix stays under the localleader.
+Under a scheme of another name none of these keys is bound.
 
 Pinned by `VersionControlTest.statusViewChecks` on the model's values,
-`statusBufferChecks` and `statusSectionChecks` on the loop's driver over
+`statusBufferChecks`, `statusSectionChecks` and `statusVimKeyChecks` (the
+bare keys, under the test scheme named as the Vim scheme is) on the loop's driver over
 the editor's models, the job model, the model of files and the model of a
 repository; what git does of each request is the version-control
 contract's over real git
@@ -1674,6 +1689,15 @@ def discardConfirmCommand (call : Call) : EditorM Unit := do
   else
     message s!"{discardName}: nothing discarded"
 
+/-- The keys `vc-status` tunes for the Vim scheme, evil-collection-magit's
+("The mode", in the module docs): each key string and the command it
+runs. -/
+def vimKeys : List (String × String) :=
+  [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitTransientName),
+    ("f", fetchTransientName), ("F", pullTransientName), ("P", pushTransientName),
+    ("b", branchTransientName), ("Z", stashTransientName), ("%", worktreesName),
+    ("?", dispatchName), ("C-j", nextName), ("C-k", previousName), ("g h", parentName)]
+
 /-- The `vc-status` mode ("The mode", in the module docs). -/
 def mode : Mode :=
   { name := modeName
@@ -1682,6 +1706,7 @@ def mode : Mode :=
       [("s", stageName), ("u", unstageName), ("x", discardName), ("c", commitTransientName),
         ("f", fetchTransientName), ("F", pullTransientName), ("P", pushTransientName),
         ("b", branchTransientName), ("z", stashTransientName), ("w", worktreesName),
-        ("n", nextName), ("p", previousName), ("^", parentName), ("?", dispatchName)] }
+        ("n", nextName), ("p", previousName), ("^", parentName), ("?", dispatchName)]
+    tuned := [{ scheme := EvilApi.schemeName, keys := vimKeys }] }
 
 end Editor.VersionControl

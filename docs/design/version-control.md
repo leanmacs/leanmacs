@@ -1267,7 +1267,65 @@ in the major mode `vc-status`.
 
 The suffixes are under the localleader, `SPC m` under the Vim scheme while
 config sets no leader ([keymaps-and-modes.md](keymaps-and-modes.md),
-"Roles"), so `SPC m s` stages.
+"Roles"), so `SPC m s` stages, and so does a bare `s` under the Vim scheme.
+
+**Bare keys under the Vim scheme.** The mode tunes evil-collection-magit's
+status-buffer keys for the Vim scheme, by its name (`Mode.tuned`,
+`EvilApi.schemeName`; `VersionControl.vimKeys`;
+[keymaps-and-modes.md](keymaps-and-modes.md), "Hand-tuned keys"). The rule:
+each suffix gets its evil-collection key where evil-collection gives one,
+and nothing new is added. The reference is evil-collection's
+`modes/magit/evil-collection-magit.el` and its README's table, where a
+blank column means magit's key is carried over.
+
+| Key | Command | evil-collection basis |
+|---|---|---|
+| `s` | `vc-status-stage` | magit's `s`, carried over |
+| `u` | `vc-status-unstage` | magit's `u`, carried over; shadows Vim's undo here |
+| `x` | `vc-status-discard` | `x` for magit's `k` (`magit-delete-thing`) |
+| `c` | `vc-commit-transient` | magit's `c`, carried over |
+| `f` | `vc-fetch-transient` | magit's `f`, carried over |
+| `F` | `vc-pull-transient` | magit's `F`, carried over |
+| `P` | `vc-push-transient` | magit's `P`, which evil-collection keeps beside `p` |
+| `b` | `vc-branch-transient` | magit's `b`, carried over |
+| `Z` | `vc-stash-transient` | `Z`, with `use-z-for-folds` on |
+| `%` | `vc-worktrees` | `%`, the worktree key with `use-z-for-folds` on |
+| `?` | `vc-dispatch` | magit's `?`, carried over |
+| `C-j` | `vc-status-next` | `C-j` for magit's `n` |
+| `C-k` | `vc-status-previous` | `C-k` for magit's `p` |
+| `g h` | `vc-status-parent` | `g h` for magit's `^` |
+
+- **`S` and `U` are unbound**: magit's stage-modified and unstage-all have
+  no command here, and `s` or `u` on a heading already acts on its files.
+- **Push is `P` alone.** A second key on one transient would also take
+  `p`, which stays Vim's.
+- **Stash is `Z` and the worktrees `%`**, the `use-z-for-folds` variant,
+  because `z` is a live prefix here (`z t`, `z z`, `z b`) that a bare `z`
+  would make unreachable. A bare `w` would cost the word motion.
+- **`n`, `p`, `^`, `j`, `k`, `g g` and `l` stay Vim's**, as in
+  evil-collection, where `n` is search-next and `j`, `k` and `g g` Vim's
+  motions; the motions take evil-collection's `C-j`, `C-k` and `g h`, and
+  `SPC m n`, `p` and `^` stay. `vc-log` gets no bare `l`: it has no suffix.
+  `v` and `V` select, and a bare `s`, `u` or `x` then acts on the
+  selection as `SPC m s` does.
+- **The other vc buffers have no bare keys yet.** `vc-log`, `vc-blame` and
+  `vc-worktrees` fill only roles and have no suffixes to make bare, the
+  message buffer is text being typed, and `vc-review`'s `k` and `r` have
+  no evil-collection table. Each can add a `Mode.Tuning` the same way.
+- **Under a scheme of another name none of them is bound**, so they do not
+  leak into an Emacs-style scheme, which could be given magit's own table.
+
+Pinned by `VersionControlTest.statusVimKeyChecks`, on the status buffer's
+driver under the test scheme given the Vim scheme's name: `s` on an
+unstaged file's row stages it and `u` on a staged file's row unstages it,
+each of the fourteen keys yields its command with nothing pending, none of
+them runs its command under the test scheme by its own name, and the
+localleader's `s` and the role keys still run theirs; the check that the
+mode fills its roles and suffixes pins the table itself and that no tuned
+key collides with `j`, `k`, `g g`, `g r`, `TAB`, `RET`, `n`, `p`, `^`,
+`v`, `V` or the leader. How the real Vim scheme treats any mode's tuned
+key (`g g`, `z t`, `j` and `k` kept beside one, visual-line selection) is
+evil's checks' (`EvilTest.vimStateChecks`, `vimDefaultChecks`).
 
 A stage, an unstage or a discard is a job of its own, unkeyed, which then
 starts the keyed read, so the buffer shows the new state. The ex name
@@ -1284,7 +1342,7 @@ named `vc-dispatch` with no infixes that lists the commands the status
 buffer already has, defined by the package with `TransientApi.define`
 right after `vc-status-parent`, so its command follows that one in the
 `commands:` lines. The mode puts it on its localleader suffix `?`, `SPC m ?`
-under the Vim scheme (magit's `h` is a motion here). It adds no git
+under the Vim scheme, and on a bare `?` there too (magit's `h` is a motion here). It adds no git
 operation: each suffix runs its command in the status buffer's window with
 no arguments, so it does what the command does run directly. The phase
 that added fetching, pulling and pushing gave it the group Remote, whose

@@ -26,7 +26,9 @@
 #   pull and push transients `vc-fetch-transient`, `vc-pull-transient` and
 #   `vc-push-transient`, the branch transient `vc-branch-transient`, and
 #   the stash transient `vc-stash-transient`, through `transient-api`,
-#   which it requires too.
+#   which it requires too. It tunes the status buffer's bare keys for the
+#   Vim scheme by the scheme's name, `EvilApi.schemeName`, so it requires
+#   the interface package `evil-api` too.
 # - `version-control-test` is its test driver (`lake test`): the tests that
 #   need no Rust library, rooted at `VersionControlTest/Model.lean`. It is no
 #   default target, as the core's `model-test` is not: `mise run lean` links
@@ -90,6 +92,12 @@ path = "../buffers-api"
 [[require]]
 name = "transient-api"
 path = "../transient-api"
+
+# The interface package of evil: the Vim scheme's name, `EvilApi.schemeName`,
+# which `vc-status`'s hand-tuned keys for Vim name (`Mode.tuned`).
+[[require]]
+name = "evil-api"
+path = "../evil-api"
 
 [[require]]
 name = "editor-core"

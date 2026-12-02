@@ -9,7 +9,8 @@
 # `EvilApi.insertTabName`, `EvilApi.undoName`, `EvilApi.redoName`), as an
 # interface package declares every name another package may reach
 # ("Reaches by name"), and the name the Vim scheme goes by
-# (`EvilApi.schemeName`), which a mode's hand-tuned keys name. It
+# (`EvilApi.schemeName`), which a mode's hand-tuned keys name: the
+# version-control package tunes `vc-status`'s bare keys for it. It
 # registers no behaviour. Another input scheme's
 # package that implements it answers those reaches in evil's place.
 #

@@ -135,20 +135,29 @@ def statusCommands : List (String × Dispatched) :=
         return none)]
 
 /-- The keys of the status buffer checks (`statusBindings`), with the status
-buffer's mode registered, as a host's registry holds it: the mode's roles
-on their keys in a status buffer, and its name known to the loop that sets
-it. -/
-def statusKeys : Loop.Keys TestScheme.scheme :=
+buffer's mode registered, as a host's registry holds it, its keymaps made
+for `scheme`, a scheme whose bindings are the test scheme's: the mode's
+roles on their keys in a status buffer, and its name known to the loop
+that sets it. -/
+def statusKeysFor (scheme : InputScheme)
+    (same : scheme.Binding = TestScheme.scheme.Binding := by rfl) : Loop.Keys TestScheme.scheme :=
   let keys := dispatchKeys statusBindings statusCommands
   let registry :=
     ({} : Config.Registry).replaceModes .compiled VersionControl.package.registered.modes
   { keys with
     maps := fun state view =>
-      registry.activeMaps TestScheme.scheme state view ++ keys.maps state view
+      let active : List (Keymap TestScheme.scheme.Binding) :=
+        same ▸ registry.activeMaps scheme state view
+      active ++ keys.maps state view
     registered :=
       { keys.registered with
         entering := fun name =>
           (VersionControl.package.registered.modes.find? (·.name == name)).map ([·]) } }
+
+/-- The keys of the status buffer checks (`statusKeysFor`), the mode's
+keymaps made for the test scheme. -/
+def statusKeys : Loop.Keys TestScheme.scheme :=
+  statusKeysFor TestScheme.scheme
 
 /-- A driver of the status buffer checks: the open driver's files
 (`openDriver`), with

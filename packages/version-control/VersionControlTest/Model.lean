@@ -141,6 +141,13 @@ the core's list).
   the Recent commits section; and the upstream's head lines and the
   Unpulled and Unpushed sections a branch behind, diverged from, not
   fetched against or without an upstream draws, a refused range said;
+- `statusVimKeyChecks`: the status buffer's bare keys for the Vim scheme,
+  on that driver under the test scheme named as the Vim scheme is
+  (`EvilApi.schemeName`): `s` on a file's row stages it and `u` on a
+  staged file's row unstages it, each of the fourteen keys the mode tunes
+  yields its command with nothing pending, none of them runs its command
+  under the test scheme by its own name, and the localleader's `s` and the
+  role keys still run their commands;
 - `stashSectionChecks`: the Stashes section on that driver: a repository
   with two stashes listing both, newest first, after the last file section
   and before the commit sections, one with none drawing no heading, a
@@ -301,6 +308,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.statusActionChecks ++
     VersionControlTest.statusViewChecks ++
     VersionControlTest.statusBufferChecks ++
+    VersionControlTest.statusVimKeyChecks ++
     VersionControlTest.statusSectionChecks ++
     VersionControlTest.stashSectionChecks ++
     VersionControlTest.dispatchChecks ++

@@ -22,7 +22,9 @@ It also declares the name the Vim scheme goes by (`schemeName`,
 `InputScheme.name`), which is a reach of the scheme, not of a command: a
 mode tunes its bare keys for the Vim scheme by that name (`Mode.tuned`,
 `docs/design/keymaps-and-modes.md`, "Hand-tuned keys"), and a package
-that tunes keys for Vim names the constant. It is no command's name, so it
+that tunes keys for Vim names the constant: the version-control package
+does, for `vc-status`'s keys
+(`packages/version-control/VersionControl/Status.lean`). It is no command's name, so it
 is not among `names`, which the contract check holds an implementation to.
 
 It registers no behaviour. A package that supplies another input scheme

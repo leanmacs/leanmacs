@@ -4076,6 +4076,13 @@ suffixes. So a tuned key wins over a role on the same keys, and under the
 Vim scheme it is a `.mode` binding: it holds where typing is not text, and
 in insert state it is typed text.
 
+- **The first user is `vc-status`** under `vim`: the version-control
+  package tunes evil-collection-magit's fourteen status-buffer keys (`s`
+  stages, `u` unstages, `x` discards, and the rest;
+  `VersionControl.vimKeys`, [version-control.md](version-control.md),
+  "Bare keys under the Vim scheme"), beside the mode, and pins them in its
+  own checks (`statusVimKeyChecks`). The other vc buffers, the agent's and
+  rdm's can add a `Mode.Tuning` the same way.
 - **A scheme's name** is `InputScheme.name`, empty by default. The Vim
   scheme's is `EvilApi.schemeName` (`vim`), declared in the interface
   package `evil-api`, so a package that tunes keys for Vim requires that
