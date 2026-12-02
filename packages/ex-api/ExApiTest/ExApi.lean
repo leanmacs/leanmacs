@@ -41,8 +41,8 @@ def exApiChecks : List (String × Bool) :=
       !keeps missing &&
         (contractChecks missing).any fun (sentence, held) =>
           !held && (sentence.splitOn "`ex`").length > 1),
-    ("a package that registers the two names but whose ex runs nothing fails the contract on its three checks of the command and no other",
-      (failing namesOnly).length == 3 &&
+    ("a package that registers the two names but whose ex runs nothing fails the contract on its four checks of the command and no other",
+      (failing namesOnly).length == 4 &&
         (failing namesOnly).all fun sentence =>
           (sentence.splitOn "`names-only`'s `ex`").length > 1),
     ("the kit's ex line without its quit command fails the contract on quit's check alone",

@@ -37,7 +37,10 @@ made of, its parts, its ranges and a name's binding, stays the core's
   command runs again with the line as its first argument, in the view it
   was asked from (`docs/design/concurrency.md`, "Prompts"). A key bound to
   it under the Vim scheme hands it a count and a register, so its first
-  argument is no line, and it asks.
+  argument is no line, and it asks. Handed `false` and then a string
+  (`ExApi.asking`), it asks with that string already typed in the prompt:
+  the Vim scheme's `!` operator opens the line so, holding the stretch's
+  range and `!`.
 - **Where the prompt is refused**, because one is open, the echo area says
   so (`notAsking`): the command's name, then the refusal's sentence. The
   open prompt stays.
@@ -318,15 +321,22 @@ else first, or nothing, it asks
 for the line (`prompt`, labelled `label`), with itself as the continuation
 and the ex names that are bound as the candidates:
 the answer is then its first argument, and it runs in the view it was asked
-from. Where the prompt is refused, because one is open, it says so in the
+from. Handed `false` and then a string (`ExApi.asking`), it asks so with
+that string already typed. Where the prompt is refused, because one is open, it says so in the
 echo area (`notAsking`). -/
 def exCommand (call : Call) : EditorM Unit := do
   match call.arguments with
   | .str line :: _ =>
     run call.target line
+  | .bool false :: .str initial :: _ =>
+    asking initial
   | _ =>
+    asking ""
+where
+  /-- Ask for the line with `initial` already typed. -/
+  asking (initial : String) : EditorM Unit := do
     if let .error refusal←
-        prompt label { command := name } (sources :=
+        prompt label { command := name } (initial := initial) (sources :=
           [.category "ex-line" [historySource, namesSource]]) then
       message (notAsking refusal)
 

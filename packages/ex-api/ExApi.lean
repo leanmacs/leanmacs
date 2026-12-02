@@ -27,7 +27,10 @@ packages rely on of the command `ex` (`ExApiTest/Contract.lean`): handed a
 line whose name is bound, it runs the bound command with the rest of the
 line; handed a bang line, it runs `shell-api`'s `shell-command` with the
 text and the line; handed no line, it asks for one, with itself as the
-continuation. It registers no behaviour.
+continuation; and handed `false` and then a string (`asking`), it asks
+for its line with that string already typed, with itself as the
+continuation, which the Vim scheme's `!` operator relies on to open the
+line holding a range and `!`. It registers no behaviour.
 
 Its test library publishes a fake (`ExApiTest.fake`) and the contract
 check every implementation runs (`ExApiTest.contractChecks`).
@@ -43,6 +46,12 @@ def name : String :=
 names `q` and `q!` run: the core's (`Editor.Quit.name`). -/
 def quitName : String :=
   Editor.Quit.name
+
+/-- The invocation that asks `ex` for its line with `initial` already
+typed: handed `false` and then a string, `ex` asks with a prompt holding
+that string, with itself as the continuation (the module docs). -/
+def asking (initial : String) : Editor.Invocation :=
+  { command := name, arguments := [.bool false, .str initial] }
 
 /-- Every name this interface declares: the names an implementation must
 register, which the contract check holds it to, in the order the default

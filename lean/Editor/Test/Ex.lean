@@ -31,7 +31,10 @@ It holds what its users type:
   resolved against the target's buffer, the text and the line. A bang with
   no command is said (`ExLine.noCommand`).
 - **With no line, it asks for one**, in a prompt labelled `:`
-  (`ExLine.label`), with itself as the continuation. It offers no
+  (`ExLine.label`), with itself as the continuation. Handed `false` and
+  then a string, it asks with that string already typed (`ex-api`'s
+  `ExApi.asking`, whose shape is written here since a core module imports
+  no interface package, and which the contract check holds it to). It offers no
   candidates: the ex line's history and names are the ex package's sources.
 
 `exLinePackage` registers that command under `ex` (`ExLine.name`) and the ex
@@ -132,14 +135,21 @@ def run (target : Target) (line : String) : EditorM Unit := do
 /-- The kit's ex command as it is called: runs the line that is its first
 argument, a string, in the view it was called with (`run`). With anything
 else first, or nothing, it asks for the line (`prompt`, labelled `label`),
-with itself as the continuation; where the prompt is refused it says so in
-the echo area, after its name. -/
+with itself as the continuation, and handed `false` and then a string it
+asks with that string already typed; where the prompt is refused it says
+so in the echo area, after its name. -/
 def exCommand (call : Call) : EditorM Unit := do
   match call.arguments with
   | .str line :: _ =>
     run call.target line
+  | .bool false :: .str initial :: _ =>
+    asking initial
   | _ =>
-    if let .error refusal← prompt label { command := name } then
+    asking ""
+where
+  /-- Ask for the line with `initial` already typed. -/
+  asking (initial : String) : EditorM Unit := do
+    if let .error refusal← prompt label { command := name } (initial := initial) then
       message s!"{name}: {refusal.describe}"
 
 end ExLine
