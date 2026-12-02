@@ -32,7 +32,8 @@ the registry it makes alone (`workspaceRegistry`): its commands, sources,
 jobs and binding, each for its owner, the project buffer source in its
 own category, none in the global switch's, and `project-forget` with its
 source and the remembered projects' two jobs, and `project-switch` with its
-source and its two jobs. -/
+source and its two jobs, and its three placed commands with their keys in
+the category `project`. -/
 def workspacePackageChecks : List Check :=
   -- The contract of `project-api`, which workspace implements, over its
   -- package, each of its sentences one check.
@@ -119,6 +120,24 @@ def workspacePackageChecks : List Check :=
               registry.sourcesIn "project" == #["projects"] &&
               ["project-switch-check", "project-switch-find"].all fun name =>
                 (registry.findJob? name).any (·.owner == owner) },
+      { name :=
+          "the workspace package registers project-switch-tab, project-switch-split and project-switch-split-vertically, each with one binding in the prompt category project alone, C-t described Open in a new tab, C-s Open in a split and C-v Open in a vertical split; the global keymap binds none of the three keys"
+        run := do
+          let registry := workspaceRegistry
+          let owner := Workspace.package.owner
+          let placed :=
+            [("project-switch-tab", "C-t", "Open in a new tab"),
+              ("project-switch-split", "C-s", "Open in a split"),
+              ("project-switch-split-vertically", "C-v", "Open in a vertical split")]
+          let global : Keymap Invocation := registry.keymap TestScheme.scheme
+          return placed.all fun (name, keys, desc) =>
+              (registry.find? name).any (·.owner == owner) &&
+                (registry.bindings.filter (·.binding.command == name)).map
+                    (fun entry => (entry.owner, entry.binding)) ==
+                  #[(owner,
+                      { keys := (Test.keys keys).map .key, command := name
+                        category := some "project", desc := some desc })] &&
+                global.find? (Test.keys keys) == none },
       { name :=
           "the workspace package registers find-file-in-another-workspace and one binding of it, C-x C-d in the prompt category workspace-file, described Find in another workspace; the global keymap does not bind C-x"
         run := do

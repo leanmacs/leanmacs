@@ -46,10 +46,16 @@ packages (`packages/files/`, `packages/buffers/`).
   chosen (`Forget.forgetCommand`), which nothing binds. And `project-switch`,
   which opens a prompt over the remembered projects and config's roots and
   opens `find-file-in-workspace` at the chosen one's most recently used root
-  (`Switch.switchCommand`); the default config binds `SPC p p`.
-- **The binding**: `C-x C-d` runs `find-file-in-another-workspace`,
+  (`Switch.switchCommand`); the default config binds `SPC p p`. And its
+  three placed commands, `project-switch-tab`, `project-switch-split` and
+  `project-switch-split-vertically`, which switch with the chosen file
+  opening in a new tab or a split (`Switch.placedCommand`).
+- **The bindings**: `C-x C-d` runs `find-file-in-another-workspace`,
   in the prompt category `workspace-file` alone (`bindKeys`'s `category`), so
-  it holds only while the workspace finder is open.
+  it holds only while the workspace finder is open. And `C-t`, `C-s` and
+  `C-v` run the three placed commands in the prompt category `project`
+  alone (`Switch.placedKeys`), so they hold only while `project-switch`'s
+  prompt is open.
 - **The jobs**: `find-workspace`, which a file's open starts for its
   directory when no answer is cached under the config generation
   (`Workspace.findWork`). A host that is not handed it finds no workspace,
@@ -96,8 +102,8 @@ a host is handed, not what config calls.
 
 Pinned by `WorkspaceTest.workspaceChecks`, `WorkspaceTest.workspaceModesChecks`,
 `WorkspaceTest.findFileChecks`, `WorkspaceTest.findInProjectChecks`,
-`WorkspaceTest.projectBufferChecks`, `WorkspaceTest.rememberedChecks` and
-`WorkspaceTest.projectSwitchChecks`, on the
+`WorkspaceTest.projectBufferChecks`, `WorkspaceTest.rememberedChecks`,
+`WorkspaceTest.projectSwitchChecks` and `WorkspaceTest.openInChecks`, on the
 models, and by `WorkspaceTest.workspacePackageChecks` over the registry the
 package makes alone.
 -/
@@ -109,8 +115,9 @@ namespace Editor.Workspace
 file's open starts to find its directory's workspace and its buffer's modes
 on markers, the job that lists a mode's computed commands, the finder's
 source's job and the picker's jobs; the project's buffer switch and list;
-`project-forget` and the remembered projects' load and save; `project-switch`
-and its check and find jobs; and the finder's source, the picker's, the
+`project-forget` and the remembered projects' load and save; `project-switch`,
+its placed commands and their keys in its prompt's category, and its check
+and find jobs; and the finder's source, the picker's, the
 project buffer source, the remembered projects' and the switch's. -/
 def package : Package :=
   { name := "workspace"
@@ -129,8 +136,13 @@ def package : Package :=
       commandWith ProjectBuffers.listName ProjectBuffers.listCommand
       commandWith Forget.forgetName Forget.forgetCommand
       commandWith Switch.switchName Switch.switchCommand
+      for openIn in Switch.placed do
+        commandWith (Switch.placedName openIn) (Switch.placedCommand openIn)
       bindKeys FindInProject.escapeKeys FindInProject.escapeName (desc :=
           some FindInProject.escapeDesc) (category := some FindFile.category)
+      for openIn in Switch.placed do
+        bindKeys (Switch.placedKeys openIn) (Switch.placedName openIn) (desc :=
+            some (Switch.placedDesc openIn)) (category := some Switch.category)
       workJob findJob findWork (restarted := true)
       workJob markerJob markerWork (restarted := true)
       workJob Compile.listJob Compile.listWork (restarted := true)

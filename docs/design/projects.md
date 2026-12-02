@@ -607,9 +607,10 @@ library's file service and text store by the package's linked test
 ## Switching projects: `project-switch`
 
 `project-switch` (`packages/workspace/Workspace/Switch.lean`, project-switching
-phase 3) moves between projects, where `find-file-in-project` moves between
-the workspaces of one. The default config binds `SPC p p` to it and `SPC p w`
-to `find-file-in-project`.
+phases 3 and 4) moves between projects, where `find-file-in-project` moves
+between the workspaces of one. The default config binds `SPC p p` to it and
+`SPC p w` to `find-file-in-project`. Its calling form is `project-switch
+<text> [<placement>]`: the project's text, then where its chosen file opens.
 
 - **What it lists.** A prompt labelled `Switch to project: ` over the source
   `projects`, in its own category `project`: the remembered projects and
@@ -633,17 +634,71 @@ to `find-file-in-project`.
   reaches a worktree ("Reaching a workspace not yet found"): a cached answer
   at once, otherwise through `project-switch-find`, which runs the finder
   and records its answer. Then `find-file-in-workspace` runs there by name
-  in the window the switch was asked from, so the chosen file opens in the
-  current window, and that open uses the root, which makes the project the
-  most recently used. A directory in no workspace any more says
+  in the window the switch was asked from, so the chosen file opens where
+  the placement says, and that open uses the root, which makes the project
+  the most recently used. A directory in no workspace any more says
   `project-switch: <root> is in no workspace any more`.
+- **The placement** (`packages/workspace/Workspace/OpenIn.lean`) is chosen
+  per call: `here`, the window the switch was asked from (also with none);
+  `tab`, a new tab after that window's; `split`, a new window above it; or
+  `split-vertically`, a new window left of it, the new one focused, as
+  `tab-new`, `window-split` and `window-split-vertically` make them. A word
+  that names none says `project-switch: <word> is no placement: here, tab,
+  split or split-vertically`, and nothing else happens. The placement
+  travels with the switch: on the check order, through the reach as an
+  argument the order carries, and to `find-file-in-workspace` after its
+  typed text, which keeps it in its prompt's continuation with the
+  workspace's label.
+- **Made only once a file is chosen.** The finder makes the tab or window
+  when it accepts a file, and opens the file there through `open-file`;
+  nothing is made when it opens, so `minibuffer-cancel` leaves the tabs and
+  windows as they were, and so does a blank accept.
+- **The prompt's keys.** In the project prompt, `RET` opens here, and
+  `C-t`, `C-s` and `C-v` run `project-switch-tab`, `project-switch-split`
+  and `project-switch-split-vertically` on the same answer: each closes
+  the prompt and switches to what its accept would answer, with its
+  placement. So one `SPC p p` covers all four. Compiled code binds the
+  three in the prompt category `project` alone, so they hold only there,
+  and config binds others with `bindKey … (category := some "project")`;
+  `C-s` and `C-v` are this editor's Vim split keys, `C-t` the common
+  finder key for a tab. Run with no prompt open, each asks as
+  `project-switch` does, carrying its placement; in another prompt it says
+  `<command>: the open prompt is not project-switch's`.
+- **A tab is named, not owned.** A tab opened for a project is named after
+  the workspace's label (`beta@beta`), as `tab-rename` would name it. It
+  does not own the project: the project in play is still that of the
+  focused buffer ("The project's buffers"), so `project-buffer-switch` in
+  that tab lists the project's buffers because they belong to it, and
+  `switch-buffer` still lists every open buffer. A tab that owns a project,
+  as edmacs's tabspaces do, is not built; it can follow if the rule derived
+  from the focused buffer proves too loose.
 - **Stepping out.** `C-x C-d` in the finder it opened steps out to the
-  switched-to project's workspaces ("Stepping out of the finder").
-- **Deferred**: opening the switched-to project in a new tab or a split
-  (project-switching phase 4).
+  switched-to project's workspaces ("Stepping out of the finder"). A
+  placement is not carried through the escape: the picker's choice opens in
+  the asking window.
 
 Pinned by `WorkspaceTest.projectSwitchChecks` on the finder checks' driver
-over the job model, and the bindings by `ConfigTest.defaultConfigChecks`.
+over the job model, the placement and its place by
+`WorkspaceTest.openInChecks` and `WorkspaceTest.findFileChecks`, the keys by
+`WorkspaceTest.workspacePackageChecks`, the bindings of `SPC p p` by
+`ConfigTest.defaultConfigChecks`, and the two-project workflow by the
+package's headless fixture `packages/workspace/tests/headless/two-projects`:
+from a buffer of `alpha`, `SPC p p` and `C-t` on `beta` open `beta.txt` in a
+new tab named `beta@beta`, where `SPC p b` lists `beta.txt` alone and
+`SPC b b` every open buffer.
+
+### What "open" means
+
+A project is open when a buffer of it is: the project buffer list ("The
+project's buffers") is the project's open buffers. A project can be opened,
+by `project-switch`, when it is remembered or config declares its root
+("Remembered projects and `project-forget`"). Opening it means opening a
+file of it through its workspace's finder, in the current window, a new tab
+or a split, chosen per call. Nothing about a tab or a window holds the
+project. Between those, `workspace-current` lists every workspace found or
+registered this session, and `find-file-in-project` every worktree of the
+repository, found or not. Scoping the other pickers by the workspaces with
+a live buffer is `project-scoped-buffers-and-pickers`.
 
 ## Who uses it
 
@@ -735,6 +790,12 @@ over the job model, and the bindings by `ConfigTest.defaultConfigChecks`.
   the chosen project's most recently used workspace ("Switching projects:
   `project-switch`"); `SPC p p` in the default config, with
   `find-file-in-project` moved to `SPC p w`.
+- `project-switching` phase 4 (built): the switched-to project's file
+  opens in the window, a new tab named after its workspace's label, or a
+  split, chosen per call by `project-switch`'s placement or by `C-t`,
+  `C-s` and `C-v` in its prompt, the tab or window made only once a file is
+  chosen; and the package's headless fixture of the two-project workflow
+  ("Switching projects: `project-switch`").
 - Tasks `project-scoped-buffers-and-pickers` (scoping the other pickers by
   workspace; the buffer list is the project buffer list above) and
   `remote-workspace-execution` (running in a `reachable` location).
@@ -750,9 +811,3 @@ over the job model, and the bindings by `ConfigTest.defaultConfigChecks`.
   path is. A file reached through a symbolic link is cached under that
   spelling, while git prints the real top level; two spellings of one
   directory ask git twice and agree on the workspace.
-- **What "open" means.** `workspace-current` lists every workspace found or
-  registered this session. `find-file-in-project` lists more: every
-  worktree of the repository, found or not. The remembered projects list
-  more again: every project whose workspace was found in any run, and
-  config's roots, opened or not ("Remembered projects and `project-forget`"). Scoping by the workspaces with a live buffer is
-  `project-scoped-buffers-and-pickers`.

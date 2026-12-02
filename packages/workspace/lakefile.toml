@@ -3,8 +3,8 @@
 # modes its markers name (`find-mode-markers`, with the compile mode's listing
 # `compile-list`), `workspace-current`, `find-file-in-workspace`,
 # `find-file-in-project`, `find-file-in-another-workspace`,
-# `project-buffer-switch`, `project-buffers`, `project-forget` and
-# `project-switch`, the
+# `project-buffer-switch`, `project-buffers`, `project-forget`,
+# `project-switch` and its placed commands, the
 # remembered projects (an editor-wide record of the projects whose workspaces
 # were found, kept in `<state>/remembered-projects.json`), and the value
 # of the interface library `project-api` that reaches a workspace at a path: a
@@ -39,9 +39,12 @@
 #   under `tests/` standing in for git and fzf, and holds the workspace
 #   finder's benchmark as an opt-in argument (`mise run find-file-bench`).
 #
-# It has no headless fixture of its own: the core's fixtures
+# Its headless fixture, tests/headless/two-projects, is the project-switching
+# roadmap's two-project workflow (project-switch with the tab placement, then
+# the project's and every open buffer), its setup declared by its fixture
+# support, WorkspaceTest.FixtureSupport (`twoProjects`). The core's fixtures
 # tests/headless/finder-session and the others that open files in a
-# workspace run on the default set's editor.
+# workspace run on the default set's editor too.
 #
 # Every Lean linter is on and a warning fails the build, as in the core,
 # and the build's own linters, the wait linters, are loaded as a Lean plugin

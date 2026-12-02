@@ -2315,6 +2315,20 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   job reads it, so how many there are differs from run to run on a real
   host: its setup leaves the job lines out, and a scene line carries no
   count of the scenes published.
+- **`packages/workspace/tests/headless/two-projects`** is the
+  project-switching roadmap's two-project workflow, the workspace package's
+  own fixture, run on each set's harness that holds the package: a tree of
+  two projects, `alpha` and `beta`, each a workspace by its marker
+  `.project`, so no git is needed. `:e` opens a file of each and `:bd`
+  closes `beta`'s; `SPC p p` lists `beta` first, and `C-t` on it opens
+  `beta`'s finder with still one tab; `beta.txt` accepted opens in a new
+  tab named `beta@beta`, the first tab unchanged; there `SPC p b` lists
+  `beta.txt` alone and `SPC b b` every open buffer. Its setup is the
+  package's fixture support (`WorkspaceTest.FixtureSupport.twoProjects`):
+  git answers as outside a repository in both projects, the fallback lister
+  and fzf at `beta` answer as the CLI's run's did, and the job lines are
+  left out. Its config binds the default config's keys of the workflow,
+  which the script presses through the binding search.
 - **`tests/headless/environment-sources`** is the default set's wiring of
   a child's environment, the one check that the set registers the `mise`
   package's directory source and the `login-shell` package's base, and

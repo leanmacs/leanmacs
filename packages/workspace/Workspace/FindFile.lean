@@ -6,6 +6,7 @@ import Editor.SearchRoot
 import Editor.Workspace
 import FilesApi
 import Workspace.Lister
+import Workspace.OpenIn
 
 /-!
 # `find-file-in-workspace`
@@ -29,7 +30,12 @@ none.
   location (`typedArguments`, `typedOf`) is typed into the input when the
   prompt opens, so its source's first job is asked with it and the list
   opens matched against it: what the escape from the finder through the
-  project's workspaces (`Workspace/FindInProject.lean`) hands on.
+  project's workspaces (`Workspace/FindInProject.lean`) hands on. After the
+  text, a placement's word (`placedArguments`, `openInOf`): where the
+  chosen file opens, the window it was asked from (`here`, also for none),
+  a new tab or a split (`Workspace/OpenIn.lean`), what `project-switch`
+  hands on. The text is then always present, empty or not. A word that
+  names no placement is said (`badPlacement`), and no prompt opens.
 - **Otherwise the workspace of the buffer of the window it was called
   with.**
 - **A workspace whose location cannot both read files and run commands** is
@@ -59,10 +65,20 @@ none.
   prompt is said in the echo area. The command returns once the prompt is
   open: it runs no process.
 - **Accepting.** It is its own continuation, with `true` and the root
-  after the answer. The answer, under the root, or as it is when it is
-  absolute, is opened by running `open-file` by name (`runCommand`), so a
-  command config registers under that name opens it in place of the
-  compiled one; the file opens in the window the prompt was asked from.
+  after the answer, and, for a placement other than `here`, its word and
+  the label, the name a new tab is given (`continuationArguments`). The
+  answer, under the root, or as it is when it is absolute, is opened by
+  running `open-file` by name (`runCommand`), so a command config registers
+  under that name opens it in place of the compiled one. The file opens in
+  the window the prompt was asked from, or, with a placement, in the tab or
+  window `OpenIn.place` makes from it then (`placed`): the place is made
+  only once a file is accepted, so nothing is made when the finder opens,
+  and a cancelled finder, which runs no continuation, leaves the tabs and
+  windows as they were. A blank answer makes no place either: it runs as
+  with no placement. A refused place is said, `find-file-in-workspace:
+  <refusal>`, and nothing opens. A command config registers under this
+  name in the compiled one's place receives the placement's words after
+  the root, and may ignore them.
 
 ## The source and its job
 
@@ -87,6 +103,7 @@ job, on the pool.
 |---|---|
 | A key that runs it | A binding in the default config, under the leader (`config/default/Config/Leader.lean`, pinned by `ConfigTest.defaultConfigChecks`); the scheme binds none, as for `execute-command` |
 | A text typed into the input on open | The text after the location (`typedArguments`), read by `searched` into `Searched.typed` |
+| Another value carried to the accept | After the placement's word and the label in the continuation (`continuationArguments`), read by `placed` |
 | A lister for a remote location | A step of `Workspace.lister`, and `searched` no longer refusing it |
 
 Pinned by `WorkspaceTest.findFileChecks`, on the loop's driver over the
@@ -119,6 +136,12 @@ def category : String :=
 an empty text, otherwise the one text. -/
 def typedArguments (typed : String) : List Argument :=
   if typed.isEmpty then [] else [.str typed]
+
+/-- The typed text `typed` and the placement `openIn` as the arguments that
+follow a location: `typedArguments` for `here`, today's form; otherwise the
+typed text, empty or not, then the placement's word. -/
+def placedArguments (typed : String) (openIn : OpenIn) : List Argument :=
+  if openIn == .here then typedArguments typed else .str typed :: openIn.arguments
 
 /-- The typed text the arguments after a location carry (`typedArguments`):
 the core's (`Workspace.typedOf`). -/
@@ -211,19 +234,75 @@ the job `workspace-files`. -/
 def source : Completion.Source :=
   Completion.Filtering.source sourceName category job
 
+/-- The placement the arguments after a location carry, after the typed
+text (`placedArguments`): `here` for none, and none for a word that names
+no placement. -/
+def openInOf : List Argument → Option OpenIn
+  | _ :: rest => OpenIn.ofArguments? rest
+  | [] => some .here
+
+/-- The placement `call` carries: the one after the typed text when a
+location is its argument (`openInOf`), else `here`. -/
+def openInOfCall (call : Call) : Option OpenIn :=
+  match Location.of? call.arguments with
+  | some (_, rest) => openInOf rest
+  | none => some .here
+
+/-- What the command says of the arguments after the typed text when they
+name no placement (`OpenIn.badPlacement`). -/
+def badPlacement (arguments : List Argument) : String :=
+  OpenIn.badPlacement name arguments
+
+/-- The continuation's arguments after the answer, for a search of `root`
+labelled `label` whose file opens as `openIn` says: `true` and the root,
+then, for a placement other than `here`, its word and the label, the name a
+new tab is given. -/
+def continuationArguments (root : System.FilePath) (label : String) (openIn : OpenIn) :
+    List Argument :=
+  [.bool true, .str root.toString] ++
+    if openIn == .here then [] else openIn.arguments ++ [.str label]
+
+/-- The target the accepted file opens in, from `target`, for the arguments
+after the root in the continuation (`continuationArguments`), the answer
+`answer`: `target` itself for no placement or a blank answer, otherwise the
+window `OpenIn.place` makes; or what is said instead. -/
+def placed (target : Target) (answer : String) : List Argument → EditorM (Except String Target)
+  | .str word :: .str label :: rest =>
+    if answer.trimAscii.toString.isEmpty then return .ok target
+    else
+      match OpenIn.ofWord? word with
+      | none => return .error (badPlacement (.str word :: .str label :: rest))
+      | some openIn => do
+        match ← openIn.place target.window.id label with
+        | .error refusal =>
+          return .error s!"{name}: {refusal.describe}"
+        | .ok view =>
+          match ← view.target with
+          | .error refusal =>
+            return .error s!"{name}: {refusal.describe}"
+          | .ok made =>
+            return .ok made
+  | _ => return .ok target
+
 /-- `find-file-in-workspace` ("The command", in the module docs): with an
 answer, `true` and a root, it opens the answer under the root through
-`open-file`; otherwise it opens the prompt over what `searched` answers,
-or says why not. -/
+`open-file`, in the window its placement makes, if any; otherwise it opens
+the prompt over what `searched` answers, or says why not. -/
 def command (call : Call) : EditorM Unit := do
   match call.arguments with
-  | .str answer :: .bool true :: .str root :: _ =>
+  | .str answer :: .bool true :: .str root :: rest =>
     let answered : System.FilePath := answer
     -- One separator between the root and the answer, the root `/` too.
     let path := if answered.isAbsolute then answered else Process.inDirectory root answer
-    unless ← runCommand FilesApi.openFileName { call with arguments := [.str path.toString] } do
-      message s!"{FilesApi.openFileName}: no such command"
+    match ← placed call.target answer rest with
+    | .error said =>
+      message said
+    | .ok target =>
+      unless ← runCommand FilesApi.openFileName { target, arguments := [.str path.toString] } do
+        message s!"{FilesApi.openFileName}: no such command"
   | _ =>
+    let some openIn := openInOfCall call
+      | message (badPlacement ((Location.of? call.arguments).map (·.2.drop 1) |>.getD []))
     let (settings, _) ← RegistryRequest.ask .workspaceSettings
     let state ← editorState
     match searched state settings call with
@@ -232,7 +311,8 @@ def command (call : Call) : EditorM Unit := do
     | .ok searched =>
       let opened ←
         prompt (promptLabel searched.label)
-            { command := name, arguments := [.bool true, .str searched.root.toString] }
+            { command := name
+              arguments := continuationArguments searched.root searched.label openIn }
             searched.typed [.category category [source]] (place :=
             some { directory := some searched.root, home := state.home }) (context :=
             searched.lister.toArguments)

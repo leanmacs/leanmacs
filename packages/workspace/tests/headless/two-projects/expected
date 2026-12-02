@@ -1,0 +1,65 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x464: "alpha\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "alpha.txt" +4, mode-line.secondary "@DIR@/tree/alpha" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 640x480, focused 6, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x416: "alpha\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "alpha.txt" +4, mode-line.secondary "@DIR@/tree/alpha" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 6 0,448 640x32: "", scroll 0, selections 0..0, padding 8 0
+status 6: minibuffer.prompt "Switch to project: "
+view 2 0,416 640x32: "beta   @DIR@/tree/beta\nalpha  @DIR@/tree/alpha", scroll 0, selections , padding 8 0
+decorations 2: minibuffer.candidate 0..43 minibuffer.annotation 7..43 minibuffer.candidate 44..88 minibuffer.annotation 51..88
+status 2: -
+key arrived: t KeyT control
+scene 640x480, focused 7, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 640x416: "alpha\n", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "alpha.txt" +4, mode-line.secondary "@DIR@/tree/alpha" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 7 0,448 640x32: "", scroll 0, selections 0..0, padding 8 0
+status 7: minibuffer.prompt "Find file in beta@beta: "
+view 2 0,416 640x32: "beta.txt\n.project", scroll 0, selections , padding 8 0
+decorations 2: minibuffer.candidate 0..8 minibuffer.candidate 9..17
+status 2: -
+key arrived: n KeyN control
+key arrived: <Enter> Enter -
+scene 640x480, focused 8, echo "", echo padding 8, preedit -, theme "default"
+view 8 0,0 640x448: "beta\n", scroll 0, selections 0..0, padding 8 8
+status 8 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "beta.txt" +4, mode-line.secondary "@DIR@/tree/beta" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 9 0,448 640x16: " 1 alpha.txt   2 beta@beta ", scroll 0, selections , padding 8 0
+decorations 9: tab-bar 0..13 tab-bar.selected 14..27
+status 9: -
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 640x480, focused 11, echo "", echo padding 8, preedit -, theme "default"
+view 8 0,0 640x416: "beta\n", scroll 0, selections 0..0, padding 8 8
+status 8 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "beta.txt" +4, mode-line.secondary "@DIR@/tree/beta" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 11 0,448 640x32: "", scroll 0, selections 0..0, padding 8 0
+status 11: minibuffer.prompt "Project buffer: "
+view 2 0,432 640x16: "beta.txt  beta@beta", scroll 0, selections , padding 8 0
+decorations 2: minibuffer.candidate 0..19 minibuffer.annotation 10..19
+status 2: -
+view 9 0,416 640x16: " 1 alpha.txt   2 beta@beta ", scroll 0, selections , padding 8 0
+decorations 9: tab-bar 0..13 tab-bar.selected 14..27
+status 9: -
+key arrived: <Escape> Escape -
+run search-bindings: ok
+key arrived: <Enter> Enter -
+scene 640x480, focused 13, echo "", echo padding 8, preedit -, theme "default"
+view 8 0,0 640x384: "beta\n", scroll 0, selections 0..0, padding 8 8
+status 8 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "beta.txt" +4, mode-line.secondary "@DIR@/tree/beta" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+view 13 0,448 640x32: "", scroll 0, selections 0..0, padding 8 0
+status 13: minibuffer.prompt "Buffer: "
+view 2 0,400 640x48: "alpha.txt\nscratch\nbeta.txt", scroll 0, selections , padding 8 0
+decorations 2: minibuffer.candidate 0..9 minibuffer.candidate 10..17 minibuffer.candidate 18..26
+status 2: -
+view 9 0,384 640x16: " 1 alpha.txt   2 beta@beta ", scroll 0, selections , padding 8 0
+decorations 9: tab-bar 0..13 tab-bar.selected 14..27
+status 9: -
+key arrived: <Escape> Escape -

@@ -61,7 +61,8 @@ settings and the call:
   (`runCommand`), with the location's arguments and then the typed text the
   picker carries, if any (`FindFile.typedArguments`), in the window of the
   view that asked, so config's command in its place runs. A view that is
-  gone runs nothing.
+  gone runs nothing. `project-switch` runs it with a placement too
+  (`FindFile.placedArguments`); the picker never does.
 
 ## Stepping out of the finder
 
@@ -90,6 +91,11 @@ some "workspace-file")`.
    on the choose order (`ChooseOrder.typed`), and through a reach as an
    argument the order carries (`Reach.Order.carried`), to `openAt`. The
    picker's own input starts empty: the text is for the finder.
+
+A finder `project-switch` opened with a placement (a new tab or a split)
+steps out the same way, but the placement is not carried through the
+escape: the picker's choice opens in the asking window. Carrying it would
+be a trailing field of `ChooseOrder` (the table below).
 
 The escape asks directly, not by name: it belongs to this picker. The
 finder it ends in is reached by name, so config's `find-file-in-workspace`
@@ -257,14 +263,16 @@ def ChooseOrder.ofArguments? : List Argument → Option ChooseOrder
   | _ => none
 
 /-- Runs `find-file-in-workspace` by name at `location`, with `typed` typed
-into its input, in the window of `view`; nothing when the view is gone, and
-said when no command has the name. -/
-def openAt (view : ViewId) (location : Location) (typed : String := "") : EditorM Unit := do
+into its input, in the window of `view`, its chosen file opening as `openIn`
+says (`FindFile.placedArguments`); nothing when the view is gone, and said
+when no command has the name. -/
+def openAt (view : ViewId) (location : Location) (typed : String := "") (openIn : OpenIn := .here) :
+    EditorM Unit := do
   let .ok target ← view.target | return
   unless
     ←
       runCommand FindFile.name
-          { target, arguments := location.arguments ++ FindFile.typedArguments typed } do
+          { target, arguments := location.arguments ++ FindFile.placedArguments typed openIn } do
     message s!"{FindFile.name}: no such command"
 
 /-- What reaching a worktree not yet found comes to ("Choosing", in the module

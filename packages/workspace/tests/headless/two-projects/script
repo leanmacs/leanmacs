@@ -1,0 +1,88 @@
+# A template of a script: the fixture harness runs it stepped
+# (`fixture-test`; docs/dev-practices/headless-mode.md, "How the gate runs a
+# fixture"), with the setup the workspace package's fixture support declares
+# (`WorkspaceTest.FixtureSupport`): `tree/` is copied into the file fake's
+# model under `/tmp/two-projects.stepped0`, which `@DIR@` stands for, a path
+# of the model with the byte length of the gate's `mktemp` template; git
+# answers in both projects as outside a repository, and the fallback lister
+# and fzf at `beta` answer as the real programs did. It runs against the
+# config in `config/`, which binds the default config's keys of the
+# workflow. It must print exactly `expected` once the directory is written
+# `@DIR@` and the job lines are left out, as the CLI's run printed. It
+# writes no file: the headless mode has no state directory here, so the
+# remembered projects are kept in memory alone.
+#
+# It is the two-project workflow of the project-switching roadmap: `alpha`
+# and `beta` are each a workspace by its marker `.project`, and each its own
+# project. From a buffer of `alpha`, `SPC p p` switches to `beta` with the
+# tab placement (`C-t` in the prompt), and the file chosen opens in a new
+# tab named `beta@beta`; there, `SPC p b` lists `beta`'s buffers alone and
+# `SPC b b` every open buffer. A script's `key` cannot press the space bar,
+# so the `SPC` keys are pressed through the binding search, which runs a
+# binding it accepts as its key would.
+
+reload
+settle
+
+# A frame of 640 by 480, so a second tab shows the tab bar.
+resize 640 480
+
+# `:e` opens `beta.txt` and then `alpha.txt`, so both projects are
+# remembered; `:bd` closes `beta.txt`, so the switch must open it again.
+# One tab, showing `alpha.txt`.
+key : Semicolon shift
+commit e @DIR@/tree/beta/beta.txt
+key <Enter> Enter -
+join
+key : Semicolon shift
+commit e @DIR@/tree/alpha/alpha.txt
+key <Enter> Enter -
+join
+key : Semicolon shift
+commit bd beta.txt
+key <Enter> Enter -
+join
+scene
+
+# `SPC p p` asks which project to switch to: `beta` first, `alpha`, the
+# asking buffer's project, last.
+run search-bindings
+commit SPC p p  project-switch
+key <Enter> Enter -
+join
+scene
+
+# `beta` typed and `C-t`: the prompt closes and `beta`'s file finder opens,
+# `Find file in beta@beta: `, with still one tab: nothing is made before a
+# file is chosen.
+commit beta
+key t KeyT control
+join
+scene
+
+# `beta.txt` typed, the source asked again once its pause has passed, then
+# chosen and accepted: a second tab, named `beta@beta`, shows `beta.txt`;
+# the first tab is unchanged.
+commit beta.txt
+advance 50
+join
+key n KeyN control
+key <Enter> Enter -
+join
+scene
+
+# `SPC p b` in the new tab lists `beta`'s buffers alone: `beta.txt`.
+run search-bindings
+commit SPC p b  project-buffer-switch
+key <Enter> Enter -
+join
+scene
+key <Escape> Escape -
+
+# `SPC b b` lists every open buffer: `alpha.txt` and `beta.txt` among them.
+run search-bindings
+commit SPC b b  switch-buffer
+key <Enter> Enter -
+join
+scene
+key <Escape> Escape -

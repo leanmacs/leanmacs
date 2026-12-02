@@ -5,8 +5,10 @@ import Editor.Test.Driver
 import Editor.Test.Files
 import Editor.Test.Keys
 import Editor.Test.Sources
+import ProjectApi
 import Workspace.Compiled
 import Workspace.FindInProject
+import Workspace.OpenIn
 import Workspace.Remembered
 import Workspace.RememberedDisk
 import Workspace.Switch
@@ -74,10 +76,15 @@ def jobs (name : String) : Option (List Argument → Work) :=
           else none)
     name
 
-/-- The commands of the checks: the finder checks', `project-switch` and the
-escape from the workspace finder. -/
+/-- The commands of the checks: the finder checks', `project-switch`, its
+three placed commands and the escape from the workspace finder. -/
 def commands : List (String × Dispatched) :=
   FindFileTest.commands ++
+    Workspace.Switch.placed.map
+      (fun openIn =>
+        (Workspace.Switch.placedName openIn, fun call => do
+          Workspace.Switch.placedCommand openIn call
+          return none)) ++
     [(Workspace.Switch.switchName, fun call => do
         Workspace.Switch.switchCommand call
         return none),
@@ -151,6 +158,38 @@ def holds (driver : TestDriver) (name : String) : Bool :=
 /-- The name of the buffer the window of the view 0 of `driver` shows. -/
 def shownName (driver : TestDriver) : Option String :=
   (showing driver).map (·.buffer.name)
+
+/-- The name of the buffer the focused window of `driver` shows. -/
+def focusedName (driver : TestDriver) : Option String :=
+  (showing driver driver.loop.state.frame.focused).map (·.buffer.name)
+
+/-- Whether `ended` has the tabs, the windows and the focus `start` had. -/
+def sameLayout (start ended : TestDriver) : Bool :=
+  ended.loop.state.frame.tabs == start.loop.state.frame.tabs &&
+    ended.loop.state.frame.focused == start.loop.state.frame.focused
+
+/-- `driver` once the open prompt is cancelled, and drained. -/
+def cancelled (driver : TestDriver) : TestDriver :=
+  ran driver "cancel"
+
+/-- Whether `opened` shows `file` in a second tab named `label`, focused,
+and the first tab keeps the windows `start` had, view 0 showing `kept`. -/
+def inNewTab (start opened : TestDriver) (file label kept : String) : Bool :=
+  let frame := opened.loop.state.frame
+  frame.tabs.size == 2 && (frame.tabs[1]?.map (·.name)) == some (some label) &&
+    frame.tabOf? frame.focused == some 1 &&
+    focusedName opened == some file &&
+    (frame.tabs[0]?.map (·.windows)) == some start.loop.state.frame.windows &&
+    shownName opened == some kept
+
+/-- Whether `opened` shows `file` in a new window of the one tab, focused,
+split from view 0, which still shows `kept`. -/
+def inSplit (opened : TestDriver) (file kept : String) : Bool :=
+  let frame := opened.loop.state.frame
+  frame.tabs.size == 1 && frame.windows.size == 2 && frame.focused != ⟨0⟩ &&
+    frame.windows.contains frame.focused &&
+    focusedName opened == some file &&
+    shownName opened == some kept
 
 end SwitchTest
 
@@ -364,7 +403,121 @@ def projectSwitchChecks : List Check :=
               let escaped := after finding "C-x C-d"
               FindFileTest.labelOf finding == some "Find file in r@main: " &&
                 FindFileTest.labelOf escaped == some "Find file in a workspace of r: " &&
-                FindFileTest.listedTexts escaped == some #["r@main"] }] ++
+                FindFileTest.listedTexts escaped == some #["r@main"] },
+      { name :=
+          "the order round-trips with each placement, the root and view alone still read as here, and a word that names no placement makes no order"
+        run :=
+          pure <|
+            Workspace.OpenIn.all.all
+                    (fun openIn =>
+                      let order : Workspace.Switch.SwitchOrder :=
+                        { root := "/q", view := ⟨2⟩, openIn }
+                      Workspace.Switch.SwitchOrder.ofArguments? order.arguments == some order) &&
+                  Workspace.Switch.SwitchOrder.ofArguments? [.str "/q", .nat 2] ==
+                    some { root := "/q", view := ⟨2⟩ } &&
+                ({ root := "/q", view := ⟨2⟩ } : Workspace.Switch.SwitchOrder).arguments ==
+                  [.str "/q", .nat 2] &&
+              Workspace.Switch.SwitchOrder.ofArguments? [.str "/q", .nat 2, .str "sideways"] ==
+                none },
+      { name :=
+          "project-switching phase 4, criteria 1 and 3: project-switch r tab from a buffer of q finds r under project-switch-find and opens its finder with no tab made; the file accepted opens in a new tab named r@main while the first tab still shows q.lean; cancelling the finder instead leaves the layout as it was"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let finding := ran start Workspace.Switch.switchName [.str "r", .str "tab"]
+          let opened := after finding "C-o j C-o y"
+          let left := cancelled finding
+          saw
+              (FindFileTest.labelOf finding == some "Find file in r@main: " &&
+                finding.loop.state.frame.tabs.size == 1 &&
+                inNewTab start opened "a.lean" "r@main" "q.lean" &&
+                left.loop.state.prompt.isNone &&
+                sameLayout start left)
+              s!"tabs={repr opened.loop.state.frame.tabs} echo={opened.loop.state.echo}" },
+      { name :=
+          "project-switching phase 4, criteria 1 and 3 on a root found before: project-switch r tab from a buffer of q, once r was switched to, opens r's finder at once with no find job and no tab made; the file accepted opens in a new tab named r@main while the first tab still shows q.lean"
+        run := do
+          let some driver := switchDriver | return false
+          let found := after (ran (inQ driver) Workspace.Switch.switchName [.str "r"]) "C-o j C-o y"
+          let start := inQ found
+          let finding :=
+            settledExcept
+              (start.stepped
+                  (start.loop.invoke start.handed
+                    { command := Workspace.Switch.switchName
+                      arguments := [.str "r", .str "tab"] })).1
+              Workspace.Switch.findJob
+          let opened := after finding "C-o j C-o y"
+          saw
+              (shownName found == some "a.lean" && shownName start == some "q.lean" &&
+                !holds finding Workspace.Switch.findJob &&
+                FindFileTest.labelOf finding == some "Find file in r@main: " &&
+                finding.loop.state.frame.tabs.size == 1 &&
+                inNewTab start opened "a.lean" "r@main" "q.lean" &&
+                sameLayout start (cancelled finding))
+              s!"label={FindFileTest.labelOf finding} pending={finding.pending.map (·.name)} tabs={repr opened.loop.state.frame.tabs.size} echo={opened.loop.state.echo}" },
+      { name :=
+          "project-switching phase 4, criteria 2 and 3: project-switch r split, or split-vertically, from a buffer of q opens r's finder with no window made; the file accepted opens in a new window split from q's, which still shows q.lean; cancelling leaves the layout as it was"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let splits (word : String) : Bool :=
+            let finding := ran start Workspace.Switch.switchName [.str "r", .str word]
+            let opened := after finding "C-o j C-o y"
+            FindFileTest.labelOf finding == some "Find file in r@main: " &&
+              finding.loop.state.frame.windows == start.loop.state.frame.windows &&
+              inSplit opened "a.lean" "q.lean" &&
+              sameLayout start (cancelled finding)
+          saw (splits "split" && splits "split-vertically") "a split switch opened elsewhere" },
+      { name :=
+          "project-switch q sideways says sideways is no placement, opens no prompt and starts no job"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let refused :=
+            (start.stepped
+                (start.loop.invoke start.handed
+                  { command := Workspace.Switch.switchName
+                    arguments := [.str "r", .str "sideways"] })).1
+          return refused.loop.state.echo.startsWith
+                (Workspace.Switch.badPlacement [.str "sideways"]) &&
+              Workspace.Switch.badPlacement [.str "sideways"] ==
+                "project-switch: sideways is no placement: here, tab, split or split-vertically" &&
+              refused.loop.state.prompt.isNone &&
+              refused.pending.isEmpty },
+      { name :=
+          "in the open project prompt, C-t on the candidate r switches to r as project-switch r tab does, and C-s and C-v as split and split-vertically do: the prompt closes, r's finder opens, and its file opens in a new tab or a split"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let keyed (key : String) : TestDriver :=
+            after (after (after start "C-o p") s!"C-o j {key}") "C-o j C-o y"
+          let finder (key : String) : Option String :=
+            FindFileTest.labelOf (after (after start "C-o p") s!"C-o j {key}")
+          saw
+              (finder "C-t" == some "Find file in r@main: " &&
+                inNewTab start (keyed "C-t") "a.lean" "r@main" "q.lean" &&
+                inSplit (keyed "C-s") "a.lean" "q.lean" &&
+                inSplit (keyed "C-v") "a.lean" "q.lean")
+              s!"C-t={repr (keyed "C-t").loop.state.frame.tabs} echo={(keyed "C-t").loop.state.echo}" },
+      { name :=
+          "project-switch-tab in another prompt says the open prompt is not project-switch's and leaves it open; with no prompt open it asks Switch to project:, and the project accepted opens its file in a new tab"
+        run := do
+          let some driver := switchDriver | return false
+          let start := inQ driver
+          let finding := ran start Workspace.Switch.switchName [.str "r"]
+          let refused := ran finding ProjectApi.projectSwitchTabName
+          let asked := ran start ProjectApi.projectSwitchTabName
+          let opened := after (after asked "C-o j C-o y") "C-o j C-o y"
+          saw
+              (refused.loop.state.echo ==
+                  Workspace.Switch.notSwitchPrompt ProjectApi.projectSwitchTabName &&
+                FindFileTest.labelOf refused == some "Find file in r@main: " &&
+                FindFileTest.labelOf asked == some Workspace.Switch.switchPrompt &&
+                (asked.loop.state.prompt.map (·.continuation)) ==
+                  some { command := Workspace.Switch.switchName, arguments := [.str "tab"] } &&
+                inNewTab start opened "a.lean" "r@main" "q.lean")
+              s!"echo={refused.loop.state.echo} tabs={repr opened.loop.state.frame.tabs}" }] ++
     -- The completion sources' contract over the switch's source, the
     -- workspace feature's shipped value; the core's `sourceContractChecks`
     -- run it over the model and the core's sources.

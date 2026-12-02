@@ -7,6 +7,7 @@ import WorkspaceTest.Workspace.FindFile
 import WorkspaceTest.Workspace.FindInProject
 import WorkspaceTest.Workspace.Lister
 import WorkspaceTest.Workspace.Modes
+import WorkspaceTest.Workspace.OpenIn
 import WorkspaceTest.Workspace.ProjectBuffers
 import WorkspaceTest.Workspace.Projects
 import WorkspaceTest.Workspace.Reach
@@ -52,7 +53,9 @@ them.
   alone, none in `buffer`; and `project-forget`, its source in the
   category `remembered-project` alone, and the remembered projects' load,
   restarted by its owner, and save; and `project-switch`, its source in the
-  category `project` alone, and its check and find jobs, counted;
+  category `project` alone, and its check and find jobs, counted; and its
+  three placed commands, each bound in the category `project` alone, `C-t`,
+  `C-s` and `C-v`;
 - `workspaceChecks`: a file's workspace found and attached at `files-api`'s
   `Opened` hook, and `workspace-current` (`Workspace/Attach.lean`), on the
   workspace driver;
@@ -74,7 +77,11 @@ them.
   still listing what it printed, and the text after a location typed
   into the input, the list opened matched against it, the lister and
   filter under a login-shell base and a directory source (fakes), and a
-  filter that is not there said in the echo area;
+  filter that is not there said in the echo area; and the placement after
+  the typed text (project-switching phase 4): a tab or a split made only
+  when a file is accepted, named the workspace's label for a tab, the
+  asking window unchanged, a cancel or a blank accept making nothing, and a
+  word that is no placement said;
 - `projectWorkspaceChecks`: the project's workspaces
   (`Workspace/Projects.lean`), pure: the worktrees in the reply's
   order, those not found labelled by `Workspace.labelOf`, then the table's
@@ -145,7 +152,20 @@ them.
   remembered said, a typed text resolved exactly or by the category's style
   or said to match nothing, a root in no workspace said, a switch run while
   the store loads waiting for it, and `C-x C-d` in the switched-to finder
-  stepping out to `r`'s workspaces;
+  stepping out to `r`'s workspaces; and the criteria of project-switching
+  phase 4: the order's round trip with each placement, `project-switch r
+  tab` (through `project-switch-find` and on a root found before) and
+  `split`/`split-vertically` opening the finder with nothing made and the
+  file accepted in a new tab named `r@main` or a split, the first window
+  still showing `q.lean`, a cancel leaving the layout, a word that is no
+  placement said, `C-t`, `C-s` and `C-v` in the open prompt, and
+  `project-switch-tab` in another prompt said and with none asking;
+- `openInChecks`: where a switched-to project's file opens
+  (`Workspace/OpenIn.lean`): pure, the placements' words and arguments and
+  the refusal's sentence; then `place` on the finder checks' driver: `here`
+  making nothing, `tab` a new tab after the asking one, focused and named
+  the label, the first tab unchanged, and `split` and `split-vertically`,
+  under manual splits, a window above or left of the asking one, focused;
 - `reachChecks`: reaching the workspace at a path the table has no
   answer for (`Workspace/Reach.lean`), with a probe continuation,
   on the workspace driver: the find job started and its answer recorded
@@ -168,7 +188,9 @@ them.
   (`WorkspaceTest/FixtureSupport.lean`), pure: the default config's
   fixture runs the shipped config in an empty working directory, where the
   finder's default source with no workspace finds nothing, its lister and
-  filter answered as in an empty directory.
+  filter answered as in an empty directory; and the two-project fixture's
+  tree, git outside a repository in both projects, and `beta`'s lister and
+  filter answered as the real programs did.
 - `workspaceFinderFailures` and `modeMarkerFailures`, failure lists: the
   properties of the workspace finder's contract and of the mode marker
   search's (`WorkspaceTest/Finder/Contract.lean`) that do not hold of the
@@ -192,6 +214,7 @@ def WorkspaceTest.checks : List WorkspaceTest.Check :=
     WorkspaceTest.projectBufferChecks ++
     WorkspaceTest.rememberedChecks ++
     WorkspaceTest.projectSwitchChecks ++
+    WorkspaceTest.openInChecks ++
     WorkspaceTest.reachChecks ++
     WorkspaceTest.workspaceModesChecks ++
     WorkspaceTest.fixtureSupportChecks
