@@ -245,7 +245,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   `Evil.addToNumber` over hand-written rows, one per class of head position
   (before, inside and at the end of a number, on its `-`, on the `x` of
   `0x`, after the only number), the sign, the width a leading zero keeps,
-  hex's case, width and 64-bit wrap, and no number found;
+  hex's case, width and 64-bit wrap, and no number found; and that both
+  leave the window with no wanted column, so a `j` after them starts from
+  the column they left the cursor on;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
   (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`,
   a visual `>`, `gq2j`, `gwgw` and a visual `gq` among them, and a replace session): the text and the

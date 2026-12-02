@@ -96,6 +96,26 @@ def evilNumberChecks : List Check :=
             .rests "ab\n|9\r\ncd\n" "C-x" "ab\n|8\r\ncd\n" asItWas,
             .rests "|é 41" "C-a" "é 4|2" asItWas, .rests "|41" "\" a C-a" "4|2" asItWas,
             .givesUp "|abc" "C-a", .givesUp "|abc" "C-x", .givesUp "41 |ab" "C-a",
-            .givesUp "|ab\n41" "C-a", .givesUp "|ab\r\n41" "C-x", .givesUp "|" "C-a"] }]
+            .givesUp "|ab\n41" "C-a", .givesUp "|ab\r\n41" "C-x", .givesUp "|" "C-a"] },
+    { name :=
+        "C-a and C-x leave the window with no wanted column: after j the window keeps one, and after C-a or C-x it keeps none"
+      run :=
+        pure <|
+          match evilDriver "abc|d\n41\nabcd" with
+          | none => false
+          | some driver =>
+            let wanted (driver : EvilDriver) := (driver.loop.state.window? ⟨0⟩).bind (·.wanted)
+            let moved := evilFed driver "j"
+            let incremented := evilFed moved "C-a"
+            let decremented := evilFed moved "C-x"
+            (wanted moved).isSome && (wanted incremented).isNone && (wanted decremented).isNone &&
+              evilShown incremented == "abcd\n4|2\nabcd" &&
+              evilShown decremented == "abcd\n4|0\nabcd" },
+    { name :=
+        "C-a and C-x by key drop the wanted column a j kept: a j after them goes to the column they left the cursor on, not the one before"
+      run :=
+        operatorRows
+          [.rests "abcdef\n|1\nabcdef" "k 4 l j C-a j" "abcdef\n2\n|abcdef" asItWas,
+            .rests "abcdef\n|3\nabcdef" "k 4 l j C-x j" "abcdef\n2\n|abcdef" asItWas] }]
 
 end EvilTest
