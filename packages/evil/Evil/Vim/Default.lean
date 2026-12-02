@@ -294,7 +294,11 @@ def motions : List (String × Bound) :=
     ("N", .motion "search-previous"), ("*", .motion "word-search-forward"),
     ("#", .motion "word-search-backward"), ("/", .promptMotion "search-forward" "/"),
     ("?", .promptMotion "search-backward" "?"), ("%", .motion "matching-bracket"),
-    ("`", .charMotion "mark-exact"), ("'", .charMotion "mark-line")]
+    ("`", .charMotion "mark-exact"), ("'", .charMotion "mark-line"),
+    ("g e", .motion "word-end-backward"), ("g E", .motion "bigword-end-backward"),
+    ("g _", .motion "line-last-non-blank"), ("+", .motion "next-line-first-non-blank"),
+    ("RET", .motion "next-line-first-non-blank"), ("-", .motion "previous-line-first-non-blank"),
+    ("_", .motion "lines-first-non-blank"), ("|", .motion "to-column")]
 
 /-- The operators. -/
 def operators : List (String × Bound) :=

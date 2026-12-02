@@ -444,6 +444,29 @@ def vimDefaultChecks : List Check :=
             | _ => none
         pure (names.length == motionKeys.length && names.eraseDups.length == motionKeys.length) },
     { name :=
+        "each of the default keys _ | + RET - g_ ge gE yields a move with no count, + and RET by one motion and the other six each by a motion of its own, none of them one of h j k l w b e W B E 0 ^ $ gg G's; d ge and d RET operate over those motions; and after g e nothing is pending, where after g alone g is"
+      run :=
+        let move (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.move name none) => some name
+          | _ => none
+        let older :=
+          ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "g g", "G"].filterMap
+            move
+        let newer := ["_", "|", "+", "-", "g _", "g e", "g E"].filterMap move
+        let operates (text : String) (motion : Option String) : Bool :=
+          match vimDefaultEdit text, motion with
+          | some (.operate _ (.motion target) none none), some name => target == name
+          | _, _ => false
+        pure
+          (newer.length == 7 && newer.eraseDups.length == 7 && (move "RET").isSome &&
+            move "RET" == move "+" &&
+            newer.all (fun name => !older.contains name) &&
+            operates "d g e" (move "g e") &&
+            operates "d RET" (move "RET") &&
+            vimDefaultPending "g e" == [] &&
+            vimDefaultPending "g" == keys "g") },
+    { name :=
         "each default operator key followed by a motion operates over that motion, and typed twice over one line, each an operator of another name: d c y"
       run :=
         let operatorKeys := ["d", "c", "y"]

@@ -45,7 +45,7 @@ registers, undo and dot repeat, on the editor API:
 | A window's wanted column | `lean/Editor/State.lean` (`Window.wanted`), `lean/Editor/Api.lean` (`ViewId.setWanted`) |
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
-| Evil's twenty-seven motions and their table | `packages/evil/Evil/Motions.lean` |
+| Evil's thirty-seven motions and their table | `packages/evil/Evil/Motions.lean` |
 | Evil's three operators and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's undo and redo | `packages/evil/Evil/Undo.lean` |
@@ -806,7 +806,7 @@ structure Vocabulary.Motion where
   it did not move: `l` at a line's last character answers the line break,
   which normal state's resting rule brings back. Only the command knows
   where the cursor came to rest.
-- **The table is compiled** (`Evil.motions`, twenty-seven entries under the
+- **The table is compiled** (`Evil.motions`, thirty-seven entries under the
   names the default tables bind; "Motions as built"). The move command is
   a function of the table it looks names up in (`Evil.move motions`), so
   the caller supplies the vocabulary. A name with no entry says
@@ -2414,7 +2414,8 @@ that has no tree, and the syntax tree port gains nothing.
 Status: built, by the command loop's phase 11
 (`packages/evil/Evil/Motions.lean`; pinned by `evilMotionChecks`).
 
-Twenty-eight motions are vocabulary entries. Fifteen are composed from the
+Thirty-five motions are vocabulary entries, beside the two mark motions
+("The jump list and marks"). Twenty-two are composed from the
 text port's motion primitives ([text-and-display.md](text-and-display.md),
 "Motion primitives"), the six character finds walk the line's content
 in Lean, the six searches ask the text port's `search`, and `%` its
@@ -2430,6 +2431,12 @@ whole way, is Vim's:
 | `^` | `line-first-non-blank` | `lineFirstNonBlank` | Ignored, as Vim documents |
 | `$` | `line-end` | `rowsDown (count - 1)`, then `lineEnd` | The end of the line `count - 1` lines below. With fewer lines below it goes to the last line's end. On the last line with a count above 1 it does not move, which is Vim's failed motion |
 | `g g`, `G` | `first-line`, `last-line` | `offsetOf` of the row's start, then `lineFirstNonBlank` | The line number, from 1, stopped at the last line. With none: the first line, and the last |
+| `g e`, `g E` | `word-end-backward`, `bigword-end-backward` | `previousWordEnd` of a word or a WORD | Repeats. Stops when the position no longer changes; one past the text goes to its start |
+| `g _` | `line-last-non-blank` | The line `$` goes to, then the last cell of its content that is not a blank, or the line's start when it has none | As `$`: the line `count - 1` lines below, the last when the text has fewer; on the last line with a count above 1 it does not move |
+| `+`, `RET` | `next-line-first-non-blank` | `count` rows down, as `j` steps them (a shown fold one line, and a line that starts one rested on at the fold's start), then `lineFirstNonBlank` | Lines, stopped at the last line. On the last line it does not move |
+| `-` | `previous-line-first-non-blank` | The same, up | Lines, stopped at the first line. On the first line it does not move |
+| `_` | `lines-first-non-blank` | The same, `count - 1` rows down | This line with none. On the last line with a count above 1 it does not move |
+| `\|` | `to-column` | `rowsDown 0 (count - 1)`: the cell `count` of the line, from 1 | The column, in cells, the line's first with none. Past the line's content it goes to where the content ends |
 | `f`, `F` | `find-forward`, `find-backward` | The line's content (`slice` from `lineStart` to `lineEnd`), walked from the cursor | The `count`th occurrence of the character after the cursor (before it, for `F`). With fewer in the line it does not move, and fails |
 | `t`, `T` | `till-forward`, `till-backward` | The same, then one cell back towards the cursor | As `f` and `F`. With the character right beside the cursor it does not move, and does not fail (Vim's `searchc`) |
 | `;`, `,` | `find-again`, `find-again-reverse` | The last find (`EditorState.lastFind`), as it was, and for `,` in the other direction | As the find it runs. With no last find it fails where it is |
@@ -2572,7 +2579,9 @@ The table the checks are written from. `⏎` is a line feed, `␍⏎` a
 carriage return and line feed, `⇥` a tab, and `|` the cursor. Each row
 was run through Vim 9.1 (patches 1-1752) by hand, outside the suite, and
 Vim agreed, except the rows with a carriage return, which Vim reads as
-another file format and which follow from the cell. The checks have more
+another file format and which follow from the cell, and the rows of
+`g e`, `g E`, `g _`, `+`, `RET`, `-`, `_` and `|`, which were written from
+Vim's `motion.txt` and evil's `evil-commands.el` and not run through Vim. The checks have more
 rows of the same kinds than are listed here.
 
 | Keys | Before | After |
@@ -2665,6 +2674,22 @@ rows of the same kinds than are listed here.
 | `1 G`, `2 G`, `3 g g`, `9 9 G` | `a⏎b⏎  c\|c⏎d` | on `a`, on `b`, on the first `c`, on `d` |
 | `2 G` | `ab⏎⏎\|cd`, and `ab⏎   ⏎\|cd` | on the empty line, and on the last blank |
 | `j G k k` | `abc\|d⏎x⏎abcd` | `\|abcd⏎x⏎abcd` (`G` keeps no column) |
+| `g e`, `2 g e`, `9 g e` | `foo bar ba\|z` | `foo ba\|r baz`, `fo\|o bar baz`, `\|foo bar baz` |
+| `g e`, `g E` | `foo.ba\|r` | `foo\|.bar`, `\|foo.bar` |
+| `g e` | `foo⏎⏎\|bar`, `foo⏎   ⏎b\|ar` | `foo⏎\|⏎bar` (stops on the empty line), `fo\|o⏎   ⏎bar` (passes a line of blanks) |
+| `g e` | `\|foo` | unchanged (fails) |
+| `g _` | `a\|bc  `, `\|  ` (blanks only) | `ab\|c  `, unchanged |
+| `2 g _`, `9 g _` | `\|ab⏎cd  ⏎ef`, `\|ab⏎cd  ⏎` | `ab⏎c\|d  ⏎ef`, `ab⏎c\|d  ⏎` |
+| `g _ j` | `a\|bc  ⏎abcdefgh` | `abc  ⏎ab\|cdefgh` (`g _` keeps no column, unlike `$`) |
+| `+`, `RET` | `a\|b⏎  cd⏎ef` | `ab⏎  \|cd⏎ef` |
+| `2 +`, `9 +` | `\|ab⏎cd⏎  ef` | `ab⏎cd⏎  \|ef` |
+| `+` on the last line, `-` on the first | | unchanged |
+| `+` | `\|ab⏎   ⏎cd` | `ab⏎  \| ⏎cd` (on the last blank, as `^`) |
+| `-`, `2 -` | `  ab⏎c\|d`, `  ab⏎cd⏎e\|f` | `  \|ab⏎cd`, `  \|ab⏎cd⏎ef` |
+| `_`, `2 _` | `  ab\|c`, `\|ab⏎  cd` | `  \|abc`, `ab⏎  \|cd` |
+| `2 _` | `ab⏎c\|d` (the last line) | unchanged (fails) |
+| `\|`, `5 \|`, `9 \|` | `abc\|def`, `abcdef\|g`, `\|abc` | `\|abcdef`, `abcd\|efg`, `ab\|c` |
+| `2 \|` | `\|é😀x`, `\|⇥x` | `é\|😀x`, `⇥\|x` (a column is a cell) |
 | `j v j`, `j v <Escape> j`, `j i <Escape> j` | `abc\|d⏎x⏎abcd` | `abcd⏎x⏎abc\|d`, then `abcd⏎x⏎\|abcd` twice |
 | every motion | the empty text, and the text of one line feed | unchanged, at 0 |
 | `h`, `l`, `0`, `^`, `$` | `ab⏎\|⏎cd` (an empty line) | unchanged |
@@ -2700,6 +2725,25 @@ its owner:
   last row after an insert** ("Where a cursor rests").
 - **A count before `i a I A` is ignored** ("Insert state"). Vim repeats
   the insert.
+- **`|` counts cells, not screen columns**: a tab or a double-width
+  character is one column, where Vim's `|` counts screen columns. The
+  display's goal is in pixels (`Display.linesFrom`), so a screen column
+  would need a cell width the motion has no port for.
+- **`|` keeps no wanted column.** Vim sets `curswant` to the column, so a
+  `j` after `5|` aims for column 5 on a longer line; here it aims for the
+  column the cursor rests in.
+- **`|` counts from 1, as Vim's `[count]|` does, and not from 0 as evil's
+  `evil-goto-column` (`move-to-column`) does**, where `5|` goes to the
+  sixth character; with no count both go to the line's first. With a
+  count past the line `d|` takes through the last character, exclusive to
+  where the content ends, as evil's `move-to-column` does; Vim's
+  `coladvance` stops on the last character and leaves it.
+- **`ge` and `gE` fail only when they start at the text's start**, as
+  evil's `evil-backward-word-end` does. Vim's `bckend_word` also fails when
+  a count runs out at the text's start, though the cursor has moved there.
+  What a word is for them is the text port's, as for `w` and `e`, so the
+  open question on word classes outside ASCII
+  (rdm:task/word-classes-outside-ascii) applies to them unchanged.
 
 ### Text objects as built
 
@@ -2885,6 +2929,11 @@ What each motion says of itself:
 | `line-first-non-blank` | exclusive | On a line of blanks only, the line's last blank | Never |
 | `line-end` | inclusive | | With a count above 1 on the last line |
 | `first-line`, `last-line` | lines | | Never |
+| `word-end-backward`, `bigword-end-backward` | inclusive | | When it starts at offset 0, as evil's `evil-backward-word-end` signals; one that reaches offset 0 with steps left over has not failed |
+| `line-last-non-blank` | inclusive | | As `line-end`: with a count above 1 on the last line |
+| `next-line-first-non-blank`, `previous-line-first-non-blank` | lines | | On the last line, and on the first, a fold that reaches either counting as that line. A count past the text stops there and does not fail |
+| `lines-first-non-blank` | lines | | With a count above 1 on the last line |
+| `to-column` | exclusive | | Never |
 
 - **`cw` is `ce` with one difference**: on a word's last character `cw`
   changes that character, where `ce` goes on to the next word's end. On a
@@ -3753,7 +3802,7 @@ Which names have something behind them:
 
 | Names | State |
 |---|---|
-| The thirty motions of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
+| The thirty-eight motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
 | `insert`, `append`, `insert-line-start`, `append-line-end`; `visual`, `visual-line`; `normal` | Built and registered (the `evil` package) |
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
@@ -3783,7 +3832,7 @@ Which names have something behind them:
 
 | Table | Keys |
 |---|---|
-| `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
+| `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark; `g e` word-end-backward, `g E` bigword-end-backward, `g _` line-last-non-blank, `+` and `RET` next-line-first-non-blank, `-` previous-line-first-non-blank, `_` lines-first-non-blank, `\|` to-column |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before (each changes text); `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |

@@ -340,6 +340,130 @@ def lineMotionRows : List OperatorRow :=
     .inserts bareEndText "c G" "ab cd\n|" (linewise "  ef gh\n"),
     .rests bareEndText "y G" "ab cd\n  |ef gh" (linewise "  ef gh\n")]
 
+/-- The oracle table's rows for the three operators over `+`, `RET`, `-` and
+`_`, in its five situations: each takes whole lines, as `j` and `k` do, so
+`d _` deletes the line. On the buffer's last line `+` and `RET` fail and
+the operator gives up. -/
+def lineFirstNonBlankOperatorRows : List OperatorRow :=
+  (["+", "RET"].flatMap fun key =>
+      [.rests plainText s!"d {key}" "ab\ncd\n|op\n" (linewise "  ef gh.ij kl\nmn\n"),
+        .inserts plainText s!"c {key}" "ab\ncd\n|\nop\n" (linewise "  ef gh.ij kl\nmn\n"),
+        .rests plainText s!"y {key}" plainText (linewise "  ef gh.ij kl\nmn\n"),
+        .rests plainText s!"d 2 {key}" "ab\n|cd\n" (linewise "  ef gh.ij kl\nmn\nop\n"),
+        .inserts plainText s!"c 2 {key}" "ab\ncd\n|\n" (linewise "  ef gh.ij kl\nmn\nop\n"),
+        .rests plainText s!"y 2 {key}" plainText (linewise "  ef gh.ij kl\nmn\nop\n"),
+        .rests emptyLineText s!"d {key}" "|ab cd\n" (linewise "\n  ef gh\n"),
+        .inserts emptyLineText s!"c {key}" "ab cd\n|\n" (linewise "\n  ef gh\n"),
+        .rests emptyLineText s!"y {key}" emptyLineText (linewise "\n  ef gh\n"),
+        .givesUp endText s!"d {key}", .givesUp endText s!"c {key}", .givesUp endText s!"y {key}",
+        .givesUp bareEndText s!"d {key}", .givesUp bareEndText s!"c {key}",
+        .givesUp bareEndText s!"y {key}"]) ++
+    [.rests plainText "d -" "ab\n|mn\nop\n" (linewise "cd\n  ef gh.ij kl\n"),
+      .inserts plainText "c -" "ab\n|\nmn\nop\n" (linewise "cd\n  ef gh.ij kl\n"),
+      .rests plainText "y -" "ab\n|cd\n  ef gh.ij kl\nmn\nop\n" (linewise "cd\n  ef gh.ij kl\n"),
+      .rests plainText "d 2 -" "|mn\nop\n" (linewise "ab\ncd\n  ef gh.ij kl\n"),
+      .inserts plainText "c 2 -" "|\nmn\nop\n" (linewise "ab\ncd\n  ef gh.ij kl\n"),
+      .rests plainText "y 2 -" "|ab\ncd\n  ef gh.ij kl\nmn\nop\n"
+        (linewise "ab\ncd\n  ef gh.ij kl\n"),
+      .rests emptyLineText "d -" "  |ef gh\n" (linewise "ab cd\n\n"),
+      .inserts emptyLineText "c -" "|\n  ef gh\n" (linewise "ab cd\n\n"),
+      .rests emptyLineText "y -" "|ab cd\n\n  ef gh\n" (linewise "ab cd\n\n"),
+      .rests endText "d -" "|" (linewise "ab cd\n  ef gh\n"),
+      .inserts endText "c -" "|\n" (linewise "ab cd\n  ef gh\n"),
+      .rests endText "y -" "|ab cd\n  ef gh\n" (linewise "ab cd\n  ef gh\n"),
+      .rests bareEndText "d -" "|" (linewise "ab cd\n  ef gh\n"),
+      .inserts bareEndText "c -" "|" (linewise "ab cd\n  ef gh\n"),
+      .rests bareEndText "y -" "|ab cd\n  ef gh" (linewise "ab cd\n  ef gh\n"),
+      .rests plainText "d _" "ab\ncd\n|mn\nop\n" (linewise "  ef gh.ij kl\n"),
+      .inserts plainText "c _" "ab\ncd\n|\nmn\nop\n" (linewise "  ef gh.ij kl\n"),
+      .rests plainText "y _" "ab\ncd\n  |ef gh.ij kl\nmn\nop\n" (linewise "  ef gh.ij kl\n"),
+      .rests plainText "d 2 _" "ab\ncd\n|op\n" (linewise "  ef gh.ij kl\nmn\n"),
+      .inserts plainText "c 2 _" "ab\ncd\n|\nop\n" (linewise "  ef gh.ij kl\nmn\n"),
+      .rests plainText "y 2 _" plainText (linewise "  ef gh.ij kl\nmn\n"),
+      .rests emptyLineText "d _" "ab cd\n  |ef gh\n" (linewise "\n"),
+      .inserts emptyLineText "c _" emptyLineText (linewise "\n"),
+      .rests emptyLineText "y _" emptyLineText (linewise "\n"),
+      .rests endText "d _" "|ab cd\n" (linewise "  ef gh\n"),
+      .inserts endText "c _" "ab cd\n|\n" (linewise "  ef gh\n"),
+      .rests endText "y _" "ab cd\n  |ef gh\n" (linewise "  ef gh\n"),
+      .rests bareEndText "d _" "|ab cd" (linewise "  ef gh\n"),
+      .inserts bareEndText "c _" "ab cd\n|" (linewise "  ef gh\n"),
+      .rests bareEndText "y _" "ab cd\n  |ef gh" (linewise "  ef gh\n")]
+
+/-- The oracle table's rows for the three operators over `|`, in its five
+situations: up to the column it goes to, which with no count is the line's
+first, as `0` is taken, and with a count of 2 the line's second. -/
+def columnOperatorRows : List OperatorRow :=
+  [.rests plainText "d |" "ab\ncd\n|gh.ij kl\nmn\nop\n" (charwise "  ef "),
+    .inserts plainText "c |" "ab\ncd\n|gh.ij kl\nmn\nop\n" (charwise "  ef "),
+    .rests plainText "y |" "ab\ncd\n|  ef gh.ij kl\nmn\nop\n" (charwise "  ef "),
+    .rests plainText "d 2 |" "ab\ncd\n |gh.ij kl\nmn\nop\n" (charwise " ef "),
+    .inserts plainText "c 2 |" "ab\ncd\n |gh.ij kl\nmn\nop\n" (charwise " ef "),
+    .rests plainText "y 2 |" "ab\ncd\n | ef gh.ij kl\nmn\nop\n" (charwise " ef "),
+    .rests emptyLineText "d |" emptyLineText asItWas,
+    .inserts emptyLineText "c |" emptyLineText asItWas,
+    .rests emptyLineText "y |" emptyLineText (charwise ""),
+    .rests endText "d |" "ab cd\n|h\n" (charwise "  ef g"),
+    .inserts endText "c |" "ab cd\n|h\n" (charwise "  ef g"),
+    .rests endText "y |" "ab cd\n|  ef gh\n" (charwise "  ef g"),
+    .rests bareEndText "d |" "ab cd\n|h" (charwise "  ef g"),
+    .inserts bareEndText "c |" "ab cd\n|h" (charwise "  ef g"),
+    .rests bareEndText "y |" "ab cd\n|  ef gh" (charwise "  ef g")]
+
+/-- The oracle table's rows for the three operators over `g _`, in its five
+situations: through the line's last character that is not a blank, so the
+blanks after it stay; with a count through that of the line below. On an
+empty line it takes what `$` takes, nothing. -/
+def lastNonBlankOperatorRows : List OperatorRow :=
+  [.rests plainText "d g _" "ab\ncd\n  ef| \nmn\nop\n" (charwise "gh.ij kl"),
+    .inserts plainText "c g _" "ab\ncd\n  ef |\nmn\nop\n" (charwise "gh.ij kl"),
+    .rests plainText "y g _" plainText (charwise "gh.ij kl"),
+    .rests plainText "d 2 g _" "ab\ncd\n  ef| \nop\n" (charwise "gh.ij kl\nmn"),
+    .inserts plainText "c 2 g _" "ab\ncd\n  ef |\nop\n" (charwise "gh.ij kl\nmn"),
+    .rests plainText "y 2 g _" plainText (charwise "gh.ij kl\nmn"),
+    .rests emptyLineText "d g _" emptyLineText asItWas,
+    .inserts emptyLineText "c g _" emptyLineText (charwise ""),
+    .rests emptyLineText "y g _" emptyLineText (charwise ""),
+    .rests endText "d g _" "ab cd\n  ef |g\n" (charwise "h"),
+    .inserts endText "c g _" "ab cd\n  ef g|\n" (charwise "h"),
+    .rests endText "y g _" endText (charwise "h"),
+    .rests bareEndText "d g _" "ab cd\n  ef |g" (charwise "h"),
+    .inserts bareEndText "c g _" "ab cd\n  ef g|" (charwise "h"),
+    .rests bareEndText "y g _" bareEndText (charwise "h")]
+
+/-- The oracle table's rows for the three operators over `g e` and `g E`,
+in its five situations: from the end of the word before through the cell
+at the cursor, so `d g e` deletes through it; with a count from the end of
+the word two before, across the line break. From an empty line the line
+break it is on is no cell, so the text joins the line before. -/
+def wordEndBackwardOperatorRows : List OperatorRow :=
+  ["g e", "g E"].flatMap fun key =>
+    [.rests plainText s!"d {key}" "ab\ncd\n  e|h.ij kl\nmn\nop\n" (charwise "f g"),
+      .inserts plainText s!"c {key}" "ab\ncd\n  e|h.ij kl\nmn\nop\n" (charwise "f g"),
+      .rests plainText s!"y {key}" "ab\ncd\n  e|f gh.ij kl\nmn\nop\n" (charwise "f g"),
+      .rests plainText s!"d 2 {key}" "ab\nc|h.ij kl\nmn\nop\n" (charwise "d\n  ef g"),
+      .inserts plainText s!"c 2 {key}" "ab\nc|h.ij kl\nmn\nop\n" (charwise "d\n  ef g"),
+      .rests plainText s!"y 2 {key}" "ab\nc|d\n  ef gh.ij kl\nmn\nop\n" (charwise "d\n  ef g"),
+      .rests emptyLineText s!"d {key}" "ab |c\n  ef gh\n" (charwise "d\n"),
+      .inserts emptyLineText s!"c {key}" "ab c|\n  ef gh\n" (charwise "d\n"),
+      .rests emptyLineText s!"y {key}" "ab c|d\n\n  ef gh\n" (charwise "d\n"),
+      .rests endText s!"d {key}" "ab cd\n  |e\n" (charwise "f gh"),
+      .inserts endText s!"c {key}" "ab cd\n  e|\n" (charwise "f gh"),
+      .rests endText s!"y {key}" "ab cd\n  e|f gh\n" (charwise "f gh"),
+      .rests bareEndText s!"d {key}" "ab cd\n  |e" (charwise "f gh"),
+      .inserts bareEndText s!"c {key}" "ab cd\n  e|" (charwise "f gh"),
+      .rests bareEndText s!"y {key}" "ab cd\n  e|f gh" (charwise "f gh")]
+
+/-- Rows outside the table's five situations for the motions whose failure
+it does not reach: `g e` and `g E` at the text's start, `_` and `g _` with
+a count above 1 on the last line, and `-` on the first line, where each
+fails and the operator gives up. -/
+def lineMotionFailureRows : List OperatorRow :=
+  ["d", "c", "y"].flatMap fun operator =>
+    [.givesUp "|ab cd" s!"{operator} g e", .givesUp "|ab cd" s!"{operator} g E",
+      .givesUp endText s!"{operator} 2 _", .givesUp endText s!"{operator} 2 g _",
+      .givesUp "a|b\ncd" s!"{operator} -"]
+
 /-- The five situations of the operator × motion table: the text and the
 cursor of each, and whether its rows have a count. -/
 def operatorSituations : List (String × Bool) :=
@@ -434,6 +558,10 @@ def operatorTable : List OperatorRow :=
     searchAgainTableRows ++
     starTableRows ++
     percentTableRows ++
+    lineFirstNonBlankOperatorRows ++
+    columnOperatorRows ++
+    lastNonBlankOperatorRows ++
+    wordEndBackwardOperatorRows ++
     indentTableRows
 
 /-- The pairs of an operator's key and a motion's key that the rows of
@@ -514,6 +642,9 @@ def evilOperatorChecks : List Check :=
     { name :=
         "each operator over each motion, in five situations (no count, a count of 2, on an empty line, on the buffer's last character with and without a final line feed), leaves the text, the cursor and the unnamed register Vim leaves"
       run := operatorRows operatorTable },
+    { name :=
+        "ge and gE at the text's start, _ and g_ with a count above 1 on the last line, and - on the first line fail, and each operator over them gives up"
+      run := operatorRows lineMotionFailureRows },
     { name :=
         "the table is complete: in each of its five situations, the pairs of an operator's key and a motion's key its rows have are exactly those of the default tables whose motion takes no argument, each once (the motions that take a character are held to the default tables by findOperatorPairs)"
       run :=
@@ -907,7 +1038,11 @@ def selectionRows : List OperatorRow :=
     .rests "abc\nd|ef\nghi" "V j d" "|abc" (linewise "def\nghi\n"),
     .rests "abc\n  d|ef\nghi\n  jkl" "V j d" "abc\n  |jkl" (linewise "  def\nghi\n"),
     .inserts "abc\nd|ef\nghi" "V c" "abc\n|\nghi" (linewise "def\n"),
-    .inserts "abc\nd|ef\nghi" "V j c" "abc\n|" (linewise "def\nghi\n")]
+    .inserts "abc\nd|ef\nghi" "V j c" "abc\n|" (linewise "def\nghi\n"),
+    .rests "foo ba|r" "v g e d" "f|o" (charwise "o bar"),
+    .rests "a|bc  \ndef" "v g _ d" "a|  \ndef" (charwise "bc"),
+    .rests "a|bc\n  def\nghi" "V + d" "|ghi" (linewise "abc\n  def\n"),
+    .rests "|abcdefg" "v 5 | d" "|fg" (charwise "abcde")]
 
 /-- The checks of evil's operators over a visual selection
 (`Evil/Operators.lean`), by key, as `evilOperatorChecks` are. -/

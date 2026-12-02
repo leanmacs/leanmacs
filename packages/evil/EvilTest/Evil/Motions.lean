@@ -260,6 +260,82 @@ def toLineRows : List (String × String × String) :=
     ("9 9 g g", "a\nb\n  c|c\nd\n", "a\nb\n  cc\n|d\n"), ("g g", "|", "|"), ("g g", "|\n", "|\n"),
     ("j G k k", "abc|d\nx\nabcd", "|abcd\nx\nabcd")]
 
+/-- The rows of the oracle table for `g e` and `g E`: back to the end of
+the word, or the WORD, before, from inside a word and from its start, with
+a count of 1, a count inside the text and one past it, which goes to the
+text's start; punctuation as a word of its own and inside a WORD; an empty
+line, which stops them, and a line of blanks only, which does not; the
+text's start, where they do not move; a carriage return and line feed as
+the line break; the empty text and the text of one line feed; and letters
+outside ASCII that Vim and the editor both take for word characters. -/
+def wordEndBackwardRows : List (String × String × String) :=
+  [("g e", "foo ba|r", "fo|o bar"), ("g e", "foo |bar", "fo|o bar"),
+    ("1 g e", "foo ba|r", "fo|o bar"), ("2 g e", "foo bar ba|z", "fo|o bar baz"),
+    ("9 g e", "foo bar ba|z", "|foo bar baz"), ("g e", "foo.ba|r", "foo|.bar"),
+    ("g E", "foo.ba|r", "|foo.bar"), ("g E", "a.b c.|d", "a.|b c.d"),
+    ("2 g E", "a.b c.d e.|f", "a.|b c.d e.f"), ("g e", "foo\n\n|bar", "foo\n|\nbar"),
+    ("g e", "foo\n|\nbar", "fo|o\n\nbar"), ("g e", "foo\n   \nb|ar", "fo|o\n   \nbar"),
+    ("g e", "|foo", "|foo"), ("g E", "|foo", "|foo"), ("g e", "ab\r\n|cd", "a|b\r\ncd"),
+    ("g e", "héllo w|örld", "héll|o wörld"), ("g e", "|", "|"), ("g e", "|\n", "|\n"),
+    ("g E", "|", "|"), ("g E", "|\n", "|\n")]
+
+/-- The rows of the oracle table for `g _`: the line's last character that
+is not a blank, with trailing blanks and with none, from before it and on
+it; a line of blanks only, where it goes to the line's start; with a count
+the line that many lines less one below, the last line when the text has
+fewer, and from the last line with a count above 1 no move; an empty line;
+a carriage return and line feed as the line break; the empty text and the
+text of one line feed; and that it keeps no wanted column, so a `j` after
+it aims for the column it rests in and not for the line's end. -/
+def lastNonBlankRows : List (String × String × String) :=
+  [("g _", "a|bc  ", "ab|c  "), ("g _", "|abc", "ab|c"), ("g _", "  ab|c \t", "  ab|c \t"),
+    ("g _", "|  ", "|  "), ("1 g _", "|abc ", "ab|c "), ("2 g _", "|ab\ncd  \nef", "ab\nc|d  \nef"),
+    ("9 g _", "|ab\ncd  \n", "ab\nc|d  \n"), ("2 g _", "ab\nc|d", "ab\nc|d"),
+    ("g _", "a\n|\nb", "a\n|\nb"), ("g _", "a|b \r\ncd", "a|b \r\ncd"), ("g _", "|", "|"),
+    ("g _", "|\n", "|\n"), ("g _ j", "a|bc  \nabcdefgh", "abc  \nab|cdefgh")]
+
+/-- The rows of the oracle table for `+`, `RET`, `-` and `_`: to the first
+character that is not a blank of the line below, the line above, and with
+`_` this line, or with a count that many lines (that many less one for
+`_`), stopped at the last line and at the first; on the last line `+`
+does not move, nor `_` with a count above 1, and on the first `-` does not;
+an empty line and a line of blanks only as the target, where the cursor
+rests on its last blank; the last line of a text that ends in a line feed;
+a carriage return and line feed as the line break; the empty text and the
+text of one line feed; and that none keeps a wanted column. -/
+def lineFirstNonBlankRows : List (String × String × String) :=
+  let forward (key : String) : List (String × String × String) :=
+    [(key, "a|b\n  cd\nef", "ab\n  |cd\nef"), ("1 " ++ key, "a|b\n  cd\nef", "ab\n  |cd\nef"),
+      ("2 " ++ key, "|ab\ncd\n  ef", "ab\ncd\n  |ef"),
+      ("9 " ++ key, "|ab\ncd\n  ef", "ab\ncd\n  |ef"), (key, "ab\nc|d", "ab\nc|d"),
+      (key, "|ab\n\ncd", "ab\n|\ncd"), (key, "|ab\n   \ncd", "ab\n  | \ncd"),
+      (key, "|ab\ncd\n", "ab\n|cd\n"), (key, "ab\n|cd\n", "ab\n|cd\n"),
+      (key, "a|b\r\n  cd", "ab\r\n  |cd"), (key, "|", "|"), (key, "|\n", "|\n"),
+      (key ++ " j", "abc|d\n  xy\nabcd", "abcd\n  xy\nab|cd")]
+  forward "+" ++ forward "RET" ++
+    [("-", "  ab\nc|d", "  |ab\ncd"), ("1 -", "  ab\nc|d", "  |ab\ncd"),
+      ("2 -", "  ab\ncd\ne|f", "  |ab\ncd\nef"), ("9 -", "  ab\ncd\ne|f", "  |ab\ncd\nef"),
+      ("-", "a|b\ncd", "a|b\ncd"), ("-", "ab\n\n|cd", "ab\n|\ncd"),
+      ("-", "  ab\r\nc|d", "  |ab\r\ncd"), ("-", "|", "|"), ("-", "|\n", "|\n"),
+      ("- k", "abcd\n  xy\nabc|d", "ab|cd\n  xy\nabcd"), ("_", "  ab|c", "  |abc"),
+      ("1 _", "  ab|c", "  |abc"), ("_", "|  abc", "  |abc"), ("2 _", "|ab\n  cd", "ab\n  |cd"),
+      ("9 _", "|ab\n  cd", "ab\n  |cd"), ("2 _", "ab\nc|d", "ab\nc|d"), ("_", "| \t ", " \t| "),
+      ("_", "a\n|\nb", "a\n|\nb"), ("_", "ab\r\n  c|d", "ab\r\n  |cd"), ("_", "|", "|"),
+      ("_", "|\n", "|\n"), ("_ j", "  ab|c\nabcde", "  abc\nab|cde")]
+
+/-- The rows of the oracle table for `|`: the line's start with no count
+and with a count of 1, the column a count names, from 1, before the cursor
+and after it, where the line's content ends when it is shorter, an empty
+line, the last line, cells and not bytes, so a character of several bytes
+is one column, and a tab one column (a recorded departure: Vim counts
+screen columns), and the empty text and the text of one line feed. -/
+def columnRows : List (String × String × String) :=
+  [("|", "abc|def", "|abcdef"), ("1 |", "abc|def", "|abcdef"), ("5 |", "|abcdefg", "abcd|efg"),
+    ("5 |", "abcdef|g", "abcd|efg"), ("9 |", "|abc", "ab|c"), ("2 |", "ab\n|\ncd", "ab\n|\ncd"),
+    ("3 |", "ab\nc|d", "ab\nc|d"), ("2 |", "ab\n|cd\nef", "ab\nc|d\nef"), ("2 |", "|é😀x", "é|😀x"),
+    ("3 |", "|é😀x", "é😀|x"), ("2 |", "|\tx", "\t|x"), ("2 |", "a|b\r\ncd", "a|b\r\ncd"),
+    ("|", "|", "|"), ("|", "|\n", "|\n")]
+
 /-- Rows for every motion key from an empty line between two lines: where
 Vim's motion puts the cursor, which for the motions along the line is
 where it is. -/
@@ -270,7 +346,11 @@ def emptyLineRows : List (String × String × String) :=
     ("2 k", here, "|ab\n\ncd"), ("w", here, "ab\n\n|cd"), ("b", here, "|ab\n\ncd"),
     ("e", here, "ab\n\nc|d"), ("W", here, "ab\n\n|cd"), ("B", here, "|ab\n\ncd"),
     ("E", here, "ab\n\nc|d"), ("0", here, here), ("^", here, here), ("$", here, here),
-    ("2 $", here, "ab\n\nc|d"), ("g g", here, "|ab\n\ncd"), ("G", here, "ab\n\n|cd")]
+    ("2 $", here, "ab\n\nc|d"), ("g g", here, "|ab\n\ncd"), ("G", here, "ab\n\n|cd"),
+    ("g e", here, "a|b\n\ncd"), ("g E", here, "a|b\n\ncd"), ("g _", here, here),
+    ("2 g _", here, "ab\n\nc|d"), ("+", here, "ab\n\n|cd"), ("RET", here, "ab\n\n|cd"),
+    ("-", here, "|ab\n\ncd"), ("_", here, here), ("2 _", here, "ab\n\n|cd"), ("|", here, here),
+    ("5 |", here, here)]
 
 /-- Rows for every motion key from the last character of a text that ends
 `ending`, which is nothing or a line feed: a motion that would leave the
@@ -284,7 +364,10 @@ def lastCharacterRows (ending : String) : List (String × String × String) :=
     ("b", here, lineStart), ("e", here, here), ("3 e", here, here), ("W", here, here),
     ("3 W", here, here), ("B", here, lineStart), ("E", here, here), ("3 E", here, here),
     ("0", here, lineStart), ("^", here, lineStart), ("$", here, here), ("3 $", here, here),
-    ("g g", here, "|ab\ncd" ++ ending), ("G", here, lineStart)]
+    ("g g", here, "|ab\ncd" ++ ending), ("G", here, lineStart), ("g e", here, "a|b\ncd" ++ ending),
+    ("g E", here, "a|b\ncd" ++ ending), ("g _", here, here), ("3 g _", here, here),
+    ("+", here, here), ("3 +", here, here), ("RET", here, here), ("-", here, "|ab\ncd" ++ ending),
+    ("_", here, lineStart), ("3 _", here, here), ("|", here, lineStart), ("9 |", here, here)]
 
 /-- The move command called with `arguments`, as an invocation no key
 yielded, under the Vim scheme that ships with evil's commands, from the
@@ -392,7 +475,39 @@ def evilMotionChecks : List Check :=
         "gg goes to the first line and G to the last, or with a count each to the line of that number, the last line when the text has fewer, and to that line's first character that is not a blank; the last line of a text that ends in a line feed is the line before its end; neither keeps a wanted column"
       run := evilRows toLineRows },
     { name :=
-        "from an empty line every motion key leaves the cursor where Vim's does: h, l, 0, ^ and $ where it is, the others on the line they lead to"
+        "ge goes back to the end of the word before and gE to the end of the WORD before, with a count repeating, and one past the text going to its start; an empty line stops them and a line of blanks only does not; at the text's start they do not move"
+      run := evilRows wordEndBackwardRows },
+    { name :=
+        "g_ goes to the line's last character that is not a blank, or with a count of the line that many lines less one below, of the last line when the text has fewer, and to the line's start on a line of blanks only; it does not move from the last line with a count above 1, and keeps no wanted column"
+      run := evilRows lastNonBlankRows },
+    { name :=
+        "+ and RET go to the first character that is not a blank of the line below, - of the line above and _ of this line, with a count that many lines (that many less one for _), stopped at the last line and the first; + and - do not move with no line to go to, nor _ with a count above 1 on the last line; none keeps a wanted column"
+      run := evilRows lineFirstNonBlankRows },
+    { name :=
+        "| goes to the column a count names, from 1, of the line, its first with no count, and where the line's content ends when it is shorter; a column is a cell, so a character of several bytes and a tab are one column each"
+      run := evilRows columnRows },
+    { name :=
+        "in a buffer whose rows 2 to 4 are a folded range, + from row 1 lands on the fold's start and a second + on row 5's first non-blank, - mirrors this, 2 + counts the fold as one line, 2 _ lands on the fold's start, and none of them unfolds it"
+      run :=
+        pure <|
+          let rows := "ab0\nab1\nab2\nab3\nab4\n  ab5\nab6"
+          let middle : Foldable :=
+            { start := 8, stop := 19, key := "f", text := "[2-4]", folded := true }
+          let after (fixture keys : String) : Option (String × List Bool) :=
+            (foldedEvilDriver fixture #[middle]).bind fun driver =>
+              let fed := evilFed driver keys
+              (evilFolded fed).map (evilShown fed, ·)
+          let at_ (head : Nat) : String := withBar rows head
+          after (at_ 5) "+" == some (at_ 8, [true]) &&
+            after (at_ 5) "+ +" == some (at_ 22, [true]) &&
+            after (at_ 5) "RET RET" == some (at_ 22, [true]) &&
+            after (at_ 23) "-" == some (at_ 8, [true]) &&
+            after (at_ 23) "- -" == some (at_ 4, [true]) &&
+            after (at_ 5) "2 +" == some (at_ 22, [true]) &&
+            after (at_ 23) "2 -" == some (at_ 4, [true]) &&
+            after (at_ 5) "2 _" == some (at_ 8, [true]) },
+    { name :=
+        "from an empty line every motion key leaves the cursor where Vim's does: h, l, 0, ^, $, g_, _ and | where it is, the others on the line they lead to"
       run := evilRows emptyLineRows },
     { name :=
         "from the last character of the text, with a final line feed and with none, every motion key leaves the cursor where Vim's does, with a count as with none: a motion that would leave the text does not move, and the cursor is never past the last character"
