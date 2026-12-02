@@ -672,46 +672,55 @@ operator, each written by hand from Vim 9.1's `:help f` and `:help ;`: `f`
 and `t` are inclusive and `F` and `T` exclusive, `;` and `,` take the reach
 of the motion they run, a till with a count of 1 repeated by `;` or `,`
 passes over the character beside the cursor, and a find with nowhere to go
-cancels the operator. -/
+cancels the operator. The case and shift operators' rows are derived from
+`y`'s (`derivedFromYank`). -/
 def findOperatorRows : List OperatorRow :=
-  [.rests "|abcabc" "d f c" "|abc" (charwise "abc"),
-    .rests "|abcabc" "d t c" "|cabc" (charwise "ab"),
-    .rests "abcab|c" "d F a" "abc|c" (charwise "ab"),
-    .rests "abcab|c" "d T a" "abca|c" (charwise "b"),
-    .rests "|abcabc" "d 2 f c" "|" (charwise "abcabc"),
-    .rests "|abcabc" "2 d t c" "|c" (charwise "abcab"),
-    .rests "|abcabcabc" "f c d ;" "ab|abc" (charwise "cabc"),
-    .rests "|abcabc" "f c ; d ," "ab|c" (charwise "cab"),
-    .rests "|abcabc" "t c d ;" "a|c" (charwise "bcab"),
-    .rests "|abcabc" "t c ; d ," "abc|bc" (charwise "a"),
-    .rests "abcab|c" "F a d ;" "|abc" (charwise "abc"),
-    .rests "a|bcabc" "F a d ," "|bc" (charwise "abca"),
-    .rests "abcab|c" "T a d ;" "a|bc" (charwise "bca"),
-    .rests "abcab|ca" "T a d ," "abca|a" (charwise "bc"),
-    .inserts "|abcabc" "c f c" "|abc" (charwise "abc"),
-    .inserts "abcab|c" "c F a" "abc|c" (charwise "ab"),
-    .rests "|abcabc" "y t c" "|abcabc" (charwise "ab"),
-    .rests "ab|cabc" "y T a" "a|bcabc" (charwise "b"), .rests "|ax" "d t x" "|x" (charwise "a"),
-    .inserts "|ax" "c t x" "|x" (charwise "a"), .rests "|abcabc" "y f c" "|abcabc" (charwise "abc"),
-    .rests "abcab|c" "y F a" "abc|abc" (charwise "ab"),
-    .inserts "abcab|c" "c T a" "abca|c" (charwise "b"), .givesUp "|abc" "d f z",
-    .givesUp "|abc" "d F a", .givesUp "|ab\nz" "d t z", .givesUp "|abc" "d ;",
-    .givesUp "|abc" "y ,", .givesUp "|abcabc" "d 3 f c",
-    -- `=` re-indents the one row a find stays on, in a text with indent
-    -- levels.
-    .indents "[\n|\"abc\",\n      \"cba\"\n]" "= f c" "[\n  |\"abc\",\n      \"cba\"\n]",
-    .indents "[\n|\"abc\",\n      \"cba\"\n]" "= t c" "[\n  |\"abc\",\n      \"cba\"\n]",
-    .indents "[\n\"abc\"|,\n      \"cba\"\n]" "= F a" "[\n  |\"abc\",\n      \"cba\"\n]",
-    .indents "[\n\"abc\"|,\n      \"cba\"\n]" "= T a" "[\n  |\"abc\",\n      \"cba\"\n]"]
+  let hand : List OperatorRow :=
+    [.rests "|abcabc" "d f c" "|abc" (charwise "abc"),
+      .rests "|abcabc" "d t c" "|cabc" (charwise "ab"),
+      .rests "abcab|c" "d F a" "abc|c" (charwise "ab"),
+      .rests "abcab|c" "d T a" "abca|c" (charwise "b"),
+      .rests "|abcabc" "d 2 f c" "|" (charwise "abcabc"),
+      .rests "|abcabc" "2 d t c" "|c" (charwise "abcab"),
+      .rests "|abcabcabc" "f c d ;" "ab|abc" (charwise "cabc"),
+      .rests "|abcabc" "f c ; d ," "ab|c" (charwise "cab"),
+      .rests "|abcabc" "t c d ;" "a|c" (charwise "bcab"),
+      .rests "|abcabc" "t c ; d ," "abc|bc" (charwise "a"),
+      .rests "abcab|c" "F a d ;" "|abc" (charwise "abc"),
+      .rests "a|bcabc" "F a d ," "|bc" (charwise "abca"),
+      .rests "abcab|c" "T a d ;" "a|bc" (charwise "bca"),
+      .rests "abcab|ca" "T a d ," "abca|a" (charwise "bc"),
+      .inserts "|abcabc" "c f c" "|abc" (charwise "abc"),
+      .inserts "abcab|c" "c F a" "abc|c" (charwise "ab"),
+      .rests "|abcabc" "y t c" "|abcabc" (charwise "ab"),
+      .rests "ab|cabc" "y T a" "a|bcabc" (charwise "b"), .rests "|ax" "d t x" "|x" (charwise "a"),
+      .inserts "|ax" "c t x" "|x" (charwise "a"),
+      .rests "|abcabc" "y f c" "|abcabc" (charwise "abc"),
+      .rests "abcab|c" "y F a" "abc|abc" (charwise "ab"),
+      .inserts "abcab|c" "c T a" "abca|c" (charwise "b"), .givesUp "|abc" "d f z",
+      .givesUp "|abc" "d F a", .givesUp "|ab\nz" "d t z", .givesUp "|abc" "d ;",
+      .givesUp "|abc" "y ,", .givesUp "|abcabc" "d 3 f c",
+      -- `=` re-indents the one row a find stays on, in a text with indent
+      -- levels.
+      .indents "[\n|\"abc\",\n      \"cba\"\n]" "= f c" "[\n  |\"abc\",\n      \"cba\"\n]",
+      .indents "[\n|\"abc\",\n      \"cba\"\n]" "= t c" "[\n  |\"abc\",\n      \"cba\"\n]",
+      .indents "[\n\"abc\"|,\n      \"cba\"\n]" "= F a" "[\n  |\"abc\",\n      \"cba\"\n]",
+      .indents "[\n\"abc\"|,\n      \"cba\"\n]" "= T a" "[\n  |\"abc\",\n      \"cba\"\n]"]
+  hand ++ derivedFromYank hand
 
 /-- The pairs of an operator's key and a motion's key that take a character
 the rows of `findOperatorRows` have, with the keys typed before the
-operator left out: the operator's key, and the motion's key after it. -/
+operator left out: the operator key of the default tables the keys before
+the motion end with (`operatorEnding`), and the motion's key, the last but
+one. -/
 def findOperatorPairs : List (String × String) :=
   findOperatorRows.filterMap fun row =>
-    match ((row.keys.splitOn " ").filter (· != "2")).reverse with
-    | _ :: motion :: operator :: _ =>
-      if charMotionKeys.contains motion then some (operator, motion) else none
+    let tokens := (row.keys.splitOn " ").filter (· != "2")
+    match tokens.reverse with
+    | _ :: motion :: _ =>
+      if charMotionKeys.contains motion then
+        (operatorEnding (tokens.take (tokens.length - 2))).map (·, motion)
+      else none
     | _ => none
 
 /-- The rows of the oracle table for `f`, `t`, `F`, `T`, `;` and `,` as
@@ -958,41 +967,45 @@ def searchMoveRows : List SearchRow :=
 takes what lies from the cursor where the key was typed to where the search
 leads, also when it wrapped and so leads back, and `*` takes from the
 cursor, not from the word's start, which is where its search begins. The
-two rules for an exclusive motion that ends in column 1 apply. -/
+two rules for an exclusive motion that ends in column 1 apply. The case and
+shift operators' rows are derived from `y`'s (`derivedFromYank`). -/
 def searchOperatorRows : List OperatorRow :=
-  [.rests "|foo x foo y foo" "* 0 d n" "|foo y foo" (charwise "foo x "),
-    .rests "|foo x foo y foo" "* * d N" "foo x |foo" (charwise "foo y "),
-    { (OperatorRow.rests "|foo x foo y foo" "# d N" "|foo" (charwise "foo x foo y ")) with
-      echo := Evil.wrapWarning true },
-    .rests "f|oo x foo" "d *" "f|foo" (charwise "oo x "),
-    .rests "foo x f|oo" "d #" "|oo" (charwise "foo x f"),
-    .rests "|foo x foo x foo" "* 0 y n" "|foo x foo x foo" (charwise "foo x "),
-    .inserts "|foo x foo" "c *" "|foo" (charwise "foo x "),
-    .rests "|foo x foo x foo" "* 0 d 2 n" "|foo" (charwise "foo x foo x "),
-    -- The column-1 rules: from the line's first non-blank, whole lines;
-    -- from after it, up to the line before's end.
-    .rests "|foo\nfoo" "d *" "|foo" (linewise "foo\n"),
-    .rests "x |foo\nfoo" "d *" "x| \nfoo" (charwise "foo"), .givesUp "|abc" "d n",
-    .givesUp "|abc" "c N", .givesUp "a\n|  \nb" "d *",
-    -- `/` and `?` through the minibuffer.
-    .rests "|foo bar" "d / b a r RET" "|bar" (charwise "foo "),
-    .rests "foo bar f|oo" "d ? b a r RET" "foo |oo" (charwise "bar f"),
-    .rests "|foo bar" "y / b a r RET" "|foo bar" (charwise "foo "),
-    .inserts "|abcxdef" "c / x RET" "|xdef" (charwise "abc"),
-    .rests "|foo bar foo bar" "d 2 / b a r RET" "|bar" (charwise "foo bar foo "),
-    .rests "|foo\nbar" "d / b a r RET" "|bar" (linewise "foo\n"),
-    .rests "x|foo\nbar" "d / b a r RET" "|x\nbar" (charwise "foo"),
-    .rests "foo\n|bar" "d ? f o o RET" "|bar" (linewise "foo\n"),
-    .rests "foo bar f|oo" "y ? b a r RET" "foo |bar foo" (charwise "bar f"),
-    .givesUp "|abc" "d / z RET", .givesUp "|abc" "c ? z RET", .givesUp "|abc" "d / RET",
-    -- `=` re-indents the rows from the cursor to where the search leads, in
-    -- a text with indent levels.
-    .indents "[\n|1,\n      2,\n 3\n]" "= / 3 RET" "[\n  |1,\n  2,\n  3\n]",
-    .indents "[\n1,\n      2,\n |3\n]" "= ? 1 RET" "[\n  |1,\n  2,\n  3\n]"]
+  let hand : List OperatorRow :=
+    [.rests "|foo x foo y foo" "* 0 d n" "|foo y foo" (charwise "foo x "),
+      .rests "|foo x foo y foo" "* * d N" "foo x |foo" (charwise "foo y "),
+      { (OperatorRow.rests "|foo x foo y foo" "# d N" "|foo" (charwise "foo x foo y ")) with
+        echo := Evil.wrapWarning true },
+      .rests "f|oo x foo" "d *" "f|foo" (charwise "oo x "),
+      .rests "foo x f|oo" "d #" "|oo" (charwise "foo x f"),
+      .rests "|foo x foo x foo" "* 0 y n" "|foo x foo x foo" (charwise "foo x "),
+      .inserts "|foo x foo" "c *" "|foo" (charwise "foo x "),
+      .rests "|foo x foo x foo" "* 0 d 2 n" "|foo" (charwise "foo x foo x "),
+      -- The column-1 rules: from the line's first non-blank, whole lines;
+      -- from after it, up to the line before's end.
+      .rests "|foo\nfoo" "d *" "|foo" (linewise "foo\n"),
+      .rests "x |foo\nfoo" "d *" "x| \nfoo" (charwise "foo"), .givesUp "|abc" "d n",
+      .givesUp "|abc" "c N", .givesUp "a\n|  \nb" "d *",
+      -- `/` and `?` through the minibuffer.
+      .rests "|foo bar" "d / b a r RET" "|bar" (charwise "foo "),
+      .rests "foo bar f|oo" "d ? b a r RET" "foo |oo" (charwise "bar f"),
+      .rests "|foo bar" "y / b a r RET" "|foo bar" (charwise "foo "),
+      .inserts "|abcxdef" "c / x RET" "|xdef" (charwise "abc"),
+      .rests "|foo bar foo bar" "d 2 / b a r RET" "|bar" (charwise "foo bar foo "),
+      .rests "|foo\nbar" "d / b a r RET" "|bar" (linewise "foo\n"),
+      .rests "x|foo\nbar" "d / b a r RET" "|x\nbar" (charwise "foo"),
+      .rests "foo\n|bar" "d ? f o o RET" "|bar" (linewise "foo\n"),
+      .rests "foo bar f|oo" "y ? b a r RET" "foo |bar foo" (charwise "bar f"),
+      .givesUp "|abc" "d / z RET", .givesUp "|abc" "c ? z RET", .givesUp "|abc" "d / RET",
+      -- `=` re-indents the rows from the cursor to where the search leads, in
+      -- a text with indent levels.
+      .indents "[\n|1,\n      2,\n 3\n]" "= / 3 RET" "[\n  |1,\n  2,\n  3\n]",
+      .indents "[\n1,\n      2,\n |3\n]" "= ? 1 RET" "[\n  |1,\n  2,\n  3\n]"]
+  hand ++ derivedFromYank hand
 
 /-- The pairs of an operator's key and a motion's key that asks that the
 rows of `searchOperatorRows` have, with the keys typed before the operator
-left out. -/
+left out: an operator key of the default tables first (`splitOperator`),
+and the motion's key after it. -/
 def searchOperatorPairs : List (String × String) :=
   let asking : List String :=
     Vim.Default.motions.filterMap fun (key, bound) =>
@@ -1000,8 +1013,9 @@ def searchOperatorPairs : List (String × String) :=
       | .promptMotion .. => some key
       | _ => none
   searchOperatorRows.filterMap fun row =>
-    match (row.keys.splitOn " ").filter (· != "2") with
-    | operator :: motion :: _ => if asking.contains motion then some (operator, motion) else none
+    match splitOperator ((row.keys.splitOn " ").filter (· != "2")) with
+    | some (operator, motion :: _) =>
+      if asking.contains motion then some (operator, motion) else none
     | _ => none
 
 /-- The checks of evil's searches (`Evil/Motions.lean`), on the loop's

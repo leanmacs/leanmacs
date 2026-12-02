@@ -70,7 +70,10 @@ def repeatRows : List (String × String × String) :=
     ("X .", "ab|c", "|c"), ("D j l .", "a|bc\ncde\n", "a\n|c\n"), ("J .", "|a\nb\nc", "a b| c"),
     ("g J .", "|a\nb\nc", "ab|c"), ("J 3 .", "|a\nb\nc\nd\ne", "a b c| d\ne"),
     ("C z <Escape> j .", "a|b\ncd", "az\nc|z"), ("S z <Escape> j .", "|ab\ncd", "z\n|z"),
-    ("s z <Escape> l .", "|abc", "z|zc"), ("x Y .", "|abc", "|c")]
+    ("s z <Escape> l .", "|abc", "z|zc"), ("x Y .", "|abc", "|c"),
+    ("g U i w w .", "|foo bar", "FOO |BAR"), ("g u u j .", "|AB\nCD", "ab\n|cd"),
+    ("> > j .", "|a\nb", "    a\n    |b"),
+    ("3 > > .", "|a\nb\nc\nd", "        |a\n        b\n        c\nd")]
 
 /-- The oracle table's rows for `.` after an insert session that used insert
 state's editing keys, Vim 9.1's results: `<Backspace>`, `RET` and `TAB` are
@@ -117,7 +120,7 @@ def evilRepeatChecks : List Check :=
             ("d / f o o RET .", "|a foo b foo c foo", "|foo c foo"),
             ("c / x RET y <Escape> l .", "|abxcdxef", "y|yxef")] },
     { name :=
-        ". replays the last change: after d w it deletes the next word, and after c w, typed text and <Escape> it makes the same change with the same text at the cursor; a count before it replaces the change's and is kept; x, the doubled operator, o, O, i, a, I, A, p, P, r, ~, D, C, S, s, X, J and g J are replayed, and a yank, Y among them, is not the last change"
+        ". replays the last change: after d w it deletes the next word, and after c w, typed text and <Escape> it makes the same change with the same text at the cursor; a count before it replaces the change's and is kept; x, the doubled operator, o, O, i, a, I, A, p, P, r, ~, D, C, S, s, X, J, g J, g U i w, g u u, > > and 3 > > are replayed, and a yank, Y among them, is not the last change"
       run := evilRows repeatRows },
     { name :=
         ". after a session that used <Backspace>, C-w, RET or TAB replays them as typed, a <Backspace> past where the insert began included, and RET with the buffer's line ending; after an arrow key that moved and a text typed after it, . is i with that text, as in Vim 9.1; after an arrow key with nothing typed after it, or one that did not move, . replays the change as it was"

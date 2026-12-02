@@ -1,6 +1,7 @@
 import Editor.Indent
 import Editor.Jumps
 import Evil
+import Evil.Characters
 import Evil.Motions
 import Evil.Objects
 import Evil.Registers
@@ -169,6 +170,8 @@ order:
 | `replace` | The text of the register the call names (`fetch`) goes in place of the cells, as it is, line breaks included. The cursor goes on the last cell put, or on the first when the text holds a line break, as a character-wise `P` leaves it. The unnamed register is the cells' text | The text is put where the cells would start, as for cells | The text goes in place of the lines, with the buffer's line ending added to a character-wise one; below a last line with no line break its last line break is left out, so the text ends the way it ended. The cursor goes to the first non-blank of the first line put. The unnamed register is the lines, line-wise |
 | `indent` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
 | `join`, `join-raw` | The rows of the cells, joined, at least two; no key reaches this yet | The row the cells would start on and the next | The lines, joined, at least two |
+| `upcase`, `downcase`, `invert-case` | The cells' text is mapped. The cursor goes to their start, rested | Nothing is changed, and the cursor rests where the cells would start | The lines' text is mapped, their line breaks kept. The cursor goes to the first line's start |
+| `shift-right`, `shift-left` | The rows from the first cell's through the last cell's | The row the cells would start on | The lines |
 
 - **`indent` is Vim's `=`.** Whatever it is handed, it acts on whole rows,
   as Vim's `=` does: each row's leading whitespace becomes its level times
@@ -189,6 +192,9 @@ order:
   ours are the indents query's, a recorded departure.
 - **`join` and `join-raw` are Vim's `J` and `gJ`** ("Joining lines",
   below).
+- **`upcase`, `downcase` and `invert-case` are Vim's `gU`, `gu` and `g~`**
+  ("Changing case", below), and **`shift-right` and `shift-left` its `>`
+  and `<`** ("Shifting lines", below).
 - **`replace` is the visual Paste** (`Evil/Clipboard.lean`), which
   no default key binds. It fetches the register first, before any edit,
   so with nothing to put (`nothingToPut`, `clipboardUnavailable`) it gives
@@ -253,10 +259,59 @@ line brought, or rested on the line's last cell when it brought none. No
 register is read or written. Comment-leader removal (`formatoptions` `j`)
 is deferred.
 
+## Changing case
+
+`upcase`, `downcase` and `invert-case` (`casing`, over `Evil.upcase`,
+`Evil.downcase` and `Evil.invertCase` of `Evil/Characters.lean`) map the
+text of what they are handed: cells as they are, and whole lines from the
+first's start to where the last's content ends, so no line break is
+touched and a CRLF one stays whole.
+
+- **The map is ASCII only**: a letter outside ASCII is left as it is, and
+  no special casing (`ß` to `SS`) is done, a recorded departure
+  (`Evil/Characters.lean`, "Case is mapped for ASCII letters only").
+- **The cursor goes to the stretch's start**, rested, as evil's operators
+  leave it: for lines, the first line's start, as `evil-upcase` over lines
+  moves point to the stretch's beginning.
+- **The edit is made only when the text changed**, and it carries the
+  selection from before the command, so one `u` gives back the text and
+  the cursor. No register is read or written: a register named before the
+  key is taken and ignored.
+
+## Shifting lines
+
+`shift-right` and `shift-left` (`shifting`) take the rows of what they are
+handed as `=` does (`rowsOf`): whole lines, the rows of the first and last
+cells, or the row an empty stretch would start on. Each row's leading
+blanks, spaces and tabs, become:
+
+- **On a blank row, nothing**, for both: an empty row stays empty and a row
+  of blanks only is emptied, evil's rule without `preserve-empty`; Vim
+  shifts a row of blanks, a recorded departure.
+- **On any other row, `shiftedIndent`**: the blanks' width in columns
+  (`indentColumns`, a tab going to the next multiple of `tabWidth`, 8,
+  Vim's default `tabstop` and the display's tab stop) rounded to a whole
+  level of the buffer's indent unit (`Target.indentUnit`, the one `=`
+  reads) and moved one level, written in the unit: spaces for a unit of
+  spaces, tabs for a tab. Rounding is evil's `evil-shift-round`, on by
+  default: `>` on two spaces with a unit of four gives four and `<` on two
+  gives none, where Vim's default `noshiftround` keeps the remainder, a
+  recorded departure.
+
+The rows' edits are one edit that carries the selection from before the
+command (`Target.replaceEachCarrying`), so one `u` gives them back; with no
+edit the text is not touched. The cursor goes to the first non-blank of the
+first row, rested, as Vim's `op_shift` leaves it. No register is read or
+written, and nothing gives up: a shift needs no syntax tree. A count is the
+stretch's: `3>>` is the doubled operator over three lines, and `2>>` on the
+last line gives up as `2dd` does.
+
 Pinned by `EvilTest.evilOperatorChecks`, by key, under the Vim scheme
 that ships, `indent` by `EvilTest.evilIndentChecks` and, over the
-library's Rust grammar, `EvilTest.Linked.evilIndentChecks`, and `join` and
-`join-raw` by `EvilTest.evilJoinChecks`.
+library's Rust grammar, `EvilTest.Linked.evilIndentChecks`, `join` and
+`join-raw` by `EvilTest.evilJoinChecks`, the case operators by
+`EvilTest.evilCaseChecks` and the shift operators by
+`EvilTest.evilShiftChecks`.
 -/
 
 namespace Editor.Evil
@@ -515,6 +570,21 @@ def rowsOf (text : TextId) (stretched : Vocabulary.Stretch) : TextM (Nat × Nat)
       return (first, ← rowOf text (← text.motion .previousCell extent.stop))
     return (first, first)
 
+/-- The first non-blank of the row `first` in the text the edits `edits`
+leave, each a row's leading whitespace and what goes in its place, sorted:
+the first edit, when it is the first row's, starts where the row does, and
+otherwise the row's first non-blank is where it was. -/
+private def firstNonBlankAfter (text : TextId) (first : Nat) (edits : Array (Extent × String)) :
+    TextM Nat := do
+  let firstStart ← text.offsetOf ⟨first, 0⟩
+  match edits[0]? with
+  | some (extent, leading) =>
+    if extent.start == firstStart then
+      return firstStart + leading.utf8ByteSize
+    text.motion .lineFirstNonBlank firstStart
+  | none =>
+    text.motion .lineFirstNonBlank firstStart
+
 /-- The operator that re-indents the rows of what it is handed by the
 indents query its text keeps, Vim's `=` ("What an operator does", in the
 module docs): each row's leading whitespace becomes its level in the
@@ -533,21 +603,110 @@ def indent : Vocabulary.Operator :=
       | .error refusal =>
         giveUp (cannotIndent refusal)
       | .ok edits =>
-        -- The first row's first non-blank in the text the edits leave: the
-        -- first edit, when it is the first row's, starts where the row does.
-        let firstStart ← text.offsetOf ⟨first, 0⟩
-        let cursor ←
-          match edits[0]? with
-          | some (extent, leading) =>
-            if extent.start == firstStart then
-              pure (firstStart + leading.utf8ByteSize)
-            else
-              text.motion .lineFirstNonBlank firstStart
-          | none =>
-            text.motion .lineFirstNonBlank firstStart
+        let cursor ← firstNonBlankAfter text first edits
         unless edits.isEmpty do
           call.target.replaceEachCarrying edits operand.before (cursorAt call cursor)
         settle call cursor }
+
+/-- The operator that maps the text of what it is handed by `map`, Vim's
+`gU`, `gu` or `g~` ("Changing case", in the module docs): cells as they
+are, and lines from the first's start to where the last's content ends, so
+their line breaks are untouched. The edit carries the selection from
+before the command, and is made only when the text changed. The cursor goes
+to the stretch's start, rested, which for lines is the first line's start.
+No register is read or written. -/
+def casing (name : String) (map : String → String) : Vocabulary.Operator :=
+  { name
+    act := fun call operand => do
+      let (start, stop) ←
+        match operand.stretch with
+        | .cells extent _ =>
+          pure (extent.start, extent.stop)
+        | .lines first last =>
+          let lines ← linesOf call.target first last
+          pure (lines.start, lines.content)
+      let taken ← call.target.buffer.text.slice start stop
+      let mapped := map taken
+      if mapped != taken then
+        call.target.replaceCarrying ⟨start, stop⟩ mapped operand.before (cursorAt call start)
+      settle call start }
+
+/-- The operator `upcase`, Vim's `gU` (`casing`). -/
+def upcaseOperator : Vocabulary.Operator :=
+  casing "upcase" upcase
+
+/-- The operator `downcase`, Vim's `gu` (`casing`). -/
+def downcaseOperator : Vocabulary.Operator :=
+  casing "downcase" downcase
+
+/-- The operator `invert-case`, Vim's `g~` (`casing`). -/
+def invertCaseOperator : Vocabulary.Operator :=
+  casing "invert-case" invertCase
+
+/-- The columns between tab stops a shift measures a tab by: Vim's default
+`tabstop`, and the display's tab stop (`Editor/Display/Model.lean`,
+`tabStop`). -/
+def tabWidth : Nat :=
+  8
+
+/-- The width of the leading blanks `leading` in columns: a space is one,
+and a tab goes to the next multiple of `tabWidth`. -/
+def indentColumns (leading : String) : Nat :=
+  leading.foldl
+    (fun column char =>
+      if char == '\t' then column + (tabWidth - column % tabWidth) else column + 1)
+    0
+
+/-- The columns one level of `unit` takes: its spaces, or a tab's
+`tabWidth`. -/
+def unitColumns : Language.IndentUnit → Nat
+  | .spaces count => count
+  | .tab => tabWidth
+
+/-- The leading whitespace a shift gives a row whose leading blanks are
+`leading`, one level of `unit` to the right, or to the left when `right` is
+false, by evil's rule with `evil-shift-round` ("Shifting lines", in the
+module docs): the indent's width rounded down to a whole level and moved
+one level right, or rounded up and moved one level left, never below none,
+written in the unit (`Indent.whitespace`). -/
+def shiftedIndent (unit : Language.IndentUnit) (leading : String) (right : Bool) : String :=
+  let width := max 1 (unitColumns unit)
+  let columns := indentColumns leading
+  let levels := if right then columns / width + 1 else (columns + width - 1) / width - 1
+  Indent.whitespace unit levels
+
+/-- The operator that shifts each row of what it is handed one level of the
+buffer's indent unit, Vim's `>`, or with `right` false its `<` ("Shifting
+lines", in the module docs). A blank row's leading blanks go. All the rows'
+edits are one edit that carries the selection from before the command;
+with no edit the text is not touched. The cursor goes to the first
+non-blank of the first row, rested. No register is read or written. -/
+def shifting (name : String) (right : Bool) : Vocabulary.Operator :=
+  { name
+    act := fun call operand => do
+      let text := call.target.buffer.text
+      let (first, last) ← rowsOf text operand.stretch
+      let unit ← call.target.indentUnit
+      let mut edits : Array (Extent × String) := #[]
+      for row in [first:last + 1] do
+        let start ← text.offsetOf ⟨row, 0⟩
+        let content ← text.slice start (← text.motion .lineEnd start)
+        let leading := (content.takeWhile fun char => char == ' ' || char == '\t').toString
+        let wanted := if blanksOnly content then "" else shiftedIndent unit leading right
+        if wanted != leading then
+          edits := edits.push (⟨start, start + leading.utf8ByteSize⟩, wanted)
+      let cursor ← firstNonBlankAfter text first edits
+      unless edits.isEmpty do
+        call.target.replaceEachCarrying edits operand.before (cursorAt call cursor)
+      settle call cursor }
+
+/-- The operator `shift-right`, Vim's `>` (`shifting`). -/
+def shiftRight : Vocabulary.Operator :=
+  shifting "shift-right" true
+
+/-- The operator `shift-left`, Vim's `<` (`shifting`). -/
+def shiftLeft : Vocabulary.Operator :=
+  shifting "shift-left" false
 
 /-- The white space `J` puts at a join (Vim's `do_join`): one space, or
 none when the line joined so far is empty (`ending` is none) or ends in a
@@ -610,10 +769,12 @@ def joinRaw : Vocabulary.Operator :=
 
 /-- The table the operate command looks an operator's name up in: one entry
 for each name the Vim scheme's default tables bind a key to (`join` and
-`join-raw` through `Bound.composed`), and `replace`,
-which the clipboard commands' run tables name (`Evil/Clipboard.lean`). -/
+`join-raw` through `Bound.composed`, and the case operators by two keys and
+one), and `replace`, which the clipboard commands' run tables name
+(`Evil/Clipboard.lean`). -/
 def operators : Array Vocabulary.Operator :=
-  #[delete, change, yank, replace, indent, join, joinRaw]
+  #[delete, change, yank, replace, indent, join, joinRaw, upcaseOperator, downcaseOperator,
+    invertCaseOperator, shiftRight, shiftLeft]
 
 /-- The operate command over the vocabulary `operators`, `motions` and
 `objects`, as it is called ("The operate command", in the module docs): its

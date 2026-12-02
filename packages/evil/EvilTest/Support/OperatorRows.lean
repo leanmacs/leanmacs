@@ -112,6 +112,134 @@ def operatorRows (rows : List OperatorRow) : IO Bool := do
     throw (IO.userError ("; ".intercalate wrong))
   return true
 
+/-- What an operator whose rows are derived from `y`'s does to the rows its
+stretch touches (`OperatorRow.derived`). -/
+inductive Derivation where
+  /-- Maps the text of its stretch by this rule, the line breaks kept. -/
+  | case (map : String → String)
+  /-- Moves each row's indent one unit of four spaces right, or left. -/
+  | shift (right : Bool)
+
+/-- `text` with the case of each ASCII letter toggled, as the test rule of
+`g ~` has it. -/
+def toggledCase (text : String) : String :=
+  text.map fun char =>
+    if char.isUpper then char.toLower else if char.isLower then char.toUpper else char
+
+/-- The operator keys of the default tables whose rows are derived from
+`y`'s, and what each does: `g U`, `g u` and `g ~` map ASCII letters as
+`Char.toUpper` and `Char.toLower` do, and `>` and `<` shift. -/
+def derivedOperators : List (String × Derivation) :=
+  [("g U", .case (String.map Char.toUpper)), ("g u", .case (String.map Char.toLower)),
+    ("g ~", .case toggledCase), (">", .shift true), ("<", .shift false)]
+
+/-- The number of line feeds in `text`. -/
+def breaksIn (text : String) : Nat :=
+  (text.toList.filter (· == '\n')).length
+
+/-- Whether `char` is a blank, a space or a tab. -/
+def isBlank (char : Char) : Bool :=
+  char == ' ' || char == '\t'
+
+/-- `line` shifted one unit of four spaces right or left by the test rule
+of `OperatorRow.derived`, which holds for an indent under one unit: a blank
+line becomes empty, and any other its text without its leading blanks,
+after four spaces when `right`. -/
+def shiftedLine (right : Bool) (line : String) : String :=
+  let rest := String.ofList (line.toList.dropWhile isBlank)
+  if rest.isEmpty then "" else if right then "    " ++ rest else rest
+
+/-- The row of the operator `key` whose rule is `derivation`, derived from
+the `y` row `row`, if `row`'s keys have a `y`: the same keys with their
+first `y` replaced by `key`. The case and shift operators take exactly the
+stretch `y` takes, none of them setting `linesOverBlanks` or `replaces`,
+so what they leave follows from what `y` left:
+
+- **A `y` row that gives up or breaks off** gives a row that does the same,
+  with the cursor where `y`'s was.
+- **The case operators.** From a character-wise `y` row with the register
+  text `R` and the cursor `p`, the text from `p` on starts with `R`, which
+  is mapped, and the cursor stays at `p`. From a line-wise one, the rows
+  from `p`'s, as many as `R` has line breaks, are mapped, their line
+  breaks kept, and the cursor goes to the first row's start.
+- **The shift operators** shift the rows the stretch touches by the rule of
+  `shiftedLine`, which holds only for an indent under one unit, as every
+  text the derived rows run on has: from a character-wise row the rows
+  from `p`'s through that of `R`'s last character, or `p`'s alone for an
+  empty `R`; from a line-wise row as for the case operators. The cursor
+  goes to the first row's first non-blank.
+
+The register is as it was, and the echo area says what `y`'s did. A
+derived row that does not hold is a real difference, written by hand in
+its place, never by changing this rule. -/
+def OperatorRow.derived (key : String) (derivation : Derivation) (row : OperatorRow) :
+    Option OperatorRow := do
+  let tokens := row.keys.splitOn " "
+  let at_ ← tokens.findIdx? (· == "y")
+  let keys := " ".intercalate (tokens.take at_ ++ [key] ++ tokens.drop (at_ + 1))
+  if row.gaveUp then
+    return { row with keys }
+  let register ← row.register
+  let (before, after) ←
+    match row.after.splitOn "|" with
+    | [before, after] =>
+      some (before, after)
+    | _ =>
+      none
+  let first := breaksIn before
+  let lines := (before ++ after).splitOn "\n"
+  -- The last row the stretch touches.
+  let last :=
+    if register.linewise then first + breaksIn register.text - 1
+    else first + breaksIn (String.ofList register.text.toList.dropLast)
+  let rewritten (each : String → String) : List String :=
+    lines.mapIdx fun index line => if first ≤ index && index ≤ last then each line else line
+  -- The text with the bar written into the row `first`, at the column
+  -- `column` gives for that row.
+  let shown (lines : List String) (column : String → Nat) : String :=
+    "\n".intercalate
+      (lines.mapIdx fun index line =>
+        if index == first then
+          String.ofList (line.toList.take (column line)) ++ "|" ++
+            String.ofList (line.toList.drop (column line))
+        else line)
+  let blanks (line : String) : Nat := (line.toList.takeWhile isBlank).length
+  let after :=
+    match derivation with
+    | .case map =>
+      if register.linewise then shown (rewritten map) fun _ => 0
+      else
+        before ++ "|" ++ map register.text ++ String.ofList (after.toList.drop register.text.length)
+    | .shift right => shown (rewritten (shiftedLine right)) blanks
+  return { row with
+      keys, after, register := none }
+
+/-- The rows of each operator of `derivedOperators` derived from the `y`
+rows of `rows` (`OperatorRow.derived`), in the operators' order. -/
+def derivedFromYank (rows : List OperatorRow) : List OperatorRow :=
+  derivedOperators.flatMap fun (key, derivation) => rows.filterMap (·.derived key derivation)
+
+/-- The operator keys of the default tables (`Vim.Default.operators`), each
+as its tokens, the longest first. -/
+def operatorKeyTokens : List (List String) :=
+  (Vim.Default.operators.map fun (key, _) => key.splitOn " ").mergeSort fun a b =>
+    a.length ≥ b.length
+
+/-- The operator key of the default tables that `tokens` start with, the
+longest that fits, and the tokens after it. -/
+def splitOperator (tokens : List String) : Option (String × List String) :=
+  operatorKeyTokens.findSome? fun key =>
+    if tokens.take key.length == key then some (" ".intercalate key, tokens.drop key.length)
+    else none
+
+/-- The operator key of the default tables that `tokens` end with, the
+longest that fits. -/
+def operatorEnding (tokens : List String) : Option String :=
+  operatorKeyTokens.findSome? fun key =>
+    if key.length ≤ tokens.length && tokens.drop (tokens.length - key.length) == key then
+      some (" ".intercalate key)
+    else none
+
 /-- What is wrong, if anything, with the keys `typed`, which end with the
 operator `operator` acting, pressed from the byte offset `position` of a
 text holding `contents` (the rules `operatorSweep` lists): a refusal said, a

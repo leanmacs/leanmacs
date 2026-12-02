@@ -247,7 +247,7 @@ def vimDefaultChecks : List Check :=
           [Vim.Default.motions, Vim.Default.operators, Vim.Default.objects,
                 Vim.Default.normalCommands, Vim.Default.insertCommands, Vim.Default.visualCommands,
                 Vim.Default.visualLineCommands, Vim.Default.minibufferCommands,
-                Vim.Default.scrollCommands].all
+                Vim.Default.scrollCommands, Vim.Default.caseOperators].all
             fun table =>
             !table.isEmpty && (Vim.Default.keymap table).bindings.length == table.length },
     { name :=
@@ -524,6 +524,50 @@ def vimDefaultChecks : List Check :=
               (vimDefault text).2.getLast? == some .nothing &&
                 (vimDefault text).1.operator == none &&
                 (vimDefault text).1.typed == []) },
+    { name :=
+        "the default keys g U, g u and g ~ doubled, by their own second key or by U, u and ~, complete the case operators over lines with a count of 1 or the typed one, and > > and < < the shift operators; d u, d ~ and g u U reset; in normal state u is still undo and ~ still invert-char; in v and V, U, u, ~, > and < complete their operator over the selection"
+      run :=
+        let upcase : Vim.Operator := { name := "upcase" }
+        let downcase : Vim.Operator := { name := "downcase" }
+        let invertCase : Vim.Operator := { name := "invert-case" }
+        let shiftRight : Vim.Operator := { name := "shift-right" }
+        let shiftLeft : Vim.Operator := { name := "shift-left" }
+        let doubled :=
+          [("g U", "U", upcase), ("g u", "u", downcase), ("g ~", "~", invertCase)].all
+            fun (key, short, operator) =>
+            vimDefaultEdit s!"{key} {short}" == some (.operate operator .lines (some 1) none) &&
+              vimDefaultEdit s!"{key} {key}" == some (.operate operator .lines (some 1) none) &&
+              vimDefaultEdit s!"3 {key} {short}" == some (.operate operator .lines (some 3) none)
+        let shifted :=
+          [(">", shiftRight), ("<", shiftLeft)].all fun (key, operator) =>
+            vimDefaultEdit s!"{key} {key}" == some (.operate operator .lines (some 1) none) &&
+              vimDefaultEdit s!"3 {key} {key}" == some (.operate operator .lines (some 3) none)
+        let resets :=
+          ["d u", "d ~", "g u U", "y ~"].all fun text =>
+            (vimDefault text).2.getLast? == some .nothing && (vimDefault text).1.operator == none
+        let selected :=
+          ["v", "V"].all fun state =>
+            [("U", upcase), ("u", downcase), ("~", invertCase), (">", shiftRight),
+                  ("<", shiftLeft)].all
+              fun (key, operator) =>
+              vimDefaultEdit s!"{state} {key}" == some (.operate operator .selection none none)
+        pure
+          (doubled && shifted && resets && selected &&
+            (vimDefaultCommand "u").map (·.name) == some EvilApi.undoName &&
+            (vimDefaultCommand "~").map (·.name) == some "invert-char") },
+    { name :=
+        "every operator the case operators' table binds has a key in the operators table bound to an operator of the same name"
+      run :=
+        pure <|
+          !Vim.Default.caseOperators.isEmpty &&
+            Vim.Default.caseOperators.all fun (_, bound) =>
+              match bound with
+              | .operator operator =>
+                Vim.Default.operators.any fun (_, other) =>
+                  match other with
+                  | .operator other => other.name == operator.name
+                  | _ => false
+              | _ => false },
     { name :=
         "the default key r takes the character after it, a digit included, and runs a command of its own that changes text and enters no state, with the count typed before it; <Escape> and RET after it, and r after an operator, reset"
       run :=

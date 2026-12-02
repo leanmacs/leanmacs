@@ -537,6 +537,18 @@ def vimGrammarChecks : List Check :=
           ((vimFed "d d").2 == [none, some (vimOperate "delete" "lines" "" 1)] &&
             (vimFed "y y").2 == [none, some (vimOperate "yank" "lines" "" 1)]) },
     { name :=
+        "the doubled operator is matched by name: where the pending keymaps bind a different key to an operator of the waiting one's name, that key after the operator yields it over lines, and a key bound to an operator of another name resets"
+      run :=
+        let pending : List (String × Vim.Bound) :=
+          [("D", .operator vimDelete), ("C", .operator vimChange), ("w", .motion "word")]
+        let states : Vim.States :=
+          { vimStates with initial := { vimStates.initial with pending := [vimKeymap pending] } }
+        pure
+          ((vimParsed "d D" (states := states)).2 ==
+              [.nothing, .edit (.operate vimDelete .lines (some 1) none)] &&
+            (vimParsed "d C" (states := states)).2 == [.nothing, .nothing] &&
+            (vimParsed "d C" (states := states)).1.operator == none) },
+    { name :=
         "an unbound key after an operator yields no invocation and leaves no operator waiting, no prefix and no pending keys: the state is the initial state"
       run :=
         let (state, yields) := vimFed "d z"

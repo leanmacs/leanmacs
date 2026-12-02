@@ -32,8 +32,9 @@ import EvilTest.Support.Vim
 # Model tests: `Evil/Operators.lean`
 
 The model tests of `Evil/Operators.lean`: `evilOperatorChecks`,
-`evilSelectionChecks`, `evilIndentChecks` and `evilJoinChecks`. The root module `EvilTest.Model` runs
-them; its module doc says what each shows.
+`evilSelectionChecks`, `evilIndentChecks`, `evilJoinChecks`,
+`evilCaseChecks` and `evilShiftChecks`. The root module `EvilTest.Model`
+runs them; its module doc says what each shows.
 -/
 
 namespace EvilTest
@@ -424,29 +425,33 @@ def percentTableRows : List OperatorRow :=
       .rests plainText "y 2 %" "|ab\ncd\n  ef gh.ij kl\nmn\nop\n"
         (linewise "ab\ncd\n  ef gh.ij kl\n")]
 
-/-- The rows of the operator × motion table, in the order the motions were
-built. -/
-def operatorTable : List OperatorRow :=
+/-- The rows of `d`, `c` and `y` in the operator × motion table, in the
+order the motions were built. -/
+def handTableRows : List OperatorRow :=
   deleteAlongRows ++ yankChangeAlongRows ++ lineEndRows ++ wordEndBackRows ++ wordForwardRows ++
     changeWordRows ++
     lineMotionRows ++
     findAgainTableRows ++
     searchAgainTableRows ++
     starTableRows ++
-    percentTableRows ++
-    indentTableRows
+    percentTableRows
+
+/-- The rows of the operator × motion table: `d`, `c` and `y`'s, written by
+hand; the case and shift operators', derived from `y`'s
+(`derivedFromYank`); and `=`'s. -/
+def operatorTable : List OperatorRow :=
+  handTableRows ++ derivedFromYank handTableRows ++ indentTableRows
 
 /-- The pairs of an operator's key and a motion's key that the rows of
 `operatorTable` have for the situation of the text `before`, with a count
-when `counted`: a row's keys without its count, the first being the
-operator's and the rest the motion's. -/
+when `counted`: a row's keys without its count, an operator key of the
+default tables first (`splitOperator`) and the rest the motion's. -/
 def operatorPairs (before : String) (counted : Bool) : List (String × String) :=
   operatorTable.filterMap fun row =>
     let tokens := row.keys.splitOn " "
     if row.before == before && tokens.contains "2" == counted then
-      match tokens.filter (· != "2") with
-      | operator :: motion => some (operator, " ".intercalate motion)
-      | [] => none
+      (splitOperator (tokens.filter (· != "2"))).map fun (operator, motion) =>
+        (operator, " ".intercalate motion)
     else none
 
 /-- The motion keys of the default tables that are a motion alone, with no
@@ -934,13 +939,22 @@ def selectionRows : List OperatorRow :=
     .rests "abc\nd|ef\nghi" "V j d" "|abc" (linewise "def\nghi\n"),
     .rests "abc\n  d|ef\nghi\n  jkl" "V j d" "abc\n  |jkl" (linewise "  def\nghi\n"),
     .inserts "abc\nd|ef\nghi" "V c" "abc\n|\nghi" (linewise "def\n"),
-    .inserts "abc\nd|ef\nghi" "V j c" "abc\n|" (linewise "def\nghi\n")]
+    .inserts "abc\nd|ef\nghi" "V j c" "abc\n|" (linewise "def\nghi\n"),
+    -- The case operators' one-key forms and the shift operators: the
+    -- register is as it was, and the view leaves the visual state.
+    .rests "foo |bar baz" "v e U" "foo |BAR baz" asItWas,
+    .rests "foo |BAR baz" "v e u" "foo |bar baz" asItWas,
+    .rests "foo |bAr baz" "v e ~" "foo |BaR baz" asItWas,
+    .rests "ab\nc|d\nef" "V U" "ab\n|CD\nef" asItWas,
+    .rests "ab\nc|d\nef" "V >" "ab\n    |cd\nef" asItWas,
+    .rests "ab\n    c|d\n    ef" "V j <" "ab\n|cd\nef" asItWas,
+    .rests "a|b\ncd\nef" "v j >" "    |ab\n    cd\nef" asItWas]
 
 /-- The checks of evil's operators over a visual selection
 (`Evil/Operators.lean`), by key, as `evilOperatorChecks` are. -/
 def evilSelectionChecks : List Check :=
   [{  name :=
-        "d, c and y on a v selection act on the inclusive range, and on a V selection on whole lines: the text, the cursor and the unnamed register are Vim's, and the view is left in normal state, or in insert state for c"
+        "d, c and y on a v selection act on the inclusive range, and on a V selection on whole lines: the text, the cursor and the unnamed register are Vim's, and the view is left in normal state, or in insert state for c; U, u and ~ map the case of the selection, the cursor at its start, or at the first line's start for V, and > and < shift every row it touches, the cursor on the first row's first non-blank, the register left as it was"
       run := operatorRows selectionRows },
     { name :=
         "an operator's key leaves the visual state with one cursor: after it the selection is one range with both ends on the cursor, of normal state's shape, and a motion moves the cursor alone"
@@ -954,7 +968,10 @@ def evilSelectionChecks : List Check :=
             cursor "abc\nd|ef\nghi" "V j y" 4 &&
             cursor "abc\nd|ef\nghi" "V d" 4 &&
             cursor "foo |bar baz qux" "v w y w" 8 &&
-            cursor "foo |bar baz qux" "v w c <Escape>" 3 },
+            cursor "foo |bar baz qux" "v w c <Escape>" 3 &&
+            cursor "foo |bar baz qux" "v w U" 4 &&
+            cursor "abc\nd|ef\nghi" "V >" 8 &&
+            cursor "abc\n    d|ef\nghi" "V <" 4 },
     { name :=
         "V j y from the row above a folded range yanks that row and every row the range covers, whole"
       run :=
@@ -998,11 +1015,12 @@ def evilSelectionChecks : List Check :=
             (fed full belowFull "v $ d").bind evilText == some "ab0\nab2\nab3\nab4\nab5" &&
             register (fed full belowFull "v $ d") == some (charwise "ab1\n") },
     { name :=
-        "a count typed before the operator of a visual selection changes nothing: the selection is what is acted on"
+        "a count typed before the operator of a visual selection changes nothing: the selection is what is acted on, and v e 3 > shifts once, where Vim and evil shift three times"
       run :=
         operatorRows
           [.rests "foo |bar baz" "v w 3 d" "foo |az" (charwise "bar b"),
-            .rests "abc\nd|ef\nghi" "V 2 y" "abc\n|def\nghi" (linewise "def\n")] }]
+            .rests "abc\nd|ef\nghi" "V 2 y" "abc\n|def\nghi" (linewise "def\n"),
+            .rests "|ab" "v e 3 >" "    |ab" asItWas] }]
 
 /-- The mangled JSON text of the indent checks' repeats, with the cursor on
 its second row. -/
@@ -1230,5 +1248,123 @@ def evilJoinChecks : List Check :=
             match bound with
             | .composed operator _ => Evil.operators.any (·.name == operator.name)
             | _ => true }]
+
+/-- The keys `typed` pressed from `contents` with the cursor at the byte
+offset `head`, in a buffer whose lines end in a carriage return and line
+feed: the text they leave. -/
+def crlfEdited (contents : String) (head : Nat) (typed : String) : Option String :=
+  (evilCrlfDriver contents head).bind fun driver => evilText (evilFed driver typed)
+
+/-- The checks of evil's case operators, `gU`, `gu` and `g~`
+(`Evil.upcaseOperator`, `Evil.downcaseOperator` and
+`Evil.invertCaseOperator`, `Evil/Operators.lean`), by key, on the plain evil
+driver. Over a visual selection they are `evilSelectionChecks`'. -/
+def evilCaseChecks : List Check :=
+  [{  name :=
+        "g U i w upper-cases the word under the cursor, g u i w lower-cases it and g ~ i w toggles it, the cursor going to the word's start and the register left as it was"
+      run :=
+        operatorRows
+          [.rests "foo b|Ar baz" "g U i w" "foo |BAR baz" asItWas,
+            .rests "foo b|Ar baz" "g u i w" "foo |bar baz" asItWas,
+            .rests "foo b|Ar baz" "g ~ i w" "foo |BaR baz" asItWas] },
+    { name :=
+        "the case operators over a motion map what the motion takes: g U w up to the next word, g u $ to the line's end, g U j the two lines whole with the cursor at the first's start"
+      run :=
+        operatorRows
+          [.rests "foo |bar baz" "g U w" "foo |BAR baz" asItWas,
+            .rests "AB |CD EF" "g u $" "AB |cd ef" asItWas,
+            .rests "a|b\ncd\nef" "g U j" "|AB\nCD\nef" asItWas] },
+    { name :=
+        "g U U, g u u and g ~ ~ map the cursor's line whole and leave the others, the cursor going to its start; g U g U, g u g u and g ~ g ~ do the same; with a count they map that many lines"
+      run :=
+        operatorRows
+          [.rests "ab\nc|d e\nfg" "g U U" "ab\n|CD E\nfg" asItWas,
+            .rests "AB\nC|D E\nFG" "g u u" "AB\n|cd e\nFG" asItWas,
+            .rests "ab\nc|D e\nfg" "g ~ ~" "ab\n|Cd E\nfg" asItWas,
+            .rests "ab\nc|d e\nfg" "g U g U" "ab\n|CD E\nfg" asItWas,
+            .rests "AB\nC|D E\nFG" "g u g u" "AB\n|cd e\nFG" asItWas,
+            .rests "ab\nc|D e\nfg" "g ~ g ~" "ab\n|Cd E\nfg" asItWas,
+            .rests "a|b\ncd\nef" "2 g U U" "|AB\nCD\nef" asItWas,
+            .rests "a|B\ncD\nef" "2 g ~ ~" "|Ab\nCd\nef" asItWas] },
+    { name :=
+        "a register named before a case operator is ignored; a letter outside ASCII is left as it is; in the empty text g U U changes nothing; on the last line 2 g U U gives up"
+      run :=
+        operatorRows
+          [.rests "foo b|ar" "\" + g U i w" "foo |BAR" asItWas,
+            .rests "|aéb" "g U $" "|AéB" asItWas, .rests "|" "g U U" "|" asItWas,
+            .givesUp "a\n|b" "2 g U U"] },
+    { name :=
+        "in a buffer whose lines end in a carriage return and line feed, g U j and g U U keep each line break whole"
+      run :=
+        pure <|
+          crlfEdited "ab\r\ncd\r\nef" 0 "g U j" == some "AB\r\nCD\r\nef" &&
+            crlfEdited "ab\r\ncd" 0 "g U U" == some "AB\r\ncd" }]
+
+/-- The checks of evil's shift operators, `>` and `<` (`Evil.shiftRight`,
+`Evil.shiftLeft` and `Evil.shiftedIndent`, `Evil/Operators.lean`), by key,
+on the plain evil driver, whose buffer has no language and so the unit of
+four spaces, and on the indent checks' driver with a tab unit; and of the
+pure rule for a row's new indent. Over a visual selection they are
+`evilSelectionChecks`'. -/
+def evilShiftChecks : List Check :=
+  [{  name :=
+        "> > indents the cursor's line by one unit and < < removes one, the cursor going to its first non-blank; the other lines are left"
+      run :=
+        operatorRows
+          [.rests "a\n|bc\nd" "> >" "a\n    |bc\nd" asItWas,
+            .rests "a\n    b|c\nd" "< <" "a\n|bc\nd" asItWas] },
+    { name :=
+        "3 > > indents three lines and 3 < < takes one unit from three; over an empty and a blank-only line the empty line stays empty and the blank-only line is emptied"
+      run :=
+        operatorRows
+          [.rests "|a\nb\nc\nd" "3 > >" "    |a\n    b\n    c\nd" asItWas,
+            .rests "|a\n\n  \nb" "3 > >" "    |a\n\n\nb" asItWas,
+            .rests "    |a\n    b\n    c\n    d" "3 < <" "|a\nb\nc\n    d" asItWas] },
+    { name :=
+        "an indent is rounded to the unit, as evil's shift-round has it: < < on two spaces leaves none and on six leaves four, > > on two gives four; < < on a line with no indent changes nothing; < < on a tab, eight columns, leaves one unit of spaces"
+      run :=
+        operatorRows
+          [.rests "  |b" "< <" "|b" asItWas, .rests "      |b" "< <" "    |b" asItWas,
+            .rests "  |b" "> >" "    |b" asItWas, .rests "|b" "< <" "|b" asItWas,
+            .rests "\t|b" "< <" "    |b" asItWas] },
+    { name :=
+        "the shift operators over motions and text objects shift every row they touch: > j two lines, > G to the last, < 2 j three, > i { the lines inside a block and > a { the block's lines with its brackets'"
+      run :=
+        operatorRows
+          [.rests "|a\nb\nc" "> j" "    |a\n    b\nc" asItWas,
+            .rests "a\n|b\nc" "> G" "a\n    |b\n    c" asItWas,
+            .rests "    |a\n    b\n    c\nd" "< 2 j" "|a\nb\nc\nd" asItWas,
+            .rests "if x {\n    a|b\n}\n" "> i {" "if x {\n        |ab\n}\n" asItWas,
+            .rests "if x {\n    a|b\n}\n" "> a {" "    |if x {\n        ab\n    }\n" asItWas] },
+    { name :=
+        "a register named before a shift operator is ignored; 2 > > and 2 < < on the last line give up; in the empty text > > changes nothing"
+      run :=
+        operatorRows
+          [.rests "|ab" "\" + > >" "    |ab" asItWas, .givesUp "a\n|b" "2 > >",
+            .givesUp "a\n|b\n" "2 < <", .rests "|" "> >" "|" asItWas] },
+    { name := "with a tab unit > > indents by one tab and < < removes one"
+      run :=
+        let tabbed := #[{ modelJsonIndented with indentUnit := .tab }]
+        pure <|
+          (indentEdited "[\n|1\n]" "> >" (config := tabbed)).map (·.shown) == some "[\n\t|1\n]" &&
+            (indentEdited "[\n\t\t|1\n]" "< <" (config := tabbed)).map (·.shown) ==
+              some "[\n\t|1\n]" },
+    { name :=
+        "a row's new indent is its width in columns, a tab to the next multiple of eight, rounded to the unit and moved one unit, written in the unit"
+      run :=
+        pure <|
+          Evil.indentColumns "" == 0 && Evil.indentColumns "  " == 2 &&
+            Evil.indentColumns "\t" == 8 &&
+            Evil.indentColumns "  \t" == 8 &&
+            Evil.indentColumns "\t  " == 10 &&
+            Evil.shiftedIndent (.spaces 4) "" true == "    " &&
+            Evil.shiftedIndent (.spaces 4) "" false == "" &&
+            Evil.shiftedIndent (.spaces 4) "  " true == "    " &&
+            Evil.shiftedIndent (.spaces 4) "  " false == "" &&
+            Evil.shiftedIndent (.spaces 4) "      " false == "    " &&
+            Evil.shiftedIndent (.spaces 2) "\t" true == "          " &&
+            Evil.shiftedIndent .tab "  \t" true == "\t\t" &&
+            Evil.shiftedIndent .tab "\t  " false == "\t" &&
+            Evil.shiftedIndent .tab "    " true == "\t" }]
 
 end EvilTest

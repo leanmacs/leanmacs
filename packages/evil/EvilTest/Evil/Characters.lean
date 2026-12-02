@@ -40,6 +40,12 @@ def evilCharacterChecks : List Check :=
             .rests "|1b" "~" "1|b" asItWas, .givesUp "ab\n|\ncd" "~"] },
     { name :=
         "invertCase toggles ASCII letters and leaves every other character, a letter outside ASCII included"
-      run := pure (Evil.invertCase "aB1é" == "Ab1é") }]
+      run := pure (Evil.invertCase "aB1é" == "Ab1é") },
+    { name :=
+        "upcase and downcase map ASCII letters and leave every other character, a letter outside ASCII and a line break included"
+      run :=
+        pure <|
+          Evil.upcase "aB1é" == "AB1é" && Evil.downcase "aB1É" == "ab1É" &&
+            Evil.upcase "a\r\nb" == "A\r\nB" }]
 
 end EvilTest

@@ -141,7 +141,10 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   and whether the command gave up. `operatorTable` is every operator over
   every motion that takes no argument in five situations; beside it are the
   special cases, the calls of the operate command that give up, and that an
-  operator is one step of the history. `operatorSweep` presses every default
+  operator is one step of the history. The rows of the case and shift
+  operators in the table, and in the find, search and object tables, are
+  derived from `y`'s (`derivedFromYank`), which takes the same stretch.
+  `operatorSweep` presses every default
   operator key with every default motion key from every resting position of
   a few texts, a motion that takes a character with one. `D C Y S s X` are
   held to `d$ c$ yy cc cl dh` by key, with a count and a register, and by
@@ -151,7 +154,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   too short, a digit, `TAB` and a character of more than one byte named,
   `<Escape>` resetting and a register ignored; `~` with and without a
   count, stopped at the line's end, over what is no letter, and giving up
-  on an empty line; and `invertCase`, ASCII letters only;
+  on an empty line; and `invertCase`, `upcase` and `downcase`, ASCII
+  letters only;
 - `evilFindChecks`: `f`, `t`, `F`, `T`, `;` and `,` (`Evil/Motions.lean`)
   as moves (`findRows`) and under each operator (`findOperatorRows`, which
   `findOperatorPairs` holds to the default tables), and the last find they
@@ -167,7 +171,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   up, repeated by `.`, one of a compiled name in place of evil's, and the
   order `withContributed` puts them in;
 - `evilSelectionChecks`: the operators over a `v` and a `V` selection, by
-  the same rows, and that the operator's key leaves one cursor;
+  the same rows, the case operators' one-key forms `U`, `u` and `~` and the
+  shift operators `>` and `<` among them, a count before one ignored, and
+  that the operator's key leaves one cursor;
 - `evilObjectChecks`: the text objects (`Evil/Objects.lean`), by key: what
   each operator takes over each object and what each object selects in a
   visual state, against Vim 9.1's rows, `%` under an operator, the tables'
@@ -189,8 +195,18 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   counts, the give-up on the last line, a CRLF line break taken whole, the
   pure rule `Evil.joinSeparator`, and that every operator a normal-state key
   binds composed is in `Evil.operators`;
+- `evilCaseChecks`: `gU`, `gu` and `g~` by key: over `iw`, motions and
+  lines, the doubled forms `gUU`, `guu`, `g~~` and `gUgU`, `gugu`, `g~g~`,
+  counts, a register ignored, a letter outside ASCII left, the empty text,
+  the give-up on the last line, and CRLF line breaks kept;
+- `evilShiftChecks`: `>` and `<` by key: `>>`, `<<` and `3>>` over three
+  non-blank lines, a blank-only line emptied, evil's rounding to the unit,
+  a tab measured to the next multiple of eight, motions and the brace
+  objects, a register ignored, the give-up on the last line, a tab unit,
+  and the pure rules `Evil.indentColumns` and `Evil.shiftedIndent`;
 - `evilUndoChecks`: `u` and `C-r` after one change of each kind
-  (`undoRows`, `D C S s X`, `r`, `~`, `J` and `gJ` among them): the text and the cursor from before the change, and those
+  (`undoRows`, `D C S s X`, `r`, `~`, `J`, `gJ`, `gU`, `g~~`, `>>`, `<<`
+  and a visual `>` among them): the text and the cursor from before the change, and those
   the change left; `u` at the root of a buffer a restore made, which
   says its history starts there; and, in an excerpt buffer
   (`evilExcerptDriver`, on the kit's `excerptRegistrations`), what `u` and
@@ -199,7 +215,7 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   undo or redo after it. They are the phase's rule and are not compared with
   Vim, which leaves the cursor at the start of the changed text;
 - `evilRepeatChecks`: `.` after a change of each kind (`repeatRows`, `D C
-  S s X`, `r` and `~` among them, and `Y`, a yank, not repeated), a
+  S s X`, `r`, `~`, `gUiw`, `guu`, `>>` and `3>>` among them, and `Y`, a yank, not repeated), a
   count before it, a change with an insert session and its typed and
   committed text, the editing keys of insert state in a session
   (`insertKeysRepeatRows`), and what is not repeated;
@@ -304,6 +320,8 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilOpenChecks ++
     EvilTest.evilIndentChecks ++
     EvilTest.evilJoinChecks ++
+    EvilTest.evilCaseChecks ++
+    EvilTest.evilShiftChecks ++
     EvilTest.evilUndoChecks ++
     EvilTest.evilRepeatChecks ++
     EvilTest.evilJumpChecks ++

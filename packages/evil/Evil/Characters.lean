@@ -30,14 +30,17 @@ replaced or toggled, whatever line ending the buffer has.
   cell after the last one toggled, or on the line's last cell. On an empty
   line it gives up (`noCharacterHere`), as Vim beeps. A run with no letter
   in it makes no edit and only moves the cursor. The register is ignored.
-- **Case is toggled for ASCII letters only** (`invertCase`): Lean's
-  `Char.toUpper` and `Char.toLower` know no other, so a letter outside
-  ASCII is left as it is where Vim and evil would toggle it. This is a
-  departure the design doc names (`docs/design/keymaps-and-modes.md`).
+- **Case is mapped for ASCII letters only** (`invertCase`, `upcase`,
+  `downcase`, which `~` and the case operators `g~`, `gU` and `gu` of
+  `Evil/Operators.lean` use): Lean's `Char.toUpper` and `Char.toLower`
+  know no other, so a letter outside ASCII is left as it is where Vim and
+  evil would map it, and no special casing (`ß` to `SS`) is done. This is
+  a departure the design doc names (`docs/design/keymaps-and-modes.md`).
 
 Deferred: `r` then `RET`, which splits the line in Vim, resets here as
 `r <Escape>` does (`Vim.Key.character?` names no character for it), and
-`~` as an operator under `tildeop`.
+`~` as an operator under `tildeop`; `g~`, the case-toggling operator, is
+its own key.
 
 Pinned by `EvilTest.evilCharacterChecks`, by key.
 -/
@@ -58,11 +61,23 @@ def noCharacterHere : String :=
   "invert-char: no character under the cursor"
 
 /-- `text` with the case of each ASCII letter toggled, and every other
-character as it is ("Case is toggled for ASCII letters only", in the
+character as it is ("Case is mapped for ASCII letters only", in the
 module docs). -/
 def invertCase (text : String) : String :=
   text.map fun char =>
     if char.isUpper then char.toLower else if char.isLower then char.toUpper else char
+
+/-- `text` with each ASCII lowercase letter made uppercase, and every other
+character as it is ("Case is mapped for ASCII letters only", in the module
+docs). -/
+def upcase (text : String) : String :=
+  text.map Char.toUpper
+
+/-- `text` with each ASCII uppercase letter made lowercase, and every other
+character as it is ("Case is mapped for ASCII letters only", in the module
+docs). -/
+def downcase (text : String) : String :=
+  text.map Char.toLower
 
 /-- Up to `count` cells of `text` from `head`, stopped at the end of
 `head`'s line: where the last one stops, and how many there were. -/
