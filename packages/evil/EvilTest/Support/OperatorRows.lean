@@ -193,16 +193,30 @@ def refilledRows (rows : List String) : List String :=
       (([] : List String), ([] : List String))
   flush out run
 
-/-- Whether a refill keeps `char` where it is among the characters it
-keeps: no blank and no line feed. -/
-def keptByFill (char : Char) : Bool :=
-  !isBlank char && char != '\n'
-
-/-- The index among `chars` of the character a refill keeps with `count`
-such characters before it, if there is one. -/
-def keptIndex (chars : List Char) (count : Nat) : Option Nat :=
-  let kept := (List.range chars.length).filter fun index => keptByFill (chars.getD index ' ')
-  kept[count]?
+/-- The words of `chars`, the rows a refill is handed or gives back joined
+by line feeds, by the test rule of `OperatorRow.derived`: each run of
+characters that are neither blanks nor line feeds, as the index of its
+first character and its length, in order. -/
+def wordSpans (chars : List Char) : List (Nat × Nat) :=
+  let (spans, current, _) :=
+    chars.foldl
+      (fun (spans, current, index) char =>
+        if isBlank char || char == '\n' then
+          ((match current with
+            | some span => spans ++ [span]
+            | none => spans),
+            none, index + 1)
+        else
+          (spans,
+            some
+              (match current with
+              | some (first, length) => (first, length + 1)
+              | none => (index, 1)),
+            index + 1))
+      (([] : List (Nat × Nat)), (none : Option (Nat × Nat)), 0)
+  match current with
+  | some span => spans ++ [span]
+  | none => spans
 
 /-- The row of the operator `key` whose rule is `derivation`, derived from
 the `y` row `row`, if `row`'s keys have a `y`: the same keys with their
@@ -231,9 +245,13 @@ so what they leave follows from what `y` left:
   `before` row's bar: where it was when the refill changes nothing or the
   bar is before the rows; after them, moved by the change in length; on a
   blank row among them, on the same column of the same blank row, the
-  refill keeping each blank row and making none; elsewhere inside them, on
-  the character a refill keeps (`keptByFill`) with as many such characters
-  before it, or on the refilled rows' last character when there is none.
+  refill keeping each blank row and making none. Elsewhere inside them it
+  goes by words (`wordSpans`), which a refill keeps in order: on a word's
+  character, on the same character of the same word; on a blank or line
+  feed after a word, on the space after that word in the refilled rows when
+  one follows it on its line, else on the word's last character; on a
+  blank before any word, at the same row and column, since all before it
+  is blank rows and the indent of a paragraph's first row.
 - **The filter operator** changes no text: the cursor goes to the first
   row's start, and the ex line's prompt holds the rows' range and `!`
   (`Evil.filterRange`). The echo area says nothing: the ex line opened
@@ -309,13 +327,25 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
               let column := bar - start - rowStart oldRows barRow
               let nth := ((oldRows.take barRow).filter blankRow).length
               let newRow := ((List.range rows.length).filter (blankRow <| rows.getD · ""))[nth]?
+              let offset := bar - start
+              let oldWords := wordSpans old
+              let newWords := wordSpans new
+              let wordsBefore := (oldWords.filter (·.1 < offset)).length
               match blankRow (oldRows.getD barRow ""), newRow with
               | true, some newRow => start + rowStart rows newRow + column
               | _, _ =>
-                let seen := ((old.take (bar - start)).filter keptByFill).length
-                match keptIndex new seen with
-                | some index => start + index
-                | none => start + new.length - 1
+                match
+                  oldWords.findIdx? fun (first, length) =>
+                    first ≤ offset && offset < first + length with
+                | some word =>
+                  -- On a word: the same character of the same word.
+                  start + (newWords.getD word (0, 0)).1 + (offset - (oldWords.getD word (0, 0)).1)
+                | none =>
+                  if wordsBefore == 0 then start + rowStart rows barRow + column
+                  else
+                    let (first, length) := newWords.getD (wordsBefore - 1) (0, 0)
+                    if new.getD (first + length) '\n' == ' ' then start + first + length
+                    else start + first + length - 1
         barred filled index
       else
         let lastRow := first + rows.length - 1

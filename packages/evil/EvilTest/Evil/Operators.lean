@@ -1532,6 +1532,14 @@ def evilFormatChecks : List Check :=
                 .rests "  |  \n    \nx" "g w j" "  |  \n    \nx" asItWas]
         pure (rows && crlfShown "ab\r\ncd\r\n  \r\nef" 8 "g w 2 k" == some "ab cd\r\n|  \r\nef") },
     { name :=
+        "g w leaves a cursor on a blank of a row with words on that row, as evil-fill's save-excursion keeps point by the text the fill does not change: on trailing blanks the fill deletes, on the last character before them; on a space between words the fill keeps, or on blanks it turns into the space between two words, on that space; on the indent of a paragraph's first row, which the fill keeps, where it was"
+      run :=
+        operatorRows
+          [.rests "ab|  \n\n\nx" "g w 2 j" "a|b\n\n\nx" asItWas,
+            .rests "ab| cd\nef" "g w j" "ab| cd ef" asItWas,
+            .rests "ab| \ncd" "g w j" "ab| cd" asItWas, .rests "ab\n|  cd" "g w k" "ab| cd" asItWas,
+            .rests "  |  ab\ncd" "g w j" "  |  ab cd" asItWas] },
+    { name :=
         "a format operator that changes no text is no step of the history: g q q on a short line and g q q in the empty text leave the tree with no node more, nothing pending and the buffer not modified"
       run := pure (leavesHistory "|ab cd" "g q q" && leavesHistory "|" "g q q") }]
 
