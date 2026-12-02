@@ -1255,6 +1255,13 @@ feed: the text they leave. -/
 def crlfEdited (contents : String) (head : Nat) (typed : String) : Option String :=
   (evilCrlfDriver contents head).bind fun driver => evilText (evilFed driver typed)
 
+/-- The keys `typed` pressed from `contents` with the cursor at the byte
+offset `head`, in a buffer whose lines end in a carriage return and line
+feed: what the window shows after them, the text with a bar at the
+cursor. -/
+def crlfShown (contents : String) (head : Nat) (typed : String) : Option String :=
+  (evilCrlfDriver contents head).map fun driver => evilShown (evilFed driver typed)
+
 /-- Whether typing `typed` over `fixture` on the plain evil driver leaves the
 buffer's history and modified flag exactly as they were: no node more,
 nothing pending and the buffer not modified, the text shown as `fixture`. -/
@@ -1505,6 +1512,16 @@ def evilFormatChecks : List Check :=
     { name :=
         "in a buffer whose lines end in a carriage return and line feed, g q j joins two lines and keeps the line break after them whole"
       run := pure (crlfEdited "ab\r\ncd\r\nef" 0 "g q j" == some "ab cd\r\nef") },
+    { name :=
+        "in a buffer whose lines end in a carriage return and line feed, g w k from the second of two short lines leaves the cursor on the character it was on, and g q 2 j over three lines refilled into two leaves it on the first non-blank of the second"
+      run :=
+        pure
+          (crlfShown "ab\r\ncd\r\nef" 4 "g w k" == some "ab |cd\r\nef" &&
+            crlfShown
+                "alpha bravo charlie delta echo\r\nfoxtrot golf hotel india juliet\r\nkilo lima mike november oscar\r\nend"
+                0 "g q 2 j" ==
+              some
+                "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike\r\n|november oscar\r\nend") },
     { name :=
         "a format operator that changes no text is no step of the history: g q q on a short line and g q q in the empty text leave the tree with no node more, nothing pending and the buffer not modified"
       run := pure (leavesHistory "|ab cd" "g q q" && leavesHistory "|" "g q q") }]
