@@ -49,6 +49,7 @@ registers, undo and dot repeat, on the editor API:
 | Evil's operators (`d`, `c`, `y`, `=`, and the join operators of `J` and `gJ`) and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's `r` and `~` | `packages/evil/Evil/Characters.lean` |
+| Evil's `C-a` and `C-x` | `packages/evil/Evil/Numbers.lean` |
 | Evil's undo and redo | `packages/evil/Evil/Undo.lean` |
 | Evil's dot repeat: the repeat command | `packages/evil/Evil/Repeat.lean` |
 | Evil's scroll commands: by half a view, by a view, and to the cursor's row | `packages/evil/Evil/Scroll.lean`, over the policy in `lean/Editor/Scroll.lean` |
@@ -3281,6 +3282,36 @@ commands"):
   typed (`ExApi.asking`): `4,6!`, or `4!` for one row. A command typed
   there and accepted runs the ex line's range filter (`:{range}!cmd`,
   `shell-api`'s `shell-filter`). `!!` and `3!!` are the doubled forms.
+- **`C-a` and `C-x` add to the number at or after the cursor**
+  (`Evil.incrementNumber`, `Evil.decrementNumber`, `increment-number`,
+  `decrement-number`, `packages/evil/Evil/Numbers.lean`; the rule is
+  `Evil.addToNumber`): Vim's `CTRL-A` and `CTRL-X` with `nrformats`
+  holding `hex` alone. Evil binds neither; evil users have them from
+  evil-numbers. The number is found on the cursor's line only: first
+  back from the head over hex digits, and if that lands on the `x` or `X`
+  of `0x` followed by a hex digit, that hex number; otherwise forward from
+  the head to the first decimal digit and back over the digits before it,
+  so a head inside a number takes all of it. A number wholly before the
+  head is not found, and no line is crossed. Digits that start `0x` or
+  `0X` and a hex digit are hex, so a head on the `0` or before it finds
+  `0xff`; `0x` with no hex digit after it is the decimal `0`. A `-` right
+  before a decimal's first digit is its sign, whatever precedes it, and a
+  head on the `-` finds the number; hex is unsigned and a `-` before `0x`
+  is left. The count, 1 with none, is added by `C-a` and taken by `C-x`:
+  decimal as an unbounded integer that adds or drops its `-` across zero,
+  hex as an unsigned 64-bit value that wraps, a hex number longer than 64
+  bits read as the largest. When the number's first digit is `0`, every
+  hex number and a decimal such as `007`, its digit count is kept with
+  leading zeros (`007` to `008`, `0x00ff` to `0x0100`); a decimal not
+  starting with `0` is not padded. Hex keeps its `x` or `X`, and its
+  letters take the case of the last letter of the number as it was, its
+  `x` or `X` included (`0xFE` to `0xFF`, `0X9` to `0XA`). The number and
+  its sign are replaced in one edit carrying the selection from before,
+  so one `u` gives it back with the cursor, and `.` replays it with its
+  count; the cursor rests on the result's last digit. The line is read to
+  where its content ends, so a CRLF line break is never part of it. With
+  no number it gives up (`Evil.noNumber`) and nothing changes. The
+  register named is ignored.
 - **Deferred**: `r` then `RET`, which splits the line in Vim, resets here
   as `r <Escape>` does, since the key names no character; `~` as an
   operator under `tildeop`; and these keys in the visual states, where
@@ -3288,6 +3319,8 @@ commands"):
   selection's lines or the selection; the visual tables do not bind them.
   The visual `~` is the case operator `g~` over the selection.
   `J`'s removal of comment leaders (`formatoptions` `j`) and `:join`.
+  Octal, binary and alphabetic numbers for `C-a` and `C-x`, and the
+  visual `C-a`, `C-x`, `g C-a` and `g C-x`.
 
 **Departures from Vim that the checks name**, beside those of "Motions as
 built":
@@ -3323,6 +3356,13 @@ built":
 - **`J` on the last line gives up** with "no line below", where evil does
   nothing silently (Vim beeps).
 - **`joinspaces` is not honoured**: one space after a `.`, as in evil.
+- **`C-a` and `C-x` do not clamp a decimal** at Vim's 64-bit limits:
+  `18446744073709551615` plus 1 is `18446744073709551616`.
+- **`C-a` and `C-x` do not read `0b`** although Vim's default `nrformats`
+  holds `bin`: `0b101` plus 1 is `1b101`, where Vim gives `0b110`.
+- **`C-a` and `C-x` keep the leading zeros' width** as Vim does, where
+  evil-numbers drops the padding by default; evil itself binds neither
+  key.
 - **`gww` is not bound**: in the pending keymaps `w` is the word motion,
   so `g w w` is `gw` over a word, which refills that word's row. `gwgw`
   and `2gwgw` are bound; `gqq` is, since `q` means nothing while an
@@ -4040,6 +4080,7 @@ Which names have something behind them:
 | The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
+| `increment-number`, `decrement-number` | Built and registered (the `evil` package, `packages/evil/Evil/Numbers.lean`; "Operators as built") |
 | `replace-state`, `replace-delete-backward`; `replace-self-insert`, which no table names: typed text in replace state | Built and registered (the `evil` package, `packages/evil/Evil/Replace.lean`; "Replace state") |
 | `repeat`, which no table names: the repeat key's invocation | Built and registered |
 | The register prefix's registers | The unnamed register and the clipboard's (`+`) are built; any other name gives the command up |
@@ -4067,7 +4108,7 @@ Which names have something behind them:
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left, `g q` format, `g w` format-keep, `!` filter (changes no text); `q` after `g q` is `formatOperators`' (pending keymaps only) |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
-| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
+| `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char, `C-a` increment-number, `C-x` decrement-number (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `replaceCommands` | `<Backspace>` replace-delete-backward (enters no state; adds the backspace character to the recording, as insert state's does). Replace state walks `insertCommands` after it, so every other key is insert state's |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
