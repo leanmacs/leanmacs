@@ -39,7 +39,9 @@ its command, since only a command can read what a job loaded.
   a free one, `EditorState.freeName`) whose history is a new tree marked
   saved nowhere, so it is modified; it holds the header's file at the
   header's stamp and line ending (`attachFile`), so a save expects the old
-  stamp. A no-file text called `scratch` goes into the scratch buffer when
+  stamp. A header with a path and no stamp is a new file's, with nothing on
+  disk: it is attached with no stamp, so its save expects no file there,
+  run through the hook as any file is, and not stated. A no-file text called `scratch` goes into the scratch buffer when
   that is untouched. Each buffer it makes is marked as having no history
   before the restore (`markRestored`), and one that holds a file is
   run through `files-api`'s `Opened` hook (`FilesApi.runOpened`), as an
@@ -50,7 +52,10 @@ its command, since only a command can read what a job loaded.
   deferred"). Then it starts `restore-files` for the second half, keeping
   what it is to finish (`Kept.pending`).
 - **The job `restore-files`** (`filesWork`) stats each restored buffer's
-  file and loads each file of the index that had no unsaved text.
+  file that has a stamp and loads each file of the index that had no
+  unsaved text. An index entry of a new file, with no stamp, and no journal
+  is not reloaded and not reported: there was nothing on disk and no text
+  to keep.
 - **Its command** (`restored`) marks a restored buffer whose file differs
   from its header's stamp, or is gone, as changed and untold
   (`BufferId.markChanged … false`), so the first edit is refused, as is a
@@ -391,10 +396,12 @@ def read (loaded : Loaded) : EditorM Unit := do
     discard <| EditorState.ask (.setHistory id { history with saved := none })
     discard <| id.markRestored
     if let (some path, some first) := (path, header) then
-      if let some stamp := first.stamp then
-        discard <| id.attachFile path stamp first.lineEnding
-        -- As an open does: the workspace's attach, the working sets' ranges.
-        FilesApi.runOpened id path
+      -- A header with no stamp is a new file's, with nothing on disk.
+      discard <| id.attachFile path first.stamp first.lineEnding
+      -- As an open does: the workspace's attach, the working sets' ranges.
+      FilesApi.runOpened id path
+      -- A new file had nothing on disk to compare with: it is not stated.
+      if first.stamp.isSome then
         statArguments := statArguments ++ [.nat id.index, .str path]
     if let some entry := entry then
       pending :=
@@ -424,6 +431,9 @@ def read (loaded : Loaded) : EditorM Unit := do
     if restoredKeys.contains entry.key then
       continue
     let some file := entry.file | continue
+    -- A new file's with no journal: nothing was on disk, and no text to keep.
+    if file.stamp.isNone then
+      continue
     if let some place := entry.views.find? ownFocused then
       pending := { pending with focusReopen := some (pending.reopen.size, place) }
     pending :=

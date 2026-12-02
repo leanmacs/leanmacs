@@ -34,7 +34,9 @@ the auto-reload the watch service's:
 - `languageChecks`: a file of a shipped language opens in the mode `code`
   with its grammar attached and highlighted over the real syntax binding;
 - `fileChecks`: opening, saving and reopening files through the host, with
-  line endings kept and a file changed behind the editor left alone;
+  line endings kept and a file changed behind the editor left alone, and a
+  new file's buffer opened for a path with no file and saved as an empty
+  file;
 - `reloadChecks`: reloading a buffer from its file;
 - `filePromptChecks`: the open prompt's candidates over the file fake, with
   the files' source and the path style;

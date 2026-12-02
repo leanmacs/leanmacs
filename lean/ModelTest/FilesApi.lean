@@ -97,12 +97,14 @@ def filesApiChecks : List Check :=
           let none := filesFakeLacking FilesApi.names.toList
           FilesApi.names.all fun name => filesFailsOn none s!"`{name}`" },
     { name :=
-        "an implementation whose open and save run no hook fails the contract: the checks of Opened and of Saved are false, and those of what it registers hold"
+        "an implementation whose open and save run no hook fails the contract: the checks of Opened, for a loaded file and for a new file, and of Saved are false, and those of what it registers hold"
       run :=
         pure <|
           let silent := filesFakeLacking (hooks := false)
-          ((FilesApiTest.contractChecks silent).filter (!·.2)).length == 2 &&
-            filesFailsOn silent "FilesApi.Opened" &&
+          ((FilesApiTest.contractChecks silent).filter (!·.2)).length == 3 &&
+            filesFailsOn silent
+              "FilesApi.Opened` value once, with the buffer and the path, once the buffer holds the file" &&
+            filesFailsOn silent "makes a new file's buffer" &&
             filesFailsOn silent "FilesApi.Saved" },
     { name :=
         "an implementation whose save starts the follow-up at once fails the contract: the checks that the follow-up waits for the file to be written and that a refused save starts it not are false, and the rest hold"

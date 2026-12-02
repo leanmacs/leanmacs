@@ -31,7 +31,12 @@ them are in `packages/files/Files/Compiled.lean`.
 - **The job** (`loadWork`) loads the file (`File.load`), unless it is
   longer than a limit, and finishes with the order and the reply. A
   refusal is a value in the reply: the job throws only for arguments that
-  are not an order.
+  are not an order. A load of an open, not a visit, refused `notFound` asks
+  one more thing (`found`): the stamp of the path's parent. The port
+  refuses a directory's stamp with `notAFile`, so that answer says the
+  directory is there and the reply is a new file (`Found.new`); any other
+  keeps the refusal. One stat, with no listing of a directory that may be
+  huge.
 - **The job's command** (`opened`) makes the buffer when the result is
   delivered. On a refusal it says so in the echo area (`notOpened`) and
   changes nothing else, so the window still shows what it showed. On
@@ -42,6 +47,18 @@ them are in `packages/files/Files/Compiled.lean`.
   break), and shows the buffer (`ViewId.show`), with one cursor at its
   start. The buffer's history is a new tree, saved at its root, so the
   buffer is not modified.
+- **A new file** (`adoptNew`). An open, not a visit, of a path with no
+  file whose directory is there makes an empty buffer holding the path
+  with no stamp (`Buffer.File.stamp`, `Editor/State.lean`) and a line feed,
+  the buffer's default, by the same steps as a loaded file (the jump, the
+  places held again, the hook, the language and `code`), and says
+  `newFile`, `new file <path>`. Nothing is on disk until its first save,
+  which expects no file there ("Save"). A missing directory on the way and
+  every other refusal (`relativePath`, `tooLarge`, `binary`, `notAFile`,
+  `denied`) are said as before (`notOpened`), and nothing is made. A visit
+  (`visit`: compile locations, jumps, LSP) of a missing file is refused
+  whatever its directory: a place in a file that is not there is an
+  error.
 - **The hook.** Once the buffer holds the file, `adopt` runs the
   interface library `files-api`'s hook `FilesApi.Opened`
   (`FilesApi.runOpened`), every value in registration order: the
@@ -49,7 +66,8 @@ them are in `packages/files/Files/Compiled.lean`.
   `packages/workspace/Workspace/Attach.lean`: the cached workspace of the file's
   directory at once, otherwise the job `find-workspace`), and the working
   sets' places their ranges (`WorkingSet.attach`). Files names neither. A
-  path a buffer already holds is shown and runs no hook.
+  new file's buffer runs it too, from the same step (`hold`). A path a
+  buffer already holds is shown and runs no hook.
 - **Language.** Once the buffer is shown, `opened` asks which language the
   registry's table chooses for the path (`languageOf`, `Language.forPath`,
   `Editor/Language.lean`). For one, the buffer records its name and its
@@ -181,12 +199,10 @@ them are in `packages/files/Files/Compiled.lean`.
   with no home known, is said (`notResolved`) and left out, and the rest
   still open. `Files.open`, which config calls, does not resolve: it is
   handed a path.
-- **Not built**: a buffer for a file that is not there yet. Opening a path
-  with no file is an error. Saving under another name is not built
-  either, and the save command does not ask for one: a buffer with a file
-  needs no name, and one with no file needs a file that is not there yet,
-  an attach with nothing expected on disk and a buffer renamed, which is
-  more than a prompt.
+- **Not built**: saving under another name, and the save command does not
+  ask for one: a buffer with a file needs no name, and one with no file
+  needs a file that is not there yet, an attach with nothing expected on
+  disk and a buffer renamed, which is more than a prompt.
 
 ## Save
 
@@ -195,8 +211,11 @@ them are in `packages/files/Files/Compiled.lean`.
   takes a snapshot of the text; starts the job `save-file` (`saveJob`)
   with a save order (`SaveOrder`): the buffer, the snapshot, the file's
   path, and what the save expects to find there, the stamp the buffer
-  holds; and records the save as in flight (`BufferId.beginSave`), with
-  the snapshot and the kept state.
+  holds, or no file (`File.Expect.absent`) for a new file, which holds
+  none; and records the save as in flight (`BufferId.beginSave`), with
+  the snapshot and the kept state. A new file's first save creates the
+  file; one that another program made at the path meanwhile is refused as
+  changed on disk, and `:w!` writes over it.
 - **What it refuses, it says, and starts nothing**: a buffer there is none
   of (`noBuffer`), a buffer that shows no file (`noFile`, with the
   buffer's name), and a buffer whose save is in flight (`beingSaved`).
@@ -416,6 +435,12 @@ files would. -/
 def notOpened (path : System.FilePath) (error : FileError) : String :=
   FilesApi.notOpened path error
 
+/-- What the echo area says when an open of `path`, with no file there in a
+directory that is there, made a new file's buffer: `files-api`'s
+(`FilesApi.newFile`), `new file <path>`. -/
+def newFile (path : System.FilePath) : String :=
+  FilesApi.newFile path
+
 /-- What the echo area says when the job that loads `path` was not
 started. -/
 def notOpening (path : System.FilePath) (refusal : JobRefusal) : String :=
@@ -517,17 +542,28 @@ def arrived (order : LoadOrder) (view : ViewId) (buffer : BufferId) : EditorM Un
   if let some point := order.point then
     placeAt view buffer point order.focus
 
-/-- The buffer of the file at `path`, whose load answered `loaded` ("Open",
-in the module docs): the buffer that holds the path, if one does, its load
-not taken in; otherwise a new buffer over the loaded text, named for the
-file (`EditorState.freeName`), holding the file, attached to its workspace,
-with the language the registry chooses for its name and the mode `code`.
-When `view` is given the buffer is shown in it first, and the mode is set
-through it, as an open does; with none it is shown nowhere, as the review
-buffer takes in a file (`packages/version-control/VersionControl/Review.lean`). `none` when a
-step is refused: a name, the file, or showing it. -/
-def adopt (path : System.FilePath) (loaded : File.Loaded) (view : Option ViewId := none) :
-    EditorM (Option BufferId) := do
+/-- What a load job's reply is when the file is not refused: the file
+loaded, or, for an open of a path with no file in a directory that is
+there, a new file ("Open", in the module docs). -/
+inductive Found where
+  /-- The file, loaded. -/
+  | loaded (loaded : File.Loaded)
+  /-- No file at the path, in a directory that is there: a new file, with
+  nothing on disk until its first save. -/
+  | new
+
+/-- The buffer of the file at `path` ("Open", in the module docs): the buffer
+that holds the path, if one does, nothing taken in; otherwise a new buffer
+over the text `make` makes, named for the file (`EditorState.freeName`),
+holding the file at `stamp` with the line ending `ending`, its places held
+again, the hook run, and with the language the registry chooses for its
+name and the mode `code`. When `view` is given the buffer is shown in it
+first, and the mode is set through it, as an open does; with none it is
+shown nowhere. `none` when a step is refused: a name, the file, or showing
+it. A loaded file (`adopt`) and a new file (`adoptNew`) both take this one
+path, so the order of the steps and the hook cannot drift apart. -/
+private def hold (path : System.FilePath) (view : Option ViewId) (make : EditorM TextId)
+    (stamp : Option File.Stamp) (ending : File.LineEnding) : EditorM (Option BufferId) := do
   let state ← editorState
   -- Another open of the path may have been delivered while this one's
   -- file loaded: the path is matched again, and nothing is taken in.
@@ -535,10 +571,10 @@ def adopt (path : System.FilePath) (loaded : File.Loaded) (view : Option ViewId 
     if let some view := view then
       let .ok () ← view.show buffer | return none
     return some buffer
-  let text ← loaded.snapshot.toText
+  let text ← make
   let name := state.freeName (path.fileName.getD path.toString)
   let .ok buffer ← addBuffer name text | return none
-  let .ok () ← buffer.attachFile path loaded.stamp (loaded.endings.dominant.getD .lf) | return none
+  let .ok () ← buffer.attachFile path stamp ending | return none
   -- The places of the file a closed buffer left are held in it again.
   Jumps.attach buffer path
   -- The hook: the workspace's attach, the working sets' ranges.
@@ -558,41 +594,89 @@ def adopt (path : System.FilePath) (loaded : File.Loaded) (view : Option ViewId 
       discard <| buffer.setMajorMode Language.codeName
   return some buffer
 
+/-- The buffer of the file at `path`, whose load answered `loaded` ("Open",
+in the module docs; `hold`): the buffer that holds the path, if one does,
+its load not taken in; otherwise a new buffer over the loaded text, holding
+the load's stamp and the file's dominant line ending, or a line feed for a
+file with no line break. Shown in `view` when one is given; with none it is
+shown nowhere, as the review buffer takes in a file
+(`packages/version-control/VersionControl/Review.lean`). `none` when a step
+is refused. -/
+def adopt (path : System.FilePath) (loaded : File.Loaded) (view : Option ViewId := none) :
+    EditorM (Option BufferId) :=
+  hold path view loaded.snapshot.toText (some loaded.stamp) (loaded.endings.dominant.getD .lf)
+
+/-- The buffer of a new file at `path`, with nothing on disk yet ("Open", in
+the module docs; `hold`): the buffer that holds the path, if one does;
+otherwise a new buffer over an empty text, holding the path with no stamp
+and a line feed, the buffer's default. Shown in `view` when one is given.
+`none` when a step is refused. -/
+def adoptNew (path : System.FilePath) (view : Option ViewId := none) : EditorM (Option BufferId) :=
+  hold path view (createText "") none .lf
+
 /-- What the reply to the load of `order.path` makes of that one file
 ("Open", in the module docs): a message on a refusal; on success the
 buffer, shown in `view` (`adopt`); for a visit, the view's cursor at the
-point and the focus (`arrived`). -/
-def takeIn (order : LoadOrder) (view : ViewId) (reply : Except FileError File.Loaded) :
-    EditorM Unit := do
+point and the focus (`arrived`); for a new file, an empty buffer holding
+the path with no stamp, shown in `view` (`adoptNew`), and `newFile`
+said. -/
+def takeIn (order : LoadOrder) (view : ViewId) (reply : Except FileError Found) : EditorM Unit := do
   match reply with
   | .error error =>
     message (notOpened order.path error)
-  | .ok loaded =>
+  | .ok (.loaded loaded) =>
     let view := shownIn (← editorState) view
     if order.record then
       Jumps.record view
     let some buffer ← adopt order.path loaded (some view) | message (notShown order.path)
     arrived order view buffer
+  | .ok .new =>
+    let view := shownIn (← editorState) view
+    if order.record then
+      Jumps.record view
+    let some _ ← adoptNew order.path (some view) | message (notShown order.path)
+    message (newFile order.path)
 
 /-- The command a finished load job hands the loop: what the reply to the
 load of `order.path` becomes (`takeIn`), and then, whatever became of the
 file, the paths the order has next, opened one after another (`openAll`).
 Both are in the asking view while it still has a window, and the focused
 view otherwise ("Open", in the module docs). -/
-def opened (order : LoadOrder) (reply : Except FileError File.Loaded) : EditorM Unit := do
+def opened (order : LoadOrder) (reply : Except FileError Found) : EditorM Unit := do
   let view (state : EditorState) : ViewId :=
     if (state.window? order.view).isSome then order.view else state.frame.focused
   takeIn order (view (← editorState)) reply
   openAll (view (← editorState)) order.next
 
+/-- What the load of `order.path` that answered `reply` found: the file
+loaded; or, for an open (an order with no point) refused `notFound` whose
+path's parent is a directory, a new file. The port refuses a directory's
+stamp with `notAFile`, so that refusal of the parent's stamp is the one
+that says the directory is there: one stat, and no listing. Every other
+refusal stays as it was. -/
+def found (order : LoadOrder) (reply : Except FileError File.Loaded) :
+    JobM (Except FileError Found) := do
+  match reply, order.point, order.path.parent with
+  | .ok loaded, _, _ =>
+    return .ok (.loaded loaded)
+  | .error .notFound, none, some parent =>
+    match ← File.stamp parent with
+    | .error .notAFile =>
+      return .ok .new
+    | _ =>
+      return .error .notFound
+  | .error error, _, _ =>
+    return .error error
+
 /-- The load job: loads the file its order names, unless it is longer than
-`limit` bytes, and finishes with what the reply becomes (`opened`). A
-refusal is a value in the reply; it fails only for arguments that are not
-an order. -/
+`limit` bytes, and finishes with what the reply becomes (`opened`): the
+file, or for an open of a path with no file in a directory that is there,
+a new file (`found`). A refusal is a value in the reply; it fails only for
+arguments that are not an order. -/
 def loadWork (limit : Nat := Files.limit) (arguments : List Argument) : Work := fun _ => do
   let some order :=
     LoadOrder.ofArguments? arguments | throw s!"{loadJob}: its arguments are not a load order"
-  return opened order (← File.load order.path limit)
+  return opened order (← found order (← File.load order.path limit))
 
 /-- Opens the file at `path` in `view`, and then each of `next`, one after
 another (`openAll`). When a buffer holds a path (`EditorState.findFile`),

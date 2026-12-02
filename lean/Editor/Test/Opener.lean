@@ -30,8 +30,14 @@ without the minibuffer's package (`Editor/Test/Minibuffer.lean`).
   then runs the `opened` runner, then shows it, and records the language
   the registry's table chooses for the path (`languageOf`), as the files
   feature does. A refused load says `cannot open <path>: <why>`, the text
-  `files-api` declares (`FilesApi.notOpened`). With no path it says so: it
-  has no prompt.
+  `files-api` declares (`FilesApi.notOpened`), but for an open of a path
+  with no file whose directory is there (the directory's stamp is refused
+  `notAFile`), which makes a new file's buffer the same way, over an empty
+  text, holding the path with no stamp, and says `new file <path>`, the
+  text `files-api` declares (`FilesApi.newFile`). With
+  no path it says so: it has no prompt.
+- **A visit** of a file that is not there is refused, whatever its
+  directory.
 - **A visit** (`visit`) is an open at a point: once the buffer is shown,
   at once when a buffer holds the path and when the load lands otherwise,
   the view's cursor goes to the row and column, or the row's first
@@ -77,6 +83,12 @@ def saveJob : String :=
 def notOpened (path : System.FilePath) (error : FileError) : String :=
   s!"cannot open {path}: {error.describe}"
 
+/-- What the echo area says of an open that made a new file's buffer: the
+text `files-api` declares (`FilesApi.newFile`), which the contract compares
+it with. -/
+def newFile (path : System.FilePath) : String :=
+  s!"new file {path}"
+
 /-- What the echo area says of a save that was refused: the files feature's
 sentence. -/
 def notSaved (path : System.FilePath) (error : FileError) : String :=
@@ -86,22 +98,23 @@ def notSaved (path : System.FilePath) (error : FileError) : String :=
 def noPath : String :=
   s!"{FileJobs.openFileCommand}: the kit's opener asks for no path"
 
-/-- The buffer of the file at `path`, whose load answered `loaded`: the
-buffer that holds the path, if one does; otherwise a new buffer over the
-loaded text, named for the file, holding it, its places held again,
+/-- The buffer of the file at `path`: the buffer that holds the path, if one
+does; otherwise a new buffer over the text `make` makes, named for the file,
+holding it at `stamp` with the line ending `ending`, its places held again,
 `opened` run, and the language the registry's table chooses for the path
 (`languageOf`) recorded. Shown in `view` when one is given. `none` when a
-step is refused. -/
-def adopt (opened : BufferId → System.FilePath → EditorM Unit) (path : System.FilePath)
-    (loaded : File.Loaded) (view : Option ViewId := none) : EditorM (Option BufferId) := do
+step is refused. A loaded file and a new file both take this one path. -/
+private def hold (opened : BufferId → System.FilePath → EditorM Unit) (path : System.FilePath)
+    (make : EditorM TextId) (stamp : Option File.Stamp) (ending : File.LineEnding)
+    (view : Option ViewId) : EditorM (Option BufferId) := do
   let state ← editorState
   if let some buffer := state.findFile path then
     if let some view := view then
       let .ok () ← view.show buffer | return none
     return some buffer
-  let text ← loaded.snapshot.toText
+  let text ← make
   let .ok buffer ← addBuffer (state.freeName (path.fileName.getD path.toString)) text | return none
-  let .ok () ← buffer.attachFile path loaded.stamp (loaded.endings.dominant.getD .lf) | return none
+  let .ok () ← buffer.attachFile path stamp ending | return none
   Jumps.attach buffer path
   opened buffer path
   if let some view := view then
@@ -111,6 +124,21 @@ def adopt (opened : BufferId → System.FilePath → EditorM Unit) (path : Syste
   if let some language← languageOf path then
     discard <| buffer.setLanguage (some language)
   return some buffer
+
+/-- The buffer of the file at `path`, whose load answered `loaded` (`hold`):
+a new one over the loaded text, holding the load's stamp and the file's
+dominant line ending. -/
+def adopt (opened : BufferId → System.FilePath → EditorM Unit) (path : System.FilePath)
+    (loaded : File.Loaded) (view : Option ViewId := none) : EditorM (Option BufferId) :=
+  hold opened path loaded.snapshot.toText (some loaded.stamp) (loaded.endings.dominant.getD .lf)
+    view
+
+/-- The buffer of a new file at `path`, with nothing on disk yet (`hold`): a
+new one over an empty text, holding the path with no stamp and a line
+feed. -/
+def adoptNew (opened : BufferId → System.FilePath → EditorM Unit) (path : System.FilePath)
+    (view : Option ViewId := none) : EditorM (Option BufferId) :=
+  hold opened path (createText "") none .lf view
 
 /-- Where a visit puts the cursor once the buffer is shown: a row and a
 column in characters, or the row's first non-blank; whether the view is
@@ -160,10 +188,27 @@ def loadWork (opened : BufferId → System.FilePath → EditorM Unit) (arguments
   let some (path, view, point) := loadOf? arguments
     | throw s!"{loadJob}: its arguments are not a load's"
   let reply ← File.load path (1 <<< 30)
+  -- An open, not a visit, of a path with no file in a directory that is
+  -- there makes a new file: the directory's stamp is refused `notAFile`.
+  let new : Bool ←
+    match reply, point, path.parent with
+    | .error .notFound, none, some parent =>
+      match ← File.stamp parent with
+      | .error .notAFile =>
+        pure true
+      | _ =>
+        pure false
+    | _, _, _ =>
+      pure false
   return do
     match reply with
     | .error error =>
-      message (notOpened path error)
+      if new then
+        Jumps.record view
+        if (← adoptNew opened path (some view)).isSome then
+          message (newFile path)
+      else
+        message (notOpened path error)
     | .ok loaded =>
       -- An open is a jump, recorded where the buffer is shown, as a file's
       -- open records one; a visit records one when it says so.

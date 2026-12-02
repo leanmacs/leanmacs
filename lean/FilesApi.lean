@@ -18,7 +18,8 @@ out.
 ## Its extension points
 
 - **`Opened`, a hook**: every value, in order, is run (`runOpened`) once a
-  buffer holds a file it took in, after the core's `Jumps.attach` and
+  buffer holds a file it took in, or a new file an open made with nothing
+  on disk yet, after the core's `Jumps.attach` and
   before the buffer is shown. The workspace attaches the buffer to its
   workspace here, and the working sets place their ranges, in that order,
   the order the packages register in.
@@ -44,8 +45,9 @@ The names others reach (`names`, `jobs`): `open-file`, the core's
 (`FileJobs.openFileCommand`), `save-buffer`, `edit-file`, `reload-buffer`
 and `auto-reload-mode`; the jobs `check-files` and `follow-file`, the
 core's. The limits a caller reads a file under (`loadLimit`) and diffs it
-under (`diffLineLimit`), and what files says of a load it refused
-(`notOpened`).
+under (`diffLineLimit`), what files says of a load it refused
+(`notOpened`), and what it says of an open that made a new file's buffer,
+for a path with no file in a directory that is there (`newFile`).
 
 Its test library publishes a fake (`FilesApiTest.fake`, the core's test
 kit's opener with this interface's hooks as its runners) and the contract
@@ -137,6 +139,12 @@ loads a file itself under `loadLimit` says it of a refused load, as files
 would. -/
 def notOpened (path : System.FilePath) (error : FileError) : String :=
   s!"cannot open {path}: {error.describe}"
+
+/-- What files says of an open of `path`, with no file there in a directory
+that is there, that made a new file's buffer, with nothing on disk until its
+first save: `new file <path>`. -/
+def newFile (path : System.FilePath) : String :=
+  s!"new file {path}"
 
 /-- The longest file a caller loads, in bytes: 1 GiB. -/
 def loadLimit : Nat :=

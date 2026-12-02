@@ -1557,7 +1557,7 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   its names; its fake (`FilesApiTest.fake`, the kit's opener with the
   hooks as its runners) keeps its contract; the contract fails a package
   that lacks a command, one that registers none, one whose open and save
-  run no hook, one whose save starts its follow-up at once, before the
+  run no hook (for a loaded file and for a new file's buffer), one whose save starts its follow-up at once, before the
   file is written and on a refused save, one whose visit ignores the point
   and one whose visit records a jump whatever it is told; the fake records
   the language the registry's table chooses for a file it opens; and a set's own `Files` value of
@@ -1845,7 +1845,8 @@ Session restore is checked in Lean alone too:
   directory, and typing gives one record per event; a buffer that did not
   move gets none; a save, an undo to the saved state and a close remove the
   journal; the bound and a forgotten log give a new generation; a save
-  while modified gives a new header stamp; read-only, excerpt and
+  while modified gives a new header stamp; a new file's buffer, edited,
+  gets a header with its path and no stamp; read-only, excerpt and
   minibuffer buffers are never journalled; no state directory journals
   nothing; a leave removes everything and saves the index ended; the index
   write fires once for a burst; every window's place is recorded; the
@@ -1864,6 +1865,9 @@ Session restore is checked in Lean alone too:
   driver, from what a first loop wrote or a check wrote by hand: buffers,
   texts, line endings, modes and the focused cursor come back; a file
   changed on disk is restored marked, its first edit and its save refused;
+  a new file's journal restored holding its path with no stamp, unmarked
+  and asked no stat, and a new file's index entry with no journal neither
+  reopened nor reported;
   an unmodified file reopened and a gone one said; journals of a run with no
   index, one with no header, and two of one name; the new bases before the
   stale files' removal; the other windows put back with the frame, or,

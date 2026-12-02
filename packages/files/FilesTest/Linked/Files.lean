@@ -403,16 +403,24 @@ def saveBufferWhoseFileCheck (context : HostContext) : Check :=
 /-- A check of `fileChecks`, a declaration of its own. -/
 def openCommandPathFileCheck (context : HostContext) : Check :=
   { name :=
-      "the open command on a path with no file: the echo area says the refusal, and the focused view still shows the buffer it showed, with its text, its cursor and its name"
+      "the open command on a path with no file, in a directory the file fake holds: the load job ends ok, the echo area says it is a new file, and the focused view shows an empty buffer named by the path's base name; a save then ends ok and writes an empty file at the path"
     run :=
       let path := filesDirectory / "missing.txt"
       withFileHost context [("open-missing", path)] (filesModel []) fun session => do
-        session.commit "kept"
         let joined ← session.ranStepped "open-missing"
         let (echo, lines) ← session.viewsAndStatus
-        return joined && (← session.output.get).contains s!"job 1 {Files.loadJob}: ok" &&
-            echo == (Files.notOpened path .notFound).quote &&
-            lines == #[viewLine "kept" 4, statusOf (modified := true) (cursor := ⟨0, 4⟩)] }
+        let before ← modelBytes session path
+        let saved ← session.ranStepped Files.saveName
+        let output ← session.output.get
+        saw
+            (joined && output.contains s!"job 1 {Files.loadJob}: ok" &&
+              echo == (Files.newFile path).quote &&
+              lines == #[viewLine "" 0, statusOf (name := "missing.txt") (file := some path)] &&
+              before == none &&
+              saved &&
+              output.any (·.endsWith s!"{Files.saveJob}: ok") &&
+              (← modelBytes session path) == some ByteArray.empty)
+            s!"joined={joined} echo={echo} lines={lines} saved={saved} output={output}" }
 
 /-- A check of `fileChecks`, a declaration of its own. -/
 def openCommandPathAsksCheck (context : HostContext) : Check :=

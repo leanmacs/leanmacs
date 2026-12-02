@@ -494,6 +494,19 @@ def journalReconcileChecks : List Check :=
               live.generation == 2 && journalFiles saved == filesOf index 2 &&
                 ((logOf saved 1 index 2).bind (·.header.bind (·.stamp))) == stamp &&
                 stamp != ((logOf edited 1 index 1).bind (·.header.bind (·.stamp))) },
+    { name :=
+        "a new file's buffer, with nothing on disk at its path, gets a journal once it is edited, whose header has its path and no stamp"
+      run :=
+        pure <|
+          match driver with
+          | none => false
+          | some begun =>
+            let edited := keysFed (opened begun "new.txt") (typing "x")
+            let index := indexNamed edited "new.txt"
+            ((logOf edited 1 index 1).bind (·.header)).map
+                  (fun header => (header.path, header.stamp)) ==
+                some (some (root / "new.txt").toString, none) &&
+              bytesAt edited (root / "new.txt") == none },
     { name := "closing a buffer removes its journal"
       run :=
         pure <|

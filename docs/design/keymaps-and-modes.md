@@ -6038,8 +6038,11 @@ shell-and-compile roadmap's phase 2).
   are read as Emacs reads them (`lean/Editor/TypedPath.lean`), in the
   listing, the candidates' text and the answer (`Files.resolve`); `~user`
   is not expanded. A directory that cannot be read lists nothing and the
-  echo area says why (`files: cannot list <dir>: <why>`). A path that does
-  not exist says `nothing is at the path` on `RET`, as before.
+  echo area says why (`files: cannot list <dir>: <why>`). A path with no
+  file whose directory is there opens a new file's empty buffer on `RET`
+  and says `new file <path>`; nothing is written until its first save. A
+  path whose directory does not exist says `nothing is at the path` on
+  `RET`, as before.
 
 **An ex name is a binding to a command's name, held in the registry by
 owner.**

@@ -52,7 +52,8 @@ the open command with no argument, `C-o V` to the open command with the
 arguments the Vim scheme gives a command a key is bound to, a count and a
 register, and the open command under its name. `C-o 2` is bound to the open
 command with two paths, `note.txt` and then `crlf.txt`, and `C-o 3` with
-`missing.txt` and then `lf.txt`.
+`none/missing.txt`, whose directory is not there (`inNoDirectory`), and
+then `lf.txt`.
 
 `C-o w` is bound to the save command, under its name, `C-o f` to the save
 command with `true` as its argument, and `C-o v` to the save command with
@@ -68,7 +69,8 @@ is called with, `undo` (`C-o u`) undoes one step of its buffer's history,
 `save-absent` (`C-o x`) saves a buffer there is none of. Two more visit a
 file in the view 0, focusing it (`Files.visit`): `visit-note` (`C-o g`)
 `note.txt` at row 0, character column 2, and `visit-missing` (`C-o G`)
-`missing.txt`. And `save-then` (`C-o t`) saves its buffer with the follow-up
+`missing.txt`, not there in a directory that is: a visit makes no new
+file. And `save-then` (`C-o t`) saves its buffer with the follow-up
 job `follow`, keyed `k`, with the argument `x`. -/
 def fileKeys : Loop.Keys TestScheme.scheme :=
   dispatchKeys
@@ -88,8 +90,7 @@ def fileKeys : Loop.Keys TestScheme.scheme :=
               [.str (inFiles "note.txt").toString, .str (inFiles "crlf.txt").toString] }),
         ("C-o 3",
           { command := Files.openName
-            arguments :=
-              [.str (inFiles "missing.txt").toString, .str (inFiles "lf.txt").toString] })])
+            arguments := [.str inNoDirectory.toString, .str (inFiles "lf.txt").toString] })])
     [(Files.openName, fun call => do
         Files.openCommand call
         return none),
