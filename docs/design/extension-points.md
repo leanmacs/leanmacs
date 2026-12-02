@@ -363,8 +363,12 @@ value, so a `setup` that gives one setting twice is refused
 (`Config.Registrations.settingTwice`: the setting `Mise.executable` is set
 twice), as the core's own settings are: the second call would silently
 win. The package's own value comes from another `setup`, so config's one
-call beside it is accepted. Pinned by `ModelTest.extensionChecks` on the
-model, by `MiseTest.miseChecks` for mise's, and over the real elaborator by
+call beside it is accepted. `evil-api` declares another, with no value
+of the package's own: `EvilApi.textWidth`, registered at
+`EvilApi.TextWidth`, the text width the Vim scheme's `gq` and `gw` fill
+to, 79 with none (`EvilApiTest.evilApiChecks`). Pinned by
+`ModelTest.extensionChecks` on the model, by `MiseTest.miseChecks` for
+mise's, and over the real elaborator by
 the standing fixture `tests/headless/environment-sources` (`twice-config`).
 
 ### How the values travel

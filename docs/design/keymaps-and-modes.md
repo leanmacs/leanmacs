@@ -2935,7 +2935,9 @@ Status: built, by the command loop's phase 13
 is built by language-modes phase 3 (pinned by `evilIndentChecks` and
 `EvilTest.Linked.evilIndentChecks`). The case operators `gU`, `gu` and
 `g~` and the shift operators `>` and `<` are built by vim-edits phase 3
-(pinned by `evilCaseChecks` and `evilShiftChecks`).
+(pinned by `evilCaseChecks` and `evilShiftChecks`). The format operators
+`gq` and `gw` and the filter operator `!` are built by vim-edits phase 5
+(pinned by `evilFillChecks`, `evilFormatChecks` and `evilFilterChecks`).
 
 **The oracle is Vim's documented behaviour, written out case by case; no
 test runs Vim.** The reference is Vim 9.1's `motion.txt`, `change.txt`,
@@ -3239,6 +3241,31 @@ commands"):
   `3>>` shifts three lines, `>3j` four, and `2>>` on the last line gives
   up as `2dd` does. In the visual states `>` and `<` shift the rows the
   selection touches and return to normal state.
+- **`gq` and `gw` refill lines** (`Evil.formatting`, the operators
+  `format` and `format-keep`; the rule is `Evil.fill`,
+  `packages/evil/Evil/Fill.lean`): the rows the stretch touches, as `=`
+  takes them, are split into paragraphs, runs of rows that are not blank,
+  and each paragraph's words are packed greedily, one space apart, into
+  lines no wider than the text width, every line starting with the
+  paragraph's first row's indent; blank rows are kept as they are, and a
+  word wider than the width stands alone, unbroken. The text width is
+  `evil-api`'s package setting `EvilApi.textWidth` (config's
+  `EvilApi.textWidth 72`), read at the extension point
+  `EvilApi.TextWidth` by `Evil.Fill.width`; with none, or 0, it is 79.
+  The rows' line endings are kept, a CRLF one whole, and a last line with
+  no line break keeps none. One edit, so one `u`, made only when the text
+  changed; no register is read or written. `gq` leaves the cursor on the
+  first non-blank of the last refilled row (evil's `evil-fill-and-move`);
+  `gw` leaves it on the character it was on (`evil-fill`'s
+  `save-excursion`). `gqq`, `gqgq`, `gwgw` and their counts are the doubled
+  forms; `q` is the second key of `gqq` through a pending-only table,
+  `formatOperators`.
+- **`!` opens the ex line to filter lines** (`Evil.filter`, the operator
+  `filter`): it changes no text, rests the cursor at the first row's
+  start, and asks `ex` for its line with the rows' range and `!` already
+  typed (`ExApi.asking`): `4,6!`, or `4!` for one row. A command typed
+  there and accepted runs the ex line's range filter (`:{range}!cmd`,
+  `shell-api`'s `shell-filter`). `!!` and `3!!` are the doubled forms.
 - **Deferred**: `r` then `RET`, which splits the line in Vim, resets here
   as `r <Escape>` does, since the key names no character; `~` as an
   operator under `tildeop`; and these keys in the visual states, where
@@ -3281,6 +3308,28 @@ built":
 - **`J` on the last line gives up** with "no line below", where evil does
   nothing silently (Vim beeps).
 - **`joinspaces` is not honoured**: one space after a `.`, as in evil.
+- **`gww` is not bound**: in the pending keymaps `w` is the word motion,
+  so `g w w` is `gw` over a word, which refills that word's row. `gwgw`
+  and `2gwgw` are bound; `gqq` is, since `q` means nothing while an
+  operator waits.
+- **`!` writes its range as absolute line numbers** (`4,6!`), where Vim
+  writes `.,.+2!` from normal state and `'<,'>!` from a visual one: the ex
+  line's parser has no offsets and no marks as addresses. The numbers
+  name the same lines.
+- **`.` does not repeat a filter**: `!` changes no text itself, so it is
+  not the last change, where Vim's `.` repeats it.
+- **What `gq` and `gw` fill by is simpler than Vim's and evil's**: one
+  space between words always (no `joinspaces`, no
+  `sentence-end-double-space`); every line takes the paragraph's first
+  row's indent (no adaptive fill from the second row); a character is one
+  column, wide characters not measured; and comment leaders are not
+  recognised, comment-aware filling being deferred.
+- **The text width defaults to 79**, Vim's width when `textwidth` is 0 on
+  an 80-column screen, where evil's `fill-column` defaults to Emacs's 70.
+- **The paragraph objects `ap` and `ip` are not built on this branch**, so
+  `gqap`, `gwap` and `!ip` are checked over the same stretch by `2j`,
+  `V j j` and the doubled forms with a count; when the objects land, the
+  rows derived from `y`'s give `gq`, `gw` and `!` their rows.
 
 ### Undo and redo
 
@@ -3972,7 +4021,7 @@ Which names have something behind them:
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
-| The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`, `upcase`, `downcase`, `invert-case`, `shift-right`, `shift-left`; `d`, `c`, `y` and `=` bind the first four, `J` and `g J` bind `join` and `join-raw` through `Bound.composed`, `g U`, `g u` and `g ~`, and in the visual states and after the operator `U`, `u` and `~`, bind the case operators, and `>` and `<` the shift operators) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
+| The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`, `upcase`, `downcase`, `invert-case`, `shift-right`, `shift-left`, `format`, `format-keep`, `filter`; `g q`, `g w` and `!` bind the last three; `d`, `c`, `y` and `=` bind the first four, `J` and `g J` bind `join` and `join-raw` through `Bound.composed`, `g U`, `g u` and `g ~`, and in the visual states and after the operator `U`, `u` and `~`, bind the case operators, and `>` and `<` the shift operators) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
 | The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
@@ -4001,7 +4050,7 @@ Which names have something behind them:
 |---|---|
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
-| `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left |
+| `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left, `g q` format, `g w` format-keep, `!` filter (changes no text); `q` after `g q` is `formatOperators`' (pending keymaps only) |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
@@ -6148,7 +6197,9 @@ command** (`:!` built by the shell-and-compile roadmap's phase 2,
   Line 0, a range that runs backwards and a line past the end are refused,
   the last as `line 7 is past the end of the buffer (3 lines)`.
 - **Set aside: a leading colon or a count.** Neither is dropped: `:w`
-  typed on the ex line is the unknown name `:w`.
+  typed on the ex line is the unknown name `:w`. An operator may open the
+  line already filled instead (`ExApi.asking`): the Vim scheme's `!` opens
+  it holding the stretch's range and `!`.
 
 **`:!cmd` runs a shell command in the focused buffer's workspace**
 (`packages/shell/Shell.lean`; [projects.md](projects.md)).
@@ -6299,7 +6350,10 @@ command an ex name runs is a step of its own.**
   for its path. With a string as its first argument it runs that line.
   With anything else first, or nothing, it asks with a prompt labelled
   `:`, whose continuation is `ex` itself. A key bound to it under the Vim
-  scheme hands it a count and a register, so it asks. Where the prompt is
+  scheme hands it a count and a register, so it asks. Handed `false` and
+  then a string (`ExApi.asking`), it asks with that string already typed,
+  which the Vim scheme's `!` relies on; `ex-api`'s contract holds every
+  implementation to it. Where the prompt is
   refused, because one is open, it says so.
 - **Running a line**: parse it; hand a bang line to `shell-command`, which
   runs after `ex` as a step of its own; ask which binding the name has; say
