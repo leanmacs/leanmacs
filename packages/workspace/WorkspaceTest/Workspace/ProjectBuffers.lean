@@ -139,15 +139,21 @@ def projectBufferChecks : List Check :=
                 typed.loop.state.echo == Workspace.ProjectBuffers.noMatch "q" &&
                 ((showing typed).map (·.buffer.name)) == some "a.lean" },
       { name :=
-          "a typed text that is no buffer's name but that the category's style matches with only one of r's buffers, b, shows that buffer when accepted"
+          "a typed text that is no buffer's name but that the category's style matches with only one of r's buffers, b, shows that buffer when accepted, whether it is listed first, asked from a.lean, or last, asked from b.lean"
         run :=
           pure <|
             match projectsDriver with
             | none => false
             | some driver =>
               let typed := drainedAfter (drainedAfter (opened driver) "C-o v") "b C-o y"
+              let fromB := drainedAfter (settledAfter (opened driver) "C-o w") "C-o v"
+              let typedFromB := drainedAfter fromB "b C-o y"
               ((showing typed).map (·.buffer.name)) == some "b.lean" &&
-                typed.loop.state.prompt.isNone },
+                typed.loop.state.prompt.isNone &&
+                listedTexts fromB == some #["a.lean", "b.lean"] &&
+                ((showing typedFromB).map (·.buffer.name)) == some "b.lean" &&
+                typedFromB.loop.state.prompt.isNone &&
+                typedFromB.loop.state.echo != Workspace.ProjectBuffers.noMatch "b" },
       { name :=
           "criterion 4 on the models: project-buffer-switch, run from a buffer with no workspace and from scratch, says the buffer is in no project and opens no prompt"
         run :=
