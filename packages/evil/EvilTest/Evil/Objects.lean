@@ -610,7 +610,7 @@ def evilObjectChecks : List Check :=
           throw (IO.userError ("; ".intercalate wrong))
         return true },
     { name :=
-        "an operator over is, as, ip and ap takes what Vim 9.1 takes: the sentence and its white, on white the white and the sentence after it, counts and a count past the text; the paragraph's whole rows and the blank rows after it, or before it for the last, on blank rows the run, counts, and none where the count runs out"
+        "an operator over is, as, ip and ap takes what Vim 9.1 takes: the sentence and its white, on white the white and the sentence after it, counts and a count past the text; the paragraph's whole rows and the blank rows after it, or before it for the last, on blank rows the run, counts, and none where the count runs out; and ap over a v area of more than one line takes whole lines as evil does, a recorded departure"
       run := operatorRows proseObjectRows },
     { name :=
         "in v and V, ip and ap set the selection line-wise, with the view in visual-line: one range over the paragraph's rows, as Vim 9.1 makes it, and an area of more than one line extended on or back by a paragraph, made line-wise from v too as evil makes it, a recorded departure"
