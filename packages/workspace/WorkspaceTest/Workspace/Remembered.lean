@@ -333,6 +333,33 @@ def rememberedChecks : List Check :=
               typed.loop.state.echo == Workspace.Forget.noMatch "zz" &&
               (storeOf typed).map (·.projects.size) == some 1 },
     { name :=
+        "two remembered projects of one name are each listed in the Forget project: prompt as r (<identity>), and project-forget with one of those labels forgets that record and leaves the other"
+      run :=
+        pure <|
+          let remote : Record :=
+            { identity := .remote "github.com/o/r", name := "r"
+              workspaces := #[{ root := "/r", used := 2 }] }
+          let rooted : Record :=
+            { identity := .root "/x/r", name := "r",
+              workspaces := #[{ root := "/x/r", used := 1 }] }
+          let remoteLabel := s!"r ({remote.identity.describe})"
+          let rootedLabel := s!"r ({rooted.identity.describe})"
+          let seeded : Document := { projects := #[remote, rooted] }
+          match
+            (RememberedTest.driver).bind fun plain =>
+              RememberedTest.driver (files :=
+                some (plain.jobs.files.withFile storePath seeded.render.toUTF8)) with
+          | none => false
+          | some driver =>
+            let asked := after driver "C-o p"
+            let forgotRooted := ran driver Workspace.Forget.forgetName [.str rootedLabel]
+            let forgotRemote := ran driver Workspace.Forget.forgetName [.str remoteLabel]
+            remoteLabel != rootedLabel &&
+              listed asked == some #[(remoteLabel, some "/r"), (rootedLabel, some "/x/r")] &&
+              forgotRooted.loop.state.echo == Workspace.Forget.forgot "r" &&
+              storeOf forgotRooted == some { projects := #[remote] } &&
+              storeOf forgotRemote == some { projects := #[rooted] } },
+    { name :=
         "a use made while the load is under way is queued and written with the read document: the second worktree's root opened before the load finished is in the file"
       run :=
         pure <|
