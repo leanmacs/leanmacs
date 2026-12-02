@@ -1160,7 +1160,9 @@ The rules of the grammar:
   names for an object (`StateRecord.objectEnters`); elsewhere it is
   dropped, and the input is reset.
 - The operator that is waiting, typed again, acts on lines (`Over.lines`):
-  `dd`.
+  `dd`. "Again" is by name: a different key bound to an operator of the
+  waiting one's name doubles it too, which is how `g~~`, `guu` and `gUU`
+  are the doubled `g~`, `gu` and `gU` (`Vim.Default.caseOperators`).
 - A different operator, a command or the register prefix while an operator
   waits resets the input.
 - An unbound key resets the input: no count, no operator, no register and
@@ -2834,7 +2836,9 @@ Status: built, by the command loop's phase 13
 `packages/evil/Evil/Motions.lean`; pinned by `evilOperatorChecks`,
 `evilSelectionChecks`, `evilRegisterChecks` and `evilOpenChecks`). `=`
 is built by language-modes phase 3 (pinned by `evilIndentChecks` and
-`EvilTest.Linked.evilIndentChecks`).
+`EvilTest.Linked.evilIndentChecks`). The case operators `gU`, `gu` and
+`g~` and the shift operators `>` and `<` are built by vim-edits phase 3
+(pinned by `evilCaseChecks` and `evilShiftChecks`).
 
 **The oracle is Vim's documented behaviour, written out case by case; no
 test runs Vim.** The reference is Vim 9.1's `motion.txt`, `change.txt`,
@@ -2847,9 +2851,9 @@ register holds a sentinel before the keys, so a register left as it was
 is seen. Every row was run through Vim 9.1 by hand, outside the suite,
 when the phase was planned.
 
-- **The operator × motion table** is five situations of 88 cases, each of
-  the 22 motions that take no argument under each of `d`, `c`, `y` and
-  `=`: no
+- **The operator × motion table** is five situations of 198 cases, each of
+  the 22 motions that take no argument under each of `d`, `c`, `y`, `=`,
+  `gU`, `gu`, `g~`, `>` and `<`: no
   count; a count of 2; the cursor on an empty line; and the cursor on the
   buffer's last character, on a text that ends in a line feed and on one
   that does not, because the empty last row makes those two cases here.
@@ -2861,7 +2865,14 @@ when the phase was planned.
   the indent operator giving up (`Evil.cannotIndent`); what `=` does over
   a motion with indent levels is `evilIndentChecks`'s, and the find,
   search and text-object tables each have `=` rows over a JSON text the
-  model's tree indents.
+  model's tree indents. The rows of the case and shift operators, in this
+  table and in the find, search and text-object tables, are derived from
+  `y`'s (`EvilTest.derivedFromYank`): they take exactly the stretch `y`
+  takes, so a case row maps the text `y`'s register holds where `y` left
+  the cursor, and a shift row shifts the rows that text covers by a test
+  rule that holds for indents under one unit, as the situations' are. A
+  derived row that does not hold is a difference to write by hand, never
+  a reason to change the rule.
 - **A sweep beside it** (`ModelTest.operatorSweep`) presses every operator
   key with every motion key, with no count and with a count of 2, from
   every resting position of a few texts: nothing is refused, the cursor
@@ -3101,11 +3112,42 @@ commands"):
   first character the last line brought, rested. No register is read or
   written. On the last line, with no line below, they give up (`no line
   below`) and nothing changes.
+- **`gU`, `gu` and `g~` map the case of what they take** (`Evil.casing`,
+  the operators `upcase`, `downcase` and `invert-case`, over
+  `Evil.upcase`, `Evil.downcase` and `Evil.invertCase`): cells as they
+  are, and lines from the first's start to where the last's content ends,
+  so line breaks, CRLF ones included, are untouched. The cursor goes to
+  the stretch's start, rested, which for lines is the first line's start,
+  as evil's `evil-upcase` over lines moves point to the beginning. The
+  edit is made only when the text changed and carries the selection from
+  before, so one `u` gives it back. No register is read or written. The
+  doubled forms are `gUU`, `guu` and `g~~`, and `gUgU`, `gugu` and
+  `g~g~`: `U`, `u` and `~` are bound to the same operators in normal
+  state's pending keymaps (`Vim.Default.caseOperators`), and the grammar
+  doubles any operator key that names the waiting operator ("Edits"). In
+  the visual states the one-key forms `U`, `u` and `~` act on the
+  selection and return to normal state.
+- **`>` and `<` shift lines** (`Evil.shifting`, the operators
+  `shift-right` and `shift-left`): each row the stretch touches, as `=`
+  takes them, gets one level of the buffer's indent unit more or less
+  (`Target.indentUnit`, the unit `=` reads). The leading blanks' width in
+  columns, a tab going to the next multiple of 8 (Vim's default `tabstop`
+  and the display's tab stop), is rounded to a whole level and moved one
+  level (`Evil.shiftedIndent`, evil's `evil-shift-round`), and written in
+  the unit: spaces, or tabs for a tab unit, so a mixed indent is
+  rewritten. A blank row is emptied. All the rows' edits are one edit, so
+  one `u`; the cursor goes to the first row's first non-blank, rested, as
+  Vim's `op_shift` leaves it. No register is read or written and nothing
+  gives up for want of a syntax tree. Counts follow from the stretch:
+  `3>>` shifts three lines, `>3j` four, and `2>>` on the last line gives
+  up as `2dd` does. In the visual states `>` and `<` shift the rows the
+  selection touches and return to normal state.
 - **Deferred**: `r` then `RET`, which splits the line in Vim, resets here
   as `r <Escape>` does, since the key names no character; `~` as an
   operator under `tildeop`; and these keys in the visual states, where
-  evil's `D`, `C`, `Y`, `S`, `X`, `r`, `~`, `J` and `gJ` act on the
+  evil's `D`, `C`, `Y`, `S`, `X`, `r`, `J` and `gJ` act on the
   selection's lines or the selection; the visual tables do not bind them.
+  The visual `~` is the case operator `g~` over the selection.
   `J`'s removal of comment leaders (`formatoptions` `j`) and `:join`.
 
 **Departures from Vim that the checks name**, beside those of "Motions as
@@ -3118,10 +3160,22 @@ built":
 - **What `u` does to the cursor** ("Undo and redo").
 - **A change over a visual selection is not repeated** ("The last
   change").
-- **`~` toggles ASCII letters only** (`Evil.invertCase`): Lean's
-  `Char.toUpper` and `Char.toLower` know no other, so a letter outside
-  ASCII is left as it is where Vim and evil would toggle it. Task
+- **`~`, `g~`, `gu` and `gU` map ASCII letters only** (`Evil.invertCase`,
+  `Evil.upcase`, `Evil.downcase`): Lean's `Char.toUpper` and
+  `Char.toLower` in the pinned toolchain know no other, so a letter
+  outside ASCII is left as it is where Vim and evil would map it. Task
   `evil-unicode-case`.
+- **No special casing**: `gU` on `ß` leaves it, where Vim gives `SS`
+  under some locales and evil's `upcase` does.
+- **`<` and `>` round to the unit**, as evil's `evil-shift-round` does by
+  default: `>>` on two spaces with a unit of four gives four, and `<<`
+  gives none. Vim's default `noshiftround` keeps the remainder, giving six
+  and leaving the two spaces' remainder.
+- **A whitespace-only line is emptied by `>` and `<`**, as evil does
+  without `preserve-empty`; Vim shifts it.
+- **A count before a visual `>` or `<` is ignored**, as a count before any
+  operator on a selection is: `v3>` shifts once, where Vim and evil shift
+  three times.
 - **The white space at a join is Vim's, not evil's**: evil's `join-line`
   runs `fixup-whitespace`, which collapses the first line's trailing
   blanks to one space and adds none after an opening bracket. Here, as in
@@ -3822,7 +3876,7 @@ Which names have something behind them:
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
-| The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`; `d`, `c`, `y` and `=` bind the first four, and `J` and `g J` bind `join` and `join-raw` through `Bound.composed`) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
+| The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`, `upcase`, `downcase`, `invert-case`, `shift-right`, `shift-left`; `d`, `c`, `y` and `=` bind the first four, `J` and `g J` bind `join` and `join-raw` through `Bound.composed`, `g U`, `g u` and `g ~`, and in the visual states and after the operator `U`, `u` and `~`, bind the case operators, and `>` and `<` the shift operators) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
 | The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
@@ -3850,7 +3904,8 @@ Which names have something behind them:
 |---|---|
 | `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
 | `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
-| `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text) |
+| `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left |
+| `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
 | `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
@@ -3872,10 +3927,10 @@ names it ("So a command enters no state: a key does"):
 
 | State | Keymaps, in precedence order | Cursor | Selection | The grammar reads |
 |---|---|---|---|---|
-| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions` | Block | Inclusive | |
+| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `motions` | Block | Inclusive | |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text |
-| `visual` | `visualCommands`, `scrollCommands`, `operators`, `motions` | Block | Inclusive | Operators act on the selection |
-| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `motions` | Block | Line | Operators act on the selection |
+| `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection |
+| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection |
 | `minibuffer`, the state of the minibuffer's view | `minibufferCommands` | Bar | Exclusive | Typing is text |
 
 **The scroll keys are in normal state and the two visual states**, and not
