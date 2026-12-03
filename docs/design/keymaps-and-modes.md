@@ -3580,10 +3580,11 @@ built":
   recognised, comment-aware filling being deferred.
 - **The text width defaults to 79**, Vim's width when `textwidth` is 0 on
   an 80-column screen, where evil's `fill-column` defaults to Emacs's 70.
-- **The paragraph objects `ap` and `ip` are not built on this branch**, so
-  `gqap`, `gwap` and `!ip` are checked over the same stretch by `2j`,
-  `V j j` and the doubled forms with a count; when the objects land, the
-  rows derived from `y`'s give `gq`, `gw` and `!` their rows.
+- **`gqap`, `gwap` and `!ip` are checked over a paragraph by the paragraph
+  objects**, by rows written by hand in `evilFormatChecks` and
+  `evilFilterChecks`, and the same stretch by `2j`, `V j j` and the doubled
+  forms with a count; the rows derived from `y`'s give `gq`, `gw` and `!`
+  their rows over every text object, `ap` and `ip` among them.
 
 ### Undo and redo
 

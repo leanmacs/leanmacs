@@ -1825,11 +1825,18 @@ def formattedKeptText : String :=
 def filledWith (columns : Option Nat) (fixture : String) : Option String :=
   (fillDriver fixture columns).map fun driver => evilShown (evilFed driver "g q q")
 
+/-- The format checks' paragraph with a blank row before it as well as
+after it, so that `a p` takes the paragraph's rows and the blank row after
+them and leaves the line above alone: the cursor at the paragraph's first
+character. -/
+def paragraphFormatText : String :=
+  "top\n\n|" ++ "\n".intercalate longParagraph ++ "\n\nend\n"
+
 /-- The checks of evil's format operators, `gq` and `gw` (`Evil.format`,
 `Evil.formatKeep`, `Evil/Operators.lean`), by key, on the plain evil driver
-and, for the text width config gives, on `fillDriver`. A paragraph here is
-a run of whole rows: the paragraph objects `ap` and `ip` are not on this
-branch, so `2 j`, a doubled form with a count and `V j j` take its rows. -/
+and, for the text width config gives, on `fillDriver`. A paragraph is taken
+by the paragraph object, `a p`, and also as a run of whole rows, by `2 j`, a
+doubled form with a count and `V j j`. -/
 def evilFormatChecks : List Check :=
   [{  name :=
         "criterion 1: g q 2 j refills a paragraph of three long lines to lines no wider than the text width, 79, its words in the same order, the rows outside it untouched and the cursor on the first non-blank of the last refilled row; V j j g q, 3 g q q and 3 g q g q do the same; and g q over the refilled rows changes nothing"
@@ -1868,6 +1875,18 @@ def evilFormatChecks : List Check :=
                 longParagraph.getD 2 "" ++
                 "\n\nend\n")
               asItWas] },
+    { name :=
+        "criterion 1 over ap: g q a p refills the paragraph the cursor is in, its words in the same order, keeps the blank row after it that the object takes, leaves the line above the blank row before it untouched, and leaves the cursor on that blank row, the last row the refilled rows take"
+      run :=
+        operatorRows
+          [.rests paragraphFormatText "g q a p"
+              ("top\n\n" ++ "\n".intercalate filledParagraph ++ "\n|\nend\n") asItWas] },
+    { name :=
+        "criterion 2 over ap: g w a p refills the paragraph as g q a p does and leaves the cursor on the cell it started on, the paragraph's first character"
+      run :=
+        operatorRows
+          [.rests paragraphFormatText "g w a p"
+              ("top\n\n|" ++ "\n".intercalate filledParagraph ++ "\n\nend\n") asItWas] },
     { name :=
         "recorded departure: g w w is not gww, since w is the word motion while an operator waits: it is g w over the word motion, which refills the one row the word is on"
       run :=
@@ -1979,8 +1998,8 @@ def filterPrompt (fixture typed : String) : Option String :=
 
 /-- The checks of evil's filter operator, `!` (`Evil.filter`,
 `Evil/Operators.lean`), by key, on the driver with the kit's ex line and
-`shell-api`'s fake (`exHanded`). The paragraph objects are not on this
-branch, so `2 j` takes the paragraph's rows. That `shell-filter` replaces
+`shell-api`'s fake (`exHanded`). The paragraph's rows are taken by the
+paragraph object, `i p`, and by `2 j`. That `shell-filter` replaces
 the lines with the command's output is the shell's
 (`ShellTest.shellChecks`, `ShellTest.Linked.shellChecks`), and that the ex
 package hands a ranged bang line to `shell-filter` is ex's
@@ -1994,6 +2013,15 @@ def evilFilterChecks : List Check :=
             ((filterSeen filterText "! 2 j s o r t RET").map fun (shown, label, text, echo) =>
                 (shown, label, text, echo)) ==
               some (filterText, none, none, ShellApiTest.filteredText 4 6 "sort")) },
+    { name :=
+        "criterion 3 over ip: ! i p on the second row of a paragraph of three rows between blank rows opens the ex line, labelled :, holding 3,5!, the text unchanged and the cursor at the paragraph's first row's start; sort and RET there hand shell-filter lines 3 to 5 and sort, which the fake shell says"
+      run :=
+        let text := "x\n\nc\n|a\nb\n\ny"
+        let atStart := "x\n\n|c\na\nb\n\ny"
+        pure
+          (filterSeen text "! i p" == some (atStart, some ":", some "3,5!", "") &&
+            filterSeen text "! i p s o r t RET" ==
+              some (atStart, none, none, ShellApiTest.filteredText 3 5 "sort")) },
     { name :=
         "the range is the stretch's rows as absolute line numbers: ! ! is 4!, 3 ! ! is 4,6!, V j ! is 4,5!, and ! k from the fourth line is 3,4!, the cursor going to the first row's start"
       run :=
