@@ -44,6 +44,15 @@
 ; - A body not typed yet is no MISSING node: the grammar gives it a
 ;   zero-width identifier and reports no error, which the last `@indent.open`
 ;   pattern reads.
+; - A body token bare in an ERROR counts as open even when its body is
+;   complete. Valid Lean the grammar cannot parse, such as a do block's
+;   `if ... then` without `else`, recovers as one ERROR from the declaration
+;   on, and its bare `:=`, `do` and `then` count on every later row it
+;   holds: the statement after the `if`'s body is a level too deep, and a
+;   later declaration two. Counting a body token only when nothing follows
+;   it in its ERROR (`(ERROR ":=" @indent.open .)`) counts none of these
+;   either, and puts a line opened in code being typed in a do block a level
+;   short; the query cannot tell a complete body from one being typed.
 
 [
   (def) (theorem) (example) (abbrev) (instance) (structure) (inductive) (axiom) (opaque)

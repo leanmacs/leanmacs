@@ -3012,9 +3012,18 @@ in, which lands on the column only for a one-level-wide bracket and space
 the text's end inside a body the end closed (`def f : Nat :=\n  g (`)
 is a level short, since the opening rule counts a begin node only when the
 position is strictly inside it; the fix is a rule change, filed as
-`task/indent-opening-at-text-end`. Pinned by `ContractTest`'s checks over
+`task/indent-opening-at-text-end`. A body token bare in an `ERROR`
+(`:=`, `do`, `by`, `=>`, `then`) counts as open even when its body is
+complete: a do block's `if ... then` without `else`, valid Lean the grammar
+cannot parse, recovers as one `ERROR` from the declaration on, so the
+statement after the `if`'s body is a level too deep and a later
+declaration two. Counting a body token only when nothing follows it in its
+`ERROR` counts none of these and puts a line opened in code being typed in
+a do block a level short, so the query keeps the over-count, a known limit
+(`lean/Editor/Indent.lean`). Pinned by `ContractTest`'s checks over
 the fixture `tests/syntax/lean/Indent.lean` (its levels, and the mangled
-fixture re-indented) and its table of Lean opening levels
+fixture re-indented), its table of Lean opening levels and the levels of
+that `if ... then` without `else`
 (`lean/ContractTest/Editor/SyntaxTree/Real.lean`).
 
 **A new line's level is asked before the break, so the port gains

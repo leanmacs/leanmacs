@@ -196,6 +196,24 @@ def leanIndentKept : List String :=
   ["  over two rows. -/", "  string over two rows\"", "by the rule\"", "    over two rows. -/",
     " over two rows\"", "       comment -/"]
 
+/-- A valid Lean text the vendored grammar cannot parse, which it recovers
+as one `ERROR` that holds a body token (`then`) whose body is complete: a
+do block's `if ... then` without `else`, followed by more statements and
+another declaration. -/
+def leanThenWithoutElse : String :=
+  "def main : IO Unit := do\n  if true then\n    pure ()\n  IO.println \"x\"\n\ndef g : Nat :=\n  1\n"
+
+/-- The levels the rule gives `leanThenWithoutElse`, a known limit
+(`Editor/Indent.lean`, "Known limits"): its own indentation would be
+`0, 1, 2, 1, _, 0, 1`, but the `ERROR` that holds the whole text counts its
+bare `:=` and `do` (row 0) and `then` (row 1) on every later row, so the
+statement after the `if` is one level too deep and the next declaration
+two. A query cannot tell a complete body from one still being typed: a
+body token counted only when nothing follows it in the `ERROR` counts none
+of these, and gives the do-block rows of the opening table a level too few. -/
+def leanThenWithoutElseLevels : Array (Option Nat) :=
+  #[some 0, some 1, some 2, some 2, some 2, some 2, some 3, some 0]
+
 /-- `source` with its indentation mangled but the order of its rows' widths
 kept, since the Lean grammar's layout is syntax: a row `w` spaces in for
 `w > 0` is `3w + 1` spaces in, a blank row is three spaces, and a row with
@@ -324,12 +342,23 @@ def syntaxFixtureChecks (grammars : TestGrammars) (fixtures : System.FilePath) :
         unless wrong.isEmpty do
           throw (IO.userError ("; ".intercalate wrong.toList))
         return true },
+    { name :=
+        "a known limit: a do block's if ... then without else, which the Lean grammar recovers as an error, counts the error's bare :=, do and then on every later row it holds, the statement after the if one level too deep and the next declaration two"
+      run := do
+        let lean ← grammars.tree "lean"
+        match ← sourceLevels "lean" lean leanThenWithoutElse with
+        | some levels =>
+          unless levels == leanThenWithoutElseLevels do
+            throw (IO.userError s!"answered {repr levels}")
+          return true
+        | none =>
+          throw (IO.userError "the levels were refused") },
     { name := "the Lean indents query names only what the indent rule reads"
       run := do
         let some names ← testQueryCaptureNames grammars "lean" .indents | return false
         return !names.isEmpty && names.all Indent.names.contains },
     { name :=
-        "the indent levels of the Lean fixture are its own indentation, and the rows inside its multi-line strings and block comment keep theirs"
+        "the indent levels of the Lean fixture are its own indentation, and the rows inside its multi-line strings, raw string, block comment and doc comments keep theirs"
       run := do
         let source ← IO.FS.readFile (fixtures / "lean" / "Indent.lean")
         let lean ← grammars.tree "lean"

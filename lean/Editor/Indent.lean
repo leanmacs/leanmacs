@@ -159,6 +159,16 @@ column and a tab up to the next multiple of the buffer's tab width
   (`for x in xs do`, reassignment in `do`, a nested `have ... := by`, a
   term-mode `let` whose body is on its next row, an application or a `·`
   bullet continued over rows) give their rows the misparse's levels.
+  A do block's `if ... then` without `else`, valid Lean, is one the
+  grammar cannot parse: it recovers the text from the declaration on as
+  one `ERROR`, whose bare `:=`, `do` and `then` count on every later row
+  it holds though their bodies are complete. The statement after the `if`'s
+  body is a level too deep and a later declaration two (and its body's
+  rows), and a line opened in them as deep (`IO.println (` after the `if`,
+  at the text's end, opens at 3 where 2 is right). The query cannot tell a
+  complete body from one being typed: a body token counted only when
+  nothing follows it in its `ERROR` counts none of these, and puts a line
+  opened in code being typed in a do block a level short.
 
 Pinned by `ModelTest.indentRuleChecks` (the rule, pure),
 `ModelTest.indentOpeningChecks` (the opening rule and the widening, pure),
@@ -170,8 +180,9 @@ the levels of Rust texts with unclosed brackets, mid-function and at the
 text's end, and of the opening level of Rust texts at unclosed brackets;
 and of the Lean fixture `tests/syntax/lean/Indent.lean`, whose levels are
 its own indentation and which re-indenting gives back from a mangled
-copy, and of the opening level of Lean texts at unclosed brackets and
-untyped bodies.
+copy, of the opening level of Lean texts at unclosed brackets and
+untyped bodies, and of the levels of a do block's `if ... then` without
+`else` (the known limit above).
 -/
 
 namespace Editor.Indent

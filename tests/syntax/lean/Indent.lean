@@ -3,8 +3,8 @@
 -- Indented as the indent rule must give it, two spaces a level. It avoids
 -- the forms the vendored grammar parses wrongly (`for ... do`, reassignment
 -- in `do`, a nested `have ... := by`, a `let` body on its next row, an
--- application or a `·` bullet continued over rows), so its levels are the
--- rule's, not a misparse's.
+-- application or a `·` bullet continued over rows, a do block's `if ...
+-- then` without `else`), so its levels are the rule's, not a misparse's.
 namespace Indent
 
 /-- A point in the plane. -/

@@ -336,8 +336,10 @@ shipped indents queries over the fixtures in its first argument: that each
 of Rust's and Lean's names only what the indent rule reads, that the levels
 of each one's fixture (`tests/syntax/rust/indent.rs`,
 `tests/syntax/lean/Indent.lean`) are its own indentation, that re-indenting
-the Lean fixture with its indentation mangled gives it back, and the
-opening levels of Rust and Lean texts at unclosed brackets. That the text of a file the file
+the Lean fixture with its indentation mangled gives it back, the
+opening levels of Rust and Lean texts at unclosed brackets, and the levels
+of a do block's `if ... then` without `else`, a known limit of Lean's
+(`Editor/Indent.lean`, "Known limits"). That the text of a file the file
 service loaded is of no document is `ffi-test`'s (`FfiTest.syntaxChecks`).
 
 `markdownCaseChecks` (`ContractTest/Editor/Markdown/Cases.lean`) holds the
