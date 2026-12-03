@@ -43,6 +43,22 @@ a prompt closes the session; a printable key types its character there and
 - **The resolve**: choosing a candidate with no documentation asks its
   resolve once and fills it in; choosing one with documentation asks
   nothing, and choosing the first again asks nothing more.
+- **A completion no server will answer** (`Completion.Listed.unanswered`),
+  each with the session job asleep, no `next` parked (`openedAsleep`): a
+  server whose exit waits in the fake behind nothing, so the completion is
+  sent and the session's end taken before its answer, answers it with
+  nothing at the end (`endedCommand`); and a server that exits at once
+  (`Fake.exits`), so the send is refused while the end still waits,
+  answers it with nothing at the refusal (`sentCommand`). Either way the
+  session at point closes, saying `no completions`, rather than wait.
+- **A completion handed after its session ended** (`hand`'s fallback):
+  the server's exit wakes the parked `next`, and the session job posts the
+  end behind the ask, so the ask finds the session started and its order
+  is handed once the restart is under way: the server is asked nothing and
+  the session at point closes, saying `no completions`. `completeOrder`'s
+  none, the other fallback, cannot be reached here: `hand` has checked the
+  session at point and the started session holding its document, and a
+  started session's documents are opened and synced just before.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -138,6 +154,26 @@ def lateAnswer (session : Session) (fake : Fake) (move : Bool) :
   settled session
   let after ← atPointProbe session
   return some (asked, before, after)
+
+/-- Opens `completeFile` and steps it with no pause, so the session job
+sleeps after its batch with no `next` parked, and puts the cursor after
+`Array.fo`. -/
+def openedAsleep (session : Session) : IO Bool := do
+  openShown session
+  session.ask [.open completeFile]
+  session.step
+  exStepped session s!"{gotoName} 17"
+
+/-- What a check of a completion left unanswered reads, once stepped: the
+completions the fake was asked, the echo area's text, the probe, and
+`lsp-sessions`. -/
+def unansweredReads (session : Session) (fake : Fake) :
+    IO (Array (String × Nat × Nat) × String × String × String) := do
+  let asked ← completesAsked fake
+  let echo ← session.echo
+  let probed ← atPointProbe session
+  let sessions ← sessionsSaid session
+  return (asked, echo, probed, sessions)
 
 /-- An item whose text is `text`, with no kind, detail or documentation. -/
 def plainItem (text : String) : LspApi.Completion.Item :=
@@ -271,6 +307,63 @@ def completionShownChecks (context : HostContext) (packages : Array Package) : L
                 says foldl s!"chosen {foldlRow}" &&
                 says again "chosen forIn|-|-|markdown 15" &&
                 resolves == once)
-              s!"resolves {once} then {resolves}; {forIn}; {foldl}; {again}" }]
+              s!"resolves {once} then {resolves}; {forIn}; {foldl}; {again}" },
+    { name :=
+        "a session that ends while its completion is asked and not answered answers it with nothing: the session at point closes, saying no completions, and waits for no answer"
+      run :=
+        withCompletion context packages (completing) fun session fake => do
+          unless ← openedAsleep session do
+            return false
+          fake.serverSends 1 [.exit 1]
+          session.ask [.run Editor.Test.AtPoint.completeName]
+          session.step
+          let waiting ← atPointProbe session
+          settled session
+          let (asked, echo, probed, _) ← unansweredReads session fake
+          let answered ← completionAnswered fake
+          saw
+              (asked == #[(completeFile, 0, 17)] && says waiting "asking [lsp asking]" &&
+                !answered &&
+                says echo Editor.Completion.AtPoint.noCompletions &&
+                says probed "at-point: none")
+              s!"asked {asked}; waiting {waiting}; answered {answered}; echo {echo}; probe {probed}" },
+    { name :=
+        "a refused send answers the completion it held with nothing before the session's end is taken: the session at point closes, saying no completions"
+      run :=
+        withCompletion context packages (completing) fun session fake => do
+          unless ← openedAsleep session do
+            return false
+          fake.exits 1 1
+          session.ask [.run Editor.Test.AtPoint.completeName]
+          session.step
+          let (asked, echo, probed, sessions) ← unansweredReads session fake
+          saw
+              (asked == #[(completeFile, 0, 17)] &&
+                says echo Editor.Completion.AtPoint.noCompletions &&
+                says probed "at-point: none" &&
+                says sessions "lean /work/example checked")
+              s!"asked {asked}; echo {echo}; probe {probed}; sessions {sessions}" },
+    { name :=
+        "a completion handed once its session ended, before the restarted one started, asks nothing and answers the source with nothing"
+      run :=
+        withSessions context packages (completing) (extra := completionPackages)
+          fun session fake fakes => do
+          openShown session
+          opened session completeFile
+          unless ← goto session 17 do
+            return false
+          -- The parked `next` is woken with the session's end, which the
+          -- session job posts behind the ask: so the ask finds the session
+          -- started, and its order is handed once the end is taken.
+          fake.serverSends 1 [.exit 1]
+          session.send (.run Editor.Test.AtPoint.completeName)
+          while ← fakes.stepWork do
+            pure ()
+          session.step
+          let (asked, echo, probed, sessions) ← unansweredReads session fake
+          saw
+              (asked.isEmpty && says echo Editor.Completion.AtPoint.noCompletions &&
+                says probed "at-point: none")
+              s!"asked {asked}; echo {echo}; probe {probed}; sessions {sessions}" }]
 
 end LspTest.Linked

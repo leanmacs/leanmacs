@@ -62,8 +62,10 @@ pump, one pump a process, which only the wired groups use, and runs:
   `LspTest/Linked/Lsp/Completion.lean`): AC1 to AC3 and AC9 of the
   completion-at-cursor roadmap's phase 4, the server's items listed, the
   late answer dropped, `.` asking by itself and an incomplete answer asked
-  again, over the session's own region, and the resolve of a chosen
-  candidate, handed `Lsp.packages` too, a plain group;
+  again, over the session's own region, the resolve of a chosen
+  candidate, and a completion answered with nothing when its send is
+  refused, its session ends or it is handed after the end, handed
+  `Lsp.packages` too, a plain group;
 
 and, the library's checks on real children being in the mirror of its
 binding (`Lsp/Real.lean`'s module docs):

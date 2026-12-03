@@ -18,7 +18,10 @@ on the runner with no crate and no child.
   scenario. Between requests
   the server may also send by itself (`Fake.serverSends`), through the same
   model: a late publish, a request of its own, which the fake, playing the
-  implementation, answers at once, or a crash.
+  implementation, answers at once, or a crash. A server may also exit at
+  once (`Fake.exits`), as a child whose death the service sees before Lean
+  takes another event: every later request of the session is refused while
+  its `ended` waits for a `next`.
 - **The server's moves wait in an outbox** until a `next` takes them, and
   go through the model then, in order: so a hover's answer withdrawn by a
   later hover, or a closed document's diagnostics, is dropped even when the
@@ -552,6 +555,31 @@ def serverSends (fake : Fake) (number : Nat) (moves : List Move) : BaseIO Unit :
         match state.session? number with
         | none => ([], state)
         | some session => (fake.wake state (session.push moves)).swap
+  let waker ← fake.waker.get
+  for id in woken do
+    waker id
+
+/-- The server of the session `number` exits with `code` at once, as a child
+whose death the service sees before Lean takes another event: the model's
+`close` is taken now and the session's end decided, so every later request
+of the session is refused and every move not yet handed over is dropped,
+while its `ended` waits for a `next`, which a parked one is woken for. A
+`.exit` move (`serverSends`) instead ends the session only once a `next`
+takes it, after the moves sent before it. Nothing happens to a session the
+fake did not start or whose end is decided. -/
+def exits (fake : Fake) (number : Nat) (code : Int) : BaseIO Unit := do
+  let woken ←
+    fake.state.modifyGet fun state =>
+        match state.session? number with
+        | none => ([], state)
+        | some session =>
+          match session.ending, session.protocol.step .close with
+          | none, some protocol =>
+            (fake.wake state
+                { session with
+                  protocol, trace := session.trace.push .close, outbox := #[]
+                  ending := some (.exited code) }).swap
+          | _, _ => ([], state)
   let waker ← fake.waker.get
   for id in woken do
     waker id

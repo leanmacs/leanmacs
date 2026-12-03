@@ -206,7 +206,11 @@ the server's is answered at once. Once a session's end is decided, by an
 `end` or by the server's exit, its server's moves are dropped, and a `next`
 after its `ended` is handed over is refused, so no event follows `ended`.
 `Fake.serverSends` plays an unprompted move: a late publish, a request of
-the server's, a crash. `Fake.log` records every request the fake is handed,
+the server's, a crash. `Fake.exits` plays a server that exits at once, as a
+child whose death the service sees before Lean takes another event: every
+later request of the session is refused while its `ended` waits for a
+`next`, so a check reaches a refused send before the session's end is
+taken. `Fake.log` records every request the fake is handed,
 `next` included, with the model state it arrived in and the thread that
 handed it; `Fake.packageFake` and `Fake.fresh` hand it to a stepped stage
 for phase 5's checks.

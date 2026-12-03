@@ -8,7 +8,8 @@ import LspApiTest.Fake
 it through, over a table of waits whose completions it finishes at once:
 what `start` answers, when a `next` completes, a second hover's and a
 close's withdrawals, over one document and over two, a request of the
-server's answered once, a crash, the server's moves dropped once a session
+server's answered once, a crash, an exit at once that refuses every later
+request before its `ended` is taken, the server's moves dropped once a session
 has ended, a withdrawn `next`, when it holds nothing and how a fresh fake is made, and
 its log of every request with the model state it arrived in. The test
 driver's root, `LspApiTest/Model.lean`, runs them.
@@ -192,6 +193,29 @@ def fakeChecks : List Check :=
               refusedReply after &&
               closed == some true)
             s!"woken {woken}, late {repr late}, crashed {repr crashed}" },
+    { name :=
+        "a server that exits at once refuses every later request before a next hands over its ended, and drops the answer it had not handed over"
+      run := do
+        let (fake, service, completions) ← startedFake
+        discard <| answered service completions openDocument
+        discard <| eventsNow service completions
+        let asked ← answered service completions (.complete 1 1 Contract.document Contract.hoverAt)
+        fake.exits 1 1
+        let queued := (← fake.session?).map (·.queue)
+        let refused ← answered service completions (.send 1 (.save Contract.document))
+        let hover ← answered service completions (.hover 1 Contract.document Contract.hoverAt)
+        let ended ← eventsNow service completions
+        let later ← answered service completions (.next 1)
+        let closed := (← fake.session?).map (·.protocol.closed)
+        let replayed := (Protocol.replay (← fake.trace)).toOption.isSome
+        saw
+            (asked.any (·.toOption.isSome) && queued == some #[] && refusedReply refused &&
+              refusedReply hover &&
+              ended == some #[.ended (.exited 1)] &&
+              later.isNone &&
+              closed == some true &&
+              replayed)
+            s!"queued {repr queued}, ended {repr ended}, later {repr (later.map (·.toOption.isSome))}, replayed {replayed}" },
     -- Seen to bite once by hand, on 2026-11-28: with `Session.push`'s guard
     -- on the session's end taken out, the progress is handed over after
     -- `ended` and this check fails; with the `next`'s guard on the last
