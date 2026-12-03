@@ -160,6 +160,16 @@ inductive Infix.Kind where
   | option
   deriving DecidableEq, Repr
 
+/-- The words an option's row shows for one value ("Words for a value", in
+the module docs): shown while the option is set to `value`, which is still
+what a suffix is handed. -/
+structure Label where
+  /-- The value the words are for. -/
+  value : String
+  /-- The words shown in place of `--option=<value>`. -/
+  text : String
+  deriving DecidableEq, Repr
+
 /-- An argument a transient sets before a suffix runs. -/
 structure Infix where
   /-- Its key string, within the transient. -/
@@ -171,7 +181,19 @@ structure Infix where
   argument : String
   /-- A switch or an option. -/
   kind : Infix.Kind
+  /-- An option's words for its values, keyed by value: the first label of
+  the value chosen is shown in place of `--option=<value>`. None by
+  default; a switch's are not shown. -/
+  labels : Array Label := #[]
+  /-- The words an option's row shows while it is unset, in place of
+  `--option=`. None by default; a switch's is not shown. -/
+  placeholder : Option String := none
   deriving DecidableEq, Repr
+
+/-- The words `declared` shows for `value`: the text of its first label of
+that value; none when no label names it. -/
+def Infix.label? (declared : Infix) (value : String) : Option String :=
+  (declared.labels.find? (·.value == value)).map (·.text)
 
 /-- A command a transient runs with the arguments chosen. -/
 structure Suffix where
@@ -416,19 +438,44 @@ def Infix.Kind.decode? : Value → Option Infix.Kind
   | .str "option" => some .option
   | _ => none
 
+/-- The tree of `label`. -/
+def Label.encode (label : Label) : Value :=
+  .record [("value", .str label.value), ("text", .str label.text)]
+
+/-- The label a tree stands for. -/
+def Label.decode? : Value → Option Label
+  | .record [("value", .str value), ("text", .str text)] => some { value, text }
+  | _ => none
+
 /-- The tree of `declared`. -/
 def Infix.encode (declared : Infix) : Value :=
   .record
     [("key", .str declared.key), ("description", .str declared.description),
-      ("argument", .str declared.argument), ("kind", declared.kind.encode)]
+      ("argument", .str declared.argument), ("kind", declared.kind.encode),
+      ("labels", .list (declared.labels.toList.map Label.encode)),
+      ("placeholder",
+        match declared.placeholder with
+        | some placeholder => .str placeholder
+        | none => .null)]
 
 /-- The infix a tree stands for. -/
 def Infix.decode? : Value → Option Infix
   |
   .record
       [("key", .str key), ("description", .str description), ("argument", .str argument),
-        ("kind", kind)] =>
-    (Infix.Kind.decode? kind).map fun kind => { key, description, argument, kind }
+        ("kind", kind), ("labels", .list labels), ("placeholder", given)] =>
+    do
+    let kind ← Infix.Kind.decode? kind
+    let labels ← labels.toArray.mapM Label.decode?
+    let placeholder ←
+      match given with
+      | .str placeholder =>
+        some (some placeholder)
+      | .null =>
+        some none
+      | _ =>
+        none
+    return { key, description, argument, kind, labels, placeholder }
   | _ => none
 
 /-- The tree of `suffix`. -/

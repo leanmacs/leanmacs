@@ -231,7 +231,7 @@ end Record
 /-- The store of the record: unscoped, with no codec, so it is kept for the
 session alone. -/
 def recordStore : Store Record :=
-  { name := "transient-menu", version := 3, initial := {}, encode := Record.encode
+  { name := "transient-menu", version := 4, initial := {}, encode := Record.encode
     decode := Record.decode? }
 
 /-- The record as the state holds it. -/

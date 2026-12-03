@@ -51,6 +51,19 @@ def withSuffixKey (key : String) : Transient :=
       twoGroups.groups.modify 1 fun group =>
         { group with suffixes := #[{ key, description := "X", command := "run" }] } }
 
+/-- `twoGroups` with its option given words for two values and a
+placeholder. -/
+def labelledGroups : Transient :=
+  { twoGroups with
+    groups :=
+      twoGroups.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 1 fun declared =>
+              { declared with
+                labels := #[{ value := "a", text := "first" }, { value := "b", text := "second" }]
+                placeholder := some "none yet" } } }
+
 /-- A provider that ignores the state: it adds a group holding the suffix
 `y` and opens with the option `--o=` set to `i`. -/
 def addingProvider : Provider :=
@@ -109,8 +122,8 @@ def transientApiChecks : List (String × Bool) :=
       names == #["transient-open", "transient-recompute"] && openName == "transient-open" &&
         recomputeName == "transient-recompute" &&
         quitKeys == ["<Escape>", "q"]),
-    ("a transient, its provider's name included, is the transient its tree decodes to; a tree of another shape decodes to none",
-      [twoGroups, { twoGroups with provider := some "p" }, contractTransient].all
+    ("a transient, its provider's name, its options' words and placeholders included, is the transient its tree decodes to; a tree of another shape decodes to none",
+      [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups].all
           (fun t => Transient.decode? t.encode == some t) &&
         Transient.decode? (.nat 1) == none),
     ("values carried to a recomputed transient keep those its infixes still declare, in its order",
@@ -154,6 +167,15 @@ def transientApiChecks : List (String × Bool) :=
           computed (some "absent") == some (none, some "two: no provider named absent") &&
           computed (some "doubling") == some (none, some "two: the key `x` is used twice")
       | none => false),
+    ("an option's words for a value are the first label of that value; a value no label names has none",
+      let declared : Infix :=
+        { key := "- o", description := "O", argument := "--o=", kind := .option
+          labels :=
+            #[{ value := "a", text := "first" }, { value := "b", text := "second" },
+              { value := "a", text := "again" }] }
+      declared.label? "a" == some "first" && declared.label? "b" == some "second" &&
+        declared.label? "c" == none &&
+        ({ declared with labels := #[] } : Infix).label? "a" == none),
     ("a transient's infixes and suffixes are every group's, in order",
       twoGroups.infixes.map (·.key) == #["- s", "- o", "- v"] &&
         twoGroups.suffixes.map (·.key) == #["x"]),
