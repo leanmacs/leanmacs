@@ -6372,16 +6372,68 @@ with version control as its first user.
   layers"). The interface package `transient-api` declares a transient as
   plain data (`TransientApi.Transient`: a name, a title and groups of
   infixes and suffixes, all strings) at a point that is a choice by name,
-  the arguments codec (`TransientApi.Chosen`), the name `transient-open`
-  and `TransientApi.define`, the setup operation a defining package runs.
-  The implementation package `transient-menu` registers `transient-open`,
-  draws the menu and keeps the values. The core adds the one mechanism no
+  the point of the part computed when it opens (`TransientApi.Provider`,
+  also a choice by name), the arguments codec (`TransientApi.Chosen`), the
+  names `transient-open` and `transient-recompute` and
+  `TransientApi.define`, the setup operation a defining package runs. The
+  implementation package `transient-menu` registers both names, draws the
+  menu and keeps the values. The core adds the one mechanism no
   package can build, the key capture ("A key capture (built)").
 - **Defining one.** `TransientApi.define t` refuses a malformed transient
   (an empty name, a key that is not keys, a key used twice, a key that is
   a prefix of another, a quit key), registers `t` at the point and a
   command under `t.name` that runs `transient-open` with the name. The
   prefix key is an ordinary binding, or a mode's suffix, to that command.
+  `define t (provider := some p)` also registers `p` under `t.name` at the
+  point `TransientApi.Provider`, and registers `t` naming it
+  (`Transient.provider`).
+- **Computed when it opens.** A transient stays plain data, and what
+  depends on the editor's state when it opens (a row's description, a
+  group's title, the values it opens with) is computed by a provider the
+  transient names. The provider's `compute` runs in the origin window,
+  handed the declared transient, reads the state as it is and returns a
+  whole transient and the values to open with (`TransientApi.Provided`);
+  its `refresh` runs once the menu is open and starts any slow read as a
+  job. Why this model:
+  - *Data, not a function of the state.* A function cannot be compared or
+    kept in a store, config could replace it only as an opaque value, and
+    every implementation, the fake included, would thread the callback
+    through its key handling. With a provider the interface grows by data
+    (a field, a record and a name), and what it computes is an ordinary
+    `Transient` the implementation keeps, compares and draws.
+  - *Named by the transient, not found by its name.* A config that
+    registers its own transient under a package's name registers one that
+    names no provider (the default), so the package's provider no longer
+    applies: config's replacement covers the computed part too, whether it
+    used `define` or `Extension.add`. A config that wants the package's
+    provider names it (`provider := some "vc-push-transient"`).
+  - *Open at once, redraw when a read lands.* `transient-open` never waits:
+    it computes the transient over the state as it is, draws it, captures
+    its keys, keeps it, and only then runs the provider's `refresh`, whose
+    job's continuation writes what it read and runs
+    `TransientApi.recompute` with the transient's name. A command may not
+    wait in this editor, only a job may; a menu that opened only when a
+    read finished would let the prefix's next keys reach the origin buffer
+    (`C-c P u` typed quickly would run Vim's undo in the file), and a slow
+    or failing read would give no menu at all instead of the declared one.
+  - *The recompute* (`transient-recompute`) of the transient open computes
+    it again in its origin, keeps the values chosen that it still declares
+    (`Chosen.keptFor`), chooses the layout again, rewrites the menu,
+    captures the new keys, and, when the menu's number of lines changed,
+    closes the float and floats it again as tall as the new menu, focused,
+    from the same origin (the core cannot resize a float). While a prompt
+    asked from the menu is open it only marks the menu stale, and the infix
+    command recomputes it once the answer is taken. Of a transient that is
+    not open it does nothing and says nothing.
+  - *Initial values.* A menu opens with the values remembered for its name
+    when there are any, else with the provider's initial values
+    (`Provided.initial`), else with none; this is the precedence a later
+    phase extends with saved defaults (last run, saved default, provider,
+    declaration). A recompute keeps the values chosen and does not apply
+    the provider's initial values again; applying them after a read lands
+    is left for later.
+  A provider named but not registered, or a computed transient that is
+  malformed, is said (`transient-open: <problem>`) and nothing opens.
 - **The arguments travel on the suffix's call.** A suffix's command is
   handed the values chosen as its call's arguments, strings in the order
   the infixes are declared: `--switch` for a switch that is on,
@@ -6409,13 +6461,16 @@ with version control as its first user.
   vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every shipped theme
   defines, the two argument faces apart. A config theme that gives the two
   argument faces one colour draws a switch the same on and off.
-- **Columns when they fit, stacked otherwise, chosen at the opening.** The
+- **Columns when they fit, stacked otherwise, chosen at the opening and at
+  each recompute.** The
   core knows no column width, so `transient-open` writes the columns and
   asks the display whether it lays each line on one row at the float's
   width (`BufferId.fitsAtBottom`); if not, it writes the groups stacked,
   each group's title above its rows. The layout and the float's height
-  are kept across redraws: the number of lines depends on the groups
-  alone, never on the values. An option set to a value wider than the
+  are kept across redraws for a value: the number of lines depends on the
+  groups alone, never on the values. A recompute, whose rows may differ,
+  chooses the layout again and, when the number of lines changed, places
+  the float again at the new height. An option set to a value wider than the
   frame can make its row wrap and hide the menu's last row until the menu
   is opened again. The float's size share is unused, so `C-w <`, `>`, `+`
   and `-` change nothing it shows. While a prompt asked from it is open,
@@ -6451,16 +6506,25 @@ with version control as its first user.
   group Remote: the pull's switch `--rebase` and the push's
   `--force-with-lease` and `--set-upstream` are fields of the interface's
   specs, handed to the suffixes as arguments, and the suffixes that pick a
-  remote or a branch ask through the prompt with the remotes the status
-  buffer last read as candidates ([version-control.md](version-control.md),
-  "Fetch, pull and push").
+  remote or a branch ask through the prompt with the remotes last read as
+  candidates. Each has a provider: opened from any buffer of a repository,
+  whether or not its status buffer was ever opened, it starts the
+  repository read (`vc-repository-read`), which reads the head, the
+  upstream, the branches and the remotes into the workspace's record, and
+  `u` is then described by the upstream: its remote (`origin`) in the
+  fetch transient, its name (`origin/main`) in the pull and push
+  transients, `upstream` while there is none
+  ([version-control.md](version-control.md), "Fetch, pull and push").
 - **The sixth user**, `vc-branch-transient`, is magit's branch transient on
   the status buffer's localleader `b`, `SPC m b` under the Vim scheme, and
   on `vc-dispatch`'s group Branch: it
   has no infixes; its suffixes check out, create, rename and delete a
   branch and set its upstream, each picking a branch through the prompt
-  with the branches and remotes the status buffer last read as candidates,
-  and one continuation command serves every prompt and question
+  with the branches and remotes last read as candidates, and one
+  continuation command serves every prompt and question. Its provider
+  starts the repository read too, so opened from a file buffer it offers
+  the repository's branches, and titles the group Configure `Configure
+  <branch>` on a branch, as magit heads it
   ([version-control.md](version-control.md), "Branches").
 - **The seventh user**, `vc-stash-transient`, is magit's stash transient
   on the status buffer's localleader `z`, `SPC m z` under the Vim scheme,
@@ -6475,12 +6539,19 @@ with version control as its first user.
   (`- s`, not `-s`); the values are text, with no faces of their own.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
-`define`, and the contract holding of the fake and failing where it must),
+`define` with and without a provider, computing a transient, config's
+replacement dropping the package's provider, and the contract holding of
+the fake and failing where it must), `TransientApiTest.contractChecks` (a
+transient with a provider opening on its computed rows and initial values,
+one without opening as declared, and a read that lands recomputing it,
+over the fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 and its row count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
-and reopening, on the loop's driver), `compiledChecks` (the contract over
+and reopening, a provider's computed rows and initial values, a read that
+lands redrawing and re-placing the float, a recompute held under a prompt,
+and remembered values beating the provider's, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models
@@ -6491,7 +6562,10 @@ a transient config defines through the interface, driven by its keys on
 the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
 and the fixture `packages/version-control/tests/headless/vc-dispatch`;
 `vc-commit-transient` by `VersionControlTest.commitTransientChecks`; the
-fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`.
+fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`,
+the branch transient by `VersionControlTest.branchTransientChecks`, each
+opened from a file buffer too, and the repository read by
+`VersionControlTest.repositoryReadChecks`.
 
 ## The ex command line
 

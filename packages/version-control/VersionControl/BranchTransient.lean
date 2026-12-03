@@ -30,13 +30,24 @@ magit's, inside the transient; it has no infixes:
 | | `k` | `vc-branch-delete` | Asks `Delete branch: `, then confirms |
 | Configure | `u` | `vc-branch-set-upstream` | Sets the checked-out branch's upstream |
 
+## Computed when it opens
+
+Its provider (`branchProvider`) works as the remote transients' do
+(`VersionControl/RemoteTransient.lean`, "Computed when it opens"): it reads
+the status record through the silent gate, titles the group Configure
+`Configure <branch>` on a branch and `Configure` when detached, as magit
+heads it (`branchProvided`), and its refresh starts the repository read. So
+opened from a file buffer whose status buffer was never opened, once the
+read lands its prompts offer the repository's branches. No row's key
+changes.
+
 ## The commands
 
 Each is gated as the fetch, pull and push transients' are (`remoteGate`): a
 buffer with no workspace, or a workspace that cannot run commands, says so
 and starts nothing. Each reads the workspace's status record: its head, as
-the last status read read it, and its local branches and remotes, as the
-last recent read read them. Every prompt and the first delete question
+the last status read or repository read read it, and its local branches and
+remotes, as the last recent read or repository read read them. Every prompt and the first delete question
 continue with one command, `vc-branch-pick` (`branchPickName`), whose
 arguments after the answer name the step (`BranchStep`); an empty answer
 says `<command>: nothing picked` and starts nothing.
@@ -124,6 +135,24 @@ def branchTransient : Transient :=
         { title := "Configure"
           suffixes :=
             #[{ key := "u", description := "upstream", command := branchSetUpstreamName }] }] }
+
+/-- The branch transient `t` computed from `record` ("Computed when it
+opens", in the module docs): its group Configure titled `Configure <branch>`
+on a branch, and `Configure` when detached. -/
+def branchProvided (record : StatusRecord) (t : Transient := branchTransient) : Transient :=
+  match branchOf record with
+  | some branch =>
+    { t with
+      groups :=
+        t.groups.map fun group =>
+          if group.title == "Configure" then { group with title := s!"Configure {branch}" }
+          else group }
+  | none => t
+
+/-- The branch transient's provider ("Computed when it opens", in the module
+docs). -/
+def branchProvider : Provider :=
+  recordProvider branchTransientName fun record t => branchProvided record t
 
 /-! ## The pure helpers -/
 

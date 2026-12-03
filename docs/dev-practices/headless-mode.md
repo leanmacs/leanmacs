@@ -2473,7 +2473,9 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   its path is not under the workspace's root, which git's finder names with
   links resolved, and the gutter tracks nothing. `vc-status` shows the
   upstream line, ahead 1, and the Unpushed section; `SPC m P`, run from the
-  binding search, opens the push transient's float; and `u` pushes to the
+  binding search, opens the push transient's float, which redraws with
+  `u` described as the upstream, `origin/main`, once the repository read
+  its opening starts (`vc-repository-read`) lands; and `u` pushes to the
   upstream: the push is said, and the status read after it shows the
   branch even with its upstream and no Unpushed section. Its git answers
   are the finder's in the link and the repository model's, every answer

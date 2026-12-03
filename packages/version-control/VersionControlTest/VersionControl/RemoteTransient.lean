@@ -49,12 +49,50 @@ def mainUpstreamReads : Array Process.Command :=
       #["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)",
         "refs/heads/main"]]
 
+/-- The description of the suffix of the key `key` of `t`, if it has one. -/
+def describedKey (t : TransientApi.Transient) (key : String) : Option String :=
+  (t.suffixes.find? (·.key == key)).map (·.description)
+
+/-- The description of the suffix of the key `key` of the transient the
+fake holds open in `driver`, as computed. -/
+def openedDescription (driver : TestDriver) (key : String) : Option String :=
+  (TransientApiTest.openedTransient? driver.loop.state).bind (describedKey · key)
+
 /-- The checks of the fetch, pull and push transients
 (`VersionControl/RemoteTransient.lean`) on the status buffer's driver with
 `transient-api`'s fake, and of their pure helpers. -/
 def remoteTransientChecks : List Check :=
   [{  name :=
-        "criterion 11: from the status buffer of a branch with an unpushed commit, the localleader P opens the push transient and runs no git; push to upstream reads the branch and its upstream and pushes main to main of origin, said, and the status read after it shows no Unpushed section, the branch even with its upstream"
+        "the push and pull transients computed from a record with the upstream origin/main describe u as origin/main, and the fetch transient as its remote, origin; with no upstream each u keeps upstream"
+      run :=
+        pure <|
+          let upstream : VersionControl.Upstream :=
+            { name := "origin/main", remote := some "origin", branch := "main" }
+          let record : VersionControl.StatusRecord := { upstream := some upstream }
+          describedKey (VersionControl.pushProvided record) "u" == some "origin/main" &&
+            describedKey (VersionControl.pullProvided record) "u" == some "origin/main" &&
+            describedKey (VersionControl.fetchProvided record) "u" == some "origin" &&
+            [VersionControl.pushProvided {}, VersionControl.pullProvided {},
+                  VersionControl.fetchProvided {}].all
+              (describedKey · "u" == some "upstream") },
+    { name :=
+        "criterion 5: from a file buffer of /r whose status buffer was never opened, vc-push-transient's u reads upstream before the repository read lands and origin/main after it, and u then pushes main to origin/main"
+      run :=
+        match fileStart with
+        | none => pure false
+        | some start =>
+          let opened := (fedTo start (presses "C-v P")).1
+          let landed := settledOn opened []
+          let pushed := settledAfter landed "u"
+          saw
+            (openTransient opened == some VersionControl.pushTransientName &&
+              openedDescription opened "u" == some "upstream" &&
+              openedDescription landed "u" == some "origin/main" &&
+              (startedSince landed pushed).contains pushRun &&
+              echoOf pushed == some "vc-push: pushed main to origin/main")
+            s!"{openedDescription opened "u"} {openedDescription landed "u"} {repr (startedSince landed pushed)} {echoOf pushed}" },
+    { name :=
+        "criterion 11: from the status buffer of a branch with an unpushed commit, the localleader P opens the push transient and runs only the repository read; push to upstream reads the branch and its upstream and pushes main to main of origin, said, and the status read after it shows no Unpushed section, the branch even with its upstream"
       run :=
         match remoteStart with
         | none => pure false
@@ -67,7 +105,7 @@ def remoteTransientChecks : List Check :=
           saw
             ((before.splitOn "Unpushed to origin/main (1)\n  l1 l1\n").length == 2 &&
               openTransient opened == some VersionControl.pushTransientName &&
-              gitStarted opened == gitStarted start &&
+              startedSince start opened == repositoryReadRuns &&
               since.extract 0 3 == mainUpstreamReads.push pushRun &&
               (since.extract 3).contains (gitRun VersionControl.Git.statusArguments) &&
               after ==
@@ -86,8 +124,8 @@ def remoteTransientChecks : List Check :=
           let leased := settledAfter start "C-c P - f u"
           let asked := settledAfter start "C-c P - u e"
           let elsewhere := settledOn asked ([.commit "origin/feature"] ++ presses "C-p y")
-          let plain :=
-            settledOn (settledAfter start "C-c P e") ([.commit "origin/feature"] ++ presses "C-p y")
+          let plainAsked := settledAfter start "C-c P e"
+          let plain := settledOn plainAsked ([.commit "origin/feature"] ++ presses "C-p y")
           saw
             ((startedSince start leased).contains (pushRun #["--force-with-lease"]) &&
               !(startedSince start leased).contains pushRun &&
@@ -96,12 +134,12 @@ def remoteTransientChecks : List Check :=
                 #[gitRun #["symbolic-ref", "--quiet", "HEAD"],
                     pushRun #["--set-upstream"] "feature"] ++
                   (startedSince asked elsewhere).extract 2 &&
-              (startedSince start plain).extract 0 2 ==
+              (startedSince plainAsked plain).extract 0 2 ==
                 #[gitRun #["symbolic-ref", "--quiet", "HEAD"], pushRun #[] "feature"] &&
               echoOf elsewhere == some "vc-push: pushed main to origin/feature")
             s!"{repr (startedSince start leased)} {repr (startedSince asked elsewhere)} {echoOf elsewhere}" },
     { name :=
-        "criterion 13: the localleader f opens the fetch transient and runs no git; fetch from upstream, with the remotes mirror and origin and the upstream origin/main, fetches origin alone"
+        "criterion 13: the localleader f opens the fetch transient and runs only the repository read; fetch from upstream, with the remotes mirror and origin and the upstream origin/main, fetches origin alone"
       run :=
         match remoteStart with
         | none => pure false
@@ -111,7 +149,7 @@ def remoteTransientChecks : List Check :=
           let since := startedSince opened fetched
           saw
             (openTransient opened == some VersionControl.fetchTransientName &&
-              gitStarted opened == gitStarted start &&
+              startedSince start opened == repositoryReadRuns &&
               since[0]? == some (gitNetworkRun #["fetch", "origin"]) &&
               !since.contains (gitNetworkRun #["fetch", "mirror"]) &&
               !since.contains (gitNetworkRun #["fetch", "--all"]) &&
@@ -125,13 +163,13 @@ def remoteTransientChecks : List Check :=
         | some start =>
           let opened := settledAfter start "C-c F"
           let rebased := settledAfter opened "- r u"
-          let plain := settledAfter start "C-c F u"
+          let plain := settledAfter opened "u"
           saw
             (openTransient opened == some VersionControl.pullTransientName &&
               (startedSince opened rebased).extract 0 3 ==
                 mainUpstreamReads.push
                   (gitNetworkRun #["pull", "--rebase", "origin", "refs/heads/main"]) &&
-              (startedSince start plain).extract 0 3 ==
+              (startedSince opened plain).extract 0 3 ==
                 mainUpstreamReads.push
                   (gitNetworkRun
                     #["pull", "--no-rebase", "--ff-only", "origin", "refs/heads/main"]) &&
@@ -143,14 +181,15 @@ def remoteTransientChecks : List Check :=
         match remoteStart with
         | none => pure false
         | some start =>
-          let all := settledAfter start "C-c f a"
+          let opened := settledAfter start "C-c f"
+          let all := settledAfter opened "a"
           let asked := settledAfter start "C-c f e"
           let candidates :=
             (asked.loop.state.prompt.map fun shown => shown.candidates.all.map (·.text)).getD #[]
           let picked := settledOn asked ([.commit "mirror and more"] ++ presses "C-p y")
           let empty := settledAfter asked "C-p y"
           saw
-            ((startedSince start all)[0]? == some (gitNetworkRun #["fetch", "--all"]) &&
+            ((startedSince opened all)[0]? == some (gitNetworkRun #["fetch", "--all"]) &&
               echoOf all == some "vc-fetch: fetched every remote" &&
               asked.loop.state.prompt.map (·.label) == some "Fetch from: " &&
               candidates == #["mirror", "origin"] &&
@@ -188,14 +227,16 @@ def remoteTransientChecks : List Check :=
             branches := #[("origin/topic", "head")], upstreams := #[("main", ".", "origin/topic")] }
         match remoteStart prefixed, remoteStart local_ with
         | some prefixedStart, some localStart =>
-          let fetched := settledAfter prefixedStart "C-c f u"
-          let refused := settledAfter localStart "C-c f u"
-          let since := startedSince prefixedStart fetched
+          let prefixedOpened := settledAfter prefixedStart "C-c f"
+          let localOpened := settledAfter localStart "C-c f"
+          let fetched := settledAfter prefixedOpened "u"
+          let refused := settledAfter localOpened "u"
+          let since := startedSince prefixedOpened fetched
           saw
             (since[0]? == some (gitNetworkRun #["fetch", "origin"]) &&
               echoOf fetched == some "vc-fetch: fetched origin" &&
               echoOf refused == some "vc-fetch-upstream: origin/topic is not on a remote" &&
-              startedSince localStart refused == #[])
+              startedSince localOpened refused == #[])
             s!"{repr since} {echoOf fetched} {echoOf refused}"
         | _, _ => pure false },
     { name :=
@@ -204,18 +245,21 @@ def remoteTransientChecks : List Check :=
         match remoteStart { remoteRepository with upstreams := #[] } with
         | none => pure false
         | some start =>
-          let fetched := settledAfter start "C-c f u"
-          let pulled := settledAfter start "C-c F u"
-          let pushed := settledAfter start "C-c P u"
+          let fetchOpened := settledAfter start "C-c f"
+          let pullOpened := settledAfter start "C-c F"
+          let pushOpened := settledAfter start "C-c P"
+          let fetched := settledAfter fetchOpened "u"
+          let pulled := settledAfter pullOpened "u"
+          let pushed := settledAfter pushOpened "u"
           saw
             (echoOf fetched == some "vc-fetch-upstream: r@main has no upstream" &&
               echoOf pulled == some "vc-pull-upstream: r@main has no upstream" &&
               echoOf pushed ==
                 some
                   "vc-push-upstream: r@main has no upstream; push elsewhere with --set-upstream" &&
-              startedSince start fetched == #[] &&
-              startedSince start pulled == #[] &&
-              startedSince start pushed == #[])
+              startedSince fetchOpened fetched == #[] &&
+              startedSince pullOpened pulled == #[] &&
+              startedSince pushOpened pushed == #[])
             s!"{echoOf fetched} {echoOf pulled} {echoOf pushed}" },
     { name :=
         "a second fetch before the first settles replaces it: one remote job pending, the second's; a push in between does not cancel a fetch"
@@ -249,7 +293,7 @@ def remoteTransientChecks : List Check :=
                 (some "main") ==
               #["o/main", "m/main"] },
     { name :=
-        "the transients at the point are fetchTransient, pullTransient and pushTransient, each with nothing wrong, on the mode's f, F and P"
+        "the transients at the point are fetchTransient, pullTransient and pushTransient, each naming its provider, registered under its name, and with nothing wrong, on the mode's f, F and P"
       run :=
         pure <|
           let registry := hostedRegistry #[VersionControl.package]
@@ -258,7 +302,11 @@ def remoteTransientChecks : List Check :=
               (fun transient =>
                 hostedAsked registry
                       (Extension.named TransientApi.Transient (·.name) transient.name) ==
-                    some (some transient) &&
+                    some (some { transient with provider := some transient.name }) &&
+                  hostedAsked registry
+                      ((·.map (·.name)) <$>
+                        Extension.named TransientApi.Provider (·.name) transient.name) ==
+                    some (some transient.name) &&
                   transient.problem? == none) &&
             VersionControl.mode.locals.contains ("f", VersionControl.fetchTransientName) &&
             VersionControl.mode.locals.contains ("F", VersionControl.pullTransientName) &&

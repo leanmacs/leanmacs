@@ -165,7 +165,8 @@ the status buffer's keys and jobs (or `keys` and `registered`), whose git in `/r
 (`Repository.jobModel`) and answers `writes`, and with each file of
 `repository`'s working tree on disk under `/r`; `none` if making the state
 was refused. The status buffer's read of its recent commits
-(`vc-status-recent`) and the commit transient's read of `HEAD`'s message
+(`vc-status-recent`), the transients' repository read
+(`vc-repository-read`) and the commit transient's read of `HEAD`'s message
 (`vc-commit-message-read`) run over `reads`, the version-control model of
 `repository` by default (`Model.readHandler`), ahead of `registered`, as
 `reviewJobs` runs the review's, the log's and the blame's reads, so no
@@ -180,8 +181,12 @@ def statusDriverOf (repository : VersionControl.Model.Repository)
   let registered (name : String) : Option (List Argument → Work) :=
     if name == VersionControl.recentJob then some (VersionControl.recentReadWork reads)
     else
-      if name == VersionControl.commitMessageJob then some (VersionControl.commitMessageWork reads)
-      else registered name
+      if name == VersionControl.repositoryReadJob then
+        some (VersionControl.repositoryReadWork reads)
+      else
+        if name == VersionControl.commitMessageJob then
+          some (VersionControl.commitMessageWork reads)
+        else registered name
   (openDriver registered keys).map fun driver =>
     let scripts := (repository.jobModel "git" "/r" writes missing).processes.scripts
     { driver with
@@ -478,6 +483,44 @@ def remoteStart (repository : VersionControl.Model.Repository := remoteRepositor
     (extra : Array Process.Script := #[]) : Option TestDriver :=
   (remoteDriverOf repository remoteWrites (some (pushRun, pushedRepository)) extra).map
     fun driver => settledAfter (settledAfter driver "C-o a") "C-v s"
+
+/-- The git commands the repository read runs in `/r`
+(`VersionControl/RepositoryRead.lean`), oldest first, for a branch with an
+upstream: the status, with the upstream's configuration, then the branches,
+with their upstreams' configuration and the remotes. -/
+def repositoryReadRuns : Array Process.Command :=
+  #[gitRun VersionControl.Git.statusArguments, gitRun VersionControl.Git.upstreamConfigArguments,
+    gitRun VersionControl.Git.branchArguments, gitRun VersionControl.Git.upstreamConfigArguments,
+    gitRun VersionControl.Git.remoteListArguments, gitRun VersionControl.Git.remoteRefsArguments]
+
+/-- The keys of the checks of a transient opened from a file buffer: the
+transient checks' (`transientKeysWith`), with `C-v P` bound to the push
+transient and `C-v b` to the branch transient. -/
+def fileTransientKeys : Loop.Keys TestScheme.scheme :=
+  transientKeysWith
+    [("C-v P", invoke VersionControl.pushTransientName),
+      ("C-v b", invoke VersionControl.branchTransientName)]
+
+/-- The remote driver over `repository` (`remoteDriverOf`, with
+`remoteWrites`, the world after a push to the upstream, and `extra`), with
+`fileTransientKeys`, once `src/a.lean` is opened, settled: a file buffer of
+`/r` whose status buffer was never opened. -/
+def fileStart (repository : VersionControl.Model.Repository := remoteRepository)
+    (extra : Array Process.Script := #[]) : Option TestDriver :=
+  (remoteDriverOf repository remoteWrites (some (pushRun, pushedRepository)) extra
+        fileTransientKeys).map
+    fun driver => settledAfter driver "C-o a"
+
+/-- `driver`, its git in `/r` answering as `repository`'s job model from now
+on, ahead of what it answered before: for a job started after, whose git
+runs when it starts. -/
+def answeringAs (driver : TestDriver) (repository : VersionControl.Model.Repository) : TestDriver :=
+  let scripts := (repository.jobModel "git" "/r" #[] #[]).processes.scripts
+  { driver with
+    jobs :=
+      { driver.jobs with
+        processes :=
+          { driver.jobs.processes with scripts := scripts ++ driver.jobs.processes.scripts } } }
 
 /-- The repository of the branch job's and the branch transient's checks:
 `remoteRepository`, `main` at `l1` over `head`, with `topic` at `head`,

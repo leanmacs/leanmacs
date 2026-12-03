@@ -2246,21 +2246,28 @@ layers"):
   a mode's keymap cannot refuse a key the Vim state's tables bind.
 - **`transient-api`** (`packages/transient-api/`, an interface: keyword
   `editor-interface`) declares a transient as plain data at the point
-  `TransientApi.Transient`, a choice by name, the arguments codec
-  `TransientApi.Chosen`, the name `transient-open` and the setup operation
-  `TransientApi.define`, which a defining package runs. Its test library
+  `TransientApi.Transient`, a choice by name, the point
+  `TransientApi.Provider` of what computes a transient's rows when it
+  opens, a choice by name the transient names, the arguments codec
+  `TransientApi.Chosen`, the names `transient-open` and
+  `transient-recompute` (run by `TransientApi.recompute` when a provider's
+  read lands), the `Transient` codec and the setup operation
+  `TransientApi.define`, which a defining package runs, with or without a
+  provider. Its test library
   publishes `TransientApiTest.fake`, which opens a transient with no float,
   `TransientApiTest.probe` and `TransientApiTest.contractChecks`; its test
   driver, `transient-api-test`, holds the fake to the contract and the
   contract's failure cases.
 - **`transient-menu`** (`packages/transient-menu/`, an implementation)
-  registers `transient-open` and the four commands the menu's keys run;
-  its entry module is `TransientMenu.EditorPackage`. Its test driver,
+  registers `transient-open`, `transient-recompute` and the four commands
+  the menu's keys run, and reads both points, the providers through
+  `Transient.computeIn` and `refreshIn`; its entry module is
+  `TransientMenu.EditorPackage`. Its test driver,
   `transient-menu-test`, holds the menu's text, the commands on the loop's
   driver and the contract over the package; its headless fixture
   `tests/headless/transient` drives a transient config defines through
   the interface. The default set requires it right before
-  `version-control`, so its five commands come after the shell's and before
+  `version-control`, so its six commands come after the shell's and before
   `vc-status` in the `commands:` lines.
 - **`version-control`** requires `transient-api` and defines six
   transients through it: `vc-dispatch` ([version-control.md](version-control.md), "The
@@ -2281,7 +2288,9 @@ layers"):
   right after its suffixes and continuations (`vc-stash-both`,
   `vc-stash-index`, `vc-stash-worktree`, `vc-stash-apply`, `vc-stash-pop`,
   `vc-stash-drop`, `vc-stash-message`, `vc-stash-drop-confirm`), which
-  follow `vc-branch-transient`. Its
+  follow `vc-branch-transient`. The fetch, pull, push and branch
+  transients are defined with providers, whose refresh starts the job
+  `vc-repository-read`. Its
   headless fixtures `tests/headless/vc-dispatch` and `tests/headless/vc-push` have setups from its fixture
   support, `VersionControlTest.FixtureSupport`, which the fixture harness's
   root imports beside `workspace`'s.
@@ -4991,9 +5000,9 @@ points it registers at and reads, and the names it declares or reaches.
 | `working-set-api` | interface | none | none | none | declares `working-set-add` and `working-set-open` |
 | `working-set` | implementation | `working-set-api`, `vc-api`, `buffers-api` | `BuffersApi.Closing`, `FilesApi.Opened`, `FilesApi.Saved` | `FilesApi.Files`, `VcApi.Backend` | registers `working-set-api`'s names |
 | `shell` | implementation | `shell-api` | none | none | registers `shell-api`'s names and keeps its history |
-| `transient-api` | interface | none | none | none | declares the point `TransientApi.Transient` and `transient-open`, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
-| `transient-menu` | implementation | `transient-api` | none | `TransientApi.Transient` | registers `transient-api`'s name, `transient-open`, and the four commands the menu's keys run |
-| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
+| `transient-api` | interface | none | none | none | declares the points `TransientApi.Transient` and `TransientApi.Provider`, the names `transient-open` and `transient-recompute` (`TransientApi.recompute`), the `Transient` codec, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
+| `transient-menu` | implementation | `transient-api` | none | `TransientApi.Transient`, `TransientApi.Provider` (through `Transient.computeIn` and `refreshIn`) | registers `transient-api`'s names, `transient-open` and `transient-recompute`, and the four commands the menu's keys run |
+| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`), `TransientApi.Provider` (the fetch, pull, push and branch providers, through `TransientApi.define … (provider := …)`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, its jobs (`vc-repository-read` among them), and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
 | `completion-api` | interface | none | none | none | declares the path style's name, `path` |
 | `completion` | implementation | `completion-api` | none | none | registers the styles `fuzzy`, `orderless` and `path` and the display `minibuffer` |
 | `mode-line` | implementation | none | none | none | registers the mode line's segments |

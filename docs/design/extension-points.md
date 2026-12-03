@@ -328,8 +328,12 @@ extension points is:
   of infixes and suffixes, all strings (`TransientApi.Transient.choose`, the
   pure choice). The implementation reads the transient of the name its
   command is handed, so config's transient of a package's transient's name
-  replaces the package's ([keymaps-and-modes.md](keymaps-and-modes.md),
-  "Transients (built)").
+  replaces the package's. `TransientApi.Provider` is a choice too, of what
+  computes a transient's rows when it opens, named by the transient
+  (`Transient.provider`) rather than found by the transient's name, so
+  config's transient, which names none, replaces the package's provider
+  with it ([keymaps-and-modes.md](keymaps-and-modes.md), "Transients
+  (built)", "Computed when it opens").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")
@@ -708,15 +712,19 @@ and it is not routed through an extension point.**
   implementation runs ([packages.md](packages.md), "The interface packages
   `project-search-api` and `working-set-api`"). The magit porcelain's phase 3 built `transient-api`
   (`packages/transient-api/`): it declares the point
-  `TransientApi.Transient` and the name `transient-open`
-  (`TransientApi.openName`, in `TransientApi.names`), which the default
+  `TransientApi.Transient`, the point `TransientApi.Provider` of the part
+  computed when a transient opens, and the names `transient-open`
+  (`TransientApi.openName`) and `transient-recompute`
+  (`TransientApi.recomputeName`, run by `TransientApi.recompute` when a
+  provider's read lands), both in `TransientApi.names`, which the default
   package `transient-menu` registers; its fake (`TransientApiTest.fake`)
   opens a transient with no float, and its contract check
   (`TransientApiTest.contractChecks`) holds an implementation to argument
   delivery, closing and where a suffix runs. A transient is defined by a
   setup operation of the interface, `TransientApi.define`, which the
   defining package runs, as `compile-api`'s `compileContribution` is: it
-  registers the value at the point and a command of the transient's name
+  registers the value at the point, and with a provider the provider under
+  the transient's name, and a command of the transient's name
   that runs `transient-open` by name ([packages.md](packages.md), "The
   interface package `transient-api` and the default package
   `transient-menu`").

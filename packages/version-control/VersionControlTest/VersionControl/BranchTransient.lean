@@ -84,7 +84,35 @@ def branchTransientChecks : List Check :=
   let checkoutTopic : VersionControl.Request := .checkout (.branch "topic")
   let checkoutFeature : VersionControl.Request := .checkout (.remote ⟨"origin", "feature"⟩)
   [{  name :=
-        "criterion 2: in vc-status, b then checkout, topic picked, sends a checkout of topic, and the head line goes from on main to on topic"
+        "the branch transient computed from a record on main titles its group Configure Configure main; detached, it stays Configure"
+      run :=
+        pure <|
+          let titles (t : TransientApi.Transient) : Array String := t.groups.map (·.title)
+          titles (VersionControl.branchProvided { head := .branch "main" }) ==
+              #["Checkout", "Create", "Do", "Configure main"] &&
+            titles (VersionControl.branchProvided {}) ==
+              #["Checkout", "Create", "Do", "Configure"] },
+    { name :=
+        "criterion 4: from a file buffer of /r whose status buffer was never opened, vc-branch-transient's Configure group names main once the repository read lands, its b offers exactly side, topic and origin/feature, and no status buffer is made"
+      run :=
+        match fileStart branchRepository with
+        | none => pure false
+        | some start =>
+          let opened := (fedTo start (presses "C-v b")).1
+          let landed := settledOn opened []
+          let asked := settledAfter landed "b"
+          let titles (driver : TestDriver) : Array String :=
+            ((TransientApiTest.openedTransient? driver.loop.state).map fun t =>
+                  t.groups.map (·.title)).getD
+              #[]
+          saw
+            (titles opened == #["Checkout", "Create", "Do", "Configure"] &&
+              titles landed == #["Checkout", "Create", "Do", "Configure main"] &&
+              promptCandidates asked == #["side", "topic", "origin/feature"] &&
+              namedText asked statusBufferName == none)
+            s!"{repr (titles opened)} {repr (titles landed)} {repr (promptCandidates asked)}" },
+    { name :=
+        "criterion 2: in vc-status, b opens the transient and runs only the repository read; then checkout, topic picked, sends a checkout of topic, and the head line goes from on main to on topic"
       run :=
         match branchStart (after := afterBranch checkoutTopic) with
         | none => pure false
@@ -97,7 +125,7 @@ def branchTransientChecks : List Check :=
           let since := startedSince asked done
           saw
             (openTransient opened == some VersionControl.branchTransientName &&
-              gitStarted opened == gitStarted start &&
+              startedSince start opened == repositoryReadRuns &&
               promptLabel asked == some "Checkout: " &&
               since[0]? == some (branchRun checkoutTopic) &&
               before.startsWith "r@main: on main\n" &&
@@ -139,7 +167,8 @@ def branchTransientChecks : List Check :=
           | some row, some fileRow =>
             let asked := settledAfter start s!"C-r {row} C-c b c"
             let done := answered asked "new"
-            let atHead := answered (settledAfter dirtyStart s!"C-r {fileRow} C-c b c") "new"
+            let dirtyAsked := settledAfter dirtyStart s!"C-r {fileRow} C-c b c"
+            let atHead := answered dirtyAsked "new"
             saw
               (promptLabel asked == some "Create and checkout branch at head: " &&
                 (startedSince asked done)[0]? ==
@@ -148,11 +177,11 @@ def branchTransientChecks : List Check :=
                       #["switch", "--no-track", "-c", "new", "head"]) &&
                 echoOf done ==
                   some "vc-branch-create-checkout: created and checked out new at head" &&
-                (startedSince dirtyStart atHead)[0]? ==
+                (startedSince dirtyAsked atHead)[0]? ==
                   some
                     (VersionControl.Git.worktreeCommand "git" "/r"
                       #["switch", "--no-track", "-c", "new", "HEAD"]))
-              s!"{repr text} {promptLabel asked} {repr (startedSince asked done)} {repr (startedSince dirtyStart atHead)}"
+              s!"{repr text} {promptLabel asked} {repr (startedSince asked done)} {repr (startedSince dirtyAsked atHead)}"
           | _, _ => saw false s!"{repr text} {repr dirtyText}"
         | _, _ => pure false },
     { name :=
@@ -261,16 +290,17 @@ def branchTransientChecks : List Check :=
         match branchStart unbornRepository with
         | none => pure false
         | some start =>
-          let created := settledAfter start "C-c b n"
-          let checkedOut := settledAfter start "C-c b c"
+          let opened := settledAfter start "C-c b"
+          let created := settledAfter opened "n"
+          let checkedOut := settledAfter opened "c"
           saw
             (echoOf created == some "vc-branch-create: r@main has no commit yet" &&
               promptLabel created == none &&
-              startedSince start created == #[] &&
+              startedSince opened created == #[] &&
               echoOf checkedOut == some "vc-branch-create-checkout: r@main has no commit yet" &&
               promptLabel checkedOut == none &&
-              startedSince start checkedOut == #[])
-            s!"{echoOf created} {promptLabel created} {repr (startedSince start created)} {echoOf checkedOut} {promptLabel checkedOut} {repr (startedSince start checkedOut)}" },
+              startedSince opened checkedOut == #[])
+            s!"{echoOf created} {promptLabel created} {repr (startedSince opened created)} {echoOf checkedOut} {promptLabel checkedOut} {repr (startedSince opened checkedOut)}" },
     { name :=
         "an empty answer says nothing picked and starts nothing; an answer naming no branch is said and starts nothing; set upstream of a detached HEAD is said and asks nothing"
       run :=
@@ -321,14 +351,23 @@ def branchTransientChecks : List Check :=
                   .renameFrom, .renameTo "old", .delete, .deleteConfirm "side",
                   .upstream "main"].all
               (fun step => VersionControl.BranchStep.ofArguments? step.arguments == some step) },
-    { name := "the transient at the point is branchTransient, with nothing wrong, on the mode's b"
+    { name :=
+        "the transient at the point is branchTransient, naming its provider, registered under its name, with nothing wrong, on the mode's b"
       run :=
         pure <|
           let registry := hostedRegistry #[VersionControl.package]
           hostedAsked registry
                 (Extension.named TransientApi.Transient (·.name)
                   VersionControl.branchTransient.name) ==
-              some (some VersionControl.branchTransient) &&
+              some
+                (some
+                  { VersionControl.branchTransient with
+                    provider := some VersionControl.branchTransientName }) &&
+            hostedAsked registry
+                ((·.map (·.name)) <$>
+                  Extension.named TransientApi.Provider (·.name)
+                    VersionControl.branchTransientName) ==
+              some (some VersionControl.branchTransientName) &&
             VersionControl.branchTransient.problem? == none &&
             VersionControl.mode.locals.contains ("b", VersionControl.branchTransientName) }]
 
