@@ -1,3 +1,5 @@
+/-! The indent fixture of the Lean grammar, its module doc comment
+  over two rows. -/
 -- Indented as the indent rule must give it, two spaces a level. It avoids
 -- the forms the vendored grammar parses wrongly (`for ... do`, reassignment
 -- in `do`, a nested `have ... := by`, a `let` body on its next row, an
@@ -53,6 +55,44 @@ def pair : Nat × Nat :=
 def wrapped : Nat :=
   (1 +
     2)
+
+def grouped : Nat :=
+  (
+    1 + 2
+  )
+
+def packed : Nat × Nat :=
+  ⟨
+    1,
+    2
+  ⟩
+
+def numbers : Array Nat :=
+  #[
+    1,
+    2
+  ]
+
+abbrev Size : Type :=
+  Nat
+
+example : Size :=
+  0
+
+axiom always :
+  True
+
+opaque secret :
+  Nat
+
+/-- A doc comment
+    over two rows. -/
+def documented : Nat :=
+  0
+
+def raw : String :=
+  r"a raw string
+ over two rows"
 
 def twice (f : Nat → Nat) : Nat → Nat :=
   fun x =>

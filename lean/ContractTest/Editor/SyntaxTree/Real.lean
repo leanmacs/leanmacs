@@ -189,10 +189,12 @@ def reindentEditsOf (grammar : String) (tree : Mode.SyntaxTree) (unit : Language
   return some answered
 
 /-- The rows of the Lean fixture (`tests/syntax/lean/Indent.lean`) inside
-its multi-line strings and block comment, after the first row of each,
-which keep the indentation they have. -/
+its multi-line strings, raw string, block comment, doc comment and module
+doc comment, after the first row of each, which keep the indentation they
+have. -/
 def leanIndentKept : List String :=
-  ["  string over two rows\"", "by the rule\"", "       comment -/"]
+  ["  over two rows. -/", "  string over two rows\"", "by the rule\"", "    over two rows. -/",
+    " over two rows\"", "       comment -/"]
 
 /-- `source` with its indentation mangled but the order of its rows' widths
 kept, since the Lean grammar's layout is syntax: a row `w` spaces in for
