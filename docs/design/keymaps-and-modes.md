@@ -6444,6 +6444,21 @@ with version control as its first user.
   recompute that computes a malformed transient is said
   (`transient-recompute: <problem>`) and the menu stays as it was, with
   nothing left waiting.
+- **Words for values.** An option's row can show words instead of
+  command-line text: an infix's `labels` map a value to the words shown
+  for it (`TransientApi.Label`), and its `placeholder` gives the words
+  shown while it is unset, both none by default, which draws exactly what
+  was drawn before. A provider attaches words to a value it computes by
+  returning the infix with a label for that value and setting the value in
+  `Provided.initial`. The words are keyed by value and looked up from the
+  value chosen (`Infix.label?`, the first label of that value), so what is
+  shown always matches what is handed on; nothing stores the words shown.
+  They never reach the arguments: a suffix is still handed
+  `--option=<value>`, and the option's prompt starts at the value, so the
+  user edits what will be handed on. A value typed over the words that no
+  label names shows as `--option=<typed>`, since nothing says what words
+  it would have; typed back to the labelled value, its words show again.
+  A switch's labels and placeholder are not shown.
 - **The arguments travel on the suffix's call.** A suffix's command is
   handed the values chosen as its call's arguments, strings in the order
   the infixes are declared: `--switch` for a switch that is on,
@@ -6460,17 +6475,20 @@ with version control as its first user.
   columns (every group's title on one line, then row `i` of every group on
   one line, each group's cell as wide as its widest line and two spaces),
   each infix's key, description and argument, `--switch`, `--option=v`
-  or `--option=`, and each suffix's key and description
+  or `--option=` (or an option's words for its value, or its placeholder
+  while unset), and each suffix's key and description
   (`TransientMenu.draw`). The window the prefix was pressed in is its
   origin. As magit does, the menu tells whether an argument is passed by
   its face, not by its text, and sets its faces as the buffer's spans on
   every write: each key is in `transient.key`, an argument that is passed
   (a switch that is on, a set option's `--option=`) in
-  `transient.argument`, one that is not in `transient.inactive-argument`,
-  and a set option's value in `transient.value`, four faces of the core's
-  vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every shipped theme
-  defines, the two argument faces apart. A config theme that gives the two
-  argument faces one colour draws a switch the same on and off.
+  `transient.argument`, one that is not in `transient.inactive-argument`
+  (so is an unset option's placeholder), and a set option's value in
+  `transient.value` (so are the words for a labelled value), four faces of
+  the core's vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every
+  shipped theme defines, the two argument faces apart. A config theme that
+  gives the two argument faces one colour draws a switch the same on and
+  off.
 - **Columns when they fit, stacked otherwise, chosen at the opening and at
   each recompute.** The
   core knows no column width, so `transient-open` writes the columns and
@@ -6549,6 +6567,7 @@ with version control as its first user.
   (`- s`, not `-s`); the values are text, with no faces of their own.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
+its labels and placeholders included, the lookup of an option's words,
 `define` with and without a provider, computing a transient, config's
 replacement dropping the package's provider, and the contract holding of
 the fake and failing where it must), `TransientApiTest.contractChecks` (a
@@ -6556,10 +6575,12 @@ transient with a provider opening on its computed rows and initial values,
 one without opening as declared, a read that lands recomputing it, under
 a prompt once the prompt is cancelled, one that lands after it closed
 doing nothing and saying nothing, a malformed recompute said with the
-transient kept, and a provider nobody registered said at opening, over the
+transient kept, and a provider nobody registered said at opening, and a labelled value handed
+on and asked for as its value, over the
 fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
-and its row count), `commandChecks` (opening at the bottom edge as tall as
+a labelled value's words and an unset option's placeholder, and its row
+count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, a provider's computed rows and initial values, a read that
@@ -6567,7 +6588,9 @@ lands redrawing and re-placing the float, a recompute held under a prompt
 and run once the prompt is answered or cancelled, an option answered after
 a recompute that moved its row, a malformed recompute leaving the menu and
 its record as they were,
-and remembered values beating the provider's, on the loop's driver), `compiledChecks` (the contract over
+remembered values beating the provider's, and a provider's labelled
+value shown as its words in the float and its placeholder over an empty
+origin, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models

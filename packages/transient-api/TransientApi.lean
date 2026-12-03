@@ -92,14 +92,25 @@ as an opaque value.
   closes, answered or cancelled. Of a transient that is not open it does
   nothing and says nothing: a read that lands after the menu closed is
   ordinary.
+- **Words for a value.** A provider can attach words to a value it
+  computes: the infix it returns carries a `Label` for that value
+  (`Infix.labels`), and `Provided.initial` sets the value. An option's row
+  shows the words of the value chosen (`Infix.label?`, the first label of
+  that value) in place of `--option=<value>`, and an unset option's row its
+  `placeholder`, if any. The words are found by the value, so what is shown
+  always matches what is handed on: a value typed over them that no label
+  names shows as `--option=<value>`. A switch's labels and placeholder are
+  not shown.
 
 ## The arguments protocol
 
 A suffix's command is handed the arguments chosen as its call's arguments
 (`Call.arguments`), each a string, in the order the infixes are declared:
 `--switch` for a switch that is on, `--option=<value>` for an option that
-is set, nothing for one that is off or unset. Nothing is held in global
-state. `Chosen` is the codec: a defining package's suffix decodes its call
+is set, nothing for one that is off or unset. An option's words and
+placeholder never reach `Chosen`: a labelled value is handed on as
+`--option=<value>`, and its prompt starts at the value. Nothing is held in
+global state. `Chosen` is the codec: a defining package's suffix decodes its call
 with `Chosen.ofCall`, `Chosen.switchOn` and `Chosen.optionValue?`.
 
 ## The reserved keys
@@ -129,7 +140,10 @@ says nothing and leaves a transient opened since as it was; a recompute
 that computes a malformed transient is said
 (`transient-recompute: <problem>`) and keeps the transient open as it was,
 and opening a transient whose provider nobody registered says so
-(`transient-open: <problem>`) and captures nothing. How the menu
+(`transient-open: <problem>`) and captures nothing; an option whose value
+its provider computed with words to show is handed to a suffix as
+`--option=<value>`, not its words, its prompt starts at the value, and a
+value typed over it is handed to a suffix as typed. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 
@@ -142,6 +156,7 @@ own tests.
 | A behaviour consumers rely on | A sentence of the contract (`TransientApiTest/Contract.lean`) and of "The contract" above |
 | A name another package reaches | A constant here, and in `names` |
 | A part computed when it opens | A provider (`Provider`) the transient names; what it computes is a `Provided` |
+| Words for a value, or for an unset option | A `Label` in the infix's `labels`, or its `placeholder`; drawn by each implementation |
 | Values kept across sessions | The implementation's store, with its codec; nothing here |
 
 Pinned by `TransientApiTest.transientApiChecks`.

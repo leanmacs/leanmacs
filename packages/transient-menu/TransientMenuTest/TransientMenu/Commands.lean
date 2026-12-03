@@ -31,7 +31,9 @@ the provider's read is still pending, then with the read settled
 recompute's check opens the probe's malformed transient, bound to `C-r`. The check of
 an option answered after a recompute that moved its row runs on a probe
 written here (`shiftingProbe`, `shiftingAfter`), whose provider's read puts
-a switch before its option. The test driver's root,
+a switch before its option. The check of words for a value opens the
+probe's labelled transient, bound to `C-l`, from an origin whose text is
+`a` or empty (`labelledComputed`). The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -243,6 +245,12 @@ landed or not, naming its provider as `define` registers it. -/
 def providedComputed (landed : Bool) : Transient :=
   { TransientApiTest.probeComputed TransientApiTest.providedTransient landed with
     provider := some TransientApiTest.providedName }
+
+/-- The probe's labelled transient as its provider computes it for the
+origin's text `text`, naming its provider as `define` registers it. -/
+def labelledComputed (text : String) : Transient :=
+  { TransientApiTest.labelledComputed TransientApiTest.labelledTransient text with
+    provider := some TransientApiTest.labelledName }
 
 /-- What the float of the menu open in `driver` shows. -/
 def floatText (driver : TestDriver) : Option String :=
@@ -552,6 +560,32 @@ def commandChecks : List Check :=
           | some driver =>
             let ran := hostedRan driver { command := infixName, arguments := [.nat 0] }
             ran.loop.state.echo == "transient-infix: no transient is open"
-          | none => false }]
+          | none => false },
+    { name :=
+        "a provider's value with words shows its words in the float and is asked for with its value; answered with another value, the float reads --option=<answer>; and the labelled transient opened over an empty origin shows its placeholder"
+      run :=
+        pure <|
+          match menuAfter "a C-l", menuAfter "a C-l - o", menuAfter "a C-l - o b C-y",
+            menuAfter "C-l" with
+          | some opened, some asking, some answered, some empty =>
+            let initial : Chosen := { arguments := #["--option=a"] }
+            let lines (driver : TestDriver) : List String :=
+              ((focusedText driver).getD "").splitOn "\n"
+            focusedText opened == some (render (labelledComputed "a") initial (columnsOf opened)) &&
+              focusedSpans opened ==
+                some (spans (labelledComputed "a") initial (columnsOf opened)) &&
+              (lines opened).contains "  - o  An option  the origin's text" &&
+              (asking.loop.state.prompt.bind fun asked =>
+                  (showing asking asked.view).bind (·.text)) ==
+                some "a" &&
+              focusedText answered ==
+                some
+                  (render (labelledComputed "a") { arguments := #["--option=ab"] }
+                    (columnsOf answered)) &&
+              (lines answered).contains "  - o  An option  --option=ab" &&
+              focusedText empty == some (render (labelledComputed "") {} (columnsOf empty)) &&
+              focusedSpans empty == some (spans (labelledComputed "") {} (columnsOf empty)) &&
+              (lines empty).contains "  - o  An option  nothing typed"
+          | _, _, _, _ => false }]
 
 end TransientMenuTest

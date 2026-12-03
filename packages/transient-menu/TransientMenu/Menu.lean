@@ -15,10 +15,16 @@ argument, its description padded to the widest infix description:
 
 - a switch: `--switch`, whether it is on or off;
 - an option: `--option=<value>` when it is set, `--option=` when it is
-  not.
+  not;
+- an option set to a value it has words for (`Infix.label?`): the words
+  alone, in place of `--option=<value>`;
+- an unset option with a placeholder (`Infix.placeholder`): the
+  placeholder, in place of `--option=`.
 
 Whether an argument is passed is told by its face, as magit tells it, not
-by its text, so a row's text stays the same when its value is toggled.
+by its text, so a switch's row's text stays the same when it is toggled.
+An option's row's text changes with its value, and with words or a
+placeholder it reads no `--option=` at all.
 
 ## Faces
 
@@ -31,7 +37,10 @@ vocabulary or none, as magit draws a transient:
 - one that is not passed, a switch that is off or an unset option's
   `--option=`, is in `transient.inactive-argument`
   (`inactiveArgumentFace`);
-- a set option's value is in `transient.value` (`valueFace`).
+- a set option's value is in `transient.value` (`valueFace`), and so are
+  the words of a labelled value, which stand for the whole argument;
+- an unset option's placeholder is in `transient.inactive-argument`, as
+  `--option=` would be.
 
 The title, the groups' titles, the descriptions and the padding have no
 face. A span is a range of bytes of the drawn text (`Drawn`), as a buffer's
@@ -131,13 +140,19 @@ def descriptionWidth (t : Transient) : Nat :=
 /-- The pieces of the argument of the infix `i` of `t`, `declared`, with
 `chosen` (the module docs): the argument in the argument's face when it is
 passed and in the inactive face when it is not, then a set option's value
-in the value's face. -/
+in the value's face. An option set to a value it has words for reads the
+words alone, in the value's face, and an unset option with a placeholder
+reads the placeholder, in the inactive face. -/
 def argumentPieces (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) :
     Array (String × Option FaceName) :=
   match declared.kind, chosen.value? t i with
   | .switch, some _ => #[(declared.argument, some argumentFace)]
-  | .option, some value => #[(declared.argument, some argumentFace), (value, some valueFace)]
-  | _, none => #[(declared.argument, some inactiveArgumentFace)]
+  | .option, some value =>
+    match declared.label? value with
+    | some text => #[(text, some valueFace)]
+    | none => #[(declared.argument, some argumentFace), (value, some valueFace)]
+  | .option, none => #[(declared.placeholder.getD declared.argument, some inactiveArgumentFace)]
+  | .switch, none => #[(declared.argument, some inactiveArgumentFace)]
 
 /-- The pieces that start the row of the key `key` of `t`: the indent, the
 key in the key's face, and its padding. -/

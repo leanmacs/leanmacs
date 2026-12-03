@@ -21,7 +21,8 @@ on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 `lean/Editor/Test/Hosted.lean`) over the package, a probe written here and
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
 to the probe's transient, `C-u` to its provided transient, `C-r` to its
-malformed one, `C-y` to the minibuffer's accept and `C-g` to its cancel:
+malformed one, `C-l` to its labelled one, `C-y` to the minibuffer's accept
+and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
    among them;
@@ -63,7 +64,12 @@ malformed one, `C-y` to the minibuffer's accept and `C-g` to its cancel:
     recorder `--switch`;
 14. `transient-open` of a transient naming a provider nobody registered
     says `transient-open: <name>: no provider named <provider>` and
-    captures nothing.
+    captures nothing;
+15. after `a` is typed into the origin, `C-l` opens the probe's labelled
+    transient, whose option is set to `a` with words to show: `x` hands
+    the recorder `--option=a`, not the words; `- o` opens a prompt whose
+    input (`showing driver prompt.view`) is `a`; and `- o b C-y x` hands
+    it `--option=ab`.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -78,8 +84,12 @@ the same provider under `contract-transient`'s name, which names none. It
 defines `contract-malformed` with a provider (`malformedProvider`) that
 computes the declaration until the read has landed and then a second
 suffix `x`, a malformed transient, and registers `contract-unprovided`,
-which names a provider nobody registers. The read is started with the name
-of the transient it recomputes.
+which names a provider nobody registers. It defines `contract-labelled`
+with a pure provider with no refresh (`labelledProvider`), which gives the
+option the words `the origin's text` for the origin's text
+(`labelledComputed`) and the placeholder `nothing typed`, and opens with
+the option set to that text. The read is started with the name of the
+transient it recomputes.
 
 It is a list of sentences, each with whether it holds, as the fixture
 interface package `greeting-api`'s (`tests/packages/greeting-api`).
@@ -194,6 +204,43 @@ registers. -/
 def absentProviderName : String :=
   "contract-absent"
 
+/-- The name of the probe's labelled transient. -/
+def labelledName : String :=
+  "contract-labelled"
+
+/-- The probe's labelled transient, as declared: `contractTransient` under
+`labelledName`. -/
+def labelledTransient : Transient :=
+  { contractTransient with
+    name := labelledName, title := "Labelled" }
+
+/-- What the labelled provider computes of `t` for the origin's text `text`:
+`t` with its option `- o` given the words `the origin's text` for the value
+`text` and the placeholder `nothing typed`. -/
+def labelledComputed (t : Transient) (text : String) : Transient :=
+  { t with
+    groups :=
+      t.groups.map fun group =>
+        { group with
+          infixes :=
+            group.infixes.map fun declared =>
+              if declared.key == "- o" then
+                { declared with
+                  labels := #[{ value := text, text := "the origin's text" }]
+                  placeholder := some "nothing typed" }
+              else declared } }
+
+/-- The probe's labelled provider, pure, with no refresh: what
+`labelledComputed` makes of the declaration for the origin's text, trimmed,
+opening with `--option=<text>` when that text is not empty. -/
+def labelledProvider : Provider :=
+  { name := "contract-labelled-provider"
+    compute := fun call t => do
+      let text := (← call.target.buffer.text.read).trimAscii.toString
+      return {
+          transient := labelledComputed t text
+          initial := if text.isEmpty then {} else { arguments := #["--option=" ++ text] } } }
+
 /-- What the recorder says of `call`: the strings it was handed and the
 window it ran in. -/
 def recorded (call : Call) : String :=
@@ -210,6 +257,7 @@ def probe : Package :=
       define contractTransient
       define providedTransient (provider := some probeProvider)
       define malformedTransient (provider := some malformedProvider)
+      define labelledTransient (provider := some labelledProvider)
       Extension.add { probeProvider with name := contractName }
       Extension.add
           { contractTransient with
@@ -226,11 +274,13 @@ def probe : Package :=
       commandWith (TestScheme.selfInsert "").command Editing.selfInsert }
 
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
-to its provided transient, `C-r` to its malformed transient, `C-y` to the
-minibuffer's accept and `C-g` to its cancel. -/
+to its provided transient, `C-r` to its malformed transient, `C-l` to its
+labelled transient, `C-y` to the minibuffer's accept and `C-g` to its
+cancel. -/
 def contractKeys : List (String × Invocation) :=
   [("C-t", invoke contractName), ("C-u", invoke providedName), ("C-r", invoke malformedName),
-    ("C-y", invoke Minibuffer.acceptName), ("C-g", invoke Minibuffer.cancelName)]
+    ("C-l", invoke labelledName), ("C-y", invoke Minibuffer.acceptName),
+    ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
 minibuffer, with `contractKeys` bound. -/
@@ -369,6 +419,15 @@ def contractChecks (package : Package) : List (String × Bool) :=
             !captured ran &&
             ran.loop.state.frame.floats.isEmpty &&
             ran.loop.state.frame.focused == ⟨0⟩
-        | none => false)]
+        | none => false),
+      (s!"`{package.name}`: an option whose value its provider computed with words to show is handed to a suffix as `--option=<value>`, not its words, its prompt starts at the value, and a value typed over it is handed to a suffix as typed",
+        recordedAfter package "a C-l x" "recorded [--option=a] in 0" &&
+          (match pressedOn package "a C-l - o" with
+          | some asking =>
+            (asking.loop.state.prompt.bind fun asked =>
+                (showing asking asked.view).bind (·.text)) ==
+              some "a"
+          | none => false) &&
+          recordedAfter package "a C-l - o b C-y x" "recorded [--option=ab] in 0")]
 
 end TransientApiTest

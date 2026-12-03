@@ -43,6 +43,9 @@ passes):
 - **A suffix** releases the capture and runs its command (`runCommand`) in
   the origin, with the arguments chosen (`Chosen.callArguments`); a quit
   key releases the capture and runs nothing.
+- **Words for a value** are not drawn, since the fake draws nothing: an
+  option is asked with its value, labelled or not, and handed on as
+  `--option=<value>`.
 
 Its commands' names are its own: nothing outside a test reaches them.
 -/

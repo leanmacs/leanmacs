@@ -39,6 +39,19 @@ def multibyte : Transient :=
           infixes :=
             group.infixes.modify 0 fun declared => { declared with description := "Ünïcode" } } }
 
+/-- `twoGroups` with its option given the words `the words` for the value
+`v` and the placeholder `nothing typed`. -/
+def labelled : Transient :=
+  { twoGroups with
+    groups :=
+      twoGroups.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 1 fun declared =>
+              { declared with
+                labels := #[{ value := "v", text := "the words" }]
+                placeholder := some "nothing typed" } } }
+
 /-- A transient of two groups whose option is in the second, the last
 column side by side. -/
 def lastOption : Transient :=
@@ -186,6 +199,45 @@ def menuChecks : List Check :=
       run :=
         pure <|
           let drawn := draw lastOption (({} : Chosen).set lastOption 0 "v  ") (columns := true)
-          faced drawn "transient.value" == ["v"] && wellFormed drawn }]
+          faced drawn "transient.value" == ["v"] && wellFormed drawn },
+    { name :=
+        "an option set to a labelled value reads its words in place of --option=<value>, in transient.value, in either layout, and a value no label names reads --option=<value> as before"
+      run :=
+        pure <|
+          let labelledSet := ({} : Chosen).set labelled 1 "v"
+          let unnamed := ({} : Chosen).set labelled 1 "w"
+          [true, false].all fun columns =>
+            let lines (chosen : Chosen) : List String :=
+              (render labelled chosen columns).splitOn "\n"
+            (lines labelledSet).contains "  - o    An option  the words" &&
+              !(((render labelled labelledSet columns).splitOn "--option=").length > 1) &&
+              faced (draw labelled labelledSet columns) "transient.value" == ["the words"] &&
+              faced (draw labelled labelledSet columns) "transient.argument" == [] &&
+              (lines unnamed).contains "  - o    An option  --option=w" &&
+              faced (draw labelled unnamed columns) "transient.argument" == ["--option="] &&
+              faced (draw labelled unnamed columns) "transient.value" == ["w"] },
+    { name :=
+        "an unset option with a placeholder reads the placeholder in transient.inactive-argument and no --option=, in either layout"
+      run :=
+        pure <|
+          [true, false].all fun columns =>
+            ((render labelled {} columns).splitOn "\n").contains
+                "  - o    An option  nothing typed" &&
+              !(((render labelled {} columns).splitOn "--option=").length > 1) &&
+              faced (draw labelled {} columns) "transient.inactive-argument" ==
+                ["--switch", "nothing typed"] &&
+              faced (draw labelled {} columns) "transient.value" == [] },
+    { name :=
+        "the spans stay well formed and the row count unchanged with words and a placeholder, in either layout, set or not"
+      run :=
+        pure <|
+          let lines (text : String) : Nat :=
+            (text.splitOn "\n").length - 1
+          [({} : Chosen), ({} : Chosen).set labelled 1 "v", ({} : Chosen).set labelled 1 "w"].all
+            fun chosen =>
+            [true, false].all fun columns =>
+              wellFormed (draw labelled chosen columns) &&
+                lines (render labelled chosen columns) == rowCount labelled columns &&
+                rowCount labelled columns == rowCount twoGroups columns }]
 
 end TransientMenuTest
