@@ -1428,7 +1428,8 @@ names a scheme's key:
   (`Editor/Language/IndentUnit.lean`), pure: the shipped default, two
   spaces and a tab two columns wide, and the precedence of the settings,
   each on its own: the buffer's own over its language's entry over
-  config's default over the shipped default;
+  config's default over the shipped default; and a buffer's own setting
+  over its language's resolved indentation (`Override.over`);
 - `grammarAnswerChecks`: the answers recorded for config's declared
   grammars (`Editor/Language/Grammar/Answer.lean`), pure: an answer is
   found only under the generation it was recorded for, and the queries of

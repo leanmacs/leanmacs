@@ -85,4 +85,13 @@ def Language.Indentation.resolve (buffer language config : Language.Indentation.
   { unit := buffer.unit <|> language.unit <|> config.unit |>.getD shipped.unit
     tabWidth := buffer.tabWidth <|> language.tabWidth <|> config.tabWidth |>.getD shipped.tabWidth }
 
+/-- `override`, a buffer's own setting, over `fallback`, the indentation its
+language resolves to with no setting of its own: each setting `override`
+sets, else `fallback`'s. The one rule `Buffer.resolvedIndentation`
+(`Editor/Api.lean`) and the loop's `Loop.Registered.indentationOfBuffer`
+(`Editor/Command/Dispatch.lean`) both put a buffer's own setting first by. -/
+def Language.Indentation.Override.over (override : Language.Indentation.Override)
+    (fallback : Language.Indentation) : Language.Indentation :=
+  { unit := override.unit.getD fallback.unit, tabWidth := override.tabWidth.getD fallback.tabWidth }
+
 end Editor

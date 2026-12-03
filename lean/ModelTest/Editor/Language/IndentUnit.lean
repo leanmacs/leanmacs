@@ -13,7 +13,8 @@ namespace ModelTest
 open Editor
 
 /-- The checks of a buffer's indentation (`Editor/Language/IndentUnit.lean`),
-pure: the shipped default, and the precedence `resolve` takes per setting. -/
+pure: the shipped default, the precedence `resolve` takes per setting, and
+a buffer's own setting over a resolved fallback (`Override.over`). -/
 def indentationChecks : List Check :=
   [{  name :=
         "with no setting anywhere, a buffer is indented by two spaces and draws a tab two columns wide"
@@ -45,6 +46,19 @@ def indentationChecks : List Check :=
           (Language.Indentation.resolve {} { unit := some (.spaces 4) } { tabWidth := some 8 } ==
               { unit := .spaces 4, tabWidth := 8 } &&
             Language.Indentation.resolve { tabWidth := some 3 } { unit := some .tab } {} ==
-              { unit := .tab, tabWidth := 3 }) }]
+              { unit := .tab, tabWidth := 3 }) },
+    { name :=
+        "a buffer's own setting over its language's resolved indentation takes each setting it sets and leaves the other to the fallback"
+      run :=
+        let fallback : Language.Indentation := { unit := .spaces 4, tabWidth := 8 }
+        pure
+          (({} : Language.Indentation.Override).over fallback == fallback &&
+            ({ tabWidth := some 3 } : Language.Indentation.Override).over fallback ==
+              { unit := .spaces 4, tabWidth := 3 } &&
+            ({ unit := some .tab } : Language.Indentation.Override).over fallback ==
+              { unit := .tab, tabWidth := 8 } &&
+            ({ unit := some .tab, tabWidth := some 2 } : Language.Indentation.Override).over
+                fallback ==
+              { unit := .tab, tabWidth := 2 }) }]
 
 end ModelTest

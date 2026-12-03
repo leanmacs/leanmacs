@@ -1186,11 +1186,10 @@ def storeCodec? (name : String) : EditorM (Option (String × StoreCodec)) :=
 
 /-- The indentation of `buffer`: each setting of its own
 (`Buffer.indentation`), else its language's entry's, else config's default,
-else the shipped default (`Language.Indentation.resolve`). -/
-def Buffer.resolvedIndentation (buffer : Buffer) : EditorM Language.Indentation := do
-  let fallback ← indentationOf buffer.language
-  return Language.Indentation.resolve buffer.indentation {}
-      { unit := some fallback.unit, tabWidth := some fallback.tabWidth }
+else the shipped default: its own over its language's
+(`Language.Indentation.Override.over`). -/
+def Buffer.resolvedIndentation (buffer : Buffer) : EditorM Language.Indentation :=
+  return buffer.indentation.over (← indentationOf buffer.language)
 
 /-- The indentation of `target`'s buffer (`Buffer.resolvedIndentation`). -/
 def Target.indentation (target : Target) : EditorM Language.Indentation :=
