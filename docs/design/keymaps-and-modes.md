@@ -47,7 +47,7 @@ registers, undo and dot repeat, on the editor API:
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
 | Evil's fifty motions and their table | `packages/evil/Evil/Motions.lean` |
 | The boundaries of paragraphs, sentences and sections that evil's motions and objects walk, and Vim's cursor steps | `packages/evil/Evil/Boundaries.lean` |
-| Evil's operators (`d`, `c`, `y`, `=`, and the join operators of `J` and `gJ`) and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
+| Evil's operators (`d`, `c`, `y`, `=`, the case operators `gU`, `gu` and `g~`, the shift operators `>` and `<`, the format operators `gq` and `gw`, the filter operator `!`, and the join operators of `J` and `gJ`) and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's `r` and `~` | `packages/evil/Evil/Characters.lean` |
 | Evil's `C-a` and `C-x` | `packages/evil/Evil/Numbers.lean` |
@@ -3159,14 +3159,19 @@ when the phase was planned.
   the indent operator giving up (`Evil.cannotIndent`); what `=` does over
   a motion with indent levels is `evilIndentChecks`'s, and the find,
   search and text-object tables each have `=` rows over a JSON text the
-  model's tree indents. The rows of the case and shift operators, in this
-  table and in the find, search and text-object tables, are derived from
-  `y`'s (`EvilTest.derivedFromYank`): they take exactly the stretch `y`
-  takes, so a case row maps the text `y`'s register holds where `y` left
-  the cursor, and a shift row shifts the rows that text covers by a test
-  rule that holds for indents under one unit, as the situations' are. A
-  derived row that does not hold is a difference to write by hand, never
-  a reason to change the rule.
+  model's tree indents. The rows of the case, shift, format and filter
+  operators, in this table and in the find, search and text-object
+  tables, are derived from `y`'s (`EvilTest.derivedFromYank`): they take
+  exactly the stretch `y` takes, so a case row maps the text `y`'s
+  register holds where `y` left the cursor, or from the cell after the
+  cursor when that text starts with a line break that is not at the
+  cursor (a stretch that starts at a line's end, the cursor resting on
+  the cell before it, as after `g k` to a shorter line), and a shift row
+  shifts the rows that text covers by a test rule that holds for indents
+  under one unit, as the situations' are; a format row refills those rows
+  and a filter row opens the ex line over them. A rule whose premise misstates
+  where the stretch starts is corrected in the rule; a derived row the
+  editor fails is a difference to write by hand.
 - **A sweep beside it** (`ModelTest.operatorSweep`) presses every operator
   key with every motion key, with no count and with a count of 2, from
   every resting position of a few texts: nothing is refused, the cursor
@@ -4412,10 +4417,11 @@ names it ("So a command enters no state: a key does"):
 
 | State | Keymaps, in precedence order | Cursor | Selection | The grammar reads |
 |---|---|---|---|---|
-| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `motions` | Block | Inclusive | |
+| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `foldCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `formatOperators`, `motions` | Block | Inclusive | |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text |
-| `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection |
-| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection |
+| `replace` | `replaceCommands`, `insertCommands` | Underline, evil's `hbar` | Exclusive | Typing is text, and overwrites (`replace-self-insert`) |
+| `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection, and a line-wise text object (`i p`, `a p`) enters `visual-line` (`lineObjectEnters`) |
+| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object that is not line-wise enters `visual` (`objectEnters`) |
 | `minibuffer`, the state of the minibuffer's view | `minibufferCommands` | Bar | Exclusive | Typing is text |
 
 **The scroll keys are in normal state and the two visual states**, and not

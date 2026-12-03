@@ -64,8 +64,8 @@ closing bracket passes over those Vim guesses are quoted, with the cursor
 inside the string and outside it, in a line with an odd number of quotes,
 past an escaped quote, across lines and for each kind, and the walk back
 to the opening one does not, so a single-quoted closing bracket before the
-cursor leaves no block. The case and shift operators' rows are derived from
-`y`'s (`derivedFromYank`). -/
+cursor leaves no block. The case, shift, format and filter operators' rows
+are derived from `y`'s (`derivedFromYank`). -/
 def objectOperatorRows : List OperatorRow :=
   let hand : List OperatorRow :=
     [.rests "foo b|ar baz" "d i w" "foo | baz" (charwise "bar"),
@@ -214,7 +214,7 @@ comma after, before and neither, a pair as an argument, dot repeat over
 tree; and, on the test mode of `jsonPairObjects`, the inside of a function
 and of a class from a cursor on the key, in the node but outside its
 inside. These are `d`, `c`, `y` and `=`'s; `treeObjectOperatorRows` adds
-the case and shift operators'. -/
+the case, shift, format and filter operators'. -/
 def handTreeRows : List OperatorRow :=
   let onTree (row : OperatorRow) : OperatorRow := { row with tree := some jsonTextObjects }
   let onPairs (row : OperatorRow) : OperatorRow := { row with tree := some jsonPairObjects }
@@ -257,8 +257,8 @@ def handTreeRows : List OperatorRow :=
       onPairs
 
 /-- The rows of the syntax tree's text objects under an operator: those
-written by hand (`handTreeRows`), and the case and shift operators',
-derived from `y`'s (`derivedFromYank`) on the same test mode. -/
+written by hand (`handTreeRows`), and the case, shift, format and filter
+operators', derived from `y`'s (`derivedFromYank`) on the same test mode. -/
 def treeObjectOperatorRows : List OperatorRow :=
   handTreeRows ++ derivedFromYank handTreeRows
 
@@ -361,7 +361,7 @@ line, ended by `.`, `!` and `?`, the cursor inside the second. -/
 def sentenceObjectText : String :=
   "One two.  Th|ree four!  Five?"
 
-/-- The rows of the sentence and paragraph objects under each operator, each
+/-- The rows of the sentence and paragraph objects under `d`, `c` and `y`, each
 run through Vim 9.1.1752 headless: `is` and `as` inside a sentence, on the
 white between two, the last sentence with no white after it, which takes
 the white before it, counts, across a line break (where `d` takes whole
@@ -412,7 +412,7 @@ from `y`'s (`derivedFromYank`). -/
 def proseObjectRows : List OperatorRow :=
   handProseRows ++ derivedFromYank handProseRows
 
-/-- The rows of `i<` `a<` (and `i>` `a>`) under each operator, each run
+/-- The rows of `i<` `a<` (and `i>` `a>`) under `d`, `c` and `y`, each run
 through Vim 9.1.1752 headless and evil: Vim's block between `<` and `>`,
 as `i(` takes it. The cursor inside, on the opening and on the closing
 bracket; a count, and a count past the pairs; no pair round the cursor,
@@ -441,7 +441,7 @@ from `y`'s (`derivedFromYank`). -/
 def angleObjectRows : List OperatorRow :=
   handAngleRows ++ derivedFromYank handAngleRows
 
-/-- The rows of `it` and `at` under each operator, each run through Vim
+/-- The rows of `it` and `at` under `d`, `c` and `y`, each run through Vim
 9.1.1752 headless and evil (`evil-select-xml-tag`): the element round the
 cursor, between its tags and with them; a count one level out, and a count
 past the elements, which gives up; the cursor on each part of either tag,

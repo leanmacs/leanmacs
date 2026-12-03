@@ -261,9 +261,10 @@ so what they leave follows from what `y` left:
   (`Evil.filterRange`). The echo area says nothing: the ex line opened
   over what the motion said, as a search's wrap warning.
 
-The register is as it was, and the echo area says what `y`'s did. A
-derived row that does not hold is a real difference, written by hand in
-its place, never by changing this rule. -/
+The register is as it was, and the echo area says what `y`'s did. A rule
+whose premise misstates where the stretch starts, as the cursor resting
+on the cell before a line break does, is corrected here; a derived row the
+editor fails is a real difference, written by hand in its place. -/
 def OperatorRow.derived (key : String) (derivation : Derivation) (row : OperatorRow) :
     Option OperatorRow := do
   let tokens := row.keys.splitOn " "
