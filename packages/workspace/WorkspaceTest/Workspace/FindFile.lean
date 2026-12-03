@@ -205,6 +205,26 @@ def unfiltered (driver : TestDriver) : TestDriver :=
                     script.command.directory == filter.directory &&
                     script.command.arguments.pop == filter.arguments) } } }
 
+/-- The finder checks' driver with `/w/src/w.lean` opened and then
+`/m/src/a.txt` in view 0, so `/w` is a workspace the table knows and the
+asking window shows `a.txt`. -/
+def inM (driver : TestDriver) : TestDriver :=
+  settledAfter (settledAfter driver "C-o w") "C-o m"
+
+/-- `driver` once `find-file-in-workspace` has run at `/w` with no typed
+text and `openIn`, and drained. -/
+def placedAsk (driver : TestDriver) (openIn : Workspace.OpenIn) : TestDriver :=
+  drained
+    (driver.stepped
+        (driver.loop.invoke driver.handed
+          { command := Workspace.FindFile.name
+            arguments :=
+              (Location.local "/w").arguments ++ Workspace.FindFile.placedArguments "" openIn })).1
+
+/-- The name of the buffer the window of `view` shows in `driver`. -/
+def shownIn (driver : TestDriver) (view : ViewId) : Option String :=
+  (showing driver view).map (·.buffer.name)
+
 end FindFileTest
 
 open FindFileTest in
@@ -308,6 +328,94 @@ def findFileChecks : List Check :=
                 accepted.loop.state.prompt.isNone &&
                 accepted.pending.any (·.name == Opener.loadJob) &&
                 (heldFile settled).map (·.path) == some "/w/src/w.lean" },
+      { name :=
+          "the placement travels after the typed text, which is then always present: here keeps the form of the typed text alone, tab is the text, empty or not, then tab"
+        run :=
+          pure <|
+            Workspace.FindFile.placedArguments "" .here == [] &&
+              Workspace.FindFile.placedArguments "b" .here == [.str "b"] &&
+              Workspace.FindFile.placedArguments "" .tab == [.str "", .str "tab"] &&
+              Workspace.FindFile.placedArguments "b" .splitVertically ==
+                [.str "b", .str "split-vertically"] &&
+              Workspace.FindFile.typedOf (Workspace.FindFile.placedArguments "b" .split) == "b" &&
+              Workspace.FindFile.openInOf (Workspace.FindFile.placedArguments "b" .split) ==
+                some .split &&
+              Workspace.FindFile.openInOf [.str "b"] == some .here &&
+              Workspace.FindFile.openInOf [] == some .here },
+      { name :=
+          "project-switching phase 4, criterion 1 on the models: the finder at /w with the placement tab, asked from a window showing a.txt, opens its prompt and makes no tab; its continuation carries tab and the label r@feature; the file accepted opens in a new tab after the first, named r@feature and focused, while the first tab still shows a.txt"
+        run := do
+          let some driver := driver | return false
+          let start := inM driver
+          let asked := placedAsk start .tab
+          let accepted := drainedAfter asked "C-o j C-o y"
+          let tabs := accepted.loop.state.frame.tabs
+          let focused := accepted.loop.state.frame.focused
+          saw
+              (labelOf asked == some "Find file in r@feature: " &&
+                asked.loop.state.frame.tabs.size == 1 &&
+                (asked.loop.state.prompt.map (·.continuation.arguments)) ==
+                  some [.bool true, .str "/w", .str "tab", .str "r@feature"] &&
+                accepted.loop.state.prompt.isNone &&
+                tabs.size == 2 &&
+                (tabs[1]?.map (·.name)) == some (some "r@feature") &&
+                accepted.loop.state.frame.tabOf? focused == some 1 &&
+                shownIn accepted focused == some "w.lean" &&
+                (tabs[0]?.map (·.windows)) == some start.loop.state.frame.windows &&
+                shownIn accepted ⟨0⟩ == some "a.txt")
+              s!"tabs={repr tabs} focused={repr focused} echo={accepted.loop.state.echo}" },
+      { name :=
+          "project-switching phase 4, criterion 2 on the models: the finder at /w with the placement split, or split-vertically, makes no window when it asks; the file accepted opens in a new window split from the asking one, focused, while the asking window still shows a.txt"
+        run := do
+          let some driver := driver | return false
+          let start := inM driver
+          let splits (openIn : Workspace.OpenIn) : Bool :=
+            let asked := placedAsk start openIn
+            let accepted := drainedAfter asked "C-o j C-o y"
+            let frame := accepted.loop.state.frame
+            asked.loop.state.frame.windows == start.loop.state.frame.windows &&
+              accepted.loop.state.prompt.isNone &&
+              frame.tabs.size == 1 &&
+              frame.windows.size == 2 &&
+              frame.focused != ⟨0⟩ &&
+              frame.windows.contains frame.focused &&
+              shownIn accepted frame.focused == some "w.lean" &&
+              shownIn accepted ⟨0⟩ == some "a.txt"
+          saw (splits .split && splits .splitVertically) "a split placement opened elsewhere" },
+      { name :=
+          "project-switching phase 4, criterion 3 on the models: cancelling the finder asked with tab or split, or accepting it blank, leaves the tabs, the windows and the focus as they were"
+        run := do
+          let some driver := driver | return false
+          let start := inM driver
+          let unchanged (cancels : Bool) (openIn : Workspace.OpenIn) : Bool :=
+            let asked := placedAsk start openIn
+            let ended :=
+              if cancels then
+                drained (asked.stepped (asked.loop.invoke asked.handed { command := "cancel" })).1
+              else drainedAfter asked "C-o y"
+            ended.loop.state.prompt.isNone &&
+              ended.loop.state.frame.tabs == start.loop.state.frame.tabs &&
+              ended.loop.state.frame.focused == start.loop.state.frame.focused
+          saw
+              ([Workspace.OpenIn.tab, .split, .splitVertically].all fun openIn =>
+                unchanged true openIn && unchanged false openIn)
+              "a placed finder left the layout changed" },
+      { name :=
+          "the finder given a word after the typed text that names no placement says so and opens no prompt"
+        run := do
+          let some driver := driver | return false
+          let start := inM driver
+          let refused :=
+            drained
+              (start.stepped
+                  (start.loop.invoke start.handed
+                    { command := Workspace.FindFile.name
+                      arguments :=
+                        (Location.local "/w").arguments ++ [.str "", .str "sideways"] })).1
+          return refused.loop.state.prompt.isNone &&
+              refused.loop.state.echo == Workspace.FindFile.badPlacement [.str "sideways"] &&
+              refused.loop.state.echo ==
+                "find-file-in-workspace: sideways is no placement: here, tab, split or split-vertically" },
       { name :=
           "criterion 4 on the models: the accepted file is opened through the name open-file, so a command registered in its place, as config's would be, is handed the path under the root"
         run :=

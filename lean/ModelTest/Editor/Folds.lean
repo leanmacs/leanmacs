@@ -20,16 +20,18 @@ import ModelTest.Support.Inside
 /-!
 # Model tests: `Editor/Folds.lean`
 
-The model tests of `Editor/Folds.lean`: `foldToggleChecks` and
-`foldRegenerateChecks`, on a hosted driver over a test package whose
-`setup` is the core's `Folds.setup`, so `fold-toggle` and the folds mode are
+The model tests of `Editor/Folds.lean`: `foldToggleChecks`,
+`foldOpenCloseChecks` and `foldRegenerateChecks`, on a hosted driver over a test package whose
+`setup` is the core's `Folds.setup`, so the fold commands and the folds mode are
 registered as the package `fold-commands` registers them, with the commands
 of the checks: `fill` makes the buffer `sections` of `foldText` with
 `foldRanges` declared and its major mode `sections`, which fills `toggle`
 with `section-toggle` (it says `toggled`), and shows it; `fill-bare` makes
 the buffer `bare` of the same text and ranges and no mode; `fill-self`
 makes the buffer `self` of the same text and ranges and its major mode
-`self-toggle`, which fills `toggle` with `fold-toggle` itself; `fill-two` and
+`self-toggle`, which fills `toggle` with `fold-toggle` itself; `fill-none`
+makes the buffer `none` of the same text with no foldable range and no
+mode; `fill-two` and
 `regenerate` declare and redeclare the ranges of the regeneration check;
 and `at` puts the cursor at the byte its argument names. The active keymaps
 are the registry's (`Config.Registry.activeMaps`), so the `toggle` role's
@@ -98,6 +100,7 @@ def foldsTestPackage : Package :=
       commandWith "fill" (fillFolded "sections" foldText foldRanges (some foldSections.name))
       commandWith "fill-bare" (fillFolded "bare" foldText foldRanges none)
       commandWith "fill-self" (fillFolded "self" foldText foldRanges (some foldSelfToggle.name))
+      commandWith "fill-none" (fillFolded "none" foldText #[] none)
       commandWith "fill-two"
           (fillFolded "two" foldTwoText
             #[{ start := 2, stop := 4, key := "a", text := "[a]", folded := true },
@@ -244,6 +247,134 @@ def foldToggleChecks : List Check :=
                     foldStates (foldToggled off) ==
                       some (foldRanges.toList.map fun range => (range.key, range.folded))
                 else false }]
+
+/-- The fold checks' driver once `fill` (or `fill`'s `name`) has shown its
+buffer, the cursor is at the byte `offset` and each command of `names` has
+run in turn. -/
+def foldRanAt (offset : Nat) (names : List String) (fill : String := "fill") : Option TestDriver :=
+  (foldAt offset fill).map fun driver => names.foldl foldRan driver
+
+/-- Whether the range `key` of view 0's buffer in `driver` is folded. -/
+def foldStateOf (driver : TestDriver) (key : String) : Option Bool :=
+  (foldStates driver).bind (·.lookup key)
+
+/-- The checks of `fold-open`, `fold-close`, `fold-open-all` and
+`fold-close-all` (`Editor/Folds.lean`, "Opening and closing" and "Off every
+foldable range"), on the fold checks' driver in the buffer `sections`,
+`none` for the buffer with no foldable range. -/
+def foldOpenCloseChecks : List Check :=
+  [{  name :=
+        "close on an unfolded range folds it and puts the cursor at its start, and open unfolds it with the cursor staying, the text and revision unchanged"
+      run :=
+        pure <|
+          match foldAt 13, foldRanAt 13 [Folds.closeName],
+            foldRanAt 13 [Folds.closeName, Folds.openName] with
+          | some driver, some closed, some opened =>
+            foldStateOf closed "open" == some true && foldHead closed == some 12 &&
+              sceneFoldTexts closed == some ["[outer]", "[open]", "[shut]"] &&
+              foldStateOf opened "open" == some false &&
+              foldHead opened == some 12 &&
+              sceneFoldTexts opened == some ["[outer]", "[shut]"] &&
+              foldTextNow closed == foldTextNow driver &&
+              foldTextNow opened == foldTextNow driver
+          | _, _, _ => false },
+    { name :=
+        "on nested folded ranges open unfolds the outer, then the inner; close then folds the inner, then the outer, each putting the cursor at its start, and once the outer is folded close does nothing and says nothing"
+      run :=
+        pure <|
+          let o := Folds.openName
+          let c := Folds.closeName
+          match foldRanAt 7 [o], foldRanAt 7 [o, o], foldRanAt 7 [o, o, c],
+            foldRanAt 7 [o, o, c, c], foldRanAt 7 [o, o, c, c, c] with
+          | some once, some twice, some inner, some outer, some again =>
+            (foldStates once).map (·.take 2) == some [("outer", false), ("inner", true)] &&
+              sceneFoldTexts once == some ["[inner]", "[shut]"] &&
+              (foldStates twice).map (·.take 2) == some [("outer", false), ("inner", false)] &&
+              sceneFoldTexts twice == some ["[shut]"] &&
+              (foldStates inner).map (·.take 2) == some [("outer", false), ("inner", true)] &&
+              foldHead inner == some 6 &&
+              (foldStates outer).map (·.take 2) == some [("outer", true), ("inner", true)] &&
+              foldHead outer == some 3 &&
+              foldStates again == foldStates outer &&
+              foldHead again == some 3 &&
+              again.loop.state.echo == outer.loop.state.echo
+          | _, _, _, _, _ => false },
+    { name :=
+        "a count is ignored: on nested folded ranges open and close given a count act once, as with none"
+      run :=
+        pure <|
+          let counted (names : List String) :=
+            (foldAt 7).map fun driver =>
+              names.foldl (fun driver name => foldRan driver name [.nat 3]) driver
+          let o := Folds.openName
+          let c := Folds.closeName
+          [[o], [o, o, c]].all fun names =>
+            match counted names, foldRanAt 7 names with
+            | some withCount, some without =>
+              foldStates withCount == foldStates without && foldHead withCount == foldHead without
+            | _, _ => false },
+    { name := "open with the cursor on a byte inside a folded range unfolds it"
+      run := pure <| ((foldRanAt 10 [Folds.openName]).bind (foldStateOf · "outer")) == some false },
+    { name :=
+        "open with every range at the cursor unfolded, and close with the outermost folded, change nothing and say nothing"
+      run :=
+        pure <|
+          match foldAt 13, foldRanAt 13 [Folds.openName], foldAt 7,
+            foldRanAt 7 [Folds.closeName] with
+          | some at13, some opened, some at7, some closed =>
+            foldStates opened == foldStates at13 && foldHead opened == some 13 &&
+              opened.loop.state.echo == at13.loop.state.echo &&
+              foldStates closed == foldStates at7 &&
+              foldHead closed == some 7 &&
+              closed.loop.state.echo == at7.loop.state.echo
+          | _, _, _, _ => false },
+    { name :=
+        "off every foldable range open and close say there is no fold at the cursor and do not run the command the buffer's own mode fills toggle with"
+      run :=
+        pure <|
+          let unchanged := some (foldRanges.toList.map fun range => (range.key, range.folded))
+          match foldRanAt 0 [Folds.openName], foldRanAt 0 [Folds.closeName] with
+          | some opened, some closed =>
+            opened.loop.state.echo == "fold-open: no fold at the cursor" &&
+              closed.loop.state.echo == "fold-close: no fold at the cursor" &&
+              foldStates opened == unchanged &&
+              foldStates closed == unchanged
+          | _, _ => false },
+    { name :=
+        "close-all folds every range and puts the cursor at the start of the shown fold that holds it, the outermost, and leaves a cursor no fold holds where it is"
+      run :=
+        pure <|
+          let allFolded := some (foldRanges.toList.map fun range => (range.key, true))
+          match foldRanAt 13 [Folds.closeAllName], foldRanAt 19 [Folds.closeAllName],
+            foldRanAt 7 [Folds.openAllName, Folds.closeAllName] with
+          | some at13, some at19, some at7 =>
+            foldStates at13 == allFolded && foldHead at13 == some 12 &&
+              sceneFoldTexts at13 == some ["[outer]", "[open]", "[shut]"] &&
+              foldStates at19 == allFolded &&
+              foldHead at19 == some 19 &&
+              foldStates at7 == allFolded &&
+              foldHead at7 == some 3
+          | _, _, _ => false },
+    { name :=
+        "open-all unfolds every range, no fold left in the scene, the cursor, text and revision unchanged"
+      run :=
+        pure <|
+          match foldAt 7, foldRanAt 7 [Folds.openAllName] with
+          | some driver, some opened =>
+            foldStates opened == some (foldRanges.toList.map fun range => (range.key, false)) &&
+              sceneFoldTexts opened == some [] &&
+              foldHead opened == some 7 &&
+              foldTextNow opened == foldTextNow driver
+          | _, _ => false },
+    { name :=
+        "in a buffer with no foldable range open-all and close-all say there is no fold in the buffer, and open and close that there is no fold at the cursor"
+      run :=
+        pure <|
+          let said (name : String) := (foldRanAt 4 [name] "fill-none").map (·.loop.state.echo)
+          said Folds.openAllName == some "fold-open-all: no fold in the buffer" &&
+            said Folds.closeAllName == some "fold-close-all: no fold in the buffer" &&
+            said Folds.openName == some "fold-open: no fold at the cursor" &&
+            said Folds.closeName == some "fold-close: no fold at the cursor" }]
 
 /-- The checks of declaring a buffer's foldable ranges again
 (`Editor/Fold.lean`, "Declaring again keeps the toggles"), on the fold

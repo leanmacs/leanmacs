@@ -1197,7 +1197,11 @@ files feature registers and works it (`Files.checkWork`,
   view showed it, which covers a switch, a closed buffer's fallback and an
   open of a path that is open; and when it is modified now, was open and
   was not, its first edit. A buffer opened this step is not due: its stamp
-  is a moment old. All that are due go in one `check-files` start, handed
+  is a moment old. A new file's buffer, with no stamp (`Buffer.File.stamp`,
+  `Editor/State.lean`), is never due: there is nothing on disk to compare
+  yet. It is checked from its first save, which gives it a stamp; until
+  then that save, which expects no file there, catches a file that
+  appeared. All that are due go in one `check-files` start, handed
   back with the step's other starts, and only where that job is
   registered, so a host not handed the `files` package checks nothing.
 - **What the check does.** Its command (`Files.checked`) is made of state
@@ -1245,8 +1249,11 @@ auto-reload is on.** A config's own jobs may still watch, as a plugin would.
   setting (`RegistryRequest.autoReload`), which the dispatcher answers.
 - **The reconciler** (`Loop.reconcile`, after each publish, in
   `Loop.fileJobs`) keeps `EditorState.following` in step with what is
-  wanted: every open file buffer with no save in flight, while the mode is
-  on and `follow-file` is registered, and nothing otherwise. A buffer
+  wanted: every open file buffer with no save in flight and with a stamp,
+  while the mode is on and `follow-file` is registered, and nothing
+  otherwise. A new file's buffer, with no stamp, is followed from its first
+  save; until then that save, which expects no file there, catches a file
+  that appeared. A buffer
   wanted and not followed gets a `follow-file` start (`FileJobs.followJob`,
   its order `FileJobs.FollowOrder`) of the key
   `follow <buffer>` (`JobStart.key`); one followed and no longer wanted (the
@@ -3726,7 +3733,8 @@ def seenOf (state : EditorState) : Seen :=
 
 /-- The files of `state` that are due a check, `seen` being what the last
 publish saw ("Files that changed on disk", in the module docs): every file
-buffer with no save in flight, when the frame gained the keyboard focus;
+buffer with a stamp and no save in flight, when the frame gained the
+keyboard focus;
 otherwise one shown now that was open and shown by no view then, and one
 modified now that was open and unmodified then. A buffer opened since is
 not due: its stamp is a moment old. -/
@@ -3736,52 +3744,56 @@ def dueChecks (seen : Seen) (state : EditorState) : Array FileJobs.Checked :=
   now.present.filterMap fun id => do
     let buffer ← state.buffer? id
     let file ← buffer.file
+    -- A new file has nothing on disk to compare yet: its first save gives
+    -- it a stamp, and expects no file, which catches one that appears.
+    let stamp ← file.stamp
     if file.saving.isSome then
       none
     let switched := now.shown.contains id && !seen.shown.contains id
     let edited := now.modified.contains id && !seen.modified.contains id
     if gained || (seen.present.contains id && (switched || edited)) then
-      some { buffer := id, path := file.path, stamp := file.stamp }
+      some { buffer := id, path := file.path, stamp }
     else
       none
 
 /-- The reconciler of auto-reload ("Auto-reload", in the module docs): the
 state with what it follows brought in step with what it should follow, the
 follow jobs to start, and the keys of those to cancel. It wants every open
-file buffer with no save in flight while auto-reload is in effect and
+file buffer with a stamp and no save in flight while auto-reload is in effect and
 `follow-file` is registered, and nothing otherwise. A refused entry stays,
 and is not armed again, while it is wanted. -/
 def reconcile (state : EditorState) (keys : Keys scheme) :
     EditorState × Array JobStart × Array String :=
   let on :=
     state.autoReload.getD keys.registered.autoReload && keys.registered.jobs FileJobs.followJob
-  let wanted : Array (BufferId × Buffer.File) :=
+  let wanted : Array (BufferId × Buffer.File × File.Stamp) :=
     if on then
       (seenOf state).present.filterMap fun id => do
         let file ← (← state.buffer? id).file
+        -- A new file is followed once its first save gives it a stamp.
+        let stamp ← file.stamp
         if file.saving.isSome then
           none
         else
-          some (id, file)
+          some (id, file, stamp)
     else #[]
   let wants (entry : Following) : Bool :=
-    wanted.any fun (id, file) =>
-      id == entry.buffer && file.path == entry.path && file.stamp == entry.stamp
+    wanted.any fun (id, file, stamp) =>
+      id == entry.buffer && file.path == entry.path && stamp == entry.stamp
   let kept := state.following.filter wants
   let cancels := (state.following.filter (!wants ·)).map (Following.keyOf ·.buffer)
   let arming := wanted.filter fun (id, _) => !kept.any (·.buffer == id)
   let starts : Array JobStart :=
-    arming.map fun (id, file) =>
+    arming.map fun (id, file, stamp) =>
       { name := FileJobs.followJob
         arguments :=
           FileJobs.FollowOrder.arguments
-            { buffer := id, path := file.path, stamp := file.stamp
-              expected := (file.changed.map (·.found)).getD (some file.stamp) }
+            { buffer := id, path := file.path, stamp
+              expected := (file.changed.map (·.found)).getD (some stamp) }
         key := some (Following.keyOf id) }
   ({ state with
       following :=
-        kept ++
-          arming.map fun (id, file) => { buffer := id, path := file.path, stamp := file.stamp } },
+        kept ++ arming.map fun (id, file, stamp) => { buffer := id, path := file.path, stamp } },
     starts, cancels)
 
 /-- The loop after a publish, with what it saw kept, the jobs it starts and

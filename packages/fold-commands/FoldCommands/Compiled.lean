@@ -21,7 +21,7 @@ Pinned by `FoldCommandsTest.foldCommandsChecks`.
 
 namespace Editor.FoldCommands
 
-/-- The package `fold-commands`: `fold-toggle` and the folds mode. -/
+/-- The package `fold-commands`: the fold commands and the folds mode. -/
 def package : Package :=
   { name := "fold-commands", setup }
 

@@ -782,6 +782,49 @@ def restoreChecks : List Check :=
                 (gone.loop.state.echo.splitOn s!"see {reportName}").length == 2
             | _, _ => false },
     { name :=
+        "a new file's buffer with unsaved text is restored holding its path with no stamp, its text and modified, not marked changed, with nothing written at its path, and the restore asks no stat of it"
+      run :=
+        pure <|
+          let path := root / "new.txt"
+          match first with
+          | none => false
+          | some begun =>
+            let edited := drained (keysFed (opened begun "new.txt") (typing "x"))
+            let stats : Option (List Argument) := do
+              let fresh ← restoreDriver (some edited.jobs.files)
+              let started :=
+                fresh.started #[{ name := restoreJob, arguments := [.str stateDirectory.toString] }]
+              let job ← started.pending[0]?
+              let stepped ← (started.finish job.id).2
+              let files ← stepped.starts.find? (·.name == filesJob)
+              return files.arguments
+            match second edited with
+            | none => false
+            | some again =>
+              let buffer := bufferNamed again "new.txt"
+              (buffer.bind (·.file)) == some { path, stamp := none } &&
+                textNamed again "new.txt" == some "x" &&
+                (buffer.map (·.isModified)) == some true &&
+                bytesAt again path == none &&
+                (stats.map fun arguments => arguments.contains (.str path.toString)) ==
+                  some false },
+    { name :=
+        "an index entry of a new file's buffer with no journal, unedited, is neither reopened nor reported"
+      run :=
+        pure <|
+          match first with
+          | none => false
+          | some begun =>
+            let both := drained (keysFed (opened (opened begun "new.txt") "a.txt") "<Delete>")
+            match second both with
+            | none => false
+            | some again =>
+              (indexOf both 1).any
+                  (·.buffers.any fun buffer =>
+                    buffer.file == some { path := (root / "new.txt").toString }) &&
+                (bufferNamed again "new.txt").isNone &&
+                ((reportOf again).splitOn "new.txt").length == 1 },
+    { name :=
         "journals of a run with no index are restored, a journal with no header as a buffer with no file, and two buffers of one name each get one"
       run :=
         pure <|

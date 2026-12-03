@@ -1,6 +1,7 @@
 import Editor.Api
 import Editor.Text.Word
 import Editor.Vocabulary
+import Evil.Boundaries
 import Evil.Marks
 
 /-!
@@ -8,7 +9,8 @@ import Evil.Marks
 
 Vim's motions as vocabulary entries (`Editor/Vocabulary.lean`), each
 composed from the text port's motion primitives (`Editor/Text.lean`), with
-the display's move query where a column is the display's (`down`, `up`), and
+the display's move query where a column is the display's (`down`, `up`), the
+rows of the view where a motion goes to one (`windowLine`, `visualLine`), and
 the table the move command looks names up in (`motions`). The names are the
 ones the Vim scheme's default tables bind keys to
 (`Evil/Vim/Default.lean`): a name is changed in its row there
@@ -35,12 +37,23 @@ means, and what a motion does when it cannot go the whole way, is Vim's
 | `line-first-non-blank` | `lineFirstNonBlank` | Ignored, as Vim documents |
 | `line-end` | `rowsDown (count - 1)`, then `lineEnd` | The end of the line `count - 1` lines below. With fewer lines below it goes to the last line's end. On the last line with a count above 1 it does not move, which is Vim's failed motion |
 | `first-line`, `last-line` | `offsetOf` of the row's start, then `lineFirstNonBlank` | The line number, from 1, stopped at the last line. With none: the first line, and the last |
+| `word-end-backward`, `bigword-end-backward` | `previousWordEnd` of a word or a WORD | Repeats. Stops when the position no longer changes |
+| `line-last-non-blank` | The line `line-end` goes to (`lineBelow`), then the last of its cells (`lineCells`) that is not a blank, or the line's start | As `line-end` |
+| `next-line-first-non-blank`, `previous-line-first-non-blank` | `Fold.stepRows` down or up, as `down` and `up` step rows, then `lineFirstNonBlank`, or a fold's start on a line that starts a shown fold (`firstNonBlankAway`) | Lines, a folded range one line. Stops at the last line and at the first |
+| `lines-first-non-blank` | The same, `count - 1` rows down | This line with no count |
+| `to-column` | `rowsDown 0 (count - 1)` | The column, in cells, from 1: the line's first with no count, where its content ends past it |
 | `find-forward`, `find-backward`, `till-forward`, `till-backward` | The line's cells (`lineCells`: `slice` from `lineStart` to `lineEnd`), walked from the cursor (`foundIn`) | The `count`th occurrence of the character the argument names. A till stops one cell short, and with the character beside the cursor it does not move |
 | `find-again`, `find-again-reverse` | The last find (`EditorState.lastFind`), and for the second in the other direction | As the find it runs; a till with a count of 1 passes over the character beside the cursor (Vim's `cpo` without `;`) |
 | `search-forward`, `search-backward` | The text port's `search` of the pattern the argument names, or the last search's when it is empty or absent | The `count`th match, each step from the last. Every step must find one |
 | `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`), in its direction and in the other | As above |
 | `word-search-forward`, `word-search-backward` | The same, of the word under the cursor as a whole word (`starWord`, `starPattern`), from the word's start | As above |
 | `matching-bracket` | The first bracket of the line at or after the cursor (`lineCells`), then the text port's `unmatched` walk to its partner, counting only brackets of its escapedness | With a count, Vim's `N%`: the first non-blank of the line `(N * lines + 99) / 100`. A count above 100 fails |
+| `paragraph-forward`, `paragraph-backward` | `findPar` (`Evil/Boundaries.lean`): to the start of the next or previous blank row after a row that is not blank, or on the last line to where its content ends | Repeats. A count past the text stops at its end or start, and does not fail |
+| `sentence-forward`, `sentence-backward` | `findSent` (`Evil/Boundaries.lean`): to the start of the next sentence, or of this one or the one before | As above |
+| `section-forward`, `section-backward` | `findPar` over sections, rows whose first cell is `{`, then `lineFirstNonBlank` of the row it stops on | As above |
+| `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor (`Area.rows` through `Target.onArea`), less the empty row after a final line feed (`windowRows`), then `lineFirstNonBlank` of the row's line, not above the first row shown, or a fold's start (`rowTarget`) | `H` and `L`: rows from the top and from the bottom, stopped at the rows shown and kept the margin in force from the edges, and a cursor its line would put inside the top margin moved to the next line that starts below it, or the row's start. `M` ignores the count |
+| `next-visual-line`, `previous-visual-line` | `Display.linesFrom` over the view's area, at its width, aiming for the wanted column's x; `down` and `up`'s target where the view is not laid out or shows no row | Display rows, a shown fold one row. Stops at the last row and at the first |
+| `fold-next`, `fold-previous` | The buffer's foldable ranges (`BufferId.foldsCovered`), then `Fold.nextStart` or `Fold.previousEnd` from the head's row, then that row's start: a closed fold is one, the ranges inside it skipped, and the previous fold's end on a closed fold is its placeholder | Repeats. A count past the last fold stops at the last one found |
 
 What each says of itself for an operator (`Editor/Vocabulary.lean`,
 "Motions"; what an operator then takes is `Evil/Operators.lean`):
@@ -56,12 +69,30 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
 | `line-first-non-blank` | exclusive | On a line of blanks only, the line's last blank | Never |
 | `line-end` | inclusive | | With a count above 1 on the last line |
 | `first-line`, `last-line` | lines | | Never |
+| `word-end-backward`, `bigword-end-backward` | inclusive | | Where it starts at offset 0, as evil's does |
+| `line-last-non-blank` | inclusive | | With a count above 1 on the last line |
+| `next-line-first-non-blank`, `previous-line-first-non-blank` | lines | | On the last line, and on the first, a fold that reaches either counting as that line |
+| `lines-first-non-blank` | lines | | With a count above 1 on the last line |
+| `to-column` | exclusive | | Never |
 | `find-forward`, `till-forward` | inclusive | | With fewer occurrences in the line than the count, and with no argument: where it starts |
 | `find-backward`, `till-backward` | exclusive | | The same |
 | `find-again`, `find-again-reverse` | that of the find it runs: inclusive forward, exclusive back | | As the find it runs, and with no last find |
 | The six searches | exclusive | | With no match (`E486`), a pattern the syntax refuses (its sentence), no last search to repeat (`E35`), and for `*` and `#` no word in the line (`E348`): where it starts, saying why |
 | `matching-bracket` | inclusive | With a count, the line it goes to, as whole lines | With no bracket on the line at or after the cursor, with no partner, and with a count above 100: where it starts, saying nothing |
+| `paragraph-forward`, `sentence-forward` | exclusive | | On the last line at or past its last cell (`boundaryStuck`, evil's `evil-signal-at-bob-or-eob`): where it starts, saying nothing |
+| `paragraph-backward`, `sentence-backward` | exclusive | | At offset 0: where it starts, saying nothing |
+| `section-forward`, `section-backward` | exclusive | The start of the row `findPar` stops on, or where the last line's content ends, not its first non-blank (`sectionTaken`) | As the paragraph motions of its direction |
+| `window-top`, `window-middle`, `window-bottom` | lines | | In a view that is not laid out, and in one that shows no row: where it starts, saying nothing |
+| `next-visual-line`, `previous-visual-line` | exclusive | | On the last display row, and on the first, the empty row after a final line feed no row. A count past the text stops there and does not fail |
+| `fold-next`, `fold-previous` | exclusive | | With no fold after (or before) the head's row, and in a buffer with no foldable range: where it starts, saying nothing |
 
+- **The jump motions** (`Vocabulary.Motion.jumps`, Vim's `jump-motions`):
+  `first-line`, `last-line`, the six searches, `matching-bracket`, the
+  two marks, the six by paragraphs, sentences and sections, and the three
+  to a row of the view. `fold-next` and `fold-previous` are no jumps, a
+  recorded departure from Vim's `zj` and `zk`, which set the previous
+  context mark: a jump unfolds a folded range it lands in, and these step
+  over a closed fold as one.
 - **The last line** (`lastLine`) is the last row a cursor may rest in
   outside insert state: the row before the empty last row of a text that
   ends in a line feed, and the last row otherwise.
@@ -97,6 +128,31 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
   - **A cursor on a tab counts at the tab's first column**, where Vim's
     counts at its last: the x the display answers for a position is where
     its character starts. A recorded departure.
+  - **`next-visual-line` and `previous-visual-line` ask the same query at
+    the view's width** (`visualLine`), so the x they aim for and keep is
+    one of the display row, counted from the row's start. They aim for the
+    column they are handed when it is a goal, and for the cursor's own x
+    when they are handed the line's end or none, and keep the x the display
+    passed back. The column is one for all four, so on a wrapped line `j`
+    after `g j` aims for an x of the line that `g j` counted from its row's
+    start: a recorded departure, where Vim keeps `curswant` across them.
+- **The rows of the view.** `window-top`, `window-middle`,
+  `window-bottom`, `next-visual-line` and `previous-visual-line` read the
+  view they are made in (`Vocabulary.From.view`) through its area
+  (`Target.onArea`, `onView`), so they are the motions that depend on the
+  view's rectangle, its scroll anchor and its folds; every other motion
+  reads only the text and the buffer. Vim's `H`, `M` and `L` (evil's
+  `evil-window-top`, `-middle`, `-bottom`): a shown fold is one row and a
+  wrapped line as many rows as it wraps to; the row is no nearer an edge
+  than the scroll margin in force (`Scroll.inForce`), except at the text's
+  start and end, so the follow before the next scene keeps the anchor, as
+  evil respects `scroll-margin` and Vim `scrolloff`, also under an
+  operator, where Vim drops it (a recorded departure); the cursor goes to
+  the first non-blank of the row's line, Vim's `startofline` (a recorded
+  departure from evil and Neovim, which keep the column), and keeps no
+  wanted column. As every jump that lands in a folded range, one onto a
+  fold's placeholder unfolds it, which Vim's does not (a recorded
+  departure). `g j` and `g k` move by display rows (`visualLine`).
 - **A find hands back the find it made** (`Vocabulary.To.find`), also
   when it fails, for its caller to keep as the last find; `;` and `,` read
   it from the editor state (`editorState`) and hand back none, so the last
@@ -125,6 +181,12 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
   beyond it, which is recorded and pinned with the text port and not here.
 - **Where there is no word further on**, the raw target is the text's end,
   which an operator wants; the cursor then rests on the last character.
+- **`to-column` departs from Vim and from evil**, recorded in
+  `docs/design/keymaps-and-modes.md` ("Motions as built"): it counts
+  cells, so a tab or a wide character is one column, where Vim counts
+  screen columns; it keeps no wanted column, where Vim keeps the column;
+  and it counts from 1, as Vim's `[count]|` does, where evil's
+  `evil-goto-column` counts from 0.
 - **A count is bounded by the text.** A motion that repeats stops when it
   can go no further, and each turn is a request of the text port, which
   the interrupt guards, so a count far past a large text can be stopped.
@@ -264,19 +326,42 @@ def bigwordBackward : Vocabulary.Motion :=
 def bigwordEnd : Vocabulary.Motion :=
   repeating "bigword-end" (.nextWordEnd .bigWord) .inclusive
 
-/-- The last line of `text`, as a row: the last row a cursor may rest in
-outside insert state, the row of its last line (`TextId.lineCount`). A text
-that ends in a line feed has an empty last row with no cell, which is no
-line: the last line is then the row before it. It is row 0 for the empty
-text and for a text that is one line feed. -/
-def lastLine (text : TextId) : TextM Nat :=
-  return (← text.lineCount) - 1
+/-- The motion called `name` back to the end of the word of `kind` before,
+`count` times, 1 with no count, and no further than the text's start: the
+primitive answers 0 where there is no such end before. An empty line is a
+word, so it stops there, and a line of blanks only holds none. An operator
+takes the cell at the cursor too. It has failed when it starts at the
+text's start, as evil's `evil-backward-word-end` does; one that comes to
+the text's start with steps left over has not. -/
+def endBackward (name : String) (kind : WordKind) : Vocabulary.Motion :=
+  { name
+    reach := .inclusive
+    target := fun text origin => do
+      let step : Motion := .previousWordEnd kind
+      let head ← stepped text step (origin.count.getD 1) (fun _ => false) origin.head
+      return { head, failed := origin.head == 0 } }
+
+/-- Back to the end of the word before, Vim's `ge`. -/
+def wordEndBackward : Vocabulary.Motion :=
+  endBackward "word-end-backward" .word
+
+/-- Back to the end of the WORD before, Vim's `gE`. -/
+def bigwordEndBackward : Vocabulary.Motion :=
+  endBackward "bigword-end-backward" .bigWord
 
 /-- To the line's start, whatever the count: a `0` typed after a digit is
 part of a count, so none is ever given. -/
 def lineStart : Vocabulary.Motion :=
   { name := "line-start"
     target := fun text origin => return { head := ← text.motion .lineStart origin.head } }
+
+/-- To the column `count` of the line, counted in cells from 1, its first
+with no count, or to where its content ends when it is shorter: Vim's `|`.
+An operator takes up to it. -/
+def toColumn : Vocabulary.Motion :=
+  { name := "to-column"
+    target := fun text origin =>
+      return { head := ← text.motion (.rowsDown 0 (origin.count.getD 1 - 1)) origin.head } }
 
 /-- To the line's first character that is not a blank, or to where its
 content ends when it has none, whatever the count. Under an operator, on a
@@ -293,6 +378,18 @@ def lineFirstNonBlank : Vocabulary.Motion :=
         return { head := ← text.motion .previousCell stop, reach := .exclusive }
       return { head := first, reach := .exclusive } }
 
+/-- The start of the line `count - 1` lines below the head of `origin`, 1
+with no count, so of this line, and of the last line when the text has
+fewer below: `none` from the last line with a count above 1, which is Vim's
+failed motion for `$` and `g_`. -/
+def lineBelow (text : TextId) (origin : Vocabulary.From) : TextM (Option Nat) := do
+  let count := origin.count.getD 1
+  let row := (← text.pointOf origin.head .cells).row
+  let last ← lastLine text
+  if count > 1 && row ≥ last then
+    return none
+  return some (← text.motion (.rowsDown (min (count - 1) (last - row)) 0) origin.head)
+
 /-- To where the content ends of the line `count - 1` lines below, of this
 line with no count, and of the last line when the text has fewer below.
 From the last line with a count above 1 it does not move, which is Vim's
@@ -305,12 +402,9 @@ def lineEnd : Vocabulary.Motion :=
   { name := "line-end"
     reach := .inclusive
     target := fun text origin => do
-      let count := origin.count.getD 1
-      let row := (← text.pointOf origin.head .cells).row
-      let last ← lastLine text
-      if count > 1 && row ≥ last then
-        return { head := origin.head, wanted := some .lineEnd, failed := true }
-      let below ← text.motion (.rowsDown (min (count - 1) (last - row)) 0) origin.head
+      let some below ←
+        lineBelow text
+            origin | return { head := origin.head, wanted := some .lineEnd, failed := true }
       return { head := ← text.motion .lineEnd below, wanted := some .lineEnd } }
 
 /-- The width a text is laid out at when a column of a line is asked for: a
@@ -422,6 +516,52 @@ def down : Vocabulary.Motion :=
 def up : Vocabulary.Motion :=
   vertical "up" false
 
+/-- Where a motion by `rows` lines of the text and then to the line's first
+character that is not a blank leads from the head of `origin`: down when
+`down` and up otherwise, no further than the last line (`lastLine`) or the
+first, a shown fold one line (`Fold.stepRows`, with none shown a line being
+a row), as `vertical` goes. On a line that starts a shown fold it is the
+fold's start, as `vertical` rests there; on any other the line's first
+character that is not a blank, or where its content ends when it has
+none. Asked to move, with no line to go to it stays and has failed. It
+keeps no wanted column. -/
+def firstNonBlankAway (text : TextId) (origin : Vocabulary.From) (rows : Nat) (down : Bool) :
+    EditorM Vocabulary.To := do
+  let shown ← origin.buffer.shownFolds
+  let row := (← text.pointOf origin.head .cells).row
+  let last ← lastLine text
+  let target := Fold.stepRows shown row rows last down
+  if rows > 0 && target == Fold.stepRows shown row 0 last down then
+    return { head := origin.head, failed := true }
+  let line ← text.offsetOf ⟨target, 0⟩
+  if (Fold.startsAt shown target).isSome then
+    return { head := line }
+  return { head := ← text.motion .lineFirstNonBlank line }
+
+/-- `count` lines down, 1 with no count, to the line's first character that
+is not a blank (`firstNonBlankAway`): Vim's `+` and `<CR>`. An operator
+takes the whole lines of both ends. -/
+def nextLineFirstNonBlank : Vocabulary.Motion :=
+  { name := "next-line-first-non-blank"
+    reach := .lines
+    target := fun text origin => firstNonBlankAway text origin (origin.count.getD 1) true }
+
+/-- `count` lines up, 1 with no count, to the line's first character that is
+not a blank (`firstNonBlankAway`): Vim's `-`. An operator takes the whole
+lines of both ends. -/
+def previousLineFirstNonBlank : Vocabulary.Motion :=
+  { name := "previous-line-first-non-blank"
+    reach := .lines
+    target := fun text origin => firstNonBlankAway text origin (origin.count.getD 1) false }
+
+/-- `count - 1` lines down, this line with no count, to the line's first
+character that is not a blank (`firstNonBlankAway`): Vim's `_`. An
+operator takes the whole lines of both ends, so `d_` deletes the line. -/
+def linesFirstNonBlank : Vocabulary.Motion :=
+  { name := "lines-first-non-blank"
+    reach := .lines
+    target := fun text origin => firstNonBlankAway text origin (origin.count.getD 1 - 1) true }
+
 /-- The motion called `name` to a line: with a count, the line of that
 number, from 1, or the last line (`lastLine`) when the text has fewer; with
 none, the last line when `last` and the first otherwise. It goes to the
@@ -451,6 +591,24 @@ def lastLineMotion : Vocabulary.Motion :=
 starts at: the core's (`Text.Word.cells`, `Editor/Text/Word.lean`). -/
 def lineCells (text : TextId) (head : Nat) : TextM (Array (Nat × String)) :=
   Text.Word.cells text head
+
+/-- To the last character that is not a blank (`Text.Word.isBlank`) of the
+line `count - 1` lines below, of this line with no count, and of the last
+line when the text has fewer below (`lineBelow`), or to the line's start
+when it has none: Vim's `g_`. From the last line with a count above 1 it
+does not move and has failed, as `line-end` does. Unlike `line-end` it
+keeps no wanted column. An operator takes the cell at its target. -/
+def lineLastNonBlank : Vocabulary.Motion :=
+  { name := "line-last-non-blank"
+    reach := .inclusive
+    target := fun text origin => do
+      let some line ← lineBelow text origin | return { head := origin.head, failed := true }
+      let cells ← lineCells text line
+      match cells.toList.reverse.find? (fun (_, cell) => !Text.Word.isBlank cell) with
+      | some (offset, _) =>
+        return { head := offset }
+      | none =>
+        return { head := ← text.motion .lineStart line } }
 
 /-- Where `find` leads among `cells`, the cells of a line, from `head`,
 `count` times: the offset of the `count`th cell after `head` (before it,
@@ -756,6 +914,276 @@ def matchingBracket : Vocabulary.Motion :=
       return { head := taken.head, failed := taken.failed }
     taken := fun _ text origin => matchingBracketTaken text origin }
 
+/-- Whether a motion by sentences, paragraphs or sections from `head`, on
+when `forward` and back otherwise, can go nowhere and so fails: going on,
+on the last line (`lastLine`) at or past its last cell; going back, at
+offset 0. Evil's `evil-signal-at-bob-or-eob`. -/
+def boundaryStuck (text : TextId) (forward : Bool) (head : Nat) : TextM Bool := do
+  if !forward then
+    return head == 0
+  if (← rowOf text head) < (← lastLine text) then
+    return false
+  let stop ← text.motion .lineEnd head
+  return head ≥ stop || (← text.motion .nextCell head) ≥ stop
+
+/-- The motion called `name` on when `forward`, and back otherwise, to
+where `find` leads with the count, 1 with none (`Evil/Boundaries.lean`): a
+jump, exclusive, that fails where it can go nowhere (`boundaryStuck`) and
+stays. A count past the text stops at its end or its start. -/
+def boundaryMotion (name : String) (forward : Bool) (find : TextId → Nat → Nat → TextM Nat) :
+    Vocabulary.Motion :=
+  { name
+    jumps := true
+    target := fun text origin => do
+      if ← boundaryStuck text forward origin.head then
+        return { head := origin.head, failed := true }
+      return { head := ← find text (origin.count.getD 1) origin.head } }
+
+/-- To the blank row after the paragraph, Vim's `}`. -/
+def paragraphForward : Vocabulary.Motion :=
+  boundaryMotion "paragraph-forward" true fun text count head => findPar text true count false head
+
+/-- To the blank row before the paragraph, Vim's `{`. -/
+def paragraphBackward : Vocabulary.Motion :=
+  boundaryMotion "paragraph-backward" false fun text count head =>
+    findPar text false count false head
+
+/-- To the start of the next sentence, Vim's `)`. -/
+def sentenceForward : Vocabulary.Motion :=
+  boundaryMotion "sentence-forward" true fun text count head => findSent text true count head
+
+/-- To the start of the sentence, or of the one before, Vim's `(`. -/
+def sentenceBackward : Vocabulary.Motion :=
+  boundaryMotion "sentence-backward" false fun text count head => findSent text false count head
+
+/-- Where a section motion leads an operator, on when `forward` and back
+otherwise: the start of the row `findPar` stops on, or where the last
+line's content ends, exclusive; failed and where it starts where it can go
+nowhere (`boundaryStuck`). -/
+def sectionTaken (forward : Bool) (text : TextId) (origin : Vocabulary.From) :
+    TextM Vocabulary.Taken := do
+  if ← boundaryStuck text forward origin.head then
+    return { head := origin.head, reach := .exclusive, failed := true }
+  let head ← findPar text forward (origin.count.getD 1) true origin.head
+  return { head, reach := .exclusive }
+
+/-- The motion called `name` to the next row whose first cell is `{` when
+`forward`, and to the one before otherwise: alone, to that row's first
+non-blank, which is Vim's `beginline(BL_WHITE | BL_FIX)`; under an
+operator, to that row's start (`sectionTaken`). A jump. -/
+def sectionMotion (name : String) (forward : Bool) : Vocabulary.Motion :=
+  { name
+    jumps := true
+    target := fun text origin => do
+      let taken ← sectionTaken forward text origin
+      if taken.failed then
+        return { head := taken.head, failed := true }
+      return { head := ← text.motion .lineFirstNonBlank taken.head }
+    taken := fun _ text origin => sectionTaken forward text origin }
+
+/-- To the next `{` in the first column, Vim's `]]`. -/
+def sectionForward : Vocabulary.Motion :=
+  sectionMotion "section-forward" true
+
+/-- To the `{` in the first column before, Vim's `[[`. -/
+def sectionBackward : Vocabulary.Motion :=
+  sectionMotion "section-backward" false
+
+/-- Runs `run` with what the display is asked about the view a motion is
+made in (`Vocabulary.From.view`): its area (`Target.onArea`), a snapshot of
+its text that is released when `run` ends, and its target. `none`, running
+nothing, for a view the state has no window of, and for one that is not
+laid out. -/
+def onView {α : Type} (origin : Vocabulary.From) (run : Scroll.Area → Target → EditorM α) :
+    EditorM (Option α) := do
+  let some target := (← editorState).target? origin.view | return none
+  target.onArea fun area => run area target
+
+/-- The rows of `shown`, the rows a view shows from its scroll anchor, that
+hold a line of `text`: all but a row that starts after the last line
+(`lastLine`) ends, which is the empty row after a final line feed. -/
+def windowRows (text : TextId) (shown : Array Display.Row) : TextM (Array Display.Row) := do
+  let lastEnd ← text.motion .lineEnd (← text.offsetOf ⟨← lastLine text, 0⟩)
+  return shown.filter (·.start ≤ lastEnd)
+
+/-- Where `H`, `M` and `L` put the cursor on `row`, one of the rows a view
+shows from `first`: on a line that starts a shown fold of `folds`, the
+row's start, the fold's placeholder, as `vertical` rests there; on any
+other the first non-blank of the row's line (`lineFirstNonBlank`), but not
+above `first`, so in a view that starts inside a wrapped line it is that
+row's start. -/
+def rowTarget (text : TextId) (folds : Array Fold.Covered) (first row : Display.Row) : TextM Nat :=
+  do
+  let line := (← text.pointOf row.start .cells).row
+  if (Fold.startsAt folds line).isSome then
+    return row.start
+  return max first.start (← text.motion .lineFirstNonBlank row.start)
+
+/-- The motion called `name` to a row of the view it is made in ("The rows
+of the view", in the module docs): to the row `pick` answers of the rows the
+view shows from its scroll anchor that hold a line (`windowRows`), handed
+how many there are and the count, 1 with none, and then to where
+`rowTarget` puts the cursor on it. The row is no nearer the first row shown
+than the margin in force (`Scroll.inForce`) unless that row is the text's
+first, nor nearer the last unless that holds the text's last line; where the
+cursor would go back up the row's line into the top margin, it goes to the
+next line that starts below the margin, as Vim's `cursor_correct`, or to
+the row's start where none does before the bottom margin. So the follow
+before the next scene keeps the anchor. An operator takes the whole
+lines of both ends, and it is a jump. In a view that is not laid out or
+shows no row it stays and has failed. -/
+def windowLine (name : String) (pick : Nat → Nat → Nat) : Vocabulary.Motion :=
+  { name
+    reach := .lines
+    jumps := true
+    target := fun text origin => do
+      let folds ← origin.buffer.shownFolds
+      let answered ←
+        onView origin fun area target => do
+            let shown ← area.rows (← target.anchor).offset
+            let rows ← windowRows text shown
+            let (some first, some last) := (rows[0]?, rows.back?) | return none
+            let { margin, .. } ← Scroll.inForce area (← editorState).scrollMargin shown
+            -- The margin gives way at the text's start and at its end: where
+            -- the empty row after a final line feed is shown, or no row is
+            -- below the last.
+            let top := if first.start == 0 then 0 else margin
+            let bottom ←
+              if margin == 0 || rows.size < shown.size then
+                pure 0
+              else if (← area.rowStart (← area.below last.start 1)) == last.start then
+                pure 0
+              else
+                pure margin
+            let index :=
+              min (max (pick rows.size (max 1 (origin.count.getD 1))) top) (rows.size - 1 - bottom)
+            let some row := rows[index]? | return none
+            let head ← rowTarget text folds first row
+            -- The cursor goes back up the row's line to its first non-blank,
+            -- which may be inside the top margin: then, as Vim's
+            -- `cursor_correct`, to the next line that starts below it, or,
+            -- where none does before the bottom margin, to the row's start.
+            if (rows.findIdx? (·.start > head)).getD rows.size ≥ top + 1 then
+              return some ({ head } : Vocabulary.To)
+            let below := (rows.extract (index + 1) (rows.size - bottom)).toList
+            let starts ←
+              below.filterM fun row => do
+                  return (← text.motion .lineStart row.start) == row.start
+            let head ←
+              match starts.head? with
+              | some next =>
+                rowTarget text folds first next
+              | none =>
+                pure row.start
+            return some ({ head } : Vocabulary.To)
+      return answered.join.getD { head := origin.head, failed := true } }
+
+/-- To the first non-blank of the first line the view shows, or of the line
+`count` rows from its top: Vim's `H`. -/
+def windowTop : Vocabulary.Motion :=
+  windowLine "window-top" fun _ count => count - 1
+
+/-- To the first non-blank of the middle line the view shows, the upper of
+two, whatever the count: Vim's `M`. -/
+def windowMiddle : Vocabulary.Motion :=
+  windowLine "window-middle" fun size _ => (size - 1) / 2
+
+/-- To the first non-blank of the last line the view shows, or of the line
+`count` rows from its bottom: Vim's `L`. -/
+def windowBottom : Vocabulary.Motion :=
+  windowLine "window-bottom" fun size count => size - count
+
+/-- The motion called `name` by display rows of the view it is made in,
+down when `down` and up otherwise: `count` rows, 1 with no count, over
+wrapped lines, a shown fold one row, as the display's move query answers
+them at the view's width (`Display.linesFrom` over its area, which
+`Evil.scroll`'s move asks too). A count past the text stops at its last or
+first row. The empty row after a final line feed is no row for it, as
+`lastLine` excludes it for `j`: a move that lands there goes one row back
+up, with the goal the first passed back. Where the row it comes to is the
+head's own, on the last row or the first, it stays and has failed.
+
+Handed a goal it aims for that x; handed the line's end, or none, it aims
+for the cursor's own x. It keeps the x the display passed back
+(`WantedColumn.goal`), so the column is one of the row, where `j`'s is one
+of the line ("The wanted column", in the module docs). In a view that is not
+laid out, or shows no row, where the display cannot say where rows wrap, it
+goes where `vertical` goes, a line being a row. An operator takes up to its
+target, exclusive. -/
+def visualLine (name : String) (down : Bool) : Vocabulary.Motion :=
+  { name
+    target := fun text origin => do
+      let count := max 1 (origin.count.getD 1)
+      let answered ←
+        onView origin fun area _ => do
+            -- The head's row; none in a view that shows no row.
+            let some here := (← area.rows origin.head)[0]? | return none
+            let move (position : Nat) (lines : Int) (goal : Option Nat) : EditorM Display.Moved :=
+              Display.linesFrom
+                { snapshot := area.snapshot, width := area.width, across := area.padding.across
+                  gutter := area.padding.gutter
+                  position, lines, goal, folds := area.folds }
+            let goal :=
+              match origin.wanted with
+              | some (.goal x) => some x
+              | _ => none
+            let moved ← move origin.head (if down then (count : Int) else -(count : Int)) goal
+            let length ← text.byteLength
+            -- The empty last row of a text that ends in a line break is no
+            -- row: one row back up, at the same x.
+            let moved ←
+              if
+                  down && moved.position == length && origin.head < length &&
+                    (← text.motion .lineStart length) == length then
+                move length (-1) (some moved.goal)
+              else
+                pure moved
+            let wanted := some (WantedColumn.goal moved.goal)
+            if (← area.rowStart moved.position) == here.start then
+              return some ({ head := origin.head, wanted, failed := true } : Vocabulary.To)
+            return some { head := moved.position, wanted }
+      match answered.join with
+      | some to =>
+        return to
+      | none =>
+        (vertical name down).target text origin }
+
+/-- Down by display rows: Vim's `gj`. -/
+def nextVisualLine : Vocabulary.Motion :=
+  visualLine "next-visual-line" true
+
+/-- Up by display rows: Vim's `gk`. -/
+def previousVisualLine : Vocabulary.Motion :=
+  visualLine "previous-visual-line" false
+
+/-- The motion called `name` to a fold (`Editor/Fold.lean`, "The next and
+the previous fold"): the row `row` answers from the buffer's foldable
+ranges, the head's row and the count, 1 with none, then that row's start,
+which for a closed fold is its placeholder. With no fold to go to it stays
+and has failed, saying nothing. It keeps no wanted column and is no jump:
+a jump unfolds a folded range it lands in, and these step over a closed
+fold as one. An operator takes up to its target, exclusive. -/
+def foldMotion (name : String) (row : Array Fold.Covered → Nat → Nat → Option Nat) :
+    Vocabulary.Motion :=
+  { name
+    target := fun text origin => do
+      let covered ← origin.buffer.foldsCovered
+      let here := (← text.pointOf origin.head .cells).row
+      let some target :=
+        row covered here
+          (max 1 (origin.count.getD 1)) | return { head := origin.head, failed := true }
+      return { head := ← text.offsetOf ⟨target, 0⟩ } }
+
+/-- To the start of the next fold, a closed fold one and the ranges inside
+it skipped (`Fold.nextStart`): Vim's `zj`. -/
+def foldNext : Vocabulary.Motion :=
+  foldMotion "fold-next" Fold.nextStart
+
+/-- To the end of the previous fold, a closed fold one and shown on its
+placeholder (`Fold.previousEnd`): Vim's `zk`. -/
+def foldPrevious : Vocabulary.Motion :=
+  foldMotion "fold-previous" Fold.previousEnd
+
 /-- The table the move command looks a motion's name up in: one entry for
 each name the Vim scheme's default tables bind a key to. -/
 def motions : Array Vocabulary.Motion :=
@@ -763,7 +1191,11 @@ def motions : Array Vocabulary.Motion :=
     bigwordEnd, lineStart, lineFirstNonBlank, lineEnd, firstLine, lastLineMotion, findForward,
     findBackward, tillForward, tillBackward, findAgain, findAgainReverse, searchForward,
     searchBackward, searchNext, searchPrevious, wordSearchForward, wordSearchBackward,
-    matchingBracket, markExact, markLine]
+    matchingBracket, markExact, markLine, wordEndBackward, bigwordEndBackward, lineLastNonBlank,
+    nextLineFirstNonBlank, previousLineFirstNonBlank, linesFirstNonBlank, toColumn,
+    paragraphForward, paragraphBackward, sentenceForward, sentenceBackward, sectionForward,
+    sectionBackward, windowTop, windowMiddle, windowBottom, nextVisualLine, previousVisualLine,
+    foldNext, foldPrevious]
 
 /-- The table the move and operate commands look a motion's name up in when
 `contributed` are the motions registered at the vocabulary's point

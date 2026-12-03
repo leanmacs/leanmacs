@@ -81,7 +81,7 @@ the buffer is modified. -/
 def quitStart (edited : Bool) : TextM EditorState := do
   let state ← twoBuffers
   let (_, state) :=
-    state.attachFile ⟨1⟩ "/files/note.txt" { seconds := 3, nanoseconds := 0, size := 9 } .lf
+    state.attachFile ⟨1⟩ "/files/note.txt" (some { seconds := 3, nanoseconds := 0, size := 9 }) .lf
   let some buffer := state.buffer? ⟨1⟩ | throw .noSuchText
   if edited then
     buffer.text.insert 0 "edited"

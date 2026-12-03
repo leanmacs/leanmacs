@@ -28,10 +28,14 @@ them.
 - `pathsChecks`: the file source (`Files/Paths.lean`), held to the
   completion sources' contract;
 - `fileNameChecks`: `open-file`'s prompt over file names, with the file
-  source and the path style;
+  source and the path style, `RET` on a typed path with no file opening a
+  new file's buffer;
 - `fileCommandChecks`: the file commands (`Files.lean`) on the loop's
-  driver over the model of files: opening, saving, a file changed on disk,
-  and what each command says when it starts nothing;
+  driver over the model of files: opening, a new file's buffer for a path
+  with no file in a directory that is there (by the open command and by
+  `:e`) and the refusal of one whose directory is not, saving, a new file's
+  first save, which expects no file there, a file changed on disk, and what
+  each command says when it starts nothing;
 - `languageOpenChecks`: the language and the mode `code` a file opens in;
 - `fileReloadChecks`, `stalenessChecks` and `autoReloadChecks`: reloading a
   buffer, the check job's staleness and the follow job's auto-reload,

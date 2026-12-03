@@ -4,6 +4,9 @@ import Editor.Package
 import Workspace.Attach
 import Workspace.FindFile
 import Workspace.FindInProject
+import Workspace.Forget
+import Workspace.ProjectBuffers
+import Workspace.Switch
 
 /-!
 # The `workspace` package: the workspace commands, jobs and sources
@@ -14,7 +17,12 @@ that `workspace-current` says it (`Workspace/Attach.lean`), so
 that `find-file-in-workspace` lists the workspace's files
 (`Workspace/FindFile.lean`), and so that `find-file-in-project`
 picks a workspace of the project to find files in
-(`Workspace/FindInProject.lean`). A host of a set that holds this Lake
+(`Workspace/FindInProject.lean`), and so that `project-buffer-switch` and
+`project-buffers` switch among and list the project's open buffers
+(`Workspace/ProjectBuffers.lean`), and so that the projects whose
+workspaces were found are remembered across restarts and `project-forget`
+drops one (`Workspace/RememberedDisk.lean`, `Workspace/Forget.lean`), and
+so that `project-switch` switches to one (`Workspace/Switch.lean`). A host of a set that holds this Lake
 package registers it for the owner `workspace` when its loop starts, before
 any config (`Editor/Config/Packages.lean`), after the `files` and `buffers`
 packages (`packages/files/`, `packages/buffers/`).
@@ -28,10 +36,26 @@ packages (`packages/files/`, `packages/buffers/`).
   (`FindInProject.command`); and `find-file-in-another-workspace`, which
   closes the open workspace finder and opens that picker, carrying the
   text typed in the finder to the finder the choice opens
-  (`FindInProject.escapeCommand`).
-- **The binding**: `C-x C-d` runs `find-file-in-another-workspace`,
+  (`FindInProject.escapeCommand`); and `project-buffer-switch`, which
+  opens a prompt over the open buffers of the project of the buffer it was
+  called from, each annotated with its workspace's label
+  (`ProjectBuffers.switchCommand`), and `project-buffers`, which shows
+  the project's list buffer (`ProjectBuffers.listCommand`). The package
+  binds neither; the default config binds `SPC p b`. And `project-forget`,
+  which opens a prompt over the remembered projects and drops the one
+  chosen (`Forget.forgetCommand`), which nothing binds. And `project-switch`,
+  which opens a prompt over the remembered projects and config's roots and
+  opens `find-file-in-workspace` at the chosen one's most recently used root
+  (`Switch.switchCommand`); the default config binds `SPC p p`. And its
+  three placed commands, `project-switch-tab`, `project-switch-split` and
+  `project-switch-split-vertically`, which switch with the chosen file
+  opening in a new tab or a split (`Switch.placedCommand`).
+- **The bindings**: `C-x C-d` runs `find-file-in-another-workspace`,
   in the prompt category `workspace-file` alone (`bindKeys`'s `category`), so
-  it holds only while the workspace finder is open.
+  it holds only while the workspace finder is open. And `C-t`, `C-s` and
+  `C-v` run the three placed commands in the prompt category `project`
+  alone (`Switch.placedKeys`), so they hold only while `project-switch`'s
+  prompt is open.
 - **The jobs**: `find-workspace`, which a file's open starts for its
   directory when no answer is cached under the config generation
   (`Workspace.findWork`). A host that is not handed it finds no workspace,
@@ -50,23 +74,36 @@ packages (`packages/files/`, `packages/buffers/`).
   worktrees (`FindInProject.answer`); `project-workspace-choose`, which
   lists them again on accept and chooses (`FindInProject.chooseWork`);
   and `project-workspace-find`, which finds a worktree not yet found
-  (`FindInProject.findWork`).
-- **Which jobs a restart counts.** `find-workspace`, `find-mode-markers`
-  and `compile-list` are registered restarted (`workJob …
-  (restarted := true)`): a file's open starts them, and a restore opens
-  every file buffer it puts back the same way (`Files.takeIn`), so it
-  starts them again; one running at a restart is not counted as stopped
-  by it. The finder's and the picker's jobs are counted.
+  (`FindInProject.findWork`). And the remembered projects' two:
+  `remembered-projects-load`, which reads their file the first time it is
+  needed (`RememberedDisk.loadWork`), and `remembered-projects-save`, which
+  writes it (`RememberedDisk.saveWork`). And the switch's two:
+  `project-switch-check`, which checks the chosen root is still a directory
+  (`Switch.checkWork`), and `project-switch-find`, which finds the
+  workspace at a root not yet found (`Switch.findWork`).
+- **Which jobs a restart counts.** `find-workspace`, `find-mode-markers`,
+  `compile-list` and `remembered-projects-load` are registered restarted
+  (`workJob … (restarted := true)`): a file's open starts them, and a
+  restore opens every file buffer it puts back the same way
+  (`Files.takeIn`), so it starts them again; one running at a restart is
+  not counted as stopped by it. The finder's, the picker's and the switch's
+  jobs and `remembered-projects-save` are counted.
 - **The sources**: `workspace-files`, in the category
-  `workspace-file`, and `project-workspaces`, in the category
-  `project-workspace`, which the package gives no style or display of
-  their own: config picks them as for any category.
+  `workspace-file`, `project-workspaces`, in the category
+  `project-workspace`, and `project-buffers`, in the category
+  `project-buffer`, kept apart from the global switch's `buffer` so that
+  `switch-buffer` still lists every open buffer, and
+  `remembered-projects`, in the category `remembered-project`, and
+  `projects`, in the category `project`, which the package gives no style
+  or display of their own: config picks them as for any category.
 
 This module is apart from `Workspace/Attach.lean` because it is what
 a host is handed, not what config calls.
 
 Pinned by `WorkspaceTest.workspaceChecks`, `WorkspaceTest.workspaceModesChecks`,
-`WorkspaceTest.findFileChecks` and `WorkspaceTest.findInProjectChecks`, on the
+`WorkspaceTest.findFileChecks`, `WorkspaceTest.findInProjectChecks`,
+`WorkspaceTest.projectBufferChecks`, `WorkspaceTest.rememberedChecks`,
+`WorkspaceTest.projectSwitchChecks` and `WorkspaceTest.openInChecks`, on the
 models, and by `WorkspaceTest.workspacePackageChecks` over the registry the
 package makes alone.
 -/
@@ -77,8 +114,11 @@ namespace Editor.Workspace
 `C-x C-d`, in the workspace finder's prompt category alone; the jobs a
 file's open starts to find its directory's workspace and its buffer's modes
 on markers, the job that lists a mode's computed commands, the finder's
-source's job and the picker's jobs; and the finder's source and the
-picker's. -/
+source's job and the picker's jobs; the project's buffer switch and list;
+`project-forget` and the remembered projects' load and save; `project-switch`,
+its placed commands and their keys in its prompt's category, and its check
+and find jobs; and the finder's source, the picker's, the
+project buffer source, the remembered projects' and the switch's. -/
 def package : Package :=
   { name := "workspace"
     setup := do
@@ -92,8 +132,17 @@ def package : Package :=
       commandWith FindFile.name FindFile.command
       commandWith FindInProject.name FindInProject.command
       commandWith FindInProject.escapeName FindInProject.escapeCommand
+      commandWith ProjectBuffers.switchName ProjectBuffers.switchCommand
+      commandWith ProjectBuffers.listName ProjectBuffers.listCommand
+      commandWith Forget.forgetName Forget.forgetCommand
+      commandWith Switch.switchName Switch.switchCommand
+      for openIn in Switch.placed do
+        commandWith (Switch.placedName openIn) (Switch.placedCommand openIn)
       bindKeys FindInProject.escapeKeys FindInProject.escapeName (desc :=
           some FindInProject.escapeDesc) (category := some FindFile.category)
+      for openIn in Switch.placed do
+        bindKeys (Switch.placedKeys openIn) (Switch.placedName openIn) (desc :=
+            some (Switch.placedDesc openIn)) (category := some Switch.category)
       workJob findJob findWork (restarted := true)
       workJob markerJob markerWork (restarted := true)
       workJob Compile.listJob Compile.listWork (restarted := true)
@@ -103,7 +152,14 @@ def package : Package :=
       Extension.workJob VcApi.Backend FindInProject.chooseJob fun backends =>
           FindInProject.chooseWork (VcApi.connect? backends)
       workJob FindInProject.findJob FindInProject.findWork
+      workJob RememberedDisk.loadJob RememberedDisk.loadWork (restarted := true)
+      workJob RememberedDisk.saveJob RememberedDisk.saveWork
+      workJob Switch.checkJob Switch.checkWork
+      workJob Switch.findJob Switch.findWork
       defineSource FindFile.source
-      defineSource FindInProject.source }
+      defineSource FindInProject.source
+      defineSource ProjectBuffers.source
+      defineSource Forget.source
+      defineSource Switch.source }
 
 end Editor.Workspace

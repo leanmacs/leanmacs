@@ -4,6 +4,7 @@ import Editor.Config.Packages
 import Editor.Event
 import Editor.Face
 import Editor.Face.Vocabulary
+import Editor.Folds
 import Editor.InputScheme
 import Editor.Keymap
 import Editor.Role
@@ -19,6 +20,7 @@ import Evil.Vim
 import Evil.Vim.Default
 import EvilApi
 import EvilTest.Check
+import EvilTest.Support.Evil
 import EvilTest.Support.Vim
 import MinibufferApi
 import ShellApi
@@ -28,7 +30,8 @@ import WindowCommandsApi
 /-!
 # Model tests: `Evil/Vim/Default.lean`
 
-The model tests of `Evil/Vim/Default.lean`: `vimDefaultChecks`.
+The model tests of `Evil/Vim/Default.lean`: `vimDefaultChecks` and
+`vimDefaultFoldChecks`.
 The root module `EvilTest.Model` runs them; its module doc says what each shows.
 -/
 
@@ -41,6 +44,11 @@ open Editor.Test
 names. -/
 def vimDefaultRecord (text : String) : Vim.StateRecord :=
   (vimDefault text).1.record Vim.Default.states ⟨0⟩
+
+/-- The keys the default Vim scheme reports as pending after the keys
+`text` names, keys for view 0 with no active keymaps. -/
+def vimDefaultPending (text : String) : List Key :=
+  (Vim.scheme Vim.Default.states).pending (vimDefault text).1
 
 /-- Whether each of `texts` runs a command under the default Vim scheme,
 each a command of another name. -/
@@ -209,16 +217,32 @@ def vimDefaultChecks : List Check :=
             (objectOver "2 d 3 i w").map (·.2.1) == some (some 6) &&
             (objectOver "\" a d a w").map (·.2.2) == some (some "a")) },
     { name :=
-        "each alias of a block object after an operator yields what its primary key yields: i ) and i b as i (, a ) and a b as a (, i ] as i [, a ] as a [, i } and i B as i {, a } and a B as a {"
+        "each alias of a block object after an operator yields what its primary key yields: i ) and i b as i (, a ) and a b as a (, i ] as i [, a ] as a [, i } and i B as i {, a } and a B as a {, i > as i <, a > as a <"
       run :=
         let aliases :=
           [("i )", "i ("), ("i b", "i ("), ("a )", "a ("), ("a b", "a ("), ("i ]", "i ["),
-            ("a ]", "a ["), ("i }", "i {"), ("i B", "i {"), ("a }", "a {"), ("a B", "a {")]
+            ("a ]", "a ["), ("i }", "i {"), ("i B", "i {"), ("a }", "a {"), ("a B", "a {"),
+            ("i >", "i <"), ("a >", "a <")]
         pure <|
           aliases.all fun (alias, primary) =>
             (vimDefaultEdit s!"d {alias}").isSome &&
               vimDefaultEdit s!"d {alias}" == vimDefaultEdit s!"d {primary}" &&
               vimDefaultEdit s!"d {alias}" != vimDefaultEdit "d i w" },
+    { name :=
+        "after an operator, i < and a < are the angle-bracket blocks and i t and a t the tag objects, each its own object; and v i t selects, leaving the view in v's state"
+      run :=
+        let objectOver (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.operate _ (.textObject name) _ _) => some name
+          | _ => none
+        pure
+          (objectOver "d i <" == some "inner-angle" && objectOver "d a <" == some "an-angle" &&
+            objectOver "d i t" == some "inner-tag" &&
+            objectOver "d a t" == some "a-tag" &&
+            (match vimDefaultEdit "v i t" with
+            | some (.select _ _) => true
+            | _ => false) &&
+            (vimDefaultRecord "v i t").name == (vimDefaultRecord "v").name) },
     { name :=
         "in a visual state a text object's keys select it: v i w yields an edit that is not the last change and leaves the view in v's state, v 2 i w carries the count, a register named before it is dropped, and V a ( leaves the view in v's state"
       run :=
@@ -235,6 +259,16 @@ def vimDefaultChecks : List Check :=
             selects "V a (" == some none &&
             (vimDefaultRecord "V a (").name == (vimDefaultRecord "v").name &&
             (vimDefaultRecord "V").name != (vimDefaultRecord "v").name) },
+    { name :=
+        "the line-wise text objects i p and a p select into V's state, from v's and from V's, and i s and a s, as every other object, into v's state, from V's too"
+      run :=
+        pure
+          ((vimDefaultRecord "v i p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "v a p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V i p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V a p").name == (vimDefaultRecord "V").name &&
+            (vimDefaultRecord "V i s").name == (vimDefaultRecord "v").name &&
+            (vimDefaultRecord "v a s").name == (vimDefaultRecord "v").name) },
     { name :=
         "C-g in the initial state runs the interrupt command, which changes no text and enters no state"
       run :=
@@ -253,9 +287,9 @@ def vimDefaultChecks : List Check :=
             fun table =>
             !table.isEmpty && (Vim.Default.keymap table).bindings.length == table.length },
     { name :=
-        "each of the default keys C-d C-u C-f C-b runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command; and in the minibuffer's state C-d C-f C-b run none and C-u runs the minibuffer's command that deletes to the input's start"
+        "each of the default keys C-d C-u C-f C-b C-e C-y runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command; and in the minibuffer's state C-d C-f C-b C-e C-y run none and C-u runs the minibuffer's command that deletes to the input's start"
       run :=
-        let scrollKeys := ["C-d", "C-u", "C-f", "C-b"]
+        let scrollKeys := ["C-d", "C-u", "C-f", "C-b", "C-e", "C-y"]
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
         let runsNone (parsed : List Vim.Parsed) : Bool :=
           match parsed.getLast? with
@@ -416,9 +450,9 @@ def vimDefaultChecks : List Check :=
             fed [escaping] == [none, some "escape"] &&
             fed [other] == fed []) },
     { name :=
-        "each of the default key sequences z t, z z and z b runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; z alone yields nothing and is pending; and in the state i enters and in the minibuffer's state z is typed text"
+        "each of the default key sequences z t, z z, z b, z RET, z . and z - runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; z alone yields nothing and is pending; and in the state i enters and in the minibuffer's state z is typed text"
       run :=
-        let sequences := ["z t", "z z", "z b"]
+        let sequences := ["z t", "z z", "z b", "z RET", "z .", "z -"]
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
         pure
           (vimDefaultCommands sequences &&
@@ -435,6 +469,30 @@ def vimDefaultChecks : List Check :=
             (vimParsedFrom told "z" (view := ⟨5⟩) (states := Vim.Default.states)).2 ==
               [.text "z"]) },
     { name :=
+        "every row of the fold commands' table binds its keys in normal state to the command it names, and every name it binds is one of the core's fold names: z a, z o, z c, z R and z M run fold-toggle, fold-open, fold-close, fold-open-all and fold-close-all"
+      run :=
+        pure <|
+          !Vim.Default.foldCommands.isEmpty &&
+            (Vim.Default.keymap Vim.Default.foldCommands).bindings.length ==
+              Vim.Default.foldCommands.length &&
+            (Vim.Default.foldCommands.all fun (text, _) =>
+              (vimDefaultCommand text).any fun command => Folds.names.contains command.name) &&
+            [("z a", Folds.toggleName), ("z o", Folds.openName), ("z c", Folds.closeName),
+                  ("z R", Folds.openAllName), ("z M", Folds.closeAllName)].all
+              fun (text, name) => vimDefaultCommand text == some { name } },
+    { name :=
+        "each of z a, z o, z c, z R and z M changes no text and enters no state in the initial state, leaving nothing pending; after an operator's key z a resets and leaves nothing pending; in a visual state z a runs no command"
+      run :=
+        pure <|
+          ["z a", "z o", "z c", "z R", "z M"].all
+              (fun text =>
+                (vimDefault text).1.current == [] && (vimDefault text).1.lastChange == none &&
+                  (Vim.Default.scheme.pending (vimDefault text).1).isEmpty) &&
+            (vimDefault "d z a").2.getLast? == some .nothing &&
+            (vimDefault "d z a").1.typed == [] &&
+            vimDefaultCommand "v z a" == none &&
+            vimDefaultCommand "V z a" == none },
+    { name :=
         "each default motion key yields a move with no count, each by a motion of another name: h j k l w b e W B E 0 ^ $ gg G"
       run :=
         let motionKeys :=
@@ -445,6 +503,58 @@ def vimDefaultChecks : List Check :=
             | some (.move name none) => some name
             | _ => none
         pure (names.length == motionKeys.length && names.eraseDups.length == motionKeys.length) },
+    { name :=
+        "each of the default keys _ | + RET - g_ ge gE yields a move with no count, + and RET by one motion and the other six each by a motion of its own, none of them one of h j k l w b e W B E 0 ^ $ gg G's; d ge and d RET operate over those motions; and after g e nothing is pending, where after g alone g is"
+      run :=
+        let move (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.move name none) => some name
+          | _ => none
+        let older :=
+          ["h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "^", "$", "g g", "G"].filterMap
+            move
+        let newer := ["_", "|", "+", "-", "g _", "g e", "g E"].filterMap move
+        let operates (text : String) (motion : Option String) : Bool :=
+          match vimDefaultEdit text, motion with
+          | some (.operate _ (.motion target) none none), some name => target == name
+          | _, _ => false
+        pure
+          (newer.length == 7 && newer.eraseDups.length == 7 && (move "RET").isSome &&
+            move "RET" == move "+" &&
+            newer.all (fun name => !older.contains name) &&
+            operates "d g e" (move "g e") &&
+            operates "d RET" (move "RET") &&
+            vimDefaultPending "g e" == [] &&
+            vimDefaultPending "g" == keys "g") },
+    { name :=
+        "each of the default keys ( ) { } [ [ ] ] yields a move with no count, each by a motion of its own, none of them another motion key's; d } and d ] ] operate over those motions, d i s and d a p over the sentence and paragraph objects; and after [ or ] alone that key is pending, where after [ [ or ] ] nothing is"
+      run :=
+        let move (text : String) : Option String :=
+          match vimDefaultEdit text with
+          | some (.move name none) => some name
+          | _ => none
+        let added := ["(", ")", "{", "}", "[ [", "] ]"]
+        let others := (Vim.Default.motions.map (·.1)).filter (!added.contains ·) |>.filterMap move
+        let newer := added.filterMap move
+        let operates (text : String) (motion : Option String) : Bool :=
+          match vimDefaultEdit text, motion with
+          | some (.operate _ (.motion target) none none), some name => target == name
+          | _, _ => false
+        let operatesObject (text name : String) : Bool :=
+          match vimDefaultEdit text with
+          | some (.operate _ (.textObject target) none none) => target == name
+          | _ => false
+        pure
+          (newer.length == 6 && newer.eraseDups.length == 6 &&
+            newer.all (fun name => !others.contains name) &&
+            operates "d }" (move "}") &&
+            operates "d ] ]" (move "] ]") &&
+            operatesObject "d i s" Evil.innerSentence.name &&
+            operatesObject "d a p" Evil.aParagraph.name &&
+            vimDefaultPending "[" == keys "[" &&
+            vimDefaultPending "]" == keys "]" &&
+            vimDefaultPending "[ [" == [] &&
+            vimDefaultPending "] ]" == []) },
     { name :=
         "each default operator key followed by a motion operates over that motion, and typed twice over one line, each an operator of another name: d c y"
       run :=
@@ -941,16 +1051,53 @@ def vimDefaultChecks : List Check :=
                 (vimDefault text).1.current == [] && (vimDefault text).1.lastChange == none
           | _, _, _ => false },
     { name :=
-        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s and the two that go to a mark (` and '), Vim 9.1's jump motions that are built"
+        "the motions that record a jump are exactly gg's, G's, the searches' (/, ?, n, N, * and #), %'s, the two that go to a mark (` and '), the sentence, paragraph and section motions' (( ) { } [[ ]]), and H's, M's and L's, Vim 9.1's jump motions that are built"
       run :=
         pure <|
           let jumping := (Evil.motions.filter (·.jumps)).map (·.name)
           let documented :=
             #["first-line", "last-line", "search-forward", "search-backward", "search-next",
               "search-previous", "word-search-forward", "word-search-backward", "matching-bracket",
-              "mark-exact", "mark-line"]
+              "mark-exact", "mark-line", "paragraph-forward", "paragraph-backward",
+              "sentence-forward", "sentence-backward", "section-forward", "section-backward",
+              "window-top", "window-middle", "window-bottom"]
           jumping.all documented.contains && documented.all jumping.contains &&
             jumping.size == documented.size }]
+
+/-- The fold commands as the package `fold-commands` registers them, the
+core's `Folds.setup`, for the fold key checks to hand the driver. -/
+def vimFoldCommands : Array Config.Registration :=
+  ({ name := "folds", setup := Folds.setup } : Package).registered.commands
+
+/-- The ranges of the fold key checks over `numbered 10`: `A` over lines 2
+to 6 and `B` over line 4 inside it, both open. -/
+def vimFoldRanges : Array Foldable :=
+  #[foldLines "A" 2 6 false, foldLines "B" 4 4 false]
+
+/-- The checks of the Vim scheme's fold keys (`Vim.Default.foldCommands`)
+over the core's fold commands, on a driver whose buffer declares
+`vimFoldRanges`: wiring only, that each key reaches a fold command, which
+changes the ranges' states. Which range each command acts on, where it
+leaves the cursor, what it says off every range and that it ignores a count
+are the core's, pinned by `ModelTest.foldToggleChecks` and
+`ModelTest.foldOpenCloseChecks`; that the keys answer in normal state alone
+and reset after an operator's key is pinned by `vimDefaultChecks`. -/
+def vimDefaultFoldChecks : List Check :=
+  let ten := numbered 10
+  let folded (typed : String) : Option (List Bool) :=
+    (foldedEvilDriver (withBar ten 12) vimFoldRanges vimFoldCommands).bind fun driver =>
+      evilFolded (evilFed driver typed)
+  let changes (before typed : String) : Bool :=
+    (folded before).isSome && folded (before ++ typed) != folded before
+  [{  name := "on a foldable range z a changes the folds, and z a again changes them again"
+      run := pure <| changes "" "z a" && changes "z a " "z a" },
+    { name := "on a foldable range z c changes the folds, and z o then changes them again"
+      run := pure <| changes "" "z c" && changes "z c " "z o" },
+    { name := "on a foldable range z M changes the folds, and z R then changes them again"
+      run := pure <| changes "" "z M" && changes "z M " "z R" },
+    { name :=
+        "a count before z c is taken by the key sequence, which still reaches the fold command; and z a in visual state folds nothing"
+      run := pure <| changes "" "3 z c" && folded "v z a" == folded "" }]
 
 /-- The strict prefixes of `keys` that are not empty, shortest first. -/
 def vimStrictPrefixes (keys : List Key) : List (List Key) :=

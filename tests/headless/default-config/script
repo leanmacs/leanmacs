@@ -24,10 +24,10 @@ scene
 key <Escape> Escape -
 
 # `SPC :`, accepted from the search, opens the command prompt: the
-# minibuffer's status line is `Command: `. `<Escape>` cancels. The default
-# set registers more commands than `Loop.inlineMatches`, so the prompt is
-# matched by a `completion-match` job, which `join` waits for before the
-# scene shows the listing.
+# minibuffer's status line is `Command: `. The default set registers more
+# commands than `Loop.inlineMatches`, so the prompt is matched by a
+# `completion-match` job, which `join` waits for before the scene.
+# `<Escape>` cancels.
 run search-bindings
 commit SPC :  execute-command
 key <Enter> Enter -
@@ -97,10 +97,26 @@ join
 scene
 key <Escape> Escape -
 
-# `SPC p p` runs `find-file-in-project`, which says the scratch buffer is
+# `SPC p p` runs `project-switch`, which says no project is remembered and,
+# with no state directory, that projects are kept for this run only.
+run search-bindings
+commit SPC p p  project-switch
+key <Enter> Enter -
+join
+scene
+
+# `SPC p w` runs `find-file-in-project`, which says the scratch buffer is
 # in no project.
 run search-bindings
-commit SPC p p  find-file-in-project
+commit SPC p w  find-file-in-project
+key <Enter> Enter -
+join
+scene
+
+# `SPC p b` runs `project-buffer-switch`, which says the scratch buffer is
+# in no project.
+run search-bindings
+commit SPC p b  project-buffer-switch
 key <Enter> Enter -
 join
 scene

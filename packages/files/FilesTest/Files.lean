@@ -306,7 +306,7 @@ def fileCommandChecks : List Check :=
                 shown.text == some FileCases.noteText &&
                 shown.cursors == some #[⟨0, 0⟩] &&
                 !shown.buffer.isModified &&
-                (shown.buffer.file.map fun file => (file.path, some file.stamp, file.saving)) ==
+                (shown.buffer.file.map fun file => (file.path, file.stamp, file.saving)) ==
                   some (path, (opened.jobs.files.file? path).map (·.stamp), none) &&
                 statusOf opened == some (named "note.txt") &&
                 opened.loop.state.wellFormed &&
@@ -325,6 +325,37 @@ def fileCommandChecks : List Check :=
                 shown.buffer.file.map fun _ => shown.buffer.lineEnding
             ending "C-o c" == some .crlf && ending "C-o l" == some .lf &&
               ending "C-o p" == some .lf },
+    { name :=
+        "two opens of one path with no file, in a directory that is there, in flight at once leave one new file's buffer for the path"
+      run :=
+        pure <|
+          match filesDriver with
+          | none => false
+          | some driver =>
+            let path := inFiles "missing.txt"
+            let (asked, _) := fedTo driver (presses "C-o m C-o m")
+            let (one, _) := asked.finish 1
+            let (both, _) := one.finish 2
+            asked.pending.size == 2 && both.loop.state.buffers.size == 2 &&
+              both.loop.state.findFile path == some ⟨1⟩ &&
+              (showing both).map (·.id) == some ⟨1⟩ &&
+              both.jobs.files.file? path == none },
+    { name :=
+        "the ex command e with a path with no file, in a directory that is there, opens a new file's buffer: once the load job is finished the view shows an empty buffer named by the path's base name, holding the path with no stamp, and the echo area says it is a new file"
+      run :=
+        pure <|
+          match reloadDriver with
+          | none => false
+          | some driver =>
+            let path := inFiles "new.txt"
+            let opened := finishNamed (fedTo driver (exLine s!"e {path}")).1 Files.loadJob
+            match showing opened with
+            | none => false
+            | some shown =>
+              shown.buffer.name == "new.txt" && shown.text == some "" &&
+                (shown.buffer.file.map fun file => (file.path, file.stamp)) == some (path, none) &&
+                echoOf opened == some (Files.newFile path) &&
+                opened.jobs.files.file? path == none },
     { name :=
         "events that arrive while a load is in flight are handled before the load's result: after the open command the view still shows the scratch buffer, two commits fed before the job is finished are each in the scratch buffer's text after their own steps, and the file's buffer is there, and shown, only once the job is finished"
       run :=
@@ -346,16 +377,43 @@ def fileCommandChecks : List Check :=
               (showing opened).bind (·.text) == some FileCases.noteText &&
               opened.model.texts.contents == #["ab", FileCases.noteText] },
     { name :=
-        "the open command on a path with no file: the echo area says the refusal, the view still shows the buffer it showed, with its cursor, and there is no new buffer and no new text"
+        "the open command on a path with no file in a directory that is there: once its job is finished, the view shows a new buffer named by the path's base name, empty, with one cursor at its start, not modified, holding the path with no stamp and no save in flight; the echo area says it is a new file, nothing is written, and the open is a jump"
       run :=
         pure <|
           match filesDriver with
           | none => false
           | some driver =>
+            let path := inFiles "missing.txt"
             let (asked, _) := fedTo driver ([.commit "kept"] ++ presses "C-o m")
+            let (opened, delivered) := asked.finish 1
+            let jumps (driver : TestDriver) : Nat :=
+              ((driver.loop.state.window? ⟨0⟩).map (·.jumps.list.entries.size)).getD 0
+            match showing opened with
+            | none => false
+            | some shown =>
+              (delivered.map (·.ended)) == some (some .finished) && shown.id == ⟨1⟩ &&
+                shown.buffer.name == "missing.txt" &&
+                shown.text == some "" &&
+                shown.cursors == some #[⟨0, 0⟩] &&
+                !shown.buffer.isModified &&
+                (shown.buffer.file.map fun file => (file.path, file.stamp, file.saving)) ==
+                  some (path, none, none) &&
+                opened.loop.state.findFile path == some ⟨1⟩ &&
+                echoOf opened == some (Files.newFile path) &&
+                opened.jobs.files == asked.jobs.files &&
+                jumps opened == jumps asked + 1 &&
+                opened.loop.state.wellFormed },
+    { name :=
+        "the open command on a path whose directory is not there: the echo area says the refusal, the view still shows the buffer it showed, with its cursor, and there is no new buffer and no new text"
+      run :=
+        pure <|
+          match filesDriver with
+          | none => false
+          | some driver =>
+            let (asked, _) := fedTo driver ([.commit "kept"] ++ presses "C-o M")
             let (refused, delivered) := asked.finish 1
             (delivered.map (·.ended)) == some (some .finished) &&
-              echoOf refused == some (Files.notOpened (inFiles "missing.txt") .notFound) &&
+              echoOf refused == some (Files.notOpened inNoDirectory .notFound) &&
               (showing refused).map (fun shown => (shown.id, shown.text, shown.cursors)) ==
                 some (⟨0⟩, some "kept", some #[⟨4, 4⟩]) &&
               refused.loop.state.buffers.size == 1 &&
@@ -363,7 +421,7 @@ def fileCommandChecks : List Check :=
               refused.model.texts.snapshots.size == asked.model.texts.snapshots.size &&
               refused.jobs.files == asked.jobs.files },
     { name :=
-        "a file longer than the limit the load job is registered with is refused as too large, with its size and the limit, and a path that is not absolute is read under the working directory, /, where nothing is: each is said in the echo area by the same route, and nothing is opened"
+        "a file longer than the limit the load job is registered with is refused as too large, with its size and the limit, and a path that is not absolute is read under the working directory, /, where nothing is, and which is not a directory of the files of the checks, so no new file is made there: each is said in the echo area by the same route, and nothing is opened"
       run :=
         pure <|
           match filesDriver (fileJobs 4), filesDriver with
@@ -479,7 +537,7 @@ def fileCommandChecks : List Check :=
             let (asked, _) := fedTo driver (presses "C-o 3")
             let (refused, delivered) := asked.finish 1
             let (opened, _) := refused.finish 2
-            echoOf refused == some (Files.notOpened (inFiles "missing.txt") .notFound) &&
+            echoOf refused == some (Files.notOpened inNoDirectory .notFound) &&
               (showing refused).map (·.id) == some ⟨0⟩ &&
               (delivered.map (·.starts)) ==
                 some
@@ -925,13 +983,62 @@ def fileCommandChecks : List Check :=
               (delivered.map (·.ended)) == some (some .finished) && shown.text == some text &&
                 bytesOf saved path == some (FileModel.encode text) &&
                 !shown.buffer.isModified &&
-                shown.buffer.file.map (·.stamp) == stampOf saved path &&
+                shown.buffer.file.bind (·.stamp) == stampOf saved path &&
                 stampOf saved path != stampOf opened path &&
                 (shown.buffer.file.map (·.saving)) == some none &&
                 snapshotRefusal saved flight.snapshot == some (some .noSuchSnapshot) &&
                 echoOf saved == some (Files.wrote path) &&
                 statusOf saved == some (named "note.txt")
             | _, _ => false },
+    { name :=
+        "the first save of a new file's buffer expects no file there and creates it: the save job's order expects absent, and once it is finished the file holds the buffer's text, the buffer holds the file's stamp, is not modified, and the echo area says the file was written; an unedited new file's buffer saved so writes an empty file"
+      run :=
+        pure <|
+          match filesDriver with
+          | none => false
+          | some driver =>
+            let path := inFiles "missing.txt"
+            let opened := (fedTo driver (presses "C-o m")).1.finish 1 |>.1
+            let (saving, steps) := fedTo (fedTo opened [.commit "x"]).1 (presses "C-o w")
+            let saved := finishNamed saving Files.saveJob
+            let empty := finishNamed (fedTo opened (presses "C-o w")).1 Files.saveJob
+            match (heldFile saving).bind (·.saving) with
+            | none => false
+            | some flight =>
+              started steps ==
+                  #[{ name := Files.saveJob
+                      arguments :=
+                        Files.SaveOrder.arguments
+                          { buffer := ⟨1⟩, snapshot := flight.snapshot, path,
+                            expect := .absent } }] &&
+                bytesOf saved path == some "x".toUTF8 &&
+                (stampOf saved path).isSome &&
+                (heldFile saved).bind (·.stamp) == stampOf saved path &&
+                (showing saved).map (·.buffer.isModified) == some false &&
+                echoOf saved == some (Files.wrote path) &&
+                bytesOf empty path == some ByteArray.empty &&
+                (heldFile empty).bind (·.stamp) == stampOf empty path },
+    { name :=
+        "a file another program made at a new file's path before its first save is caught: the save is refused as changed on disk with the file's stamp, the file keeps its bytes, and the buffer stays modified with no stamp; a forced save then writes over it and gives the buffer the file's new stamp"
+      run :=
+        pure <|
+          match filesDriver with
+          | none => false
+          | some driver =>
+            let path := inFiles "missing.txt"
+            let opened := (fedTo driver (presses "C-o m")).1.finish 1 |>.1
+            let edited := (fedTo opened [.commit "x"]).1
+            let theirs := rewritten edited path "theirs".toUTF8
+            let refused := finishNamed (fedTo theirs (presses "C-o w")).1 Files.saveJob
+            let forced := finishNamed (fedTo refused (presses "C-o f")).1 Files.saveJob
+            echoOf refused == some (Files.notSaved path (.changed (stampOf theirs path))) &&
+              bytesOf refused path == some "theirs".toUTF8 &&
+              (showing refused).map (·.buffer.isModified) == some true &&
+              (heldFile refused).map (fun file => (file.stamp, file.saving)) == some (none, none) &&
+              bytesOf forced path == some "x".toUTF8 &&
+              (heldFile forced).bind (·.stamp) == stampOf forced path &&
+              (stampOf forced path).isSome &&
+              (showing forced).map (·.buffer.isModified) == some false },
     { name :=
         "while a save is in flight the buffer is still modified: after the save command and before its job is finished, the step has handed back the save job with its order, the buffer's save is in flight with a snapshot that reads as the buffer's text and the stamp the file was opened with, and the view's status line has the modified field"
       run :=
@@ -942,7 +1049,7 @@ def fileCommandChecks : List Check :=
             let path := inFiles "note.txt"
             let (edited, _) := fedTo opened [.commit "x"]
             let (saving, steps) := fedTo edited (presses "C-o w")
-            match (heldFile saving).bind (·.saving), (heldFile opened).map (·.stamp) with
+            match (heldFile saving).bind (·.saving), (heldFile opened).bind (·.stamp) with
             | some flight, some stamp =>
               started steps ==
                   #[{ name := Files.saveJob
@@ -952,7 +1059,7 @@ def fileCommandChecks : List Check :=
                             expect := .unchanged stamp } }] &&
                 saving.pending.size == 1 &&
                 (showing saving).map (·.buffer.isModified) == some true &&
-                (heldFile saving).map (·.stamp) == some stamp &&
+                (heldFile saving).bind (·.stamp) == some stamp &&
                 ((flight.snapshot.read.runModel saving.model.texts).1.toOption) ==
                   some ("x" ++ FileCases.noteText) &&
                 some flight.state == (showing edited).map (·.buffer.history.state) &&
@@ -977,7 +1084,7 @@ def fileCommandChecks : List Check :=
                 some found != stampOf opened path &&
                 echoOf refused == some (Files.notSaved path (.changed (some found))) &&
                 (showing refused).map (·.buffer.isModified) == some true &&
-                (heldFile refused).map (fun file => (some file.stamp, file.saving)) ==
+                (heldFile refused).map (fun file => (file.stamp, file.saving)) ==
                   some (stampOf opened path, none) &&
                 snapshotRefusal refused flight.snapshot == some (some .noSuchSnapshot) &&
                 statusOf refused == some (namedModified "note.txt")
@@ -1001,7 +1108,7 @@ def fileCommandChecks : List Check :=
                 bytesOf saved path == some bytes &&
                 (stampOf saved path).isSome &&
                 stampOf saved path != stampOf opened path &&
-                (heldFile saved).map (·.stamp) == stampOf saved path &&
+                (heldFile saved).bind (·.stamp) == stampOf saved path &&
                 echoOf saved == some (Files.wrote path) &&
                 (showing saved).map (·.buffer.isModified) == some false },
     { name :=
@@ -1092,7 +1199,7 @@ def fileCommandChecks : List Check :=
               again.model.texts.snapshots.size == saving.model.texts.snapshots.size &&
               heldFile again == heldFile saving &&
               (showing saved).map (·.buffer.isModified) == some false &&
-              (heldFile saved).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile saved).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf saved path, none) &&
               saved.jobs.files.writes == opened.jobs.files.writes + 1 &&
               echoOf saved == some (Files.wrote path) },
@@ -1111,7 +1218,7 @@ def fileCommandChecks : List Check :=
             bytesOf saved path == some (FileModel.encode ("x" ++ FileCases.noteText)) &&
               (showing saved).bind (·.text) == some ("xy" ++ FileCases.noteText) &&
               (showing saved).map (·.buffer.isModified) == some true &&
-              (heldFile saved).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile saved).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf saved path, none) &&
               statusOf saved == some (namedModified "note.txt") &&
               (showing undone).bind (·.text) == some ("x" ++ FileCases.noteText) &&
@@ -1136,7 +1243,7 @@ def fileCommandChecks : List Check :=
                 #[some .whatever] &&
               bytesOf forced path == some (FileModel.encode text) &&
               (showing forced).map (·.buffer.isModified) == some false &&
-              (heldFile forced).map (fun file => (some file.stamp, file.saving)) ==
+              (heldFile forced).map (fun file => (file.stamp, file.saving)) ==
                 some (stampOf forced path, none) &&
               echoOf forced == some (Files.wrote path) &&
               bytesOf refused path == some JobContract.otherFile &&
@@ -1352,7 +1459,7 @@ def fileReloadChecks : List Check :=
               statusOf reloaded == some (named "note.txt") &&
               (showing reloaded).map (·.buffer.history.nodes.size) == some 2 &&
               tracedTo reloaded Origin.disk &&
-              (heldFile reloaded).map (·.stamp) == stampOf reloaded (inFiles "note.txt") &&
+              (heldFile reloaded).bind (·.stamp) == stampOf reloaded (inFiles "note.txt") &&
               textOf undone == some FileCases.noteText &&
               statusOf undone == some (namedModified "note.txt") },
     { name :=
@@ -1609,6 +1716,28 @@ def fileNameChecks : List Check :=
               shown.bind (·.buffer.file.map (·.path)) == some (("/w" : System.FilePath) / first) &&
               shown.map (·.buffer.name) == some first &&
               shown.bind (·.text) == some (if first == "alpha.txt" then "alpha\n" else "alps\n") },
+    { name :=
+        "RET on a typed path with no file, in a directory that is there, closes the prompt and starts load-file for it; once that is finished view 0 shows a new file's empty buffer holding the path with no stamp and the echo area says it is a new file; RET on one whose directory is not there says it cannot be opened and makes no buffer"
+      run :=
+        pure <|
+          match opened? with
+          | none => false
+          | some opened =>
+            let path : System.FilePath := "/w/new.txt"
+            let missing : System.FilePath := "/w/none/new.txt"
+            let (typed, _) := fedTo opened (presses "n e w . t x t RET")
+            let made := settled typed
+            let refused := settled (fedTo opened (presses "n o n e / n e w . t x t RET")).1
+            typed.loop.state.prompt.isNone && typed.pending.map (·.name) == #[Files.loadJob] &&
+              (showing made).map (fun shown => (shown.buffer.name, shown.text)) ==
+                some ("new.txt", some "") &&
+              (showing made).bind (·.buffer.file.map fun file => (file.path, file.stamp)) ==
+                some (path, none) &&
+              made.loop.state.echo == Files.newFile path &&
+              made.jobs.files.file? path == none &&
+              refused.loop.state.echo == Files.notOpened missing .notFound &&
+              refused.loop.state.findFile missing == none &&
+              (showing refused).bind (·.buffer.file) == none },
     { name :=
         "dotfiles are hidden until . is typed, from one read: src/ lists main.lean alone; . lists .cache/, .env and main.lean in the fuzzy model's order in the scene of that key, with no files start; /w/src was read once; <Backspace> back to src/ hides them again"
       run :=
@@ -1871,15 +2000,15 @@ def stalenessChecks : List Check :=
           | none => false
           | some rewritten =>
             let state := rewritten.loop.state
-            match (heldFile rewritten) with
+            match (heldFile rewritten).bind (·.stamp) with
             | none => false
-            | some file =>
-              let other : File.Stamp := { file.stamp with size := file.stamp.size + 1 }
+            | some stamp =>
+              let other : File.Stamp := { stamp with size := stamp.size + 1 }
               let changedOf (state : EditorState) :=
                 (state.buffer? ⟨1⟩).bind (·.file.bind (·.changed))
               let (_, stale) := state.markChanged ⟨1⟩ other (some other) false
-              let (_, marked) := state.markChanged ⟨1⟩ file.stamp (some other) false
-              let (_, cleared) := marked.markChanged ⟨1⟩ file.stamp (some file.stamp) false
+              let (_, marked) := state.markChanged ⟨1⟩ stamp (some other) false
+              let (_, cleared) := marked.markChanged ⟨1⟩ stamp (some stamp) false
               let (_, told) := marked.tellChanged ⟨1⟩
               let (_, began) := told.beginSave ⟨1⟩ ⟨0⟩ ⟨0⟩
               let (_, saved) := began.endSave ⟨1⟩ ⟨0⟩ (some other)

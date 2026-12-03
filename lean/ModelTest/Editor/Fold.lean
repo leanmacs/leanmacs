@@ -95,6 +95,76 @@ def foldChecks : List Check :=
             Fold.toggleTarget #[inner false, outer true] 4 == some ("outer", false) &&
             Fold.toggleTarget #[inner true, outer true] 7 == none },
     { name :=
+        "open takes the outermost folded range holding a row; close the innermost open one outside it, or the innermost when none is folded, and none when the outermost is folded; off every range neither acts"
+      run :=
+        pure <|
+          let outer (folded : Bool) := coveredAt (foldable "outer" 3 11 folded) 1 3
+          let inner (folded : Bool) := coveredAt (foldable "inner" 6 8 folded) 2 2
+          let opened := coveredAt (foldable "open" 12 14 false) 4 4
+          let shut := coveredAt (foldable "shut" 15 17 true) 5 5
+          let set := #[outer true, inner true, opened, shut]
+          let a := coveredAt (foldable "a" 3 11 false) 1 3
+          let b := coveredAt (foldable "b" 9 17 false) 3 5
+          Fold.openTarget set 2 == some "outer" && Fold.closeTarget set 2 == none &&
+            Fold.openTarget set 4 == none &&
+            Fold.closeTarget set 4 == some "open" &&
+            Fold.openTarget set 0 == none &&
+            Fold.closeTarget set 0 == none &&
+            Fold.openTarget #[outer false, inner true] 2 == some "inner" &&
+            Fold.closeTarget #[outer false, inner true] 2 == some "outer" &&
+            Fold.openTarget #[outer false, inner false] 2 == none &&
+            Fold.closeTarget #[outer false, inner false] 2 == some "inner" &&
+            Fold.closeTarget #[a, b] 3 == some "b" },
+    { name :=
+        "a toggle is an open when one is folded, and a close otherwise, on every row of three sets"
+      run :=
+        pure <|
+          let outer (folded : Bool) := coveredAt (foldable "outer" 3 11 folded) 1 3
+          let inner (folded : Bool) := coveredAt (foldable "inner" 6 8 folded) 2 2
+          let sets :=
+            [#[outer true, inner true, coveredAt (foldable "open" 12 14 false) 4 4],
+              #[outer false, inner true], #[outer false, inner false]]
+          sets.all fun set =>
+            (List.range 8).all fun row =>
+              Fold.toggleTarget set row ==
+                ((Fold.openTarget set row).map (·, false) <|>
+                  (Fold.closeTarget set row).map (·, true)) },
+    { name :=
+        "the next fold's start and the previous fold's end count a closed fold as one, skip the ranges inside it, step into an open fold's nested one, and repeat a count, stopping at the last one found"
+      run :=
+        pure <|
+          let a := coveredAt (foldable "A" 3 11 false) 1 3
+          let b := coveredAt (foldable "B" 6 8 false) 2 2
+          let c := coveredAt (foldable "C" 15 20 true) 5 6
+          let d := coveredAt (foldable "D" 18 20 true) 6 6
+          let e := coveredAt (foldable "E" 24 29 false) 8 9
+          let set := #[a, b, c, d, e]
+          Fold.nextStart set 0 1 == some 1 && Fold.nextStart set 1 1 == some 2 &&
+            Fold.nextStart set 2 1 == some 5 &&
+            Fold.nextStart set 3 1 == some 5 &&
+            Fold.nextStart set 5 1 == some 8 &&
+            Fold.nextStart set 6 1 == some 8 &&
+            Fold.nextStart set 8 1 == none &&
+            Fold.nextStart set 0 2 == some 2 &&
+            Fold.nextStart set 0 9 == some 8 &&
+            Fold.nextStart #[] 0 1 == none &&
+            Fold.previousEnd set 9 1 == some 5 &&
+            Fold.previousEnd set 7 1 == some 5 &&
+            Fold.previousEnd set 6 1 == some 3 &&
+            Fold.previousEnd set 4 1 == some 3 &&
+            Fold.previousEnd set 3 1 == some 2 &&
+            Fold.previousEnd set 2 1 == none &&
+            Fold.previousEnd set 1 1 == none &&
+            Fold.previousEnd set 7 2 == some 3 &&
+            Fold.previousEnd #[] 3 1 == none },
+    { name :=
+        "the previous fold's end inside a closed fold nested in an open one is the closed one's first row"
+      run :=
+        pure <|
+          let outer := coveredAt (foldable "outer" 3 17 false) 1 5
+          let inner := coveredAt (foldable "inner" 9 17 true) 3 5
+          Fold.previousEnd #[outer, inner] 7 1 == some 3 },
+    { name :=
         "the shown fold that holds a row, and the one a row starts, are found over the shown folds alone"
       run :=
         pure <|

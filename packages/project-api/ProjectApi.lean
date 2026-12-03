@@ -41,8 +41,12 @@ value of the name wins. With none a caller says so.
 
 ## Its names
 
-`find-file-in-workspace` and `find-file-in-project`, which the default
-config reaches, and the job `compile-list`, the interface package
+`find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch`,
+`project-buffers`, which the default config reaches, `project-forget`
+(since project-switching phase 2), `project-switch` (since phase 3, which
+the default config reaches too), and `project-switch-tab`,
+`project-switch-split` and `project-switch-split-vertically` (since phase
+4, the switch prompt's alternate keys), and the job `compile-list`, the interface package
 `compile-api`'s (`Compile.listJob`, `packages/compile-api/CompileApi/Listing.lean`),
 which turning on-modes on starts and the workspace registers.
 
@@ -177,6 +181,38 @@ def findFileInWorkspaceName : String :=
 def findFileInProjectName : String :=
   "find-file-in-project"
 
+/-- The name of the command that switches to an open buffer of the
+project. -/
+def projectBufferSwitchName : String :=
+  "project-buffer-switch"
+
+/-- The name of the command that lists the project's open buffers. -/
+def projectBuffersName : String :=
+  "project-buffers"
+
+/-- The name of the command that forgets a remembered project. -/
+def projectForgetName : String :=
+  "project-forget"
+
+/-- The name of the command that switches to a remembered project. -/
+def projectSwitchName : String :=
+  "project-switch"
+
+/-- The name of the command that switches to a remembered project, its
+chosen file opening in a new tab. -/
+def projectSwitchTabName : String :=
+  "project-switch-tab"
+
+/-- The name of the command that switches to a remembered project, its
+chosen file opening in a new window above the asking one. -/
+def projectSwitchSplitName : String :=
+  "project-switch-split"
+
+/-- The name of the command that switches to a remembered project, its
+chosen file opening in a new window left of the asking one. -/
+def projectSwitchSplitVerticallyName : String :=
+  "project-switch-split-vertically"
+
 /-- The name of the job that lists a mode's computed commands: `compile-api`'s
 (`Compile.listJob`). -/
 def compileListJob : String :=
@@ -184,7 +220,9 @@ def compileListJob : String :=
 
 /-- Every command name this interface declares. -/
 def names : Array String :=
-  #[findFileInWorkspaceName, findFileInProjectName]
+  #[findFileInWorkspaceName, findFileInProjectName, projectBufferSwitchName, projectBuffersName,
+    projectForgetName, projectSwitchName, projectSwitchTabName, projectSwitchSplitName,
+    projectSwitchSplitVerticallyName]
 
 /-- Every job name this interface declares. -/
 def jobs : Array String :=

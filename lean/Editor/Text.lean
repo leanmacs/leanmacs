@@ -436,7 +436,7 @@ a motion does, and answers `none` where there is nothing to find.
   forward escaped skipQuoted offset`): walking strictly after `offset`
   when `forward`, and strictly before it otherwise, the first bracket of
   the kind
-  `bracket` (`(` `)`, `[` `]`, `{` `}`) and of the side `opening` says, an
+  `bracket` (`(` `)`, `[` `]`, `{` `}`, `<` `>`) and of the side `opening` says, an
   opening one or a closing one, met at depth 0. Each bracket of the other
   side the walk meets raises the depth, and each of the side sought met
   above depth 0 lowers it. So from an opening bracket the closing one
@@ -915,6 +915,8 @@ inductive Bracket where
   | square
   /-- `{` and `}`. -/
   | curly
+  /-- `<` and `>`. -/
+  | angle
   deriving DecidableEq, Repr
 
 /-- The opening character of `bracket`. -/
@@ -922,12 +924,14 @@ def Bracket.opening : Bracket → Char
   | .round => '('
   | .square => '['
   | .curly => '{'
+  | .angle => '<'
 
 /-- The closing character of `bracket`. -/
 def Bracket.closing : Bracket → Char
   | .round => ')'
   | .square => ']'
   | .curly => '}'
+  | .angle => '>'
 
 /-- A kind of quote: the one character that opens a quoted string and closes
 it ("Pairs", in the rules of the port). -/

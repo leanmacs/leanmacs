@@ -72,13 +72,21 @@ def commandFiles : FileModel :=
 def inFiles (name : String) : System.FilePath :=
   fileRoot / name
 
+/-- The path of the file command checks whose directory is not there:
+`missing.txt` in `none`, which `commandFiles` does not hold. -/
+def inNoDirectory : System.FilePath :=
+  fileRoot / "none" / "missing.txt"
+
 /-- The keys of the file command checks that open a file, and the path each
-opens: `missing.txt` is not there, and `relative.txt` is not an absolute
-path, which the open command reads under the working directory. -/
+opens: `missing.txt` (`C-o m`) is not there, in a directory that is, a new
+file; `none/missing.txt` (`C-o M`, `inNoDirectory`) is in a directory that
+is not there; and `relative.txt` is not an absolute path, which the open
+command reads under the working directory. -/
 def openKeys : List (String × System.FilePath) :=
   [("C-o n", inFiles "note.txt"), ("C-o c", inFiles "crlf.txt"), ("C-o l", inFiles "lf.txt"),
-    ("C-o p", inFiles "plain.txt"), ("C-o m", inFiles "missing.txt"), ("C-o r", "relative.txt"),
-    ("C-o a", fileRoot / "a" / "x.txt"), ("C-o b", fileRoot / "b" / "x.txt")]
+    ("C-o p", inFiles "plain.txt"), ("C-o m", inFiles "missing.txt"), ("C-o M", inNoDirectory),
+    ("C-o r", "relative.txt"), ("C-o a", fileRoot / "a" / "x.txt"),
+    ("C-o b", fileRoot / "b" / "x.txt")]
 
 /-- The invocation that opens `path`: the open command, with the path as
 its argument. -/

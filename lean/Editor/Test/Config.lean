@@ -90,7 +90,7 @@ def loopLean (modified : Bool := true) (path : String := "lean/Editor/Loop.lean"
   let history := UndoTree.new ⟨0⟩ 0
   { name := "Loop.lean", text := ⟨0⟩, history := if modified then history.record 1 else history
     major := some "lean",
-    file := some { path, stamp := { seconds := 0, nanoseconds := 0, size := 0 } } }
+    file := some { path, stamp := some { seconds := 0, nanoseconds := 0, size := 0 } } }
 
 /-- The context of a window on `buffer` in normal state, its cursor on row
 958 at column 4 of 2338 rows, selected when `selected` says, and modified

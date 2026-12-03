@@ -91,8 +91,9 @@ is `parse` with the edit compiled, and `scheme` packages it as an
   waiting, in a state where operators act on the selection, it completes
   `Edit.select` with the count typed, which sets the selection to the
   object, enters the state the record names for it
-  (`StateRecord.objectEnters`), and is never the last change; elsewhere
-  it resets.
+  (`StateRecord.objectEnters`, or `StateRecord.lineObjectEnters` for an
+  object bound line-wise, `Bound.textObject` with `lines`), and is never
+  the last change; elsewhere it resets.
 - **The operator that is waiting, typed again, acts on lines**
   (`Over.lines`), and that edit always has a count, 1 when none was typed:
   the doubled operator counts lines. It is the same operator when it has
@@ -385,8 +386,10 @@ the text store, and the scheme holds only which Vim state the view is in.
 - **A text object in such a state sets the selection** (`Edit.select`):
   the command sets it to the object, and the view enters the state the
   record names for an object (`StateRecord.objectEnters`), when it names
-  one, as `visual-line` names `visual`. A register named before it is
-  dropped.
+  one, as `visual-line` names `visual`; for an object bound line-wise
+  (`Bound.textObject` with `lines`, as `ip` and `ap` are), the state it
+  names for such an object (`StateRecord.lineObjectEnters`), as `visual`
+  names `visual-line`. A register named before it is dropped.
 
 ## Mode keys
 
@@ -550,8 +553,10 @@ inductive Bound where
   is `yy` ("Keys bound to an operator and its target", in the module
   docs). -/
   | composed (operator : Operator) (over : Over)
-  /-- The text object of this vocabulary name. -/
-  | textObject (name : String)
+  /-- The text object of this vocabulary name; `lines` when it is line-wise
+  in a visual state, as `ip` and `ap` are, so it enters the state the
+  record names for such an object (`StateRecord.lineObjectEnters`). -/
+  | textObject (name : String) (lines : Bool := false)
   /-- A command. -/
   | command (command : Command)
   /-- The register prefix: the key after it names the register of the edit
@@ -695,6 +700,11 @@ structure StateRecord where
   this state, if one: `visual-line` names `visual`, as an object makes a
   line-wise selection character-wise. -/
   objectEnters : Option String := none
+  /-- The Vim state a view enters when a line-wise text object, `ip` or `ap`
+  (`Bound.textObject` with `lines`), sets its selection in this state, if
+  one: `visual` names `visual-line`, as Vim makes such an object's area
+  line-wise. -/
+  lineObjectEnters : Option String := none
   /-- The run table: in the state, a command of the first name, reached by
   a key bound to that name alone in any keymap or named by a menu item, is
   completed as the edit beside it ("Vim states", in the module docs). -/
@@ -1071,14 +1081,15 @@ private def State.reached (states : States) (view : ViewId) (state : State) (typ
           typed, multiplier := state.count, digits := none, awaitsChar := some (.command command)
           walked := [] },
         .nothing)
-  | .textObject name =>
+  | .textObject name lines =>
     match state.operator with
     | some operator =>
       state.finish states view (.operate operator (.textObject name) state.count state.register)
     | none =>
       let record := state.record states view
       if record.operatesOnSelection then
-        state.finish states view (.select name state.count) record.objectEnters
+        state.finish states view (.select name state.count)
+          (if lines then record.lineObjectEnters else record.objectEnters)
       else (state.reset, .nothing)
   | .operator operator =>
     match state.operator with

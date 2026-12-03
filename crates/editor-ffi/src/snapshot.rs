@@ -866,7 +866,7 @@ mod tests {
     /// Brackets of each kind, nested, escaped, quoted, across rows, and
     /// quotes of each kind with an escaped one, so that no two reads answer
     /// alike everywhere.
-    const PAIRED_IN: &str = "f(a [b] {\\(c\\)} \")\")\r\n\"x\\\"y\" 'z' `é`\n(";
+    const PAIRED_IN: &str = "f(a [b] {\\(c\\)} <d<e>> \")\")\r\n\"x\\\"y\" 'z' `é`\n(";
 
     #[test]
     fn a_pair_is_what_the_text_answers_for_it() {
@@ -876,9 +876,8 @@ mod tests {
         let offsets: Vec<usize> = (0..=PAIRED_IN.len())
             .filter(|&offset| PAIRED_IN.is_char_boundary(offset))
             .collect();
-        for tag in 0..pair::TAGS {
+        for tag in 0..pair::BRACKET_TAGS {
             let bracket = pair::bracket_of(tag).expect("the tag of a bracket");
-            let quote = pair::quote_of(tag).expect("the tag of a quote");
             for &offset in &offsets {
                 for (opening, forward, escaped, skip_quoted) in [
                     (false, true, false, false),
@@ -898,6 +897,11 @@ mod tests {
                         "{bracket:?} {opening} {forward} {escaped} {skip_quoted} from {offset}"
                     );
                 }
+            }
+        }
+        for tag in 0..pair::QUOTE_TAGS {
+            let quote = pair::quote_of(tag).expect("the tag of a quote");
+            for &offset in &offsets {
                 let expected = text.quoted(quote, offset).expect("a position");
                 assert_eq!(
                     snapshot.quoted(quote, offset),
@@ -913,14 +917,18 @@ mod tests {
         let snapshot = snapshot(PAIRED_IN);
         // Inside "é", past the end, and as far as an offset goes.
         let inside = PAIRED_IN.find('é').expect("an é") + 1;
-        for tag in 0..pair::TAGS {
+        for tag in 0..pair::BRACKET_TAGS {
             let bracket = pair::bracket_of(tag).expect("the tag of a bracket");
-            let quote = pair::quote_of(tag).expect("the tag of a quote");
             for offset in [inside, PAIRED_IN.len() + 1, usize::MAX] {
                 assert_eq!(
                     snapshot.unmatched(bracket, false, true, false, false, offset),
                     None
                 );
+            }
+        }
+        for tag in 0..pair::QUOTE_TAGS {
+            let quote = pair::quote_of(tag).expect("the tag of a quote");
+            for offset in [inside, PAIRED_IN.len() + 1, usize::MAX] {
                 assert_eq!(snapshot.quoted(quote, offset), None);
             }
         }
@@ -951,7 +959,7 @@ mod tests {
             assert_eq!(
                 editor_ffi_snapshot_unmatched(
                     handle,
-                    pair::TAGS,
+                    pair::BRACKET_TAGS,
                     false,
                     true,
                     false,
@@ -976,7 +984,7 @@ mod tests {
                 PairStatus::Refused as u8
             );
             assert_eq!(
-                editor_ffi_snapshot_quoted(handle, pair::TAGS, 5, &mut start, &mut stop),
+                editor_ffi_snapshot_quoted(handle, pair::QUOTE_TAGS, 5, &mut start, &mut stop),
                 PairStatus::Refused as u8
             );
         }

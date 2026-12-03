@@ -27,6 +27,7 @@ import Editor.Test.Keys
 import Editor.Test.Loop
 import Editor.Test.Models
 import Editor.Test.Modes
+import Editor.Test.Views
 import Editor.Text
 import Editor.Text.Model
 import Editor.UndoTree
@@ -45,7 +46,8 @@ import ShellApiTest.Fake
 The fixtures of evil's checks: texts with the cursor written into them as a bar,
 the driver under the Vim scheme that ships (evil's kit, `EvilTest/Kit.lean`),
 and what a check reads of its state, scene, history and registers, a
-buffer's folds among them (`foldedEvilDriver`). Shared by several test modules under
+buffer's folds among them (`foldedEvilDriver`), and views of a few rows in a
+sized frame (`scrollDriver`). Shared by several test modules under
 `EvilTest/`; it holds no checks of its own.
 -/
 
@@ -386,13 +388,21 @@ def evilExcerptDriver : Option EvilDriver :=
 
 /-- A driver of the evil checks over `fixture` whose buffer's owner has
 declared the foldable ranges `folds`, by a command handed to the driver
-(`declare-folds`), run once before any key. -/
-def foldedEvilDriver (fixture : String) (folds : Array Foldable) : Option EvilDriver := do
+(`declare-folds`), run once before any key. The commands of `more` are
+handed too (`evilHanded`): the fold key checks hand the core's fold
+commands, as the package `fold-commands` registers them. -/
+def foldedEvilDriver (fixture : String) (folds : Array Foldable)
+    (more : Array Config.Registration := #[]) : Option EvilDriver := do
   let declare : Dispatched := fun call => do
     discard <| call.target.window.buffer.setFolds folds
     return none
-  let driver ← evilDriver fixture (evilHanded #[] [("declare-folds", declare)])
+  let driver ← evilDriver fixture (evilHanded more [("declare-folds", declare)])
   return (driver.stepped (driver.loop.invoke driver.handed { command := "declare-folds" })).1
+
+/-- The foldable range keyed `key` over the lines `first` to `last` of a
+text of `numbered` lines (three bytes a line), folded or not. -/
+def foldLines (key : String) (first last : Nat) (folded : Bool) : Foldable :=
+  { start := 3 * first, stop := 3 * last + 2, key, text := s!"[{key}]", folded }
 
 /-- Whether each foldable range of the buffer of view 0 of `driver` is
 folded, in order. -/
@@ -460,5 +470,31 @@ def evilMinibufferText (driver : EvilDriver) : Option String := do
   let state := driver.loop.state
   let buffer ← state.buffer? (← state.minibufferBuffer?)
   (← driver.model.texts.texts[buffer.text.index]?).map (·.contents)
+
+/-- The shape the Vim scheme that ships reports of a view before any key:
+the shape of the selection a state of the scroll checks starts with. -/
+def scrollShape : Shape :=
+  (Vim.Default.scheme.report Vim.Default.scheme.init ⟨0⟩).shape
+
+/-- A driver of the scroll checks over `viewState`, under the Vim scheme that
+ships, each step handed `handed`, on `model`; `none` if making the state was
+refused. `size` is the window's text area (`frameAround`), and the view's
+scroll anchor is placed at `anchor`, the text's start by default. -/
+def scrollDriver (contents : String) (size : Size) (margin : Nat := 0) (head : Nat := 0)
+    (handed : Loop.Keys Vim.Default.scheme := evilHanded) (model : EditorModel := editorModel)
+    (anchor : Nat := 0) : Option EvilDriver :=
+  let frame := frameAround size model.display.cells
+  let start : TextM EditorState := do
+    let state ← viewState contents frame margin head scrollShape
+    if anchor != 0 then
+      let some target := state.focusedTarget? | throw .noSuchText
+      target.scrollTo anchor
+    return state
+  (Loop.Driver.over handed (fun _ => none) start model).toOption
+
+/-- Where the cursor of view 0 of `driver` is and where its scroll anchor
+is, in the scene after the keys `typed`. -/
+def headAnchor (driver : EvilDriver) (typed : String) : Option (Nat × Nat) :=
+  (viewSeen (evilFed driver typed)).map fun seen => (seen.head, seen.anchor)
 
 end EvilTest

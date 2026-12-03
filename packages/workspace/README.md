@@ -9,7 +9,16 @@ workspace; `find-file-in-workspace`, a prompt over the workspace's files,
 listed by git or `find` and filtered by fzf; `find-file-in-project`, a
 picker over the project's worktrees that opens that finder in the one
 chosen; `find-file-in-another-workspace`, bound to `C-x C-d` in the
-finder, which steps out to the picker; their sources and jobs; and the
+finder, which steps out to the picker; `project-buffer-switch` and
+`project-buffers`, the switch and list of the open buffers of a buffer's
+project, across its worktrees; `project-forget`, which drops a project from
+the remembered projects, the editor-wide record of the projects whose
+workspaces were found, kept under the state directory across restarts;
+`project-switch`, a prompt over the remembered projects that opens the
+finder in the chosen one's most recently used workspace, the file chosen
+opening in the window, a new tab or a split (`RET`, `C-t`, `C-s` or `C-v`
+in the prompt, the commands `project-switch-tab`, `project-switch-split`
+and `project-switch-split-vertically`); their sources and jobs; and the
 value of the interface library `project-api` (`ProjectApi.Workspaces`),
 through which version control, the working sets and the shell reach the
 workspace at a path. An editor without it attaches no workspace to any
@@ -52,6 +61,23 @@ what a workspace is in [projects.md](../../docs/design/projects.md).
 9. [`Workspace/Projects.lean`](Workspace/Projects.lean),
    [`Workspace/FindInProject.lean`](Workspace/FindInProject.lean): the
    project's workspaces, and `find-file-in-project` over them.
+10. [`Workspace/ProjectBuffers.lean`](Workspace/ProjectBuffers.lean): the
+    project's open buffers, `project-buffer-switch` and `project-buffers`.
+11. [`Workspace/Remembered.lean`](Workspace/Remembered.lean): the remembered
+    projects as plain values: the document of their file, a use and a
+    forget, what the editor keeps while it runs, and the listing with
+    config's roots.
+12. [`Workspace/RememberedDisk.lean`](Workspace/RememberedDisk.lean): their
+    file under the state directory, read once lazily and written on change
+    by the jobs `remembered-projects-load` and `remembered-projects-save`,
+    the use attach calls, and how the commands over them say a sentence.
+13. [`Workspace/Forget.lean`](Workspace/Forget.lean): `project-forget`.
+14. [`Workspace/OpenIn.lean`](Workspace/OpenIn.lean): where a switched-to
+    project's file opens, the window, a new tab or a split, and the place
+    made for it once a file is chosen.
+15. [`Workspace/Switch.lean`](Workspace/Switch.lean): `project-switch`, its
+    check of the chosen root and its reach of the workspace there, and its
+    placed commands, the prompt's alternate keys.
 
 The workspace data (`lean/Editor/Workspace.lean`, `Editor.Workspace`) and
 what a search covers (`lean/Editor/SearchRoot.lean`) are the core's. The
@@ -66,19 +92,33 @@ were modules of the core.
   the library, on the workspace's test kit,
   [`WorkspaceTest/Kit.lean`](WorkspaceTest/Kit.lean), and the finder
   checks' driver,
-  [`WorkspaceTest/Support/FindFile.lean`](WorkspaceTest/Support/FindFile.lean);
+  [`WorkspaceTest/Support/FindFile.lean`](WorkspaceTest/Support/FindFile.lean),
+  and the remembered projects' checks' driver over it,
+  [`WorkspaceTest/Support/Remembered.lean`](WorkspaceTest/Support/Remembered.lean);
   and the finder's contract, held by its pure model
-  ([`WorkspaceTest/Finder/`](WorkspaceTest/Finder)).
+  ([`WorkspaceTest/Finder/`](WorkspaceTest/Finder)); and the remembered
+  projects' store's contract, held by its pure model and by its file
+  adapter on the job model
+  ([`WorkspaceTest/Remembered/`](WorkspaceTest/Remembered)).
 - **The linked test**, [`WorkspaceTest/Linked.lean`](WorkspaceTest/Linked.lean),
   run by the package steps in `mise run ffi-test`: the finder, its contract
-  and the listers over the library's process and file services, with
+  and the listers over the library's process and file services, the
+  remembered projects' store's contract over the file service and the text
+  store, with
   [`tests/workspaces/git`](tests/workspaces) standing in for git and
   [`tests/completion/filter`](tests/completion) for fzf. With the argument
   `bench-workspace-files` it runs the finder's benchmark instead
   (`mise run find-file-bench`), never part of the gate.
-- It has no headless fixture of its own. The core's
-  `tests/headless/finder-session` and the others that open files in a
-  workspace run on the default set's editor.
+- **Its headless fixture**,
+  [`tests/headless/two-projects`](tests/headless/two-projects), run stepped
+  by the package steps in `mise run ffi-test` on the default set's fixture
+  harness: two projects found by their marker `.project`, `SPC p p` from
+  one switching to the other with `C-t`, its file opening in a new tab
+  named `beta@beta`, where `SPC p b` lists that project's buffers alone and
+  `SPC b b` every open buffer. Its setup is the package's fixture support,
+  [`WorkspaceTest/FixtureSupport.lean`](WorkspaceTest/FixtureSupport.lean).
+  The core's `tests/headless/finder-session` and the others that open
+  files in a workspace run on the default set's editor too.
 
 ## Dropping it
 

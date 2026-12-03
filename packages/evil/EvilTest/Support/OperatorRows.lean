@@ -228,7 +228,10 @@ so what they leave follows from what `y` left:
   with the cursor where `y`'s was.
 - **The case operators.** From a character-wise `y` row with the register
   text `R` and the cursor `p`, the text from `p` on starts with `R`, which
-  is mapped, and the cursor stays at `p`. From a line-wise one, the rows
+  is mapped, and the cursor stays at `p`; when `R` starts with a line break
+  that is not at `p`, a stretch that starts at a line's end, where normal
+  state rests the cursor on the cell before it (`g k` to a shorter line),
+  `R` is mapped from the cell after `p`. From a line-wise one, the rows
   from `p`'s, as many as `R` has line breaks, are mapped, their line
   breaks kept, and the cursor goes to the first row's start.
 - **The shift operators** shift the rows the stretch touches by the rule of
@@ -305,7 +308,12 @@ def OperatorRow.derived (key : String) (derivation : Derivation) (row : Operator
     | .case map =>
       if register.linewise then shown (rewritten map) fun _ => 0
       else
-        before ++ "|" ++ map register.text ++ String.ofList (after.toList.drop register.text.length)
+        -- A stretch that starts on a line break begins one cell after the
+        -- cursor, which rests on the cell before it.
+        let skip :=
+          if !after.startsWith register.text && register.text.startsWith "\n" then 1 else 0
+        before ++ "|" ++ String.ofList (after.toList.take skip) ++ map register.text ++
+          String.ofList (after.toList.drop (skip + register.text.length))
     | .shift right => shown (rewritten (shiftedLine right)) blanks
     | .filter => shown lines fun _ => 0
     | .format keep =>

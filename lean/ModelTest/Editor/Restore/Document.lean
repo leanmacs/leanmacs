@@ -23,7 +23,8 @@ def sample : Document :=
     buffers :=
       #[{ key := 1, name := "a.txt"
           file :=
-            some { path := "/r/a.txt", stamp := { seconds := 9, nanoseconds := 1, size := 40 } }
+            some
+              { path := "/r/a.txt", stamp := some { seconds := 9, nanoseconds := 1, size := 40 } }
           lineEnding := .crlf, major := some "code", minors := #["outline", "spell"]
           language := some "lean", journal := some { key := 1, generation := 2 }
           views :=
@@ -114,6 +115,25 @@ def restoreDocumentChecks : List Check :=
         pure <|
           let read := readAs "session-3.json" full.render
           read.document == some full && read.report.isEmpty && !read.newer },
+    { name :=
+        "a buffer whose file has no stamp, a new file with nothing on disk yet, is written with its file's path and no stamp, and reads back as it was; an index of format 2 whose file has a stamp reads it as before"
+      run :=
+        pure <|
+          let newFile : Document :=
+            { run := 3
+              buffers := #[{ key := 1, name := "new.txt", file := some { path := "/r/new.txt" } }] }
+          let stamped :=
+            "{\"format\":2,\"run\":3,\"ended\":false,\"buffers\":[{\"key\":1,\"name\":\"a.txt\",\"file\":{\"path\":\"/r/a.txt\",\"stamp\":{\"seconds\":9,\"nanoseconds\":1,\"size\":40}},\"lineEnding\":\"lf\",\"views\":[]}]}"
+          let read := readAs "session-3.json" newFile.render
+          let file : Option Document.File :=
+            ((readAs "session-3.json" stamped).document.bind (·.buffers[0]?)).bind (·.file)
+          (newFile.render.splitOn "\"file\":{\"path\":\"/r/new.txt\"}").length == 2 &&
+            read.document == some newFile &&
+            read.report.isEmpty &&
+            file ==
+              some
+                { path := "/r/a.txt",
+                  stamp := some { seconds := 9, nanoseconds := 1, size := 40 } } },
     { name :=
         "an index of format 1, as phase 1 wrote it, is read fully: no frame, no workspaces, no stores, no jobs, nothing to say"
       run :=

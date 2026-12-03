@@ -717,7 +717,8 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   starts one `check-files` with every file buffer in the core's order, and
   none with no such job; with auto-reload on and `follow-file` registered
   each file buffer gets one follow keyed by it, and none with it off or the
-  job not registered;
+  job not registered; a new file's buffer, with no stamp, is neither
+  checked nor followed, and is followed once its first save gives it one;
 - `fileJobChecks`: the names and orders of the file jobs the loop starts
   (`Editor/FileJobs.lean`), pure: a check's files and a follow's order
   through their arguments and back, the names, and what the loop says of a
@@ -1556,7 +1557,7 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   its names; its fake (`FilesApiTest.fake`, the kit's opener with the
   hooks as its runners) keeps its contract; the contract fails a package
   that lacks a command, one that registers none, one whose open and save
-  run no hook, one whose save starts its follow-up at once, before the
+  run no hook (for a loaded file and for a new file's buffer), one whose save starts its follow-up at once, before the
   file is written and on a refused save, one whose visit ignores the point
   and one whose visit records a jump whatever it is told; the fake records
   the language the registry's table chooses for a file it opens; and a set's own `Files` value of
@@ -1590,14 +1591,23 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
 - `foldChecks`: the pure functions over a buffer's foldable ranges
   (`Editor/Fold.lean`): a declaration merged by key, the shown folds of
   nested and overlapping ranges, a step of rows over shown folds, the range
-  a toggle acts on, and the rows a range covers through the text model;
-  `foldToggleChecks` and `foldRegenerateChecks`, `fold-toggle`
-  (`Editor/Folds.lean`) on a hosted driver over the core's `Folds.setup`:
-  a folded range unfolded and an unfolded one folded by the `toggle` role's
-  key with the text and its revision unchanged, nested ranges unfolded
-  outer first, the buffer's own `toggle` off every range, a mode of the
-  buffer's own that fills `toggle` with `fold-toggle` itself not running
-  it again, and a regeneration keeping each surviving key's toggled state;
+  an open, a close and a toggle act on, the next fold's start and the
+  previous fold's end counting a closed fold as one, and the rows a range
+  covers through the text model;
+  `foldToggleChecks`, `foldOpenCloseChecks` and `foldRegenerateChecks`,
+  `fold-toggle`, `fold-open`, `fold-close`, `fold-open-all` and
+  `fold-close-all` (`Editor/Folds.lean`) on a hosted driver over the core's
+  `Folds.setup`: a folded range unfolded and an unfolded one folded by the
+  `toggle` role's key with the text and its revision unchanged, nested
+  ranges unfolded outer first, the buffer's own `toggle` off every range, a
+  mode of the buffer's own that fills `toggle` with `fold-toggle` itself not
+  running it again, open and close on nested ranges (close inner then
+  outer, each moving the cursor to its start, a count ignored), each
+  saying nothing when
+  there is nothing to do and saying there is no fold off every range,
+  close-all moving the cursor to the shown fold that holds it, open-all
+  and close-all in a buffer with none saying so, and a regeneration keeping
+  each surviving key's toggled state;
 - `columnsChecks`: the column arithmetic of align-to stops
   (`Editor/Columns.lean`), pure and on the display model, and a generated
   buffer's stops and spans reaching its view; `stopChecks`, beside the
@@ -1799,7 +1809,8 @@ Session restore is checked in Lean alone too:
 - `restoreDocumentChecks`: the session index
   (`Editor/Restore/Document.lean`), pure: the round trip, and format 2's
   with every key it added, a kept place's run and the other jobs' count
-  among them; a format-1 index as phase 1 wrote it read
+  among them; a new file's entry, its file's path with no stamp, written
+  and read back, and one with a stamp read as before; a format-1 index as phase 1 wrote it read
   fully; a newer format's keys inside the frame passed over; a format-2
   index stripped to format 1 reading as the same buffers; a store, job,
   frame or workspaces entry that does not parse said; a newer
@@ -1843,7 +1854,8 @@ Session restore is checked in Lean alone too:
   directory, and typing gives one record per event; a buffer that did not
   move gets none; a save, an undo to the saved state and a close remove the
   journal; the bound and a forgotten log give a new generation; a save
-  while modified gives a new header stamp; read-only, excerpt and
+  while modified gives a new header stamp; a new file's buffer, edited,
+  gets a header with its path and no stamp; read-only, excerpt and
   minibuffer buffers are never journalled; no state directory journals
   nothing; a leave removes everything and saves the index ended; the index
   write fires once for a burst; every window's place is recorded; the
@@ -1862,6 +1874,9 @@ Session restore is checked in Lean alone too:
   driver, from what a first loop wrote or a check wrote by hand: buffers,
   texts, line endings, modes and the focused cursor come back; a file
   changed on disk is restored marked, its first edit and its save refused;
+  a new file's journal restored holding its path with no stamp, unmarked
+  and asked no stat, and a new file's index entry with no journal neither
+  reopened nor reported;
   an unmodified file reopened and a gone one said; journals of a run with no
   index, one with no header, and two of one name; the new bases before the
   stale files' removal; the other windows put back with the frame, or,
@@ -2125,6 +2140,7 @@ def checks : List Check :=
     linkMoveChecks ++
     foldChecks ++
     foldToggleChecks ++
+    foldOpenCloseChecks ++
     foldRegenerateChecks ++
     markdownCaseChecks ++
     markdownParseChecks ++

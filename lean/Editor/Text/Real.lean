@@ -555,6 +555,7 @@ def bracketOf : Bracket → Ffi.Bracket
   | .round => .round
   | .square => .square
   | .curly => .curly
+  | .angle => .angle
 
 /-- The library's kind of quote for the port's. -/
 def quoteOf : Quote → Ffi.Quote

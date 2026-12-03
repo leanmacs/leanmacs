@@ -1221,7 +1221,12 @@ transaction through. Where those come from is open.
     path's base name (or that name and `<2>`, `<3>`, when a buffer has
     it), the file attached, and the buffer shown. On a refusal it says
     `cannot open <path>: ` and the refusal's sentence in the echo area,
-    and the window still shows what it showed;
+    and the window still shows what it showed. An open, not a visit, of a
+    path with no file whose directory is there (the job asks the parent's
+    stamp, which the port refuses `notAFile` for a directory) makes an
+    empty buffer holding the path with no stamp instead, says
+    `new file <path>`, and writes nothing until the first save, which
+    expects no file there;
   - the path is matched to an open buffer twice, when the command runs and
     again when the result is delivered, so two opens of one path in flight
     make one buffer: the second delivery shows it and takes nothing in;

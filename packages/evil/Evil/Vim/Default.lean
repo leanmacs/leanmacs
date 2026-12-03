@@ -1,5 +1,6 @@
 import AtPointApi
 import Editor.Clipboard
+import Editor.Folds
 import Editor.Key.Notation
 import Evil.Vim
 import EvilApi
@@ -42,29 +43,30 @@ to the table's by its parsed chords. No table that ships has any yet.
 
 | Table | Binds |
 |---|---|
-| `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`) |
+| `motions` | The motions of normal state and the visual states. `f`, `F`, `t` and `T` are motions that take the character the next key names (`Bound.charMotion`), and `/` and `?` motions that ask for a pattern in the minibuffer (`Bound.promptMotion`, labelled `/` and `?`). `%` is the motion `matching-bracket`. `` ` `` and `'` are the motions that take the character the next key names as a mark (`mark-exact`, `mark-line`, `Evil/Marks.lean`). `(` `)`, `{` `}` and `[ [` `] ]` are the motions by sentences, paragraphs and sections (`Evil/Boundaries.lean`); `[` and `]` begin two-stroke rows, as `g` does. `H`, `M` and `L` go to the top, middle and bottom line the view shows, `g j` and `g k` by display rows, and `z j` and `z k` to the start of the next fold and the end of the previous one (`fold-next`, `fold-previous`) |
 | `operators` | The operators: `d`, `c`, `y`, `=` (`indent`), `g ~`, `g u` and `g U` (`invert-case`, `downcase`, `upcase`), `>` and `<` (`shift-right`, `shift-left`), `g q` and `g w` (`format`, `format-keep`), and `!` (`filter`). `c` names the state `insert`, and `y` and `!` change no text |
 | `caseOperators` | The case operators' one-key forms, `~`, `u` and `U`, over the same `Operator` records `operators` binds `g ~`, `g u` and `g U` to: the visual states' keys, and in normal state's pending keymaps the second key of `g~~`, `guu` and `gUU`, which the grammar takes as the doubled operator because it names the waiting operator. Normal state's own keymaps do not have it, so there `~` is `invert-char` and `u` undo |
 | `formatOperators` | The format operator's one-key form, `q`, over the `Operator` record `operators` binds `g q` to: in normal state's pending keymaps only, the second key of `gqq`. `gww` is not bound, since `w` is the word motion there; `g w g w` is the doubled form |
-| `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[` or `{`, Vim's; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, and `}` and `B` of `{`, bound to the same names |
+| `objects` | The text objects: `i` or `a` and then `w`, `W`, `"`, `'`, `` ` ``, `(`, `[`, `{`, `<` or `t`, Vim's, `t` the tag objects of `Evil/XmlTags.lean`; or `f`, `c` or `a`, the syntax tree's function, class and argument (`Evil/TreeObjects.lean`). `)` and `b` are aliases of `(`, `]` of `[`, `}` and `B` of `{`, and `>` of `<`, bound to the same names; or `s` or `p`, Vim's sentence and paragraph, where `i p` and `a p` are bound line-wise (`Bound.textObject` with `lines`) |
 | `normalCommands` | Normal state's commands: those that begin an insert, those that change text (`~`, `invert-char`, `C-a`, `increment-number`, and `C-x`, `decrement-number`, among them, and `r`, `replace-char`, a command that takes a character, `Bound.charCommand`), the single-key edits `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`: `d$`, `c$`, `yy`, `cc`, `cl`, `dh`, over the same `Operator` records `operators` binds), `J` and `g J`, the operators `join` and `join-raw` composed over lines like `Y` and `S`, undo, redo and the command line, `C-g`, which cancels a running `:!` or filter (`keyboard-quit`), the two that enter a visual state, `R`, which begins a replace session (`replace-state`, `Evil/Replace.lean`), changing text and entering `replace` as `i` enters `insert`, the register prefix, the repeat key, `.`, which is a part of speech of its own and no command's key (`Bound.repeat`), `m`, which sets the mark the next key names (`set-mark`, a command that takes a character, `Bound.charCommand`; a mode's `mark` role on `m` shadows it in a list buffer), and `C-o` and `C-i`, back and on through the window's jump list (`jump-backward`, `jump-forward`, `Evil/Jumps.lean`), with `TAB`, Vim's other spelling of `CTRL-I`, bound as `C-i` is; a mode's `toggle` role on `TAB` shadows it in a list buffer; and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` and enters no state ("The pointer press", below) |
 | `insertCommands` | Insert state's: the key that returns to normal state, and its editing keys, `<Backspace>`, `C-w` (Vim's word delete), `RET`, `TAB` and the four arrow keys (`Evil.lean`, "Editing keys"), and completion at point's keys after Doom's corfu (the default package `at-point`, `packages/at-point/AtPoint.lean`, whose names its interface package `at-point-api` declares): `C-SPC`, `C-n` and `C-p` ask, and while a session is open `C-n`/`TAB` and `C-p`/`S-TAB` move its choice, `RET` accepts a chosen candidate and `C-g` quits it. Each is bound as a command that changes no text for the grammar, so it is not the last change. `<Backspace>` and `C-w` add themselves to the session's recording (`Command.typed`), so `.` replays them; `RET` and `TAB` run `at-point-return` and `at-point-tab`, which with no session run `insert-newline` and `insert-tab` and say what they typed (`EditorState.retyped`), so the recording gets it only when they typed it; each arrow key restarts the last change as `i` once something is typed after it (`Command.restarts`), as Vim 9.1's `ins-special-special` says, and so do `<PrimaryPress>`, a click, which runs `pointer-set-cursor`, and the wheel's `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below) |
 | `replaceCommands` | Replace state's own: `<Backspace>`, which gives back what the session overwrote (`replace-delete-backward`), and adds `backspaceTyped` to the recording as insert state's does. The state walks `insertCommands` after it, so every other key, `<Escape>` among them, is insert state's, shared and not copied |
 | `visualCommands`, `visualLineCommands` | A visual state's: the keys that return to normal state, the key that enters the other visual state, the register prefix, and `<PrimaryPress>`, a click, which runs `pointer-set-cursor` entering `normal` |
 | `minibufferCommands` | The minibuffer state's: `RET`, which accepts the prompt, `<Escape>`, which cancels it, `TAB`, which puts the chosen candidate, or the first listed, in the input (`minibuffer-insert`), as Doom's vertico does, `C-n`, which moves to the next of its candidates, `C-p`, which moves to the previous, `<Backspace>`, which deletes the character before the bar, and cancels the prompt when the minibuffer is empty, as Vim's command line does, `<ArrowLeft>` and `<ArrowRight>`, the motions `left` and `right`, and `C-u`, which deletes from the bar to the input's start |
 | `windowCommands` | Normal state's window commands under `C-w`, Vim 9.1's keys (`windowKeys`, a key string and a command name each, `Editor/WindowCommands.lean`): split (`s`, `S`, `C-s`), split vertically (`v`, `C-v`), new (`C-n`), close (`C-c`), quit (`q`, `C-q`), only (`o`, `C-o`), focus by direction (`h j k l`, their control spellings and the arrow keys, and `<Backspace>` left), next (`C-w`), previous (`W`), top (`t`, `C-t`), bottom (`b`, `C-b`), last (`C-p`), exchange (`x`, `C-x`), rotate (`r`, `C-r`) and back (`R`), balance (`=`), taller and shorter (`+`, `-`), wider and narrower (`>`, `<`), move to the left, bottom, top or right edge and back (`H`, `J`, `K`, `L`, which dock the window at that edge of an edge layout), float and back into the tiles (`F`, the capital of that family, which displaces Vim's `CTRL-W F`, not built here), and three keys Vim does not bind this way: zoom (`z`, which displaces Vim's preview close), promote and demote (`m`, `M`), and main's count up and down (`,`, `.`, xmonad's). `C-w n`, `C-w p`, `C-w c` and `C-w w` are tmux's tab keys (`tabKeys`), and Vim's commands of those keys keep their control spellings. Each changes no text and enters no state. It is not in the pending keymaps, so `d C-w s` resets |
+| `foldCommands` | Normal state's fold commands under `z`, Vim 9.1's keys over the names the core declares (`Folds`, `Editor/Folds.lean`, registered by the package `fold-commands`): `z a` toggles the fold at the cursor (`fold-toggle`), `z o` opens it, `z c` closes it, `z R` opens every fold of the buffer and `z M` closes every one. They answer in every buffer, not only where the folds mode is, and with the package left out they say there is no such command. Each changes no text and enters no state. `z` is a prefix shared with `scrollCommands`. Neither the pending keymaps nor the visual states have the table, so `d z a` resets and `z a` does nothing in a visual state; a count before one is ignored |
 | `tabCommands` | Normal state's tab commands under `C-w`, tmux's keys (`tabKeys`, the names `TabCommandsApi`'s): next (`n`), previous (`p`), new (`c`), close (`&`), switch by name through the minibuffer (`w`), and the tab of that number (`1` to `9`), so a digit after `C-w` is a key and not a count. Each changes no text and enters no state |
-| `scrollCommands` | The commands that scroll a view, of normal state and the two visual states: `C-d` and `C-u`, by half a view, `C-f` and `C-b`, by a view, and `z t`, `z z` and `z b`, which put the cursor's row at the top, in the middle and at the bottom of the view (`Evil/Scroll.lean`), and the wheel's keys, `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below). Each changes no text and enters no state, so none is the last change. They are commands and not motions, so an operator's key before one is dropped. `z` begins the three sequences and is bound to nothing itself, so it is a prefix in those states. Insert state and the minibuffer's do not have the table: there `C-d` and `C-u` are Vim's editing keys, and `z` is text. `C-u` is built in the minibuffer's state, which binds it in its own table; in insert state neither is built |
+| `scrollCommands` | The commands that scroll a view, of normal state and the two visual states: `C-d` and `C-u`, by half a view, `C-f` and `C-b`, by a view, `C-e` and `C-y`, by the count's rows, the cursor pulled only to stay inside the scroll margin, `z t`, `z z` and `z b`, which put the cursor's row at the top, in the middle and at the bottom of the view, and `z RET`, `z .` and `z -`, which do so with the cursor on its line's first non-blank (`Evil/Scroll.lean`), and the wheel's keys, `<WheelDown>` and `<WheelUp>`, which run `wheel-scroll-down` and `wheel-scroll-up` ("The wheel", below). Each changes no text and enters no state, so none is the last change. They are commands and not motions, so an operator's key before one is dropped. `z` begins the six sequences and is bound to nothing itself, so it is a prefix in those states. Insert state and the minibuffer's do not have the table: there `C-d` and `C-u` are Vim's editing keys, `C-e` and `C-y` its copy of the character below and above the cursor, which is not built, and `z` is text. `C-u` is built in the minibuffer's state, which binds it in its own table; in insert state neither is built |
 
 ## The states
 
 | State | Keymaps, in precedence order | Cursor | Selection | The grammar reads | Run table |
 |---|---|---|---|---|---|
-| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `formatOperators`, `motions` | Block | Inclusive | | `normalRuns` |
+| `normal`, the initial state | `normalCommands`, `windowCommands`, `tabCommands`, `scrollCommands`, `foldCommands`, `operators`, `motions`; while an operator waits, `objects`, `scrollCommands`, `operators`, `caseOperators`, `formatOperators`, `motions` | Block | Inclusive | | `normalRuns` |
 | `insert` | `insertCommands` | Bar | Exclusive | Typing is text | `insertRuns` |
 | `replace` | `replaceCommands`, `insertCommands` | Underline, evil's `hbar` | Exclusive | Typing is text, and overwrites (`replace-self-insert`) | `insertRuns` |
-| `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection | `visualRuns` |
-| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object enters `visual` | `visualRuns` |
+| `visual` | `visualCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Inclusive | Operators act on the selection, and a line-wise text object (`i p`, `a p`) enters `visual-line` | `visualRuns` |
+| `visual-line` | `visualLineCommands`, `scrollCommands`, `operators`, `caseOperators`, `motions`, `objects` | Block | Line | Operators act on the selection, and a text object that is not line-wise enters `visual` | `visualRuns` |
 | `minibuffer`, the state of the minibuffer's view | `minibufferCommands` | Bar | Exclusive | Typing is text | None |
 
 **Normal state's pending keymaps** (`StateRecord.pending`) are what it
@@ -313,7 +315,17 @@ def motions : List (String × Bound) :=
     ("N", .motion "search-previous"), ("*", .motion "word-search-forward"),
     ("#", .motion "word-search-backward"), ("/", .promptMotion "search-forward" "/"),
     ("?", .promptMotion "search-backward" "?"), ("%", .motion "matching-bracket"),
-    ("`", .charMotion "mark-exact"), ("'", .charMotion "mark-line")]
+    ("`", .charMotion "mark-exact"), ("'", .charMotion "mark-line"),
+    ("g e", .motion "word-end-backward"), ("g E", .motion "bigword-end-backward"),
+    ("g _", .motion "line-last-non-blank"), ("+", .motion "next-line-first-non-blank"),
+    ("RET", .motion "next-line-first-non-blank"), ("-", .motion "previous-line-first-non-blank"),
+    ("_", .motion "lines-first-non-blank"), ("|", .motion "to-column"),
+    ("}", .motion "paragraph-forward"), ("{", .motion "paragraph-backward"),
+    (")", .motion "sentence-forward"), ("(", .motion "sentence-backward"),
+    ("] ]", .motion "section-forward"), ("[ [", .motion "section-backward"),
+    ("H", .motion "window-top"), ("M", .motion "window-middle"), ("L", .motion "window-bottom"),
+    ("g j", .motion "next-visual-line"), ("g k", .motion "previous-visual-line"),
+    ("z j", .motion "fold-next"), ("z k", .motion "fold-previous")]
 
 /-- The operator `delete`: it changes text and enters no state. -/
 private def delete : Operator :=
@@ -413,6 +425,11 @@ def objects : List (String × Bound) :=
     ("i {", .textObject "inner-brace"), ("i }", .textObject "inner-brace"),
     ("i B", .textObject "inner-brace"), ("a {", .textObject "a-brace"),
     ("a }", .textObject "a-brace"), ("a B", .textObject "a-brace"),
+    ("i <", .textObject "inner-angle"), ("i >", .textObject "inner-angle"),
+    ("a <", .textObject "an-angle"), ("a >", .textObject "an-angle"),
+    ("i t", .textObject "inner-tag"), ("a t", .textObject "a-tag"),
+    ("i s", .textObject "inner-sentence"), ("a s", .textObject "a-sentence"),
+    ("i p", .textObject "inner-paragraph" true), ("a p", .textObject "a-paragraph" true),
     ("a f", .textObject "a-function"), ("i f", .textObject "inner-function"),
     ("a c", .textObject "a-class"), ("i c", .textObject "inner-class"),
     ("a a", .textObject "an-argument"), ("i a", .textObject "inner-argument")]
@@ -548,8 +565,22 @@ def scrollCommands : List (String × Bound) :=
   [("C-d", running "scroll-down"), ("C-u", running "scroll-up"),
     ("C-f", running "scroll-page-down"), ("C-b", running "scroll-page-up"),
     ("z t", running "scroll-line-to-top"), ("z z", running "scroll-line-to-center"),
-    ("z b", running "scroll-line-to-bottom"), ("<WheelDown>", running "wheel-scroll-down"),
+    ("z b", running "scroll-line-to-bottom"),
+    ("z RET", running "scroll-line-to-top-first-non-blank"),
+    ("z .", running "scroll-line-to-center-first-non-blank"),
+    ("z -", running "scroll-line-to-bottom-first-non-blank"), ("C-e", running "scroll-line-down"),
+    ("C-y", running "scroll-line-up"), ("<WheelDown>", running "wheel-scroll-down"),
     ("<WheelUp>", running "wheel-scroll-up")]
+
+/-- The fold commands of normal state, Vim 9.1's `z` keys over the names the
+core declares (`Folds`, `Editor/Folds.lean`, registered by the package
+`fold-commands`): `z a` toggles the fold at the cursor, `z o` opens it,
+`z c` closes it, `z R` opens every fold of the buffer and `z M` closes
+every one. Each changes no text and enters no state. -/
+def foldCommands : List (String × Bound) :=
+  [("z a", running Folds.toggleName), ("z o", running Folds.openName),
+    ("z c", running Folds.closeName), ("z R", running Folds.openAllName),
+    ("z M", running Folds.closeAllName)]
 
 /-- What Select All runs as in normal, insert and the visual states: the
 command `select-all`, entering `visual-line`. -/
@@ -591,7 +622,8 @@ def states : States :=
   { initial :=
       { name := SchemeState.normal.name
         keymaps :=
-          [normalCommands, windowCommands, tabCommands, scrollCommands, operators, motions].map
+          [normalCommands, windowCommands, tabCommands, scrollCommands, foldCommands, operators,
+                motions].map
             keymap
         pending :=
           [objects, scrollCommands, operators, caseOperators, formatOperators, motions].map keymap
@@ -614,6 +646,7 @@ def states : States :=
           keymaps :=
             [visualCommands, scrollCommands, operators, caseOperators, motions, objects].map keymap
           operatesOnSelection := true
+          lineObjectEnters := some SchemeState.visualLine.name
           runs := visualRuns },
         { name := SchemeState.visualLine.name
           keymaps :=

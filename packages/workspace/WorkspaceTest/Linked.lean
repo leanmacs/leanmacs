@@ -5,6 +5,7 @@ import WorkspaceTest.Check
 import WorkspaceTest.Linked.Workspace.Bench
 import WorkspaceTest.Linked.Workspace.Contract
 import WorkspaceTest.Linked.Workspace.Lister
+import WorkspaceTest.Linked.Workspace.Remembered
 
 /-!
 # The linked test of the package `workspace`
@@ -44,6 +45,12 @@ while the workspaces were modules of the core:
   under a `.git` directory, and, past a directory of mode 000, which makes
   `find` exit 1, still the files it could read. Git is isolated from the
   user's config.
+- `rememberedStoreContractChecks` (`WorkspaceTest/Linked/Workspace/Remembered.lean`):
+  the remembered projects' store's contract (`Workspace.RememberedContract`)
+  against its real adapter, the load and save jobs and their commands
+  (`Workspace/RememberedDisk.lean`), over the file service and the text
+  store, each property in a temporary directory of its own and one check of
+  the `N`.
 
 With the opt-in argument `bench-workspace-files` it runs the workspace
 finder's benchmark instead (`WorkspaceTest.Linked.WorkspaceBench`,
@@ -86,7 +93,8 @@ abbrev WorkspaceTest.Linked.Context :=
 
 /-- Every check of the linked test, in the order they run: its check set
 (`Editor.CheckGroup`), the two contracts' properties, a check each, then
-the listers', each list in a group of its module of the wiring set. -/
+the listers', then the remembered projects' store's contract properties, a
+check each, each list in a group of its module of the wiring set. -/
 def WorkspaceTest.Linked.checks :
     List (Editor.CheckGroup WorkspaceTest.Linked.Context WorkspaceTest.Check) :=
   [.wired "WorkspaceTest.Linked.Workspace.Contract"
@@ -95,7 +103,10 @@ def WorkspaceTest.Linked.checks :
         WorkspaceTest.Linked.modeMarkerContractChecks services,
     .wired "WorkspaceTest.Linked.Workspace.Lister" wiringSet.WorkspaceTest.Linked.Workspace.Lister
       fun (services, _, completion) =>
-      WorkspaceTest.Linked.workspaceListerChecks services completion]
+      WorkspaceTest.Linked.workspaceListerChecks services completion,
+    .wired "WorkspaceTest.Linked.Workspace.Remembered"
+      wiringSet.WorkspaceTest.Linked.Workspace.Remembered fun (services, _, _) =>
+      WorkspaceTest.Linked.rememberedStoreContractChecks services]
 
 /-- Runs the checks `mode` selects from the check set
 (`Editor.CheckGroup.select`) over the real services, started here, and says

@@ -18,8 +18,13 @@ buffer's workspace and `workspace-current`),
 `packages/workspace/Workspace/Lister.lean` (which command lists a workspace's
 files), `packages/workspace/Workspace/FindFile.lean` (`find-file-in-workspace`),
 `packages/workspace/Workspace/Projects.lean` (the project's workspaces),
-`packages/workspace/Workspace/FindInProject.lean` (`find-file-in-project`) and
-`packages/workspace/Workspace/Compiled.lean` (their registrations).
+`packages/workspace/Workspace/FindInProject.lean` (`find-file-in-project`),
+`packages/workspace/Workspace/ProjectBuffers.lean` (the project's buffers),
+`packages/workspace/Workspace/Remembered.lean`,
+`packages/workspace/Workspace/RememberedDisk.lean` and
+`packages/workspace/Workspace/Forget.lean` (the remembered projects and
+`project-forget`) and `packages/workspace/Workspace/Compiled.lean` (their
+registrations).
 
 ## Three layers
 
@@ -276,7 +281,9 @@ the one chosen.
 - **A buffer with no workspace** has no project: the command says
   `find-file-in-project: <buffer> is in no project` and opens nothing.
 
-The default config binds `SPC p p` to it (`config/default/Config/Leader.lean`); the scheme binds no key. Stepping out of the file
+The default config binds `SPC p w` to it (`config/default/Config/Leader.lean`;
+`SPC p p` was it until project-switching phase 3 moved that key to
+`project-switch`, "Switching projects: `project-switch`"); the scheme binds no key. Stepping out of the file
 finder into this picker with the typed text is phase 4's (below).
 
 ### Reaching a workspace not yet found
@@ -327,9 +334,13 @@ list matched against it. Built by project navigation's phase 4
   keymaps"). Config binds another key the same way:
   `bindKey "C-o e" "find-file-in-another-workspace" (category := some
   "workspace-file")`.
-- **What it does.** It reads the finder's text, closes the finder (which
-  cancels its listing job), and asks `find-file-in-project`'s picker from
-  the window the finder was asked from. The picker's own input starts
+- **What it does.** It reads the finder's text and the root it searches,
+  closes the finder (which cancels its listing job), and asks
+  `find-file-in-project`'s picker from the window the finder was asked
+  from, of the project of the workspace at the finder's root when the
+  table has one there, else of the asking buffer's. So the finder
+  `project-switch` opens in another project's workspace steps out to that
+  project's workspaces, not the asking buffer's. The picker's own input starts
   empty: the text is for the finder the choice opens.
 - **The text is carried** after what is asked in the picker's
   continuation, then on the choose order, then to `find-file-in-workspace`
@@ -403,6 +414,7 @@ list matched against it. Built by project navigation's phase 4
 | What belongs to one checkout | The workspace's store, keyed by location (for a local workspace, its root) | Buffers, shell output, the compilation buffer, its last line, its run in flight and the on-modes it started with, its error list and current location (`compile`), the commands each mode's listing gave at its root, such as mise's tasks (`compile-listings`), running jobs |
 | What belongs to the codebase whichever checkout is open | The project's store, keyed by identity | Command history (`:!` lines, `shell-history`; compile lines, `compile-history`) |
 | What a workspace keeps across a restart | A file under the editor's state directory, one directory a workspace: `<state>/workspaces/<key>/`, the key the workspace's root, absolute, with `%` written `%25` and `/` written `%2F` (`WorkingSet.key`), so one directory per root, reversible, and computable by an agent | Its working sets, `working-sets.json` (navigation-and-windows phase 5) |
+| The editor-wide record of projects, across restarts | One file under the editor's state directory, `<state>/remembered-projects.json`; while the editor runs, the unscoped store `remembered-projects` | The projects whose workspaces the finder has placed a buffer in, each with its roots and their use order (project-switching phase 2, "Remembered projects and `project-forget`") |
 | What belongs to the buffers outside any workspace, which have no project either | The unscoped store, one for the editor (`Workspace.Table.unscoped`) | The `:!` history and the `*shell output*` buffer of such buffers; their compile history (`compile-history`), each directory scope's compile record by directory (`compile-directories`), and their modes' listings by mode and root (`compile-listings`) |
 
 The stores are `Value` trees by name, as a buffer's locals are, so a
@@ -470,6 +482,223 @@ its location can do; its project's name and identity; and the project's
 other open workspaces by label. A buffer with no workspace says so, with
 the directory used instead, or that it has no file. Here a workspace is
 open when the table has it: found or registered this session.
+
+## The project's buffers: `project-buffer-switch` and `project-buffers`
+
+The workspace package's `project-buffer-switch` and `project-buffers`
+(`packages/workspace/Workspace/ProjectBuffers.lean`) are the buffer switch
+and list of one project. The project is the asking buffer's: the project of
+the workspace of the buffer of the window the command was called with
+("A buffer's workspace"). Its buffers are the open buffers whose workspace
+belongs to that project, across all of its worktrees, most recently used
+first; a buffer outside any workspace belongs to no project. No new store
+is kept: the workspace table already holds every buffer's workspace and
+project.
+
+- **The switch** opens a prompt labelled `Project buffer: ` over the
+  completion source `project-buffers`, whose candidates are the project's
+  buffers' names, the asking buffer last, each annotated with its
+  workspace's label (`name@branch`), so a buffer of one worktree is told
+  from one of another. A typed text accepted with nothing chosen is
+  resolved by the style of the category `project-buffer`; a buffer of
+  another project is never matched. Switching is a jump, as
+  `switch-buffer`'s is.
+- **The source's category is `project-buffer`, not `buffer`.**
+  `switch-buffer`'s prompt asks every source of the category `buffer`,
+  so a source registered there would add to the global list. The global
+  `buffers` source, `switch-buffer` and `list-buffers`
+  (`packages/buffers/Buffers.lean`) are unchanged and list every open
+  buffer; the buffers package knows nothing of projects.
+- **No project.** From a buffer with no workspace, `*scratch*` among them,
+  each says `<command>: <buffer> is in no project`, and the switch opens
+  no prompt.
+- **The list** is a buffer with no file, one per project, whose text is
+  one line per buffer of the project: a mark (`+` for unsaved changes), the
+  name, the workspace's label and, for a file, its path. It is marked with
+  the buffer-local value `project-buffers` and given the asking buffer's
+  workspace, so a later list from any buffer of the project, the list
+  among them, finds it by the mark and its project and replaces its text.
+- **Keys.** The package binds none. The default config binds `SPC p b` to
+  `project-buffer-switch`; the `SPC b` keys stay the global ones.
+
+## Remembered projects and `project-forget`
+
+The workspace table holds only the workspaces found or registered this run.
+A switcher across projects (project-switching phase 3) needs those opened in
+earlier runs too, as Projectile's known projects are. So the workspace
+package keeps one editor-wide record of projects
+(`packages/workspace/Workspace/Remembered.lean`, the pure core;
+`packages/workspace/Workspace/RememberedDisk.lean`, its file;
+`packages/workspace/Workspace/Forget.lean`, `project-forget`).
+
+- **The file** is `<state>/remembered-projects.json`, beside `workspaces/`
+  and `session/`: JSON, versioned as the working sets' file is,
+  `{"version":1,"projects":[{"identity":{"remote":"github.com/o/r"},"name":"r","workspaces":[{"root":"/r","used":7}]}]}`.
+  An identity is one of `{"remote":…}`, `{"commonDir":…}`, `{"root":…}` and
+  `{"declared":…}`. There is one record per project identity, never per
+  path, and each root of the project's workspaces that has been found
+  appears in it once. Only local workspaces are recorded: a registered one is
+  never found.
+- **When a project is recorded.** Each time the finder places a buffer in
+  a local workspace (`Workspace.attach`'s cached answer, or `found`), the
+  workspace's project and root are used (`RememberedDisk.use`): a new
+  identity is a new record, a new root is added to its record, and a root
+  that is not already the most recently used becomes so. Opening many
+  files of one workspace writes once.
+- **The time each workspace was last used is a use order, not a clock
+  time.** The job port has no wall clock ([agent-hosting.md](agent-hosting.md)),
+  so `used` is one more than the highest in the file, which carries across
+  runs because it is read from it. A switcher needs only the order: the
+  most recently used root of a project, and the projects most recently used
+  first. A wall clock on the job port is core work, not done here.
+- **Read once, lazily** ([lean-runtime.md](lean-runtime.md), "As built, the
+  state directory"): the first time a file is placed in a workspace, or
+  `project-forget` runs, the load job `remembered-projects-load` is started;
+  a session restore opens its files the same way, so in practice it is read
+  at start-up. A start waits on no disk, and no query reads it: the store is
+  held in the unscoped store `remembered-projects`, with no restart codec,
+  since the file is its persistence. Uses made while the load is under way
+  are queued and applied on top of the file's document, and a command that
+  asks for the store then (`project-forget`) waits for the load and runs
+  once it is done, never against an empty document. A missing file is an
+  empty document; one that does not parse, or is newer than this editor's,
+  is said once (`remembered projects: <path> cannot be read: <reason>; it is
+  left as it is`) and never written over. With no state directory the
+  projects are kept for this run only, and the first `project-forget` says
+  so once.
+- **Written on change**, by the save job `remembered-projects-save`: the
+  state directory made, then the file replaced by an atomic save. A refused
+  save says `remembered projects not saved: <reason>`.
+- **Config's roots are listed live.** A root declared in `setup` (`workspace
+  root (project)`) is listed among the remembered projects before any file
+  under it has been opened, and never written to the file: `Remembered.listed`
+  is the file's projects, most recently used first, then each config root
+  not already there, added to the record of its identity (`.declared name`,
+  or `.root path` with no name) or an entry of its own with no use.
+  `project-switch` reads it (`RememberedDisk.listing`; "Switching projects:
+  `project-switch`").
+- **A missing root stays listed.** Nothing checks or prunes directories, so
+  an unmounted volume does not lose its record; `project-switch` says a
+  missing root when it is chosen ("Switching projects: `project-switch`").
+- **`project-forget`** opens a prompt labelled `Forget project: ` over the
+  source `remembered-projects`, in its own category `remembered-project`:
+  the remembered projects, most recently used first, each by name annotated
+  with its most recently used root, two of one name each shown with its
+  identity. A typed text is resolved as the exact candidate, then by the
+  category's style. It says `project-forget: forgot <name>`,
+  `project-forget: no remembered project matches <text>` or
+  `project-forget: no project is remembered` (with no prompt), and writes
+  the file. Only the file's projects are listed: a config root cannot be
+  forgotten, since config would list it again. A forgotten project whose
+  workspace is still open is remembered again by the next file opened
+  there, as intended.
+
+Pinned by `WorkspaceTest.rememberedChecks` on the finder checks' driver over
+the job model (the phase's acceptance criteria 1 to 5); and the store's
+contract (`packages/workspace/WorkspaceTest/Remembered/Contract.lean`, its
+pure model `WorkspaceTest/Remembered/Model.lean`) against the model and the
+adapter on the job model by `workspace-test`
+(`WorkspaceTest.rememberedStoreFailures`), and against the adapter over the
+library's file service and text store by the package's linked test
+(`WorkspaceTest.Linked.rememberedStoreContractChecks`): criterion 6, with
+`workspace-test` and the linked test standing for `model-test` and
+`contract-test` in this package, as for the finder.
+
+## Switching projects: `project-switch`
+
+`project-switch` (`packages/workspace/Workspace/Switch.lean`, project-switching
+phases 3 and 4) moves between projects, where `find-file-in-project` moves
+between the workspaces of one. The default config binds `SPC p p` to it and
+`SPC p w` to `find-file-in-project`. Its calling form is `project-switch
+<text> [<placement>]`: the project's text, then where its chosen file opens.
+
+- **What it lists.** A prompt labelled `Switch to project: ` over the source
+  `projects`, in its own category `project`: the remembered projects and
+  config's roots as `Remembered.listed` gives them, most recently used
+  first, each by its name (two of one name each shown with its identity, as
+  `project-forget` shows them) annotated with its most recently used root.
+  The project of the buffer it is asked from, if it has a workspace, is
+  listed last, so the most likely target comes first. It reads the store
+  first, waiting for a load under way as `project-forget` does; with
+  nothing listed it says `project-switch: no project is remembered` and
+  opens no prompt. An unreadable store is not refused: what is kept and
+  config's roots are listed, and nothing is written.
+- **Choosing.** A typed text is resolved as the exact candidate, then by
+  the category's style; none says `project-switch: no project matches
+  <text>`. The chosen project's most recently used root is checked by the
+  job `project-switch-check`, through the file port (a directory there,
+  `File.stamp`'s `notAFile`). A root that is gone (nothing there, or a
+  file) says `project-switch: <root> is gone`, and nothing opens: the
+  window keeps its buffer and the focus.
+- **Opening.** A root that is there is reached as `find-file-in-project`
+  reaches a worktree ("Reaching a workspace not yet found"): a cached answer
+  at once, otherwise through `project-switch-find`, which runs the finder
+  and records its answer. Then `find-file-in-workspace` runs there by name
+  in the window the switch was asked from, so the chosen file opens where
+  the placement says, and that open uses the root, which makes the project
+  the most recently used. A directory in no workspace any more says
+  `project-switch: <root> is in no workspace any more`.
+- **The placement** (`packages/workspace/Workspace/OpenIn.lean`) is chosen
+  per call: `here`, the window the switch was asked from (also with none);
+  `tab`, a new tab after that window's; `split`, a new window above it; or
+  `split-vertically`, a new window left of it, the new one focused, as
+  `tab-new`, `window-split` and `window-split-vertically` make them. A word
+  that names none says `project-switch: <word> is no placement: here, tab,
+  split or split-vertically`, and nothing else happens. The placement
+  travels with the switch: on the check order, through the reach as an
+  argument the order carries, and to `find-file-in-workspace` after its
+  typed text, which keeps it in its prompt's continuation with the
+  workspace's label.
+- **Made only once a file is chosen.** The finder makes the tab or window
+  when it accepts a file, and opens the file there through `open-file`;
+  nothing is made when it opens, so `minibuffer-cancel` leaves the tabs and
+  windows as they were, and so does a blank accept.
+- **The prompt's keys.** In the project prompt, `RET` opens here, and
+  `C-t`, `C-s` and `C-v` run `project-switch-tab`, `project-switch-split`
+  and `project-switch-split-vertically` on the same answer: each closes
+  the prompt and switches to what its accept would answer, with its
+  placement. So one `SPC p p` covers all four. Compiled code binds the
+  three in the prompt category `project` alone, so they hold only there,
+  and config binds others with `bindKey … (category := some "project")`;
+  `C-s` and `C-v` are this editor's Vim split keys, `C-t` the common
+  finder key for a tab. Run with no prompt open, each asks as
+  `project-switch` does, carrying its placement; in another prompt it says
+  `<command>: the open prompt is not project-switch's`.
+- **A tab is named, not owned.** A tab opened for a project is named after
+  the workspace's label (`beta@beta`), as `tab-rename` would name it. It
+  does not own the project: the project in play is still that of the
+  focused buffer ("The project's buffers"), so `project-buffer-switch` in
+  that tab lists the project's buffers because they belong to it, and
+  `switch-buffer` still lists every open buffer. A tab that owns a project,
+  as edmacs's tabspaces do, is not built; it can follow if the rule derived
+  from the focused buffer proves too loose.
+- **Stepping out.** `C-x C-d` in the finder it opened steps out to the
+  switched-to project's workspaces ("Stepping out of the finder"). A
+  placement is not carried through the escape: the picker's choice opens in
+  the asking window.
+
+Pinned by `WorkspaceTest.projectSwitchChecks` on the finder checks' driver
+over the job model, the placement and its place by
+`WorkspaceTest.openInChecks` and `WorkspaceTest.findFileChecks`, the keys by
+`WorkspaceTest.workspacePackageChecks`, the bindings of `SPC p p` by
+`ConfigTest.defaultConfigChecks`, and the two-project workflow by the
+package's headless fixture `packages/workspace/tests/headless/two-projects`:
+from a buffer of `alpha`, `SPC p p` and `C-t` on `beta` open `beta.txt` in a
+new tab named `beta@beta`, where `SPC p b` lists `beta.txt` alone and
+`SPC b b` every open buffer.
+
+### What "open" means
+
+A project is open when a buffer of it is: the project buffer list ("The
+project's buffers") is the project's open buffers. A project can be opened,
+by `project-switch`, when it is remembered or config declares its root
+("Remembered projects and `project-forget`"). Opening it means opening a
+file of it through its workspace's finder, in the current window, a new tab
+or a split, chosen per call. Nothing about a tab or a window holds the
+project. Between those, `workspace-current` lists every workspace found or
+registered this session, and `find-file-in-project` every worktree of the
+repository, found or not. Scoping the other pickers by the workspaces with
+a live buffer is `project-scoped-buffers-and-pickers`.
 
 ## Who uses it
 
@@ -548,8 +777,28 @@ open when the table has it: found or registered this session.
   steps out to the project's workspaces, and the finder of the one chosen
   opens with the text typed before the escape ("Stepping out of the
   finder").
-- Tasks `project-scoped-buffers-and-pickers` (scoping pickers by workspace)
-  and `remote-workspace-execution` (running in a `reachable` location).
+- `project-switching` phase 1 (built): `project-buffer-switch` and
+  `project-buffers` list the open buffers of the asking buffer's project,
+  across its worktrees, each with its workspace label ("The project's
+  buffers"); `SPC p b` in the default config.
+- `project-switching` phase 2 (built): the remembered projects, an
+  editor-wide record of the projects whose workspaces were found, kept
+  under the state directory across restarts, with config's roots listed
+  live, and `project-forget` ("Remembered projects and `project-forget`").
+- `project-switching` phase 3 (built): `project-switch` lists the
+  remembered projects, the current one last, and opens the file finder in
+  the chosen project's most recently used workspace ("Switching projects:
+  `project-switch`"); `SPC p p` in the default config, with
+  `find-file-in-project` moved to `SPC p w`.
+- `project-switching` phase 4 (built): the switched-to project's file
+  opens in the window, a new tab named after its workspace's label, or a
+  split, chosen per call by `project-switch`'s placement or by `C-t`,
+  `C-s` and `C-v` in its prompt, the tab or window made only once a file is
+  chosen; and the package's headless fixture of the two-project workflow
+  ("Switching projects: `project-switch`").
+- Tasks `project-scoped-buffers-and-pickers` (scoping the other pickers by
+  workspace; the buffer list is the project buffer list above) and
+  `remote-workspace-execution` (running in a `reachable` location).
 
 ## Open questions
 
@@ -562,7 +811,3 @@ open when the table has it: found or registered this session.
   path is. A file reached through a symbolic link is cached under that
   spelling, while git prints the real top level; two spellings of one
   directory ask git twice and agree on the workspace.
-- **What "open" means.** `workspace-current` lists every workspace found or
-  registered this session. `find-file-in-project` lists more: every
-  worktree of the repository, found or not. Scoping by the workspaces with a live buffer is
-  `project-scoped-buffers-and-pickers`.

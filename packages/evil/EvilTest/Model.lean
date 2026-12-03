@@ -1,5 +1,6 @@
 import EvilTest.Check
 import EvilTest.Evil
+import EvilTest.Evil.Boundaries
 import EvilTest.Evil.Characters
 import EvilTest.Evil.Clipboard
 import EvilTest.Evil.Compiled
@@ -17,6 +18,7 @@ import EvilTest.Evil.Replace
 import EvilTest.Evil.Scroll
 import EvilTest.Evil.TreeObjects
 import EvilTest.Evil.Undo
+import EvilTest.Evil.XmlTags
 import EvilTest.Vim
 import EvilTest.Vim.Contract
 import EvilTest.Vim.Default
@@ -106,6 +108,14 @@ scheme, with no model:
   register, and `r` takes the character after it, as `m` does; `R` enters
   a state reported as `REPLACE` with an underline cursor, where typing
   overwrites, `<Backspace>` is its own and every other key insert state's;
+  `z a`, `z o`, `z c`, `z R` and `z M` run the core's fold names in normal
+  state alone, and reset after an operator's key;
+- `vimDefaultFoldChecks`: the fold keys wired to the core's fold commands
+  (`Folds.setup`) on a buffer with nested foldable ranges: `z a`, `z c`
+  then `z o`, and `z M` then `z R` each change the folds, a count before
+  `z c` is taken by the key sequence, and `z a` in visual state folds
+  nothing; which range each acts on, the cursor and the messages are the
+  core's (`ModelTest.foldOpenCloseChecks`);
 - `vimDefaultHintChecks`: over every default state, every key the scheme
   lists after a keymap prefix is what `Vim.parse` and the walk make of it,
   and every chord of the defaults it leaves out walks to nothing;
@@ -122,12 +132,26 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
 
 - `evilRestChecks`: where a cursor rests under each rule, from every
   position of a few small texts, on the text model alone;
+- `evilBoundaryChecks`: Vim's sentence, paragraph and section boundaries
+  (`Evil/Boundaries.lean`), which the motions `( ) { } [[ ]]` and the
+  objects `is as ip ap` share, on the text model alone: what a blank row
+  is, and where `findPar` and `findSent` lead, with counts and past the
+  text;
+- `evilXmlTagChecks`: the tag scanner of `it` and `at`
+  (`Evil/XmlTags.lean`), on strings alone: what is a tag, a self-closing
+  tag and no tag, how tags pair into elements, and which elements are
+  round a cell;
 - `evilMotionChecks`: each motion's key in a text with the cursor written
   into it as a bar (`evilKeys`, `evilRows`), with no count, a count of 1, a
   count inside the text and a count past it; the wanted column, by keys
   and by a command that calls the move command twice with one call; a
   sweep of every motion of the vocabulary from every position a cursor may
-  rest at; and that every default motion key has a motion of its name;
+  rest at; that every default motion key has a motion of its name; and
+  the motions that read their view (`screenMotionChecks`): `H`, `M` and
+  `L` and `g j` and `g k` in views of a few rows, scrolled, with the scroll
+  margin, over wrapped lines and a fold, and in a frame of no height; and
+  `z j` and `z k` over open, nested and closed folds (`foldMotionChecks`),
+  with counts, a closed fold one and nothing unfolded;
 - `evilStateChecks`: `v`, `V` and `<Escape>`: the selection the scene
   shows, its shape and what it covers, and the scene's cursor and status
   field in each state; and, by the entering command called with a report
@@ -266,7 +290,7 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   (`insertKeysRepeatRows`), a replace session replayed over the text, and
   what is not repeated;
 - `evilJumpChecks`: `C-o`, `C-i` and `TAB` through the jumps that `gg`,
-  `G`, the searches and `%` record (`Evil/Jumps.lean`), to the
+  `G`, the searches, `%` and `H`, `M` and `L` record (`Evil/Jumps.lean`), to the
   exact column, with a count, under an operator, as `:help jumplist`'s
   example scaled to eight lines, an entry following lines inserted above
   it, a failed search and the motions that are no jump recording nothing,
@@ -323,7 +347,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   a wheel (`evilWheeled`): the anchor by three rows a notch, the cursor
   pulled inside the margin and rested by the state's rule, nothing at the
   text's start and end, giving up when run by name, the restart in insert
-  state, the wanted column, and the interrupt's rollback;
+  state, the wanted column, and the interrupt's rollback; `C-e` and `C-y`,
+  which share the wheel's rule; and `z RET`, `z .` and `z -`, which put
+  the cursor on its line's first non-blank first;
 - `treeObjectRuleChecks`: the syntax tree's text-object rule
   (`Evil.TreeObjects.choose`, `Evil/TreeObjects.lean`), pure, over
   hand-built rows;
@@ -347,11 +373,14 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.vimHintChecks ++
     EvilTest.vimKeyBindingChecks ++
     EvilTest.vimDefaultChecks ++
+    EvilTest.vimDefaultFoldChecks ++
     EvilTest.vimDefaultHintChecks ++
     EvilTest.vimContractChecks ++
     EvilTest.treeObjectRuleChecks ++
     EvilTest.atPointRepeatChecks ++
     EvilTest.evilRestChecks ++
+    EvilTest.evilBoundaryChecks ++
+    EvilTest.evilXmlTagChecks ++
     EvilTest.evilMotionChecks ++
     EvilTest.evilStateChecks ++
     EvilTest.evilInsertChecks ++

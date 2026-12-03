@@ -109,7 +109,10 @@ It shares the follow's reading of where the cursor is and of the margin in
 force (`Scroll.held`), so the two cannot drift: the follow after a pull
 keeps the anchor, which `ModelTest.scrollChecks` holds from every anchor
 that shows a full view and every cursor, with a fold and with blocks.
-`Scroll.down` and `Scroll.up` still read no margin.
+`Scroll.down` and `Scroll.up` still read no margin. The margin in force is
+computed in one place (`Scroll.inForce`), which `held` reads, and so do
+evil's motions to a row of the view, `H` and `L`, so that the follow after
+them keeps the anchor.
 
 ## A view that shows its whole text
 
@@ -215,7 +218,9 @@ middle it is two more where the anchor would leave the text's first row,
 which ask whether the view shows its whole text. A pull asks what the
 follow asks up to the margin in force (the table's first five rows, less
 the move that places an anchor), and two moves more where it moves the
-cursor.
+cursor. The margin in force alone (`Scroll.inForce`, which `H` and `L`
+read) asks nothing with no margin, the rows the view fits with one, and
+whether the view shows its whole text as the table's sixth row says.
 
 Not done: answering "is the cursor shown" from the rows shown alone, which
 would write the display's wrap rule here for one request a view; and
@@ -393,13 +398,52 @@ structure Held where
   high : Bool
   deriving DecidableEq, Repr
 
+/-- The margin in force in a view (the module docs, "The margin"), as the
+follow, the pull and the motions to a row of the view (evil's `H` and `L`)
+read it: the rows the view fits, and the margin kept from its edges. -/
+structure InForce where
+  /-- How many rows the view fits: the rows it shows from the text's start,
+  or, with no margin, the rows it shows. -/
+  size : Nat
+  /-- The margin in force: at most half the rows the view fits, or as set in
+  a view that shows its whole text. -/
+  margin : Nat
+  deriving DecidableEq, Repr
+
+/-- The margin in force in a view that shows `shown` from its anchor, kept
+`margin` rows from each edge (`InForce`): the one computation of it. With no
+margin it asks nothing, and the rows shown stand for the rows the view fits;
+otherwise it asks the rows the view fits (`area.rows 0`), and whether the
+view shows its whole text only of a view scrolled away from the text's start
+that shows fewer rows than fit from there. -/
+def inForce (area : Area) (margin : Nat) (shown : Array Display.Row) : DisplayM InForce := do
+  -- The margin in force is at most half the rows the view fits. With no
+  -- margin the rows shown stand for them: they are used only for a cursor
+  -- below the rows shown, where the view is full.
+  if margin == 0 then
+    return { size := shown.size, margin := 0 }
+  let fitted ← area.rows 0
+  let size := fitted.size
+  -- A view that shows its whole text keeps the margin as set: the rows it
+  -- fits are then the text's rows, which may be fewer than the view's, and
+  -- half of them would hide rows the margin asks for. Only a view scrolled
+  -- away from the text's start that shows fewer rows than fit from there
+  -- can be one, so only that is asked.
+  let scrolled := (shown[0]?.map (·.start != 0)).getD false
+  let whole ←
+    if scrolled && shown.size < size then
+      area.whole fitted
+    else
+      pure false
+  return { size, margin := if whole then margin else min margin ((size - 1) / 2) }
+
 /-- Where the cursor at `head` is in a view that shows `shown` from its
 anchor, kept `margin` rows from each edge: none where the view shows no row,
 and where the cursor's row holds the margin in force, so that nothing is to
-move; otherwise where it is (`Held`). It is the one computation of the
-margin in force, so the follow and the pull (`follow`, `pull`) cannot drift
-apart. Where the margin as set holds, it asks only the rows from the
-cursor. -/
+move; otherwise where it is (`Held`). It reads the margin in force of
+`inForce`, the one computation of it, so the follow and the pull (`follow`,
+`pull`) cannot drift apart. Where the margin as set holds, it asks only the
+rows from the cursor. -/
 def held (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
     DisplayM (Option Held) := do
   -- A view that shows no row has none to show the cursor in.
@@ -419,26 +463,7 @@ def held (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
   -- The common case, which asks nothing more.
   if holds margin then
     return none
-  -- The margin in force is at most half the rows the view fits. With no
-  -- margin the rows shown stand for them: they are used only for a cursor
-  -- below the rows shown, where the view is full.
-  let fitted ←
-    if margin == 0 then
-      pure shown
-    else
-      area.rows 0
-  let size := fitted.size
-  -- A view that shows its whole text keeps the margin as set: the rows it
-  -- fits are then the text's rows, which may be fewer than the view's, and
-  -- half of them would hide rows the margin asks for. Only a view scrolled
-  -- away from the text's start that shows fewer rows than fit from there
-  -- can be one, so only that is asked.
-  let whole ←
-    if margin != 0 && first.start != 0 && shown.size < size then
-      area.whole fitted
-    else
-      pure false
-  let margin := if whole then margin else min margin ((size - 1) / 2)
+  let { size, margin } ← inForce area margin shown
   if holds margin then
     return none
   -- The cursor's row is too near the top, or above it.

@@ -134,7 +134,7 @@ def unmatchedEverywhere (contents : String)
   for offset in
     (List.range (contents.utf8ByteSize + 1)).filter fun offset =>
       (String.Pos.Raw.mk offset).IsValid contents do
-    for bracket in [Bracket.round, .square, .curly] do
+    for bracket in [Bracket.round, .square, .curly, .angle] do
       for opening in [false, true] do
         for forward in [false, true] do
           for escaped in [false, true] do
@@ -170,7 +170,7 @@ def pairChecks : List Check :=
                     let mut found := #[]
                     for offset in [0:contents.utf8ByteSize + 1] do
                       if (String.Pos.Raw.mk offset).IsValid contents then
-                        for bracket in [Bracket.round, .square, .curly] do
+                        for bracket in [Bracket.round, .square, .curly, .angle] do
                           for opening in [false, true] do
                             for forward in [false, true] do
                               for escaped in [false, true] do

@@ -61,7 +61,8 @@ settings and the call:
   (`runCommand`), with the location's arguments and then the typed text the
   picker carries, if any (`FindFile.typedArguments`), in the window of the
   view that asked, so config's command in its place runs. A view that is
-  gone runs nothing.
+  gone runs nothing. `project-switch` runs it with a placement too
+  (`FindFile.placedArguments`); the picker never does.
 
 ## Stepping out of the finder
 
@@ -77,14 +78,24 @@ some "workspace-file")`.
    is open>` and does nothing else.
 2. In a prompt of another category, run by name or bound elsewhere, it says
    `notFinder` and leaves the prompt open.
-3. Otherwise it reads the minibuffer's text, closes the finder
+3. Otherwise it reads the minibuffer's text and the root the finder
+   searches (its continuation's, after `true`), closes the finder
    (`cancelPrompt`, which cancels its job), and asks (`ask`) as the
-   command does, from the view the finder was asked from. A buffer with no
-   project is refused then, with the finder closed, so the message shows.
+   command does, from the view the finder was asked from, of the workspace
+   the finder searches when the table has one at its root, else of the
+   asking buffer's. So a finder `project-switch` opened in another
+   project's workspace steps out to that project's workspaces. A buffer
+   with no project, searching a directory in no workspace, is refused then,
+   with the finder closed, so the message shows.
 4. The typed text rides after what is asked in the picker's continuation,
    on the choose order (`ChooseOrder.typed`), and through a reach as an
    argument the order carries (`Reach.Order.carried`), to `openAt`. The
    picker's own input starts empty: the text is for the finder.
+
+A finder `project-switch` opened with a placement (a new tab or a split)
+steps out the same way, but the placement is not carried through the
+escape: the picker's choice opens in the asking window. Carrying it would
+be a trailing field of `ChooseOrder` (the table below).
 
 The escape asks directly, not by name: it belongs to this picker. The
 finder it ends in is reached by name, so config's `find-file-in-workspace`
@@ -169,22 +180,26 @@ def gone (path : System.FilePath) : String :=
 def promptLabel (project : String) : String :=
   s!"Find file in a workspace of {project}: "
 
+/-- What is asked of `workspace` of `project` in `state`, with config's
+workspace `settings` ("What is asked", in the module docs). -/
+def askedOf (state : EditorState) (settings : Settings) (workspace : Workspace)
+    (project : Project) : Projects.Asked :=
+  let known :=
+    (state.workspaces.workspaces.map (·.1)).filterMap fun other =>
+      if other.project.identity == project.identity then
+        some { location := other.location, label := other.label }
+      else none
+  { git := settings.git
+    repository := if foundByGit workspace then workspace.location.root? else none
+    name := project.name, current := workspace.location, known }
+
 /-- What `call` asks in `state`, with config's workspace `settings` ("What is
 asked", in the module docs), or what the command says instead. -/
 def asked (state : EditorState) (settings : Settings) (call : Call) :
     Except String Projects.Asked :=
   match state.workspaceOf? call.target.window.buffer with
   | none => .error (noProject call.target.buffer.name)
-  | some (workspace, project) =>
-    let known :=
-      (state.workspaces.workspaces.map (·.1)).filterMap fun other =>
-        if other.project.identity == project.identity then
-          some { location := other.location, label := other.label }
-        else none
-    .ok {
-        git := settings.git
-        repository := if foundByGit workspace then workspace.location.root? else none
-        name := project.name, current := workspace.location, known }
+  | some (workspace, project) => .ok (askedOf state settings workspace project)
 
 /-- The worktrees of what is asked, through `connect`, the backend a set
 registers (`VcApi.connect?`): none with no repository or no backend,
@@ -248,14 +263,16 @@ def ChooseOrder.ofArguments? : List Argument → Option ChooseOrder
   | _ => none
 
 /-- Runs `find-file-in-workspace` by name at `location`, with `typed` typed
-into its input, in the window of `view`; nothing when the view is gone, and
-said when no command has the name. -/
-def openAt (view : ViewId) (location : Location) (typed : String := "") : EditorM Unit := do
+into its input, in the window of `view`, its chosen file opening as `openIn`
+says (`FindFile.placedArguments`); nothing when the view is gone, and said
+when no command has the name. -/
+def openAt (view : ViewId) (location : Location) (typed : String := "") (openIn : OpenIn := .here) :
+    EditorM Unit := do
   let .ok target ← view.target | return
   unless
     ←
       runCommand FindFile.name
-          { target, arguments := location.arguments ++ FindFile.typedArguments typed } do
+          { target, arguments := location.arguments ++ FindFile.placedArguments typed openIn } do
     message s!"{FindFile.name}: no such command"
 
 /-- What reaching a worktree not yet found comes to ("Choosing", in the module
@@ -304,14 +321,23 @@ def chooseWork (connect : Option (String → System.FilePath → VersionControl.
 def findWork : List Argument → Work :=
   Reach.work continuation
 
-/-- Asks for a workspace of the project of the buffer `call` was called for
+/-- Asks for a workspace of the project of the workspace at `at?`, when the
+table has one there, and otherwise of the buffer `call` was called for
 ("Asking", in the module docs), with `typed`, the text typed in a file
 finder stepped out of, carried in the continuation for the finder the
 choice opens; the picker's own input starts empty. Says why not when it
 cannot. -/
-def ask (call : Call) (typed : String := "") : EditorM Unit := do
+def ask (call : Call) (typed : String := "") (at? : Option Location := none) : EditorM Unit := do
   let (settings, _) ← RegistryRequest.ask .workspaceSettings
-  match asked (← editorState) settings call with
+  let state ← editorState
+  let answer : Except String Projects.Asked :=
+    match at?.bind state.workspaces.workspace? with
+    | some workspace =>
+      .ok
+        (askedOf state settings workspace
+          ((state.workspaces.project? workspace.project.identity).getD workspace.project))
+    | none => asked state settings call
+  match answer with
   | .error said =>
     message said
   | .ok asked =>
@@ -359,8 +385,8 @@ def notFinder : String :=
 
 /-- `find-file-in-another-workspace` ("Stepping out of the finder", in the
 module docs): closes the open workspace finder and asks for a workspace of
-the project of the buffer it was asked from, carrying the text typed in
-it. -/
+the project of the workspace it searches, else of the buffer it was asked
+from, carrying the text typed in it. -/
 def escapeCommand (_ : Call) : EditorM Unit := do
   let state ← editorState
   let some open_ := state.prompt | message s!"{escapeName}: {PromptRefusal.notOpen.describe}"
@@ -373,8 +399,12 @@ def escapeCommand (_ : Call) : EditorM Unit := do
       minibuffer.buffer.text.read
     | none =>
       pure ""
+  let searched : Option Location :=
+    match open_.continuation.arguments with
+    | .bool true :: .str root :: _ => some (.local root)
+    | _ => none
   discard cancelPrompt
   let .ok target ← open_.asker.target | return
-  ask { target, arguments := [] } typed
+  ask { target, arguments := [] } typed searched
 
 end Editor.Workspace.FindInProject

@@ -407,11 +407,6 @@ count above 1 is on the last line, where no line is below to count. -/
 def noLineBelow : String :=
   "no line below"
 
-/-- The row of `text` the position `offset` is in. Rows are asked in cells,
-so a carriage return and line feed is one line break. -/
-def rowOf (text : TextId) (offset : Nat) : TextM Nat :=
-  return (← text.pointOf offset .cells).row
-
 /-- What `operator` acts on in `text` when its head is at `head` and the
 motion it waits for leads to `taken` ("What an operator takes", in the
 module docs). -/

@@ -24,7 +24,11 @@ What every implementation of the interface library `files-api`
   with a follow-up starts the follow-up only once the file is written,
   not in the step that asked, while a save refused because the file changed
   on disk starts nothing and is said as the save command's refusal is; an
-  open of a file that is not there says `FilesApi.notOpened`; and `visit`
+  open of a path with no file in a directory that is there makes a new
+  file's buffer, empty, unmodified and holding the path with no stamp,
+  runs every `FilesApi.Opened` value once for it as for a loaded file, and
+  says `FilesApi.newFile`; an open of a path whose directory is not there
+  says `FilesApi.notOpened`; and `visit`
   of a closed file shows it once its load lands with the cursor at the
   point, or at the row's first non-blank, records one jump in the view when
   asked and none otherwise, and of a file a buffer holds shows that buffer
@@ -147,10 +151,14 @@ def contractChecks (package : Package) : List (String × Bool) :=
   let refused := changed.map fun driver => hostedRan driver { command := "files-api-save" }
   let refusedByCommand :=
     changed.map fun driver => hostedRan driver { command := FilesApi.saveName }
-  let missing := inFiles "missing.txt"
+  let missing := fileRoot / "none" / "missing.txt"
   let refusedOpen :=
     (hostedDriver #[package] (files := commandFiles)).map fun driver =>
       hostedRan driver { command := FilesApi.openFileName, arguments := [.str missing.toString] }
+  let fresh := inFiles "new.txt"
+  let openedNew :=
+    (hostedDriver #[package, probe] (files := commandFiles)).map fun driver =>
+      hostedRan driver { command := FilesApi.openFileName, arguments := [.str fresh.toString] }
   let visiting := hostedDriver #[package, visitProbe] (files := visitFiles)
   let visitedBy (name : String) : Option TestDriver :=
     visiting.map fun driver => hostedRan driver { command := name }
@@ -200,8 +208,29 @@ def contractChecks (package : Package) : List (String × Bool) :=
           textsStarting driver "followed" == #[] && !driver.loop.state.echo.isEmpty &&
             driver.loop.state.echo == byCommand.loop.state.echo
         | _, _ => false),
-      (s!"opening a file that is not there through `{FilesApi.openFileName}` of `{package.name}` says `FilesApi.notOpened` of its path and the refusal",
-        refusedOpen.map (·.loop.state.echo) == some (FilesApi.notOpened missing .notFound)),
+      (s!"opening a path with no file in a directory that is there through `{FilesApi.openFileName}` of `{package.name}` makes a new file's buffer: it runs every `FilesApi.Opened` value once, with the buffer and the path, once the buffer holds the path, the buffer is empty, unmodified and holds the path with no stamp, nothing is written, and the echo area says `FilesApi.newFile` of the path",
+        match openedNew with
+        | some driver =>
+          match driver.loop.state.findFile fresh with
+          | some id =>
+            let buffer := driver.loop.state.buffer? id
+            let text :=
+              buffer.bind fun buffer => ((buffer.text.read).runModel driver.model.texts).1.toOption
+            textsStarting driver "opened " ==
+                #[s!"opened probe-a {id.index} {fresh} true",
+                  s!"opened probe-b {id.index} {fresh} true"] &&
+              text == some "" &&
+              (buffer.map (·.isModified)) == some false &&
+              (buffer.bind (·.file)).map (fun file => (file.stamp, file.saving)) ==
+                some (none, none) &&
+              driver.jobs.files.file? fresh == none &&
+              driver.loop.state.echo == FilesApi.newFile fresh
+          | none => false
+        | none => false),
+      (s!"opening a path whose directory is not there through `{FilesApi.openFileName}` of `{package.name}` says `FilesApi.notOpened` of its path and the refusal, and makes no buffer",
+        refusedOpen.map
+            (fun driver => (driver.loop.state.echo, driver.loop.state.findFile missing)) ==
+          some (FilesApi.notOpened missing .notFound, none)),
       (s!"`visit` of `{package.name}`'s `FilesApi.Files` value of a closed file shows it in the view once its load lands, the cursor at the point, and with `firstNonBlank` at the row's first non-blank",
         match visited, visitedLine with
         | some driver, some line =>

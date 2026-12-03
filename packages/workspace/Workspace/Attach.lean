@@ -4,6 +4,7 @@ import Editor.Command.Call
 import ProjectApi
 import Workspace.Finder
 import Workspace.Modes
+import Workspace.RememberedDisk
 
 /-!
 # A buffer's workspace, and `workspace-current`
@@ -49,6 +50,14 @@ hook's value as compiled code registers them are in
   workspace.
 - **A buffer with no file** takes the workspace of the buffer it was made
   from (`BufferId.inheritWorkspace`), or none.
+
+## Remembered
+
+Each time a buffer is placed in a local workspace, from a cached answer or
+from `found`, the workspace's project and root are used in the remembered
+projects (`RememberedDisk.use`, `Workspace/RememberedDisk.lean`): the
+editor-wide record a switcher across projects lists, kept under the state
+directory across runs.
 
 ## Modes on markers
 
@@ -126,6 +135,9 @@ def attach (id : BufferId) (path : System.FilePath) : EditorM Unit := do
   match (← editorState).workspaces.cached? directory generation with
   | some (some location) =>
     setBufferWorkspace id location
+    if let .local root := location then
+      if let some workspace := (← editorState).workspaces.workspace? location then
+        RememberedDisk.use workspace.project root
     markModes id directory (location.root?.getD directory) settings.markerModes
   | some none =>
     markModes id directory directory settings.markerModes
@@ -150,6 +162,7 @@ def found (order : FindOrder) (answer : Option Found) : EditorM Unit := do
     return
   if let some answer := answer then
     setBufferWorkspace order.buffer (.local answer.root)
+    RememberedDisk.use answer.project answer.root
   let (settings, _) ← markerSettings
   markModes order.buffer order.directory ((answer.map (·.root)).getD order.directory)
       settings.markerModes

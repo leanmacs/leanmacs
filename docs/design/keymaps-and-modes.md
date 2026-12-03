@@ -45,7 +45,8 @@ registers, undo and dot repeat, on the editor API:
 | A window's wanted column | `lean/Editor/State.lean` (`Window.wanted`), `lean/Editor/Api.lean` (`ViewId.setWanted`) |
 | The vocabulary's motion record, with how an operator takes a motion, and its operator record | `lean/Editor/Vocabulary.lean` |
 | Evil: where a cursor rests, the move command, entering a state, the keys that begin an insert, the two that open a line, typed text | `packages/evil/Evil.lean` |
-| Evil's twenty-seven motions and their table | `packages/evil/Evil/Motions.lean` |
+| Evil's fifty motions and their table | `packages/evil/Evil/Motions.lean` |
+| The boundaries of paragraphs, sentences and sections that evil's motions and objects walk, and Vim's cursor steps | `packages/evil/Evil/Boundaries.lean` |
 | Evil's operators (`d`, `c`, `y`, `=`, and the join operators of `J` and `gJ`) and their table, what an operator takes, the operate command, and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers: the unnamed one and the clipboard's, storing, fetching, and `p` and `P` | `packages/evil/Evil/Registers.lean` |
 | Evil's `r` and `~` | `packages/evil/Evil/Characters.lean` |
@@ -67,7 +68,8 @@ Vim scheme ships, and so does every command a default key names,
 compiled into the executable: the motions, the operators `d c y` over a
 motion, over lines and over a visual selection, `x p P o O`, `u` and
 `C-r`, `.`, `i a I A`, `v V`, `<Escape>`, `:`, typed text, and the scroll
-keys `C-d C-u C-f C-b` and `z t`, `z z`, `z b`. So with no
+keys `C-d C-u C-f C-b C-e C-y` and `z t`, `z z`, `z b`, `z RET`, `z .`,
+`z -`. So with no
 config the editor moves, edits, undoes, repeats and scrolls, and `:` opens
 the ex command line ("The ex command line"). No default key names a command
 that is not registered ("Default bindings"). The system clipboard is
@@ -808,7 +810,7 @@ structure Vocabulary.Motion where
   it did not move: `l` at a line's last character answers the line break,
   which normal state's resting rule brings back. Only the command knows
   where the cursor came to rest.
-- **The table is compiled** (`Evil.motions`, twenty-seven entries under the
+- **The table is compiled** (`Evil.motions`, fifty entries under the
   names the default tables bind; "Motions as built"). The move command is
   a function of the table it looks names up in (`Evil.move motions`), so
   the caller supplies the vocabulary. A name with no entry says
@@ -1084,7 +1086,7 @@ inductive Bound where
   | promptMotion (name label : String) -- a motion that takes a text typed in the minibuffer
   | operator   (operator : Operator)
   | composed   (operator : Operator) (over : Over) -- an operator and its target on one key: `D` is `d$`
-  | textObject (name : String)
+  | textObject (name : String) (lines : Bool := false) -- lines: a line-wise object (`ip`, `ap`)
   | command    (command : Command)
   | register
   | repeat                          -- the repeat key: it yields the last change, to replay
@@ -1158,8 +1160,11 @@ The rules of the grammar:
 - A text object after an operator is its target. With no operator waiting,
   in a state where operators act on the selection, it is `Edit.select`,
   which sets the selection to the object and enters the state the record
-  names for an object (`StateRecord.objectEnters`); elsewhere it is
-  dropped, and the input is reset.
+  names for an object (`StateRecord.objectEnters`), or for an object bound
+  line-wise (`Bound.textObject` with `lines`, `StateRecord.lineObjectEnters`);
+  elsewhere it is dropped, and the input is reset. The binding's `lines`
+  reaches no edit: `Over.textObject` is the object's name alone, and an
+  operator takes the span's own reach.
 - The operator that is waiting, typed again, acts on lines (`Over.lines`):
   `dd`. "Again" is by name: a different key bound to an operator of the
   waiting one's name doubles it too, which is how `g~~`, `guu` and `gUU`
@@ -1337,7 +1342,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
   change. The command sets the selection to the object, charwise, and the
   view enters the state the record names for an object
   (`StateRecord.objectEnters`): `visual-line` names `visual`, so `V i w`
-  is in `v` ("Text objects as built").
+  is in `v` ("Text objects as built"). A line-wise object (`ip`, `ap`)
+  sets it line-wise, and the view enters the state the record names for
+  one (`StateRecord.lineObjectEnters`): `visual` names `visual-line`, so
+  `v i p` is in `V`.
 
 **How entering and leaving a visual state changes the selection.**
 Decided 2026-11-14 and built, by the command loop's phase 11
@@ -1377,6 +1385,8 @@ structure StateRecord where
   overwrites          : Bool := false   -- typed text overwrites (replace state), and a replay of a change entering it does
   operatesOnSelection : Bool := false   -- an operator acts on the selection at once
   shape               : Shape := .inclusive  -- the shape of the view's selection
+  objectEnters        : Option String := none  -- the state a text object enters
+  lineObjectEnters    : Option String := none  -- the state a line-wise text object (`ip`, `ap`) enters
 
 structure States where
   initial    : StateRecord
@@ -1875,8 +1885,18 @@ character widths are layout's, and Lean keeps no copy of layout.
   asked about at a second width, and layout keeps one width for a text:
   unmeasured ([text-and-display.md](text-and-display.md), open questions).
 - **Visual states** go through the same motion: the head of `vj` aims for
-  the display column. Block-wise columns are not built. `gj` and `gk`, by
-  visual lines, are not built either.
+  the display column. Block-wise columns are not built.
+- **`gj` and `gk`** (`next-visual-line`, `previous-visual-line`) move by
+  display rows over wrapped lines: they ask the same move query at the
+  view's width, over its area (`Target.onArea`), so the x they aim for and
+  keep is one of the display row, counted from the row's start. Handed a
+  goal they aim for it; handed the line's end or none, for the cursor's own
+  x; they keep the x the display passed back. The empty row after a final
+  line feed is no row for them, and in a view that is not laid out, or
+  shows no row, they go where `j` and `k` go. **A recorded departure**: the
+  one wanted column is shared by `j k` and `gj gk`, so on a wrapped line
+  alternating them may shift the column, where Vim keeps `curswant` across
+  both.
 - **Set aside: a new display query by buffer line.** It states the
   question most directly, and the real binding would have to answer it.
   The existing query answers it.
@@ -2525,12 +2545,19 @@ section), and the cursor is an underline in `cursor.replace`, evil's
 Status: built, by the command loop's phase 11
 (`packages/evil/Evil/Motions.lean`; pinned by `evilMotionChecks`).
 
-Twenty-eight motions are vocabulary entries. Fifteen are composed from the
+Forty-eight motions are vocabulary entries, beside the two mark motions
+("The jump list and marks"). Twenty-two are composed from the
 text port's motion primitives ([text-and-display.md](text-and-display.md),
 "Motion primitives"), the six character finds walk the line's content
-in Lean, the six searches ask the text port's `search`, and `%` its
-`unmatched`. What a count means, and what a motion does when it cannot go the
-whole way, is Vim's:
+in Lean, the six searches ask the text port's `search`, `%` its
+`unmatched`, the six by paragraphs, sentences and sections walk
+Vim's boundaries (`packages/evil/Evil/Boundaries.lean`, Vim 9.1's
+`findpar` and `findsent`) over the text port, and the five by the rows of
+the view, `H`, `M`, `L`, `gj` and `gk` (vim-motions phase 3), ask the
+display about the view they are made in, through its area
+(`Target.onArea`), and the two by folds, `zj` and `zk` (vim-motions phase 5),
+read the buffer's foldable ranges ("Fold keys as built"). What a count
+means, and what a motion does when it cannot go the whole way, is Vim's:
 
 | Key | Motion | Composed from | Count |
 |---|---|---|---|
@@ -2541,6 +2568,12 @@ whole way, is Vim's:
 | `^` | `line-first-non-blank` | `lineFirstNonBlank` | Ignored, as Vim documents |
 | `$` | `line-end` | `rowsDown (count - 1)`, then `lineEnd` | The end of the line `count - 1` lines below. With fewer lines below it goes to the last line's end. On the last line with a count above 1 it does not move, which is Vim's failed motion |
 | `g g`, `G` | `first-line`, `last-line` | `offsetOf` of the row's start, then `lineFirstNonBlank` | The line number, from 1, stopped at the last line. With none: the first line, and the last |
+| `g e`, `g E` | `word-end-backward`, `bigword-end-backward` | `previousWordEnd` of a word or a WORD | Repeats. Stops when the position no longer changes; one past the text goes to its start |
+| `g _` | `line-last-non-blank` | The line `$` goes to, then the last cell of its content that is not a blank, or the line's start when it has none | As `$`: the line `count - 1` lines below, the last when the text has fewer; on the last line with a count above 1 it does not move |
+| `+`, `RET` | `next-line-first-non-blank` | `count` rows down, as `j` steps them (a shown fold one line, and a line that starts one rested on at the fold's start), then `lineFirstNonBlank` | Lines, stopped at the last line. On the last line it does not move |
+| `-` | `previous-line-first-non-blank` | The same, up | Lines, stopped at the first line. On the first line it does not move |
+| `_` | `lines-first-non-blank` | The same, `count - 1` rows down | This line with none. On the last line with a count above 1 it does not move |
+| `\|` | `to-column` | `rowsDown 0 (count - 1)`: the cell `count` of the line, from 1 | The column, in cells, the line's first with none. Past the line's content it goes to where the content ends |
 | `f`, `F` | `find-forward`, `find-backward` | The line's content (`slice` from `lineStart` to `lineEnd`), walked from the cursor | The `count`th occurrence of the character after the cursor (before it, for `F`). With fewer in the line it does not move, and fails |
 | `t`, `T` | `till-forward`, `till-backward` | The same, then one cell back towards the cursor | As `f` and `F`. With the character right beside the cursor it does not move, and does not fail (Vim's `searchc`) |
 | `;`, `,` | `find-again`, `find-again-reverse` | The last find (`EditorState.lastFind`), as it was, and for `,` in the other direction | As the find it runs. With no last find it fails where it is |
@@ -2548,6 +2581,25 @@ whole way, is Vim's:
 | `n`, `N` | `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`), in its direction and in the other | As above |
 | `*`, `#` | `word-search-forward`, `word-search-backward` | The same, of the word under the cursor as a whole word, searched from the word's start | As above |
 | `%` | `matching-bracket` | The first of `( [ { } ] )` on the line at or after the cursor, then the text port's `unmatched` walk to its partner, counting only brackets of its escapedness (`lean/Editor/Text.lean`, "Pairs") | With a count, Vim's `N%`: the first non-blank of the line `(N * lines + 99) / 100`, taken as whole lines. A count above 100 fails |
+| `}`, `{` | `paragraph-forward`, `paragraph-backward` | Vim's `findpar`: to the start of the next or previous blank row after a row that is not blank; forward on the last line, to where its content ends. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `)`, `(` | `sentence-forward`, `sentence-backward` | Vim's `findsent`: a sentence ends at `.`, `!` or `?`, any of `) ] " '` after it, then a blank or the line's end; an empty row is a sentence of its own. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `] ]`, `[ [` | `section-forward`, `section-backward` | `findpar` over rows whose first cell is `{`, then the row's first non-blank; under an operator, the row's start. Exclusive, a jump | Repeats, stopped at the text's end or start |
+| `H`, `M`, `L` | `window-top`, `window-middle`, `window-bottom` | The rows the view shows from its scroll anchor, a shown fold one row and a wrapped line as many as it wraps to, less the empty row after a final line feed; then the first non-blank of the row's line, not above the first row shown, or a fold's start. Line-wise, a jump | `H` and `L`: rows from the top and from the bottom, 1 with none, stopped at the rows shown. `M` (the middle row, the upper of two) ignores it. The row is no nearer an edge than the scroll margin in force, except at the text's start and end. Where the row continues a line that starts inside the top margin, the next line that starts below it, or the row's start where none does before the bottom margin. In a view not laid out, or that shows no row, they fail |
+| `g j`, `g k` | `next-visual-line`, `previous-visual-line` | The display's move query at the view's width, from the cursor, aiming for the wanted column's x ("The wanted column"); `j` and `k`'s target in a view not laid out or that shows no row. Exclusive | Display rows, a shown fold one row. Stopped at the last row and the first, the empty row after a final line feed no row; on the last row or the first they fail |
+| `z j`, `z k` | `fold-next`, `fold-previous` | The buffer's foldable ranges (`Fold.nextStart`, `Fold.previousEnd`, `lean/Editor/Fold.lean`): the start of the next fold's first line, or the start of the previous fold's last line, a closed fold one fold and the ranges inside it skipped, an open fold's nested ranges counted, and the previous fold's end on a closed fold its placeholder. Exclusive, no jump, no wanted column, nothing unfolded ("Fold keys as built") | Repeats; a count past the last fold stops at the last one found. With no fold to go to, and in a buffer with none, they fail where they are, saying nothing |
+
+**`H`, `M` and `L`** follow evil's `evil-window-top`, `-middle` and
+`-bottom`, which respect `scroll-margin`, and Vim's `H`, `M`, `L` with
+`scrolloff`, so the follow before the next scene does not scroll after
+them. Recorded departures, each pinned by a row that shows the editor's
+behaviour:
+
+| | Vim, evil | Here |
+|---|---|---|
+| The column | Evil (`evil-start-of-line` nil) and Neovim keep it; Vim under `startofline` goes to the first non-blank | The first non-blank, Vim's documented behaviour, since `dL` and `yH` are line-wise and `z RET` goes there too |
+| `scrolloff` under an operator | Vim drops it, so `dL` reaches the last line shown | Kept, as evil's, so `dL` and `L` go to the same row |
+| A view whose rows below the top margin, down to the bottom margin, all continue one line | Vim's `cursor_correct` puts the cursor on that line and scrolls | The start of the row the margin leaves, so the anchor stays |
+| Onto a closed fold | Leaves it closed | Opens it, as every jump that lands in a folded range does here |
 
 **`%`** (`:help %`): with no bracket on the line at or after the cursor,
 and with no partner, it fails where it is and says nothing, as Vim only
@@ -2683,7 +2735,9 @@ The table the checks are written from. `⏎` is a line feed, `␍⏎` a
 carriage return and line feed, `⇥` a tab, and `|` the cursor. Each row
 was run through Vim 9.1 (patches 1-1752) by hand, outside the suite, and
 Vim agreed, except the rows with a carriage return, which Vim reads as
-another file format and which follow from the cell. The checks have more
+another file format and which follow from the cell, and the rows of
+`g e`, `g E`, `g _`, `+`, `RET`, `-`, `_` and `|`, which were written from
+Vim's `motion.txt` and evil's `evil-commands.el` and not run through Vim. The checks have more
 rows of the same kinds than are listed here.
 
 | Keys | Before | After |
@@ -2776,6 +2830,22 @@ rows of the same kinds than are listed here.
 | `1 G`, `2 G`, `3 g g`, `9 9 G` | `a⏎b⏎  c\|c⏎d` | on `a`, on `b`, on the first `c`, on `d` |
 | `2 G` | `ab⏎⏎\|cd`, and `ab⏎   ⏎\|cd` | on the empty line, and on the last blank |
 | `j G k k` | `abc\|d⏎x⏎abcd` | `\|abcd⏎x⏎abcd` (`G` keeps no column) |
+| `g e`, `2 g e`, `9 g e` | `foo bar ba\|z` | `foo ba\|r baz`, `fo\|o bar baz`, `\|foo bar baz` |
+| `g e`, `g E` | `foo.ba\|r` | `foo\|.bar`, `\|foo.bar` |
+| `g e` | `foo⏎⏎\|bar`, `foo⏎   ⏎b\|ar` | `foo⏎\|⏎bar` (stops on the empty line), `fo\|o⏎   ⏎bar` (passes a line of blanks) |
+| `g e` | `\|foo` | unchanged (fails) |
+| `g _` | `a\|bc  `, `\|  ` (blanks only) | `ab\|c  `, unchanged |
+| `2 g _`, `9 g _` | `\|ab⏎cd  ⏎ef`, `\|ab⏎cd  ⏎` | `ab⏎c\|d  ⏎ef`, `ab⏎c\|d  ⏎` |
+| `g _ j` | `a\|bc  ⏎abcdefgh` | `abc  ⏎ab\|cdefgh` (`g _` keeps no column, unlike `$`) |
+| `+`, `RET` | `a\|b⏎  cd⏎ef` | `ab⏎  \|cd⏎ef` |
+| `2 +`, `9 +` | `\|ab⏎cd⏎  ef` | `ab⏎cd⏎  \|ef` |
+| `+` on the last line, `-` on the first | | unchanged |
+| `+` | `\|ab⏎   ⏎cd` | `ab⏎  \| ⏎cd` (on the last blank, as `^`) |
+| `-`, `2 -` | `  ab⏎c\|d`, `  ab⏎cd⏎e\|f` | `  \|ab⏎cd`, `  \|ab⏎cd⏎ef` |
+| `_`, `2 _` | `  ab\|c`, `\|ab⏎  cd` | `  \|abc`, `ab⏎  \|cd` |
+| `2 _` | `ab⏎c\|d` (the last line) | unchanged (fails) |
+| `\|`, `5 \|`, `9 \|` | `abc\|def`, `abcdef\|g`, `\|abc` | `\|abcdef`, `abcd\|efg`, `ab\|c` |
+| `2 \|` | `\|é😀x`, `\|⇥x` | `é\|😀x`, `⇥\|x` (a column is a cell) |
 | `j v j`, `j v <Escape> j`, `j i <Escape> j` | `abc\|d⏎x⏎abcd` | `abcd⏎x⏎abc\|d`, then `abcd⏎x⏎\|abcd` twice |
 | every motion | the empty text, and the text of one line feed | unchanged, at 0 |
 | `h`, `l`, `0`, `^`, `$` | `ab⏎\|⏎cd` (an empty line) | unchanged |
@@ -2811,18 +2881,52 @@ its owner:
   last row after an insert** ("Where a cursor rests").
 - **A count before `i a I A` is ignored** ("Insert state"). Vim repeats
   the insert.
+- **`|` counts cells, not screen columns**: a tab or a double-width
+  character is one column, where Vim's `|` counts screen columns. The
+  display's goal is in pixels (`Display.linesFrom`), so a screen column
+  would need a cell width the motion has no port for.
+- **`|` keeps no wanted column.** Vim sets `curswant` to the column, so a
+  `j` after `5|` aims for column 5 on a longer line; here it aims for the
+  column the cursor rests in.
+- **`|` counts from 1, as Vim's `[count]|` does, and not from 0 as evil's
+  `evil-goto-column` (`move-to-column`) does**, where `5|` goes to the
+  sixth character; with no count both go to the line's first. With a
+  count past the line `d|` takes through the last character, exclusive to
+  where the content ends, as evil's `move-to-column` does; Vim's
+  `coladvance` stops on the last character and leaves it.
+- **`ge` and `gE` fail only when they start at the text's start**, as
+  evil's `evil-backward-word-end` does. Vim's `bckend_word` also fails when
+  a count runs out at the text's start, though the cursor has moved there.
+  What a word is for them is the text port's, as for `w` and `e`, so the
+  open question on word classes outside ASCII
+  (rdm:task/word-classes-outside-ascii) applies to them unchanged.
+- **`{`, `}`, `(`, `)`, `[[` and `]]` follow evil where it and Vim
+  differ** (vim-motions phase 2): a row of blanks only is a paragraph's
+  boundary, where Vim's `{` and `}` stop only at an empty row; a count past
+  the text stops at the text's start or end and does not fail, where Vim's
+  fails when it cannot take the first step; a forward one fails at the last
+  line's last cell or past it, and a backward one at offset 0, as evil's
+  `evil-signal-at-bob-or-eob`, so `]]` on the last character fails where
+  Vim's moves to the line's end; and `)` and `}` at the text's end go to
+  where its content ends, so `d)` in the last sentence takes its last
+  character, where Vim's `)` stops on it. Each was run through Vim 9.1.1752
+  headless.
 
 ### Text objects as built
 
-Status: built, by daily-driver-floor phase 4
+Status: built, by daily-driver-floor phase 4, with the angle brackets and
+tags by the vim-motions roadmap's phase 4
 (`packages/evil/Evil/Objects.lean`, over the text port's two pair questions,
-`lean/Editor/Text.lean`, "Pairs"; pinned by `evilObjectChecks`).
+`lean/Editor/Text.lean`, "Pairs", and the tag scanner
+`packages/evil/Evil/XmlTags.lean`; pinned by `evilObjectChecks` and
+`evilXmlTagChecks`).
 
-Sixteen text objects are vocabulary entries (`Vocabulary.TextObject`): a
+Twenty-four text objects are vocabulary entries (`Vocabulary.TextObject`): a
 name and a function from where it is asked (`Within`: the head, the count
 and, in a visual state, the anchor) to what it covers (`Span`: a start, a
 stop and a reach, Vim's own end and inclusiveness), or none. Each is a
-literal port of Vim 9.1's `textobject.c`:
+literal port of Vim 9.1's `textobject.c`, and the tags of evil's
+`evil-select-xml-tag`:
 
 | Keys | Objects | Composed from | Count | Rule |
 |---|---|---|---|---|
@@ -2832,7 +2936,18 @@ literal port of Vim 9.1's `textobject.c`:
 | `a"`, `a'`, `` a` `` | `a-double-quote`, `a-single-quote`, `a-backquote` | `quoted`, and the line's cells for the blanks | Ignored | With its quotes and the blanks after it, or before it, indent included, when none are after |
 | `i(` `i)` `ib`, `i[` `i]`, `i{` `i}` `iB` | `inner-paren`, `inner-bracket`, `inner-brace` | The text port's `unmatched`: back to the `count`th unmatched opening bracket, or, with none round the cursor, forward to the `count`th next one, and forward to its partner | The `count`th pair out | Between the brackets; from the line after an opening bracket that ends its line; when the closing bracket is at or before its line's first non-blank, up to the start of the line after the last that has content, so an operator takes whole lines (`current_block`) |
 | `a(` `a)` `ab`, `a[` `a]`, `a{` `a}` `aB` | `a-paren`, `a-bracket`, `a-brace` | The same | The same | The pair with both brackets |
+| `i<` `i>` | `inner-angle` | `unmatched` of the fourth kind of bracket, `<` `>`, as the blocks above | The `count`th pair out | As `i(`, between `<` and `>` (`current_block`) |
+| `a<` `a>` | `an-angle` | The same | The same | The pair with both brackets |
+| `it` | `inner-tag` | The elements the tag scanner reads from the text's bytes (`scanTags`, `pairTags`, `enclosingTags`) | The `count`th element out; none past them | Between the element's opening and closing tags (`current_tagblock`, `evil-select-xml-tag`); empty for an empty element |
+| `at` | `a-tag` | The same | The same | The element with both tags |
+| `is` | `inner-sentence` | Vim's `findsent` and cursor steps over the text port (`packages/evil/Evil/Boundaries.lean`) | Each further count adds a sentence or a run of white | The sentence under the cursor; on white between sentences, the white (`current_sent`). Never none: a count past the text stops at its end |
+| `as` | `a-sentence` | The same | Each further count adds a sentence and its white | The sentence and the white after it, or before it when none is after; on white, the white and the sentence after it |
+| `ip` | `inner-paragraph` | Vim's `linewhite` over the text's rows (`blankRow`), as whole rows | Each further count adds a paragraph or a run of blank rows | The paragraph's rows, or the run of blank rows under the cursor (`current_par`). None when the count runs past the text |
+| `ap` | `a-paragraph` | The same | Each further count adds a paragraph and the blank rows after it | The paragraph and the blank rows after it, or before it when none follow; on blank rows, they and the paragraph after them |
 
+- **A row of blanks only is a blank row** for `{`, `}`, `ip` and `ap`, as
+  Vim's `linewhite` makes it for the objects and evil's paragraphs make it
+  for the motions; Vim's `{` and `}` stop only at an empty row.
 - **Under an operator** an object is taken as a motion's target is, from
   the span's start with the span's reach (`packages/evil/Evil/Operators.lean`, "A
   text object under an operator"): Vim's exclusive-linewise rule and Vi's
@@ -2850,7 +2965,14 @@ literal port of Vim 9.1's `textobject.c`:
   object from the selection's low end, and by the next pair out when the
   block found is no bigger. An object that is not there leaves the
   selection and says nothing, as Vim beeps; after `V` the command gives up
-  so the view stays in `visual-line`.
+  so the view stays in `visual-line`. A sentence object extends a wider
+  selection by sentences, as a word object does. `ip` and `ap` are
+  line-wise (`:help ap`, "When used in Visual mode it is made linewise"):
+  the span's reach is `lines`, the selection becomes one line-wise range,
+  and `v` enters `V` (`Bound.textObject` with `lines`,
+  `StateRecord.lineObjectEnters`); a selection of more than one line is
+  extended from its head by a paragraph, on or back, and made line-wise
+  too, as evil makes it (a recorded departure from Vim, below).
 - **Blocks search forward** with no pair round the cursor, for every kind,
   and across lines: Vim 9.1's `:help ib` ("If the cursor is not inside a
   () block, then find the next `(`"), which the installed Vim 9.1.1752
@@ -2862,6 +2984,34 @@ literal port of Vim 9.1's `textobject.c`:
   default `cpo`: in `(a "b|)" c)`, `d i (` takes `a "b)" c`. A visual
   selection extended to the next pair out walks both ways with the
   default `cpo`, as Vim's does.
+- **What a tag is**: an opening tag is `<`, a name (bytes that are no
+  blank, `>`, `/` or `<`, the first no `!` or `?`), then `>`, or a blank or
+  `/` and attribute text to the first `>` outside a `"..."` or `'...'`
+  value, over lines if need be; an opening tag whose last non-blank before
+  `>` is `/` closes itself and is skipped; a closing tag is `</`, a name,
+  any blanks and `>`. Anything else at a `<` is no tag (`a < b`, `<>`,
+  `<!-- -->`, `<!DOCTYPE html>`, `<?xml ...?>`), and a `<` inside a tag's
+  quoted value is not read. Comments are not parsed: a tag inside one
+  counts, as in evil and Vim.
+- **How tags pair**: one walk from the text's start with a stack of open
+  tags. A closing tag closes the nearest open tag of its name, compared
+  ASCII case-insensitively, and drops the open tags above it, which never
+  closed (evil's free openers); one with no open tag of its name is passed
+  over (evil's free closing tag).
+- **A tag object takes the element round the cursor**: of the elements
+  whose outer range holds the cursor's cell, innermost first, the
+  `count`th, so a cursor on either tag is in that element; none when the
+  count runs past them, and none with no element round the cursor, as
+  neither evil nor Vim searches forward for a tag. In a visual state, of
+  the elements round the area's low end, the first from the `count`th out
+  whose closing tag does not start before the area's last cell, as Vim's
+  `current_tagblock`. The count is taken first and the area covered from
+  there, not the other way round, so over `<a><b>x|y</b></a>`
+  `v l l l l 2 i t` passes `b` by the count and selects `a`'s inside,
+  as Vim and evil both do. An inner span no bigger than the area takes the tags
+  too, so `v i t i t` selects the element and a third `i t` the one round
+  it; an empty inner span is none. Under an operator the span is exclusive
+  and taken by the operate command's rules, as every object's.
 - **Dot repeat** replays an operator over an object by name, from where
   the cursor is then, with a count typed before `.` in place of the
   change's.
@@ -2871,7 +3021,51 @@ literal port of Vim 9.1's `textobject.c`:
     built (Vim's "another string is included"): there is none, and the
     selection is as it was.
   - Word classes beyond ASCII are the text's word class as it stands.
-  - `i<` `a<`, `it` `at`, `is` `as` and `ip` `ap` are not built.
+  - A `>` inside a single-quoted attribute value does not end a tag; evil
+    reads only double quotes there, and ends `<a t='1>2'>` at its first
+    `>`.
+  - An unquoted `/` inside an opening tag (`<a href=x/y>`) does not make it
+    self-closing; only a `/` last before its `>` does. Evil's `[^"/>]`
+    makes such a tag no tag.
+  - `<!...>` and `<?...>` are no tags; evil reads them as openers that
+    never close, which pair with nothing either way.
+  - Tag names pair ASCII case-insensitively (`<B>x</b>`), as Vim's `\c`
+    does; evil's walk forward compares names exactly.
+  - A count past the elements round the cursor gives up, as Vim's does and
+    as this editor's blocks do; evil's `evil-select-block` falls back to
+    the innermost element. A visual area that ends past the closing tags
+    round its low end is no object either, as in Vim, where evil falls
+    back the same way.
+  - Tags pair by one walk from the text's start; evil scans from the
+    cursor both ways and keeps the tightest pair, which can differ in
+    unbalanced text.
+  - `d i t` over an element whose closing tag starts a line keeps that
+    line's line break: the span stops at the line's start, so the
+    operate command takes it up to the line before's end, and
+    `<div>\n  text\n</div>` becomes `<div>\n</div>`. Vim and evil take an
+    inclusive span through the line break and leave `<div></div>`.
+  - In a visual state a third `i t` over `v i t i t` selects the element
+    round the one selected, as Vim's does; evil's goes back to the
+    innermost element's inside. A tag or block found from a head before
+    its anchor is left forward, as Vim leaves it; evil leaves it backward.
+  - An empty inner tag span in a visual state is none, as evil's is; Vim
+    takes the element with its tags.
+  - `i<` is Vim's `current_block`, as the other blocks here; evil's
+    `evil-inner-angle` is `evil-select-paren`, whose inner is
+    `exclusive-line` and which reads strings and comments by the buffer's
+    syntax.
+  - `V i p` and `V a p` over a `V` area of one line take the paragraph
+    under it, as from `v`; Vim's `current_par` extends such an area by
+    one more paragraph (`VIsual_mode == 'V'`).
+  - `i p` and `a p` that extend a `v` area of more than one line make it
+    line-wise and enter `visual-line`, as evil does: evil's text objects
+    change the visual state's type to their own
+    (`evil-text-object-change-visual-type`, `t` by default, applied in
+    `evil-define-text-object`), and `evil-a-paragraph` and
+    `evil-inner-paragraph` are `:type line`. Vim 9.1's `current_par`
+    keeps an area it extends charwise, so in a/blank/b/c with the cursor
+    on c, `v k a p d` deletes all four lines here and leaves one empty
+    line in Vim.
 
 #### The syntax tree's objects
 
@@ -2881,8 +3075,8 @@ Status: built, by the syntax-tree-sitter roadmap's phase 3
 and `ConfigTest`'s `v a f`, and `v i f` from a `fn` line, through a host of
 the Vim scheme).
 
-Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the sixteen
-above, and these) take their ranges from the syntax tree of a buffer's
+Six more entries of `Evil.objects` (which is `Evil.vimObjects`, the
+twenty-four above, and these) take their ranges from the syntax tree of a buffer's
 text: the captures of the text objects query its major mode keeps
 (`Mode.SyntaxTree.textObjects`, the tree's own or its declared grammar's), asked of the
 library as plain rows (`SyntaxTree.capturesOf`), the rule Lean's:
@@ -3007,6 +3201,11 @@ What each motion says of itself:
 | `line-first-non-blank` | exclusive | On a line of blanks only, the line's last blank | Never |
 | `line-end` | inclusive | | With a count above 1 on the last line |
 | `first-line`, `last-line` | lines | | Never |
+| `word-end-backward`, `bigword-end-backward` | inclusive | | When it starts at offset 0, as evil's `evil-backward-word-end` signals; one that reaches offset 0 with steps left over has not failed |
+| `line-last-non-blank` | inclusive | | As `line-end`: with a count above 1 on the last line |
+| `next-line-first-non-blank`, `previous-line-first-non-blank` | lines | | On the last line, and on the first, a fold that reaches either counting as that line. A count past the text stops there and does not fail |
+| `lines-first-non-blank` | lines | | With a count above 1 on the last line |
+| `to-column` | exclusive | | Never |
 
 - **`cw` is `ce` with one difference**: on a word's last character `cw`
   changes that character, where `ce` goes on to the next word's end. On a
@@ -3503,7 +3702,20 @@ its height less its bottom row, as tall as the display answers
 - **None reads the scroll margin.** The follow at the next scene applies
   it, so `z t` with a margin of two leaves two rows above the cursor's
   row.
-- **A view that shows no row is left alone**: the seven change nothing and
+- **`z RET`, `z .` and `z -`** (`Evil.scrollLineToFirstNonBlank`) are
+  `z t`, `z z` and `z b` that first put the cursor on its line's first
+  non-blank, or on the start of the shown fold that covers its line, rested
+  by the state's rule, with a visual selection's other end kept and no
+  wanted column; the anchor is then placed from the new head, so on a
+  wrapped line the line's first row is the one placed. They ignore their
+  count.
+- **`C-e` and `C-y`** (`Evil.scrollLines`, `scroll-line-down` and
+  `scroll-line-up`) move the anchor alone by the count's rows, 1 with none,
+  by the wheel's rule below (`scrollAnchor`): a cursor still shown with the
+  scroll margin keeps its place, its selection and its wanted column; one
+  the scroll leaves outside the margin is pulled to the nearest row that
+  holds it.
+- **A view that shows no row is left alone**: the twelve change nothing and
   say nothing. That is every headless run that does not resize its frame.
 - **They are commands and not motions**, so an operator's key before one
   is dropped: `d C-d` deletes nothing. They change no text, so none is the
@@ -3526,7 +3738,10 @@ it was not read again for this, and no check runs Vim.
 | A text shorter than its view | Moves the cursor half the window's height | Half the text's rows: how many rows fit a view that is not full is not asked |
 | A text that ends in a line feed | No row after the last line | The empty row the display lays out after it is the last row shown |
 | `C-f` and `C-b` | Keep two lines of the page before in view and put the cursor on the new page's first line | The anchor moves a whole view and the cursor keeps its row of the view |
-| A count before `z t`, `z z`, `z b` | A line number | Ignored |
+| A count before `z t`, `z z`, `z b`, `z RET`, `z .`, `z -` | A line number | Ignored |
+| `z -` on a wrapped line | The line's last screen row at the bottom | Its first row, where the cursor rests |
+| `C-e` at the text's end | Scrolls on until the last line is the first line shown | Stops where the text's last row is the last row shown, as `C-d` does |
+| The cursor `C-e` and `C-y` pull | Keeps `curswant` | Its own x, as the wheel's; no wanted column kept after a pull |
 | After a far jump | Centres the cursor's line | The least movement: the cursor is at the edge it came in by |
 
 **The wheel.** Built by mouse support's phase 3
@@ -3564,11 +3779,73 @@ which need not be the focused window, and the focus stays.
 | Insert state | Restarts the change only when the cursor moved | Restarts it always: a binding cannot depend on whether the cursor moved |
 | A trackpad | Its pixel deltas, as the GUI reports them | Whole rows of the default face's line height, the part row kept until a key or a line wheel |
 
-`C-e` and `C-y` would be the same command with the count for its rows.
+`C-e` and `C-y` share it: the same command with the count for its rows.
 
-Not built: `C-e` and `C-y`; `z<CR>`, `z.` and `z-`; `H`, `M` and `L`; `gj`
-and `gk`; horizontal wheel scrolling; smooth scrolling, which would need an
+Not built: `z^` and `z+`; `zh`, `zl` and horizontal wheel scrolling;
+`C-e` and `C-y` in insert state (Vim's copy from the line below and above); smooth scrolling, which would need an
 anchor finer than a row; `scrolljump` and `sidescroll`.
+
+### Fold keys as built
+
+Status: built, by the vim-motions roadmap's phase 5 (the commands in
+`lean/Editor/Folds.lean` over the lookups in `lean/Editor/Fold.lean`,
+registered by the package `fold-commands`; the keys in
+`packages/evil/Evil/Vim/Default.lean`'s `foldCommands` and, for `z j` and
+`z k`, the motions `fold-next` and `fold-previous` of
+`packages/evil/Evil/Motions.lean`; pinned by `ModelTest.foldChecks`,
+`foldOpenCloseChecks`, `FoldCommandsTest.foldCommandsChecks`,
+`EvilTest.foldMotionChecks` and `vimDefaultFoldChecks`). Which ranges a
+buffer can fold is its owner's ([text-and-display.md](text-and-display.md),
+"Folds, as built"); nothing derives folds for a plain file buffer yet, so
+there every key here answers that there is no fold.
+
+Each acts on the ranges whose rows hold the cursor's row, outermost first:
+
+| Key | Command | Acts on | State and cursor | Nothing to do | No range at the cursor |
+|---|---|---|---|---|---|
+| `z a` | `fold-toggle` | An open when one is folded, otherwise a close (`Fold.toggleTarget`) | As the open or the close | n/a | The buffer's own `toggle`, or `fold-toggle: no fold at the cursor` |
+| `z o` | `fold-open` | The outermost folded one (`Fold.openTarget`) | Unfolded; the cursor stays | Every one open: no change, nothing said | `fold-open: no fold at the cursor` |
+| `z c` | `fold-close` | The innermost open one outside the outermost folded one, or the innermost when none is folded (`Fold.closeTarget`), so `z c` on a closed fold closes the one round it | Folded; the cursor to its first line's start, its placeholder | The outermost folded: no change, nothing said | `fold-close: no fold at the cursor` |
+| `z R` | `fold-open-all` | Every range of the buffer | All unfolded; the cursor stays | | In a buffer with none: `fold-open-all: no fold in the buffer` |
+| `z M` | `fold-close-all` | Every range of the buffer | All folded; the cursor to the start of the shown fold that then holds its row, if one does | | In a buffer with none: `fold-close-all: no fold in the buffer` |
+
+None touches the text. `z j` and `z k` are motions ("Motions as built"):
+they count every range whose first line no other closed fold holds, so a
+closed fold is one and the ranges inside it are skipped, go to the start
+of the next fold's first line, or of the previous fold's last line, shown
+on the placeholder of the closed fold that holds it, and repeat a count,
+stopping at the last fold found. They are exclusive, so `d z j` from a
+line's start takes whole lines up to the fold, by the exclusive rule at a
+line's start (`:help exclusive-linewise`).
+
+**The binding route.** The core declares the five names (`Folds.names`)
+and holds every decision; the package `fold-commands` registers them; the
+Vim scheme binds `z a`, `z o`, `z c`, `z R` and `z M` to the names in
+normal state alone (`Vim.Default.foldCommands`), as it binds the window
+commands' names. They are not roles: a role has one key in a scheme (so
+`z a` could not share `toggle` with `TAB`), open and close have no second
+user in an unrelated mode ("Roles"), and a role key is live only where the
+folds mode is, where Vim's keys answer in every buffer. So `z a` reaches
+`fold-toggle` in every buffer, and in a list buffer with no foldable range
+falls through to its own `toggle`, as evil-collection's magit `za` toggles
+a section. With `fold-commands` left out the keys say there is no such
+command, as `C-w s` does without `window-commands`. `z` stays a prefix
+shared with `scrollCommands`.
+
+Recorded departures, each pinned by a check that shows the editor's
+behaviour:
+
+| | Vim, evil | Here |
+|---|---|---|
+| `z o`, `z c`, `z a` in a visual state | Vim acts on every fold in the selected lines | Unbound in the visual states: the `z` prefix resets |
+| A count before a fold command | `z o` opens that many levels; `z M` and `z R` set `foldlevel` | Ignored |
+| `z O`, `z C`, `z A`, `z r`, `z m` and the other fold keys (`z v`, `z x`, `z n`, `z N`, `z i`, `z d`, `z E`, `z f`, `z F`, `[z`, `]z`) | Built in Vim (evil binds `z O`, `z r`, `z m` among them) | Not built: nested levels and fold creation are later work |
+| `z j`, `z k` and the jump list | Vim's `foldMoveTo` sets the previous context mark | No jump: a jump here unfolds a folded range it lands in, which would defeat a closed fold counting as one, so `C-o` after one goes back past it |
+| `z k` onto a closed fold | Vim lands on the fold's last line, inside it, so `d z k` takes from that line | Lands on the fold's placeholder, its first line's start, where a cursor in a closed fold rests anyway, so `d z k` takes the fold whole |
+| The motion type of `z j` and `z k` under an operator | Vim leaves the operator's motion type as the last motion left it (charwise exclusive in a fresh one) | Always exclusive |
+
+Evil binds no `z j` or `z k`, so for those Vim 9.1 is the bar; evil's
+`z o`, `z c` and `z a` agree with the table above.
 
 ### Window commands as built
 
@@ -3761,8 +4038,11 @@ are not in `:help jump-motions`' list, and Vim 9.1's `nv_goto` and
 the commands that start editing another file: opening a file
 (`open-file`, the `find-file-*` commands and compile's visits, all through
 `Files.open` and `Files.visit`) and `switch-buffer`. `(`, `)`, `{`, `}`,
-`[[`, `]]`, `H`, `M`, `L`, `:s` and `:tag` are not built, and whoever
-builds one sets `jumps` on its entry.
+`[[` and `]]` are jump motions too (vim-motions phase 2), with an
+operator or without, and record nothing when they fail. So are `H`, `M`
+and `L` (vim-motions phase 3), which fail, and record nothing, only in a
+view that is not laid out or shows no row. `:s` and `:tag` are not built,
+and whoever builds one sets `jumps` on its entry.
 
 **The jump list**, one per window, of at most 100 entries:
 
@@ -4071,13 +4351,13 @@ Which names have something behind them:
 
 | Names | State |
 |---|---|
-| The thirty motions of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
+| The forty-six motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
 | `insert`, `append`, `insert-line-start`, `append-line-end`; `visual`, `visual-line`; `normal` | Built and registered (the `evil` package) |
 | `self-insert`, which no table names: typed text | Built and registered |
 | `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
 | The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`, `upcase`, `downcase`, `invert-case`, `shift-right`, `shift-left`, `format`, `format-keep`, `filter`; `g q`, `g w` and `!` bind the last three; `d`, `c`, `y` and `=` bind the first four, `J` and `g J` bind `join` and `join-raw` through `Bound.composed`, `g U`, `g u` and `g ~`, and in the visual states and after the operator `U`, `u` and `~`, bind the case operators, and `>` and `<` the shift operators) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
-| The twenty-two text objects of `objects` | Built: entries of `Evil.objects`, Vim's sixteen and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
+| The thirty text objects of `objects` | Built: entries of `Evil.objects`, Vim's twenty-four and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
 | `open-below`, `open-above`, `delete-char`, `put-after`, `put-before`, `undo`, `redo` | Built and registered (the `evil` package) |
 | `replace-char`, `invert-char` | Built and registered (the `evil` package, `packages/evil/Evil/Characters.lean`; "Operators as built") |
 | `increment-number`, `decrement-number` | Built and registered (the `evil` package, `packages/evil/Evil/Numbers.lean`; "Operators as built") |
@@ -4087,15 +4367,16 @@ Which names have something behind them:
 | `ex` | Built and registered (the `ex` package): `:` opens the ex command line ("The ex command line"). The key hands the command a count and a register, which it does not read |
 | `execute-command`, which no table names | Built and registered (the `execute-command` package; "Running a command by name"). The scheme binds no key to it (the owner, 2026-11-17); the default config binds `SPC :` |
 | `search-bindings`, which no table names | Built and registered (the `binding-search` package; "Searching the bindings"). The scheme binds no key to it, as for `execute-command`; the default config binds `SPC ?` |
-| `find-file-in-workspace` and `find-file-in-project`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace` and `SPC p p` to `find-file-in-project` |
+| `find-file-in-workspace`, `find-file-in-project`, `project-buffer-switch` and `project-switch`, which no table names | Built and registered (the `workspace` package). The scheme binds no key to them, as for `execute-command`; the default config binds `SPC p f` and `SPC SPC` to `find-file-in-workspace`, `SPC p p` to `project-switch`, `SPC p w` to `find-file-in-project` and `SPC p b` to `project-buffer-switch`. Compiled code binds `C-t`, `C-s` and `C-v` in the prompt category `project` alone, `project-switch`'s prompt, to `project-switch-tab`, `project-switch-split` and `project-switch-split-vertically`, which open the chosen project's file in a new tab or a split (project-switching phase 4; [projects.md](projects.md), "Switching projects: `project-switch`") |
 | `project-search`, `project-search-symbol` and `project-search-visit`, which no table names | Built and registered (the `project-search` package, `packages/project-search/ProjectSearch/Run.lean`). The scheme binds no key to the first two; the default config binds `SPC s p` and `SPC /` to `project-search` and `SPC *` to `project-search-symbol`. The results buffer's mode, `project-search`, binds its activate role (`RET` in normal state) to `project-search-visit` |
 | `working-set-add`, `working-set-open`, `working-set-visit`, `working-set-remove`, `working-set-note` and `working-set-refresh`, which no table names | Built and registered (the `working-set` package, `packages/working-set/WorkingSet/Run.lean`). The scheme binds no key to them; the default config binds `SPC k a` to `working-set-add` and `SPC k o` and `SPC RET` to `working-set-open`. A set's buffer's mode, `working-set`, binds its activate role (`RET` in normal state) to `working-set-visit`, its refresh role to `working-set-refresh`, and its locals `d` and `n` (after the localleader, `SPC m`) to `working-set-remove` and `working-set-note` |
 | `find-file-in-another-workspace`, which no table names | Built and registered (the `workspace` package). Compiled code binds `C-x C-d` to it in the prompt category `workspace-file` (the `workspace` package), not in a state's table, so it holds in the `minibuffer` state while the workspace finder is open and nowhere else ("The minibuffer", under Modes) |
 | `keyboard-quit` | Built and registered (the `shell` package): `C-g` in normal state cancels the `:!` or filter running in the focused buffer's workspace, and says `<line>: interrupted`, or `Quit` with nothing running ("The ex command line"). `C-g` is also the interrupt key, which lowers the flag before the key is stepped ([concurrency.md](concurrency.md), "Interrupt") |
-| `scroll-down`, `scroll-up`, `scroll-page-down`, `scroll-page-up`; `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom` | Built and registered (the `evil` package; "Scrolling as built"). The names are evil's own for these commands, without its prefix |
+| `scroll-down`, `scroll-up`, `scroll-page-down`, `scroll-page-up`; `scroll-line-to-top`, `scroll-line-to-center`, `scroll-line-to-bottom`; `scroll-line-to-top-first-non-blank`, `scroll-line-to-center-first-non-blank`, `scroll-line-to-bottom-first-non-blank`; `scroll-line-down`, `scroll-line-up` | Built and registered (the `evil` package; "Scrolling as built"). The names are evil's own for these commands, without its prefix |
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| The fold commands `foldCommands` names: `fold-toggle`, `fold-open`, `fold-close`, `fold-open-all`, `fold-close-all`, bound to `z a`, `z o`, `z c`, `z R` and `z M` | Built and registered (the `fold-commands` package, `packages/fold-commands/FoldCommands.lean`), under the names the core declares (`Folds.names`, `lean/Editor/Folds.lean`), which the table names; `fold-toggle` is also the folds mode's `toggle` role, on `TAB` ("Fold keys as built") |
 | `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
 | `wheel-scroll-down`, `wheel-scroll-up`, bound to `<WheelDown>` and `<WheelUp>` | Built and registered (the `evil` package, `packages/evil/Evil/Scroll.lean`; "Scrolling as built", "The wheel") |
 | The motions `diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error` and `diagnostic-previous-error`, which no table names, and `diagnostics-list` | Built and contributed by the opt-in package `lsp` (`packages/lsp/Lsp/Diagnostics/Motions.lean`, `Listed.lean`). `lsp` binds `] d`, `[ d`, `] e` and `[ e` to the motions itself with `bindMotion`, in no states, so under the Vim scheme they hold where typing is not text and take a count and an operator ("Registering a motion from `setup`, as built"); `]` and `[` begin no binding of the scheme's tables. The default config binds `SPC c x` to `diagnostics-list` ([language-servers.md](language-servers.md), "Getting to diagnostics, as built") |
@@ -4104,8 +4385,8 @@ Which names have something behind them:
 
 | Table | Keys |
 |---|---|
-| `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark |
-| `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
+| `motions` | `h` left, `j` down, `k` up, `l` right, `w` word-forward, `b` word-backward, `e` word-end, `W` bigword-forward, `B` bigword-backward, `E` bigword-end, `0` line-start, `^` line-first-non-blank, `$` line-end, `g g` first-line, `G` last-line; `f` find-forward, `F` find-backward, `t` till-forward, `T` till-backward, each a motion that takes the character the next key names (`Bound.charMotion`); `;` find-again, `,` find-again-reverse; `n` search-next, `N` search-previous, `*` word-search-forward, `#` word-search-backward, `%` matching-bracket; `` ` `` mark-exact, `'` mark-line, each a motion that takes the character the next key names, a mark; `g e` word-end-backward, `g E` bigword-end-backward, `g _` line-last-non-blank, `+` and `RET` next-line-first-non-blank, `-` previous-line-first-non-blank, `_` lines-first-non-blank, `\|` to-column |
+| `objects` | `i w` inner-word, `a w` a-word, `i W` inner-bigword, `a W` a-bigword, `i "` `a "`, `i '` `a '`, `` i ` `` `` a ` `` the quote objects, `i (` `i )` `i b` inner-paren, `a (` `a )` `a b` a-paren, `i [` `i ]` inner-bracket, `a [` `a ]` a-bracket, `i {` `i }` `i B` inner-brace, `a {` `a }` `a B` a-brace, `i <` `i >` inner-angle, `a <` `a >` an-angle, `i t` inner-tag, `a t` a-tag, `i s` inner-sentence, `a s` a-sentence, `i p` inner-paragraph, `a p` a-paragraph (line-wise), `a f` a-function, `i f` inner-function, `a c` a-class, `i c` inner-class, `a a` an-argument, `i a` inner-argument: in normal state's pending keymaps, read only while an operator waits, and in both visual states' keymaps |
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left, `g q` format, `g w` format-keep, `!` filter (changes no text); `q` after `g q` is `formatOperators`' (pending keymaps only) |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char, `C-a` increment-number, `C-x` decrement-number (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
@@ -4114,7 +4395,7 @@ Which names have something behind them:
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
-| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
+| `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `z RET` scroll-line-to-top-first-non-blank, `z .` scroll-line-to-center-first-non-blank, `z -` scroll-line-to-bottom-first-non-blank, `C-e` scroll-line-down, `C-y` scroll-line-up, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |
 | `tabCommands` | `tabKeys` as normal state's table, tmux's tab keys under `C-w`, each running its tab command, which changes no text and enters no state: the table under "Tab commands as built" (window management's phase 5) |
 
@@ -4297,7 +4578,11 @@ keymaps", "The links mode"). No other action has two unrelated users yet.
 `toggle` is also taken by the folds mode (`lean/Editor/Folds.lean`), whose
 keymaps go after the links mode's where a buffer has foldable ranges: there
 it folds or unfolds the section under the cursor, and off every range runs
-the buffer's own `toggle` ("Active keymaps", "The folds mode").
+the buffer's own `toggle` ("Active keymaps", "The folds mode"). Opening,
+closing, opening all and closing all folds are no roles: they have no
+second user in an unrelated mode, so the Vim scheme binds their names
+directly (`z o`, `z c`, `z R`, `z M`, and `z a` for `fold-toggle`; "Fold
+keys as built").
 
 **The rule for adding a role.** A role is a standard action that recurs,
 with one meaning, in modes that have nothing else in common. An action of
@@ -4826,8 +5111,11 @@ walked after the active ones ("Which keymaps a key is looked up in").
   A buffer with no foldable range, such as `version-control`'s status
   buffer, keeps its own `toggle`. acp's conversation declares each tool
   call a foldable range (agent-chat-interface phase 3), so `toggle` there
-  is this mode's and its major mode fills only `activate`. With the package
-  `fold-commands` left out it contributes nothing. Built by the rich text
+  is this mode's and its major mode fills only `activate`. `toggle` stays
+  the folds mode's only role; the Vim scheme's `z` fold keys are scheme
+  bindings of the core's fold names, which answer in every buffer ("Fold
+  keys as built"). With the package `fold-commands` left out it contributes
+  nothing. Built by the rich text
   display roadmap's phase 4.
 - **A prompt category's keymap comes first** for the open prompt's
   minibuffer view, when the prompt has a category
@@ -6363,8 +6651,11 @@ shell-and-compile roadmap's phase 2).
   are read as Emacs reads them (`lean/Editor/TypedPath.lean`), in the
   listing, the candidates' text and the answer (`Files.resolve`); `~user`
   is not expanded. A directory that cannot be read lists nothing and the
-  echo area says why (`files: cannot list <dir>: <why>`). A path that does
-  not exist says `nothing is at the path` on `RET`, as before.
+  echo area says why (`files: cannot list <dir>: <why>`). A path with no
+  file whose directory is there opens a new file's empty buffer on `RET`
+  and says `new file <path>`; nothing is written until its first save. A
+  path whose directory does not exist says `nothing is at the path` on
+  `RET`, as before.
 
 **An ex name is a binding to a command's name, held in the registry by
 owner.**
@@ -6746,8 +7037,10 @@ under the default config).
     `SPC :` executes a command by name ("Running a command by name");
     `SPC ?` searches the bindings ("Searching the bindings");
     `SPC SPC` finds a file in the buffer's workspace; `SPC p` project
-    (`p f` find a file in the workspace, `p p` switch workspace: pick
-    another workspace of the project and find a file in it); `SPC s`
+    (`p f` find a file in the workspace, `p p` switch project: pick a
+    remembered project and find a file in its most recently used
+    workspace, `p w` switch workspace: pick another workspace of the
+    project and find a file in it); `SPC s`
     search (`s p` searches the workspace's files for a pattern, as `SPC /`
     does) and `SPC *` searches them for the word under the cursor, into an
     editable excerpt buffer (`project-search`, `project-search-symbol`;
@@ -6789,10 +7082,13 @@ under the default config).
     on the letters `C-w` gives them. Keys with no registered command are
     left out. `Config/Leader.lean` holds the full list. Doom labels `SPC :` `M-x`; here it is
     `Execute command`, since a Vim-first editor has no `M-x`. Doom's
-    "project" is the repository and its `SPC SPC`, `SPC p f` and
-    `SPC p p` read "Find file in project" and "Switch project"; here the
-    finder searches one workspace (worktree) of the project, so they read
-    "Find file in workspace" and "Switch workspace"; for the same reason
+    "project" is the repository and its `SPC SPC` and `SPC p f` read
+    "Find file in project"; here the finder searches one workspace
+    (worktree) of the project, so they read "Find file in workspace".
+    `SPC p p` is Doom's "Switch project", over the remembered projects
+    (`project-switch`), and moving between the workspaces of one project,
+    which Doom has no key for, is `SPC p w`, "Switch workspace"; for the
+    same reason
     Doom's `SPC s p`, `SPC /` and `SPC *` ("Search project", "Search
     symbol in project") read "Search workspace" and "Search symbol in
     workspace". `SPC k` (working set: `k a` adds the selection to a
@@ -6817,9 +7113,10 @@ under the default config).
     is cancelled, `SPC :` opens the command prompt and, once that is
     cancelled, `SPC ?` opens the binding search; `SPC p f` and, once that
     is cancelled, `SPC SPC` open the workspace finder and, once that is
-    cancelled, `SPC p p` runs `find-file-in-project`; every binding names a
+    cancelled, `SPC p p` runs `project-switch` and `SPC p w`
+    `find-file-in-project`; every binding names a
     registered command, `<leader> :`, `<leader> ?`, `<leader> SPC`,
-    `<leader> p f`, `<leader> p p`, `<leader> s p`, `<leader> /` and
+    `<leader> p f`, `<leader> p p`, `<leader> p w`, `<leader> p b`, `<leader> s p`, `<leader> /` and
     `<leader> *`, `<leader> k a`, `<leader> k o`, `<leader> RET`,
     `<leader> r r`, `<leader> r c` and `<leader> r k`, and the opt-in
     `<leader> c d` and `<leader> c x` (`ConfigTest.optInPackageCommands`), among
@@ -6993,7 +7290,7 @@ keys are pressed against a text:
 | List | Checks |
 |---|---|
 | `evilRestChecks` | Where a cursor rests under each rule, from every position of a few small texts, on the text model; the rule a report gives |
-| `evilMotionChecks` | Each motion's key, with and without a count, in a text with the cursor written into it ("Keys against the model"); the wanted column, by keys and by a command that calls the move command twice; the display column `j` and `k` aim for, by rows of Vim's results with a tab and with wide characters (`displayColumnRows`), in a frame of 0 by 0, and by what `down` asks of the ports; a motion written in a check that asks the display; a sweep of every motion of the table from every resting position; that every default motion key has an entry |
+| `evilMotionChecks` | Each motion's key, with and without a count, in a text with the cursor written into it ("Keys against the model"); the wanted column, by keys and by a command that calls the move command twice; the display column `j` and `k` aim for, by rows of Vim's results with a tab and with wide characters (`displayColumnRows`), in a frame of 0 by 0, and by what `down` asks of the ports; a motion written in a check that asks the display; a sweep of every motion of the table from every resting position; that every default motion key has an entry; `H`, `M`, `L`, `gj` and `gk` in views of a few rows, scrolled, with the scroll margin, over wrapped lines and a fold, and in a frame of no height |
 | `evilStateChecks` | `v`, `V` and `<Escape>`: the selection the scene shows, its shape and what it covers; the scene's cursor and status field in each state; and, by `Evil.enter` called with a report written by hand, a state that keeps both ends entered from an exclusive selection, which no default key does: where the anchor rests, and that the head steps back |
 | `evilInsertChecks` | `i a I A`, typed text and `<Escape>`; that a session is one step of the history, by an undo request; `<Backspace>`, `RET` (in a buffer of each line ending), `TAB` and the four arrow keys in insert state, by rows of Vim's results, and that an arrow key that moves starts a new step and one that fails does not; a key typed into a prompt; `<Backspace>`, `<ArrowLeft>`, `<ArrowRight>` and `C-u` in a prompt, each in the minibuffer and on the ex line; a committed text in normal state and in a session |
 
@@ -7020,7 +7317,7 @@ the command loop's phase 15):
 |---|---|
 | `scrollChecks` | On the display model alone, with a view's anchor and cursor as offsets: the follow policy (which anchors are kept, how far one moves, a wrapped line's last row, the margin, swept from every row and every position, and what it costs in requests), and the anchors a scroll by rows and a scroll to the cursor's row place |
 | `viewChecks` | On the loop's driver over the editor's models, under the test scheme with the kit's editing keys (`Editor.Test.Editing`), in frames a few rows tall: a view follows its cursor after a move, a resize and an edit through another window; the margin after every move of the kit's editing keys; a failed command and a view whose selection marker was given up; and what following costs |
-| `evilScrollChecks` | On the same driver under the Vim scheme that ships with evil's commands: the margin after every motion of the vocabulary; `C-d`, `C-u`, `C-f` and `C-b`, by key, at the text's two ends, with a count, in a visual state and stopped by the interrupt; and `z t`, `z z` and `z b` |
+| `evilScrollChecks` | On the same driver under the Vim scheme that ships with evil's commands: the margin after every motion of the vocabulary; `C-d`, `C-u`, `C-f` and `C-b`, by key, at the text's two ends, with a count, in a visual state and stopped by the interrupt; `C-e` and `C-y`; and `z t`, `z z`, `z b`, `z RET`, `z .` and `z -` |
 
 - **A check asks the model and restates no layout.** What a view shows is
   read by asking the display model for the rows of the scene's view from

@@ -24,6 +24,8 @@ pub enum Bracket {
     Square,
     /// `{` and `}`.
     Curly,
+    /// `<` and `>`.
+    Angle,
 }
 
 impl Bracket {
@@ -33,6 +35,7 @@ impl Bracket {
             Bracket::Round => '(',
             Bracket::Square => '[',
             Bracket::Curly => '{',
+            Bracket::Angle => '<',
         }
     }
 
@@ -42,6 +45,7 @@ impl Bracket {
             Bracket::Round => ')',
             Bracket::Square => ']',
             Bracket::Curly => '}',
+            Bracket::Angle => '>',
         }
     }
 }
@@ -524,9 +528,14 @@ mod tests {
 
     #[test]
     fn each_bracket_has_its_two_characters_and_each_quote_its_one() {
-        let pairs = [Bracket::Round, Bracket::Square, Bracket::Curly]
-            .map(|bracket| (bracket.opening(), bracket.closing()));
-        assert_eq!(pairs, [('(', ')'), ('[', ']'), ('{', '}')]);
+        let pairs = [
+            Bracket::Round,
+            Bracket::Square,
+            Bracket::Curly,
+            Bracket::Angle,
+        ]
+        .map(|bracket| (bracket.opening(), bracket.closing()));
+        assert_eq!(pairs, [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')]);
         let quotes = [Quote::Double, Quote::Single, Quote::Back].map(Quote::character);
         assert_eq!(quotes, ['"', '\'', '`']);
     }
@@ -613,6 +622,42 @@ mod tests {
         assert_eq!(
             unmatched(text, Bracket::Curly, true, false, false, 12),
             Some(Some(10))
+        );
+    }
+
+    #[test]
+    fn angle_brackets_are_walked_as_the_other_kinds_are() {
+        // "<a <b> c>": the inner pair is passed over both ways.
+        let text = "<a <b> c>";
+        assert_eq!(
+            unmatched(text, Bracket::Angle, false, true, false, 0),
+            Some(Some(8))
+        );
+        assert_eq!(
+            unmatched(text, Bracket::Angle, true, false, false, 8),
+            Some(Some(0))
+        );
+        assert_eq!(
+            unmatched(text, Bracket::Angle, false, true, false, 3),
+            Some(Some(5))
+        );
+        assert_eq!(
+            unmatched(text, Bracket::Angle, true, false, false, 5),
+            Some(Some(3))
+        );
+        // "<a \< b>": the escaped one is passed over.
+        assert_eq!(
+            unmatched("<a \\< b>", Bracket::Angle, true, false, false, 7),
+            Some(Some(0))
+        );
+        // "<a \">\" b>": a quoted closing bracket is passed over only when
+        // quoted brackets are.
+        let text = "<a \">\" b>";
+        assert_eq!(skipping(text, Bracket::Angle, true, 0), Some(8));
+        assert_eq!(skipping(text, Bracket::Angle, false, 8), Some(0));
+        assert_eq!(
+            unmatched(text, Bracket::Angle, false, true, false, 0),
+            Some(Some(4))
         );
     }
 

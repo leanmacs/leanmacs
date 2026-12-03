@@ -196,7 +196,7 @@ def workspaceStateChecks : List Check :=
                         file :=
                           some
                             { path := "/w/src/a.lean"
-                              stamp := { seconds := 0, nanoseconds := 0, size := 0 } } } }
+                              stamp := some { seconds := 0, nanoseconds := 0, size := 0 } } } }
             let inWorkspace :=
               request (request state (.recordWorkspace "/r/src" 0 (some main)))
                 (.setValue ⟨0⟩ Workspace.bufferLocal (Location.local "/r").encode)
@@ -221,7 +221,9 @@ def workspaceStateChecks : List Check :=
                     buffer.map fun (buffer : Buffer) =>
                       { buffer with
                         file :=
-                          some { path, stamp := { seconds := 0, nanoseconds := 0, size := 0 } } } }
+                          some
+                            { path,
+                              stamp := some { seconds := 0, nanoseconds := 0, size := 0 } } } }
             let inWorkspace :=
               request (request state (.recordWorkspace "/r/src" 0 (some main)))
                 (.setValue ⟨0⟩ Workspace.bufferLocal (Location.local "/r").encode)
