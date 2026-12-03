@@ -12,6 +12,7 @@ import Editor.Invocation
 import Editor.JumpList
 import Editor.KeyCapture
 import Editor.Language.Grammar.Answer
+import Editor.Language.IndentUnit
 import Editor.Layout
 import Editor.Link
 import Editor.Markdown.Doc
@@ -833,6 +834,12 @@ float (`ViewId.capture`, `Editor/Api.lean`).
   over another text.
 - `setValue` sets a buffer-local value under a name, in place of the one
   the name had; `value?` reads one.
+- `setIndentation` replaces a buffer's own indentation setting
+  (`Buffer.indentation`): its indent unit and tab width, each over its
+  language's and config's default (`Language.Indentation.resolve`,
+  `Editor/Language/IndentUnit.lean`). It is typed data, not a local value,
+  because the loop reads it when it builds the scene. It refuses
+  `noSuchBuffer`.
 - `renameBuffer` gives a buffer another name. It refuses `noSuchBuffer`,
   and `nameTaken` for a name another buffer has; a buffer renamed to its
   own name is as it was. It is there for one rule: the buffer left after
@@ -1489,6 +1496,10 @@ structure Buffer where
   entry is looked up in the registry's table when a mode is entered, so a
   reload's entry of that name is the one used next. -/
   language : Option String := none
+  /-- Its own indentation setting, over its language's entry and config's
+  default ("Buffers", in the module docs): each setting `none` to leave it
+  to them. -/
+  indentation : Language.Indentation.Override := {}
   /-- The file it shows; `none` for a buffer that shows none. -/
   file : Option Buffer.File := none
   /-- The line break a command inserts in it: its file's dominant line
@@ -3628,6 +3639,13 @@ with `noSuchBuffer` for a buffer there is none of. -/
 def setLanguage (id : BufferId) (name : Option String) (state : EditorState) :
     Except BufferRefusal Unit × EditorState :=
   changeBuffer id (fun buffer => ((), { buffer with language := name })) state
+
+/-- Replaces the buffer `id`'s own indentation setting with `override`
+("Buffers", in the module docs). Refused, with the state unchanged, with
+`noSuchBuffer` for a buffer there is none of. -/
+def setIndentation (id : BufferId) (override : Language.Indentation.Override)
+    (state : EditorState) : Except BufferRefusal Unit × EditorState :=
+  changeBuffer id (fun buffer => ((), { buffer with indentation := override })) state
 
 /-- Adds the minor mode `name` to the buffer `id`, first; a minor mode the
 buffer already has changes nothing. Refused, with the state unchanged,

@@ -101,6 +101,7 @@ import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
 import ModelTest.Editor.Language.Grammar.Register
+import ModelTest.Editor.Language.IndentUnit
 import ModelTest.Editor.Layer
 import ModelTest.Editor.Layout
 import ModelTest.Editor.Link
@@ -1423,6 +1424,11 @@ names a scheme's key:
 - `modeDescriptionChecks`: a mode's descriptions of its roles and
   suffixes (`Mode.roleDescs`, `Mode.localDescs`) are on their keys in its
   keymaps;
+- `indentationChecks`: a buffer's indentation
+  (`Editor/Language/IndentUnit.lean`), pure: the shipped default, two
+  spaces and a tab two columns wide, and the precedence of the settings,
+  each on its own: the buffer's own over its language's entry over
+  config's default over the shipped default;
 - `grammarAnswerChecks`: the answers recorded for config's declared
   grammars (`Editor/Language/Grammar/Answer.lean`), pure: an answer is
   found only under the generation it was recorded for, and the queries of
@@ -2069,6 +2075,7 @@ def checks : List Check :=
     modeRecordChecks ++
     modeDescriptionChecks ++
     languageMatchChecks ++
+    indentationChecks ++
     grammarAnswerChecks ++
     grammarDeclarationChecks ++
     grammarRegisterChecks ++

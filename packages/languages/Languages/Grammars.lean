@@ -114,17 +114,19 @@ def libraries (name : String) : List (String × System.FilePath) :=
     ("linux-x86_64", s!"linux-x86_64/libtree-sitter-{name}.so")]
 
 /-- The language `yaml`: `.yaml` and `.yml` files, parsed with the grammar
-`yaml`. -/
+`yaml`, four spaces. -/
 def yaml : Language :=
   { name := "yaml", patterns := [.extension "yaml", .extension "yml"]
-    syntaxTree := { grammar := "yaml" } }
+    syntaxTree := { grammar := "yaml" }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `java`: `.java` files, the grammar `java`, four spaces;
 its plain identifiers in no face, so the query's closer captures of an
 identifier draw (the module docs). -/
 def java : Language :=
   { name := "java", patterns := [.extension "java"]
-    syntaxTree := { grammar := "java", captures := [("variable", none)] } }
+    syntaxTree := { grammar := "java", captures := [("variable", none)] }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `swift`: `.swift` files, the grammar `swift`, four spaces;
 its booleans drawn as constants, as TOML's and Lean's are, and its plain
@@ -133,7 +135,8 @@ def swift : Language :=
   { name := "swift", patterns := [.extension "swift"]
     syntaxTree :=
       { grammar := "swift"
-        captures := [("boolean", some ⟨"syntax.constant"⟩), ("variable", none)] } }
+        captures := [("boolean", some ⟨"syntax.constant"⟩), ("variable", none)] }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `ruby`: `.rb`, `.rake` and `.gemspec` files, `Gemfile` and
 `Rakefile`, the grammar `ruby`, two spaces; its plain identifiers in no
@@ -143,13 +146,14 @@ def ruby : Language :=
     patterns :=
       [.extension "rb", .extension "rake", .extension "gemspec", .name "Gemfile", .name "Rakefile"]
     syntaxTree := { grammar := "ruby", captures := [("variable", none)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- The language `python`: `.py` and `.pyi` files, the grammar `python`,
 four spaces; its plain identifiers in no face (the module docs). -/
 def python : Language :=
   { name := "python", patterns := [.extension "py", .extension "pyi"]
-    syntaxTree := { grammar := "python", captures := [("variable", none)] } }
+    syntaxTree := { grammar := "python", captures := [("variable", none)] }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `javascript`: `.js`, `.mjs`, `.cjs` and `.jsx` files, the
 grammar `javascript`, two spaces; its plain identifiers in no face (the
@@ -158,7 +162,7 @@ def javascript : Language :=
   { name := "javascript"
     patterns := [.extension "js", .extension "mjs", .extension "cjs", .extension "jsx"]
     syntaxTree := { grammar := "javascript", captures := [("variable", none)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- The language `typescript`: `.ts`, `.mts` and `.cts` files, the grammar
 `typescript`, two spaces; its plain identifiers in no face (the module
@@ -166,14 +170,14 @@ docs). -/
 def typescript : Language :=
   { name := "typescript", patterns := [.extension "ts", .extension "mts", .extension "cts"]
     syntaxTree := { grammar := "typescript", captures := [("variable", none)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- The language `tsx`: `.tsx` files, the grammar `tsx`, two spaces; its
 plain identifiers in no face (the module docs). -/
 def tsx : Language :=
   { name := "tsx", patterns := [.extension "tsx"]
     syntaxTree := { grammar := "tsx", captures := [("variable", none)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- The language `c`: `.c` and `.h` files, the grammar `c`, four spaces; its
 delimiters (`;`, `.`, `,`) drawn as punctuation and its plain identifiers
@@ -183,7 +187,8 @@ def c : Language :=
   { name := "c", patterns := [.extension "c", .extension "h"]
     syntaxTree :=
       { grammar := "c"
-        captures := [("delimiter", some ⟨"syntax.punctuation"⟩), ("variable", none)] } }
+        captures := [("delimiter", some ⟨"syntax.punctuation"⟩), ("variable", none)] }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `cpp`: `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hxx` and `.hh`
 files, the grammar `cpp`, four spaces; as `c`, since its query includes
@@ -196,7 +201,8 @@ def cpp : Language :=
         .extension "hh"]
     syntaxTree :=
       { grammar := "cpp"
-        captures := [("delimiter", some ⟨"syntax.punctuation"⟩), ("variable", none)] } }
+        captures := [("delimiter", some ⟨"syntax.punctuation"⟩), ("variable", none)] }
+    indentUnit := some (.spaces 4) }
 
 /-- The language `clojure`: `.clj`, `.cljs`, `.cljc` and `.edn` files, the
 grammar `clojure_orchard` (the module docs say why that name), two spaces.
@@ -205,7 +211,7 @@ def clojure : Language :=
   { name := "clojure"
     patterns := [.extension "clj", .extension "cljs", .extension "cljc", .extension "edn"]
     syntaxTree := { grammar := "clojure_orchard" }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- The languages defined here, in order: `yaml`, then the popular ones. -/
 def languages : Array Language :=

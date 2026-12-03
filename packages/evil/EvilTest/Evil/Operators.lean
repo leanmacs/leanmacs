@@ -1522,7 +1522,7 @@ def evilIndentChecks : List Check :=
       run :=
         pure
           ((indentEdited "[\n[\n|1\n]\n]" "= =" (config :=
-                  #[{ modelJsonIndented with indentUnit := .tab }])).map
+                  #[{ modelJsonIndented with indentUnit := some .tab }])).map
               (·.shown) ==
             some "[\n[\n\t\t|1\n]\n]") },
     { name :=
@@ -1563,7 +1563,7 @@ def evilIndentChecks : List Check :=
       run :=
         pure
           ((indentEdited "[\n[\n|1\n]\n]" "o" (config :=
-                  #[{ modelJsonIndented with indentUnit := .tab }])).map
+                  #[{ modelJsonIndented with indentUnit := some .tab }])).map
               (·.shown) ==
             some "[\n[\n1\n\t\t|\n]\n]") },
     { name :=
@@ -1768,7 +1768,7 @@ def evilShiftChecks : List Check :=
               evilShown deleted == "|b" && evilText (evilFed deleted "u") == some "ab" },
     { name := "with a tab unit > > indents by one tab and < < removes one"
       run :=
-        let tabbed := #[{ modelJsonIndented with indentUnit := .tab }]
+        let tabbed := #[{ modelJsonIndented with indentUnit := some .tab }]
         pure <|
           (indentEdited "[\n|1\n]" "> >" (config := tabbed)).map (·.shown) == some "[\n\t|1\n]" &&
             (indentEdited "[\n\t\t|1\n]" "< <" (config := tabbed)).map (·.shown) ==

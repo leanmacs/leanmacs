@@ -194,7 +194,9 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   refused. A command reads them with a
   read of the state (`EditorState.workspaceOf?`, `workspaces`).
 - **A buffer's language is recorded by name**, `setLanguage`, as its major
-  mode is: any name is taken, and refused `noSuchBuffer` alone.
+  mode is: any name is taken, and refused `noSuchBuffer` alone. Its own
+  indentation setting is replaced by `setIndentation`, refused
+  `noSuchBuffer` alone.
 - **Config's grammars are answered by two requests**: `setGrammars`
   replaces the answers the registration of config's declared grammars
   brought back (`Editor/State.lean`, "Config's grammars"), never refused;
@@ -487,6 +489,8 @@ inductive StateRequest where
   /-- Record `name` as the language of the buffer `id`, or that it has
   none. -/
   | setLanguage (id : BufferId) (name : Option String)
+  /-- Replace the buffer `id`'s own indentation setting with `override`. -/
+  | setIndentation (id : BufferId) (override : Language.Indentation.Override)
   /-- Replace the recorded answers of config's grammars with `answers`. -/
   | setGrammars (answers : Language.Grammar.Answers)
   /-- Highlight again each buffer whose language's tree names one of
@@ -586,6 +590,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .setProjectValue .. => Except WorkspaceRefusal Unit
   | .setUnscopedValue .. => Unit
   | .setLanguage .. => Except BufferRefusal Unit
+  | .setIndentation .. => Except BufferRefusal Unit
   | .setGrammars _ => Unit
   | .rehighlight _ => Unit
 
@@ -729,6 +734,7 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .setProjectValue identity name value, state => state.setProjectValue identity name value
   | .setUnscopedValue name value, state => ((), state.setUnscopedValue name value)
   | .setLanguage id name, state => state.setLanguage id name
+  | .setIndentation id override, state => state.setIndentation id override
   | .setGrammars answers, state => ((), state.setGrammars answers)
   | .rehighlight _, state => ((), state)
 

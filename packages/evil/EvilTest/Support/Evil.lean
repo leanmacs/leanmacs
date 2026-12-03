@@ -306,18 +306,21 @@ def modelJsonIndented : Language :=
     syntaxTree :=
       { grammar := "json", highlights := some SyntaxTreeModel.highlights
         indents := some jsonIndents, textObjects := some jsonTextObjects }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- What a step of the indent checks is handed: evil's commands
 (`evilHanded`), with the `code` mode and `languages` registered as compiled
-code registers them, and `config` registered for config. -/
+code registers them, and `config` registered for config, whose default
+indentation is the kit's (`evilIndentation`). -/
 def indentHanded (languages : Array Language) (config : Array Language := #[]) :
     Loop.Keys Vim.Default.scheme :=
   { evilHanded with
     registered :=
-      (((({} : Config.Registry).replaceModes .compiled Language.modes).replaceLanguages .compiled
-              languages).replaceLanguages
-          .config config).registered }
+      {
+        (((({} : Config.Registry).replaceModes .compiled Language.modes).replaceLanguages .compiled
+                languages).replaceLanguages
+            .config config).registered with
+        indentation := evilIndentation } }
 
 /-- A driver of the indent checks over the state the fixture `fixture` says,
 with the unnamed register holding `evilSentinel`, whose buffer's language
@@ -462,7 +465,7 @@ def exHanded : Loop.Keys Vim.Default.scheme :=
   { evilHanded (exLinePackage.registered.commands ++ ShellApiTest.fake.registered.commands) with
     registered :=
       { ex := fun name => exLinePackage.registered.ex.findRev? (·.name == name)
-        exNames := exNamesOf exLinePackage.registered.ex } }
+        exNames := exNamesOf exLinePackage.registered.ex, indentation := evilIndentation } }
 
 /-- What the minibuffer holds in `driver`'s text model while a prompt is
 open; `none` when none is. -/

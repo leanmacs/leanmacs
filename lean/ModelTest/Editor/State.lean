@@ -2992,7 +2992,23 @@ def stateChecks : List Check :=
                       laid.all fun (id, rect) => state.rect? id == some rect
                   agrees state && agrees asking && asking.views.size == state.views.size + 1 &&
                     state.rect? ⟨9⟩ == none &&
-                    asking.minibufferView?.map state.rect? == some none }] ++
+                    asking.minibufferView?.map state.rect? == some none },
+          { name :=
+              "setIndentation replaces one buffer's own indentation setting and leaves the other's; it is refused with noSuchBuffer, the state unchanged, for a buffer there is none of"
+            run :=
+              pure <|
+                match onTextModel twoBuffers with
+                | none => false
+                | some state =>
+                  let override : Language.Indentation.Override := { unit := some (.spaces 4) }
+                  let (set, after) := state.setIndentation ⟨1⟩ override
+                  let (absent, afterAbsent) := state.setIndentation ⟨9⟩ override
+                  let own (state : EditorState) (id : Nat) :=
+                    (state.buffer? ⟨id⟩).map (·.indentation)
+                  set matches .ok () && own after 1 == some override && own after 0 == some {} &&
+                    own state 1 == some {} &&
+                    absent matches .error (.noSuchBuffer ⟨9⟩) &&
+                    afterAbsent.buffers == state.buffers }] ++
         placeChecks ++ windowOperationChecks ++ floatingWindowChecks
 
 /-- A record of two tabs over the views 0, 5 and 6 of `twoBuffers`' kind: the
