@@ -418,9 +418,11 @@ def unwrapped : Nat :=
 /-- What the display answers of `position` in its line of `snapshot`, laid
 out unwrapped: with no goal, the position's own x, as the goal passed back;
 with one, the position at that x of the line, or the line's end past its
-last character. A move of no lines, so the line is the position's. -/
-def inLine (snapshot : SnapshotId) (position : Nat) (goal : Option Nat) : DisplayM Display.Moved :=
-  Display.linesFrom { snapshot, width := unwrapped, position, lines := 0, goal }
+last character. A move of no lines, so the line is the position's. Its tabs
+reach to multiples of `tabWidth`, the buffer's (`BufferId.indentation`). -/
+def inLine (snapshot : SnapshotId) (tabWidth position : Nat) (goal : Option Nat) :
+    DisplayM Display.Moved :=
+  Display.linesFrom { snapshot, width := unwrapped, position, lines := 0, goal, tabWidth }
 
 /-- `vertical`'s target in a buffer whose shown folds are `shown`, with their
 rows: `origin.count` lines down (up when not `down`), a shown fold one line
@@ -435,13 +437,14 @@ def foldedVertical (text : TextId) (origin : Vocabulary.From) (shown : Array Fol
   let last ← lastLine text
   let here := Fold.stepRows shown row 0 last down
   let target := Fold.stepRows shown row (origin.count.getD 1) last down
+  let tabWidth := (← origin.buffer.indentation).tabWidth
   -- The column to keep: the wanted one, or the cursor's own x, asked once.
   let keep : EditorM WantedColumn := do
     match origin.wanted with
     | some wanted =>
       return wanted
     | none =>
-      return .goal (← text.withSnapshot fun snapshot => inLine snapshot head none).goal
+      return .goal (← text.withSnapshot fun snapshot => inLine snapshot tabWidth head none).goal
   if target == here then
     return { head, wanted := some (← keep), failed := true }
   if Fold.startsAt shown target |>.isSome then
@@ -451,7 +454,7 @@ def foldedVertical (text : TextId) (origin : Vocabulary.From) (shown : Array Fol
   | .lineEnd =>
     return { head := ← text.motion .lineEnd line, wanted := some .lineEnd }
   | .goal x =>
-    let moved ← text.withSnapshot fun snapshot => inLine snapshot line (some x)
+    let moved ← text.withSnapshot fun snapshot => inLine snapshot tabWidth line (some x)
     return { head := moved.position, wanted := some (.goal x) }
 
 /-- The motion called `name` by lines of the text, down when `down` and up
@@ -492,20 +495,21 @@ def vertical (name : String) (down : Bool) : Vocabulary.Motion :=
       let last ← lastLine text
       let rows := min (origin.count.getD 1) (if down then last - row else row)
       let line ← text.motion (if down then .rowsDown rows 0 else .rowsUp rows 0) head
+      let tabWidth := (← origin.buffer.indentation).tabWidth
       match origin.wanted with
       | some .lineEnd =>
         return { head := ← text.motion .lineEnd line, wanted := some .lineEnd, failed := rows == 0 }
       | some (.goal x) =>
         if rows == 0 then
           return { head, wanted := some (.goal x), failed := true }
-        let moved ← text.withSnapshot fun snapshot => inLine snapshot line (some x)
+        let moved ← text.withSnapshot fun snapshot => inLine snapshot tabWidth line (some x)
         return { head := moved.position, wanted := some (.goal x) }
       | none =>
         text.withSnapshot fun snapshot => do
-            let own ← inLine snapshot head none
+            let own ← inLine snapshot tabWidth head none
             if rows == 0 then
               return { head, wanted := some (.goal own.goal), failed := true }
-            let moved ← inLine snapshot line (some own.goal)
+            let moved ← inLine snapshot tabWidth line (some own.goal)
             return { head := moved.position, wanted := some (.goal own.goal) } }
 
 /-- Down by lines of the text. -/
@@ -1122,7 +1126,7 @@ def visualLine (name : String) (down : Bool) : Vocabulary.Motion :=
               Display.linesFrom
                 { snapshot := area.snapshot, width := area.width, across := area.padding.across
                   gutter := area.padding.gutter
-                  position, lines, goal, folds := area.folds }
+                  position, lines, goal, folds := area.folds, tabWidth := area.tabWidth }
             let goal :=
               match origin.wanted with
               | some (.goal x) => some x

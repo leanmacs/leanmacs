@@ -25,8 +25,11 @@ key <Enter> Enter -
 join
 
 # `l` twice puts the cursor on `b`, after the tab: byte 2, the third
-# character and display column 8. `j` lands on the digit `8`, at byte 12,
-# and not on `2`, at byte 6.
+# character and display column 2, the tab reaching to the next multiple of
+# the buffer's tab width, the shipped 2 (`Language.Indentation.shipped`).
+# `j` lands on the digit `2`, at byte 6. That a wider tab moves the column
+# is pinned by evil's checks (`evilMotionChecks`, at 2 and 4) and by the
+# display contract's tab properties.
 key l KeyL -
 key l KeyL -
 key j KeyJ -

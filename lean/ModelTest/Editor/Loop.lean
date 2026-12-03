@@ -96,7 +96,7 @@ import ModelTest.Support.Switching
 # Model tests: `Editor/Loop.lean`
 
 The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
-`dispatchKeyChecks`, `dispatchRollbackChecks`, `dispatchInterruptChecks`,
+`dispatchKeyChecks`, `viewTabWidthChecks`, `dispatchRollbackChecks`, `dispatchInterruptChecks`,
 `dispatchSlowChecks`, `twoWindowChecks`, `dispatchStateChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
@@ -1132,6 +1132,32 @@ def lastScene (keys : Loop.Keys TestScheme.scheme) (events : List Event)
   | some (_, scenes, model) =>
     scenes.back?.map fun scene => (scene.echo, scene.pending, scene.views.map (shownText model))
   | none => none
+
+/-- The tab width of each view of the last scene a run of `events`
+published, with `keys`, from `start`; none when the run was refused or
+published nothing. -/
+def tabWidthsShown (keys : Loop.Keys TestScheme.scheme) (events : List Event)
+    (start : TextM EditorState := EditorState.initial ⟨640, 480⟩) : Option (Array Nat) :=
+  match dispatched keys events start with
+  | some (_, scenes, _) => scenes.back?.map (·.views.map (·.tabWidth))
+  | none => none
+
+/-- The checks of the tab width the loop hands each view (`Loop.views`,
+`Loop.Registered.indentationOfBuffer`). -/
+def viewTabWidthChecks : List Check :=
+  [{  name :=
+        "a view is handed its buffer's tab width: the shipped 2 with nothing set, config's default over it, and the buffer's own setting over config's"
+      run :=
+        pure <|
+          let configured : Loop.Keys TestScheme.scheme :=
+            { registered := { indentation := { tabWidth := some 4 } } }
+          let own : TextM EditorState := do
+            let state ← holding "\tx" #[⟨0, 0⟩]
+            let some target := state.focusedTarget? | throw .noSuchText
+            return (state.setIndentation target.window.buffer { tabWidth := some 3 }).2
+          tabWidthsShown {} (presses "x") == some #[2] &&
+            tabWidthsShown configured (presses "x") == some #[4] &&
+            tabWidthsShown configured (presses "x") own == some #[3] }]
 
 /-- The checks of keys in the loop (`Editor/Loop.lean`), on the editor's
 models and the test scheme, with keymaps written here: which keys are
@@ -4022,9 +4048,11 @@ what the loop gives up after a command, a command that gives up, a command
 that breaks off, a command that has another run inside it, the scheme's
 notice of a closed view, undo from a command, what a command is told of
 its view, the key hints: what they list, when and where they are
-shown, and the pending keys' segment, a pointer press and a wheel. -/
+shown, and the pending keys' segment, a pointer press and a wheel, and the
+tab width each view is handed. -/
 def dispatchChecks : List Check :=
-  dispatchKeyChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++ dispatchSlowChecks ++
+  dispatchKeyChecks ++ viewTabWidthChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++
+    dispatchSlowChecks ++
     dispatchStateChecks ++
     twoWindowChecks ++
     dispatchGiveUpChecks ++

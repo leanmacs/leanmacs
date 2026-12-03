@@ -740,6 +740,15 @@ def Loop.Registered.indentationOf (registered : Loop.Registered) (language : Opt
   let entry := language.bind fun name => registered.languages.find? (·.name == name)
   Language.Indentation.resolve {} ((entry.map (·.override)).getD {}) registered.indentation
 
+/-- The indentation of `buffer`: its own setting (`Buffer.indentation`)
+over its language's (`indentationOf`). Its tab width is what the loop
+draws its tabs at and asks the display with (`Loop.views`, `Loop.hitAt`). -/
+def Loop.Registered.indentationOfBuffer (registered : Loop.Registered) (buffer : Buffer) :
+    Language.Indentation :=
+  let fallback := registered.indentationOf buffer.language
+  Language.Indentation.resolve buffer.indentation {}
+    { unit := some fallback.unit, tabWidth := some fallback.tabWidth }
+
 /-- The answer to `request`, a question to the registry or config, from what
 `registered` says ("Requests that name something registered", in the module
 docs), and, for the trees, the grammars' answers `state` recorded. -/

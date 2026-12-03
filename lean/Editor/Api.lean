@@ -1183,13 +1183,27 @@ registered for, and where no loop runs the command. -/
 def storeCodec? (name : String) : EditorM (Option (String × StoreCodec)) :=
   RegistryRequest.ask (.storeCodec name)
 
-/-- The indentation of `target`'s buffer: each setting of its own
+/-- The indentation of `buffer`: each setting of its own
 (`Buffer.indentation`), else its language's entry's, else config's default,
 else the shipped default (`Language.Indentation.resolve`). -/
-def Target.indentation (target : Target) : EditorM Language.Indentation := do
-  let fallback ← indentationOf target.buffer.language
-  return Language.Indentation.resolve target.buffer.indentation {}
+def Buffer.resolvedIndentation (buffer : Buffer) : EditorM Language.Indentation := do
+  let fallback ← indentationOf buffer.language
+  return Language.Indentation.resolve buffer.indentation {}
       { unit := some fallback.unit, tabWidth := some fallback.tabWidth }
+
+/-- The indentation of `target`'s buffer (`Buffer.resolvedIndentation`). -/
+def Target.indentation (target : Target) : EditorM Language.Indentation :=
+  target.buffer.resolvedIndentation
+
+/-- The indentation of the buffer `id` (`Buffer.resolvedIndentation`); for a
+buffer there is none of, that of a buffer of no language with no setting of
+its own. -/
+def BufferId.indentation (id : BufferId) : EditorM Language.Indentation := do
+  match (← editorState).buffer? id with
+  | some buffer =>
+    buffer.resolvedIndentation
+  | none =>
+    indentationOf none
 
 /-- One level of indentation in `target`'s buffer (`Target.indentation`). -/
 def Target.indentUnit (target : Target) : EditorM Language.IndentUnit :=
@@ -2320,7 +2334,9 @@ def onArea {α : Type} (target : Target) (run : Scroll.Area → EditorM α) : Ed
   some <$>
       target.buffer.text.withSnapshot fun snapshot => do
         let blocks ← ExcerptView.blocksOf target.buffer snapshot
-        run (.ofRect snapshot rect bottom padding blocks (← state.viewFolds target.window.id))
+        run
+            (.ofRect snapshot rect bottom padding blocks (← state.viewFolds target.window.id)
+              (← target.tabWidth))
 
 end Target
 

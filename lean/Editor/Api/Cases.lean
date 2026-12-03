@@ -882,7 +882,7 @@ def scrollCases : List Case :=
             (← refusedWith .noSuchMarker target.anchor) &&
             (← refusedWith .noSuchMarker (target.scrollTo 0)) },
     { name :=
-        "a command asks about its view with a snapshot of its text and the view's rectangle: the rows asked inside are the display's rows of that text at the rectangle's width and its height less its status row, and the snapshot is released afterwards; a view with no rectangle is answered none, with no snapshot taken; and a program that is refused inside is refused the same way, with its snapshot released; the editor state is as it was"
+        "a command asks about its view with a snapshot of its text and the view's rectangle: the rows asked inside are the display's rows of that text at the rectangle's width and its height less its status row, and the snapshot is released afterwards; the area carries the tab width of the buffer; a view with no rectangle is answered none, with no snapshot taken; and a program that is refused inside is refused the same way, with its snapshot released; the editor state is as it was"
       start := do
         let state ← holding "héllo\nwörld" (selection #[(0, 0)])
         -- Rows of a pixel: the frame's bottom row is below the window, and
@@ -916,8 +916,10 @@ def scrollCases : List Case :=
         -- after it is taken now: the view with no rectangle took none.
         let last ← scratch.snapshot
         let inside : SnapshotId := ⟨area.snapshot.index + 1⟩
+        let tabWidth ← target.tabWidth
         return area ==
-              Scroll.Area.ofRect area.snapshot rect (state.bottomRow ⟨0⟩) (state.paddingOf ⟨0⟩) &&
+              Scroll.Area.ofRect area.snapshot rect (state.bottomRow ⟨0⟩) (state.paddingOf ⟨0⟩)
+                (tabWidth := tabWidth) &&
             area.snapshot != own &&
             read == "héllo\nwörld" &&
             rows == want &&
