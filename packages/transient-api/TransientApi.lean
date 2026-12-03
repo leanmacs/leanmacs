@@ -87,7 +87,9 @@ as an opaque value.
 - **A recompute** (`transient-recompute`, `recomputeName`) of the transient
   open computes it again in its origin and redraws it, keeping the values
   chosen that it still declares (`Chosen.keptFor`); the provider's initial
-  values are not applied again. Of a transient that is not open it does
+  values are not applied again. A read that lands while a prompt asked
+  from the transient is open recomputes it at the latest once the prompt
+  closes, answered or cancelled. Of a transient that is not open it does
   nothing and says nothing: a read that lands after the menu closed is
   ordinary.
 
@@ -121,7 +123,8 @@ transient is registered under captures nothing and says so; a transient
 with a provider opens with the rows and initial values its provider
 computed from the origin window's state, one without opens as declared,
 a provider's read that lands while it is open recomputes its rows and
-keeps the values chosen, and one that lands after it closed does nothing,
+keeps the values chosen, under a prompt asked from it at the latest once
+the prompt is cancelled, and one that lands after it closed does nothing,
 says nothing and leaves a transient opened since as it was. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.

@@ -22,8 +22,10 @@ interface's probe and contract (`TransientApiTest`).
   transient does not define, remembering and reopening, and a suffix whose
   command is not registered, gives up or throws; and a transient with a
   provider: opening on the computed rows and initial values, a read landing
-  that redraws and re-places the float, a recompute held under a prompt, and
-  remembered values beating the provider's;
+  that redraws and re-places the float, a recompute held under a prompt and
+  run once the prompt is answered or cancelled, an option answered after a
+  recompute that moved its row, and remembered values beating the
+  provider's;
 - `compiledChecks`: the `Package` value, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/

@@ -6422,8 +6422,15 @@ with version control as its first user.
     captures the new keys, and, when the menu's number of lines changed,
     closes the float and floats it again as tall as the new menu, focused,
     from the same origin (the core cannot resize a float). While a prompt
-    asked from the menu is open it only marks the menu stale, and the infix
-    command recomputes it once the answer is taken. Of a transient that is
+    asked from the menu is open it only marks the menu stale: the float the
+    prompt was asked from must not be closed under it. `transient-menu`
+    registers a value before the scene (`transient-menu-stale`,
+    `Editor.BeforeScene`) that recomputes a stale menu at the first publish
+    with no prompt open, so the menu is redrawn in the scene of the step
+    that closed the prompt, whether it was answered or cancelled. That is
+    before an answer's command runs, so the prompt's continuation names its
+    option by key, not by its place among the rows, and an answer for an
+    option the recompute removed changes nothing. Of a transient that is
     not open it does nothing and says nothing.
   - *Initial values.* A menu opens with the values remembered for its name
     when there are any, else with the provider's initial values
@@ -6543,15 +6550,17 @@ Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
 replacement dropping the package's provider, and the contract holding of
 the fake and failing where it must), `TransientApiTest.contractChecks` (a
 transient with a provider opening on its computed rows and initial values,
-one without opening as declared, a read that lands recomputing it, and
-one that lands after it closed doing nothing and saying nothing, over the
-fake and `transient-menu`),
+one without opening as declared, a read that lands recomputing it, under
+a prompt once the prompt is cancelled, and one that lands after it closed
+doing nothing and saying nothing, over the fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 and its row count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, a provider's computed rows and initial values, a read that
-lands redrawing and re-placing the float, a recompute held under a prompt,
+lands redrawing and re-placing the float, a recompute held under a prompt
+and run once the prompt is answered or cancelled, an option answered after
+a recompute that moved its row,
 and remembered values beating the provider's, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding

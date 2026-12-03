@@ -2260,8 +2260,11 @@ layers"):
   contract's failure cases.
 - **`transient-menu`** (`packages/transient-menu/`, an implementation)
   registers `transient-open`, `transient-recompute` and the four commands
-  the menu's keys run, and reads both points, the providers through
-  `Transient.computeIn` and `refreshIn`; its entry module is
+  the menu's keys run, and a value before the scene
+  (`transient-menu-stale`) that recomputes a menu whose recompute waited
+  on a prompt once the prompt has closed, and reads both points, the
+  providers through `Transient.computeIn` and `refreshIn`; its entry module
+  is
   `TransientMenu.EditorPackage`. Its test driver,
   `transient-menu-test`, holds the menu's text, the commands on the loop's
   driver and the contract over the package; its headless fixture
@@ -5001,7 +5004,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `working-set` | implementation | `working-set-api`, `vc-api`, `buffers-api` | `BuffersApi.Closing`, `FilesApi.Opened`, `FilesApi.Saved` | `FilesApi.Files`, `VcApi.Backend` | registers `working-set-api`'s names |
 | `shell` | implementation | `shell-api` | none | none | registers `shell-api`'s names and keeps its history |
 | `transient-api` | interface | none | none | none | declares the points `TransientApi.Transient` and `TransientApi.Provider`, the names `transient-open` and `transient-recompute` (`TransientApi.recompute`), the `Transient` codec, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
-| `transient-menu` | implementation | `transient-api` | none | `TransientApi.Transient`, `TransientApi.Provider` (through `Transient.computeIn` and `refreshIn`) | registers `transient-api`'s names, `transient-open` and `transient-recompute`, and the four commands the menu's keys run |
+| `transient-menu` | implementation | `transient-api` | `Editor.BeforeScene` (`transient-menu-stale`) | `TransientApi.Transient`, `TransientApi.Provider` (through `Transient.computeIn` and `refreshIn`) | registers `transient-api`'s names, `transient-open` and `transient-recompute`, and the four commands the menu's keys run |
 | `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`), `TransientApi.Provider` (the fetch, pull, push and branch providers, through `TransientApi.define … (provider := …)`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, its jobs (`vc-repository-read` among them), and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
 | `completion-api` | interface | none | none | none | declares the path style's name, `path` |
 | `completion` | implementation | `completion-api` | none | none | registers the styles `fuzzy`, `orderless` and `path` and the display `minibuffer` |

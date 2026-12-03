@@ -216,9 +216,9 @@ def transientApiChecks : List (String × Bool) :=
       !keeps missing &&
         (contractChecks missing).any fun (sentence, held) =>
           !held && (sentence.splitOn "`transient-open`, a name").length > 1),
-    ("a package whose suffixes are handed no arguments fails the contract on the checks that hand arguments to a suffix, the switch's, the option's and the provider's two, and no other",
+    ("a package whose suffixes are handed no arguments fails the contract on the checks that hand arguments to a suffix, the switch's, the option's and the provider's three, and no other",
       let argumentless := fakeWith "argumentless" fun _ => []
-      (failing argumentless).length == 4 &&
+      (failing argumentless).length == 5 &&
         (failing argumentless).all fun sentence => (sentence.splitOn "handed to").length > 1),
     ("a config that defines a transient under a package's name replaces it, provider included: the transient opened is config's, the provider's row is not bound and no read is started",
       match

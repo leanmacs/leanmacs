@@ -11,8 +11,11 @@ What a host registers so that a transient opens (`TransientMenu.package`,
 in the order `transient-open` (`TransientApi.openName`) and
 `transient-recompute` (`TransientApi.recomputeName`), the names the
 interface package `transient-api` declares, `transient-infix`,
-`transient-option`, `transient-suffix` and `transient-quit`. It registers
-nothing at the points `TransientApi.Transient` and `TransientApi.Provider`,
+`transient-option`, `transient-suffix` and `transient-quit`; and one value
+before the scene at `Editor.BeforeScene`, `transient-menu-stale`
+(`staleScene`), which recomputes a menu whose recompute waited on a prompt
+once the prompt has closed. It registers nothing at the points
+`TransientApi.Transient` and `TransientApi.Provider`,
 which it reads: a transient, and its provider, are defined by the package
 that runs `TransientApi.define`.
 
@@ -27,7 +30,8 @@ namespace TransientMenu
 
 open Editor
 
-/-- The package `transient-menu`: the six commands. -/
+/-- The package `transient-menu`: the six commands and the value before the
+scene. -/
 def package : Package :=
   { name := "transient-menu"
     setup := do
@@ -36,6 +40,7 @@ def package : Package :=
       commandWith infixName infixCommand
       commandWith optionName optionCommand
       commandWith suffixName suffixCommand
-      commandWith quitName quitCommand }
+      commandWith quitName quitCommand
+      Extension.add staleScene }
 
 end TransientMenu

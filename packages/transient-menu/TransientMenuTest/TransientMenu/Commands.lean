@@ -2,6 +2,7 @@ import Editor.Floating
 import Editor.State
 import Editor.Test.Driver
 import Editor.Test.Hosted
+import Editor.Test.Minibuffer
 import TransientApi
 import TransientApiTest.Contract
 import TransientMenu.Commands
@@ -26,7 +27,10 @@ checks run on a probe of two groups written here too (`columnsProbe`,
 does not. The provider checks open the probe's provided transient,
 bound to `C-u`, from an origin whose text is `a`, stepped with `fedTo` so
 the provider's read is still pending, then with the read settled
-(`providedFed`, `providedComputed`). The test driver's root,
+(`providedFed`, `providedComputed`); `C-g` cancels a prompt. The check of
+an option answered after a recompute that moved its row runs on a probe
+written here (`shiftingProbe`, `shiftingAfter`), whose provider's read puts
+a switch before its option. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -118,6 +122,80 @@ def columnsAfter (width : Nat) (text : String) : Option TestDriver :=
     fun driver =>
       let resize : Event := .resize { width, height := 480, scale := 1.0 }
       hostedSettled (fedTo driver (resize :: presses text)).1
+
+/-- The name of the shifting probe's transient. -/
+def shiftingName : String :=
+  "shifting-transient"
+
+/-- The name of the shifting probe's read, the job its provider's refresh
+starts. -/
+def shiftingReadName : String :=
+  "transient-shifting-read"
+
+/-- Whether the shifting probe's read has landed: unscoped, kept for the
+session. -/
+def shiftingReadStore : Store Bool :=
+  { name := shiftingReadName, version := 1, initial := false, encode := .bool
+    decode := fun
+      | .bool landed => some landed
+      | _ => none }
+
+/-- The shifting probe's transient, as declared: the option `- o`
+(`--option=`) and the suffix `x`, which runs the contract probe's
+recorder. -/
+def shiftingTransient : Transient :=
+  { name := shiftingName, title := "Shifting"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- o", description := "An option", argument := "--option=",
+                kind := .option }]
+          suffixes :=
+            #[{ key := "x", description := "Record",
+                command := TransientApiTest.recorderName }] }] }
+
+/-- What the shifting probe's provider computes of `t`, its read `landed` or
+not: `t`, and once the read has landed the switch `- a` (`--added`) before
+its infixes. -/
+def shiftingComputed (t : Transient) (landed : Bool) : Transient :=
+  if landed then
+    { t with
+      groups :=
+        t.groups.modify 0 fun group =>
+          { group with
+            infixes :=
+              #[{ key := "- a", description := "Added", argument := "--added", kind := .switch }] ++
+                group.infixes } }
+  else t
+
+/-- The shifting probe's provider: what `shiftingComputed` makes of the
+declaration, its read landed or not. Its refresh starts the read. -/
+def shiftingProvider : Provider :=
+  { name := "shifting"
+    compute := fun _ t => do
+      return {
+          transient :=
+            shiftingComputed t ((← editorState).workspaces.getUnscoped shiftingReadStore) }
+    refresh := fun _ => discard <| startJob shiftingReadName }
+
+/-- The shifting probe: a package that defines `shiftingTransient` with its
+provider and registers its read. -/
+def shiftingProbe : Package :=
+  { name := "transient-shifting-probe"
+    setup := do
+      define shiftingTransient (provider := some shiftingProvider)
+      workJob shiftingReadName fun _ _ =>
+          pure do
+            Workspace.setUnscoped shiftingReadStore true
+            recompute shiftingName }
+
+/-- The driver of the shifting probe's transient, bound to `C-t`, beside the
+contract probe (its recorder and self-insert) and the kit's minibuffer, `C-y`
+accepting a prompt, once the keys `text` are pressed, no job finished. -/
+def shiftingAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, shiftingProbe]
+        [("C-t", invoke shiftingName), ("C-y", invoke Minibuffer.acceptName)]).map
+    fun driver => (fedTo driver (presses text)).1
 
 /-- The anchors of the floats of `driver`, in stacking order. -/
 def anchorsOf (driver : TestDriver) : Array Floating.Anchor :=
@@ -388,6 +466,43 @@ def commandChecks : List Check :=
                 some (render (providedComputed true) { arguments := #["--option=ab"] } columns) &&
               anchorsOf answered == #[.bottom (rowCount (providedComputed true) columns)] &&
               (recordOf answered).open?.map (·.transient) == some (providedComputed true)
+          | none => false },
+    { name :=
+        "a recompute held under a prompt asked from the menu redraws the menu as soon as the prompt is cancelled, before any key: the computed rows, the float grown, from the same origin, focused, its keys captured, and nothing left waiting"
+      run :=
+        pure <|
+          let initial : Chosen := { arguments := #["--option=a"] }
+          match providedFed 30 "a C-u - o" with
+          | some asking =>
+            let landed := hostedSettled asking
+            let cancelled := pressedThen landed "C-g"
+            let float := cancelled.loop.state.frame.focused
+            landed.loop.state.prompt.isSome && (recordOf landed).open?.map (·.stale) == some true &&
+              cancelled.loop.state.prompt.isNone &&
+              focusedText cancelled == some (render (providedComputed true) initial false) &&
+              anchorsOf cancelled == #[.bottom (rowCount (providedComputed true) false)] &&
+              (recordOf cancelled).open?.map
+                  (fun opened => (opened.origin, opened.float, opened.transient, opened.stale)) ==
+                some (⟨0⟩, float, providedComputed true, false) &&
+              (cancelled.loop.state.captureFor? float).map (·.label) ==
+                some TransientApiTest.providedName
+          | none => false },
+    { name :=
+        "an option answered after a recompute that put a row before it is set on that option, and the menu shows it"
+      run :=
+        pure <|
+          let shifted :=
+            { shiftingComputed shiftingTransient true with provider := some shiftingName }
+          let set : Chosen := { arguments := #["--option=b"] }
+          match shiftingAfter "C-t - o" with
+          | some asking =>
+            let answered := pressedThen (hostedSettled asking) "b C-y"
+            let ran := pressedThen answered "x"
+            asking.loop.state.prompt.isSome && asking.pending.any (·.name == shiftingReadName) &&
+              (recordOf answered).open?.map (fun opened => (opened.transient, opened.chosen)) ==
+                some (shifted, set) &&
+              focusedText answered == some (render shifted set (columnsOf answered)) &&
+              ran.loop.state.echo == "recorded [--option=b] in 0"
           | none => false },
     { name := "remembered values beat the provider's initial values"
       run :=

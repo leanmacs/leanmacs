@@ -20,8 +20,8 @@ name the interface declares, and its transients behave as consumers rely
 on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 `lean/Editor/Test/Hosted.lean`) over the package, a probe written here and
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
-to the probe's transient, `C-u` to its provided transient and `C-y` to the
-minibuffer's accept:
+to the probe's transient, `C-u` to its provided transient, `C-y` to the
+minibuffer's accept and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
    among them;
@@ -52,7 +52,11 @@ minibuffer's accept:
     opens nothing, captures nothing, leaves the focus on the origin and the
     echo area as `q` left it; and `a C-u q C-t`, the read landing while
     `contract-transient` is open, leaves that transient as it was: `y`
-    runs nothing, the capture holding, and `x` runs the recorder.
+    runs nothing, the capture holding, and `x` runs the recorder;
+12. `a C-u - s - o`, the provider's read landing while the option's prompt
+    is open, then the prompt cancelled with `C-g`: the recomputed
+    transient has the suffix `w`, which hands the recorder
+    `--switch --option=a`, the values chosen kept.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -163,10 +167,11 @@ def probe : Package :=
       commandWith (TestScheme.selfInsert "").command Editing.selfInsert }
 
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
-to its provided transient and `C-y` to the minibuffer's accept. -/
+to its provided transient, `C-y` to the minibuffer's accept and `C-g` to its
+cancel. -/
 def contractKeys : List (String × Invocation) :=
   [("C-t", invoke contractName), ("C-u", invoke providedName),
-    ("C-y", invoke Minibuffer.acceptName)]
+    ("C-y", invoke Minibuffer.acceptName), ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
 minibuffer, with `contractKeys` bound. -/
@@ -264,6 +269,19 @@ def contractChecks (package : Package) : List (String × Bool) :=
             labelOf refused == some contractName &&
             !refused.loop.state.echo.startsWith "recorded" &&
             ran.loop.state.echo == "recorded [] in 0" &&
+            !captured ran
+        | none => false),
+      (s!"`{package.name}`: a provider's read that lands while a prompt asked from its transient is open recomputes its rows once the prompt is cancelled, the values chosen kept and handed to a suffix as its arguments",
+        match contractDriver package with
+        | some driver =>
+          let asking := (fedTo driver (presses "a C-u - s - o")).1
+          let cancelled := hostedSettled (fedTo (hostedSettled asking) (presses "C-g")).1
+          let ran := hostedSettled (fedTo cancelled (presses "w")).1
+          asking.loop.state.prompt.isSome && asking.pending.any (·.name == probeReadName) &&
+            cancelled.loop.state.prompt.isNone &&
+            captured cancelled &&
+            ran.loop.state.echo == "recorded [--switch, --option=a] in 0" &&
+            ran.loop.state.frame.focused == ⟨0⟩ &&
             !captured ran
         | none => false)]
 

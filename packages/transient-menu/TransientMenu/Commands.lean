@@ -1,4 +1,5 @@
 import Editor.Api
+import Editor.BeforeScene
 import Editor.Command.Call
 import Editor.Extension
 import Editor.Store
@@ -10,9 +11,10 @@ import TransientMenu.Menu
 
 The implementation of `transient-api`: the commands `transient-open`
 (`TransientApi.openName`) and `transient-recompute`
-(`TransientApi.recomputeName`), and the four the open menu's keys run, over the
-editor API (`Editor/Api.lean`) and the core's key capture
-(`Editor/KeyCapture.lean`).
+(`TransientApi.recomputeName`), the four the open menu's keys run, and a
+value before the scene (`staleScene`), over the editor API
+(`Editor/Api.lean`), the core's key capture (`Editor/KeyCapture.lean`) and
+the hook before each scene (`Editor/BeforeScene.lean`).
 
 ## The commands
 
@@ -56,19 +58,26 @@ editor API (`Editor/Api.lean`) and the core's key capture
   buffer again at the bottom edge, as tall as the new menu, focused, from
   the same origin: the core has no way to resize a float. A malformed
   result is said, `transient-recompute: <problem>`, and the menu stays as it
-  was. While a prompt is open (one asked from the menu, whose continuation
-  names an infix of the transient as it is) it only marks the menu stale
-  (`Open.stale`); `transient-infix` and `transient-option` recompute a stale
-  menu once they have acted on their key.
+  was. While a prompt is open (one asked from the menu, which the float
+  re-placed would take from under it) it only marks the menu stale
+  (`Open.stale`).
+- **`transient-menu-stale`**, the value before the scene (`staleScene`,
+  `Editor.BeforeScene`): at each publish, once no prompt is open, it
+  recomputes a stale menu as `transient-recompute` does, whether the prompt
+  was answered or cancelled. So the menu is redrawn in the scene of the
+  step that closed the prompt, before the answer's command runs, which
+  names its option by key for that reason.
 - **`transient-infix`**, with an infix's index: a switch is toggled and the
   menu redrawn; an option asks for its value through the prompt, labelled
-  with its description and holding its value, with `transient-option` as
-  the continuation. The prompt is asked from the float, which stays open
+  with its description and holding its value, with `transient-option` and
+  the option's key as the continuation. The prompt is asked from the float, which stays open
   ("Opening and closing a prompt is no move", `Editor/State.lean`),
   re-placed above the minibuffer's strip while the prompt shrinks the
   tiled area, and the focus comes back to it.
-- **`transient-option`**, with the answer and the option's index: the value
-  is set, the empty answer unsetting it, and the menu redrawn.
+- **`transient-option`**, with the answer and the option's key: the value
+  of the option of that key in the transient as it is now is set, the empty
+  answer unsetting it, and the menu redrawn; an answer for a key the
+  transient no longer has changes nothing.
 - **`transient-suffix`**, with a suffix's index: the values chosen are
   remembered for the transient's name, the float is closed, which drops the
   capture with its view, the origin is focused, and the suffix's command
@@ -315,12 +324,10 @@ def place (name : String) (t : Transient) (chosen : Chosen) (origin : ViewId) (b
     | .ok () =>
       return .ok { name, origin, float, buffer, chosen, columns, transient := t }
 
-/-- The index the first argument of `call` names, or the first after the
-answer of a prompt. -/
+/-- The index the first argument of `call` names. -/
 def indexOf (call : Call) : Option Nat :=
   match call.arguments with
   | [.nat index] => some index
-  | [.str _, .nat index] => some index
   | _ => none
 
 /-- `transient-open` ("The commands", in the module docs). -/
@@ -429,12 +436,20 @@ def recomputeCommand (call : Call) : EditorM Unit := do
   else
     recomputeOpen record opened
 
-/-- Recomputes the menu open if a recompute waits on it (`Open.stale`). -/
+/-- Recomputes the menu open if a recompute waits on it (`Open.stale`) and
+no prompt is open ("The commands", in the module docs). -/
 def recomputeStale : EditorM Unit := do
+  if (← editorState).prompt.isSome then
+    return
   let record ← record
   if let some opened := record.open? then
     if opened.stale then
       recomputeOpen record opened
+
+/-- The value before the scene the package registers: `transient-menu-stale`,
+which recomputes a stale menu once no prompt is open (`recomputeStale`). -/
+def staleScene : BeforeScene :=
+  { name := "transient-menu-stale", settle := recomputeStale }
 
 /-- `transient-infix` ("The commands", in the module docs). -/
 def infixCommand (call : Call) : EditorM Unit := do
@@ -446,20 +461,20 @@ def infixCommand (call : Call) : EditorM Unit := do
     let chosen := opened.chosen.toggle t index
     redraw t chosen opened.columns opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
-    recomputeStale
   | .option =>
     discard <|
-        prompt s!"{declared.description}: " { command := optionName, arguments := [.nat index] }
+        prompt s!"{declared.description}: "
+          { command := optionName, arguments := [.str declared.key] }
           ((opened.chosen.value? t index).getD "")
 
 /-- `transient-option` ("The commands", in the module docs). -/
 def optionCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn optionName call | return
-  let (.str answer :: _, some index) := (call.arguments, indexOf call) | return
+  let [.str answer, .str key] := call.arguments | return
+  let some index := t.infixes.findIdx? (·.key == key) | return
   let chosen := opened.chosen.set t index answer
   redraw t chosen opened.columns opened.buffer opened.float
   keep { record with open? := some { opened with chosen } }
-  recomputeStale
 
 /-- `transient-suffix` ("The commands", in the module docs). -/
 def suffixCommand (call : Call) : EditorM Unit := do
