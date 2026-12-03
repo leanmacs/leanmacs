@@ -1056,13 +1056,14 @@ pub unsafe extern "C" fn editor_ffi_display_define(
 /// `height` tall, its content inset `across` and `down` points, its rows a
 /// further `top` points from its top and its text a further `gutter`
 /// points from its left (taken off at the display's scale;
-/// [`Display::rows`]), shows from `anchor`, with the blocks that
-/// `block_words` and `block_text` spell ([`decode_blocks`]) drawn between
-/// its rows and the folds that `fold_words` and `fold_text` spell
+/// [`Display::rows`]), its tabs reaching to `tab_width` columns (the
+/// view's; [`editor_layout::tabs`]), shows from `anchor`, with the blocks
+/// that `block_words` and `block_text` spell ([`decode_blocks`]) drawn
+/// between its rows and the folds that `fold_words` and `fold_text` spell
 /// ([`decode_folds`]) each one row: their count, then a start and a stop
 /// for each; or with [`DisplayStatus::BadPosition`], which also refuses
-/// block or fold words that spell none. A padding no `u32` holds is the
-/// largest.
+/// block or fold words that spell none and a `tab_width` of 0. A padding
+/// no `u32` holds is the largest.
 ///
 /// # Safety
 ///
@@ -1131,11 +1132,13 @@ pub unsafe extern "C" fn editor_ffi_display_rows(
 /// Fills `out` with where `position` of `snapshot` goes `lines` visual
 /// lines down (up when negative) in a view `width` pixels wide whose text
 /// is inset `across` points each side and a further `gutter` points from
-/// its left, aiming for `goal` when `goal_present`, with the folds that
-/// `fold_words` and `fold_text` spell ([`decode_folds`]) each one line:
-/// the position reached and the goal to pass on; or with
+/// its left, its tabs reaching to `tab_width` columns (the view's;
+/// [`editor_layout::tabs`]), aiming for `goal` when `goal_present`, with
+/// the folds that `fold_words` and `fold_text` spell ([`decode_folds`])
+/// each one line: the position reached and the goal to pass on; or with
 /// [`DisplayStatus::BadPosition`], which also refuses fold words that
-/// spell none. A move only wraps, so it takes no padding down.
+/// spell none and a `tab_width` of 0. A move only wraps, so it takes no
+/// padding down.
 ///
 /// # Safety
 ///
@@ -1186,15 +1189,17 @@ pub unsafe extern "C" fn editor_ffi_display_move(
 
 /// Fills `out` with where `position` of `snapshot` is drawn in a view
 /// `width` pixels wide and `height` tall, padded as for
-/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
-/// that `block_words` and `block_text` spell ([`decode_blocks`]) drawn
-/// between its rows and the folds that `fold_words` and `fold_text` spell
-/// ([`decode_folds`]) each one row ([`Display::spot`]): four words,
-/// whether the view shows it (1 or 0), then the x and the y of it from the
-/// view's top left, each the first pixel whose centre is at or past the
-/// edge (`first_pixel`), and its row's height, rounded up (all 0
-/// when it is not shown); or with [`DisplayStatus::BadPosition`], which
-/// also refuses block or fold words that spell none.
+/// [`editor_ffi_display_rows`], its tabs reaching to `tab_width` columns
+/// (the view's; [`editor_layout::tabs`]), that shows from `anchor`, with
+/// the blocks that `block_words` and `block_text` spell
+/// ([`decode_blocks`]) drawn between its rows and the folds that
+/// `fold_words` and `fold_text` spell ([`decode_folds`]) each one row
+/// ([`Display::spot`]): four words, whether the view shows it (1 or 0),
+/// then the x and the y of it from the view's top left, each the first
+/// pixel whose centre is at or past the edge (`first_pixel`), and its
+/// row's height, rounded up (all 0 when it is not shown); or with
+/// [`DisplayStatus::BadPosition`], which also refuses block or fold words
+/// that spell none and a `tab_width` of 0.
 ///
 /// # Safety
 ///
@@ -1266,11 +1271,12 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
 /// whole pixels from the view's top left, its padding included, each
 /// pixel hit at its centre (`centre`), of a view
 /// `width` pixels wide and `height` tall, padded as for
-/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
-/// and the folds as for [`editor_ffi_display_spot`]
+/// [`editor_ffi_display_rows`], its tabs reaching to `tab_width` columns
+/// (the view's; [`editor_layout::tabs`]), that shows from `anchor`, with
+/// the blocks and the folds as for [`editor_ffi_display_spot`]
 /// ([`Display::position_at`]): one word, the position; or with
 /// [`DisplayStatus::BadPosition`], which also refuses block or fold words
-/// that spell none.
+/// that spell none and a `tab_width` of 0.
 ///
 /// # Safety
 ///
