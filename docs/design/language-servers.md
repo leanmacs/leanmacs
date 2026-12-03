@@ -497,8 +497,8 @@ the run ended: the batch's `ended`, a refusal of the start, or a refusal of
 ([concurrency.md](concurrency.md), "A long-lived job owns a handed-over
 child"), and every post and command names its run, so one of an older run
 is ignored. A restart is a new job of the same key, started by that
-command: the old job has ended, so its child has too, whatever the crash
-was, phase 4's `protocolError` among them.
+command, or by `lsp-restart`: the old job has ended, so its child has too,
+whatever the crash was, phase 4's `protocolError` among them.
 
 Notices go out from one job at a time, `lsp-send`, as `acp`'s audit log is
 written: it hands the session the orders it was given in order, each
@@ -528,10 +528,21 @@ document again.
   <language> server for <root> stopped: <why>` once. So a server runs at
   most three times in a row without reaching `checked`: the phase's "at
   most 3 times in a row" read with the first run counted. A stopped
-  session stays stopped: it keeps its documents, sends nothing and never
+  session stays stopped until `lsp-restart`: it keeps its documents, sends nothing and never
   says why again; a newly shown buffer of its root and language joins it as
   stopped, and closing its last buffer drops it, so a later show starts
   afresh.
+- **By hand.** `lsp-restart` (an ex name too) restarts the focused
+  buffer's session whatever its state: a new run of its job, its crash
+  count 0, started under the session's key, which cancels the run in
+  progress, so its child ends with it, and every post and command of the
+  old run is ignored by its run; every document is opened again at version
+  1 when the new run starts. A stopped session leaves `stopped` this way,
+  and its diagnostics stay until the new run reports. A buffer that no
+  session follows (no server, no root, or its root still being found)
+  gets `lsp-restart: no language server for this buffer`. Otherwise the
+  echo area says `lsp-restart: restarting the <language> server for
+  <root>`.
 - **Quit.** Nothing is sent: the host cancels every job when its loop
   ends, so each session's child ends, with no `shutdown` and no `exit`.
   The quit rule (`EditorState.leaves`) waits only for saves, and making it
@@ -589,13 +600,17 @@ state's word and, once stopped, why. Phase 6's mode-line segment
 `language-server` reads it from the buffer's locals, as version control's
 review segment does ("Diagnostics shown, as built", below). The ex command
 `lsp-sessions` says every session in the echo area,
-`lsp-sessions: <language> <root> <state> (<n> buffer[s])`.
+`lsp-sessions: <language> <root> <state> (<n> buffer[s])`; the second ex
+command, `lsp-restart`, restarts the focused buffer's session ("By hand",
+above).
 
 ### Where it is pinned
 
-The pure rules by `lsp-test` (`LspTest/Lsp/…`), the core's hook and columns
+The pure rules by `lsp-test` (`LspTest/Lsp/…`), `lsp-restart`'s new run
+among them (`LspTest.sessionStateChecks`), the core's hook and columns
 by `model-test` (`ModelTest.reconcilerChecks`, `ModelTest.textColumnsChecks`);
-the sessions on the stepped host over `lsp-api`'s fake and the process fake
+the sessions on the stepped host over `lsp-api`'s fake and the process fake,
+`lsp-restart` among them,
 by the linked test's plain group (`LspTest/Linked/Lsp/Session.lean`, over
 `LspTest/Linked/Support/Stage.lean`); and the language-to-server table read
 from config by the fixture `packages/lsp/tests/headless/server-table/`,

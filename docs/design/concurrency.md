@@ -2680,7 +2680,9 @@ own, and the old job has ended, so its child has, by `Handle.conclude`,
 whatever the crash was, one the crate gave up on as a protocol error with
 the child still running among them. Every post and command names its run,
 so one of an older run is ignored. A cancel of the key, as the last close
-before the session started does, ends the child the same way.
+before the session started does, ends the child the same way; so does
+`lsp-restart`, which starts a new run under the same key, whose start
+cancels the running one.
 
 **A session's notices go out from one job at a time** (the same phase).
 The notices of a session's documents, and its end, are queued in its
