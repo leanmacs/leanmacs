@@ -52,6 +52,20 @@ def labelled : Transient :=
                 labels := #[{ value := "v", text := "the words" }]
                 placeholder := some "nothing typed" } } }
 
+/-- `labelled` with its switch also given the words `switch words` for
+the value `--switch` and the placeholder `switch placeholder`, neither of
+which a switch shows. -/
+def labelledSwitch : Transient :=
+  { labelled with
+    groups :=
+      labelled.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 0 fun declared =>
+              { declared with
+                labels := #[{ value := "--switch", text := "switch words" }]
+                placeholder := some "switch placeholder" } } }
+
 /-- A transient of two groups whose option is in the second, the last
 column side by side. -/
 def lastOption : Transient :=
@@ -238,6 +252,26 @@ def menuChecks : List Check :=
             [true, false].all fun columns =>
               wellFormed (draw labelled chosen columns) &&
                 lines (render labelled chosen columns) == rowCount labelled columns &&
-                rowCount labelled columns == rowCount twoGroups columns }]
+                rowCount labelled columns == rowCount twoGroups columns },
+    { name :=
+        "a switch carrying labels and a placeholder shows neither: its row reads --switch in transient.inactive-argument when off and in transient.argument when on, in either layout"
+      run :=
+        pure <|
+          let on := ({} : Chosen).toggle labelledSwitch 0
+          [true, false].all fun columns =>
+            let lines (chosen : Chosen) : List String :=
+              (render labelledSwitch chosen columns).splitOn "\n"
+            [({} : Chosen), on].all (fun chosen =>
+                (lines chosen).any (·.startsWith "  - s    A switch   --switch") &&
+                  !(((render labelledSwitch chosen columns).splitOn "switch words").length > 1) &&
+                  !(((render labelledSwitch chosen columns).splitOn "switch placeholder").length >
+                      1)) &&
+              (faced (draw labelledSwitch {} columns) "transient.inactive-argument").contains
+                  "--switch" &&
+              !(faced (draw labelledSwitch {} columns) "transient.argument").contains "--switch" &&
+              (faced (draw labelledSwitch on columns) "transient.argument").contains "--switch" &&
+              !(faced (draw labelledSwitch on columns) "transient.inactive-argument").contains
+                  "--switch" &&
+              faced (draw labelledSwitch on columns) "transient.value" == [] }]
 
 end TransientMenuTest

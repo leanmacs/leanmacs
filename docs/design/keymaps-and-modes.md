@@ -6579,8 +6579,8 @@ transient kept, and a provider nobody registered said at opening, and a labelled
 on and asked for as its value, over the
 fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
-a labelled value's words and an unset option's placeholder, and its row
-count), `commandChecks` (opening at the bottom edge as tall as
+a labelled value's words and an unset option's placeholder, a switch's
+labels and placeholder never shown, and its row count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, a provider's computed rows and initial values, a read that
