@@ -5993,7 +5993,14 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   was typed. The session keeps the text the user typed (`typed`) and
   matches on that, never on the previewed region. Typing on keeps the
   preview: the region's text, preview and all, becomes what is typed
-  (`retakeAtPoint`).
+  (`retakeAtPoint`). While the region holds the chosen candidate's text
+  (`AtPointSession.previewing`) the loop draws it in the face
+  `completion-preview` (`Loop.atPointPreviewFace`; a single underline in
+  the palette's cyan in the built-in theme), as corfu's
+  `corfu-preview-current` marks its preview: a decoration of the scene,
+  never text, so it never reaches the buffer, its history or a language
+  server. Typing in the region, choosing nothing or closing the session
+  removes the face (completion-at-cursor's phase 3).
 - **The list** is the display's sheet (the at-point display's,
   `corfu` in the default set, chosen with `useDisplayAtPoint`, or the
   category's when config chose one; at most ten rows), its annotations at

@@ -459,6 +459,20 @@ def faceVocabularyChecks : List Check :=
               (Theme.builtin.merged ⟨name⟩).foreground == some colour &&
               (Theme.builtin.merged ⟨name⟩).weight == some 700) },
     { name := "the built-in theme has no problem the check finds"
-      run := pure (Themes.problems Theme.builtin == #[]) }]
+      run := pure (Themes.problems Theme.builtin == #[]) },
+    { name :=
+        "the vocabulary lists the preview face of a session at point, citing the loop's name for it; the built-in theme defines it once, a single cyan underline that sets no weight, slant, size or family; and a theme that sets it draws it differently"
+      run :=
+        let face := Loop.atPointPreviewFace
+        let palette := Palette.placeholder
+        let set : Theme :=
+          Theme.builtin.push { name := face, face := { background := some palette.yellow } }
+        pure
+          ((Face.vocabulary.any fun entry =>
+              entry.name == face && entry.meaning.contains "Loop.atPointPreviewFace") &&
+            (Theme.builtin.filter (·.name == face)).map (·.face) ==
+              #[{ underline := some { style := .single, color := some palette.cyan } }] &&
+            (set.merged face).background == some palette.yellow &&
+            set.merged face != Theme.builtin.merged face) }]
 
 end ModelTest

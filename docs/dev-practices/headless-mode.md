@@ -1781,7 +1781,8 @@ at-point display, `corfu` (in `corfu.candidate`, the match in
 float under the region's start (`8,40`: the window's padding across, and
 the row below the region's), its two rows tall and its widest row,
 `alpine`, wide with the padding on each side, while the window keeps its
-full height. `C-n` chooses the first and previews it in the buffer's text;
+full height. `C-n` chooses the first and previews it in the buffer's text,
+drawn in `completion-preview` while the region holds the chosen text;
 `RET` accepts it, and the session and its float are gone. Its output must be exactly
 `packages/at-point/tests/headless/at-point/expected`. Its sibling
 `at-point-tuned`, written before the move, runs the same script with
@@ -1808,6 +1809,7 @@ status 1: -
 key arrived: n KeyN control
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
+decorations 0: completion-preview 18..23
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
 decorations 1: corfu.chosen 0..5 corfu.match 0..2 corfu.candidate 6..12 corfu.match 6..8
@@ -1826,7 +1828,8 @@ chooses no display. In insert state it commits `xs` and `.`, and the scene
 lists the members in a float, each row its kind in its family's face
 (`corfu.kind.function`, `corfu.kind.variable`), its text and its
 annotation in `corfu.annotation`, the float as wide as the widest row;
-`C-n` draws the first row in `corfu.chosen` and previews it, and `RET`
+`C-n` draws the first row in `corfu.chosen` and previews it, the region
+drawn in `completion-preview`, and `RET`
 accepts it. The scene prints no align-to stops: the annotations' stop is
 pinned by the core's model tests (`ModelTest.atPointLoopChecks`) and the
 display's checks (`CompletionTest.corfuDisplayChecks`). Its output must be

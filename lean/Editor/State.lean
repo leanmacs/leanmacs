@@ -759,6 +759,14 @@ candidates, sheet and high-water mark.
   are the caller's to give up. `chooseAtPoint`, `retypeAtPoint` (what a
   preview left) and `retakeAtPoint` (an edit the user made in the region:
   typed and shown, nothing chosen) are refused `notOpen` with none.
+- **What it previews.** `AtPointSession.wanted` is the text the choice
+  wants in the region: the chosen candidate's over a listing for the typed
+  text, else the typed text. `AtPointSession.previewing` says the region
+  holds the chosen candidate's text, not yet accepted: a candidate is
+  chosen, the listing is for the typed text, and `shown` is what the choice
+  wants. The loop draws the region in the preview face exactly then
+  (`Editor/Loop.lean`, "Completion at point"); `previewed` stays true after
+  an edit or a choice of nothing, so it is not the condition.
 - `Candidates.region` and `Candidates.texts` keep the region as asked and
   the snapshots taken for sources that read the open buffers' texts, and
   `Candidates.exhausted` says nothing more is to come and nothing matches
@@ -2276,6 +2284,32 @@ structure AtPointSession where
   region's start is not drawn, and under the minibuffer placement. -/
   float : Option Floating.Drawn := none
   deriving DecidableEq, Repr
+
+/-- The text the open session's region is to hold once its choice is what
+it is: the chosen candidate's text, when one is chosen and the listing is
+for the text typed, and otherwise the text typed. -/
+def AtPointSession.wanted (session : AtPointSession) : String :=
+  match session.candidates.chosen with
+  | some index =>
+    if session.candidates.listedFor == some session.typed then
+      (session.candidates.listed[index]?.map (·.text)).getD session.typed
+    else session.typed
+  | none => session.typed
+
+/-- Whether the session's region holds the chosen candidate's text, the
+preview not yet accepted ("A session at point", in the module docs): a
+candidate is chosen, the listing is for the text typed, and what the
+session last left in the region is what the choice wants (`wanted`). The
+loop draws the region in the preview face exactly while it holds, reading
+it once an edit in the region has been taken as typed (`retakeAtPoint`,
+which forgets the choice), so `shown` is the region's text then. The
+listing is checked on its own because `wanted` falls back to the typed
+text over a stale listing. `previewed` is not the condition: it stays true
+once a preview was made, after an edit and after the choice moves back to
+nothing chosen. -/
+def AtPointSession.previewing (session : AtPointSession) : Bool :=
+  session.candidates.chosen.isSome && session.candidates.listedFor == some session.typed &&
+    session.shown == session.wanted
 
 /-- What is completing now, a prompt or a session at point, as the loop's
 listing, display and jobs read it (`EditorState.completing?`). -/

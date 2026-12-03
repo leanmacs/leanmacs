@@ -15,6 +15,7 @@ status 1: -
 key arrived: n KeyN control
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
+decorations 0: completion-preview 18..23
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
 decorations 1: corfu.chosen 0..5 corfu.match 0..2 corfu.candidate 6..12 corfu.match 6..8

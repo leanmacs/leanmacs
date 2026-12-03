@@ -45,7 +45,9 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `agent.tool-output`; acp's default view,
   `packages/acp/Acp/Conversation/View.lean`) and a tool call's diff
   (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), the
-  matches of the last search (`Loop.searchMatchFace`), the tab bar's
+  matches of the last search (`Loop.searchMatchFace`), a session at point's
+  region while it holds the chosen candidate's text (`completion-preview`,
+  `Loop.atPointPreviewFace`), the tab bar's
   chips (`TabBar.face`, `TabBar.selectedFace`, `Editor/TabBar.lean`), and
   the status buffer's section headings, hunk headers and added and removed
   lines (`vc-status.section`, `diff.hunk-header`, `diff.added`,
@@ -402,6 +404,9 @@ def vocabulary : Array Entry :=
       { name := ⟨"search-match"⟩
         meaning :=
           "A match of the last search in a view's text, drawn by the loop as a decoration (`Loop.searchMatchFace`)." },
+      { name := ⟨"completion-preview"⟩
+        meaning :=
+          "A session at point's region while it holds the chosen candidate's text, the preview not yet accepted, drawn by the loop as a decoration (`Loop.atPointPreviewFace`)." },
       { name := ⟨"review-unexamined"⟩
         meaning :=
           "A tracked excerpt no scene has shown yet, such as a review buffer's hunk never on screen: drawn by the loop over its bytes (`ExcerptView.unexaminedFace`)." },

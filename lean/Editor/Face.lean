@@ -68,7 +68,12 @@ call, and only when the theme changed (`Editor/Display/Real.lean`).
 vocabulary (`Face.vocabulary`, `Editor/Face/Vocabulary.lean`), `default`
 first, which sets every attribute. Among them is `search-match`, which the
 matches of the last search are drawn in (`Editor/Loop.lean`,
-"Decorations"), and `compilation.error`, `compilation.warning` and
+"Decorations"), and `completion-preview`, which a session at point's
+region is drawn in while it holds the chosen candidate's text
+(`Loop.atPointPreviewFace`): a single underline in the palette's cyan, as
+`corfu.chosen` is on cyan, that sets no weight, slant, size or family, so
+the previewed text is as wide as in the default face, and
+`compilation.error`, `compilation.warning` and
 `compilation.note`, which the compile mode's locations are drawn in
 (`packages/compile/Compile.lean`, "Locations"), and `mode-line.active` and
 `window-divider`, the selected window's status row and the divider between
@@ -463,6 +468,7 @@ def Palette.theme (palette : Palette) : Theme :=
       bold "transient.argument" palette.green, ink "transient.inactive-argument" palette.faint,
       ink "transient.value" palette.cyan, on "gutter" palette.faint palette.raised,
       on "search-match" palette.paper palette.yellow,
+      underlined "completion-preview" .single palette.cyan,
       defined "review-unexamined"
         { underline := some { style := .single, color := some palette.orange } },
       defined "working-set-drifted" { foreground := some palette.faint, slant := some .italic },

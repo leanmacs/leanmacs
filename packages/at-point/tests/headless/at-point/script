@@ -19,7 +19,8 @@ settle
 advance 240
 join
 scene
-# C-n chooses the first and previews it in the region.
+# C-n chooses the first and previews it in the region, which is drawn in
+# `completion-preview` while it holds the chosen text.
 key n KeyN control
 scene
 # RET accepts it: the session closes, and its float with it.

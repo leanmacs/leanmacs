@@ -844,7 +844,10 @@ point"; `Editor/Completion/AtPoint.lean`).
   as one transaction that carries the selection before it and leaves the
   cursor after it. The buffer's group is closed before the first preview,
   and the command says it typed backspaces for the region's characters and
-  then the new text (`retype`), for the last change's recording.
+  then the new text (`retype`), for the last change's recording. While the
+  region holds the chosen candidate's text (`AtPointSession.previewing`,
+  `Editor/State.lean`), the loop draws it in the preview face
+  (`Loop.atPointPreviewFace`).
 - `acceptAtPoint` and `quitAtPoint` close the session (`endAtPoint`),
   leaving the region as it is, and close the buffer's group when it made a
   preview: the previews and the accept are one step of the history.
@@ -2934,17 +2937,6 @@ def AtPointSession.region (session : AtPointSession) : TextM (Nat × Nat × Stri
   let .anchor stop ← session.stop.text.marker session.stop | throw .noSuchMarker
   let stop := max start.offset stop.offset
   return (start.offset, stop, ← session.start.text.slice start.offset stop)
-
-/-- The text the open session's region is to hold once its choice is what
-it is: the chosen candidate's text, when one is chosen and the listing is
-for the text typed, and otherwise the text typed. -/
-def AtPointSession.wanted (session : AtPointSession) : String :=
-  match session.candidates.chosen with
-  | some index =>
-    if session.candidates.listedFor == some session.typed then
-      (session.candidates.listed[index]?.map (·.text)).getD session.typed
-    else session.typed
-  | none => session.typed
 
 /-- Moves the open session's choice by `step` and previews it
 ("Completion at point", in the module docs): when the region's text is not

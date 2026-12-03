@@ -812,7 +812,9 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   complete, pads the mode line and the echo area and defines the tab bar's
   faces, the compile mode's, and a language server's diagnostics', their
   underlines curly for an error and a warning and dotted for information
-  and a hint, and their marks bold.
+  and a hint, and their marks bold, and the preview face of a session at
+  point (`Loop.atPointPreviewFace`), a single cyan underline that a theme
+  setting it changes.
 
 The palettes that ship are a package outside the core
 (`packages/shipped-themes/`), and their checks are its own

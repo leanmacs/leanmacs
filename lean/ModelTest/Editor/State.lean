@@ -4302,7 +4302,8 @@ def sessionListing (state : EditorState) (texts : Array String) (indices : Array
 
 /-- The checks of a session at point in the state (`Editor/State.lean`, "A
 session at point"): opening, closing, the choice, what a preview and an edit
-record, when nothing more is to come, batches and matches reaching it by
+record, when the region holds the chosen text (`AtPointSession.previewing`,
+each of its conditions false alone), when nothing more is to come, batches and matches reaching it by
 its view, the place it takes and the invariants. -/
 def atPointStateChecks : List Check :=
   [{  name :=
@@ -4524,7 +4525,37 @@ def atPointStateChecks : List Check :=
               listing.wellFormed &&
               !(listing.withCompleting ⟨0⟩ fun completing =>
                     { completing with
-                      candidates := { completing.candidates with chosen := some 4 } }).wellFormed }]
+                      candidates := { completing.candidates with chosen := some 4 } }).wellFormed },
+    { name :=
+        "a session is previewing while a candidate is chosen, its listing is for the typed text and the region holds the chosen text: not with nothing chosen, after an edit, after choosing nothing again though a preview was made, before the chosen text is written, or with a stale listing"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let listing := sessionListing state #["a1", "a2", "a3"] #[0, 1, 2]
+            let previewing (state : EditorState) := state.atPoint.map (·.previewing)
+            let (_, one) := listing.chooseAtPoint .next
+            let (_, two) := one.chooseAtPoint .next
+            let (_, previewed) := two.retypeAtPoint "a2" true
+            let (_, retaken) := previewed.retakeAtPoint "a2x"
+            let (_, backOne) := previewed.chooseAtPoint .previous
+            let (_, unchosen) := backOne.chooseAtPoint .previous
+            let (_, typedBack) := unchosen.retypeAtPoint "a" true
+            -- A chosen candidate over a listing made for another text, the
+            -- region holding the typed text: what it wants is the typed
+            -- text, so only the listing's text tells it is not previewing.
+            let stale :=
+              previewed.atPoint.map fun session =>
+                { session with
+                  shown := session.typed
+                  candidates := { session.candidates with listedFor := some "b" } }
+            previewing listing == some false && previewing two == some false &&
+              previewing previewed == some true &&
+              previewing retaken == some false &&
+              previewing typedBack == some false &&
+              typedBack.atPoint.map (·.previewed) == some true &&
+              stale.map (·.previewing) == some false }]
 
 /-- `state` with key hints of the generation `generation` (`KeyHintList`),
 due when `due` is, listing a candidate of each of `texts` once due. -/

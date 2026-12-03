@@ -9,6 +9,7 @@ status 1: -
 key arrived: n KeyN control
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "xs.foldl", scroll 0, selections 8..8, padding 8 8
+decorations 0: completion-preview 3..8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:9" +4, mode-line.secondary "All" +4
 view 1 32,24 280x64: "function foldl  (f : b -> a -> b)\nmethod forM  m Unit\nvariable fold\nfirst", scroll 0, selections , padding 8 0
 decorations 1: corfu.chosen 0..33 corfu.kind.function 0..8 corfu.annotation 16..33 corfu.candidate 34..53 corfu.kind.function 34..40 corfu.annotation 47..53 corfu.candidate 54..67 corfu.kind.variable 54..62 corfu.candidate 68..73

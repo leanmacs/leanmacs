@@ -455,6 +455,15 @@ the publish, before `listed`:
   Otherwise, when the region does not hold what the session last left
   there, the user edited it, and its text becomes what is typed
   (`retakeAtPoint`): so typing on keeps a preview.
+- **The preview face.** Every view of the session's buffer draws its region
+  in `completion-preview` (`atPointPreviewFace`, `atPointPreviewOf`, the
+  last of a view's decorations) exactly while
+  `AtPointSession.previewing`: a candidate is chosen and the region holds
+  its text. The decorations are read after `atPointKept`, so an edit in
+  the region (which forgets the choice) or a choice of nothing removes it,
+  and a session closed there, or by a command, draws none. The face is a
+  decoration of the scene, never text, so it never reaches the buffer, its
+  history or a language server.
 - **`atPointExhausted`**, after `listed`, closes it when nothing more is to
   come and nothing matches (`Candidates.exhausted`), saying `no
   completions` when it never showed a row.
@@ -1384,8 +1393,12 @@ what no scene has shown of its tracked excerpts, each in
 `review-unexamined` (`ExcerptView.unexaminedOf`), read before this scene
 marks what it shows (step 4b of "After each event"); then the matches of
 the last search (`EditorState.lastSearch`), each in the face `search-match`
-(`searchMatchFace`, defined in the built-in theme, `Editor/Face.lean`). A
-later decoration is drawn over an earlier one, so a match is over a span,
+(`searchMatchFace`, defined in the built-in theme, `Editor/Face.lean`);
+then, in a view of the buffer a session at point completes in, its region
+while it holds the chosen candidate's text, in `completion-preview`
+(`atPointPreviewOf`, `atPointPreviewFace`; "Completion at point", above). A
+later decoration is drawn over an earlier one, so the preview is over
+everything, a match on its text too, a match is over a span,
 the mark of what was not examined is over the buffer's own spans and its
 layers', a layer's span is over the buffer's own, and an excerpt buffer's
 own span is over its sources'. An excerpt buffer's sources' layers are not
@@ -2240,6 +2253,12 @@ def views (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) :
 def searchMatchFace : FaceName :=
   ⟨"search-match"⟩
 
+/-- The face a session at point's region is drawn in while it holds the
+chosen candidate's text, the preview not yet accepted
+(`AtPointSession.previewing`; "Completion at point", in the module docs). -/
+def atPointPreviewFace : FaceName :=
+  ⟨"completion-preview"⟩
+
 /-- The spans of `spans` that start before `stop` and end after `start`,
 each clipped to `start` through `stop`, those left empty dropped, in order
 ("Decorations", in the module docs). -/
@@ -2292,6 +2311,24 @@ def marksOf (state : EditorState) (view : View) : TextM (Array GutterMark) := do
   catch _ =>
     return #[]
 
+/-- The preview of the session at point of `state` in a view of `buffer`
+over `start` through `stop` ("Completion at point", in the module docs): its
+region, as its markers now hold it, in `atPointPreviewFace`, clipped to that
+range (`spansIn`), when the session completes in `buffer` and its region
+holds the chosen candidate's text (`AtPointSession.previewing`). None
+otherwise, for an empty region, and when a marker refuses. -/
+def atPointPreviewOf (state : EditorState) (buffer : BufferId) (start stop : Nat) :
+    TextM (Array Decoration) := do
+  let some session := state.atPoint | return #[]
+  unless session.buffer == buffer && session.previewing do
+    return #[]
+  match ← (observing session.region : TextM (Except TextError (Nat × Nat × String))) with
+  | .ok (regionStart, regionStop, _) =>
+    return spansIn #[{ start := regionStart, stop := regionStop, face := atPointPreviewFace }] start
+        stop
+  | .error _ =>
+    return #[]
+
 /-- The decorations of `view` in `state` ("Decorations", in the module docs),
 for a view that is not the minibuffer's, over the range from the row of the
 view's scroll anchor through `rect.height / heights.text + 1` rows below:
@@ -2300,8 +2337,10 @@ range in `Link.face`, then its buffer's spans there (`spansIn`), then its
 layers' spans carried to the revision its snapshot shows
 (`Layer.spansOf`), then what is not examined of its tracked excerpts
 (`ExcerptView.unexaminedOf`), then, when there is a last search, each match
-of its pattern there that is not empty, in `searchMatchFace`, in order. A pattern the syntax refuses draws no match,
-and a text that refuses draws nothing. -/
+of its pattern there that is not empty, in `searchMatchFace`, in order,
+then the preview of a session at point in its buffer (`atPointPreviewOf`).
+A pattern the syntax refuses draws no match, and a text that refuses draws
+nothing. -/
 def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration) := do
   if state.prompt.map (·.view) == some view.id then
     return #[]
@@ -2326,14 +2365,20 @@ def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration)
     let layers :=
       spansIn (← Layer.spansOf target.buffer.text target.buffer.layers snapshot) start stop
     let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ layers ++ unexamined
-    let some search := state.lastSearch | return spans
-    match ← snapshot.matches search.pattern start stop with
-    | .ranges all =>
-      return spans ++
-          (all.filter fun extent => extent.start < extent.stop).map fun extent =>
-            { start := extent.start, stop := extent.stop, face := searchMatchFace }
-    | .invalid _ =>
-      return spans
+    let found ←
+      match state.lastSearch with
+      | none =>
+        pure #[]
+      | some search =>
+        match ← snapshot.matches search.pattern start stop with
+        | .ranges all =>
+          pure <|
+              (all.filter fun extent => extent.start < extent.stop).map fun extent =>
+                { start := extent.start, stop := extent.stop, face := searchMatchFace }
+        | .invalid _ =>
+          pure #[]
+    -- A session's preview last, over everything, a match on its text too.
+    return spans ++ found ++ (← atPointPreviewOf state target.window.buffer start stop)
   catch _ =>
     return #[]
 

@@ -7245,9 +7245,25 @@ def listStops {scheme : InputScheme} (driver : Loop.Driver scheme) : Option (Arr
   | some drawn, some scene => (scene.views.find? (·.id == drawn.view)).map (·.stops)
   | _, _ => none
 
+/-- The decorations in the preview face of a session at point
+(`Loop.atPointPreviewFace`) across every view of the last scene `driver`
+published, each with its view; none before any scene. -/
+def previewDrawn {scheme : InputScheme} (driver : Loop.Driver scheme) :
+    Array (ViewId × Decoration) :=
+  match driver.model.display.scenes.back? with
+  | none => #[]
+  | some scene =>
+    scene.views.flatMap fun view =>
+      (view.decorations.filter (·.face == Loop.atPointPreviewFace)).map (view.id, ·)
+
 /-- The checks of completion at point through the loop (`Editor/Loop.lean`,
 "Completion at point"), on the driver of `atPointDriver` over the models:
-under `switching`, in a session it reports (`C-b`). -/
+under `switching`, in a session it reports (`C-b`). The last of them pin
+the preview face (`Loop.atPointPreviewFace`) over the recorder's last
+scene (`previewDrawn`): drawn over a previewed region, and not with nothing
+chosen, after typing in the region, after an accept, a quit or a close,
+nor in a view of another buffer or when a marker refuses
+(`Loop.atPointPreviewOf`). -/
 def atPointLoopChecks : List Check :=
   [{  name := "a session at point is asked with the place of its view, which its candidates keep"
       run :=
@@ -7579,7 +7595,115 @@ def atPointLoopChecks : List Check :=
         pure <|
           match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
           | none => false
-          | some driver => listStops (keysFed driver "C-b C-n") == some #[] }]
+          | some driver => listStops (keysFed driver "C-b C-n") == some #[] },
+    { name :=
+        "a previewed candidate's text is drawn in the preview face over the whole region, in the window's view and nowhere else"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let previewed := keysFed driver "C-b C-n C-n"
+            previewed.loop.state.atPoint.isSome && sessionChosen previewed == some 0 &&
+              atPointText previewed == some "say hello" &&
+              previewDrawn previewed ==
+                #[(⟨0⟩, { start := 0, stop := 9, face := Loop.atPointPreviewFace })] },
+    { name :=
+        "with a session open and nothing chosen no text is drawn in the preview face: just opened, and after the choice moves back to nothing chosen, which takes the face the preview had away"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let previewed := keysFed opened "C-n"
+            let back := keysFed previewed "C-p"
+            opened.loop.state.atPoint.isSome && sessionChosen opened == none &&
+              (previewDrawn opened).isEmpty &&
+              !(previewDrawn previewed).isEmpty &&
+              back.loop.state.atPoint.isSome &&
+              sessionChosen back == none &&
+              atPointText back == some "say he" &&
+              (previewDrawn back).isEmpty },
+    { name :=
+        "typing inside the region after a preview, with the session still open, draws no text in the preview face: a character typed on, and a backspace"
+      run :=
+        pure <|
+          let grow : Completion.Source := .ofTexts "grow" "grow" #["say hello", "say hello there"]
+          let handed :=
+            atPointHandedOver atPointKeys (atPointSources ++ [grow]) [laterAtPoint] #["line"]
+              [lineAtPoint [.source "grow"]]
+          match atPointDriverOver handed (fun _ => none) "say he|",
+            atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | some growing, some driver =>
+            let previewed := keysFed growing "C-b C-n C-n"
+            let typed := keysFed previewed "t"
+            let erased := keysFed (keysFed driver "C-b C-n C-n") "<Backspace>"
+            (sessionRows previewed)[0]? == some "say hello" && !(previewDrawn previewed).isEmpty &&
+              typed.loop.state.atPoint.map (·.typed) == some "say hellot" &&
+              sessionChosen typed == none &&
+              (previewDrawn typed).isEmpty &&
+              erased.loop.state.atPoint.map (·.typed) == some "say hell" &&
+              sessionChosen erased == none &&
+              (previewDrawn erased).isEmpty
+          | _, _ => false },
+    { name :=
+        "accepting a previewed choice with RET closes the session, leaves its text and draws no text in the preview face"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let accepted := keysFed driver "C-b C-n C-n RET"
+            accepted.loop.state.atPoint.isNone && atPointText accepted == some "say hello" &&
+              (previewDrawn accepted).isEmpty },
+    { name :=
+        "quitting a session with a previewed choice with C-g closes it, leaves its text and draws no text in the preview face"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let quit := keysFed driver "C-b C-n C-n C-g"
+            quit.loop.state.atPoint.isNone && atPointText quit == some "say hello" &&
+              (previewDrawn quit).isEmpty },
+    { name :=
+        "a session with a previewed choice that closes when its view stops taking text, or when the cursor moves before its region's start, draws no text in the preview face"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let previewed := keysFed driver "C-b C-n C-n"
+            let deafened := keysFed previewed "C-d"
+            let before := keysFed previewed "<Home>"
+            !(previewDrawn previewed).isEmpty && deafened.loop.state.atPoint.isNone &&
+              (previewDrawn deafened).isEmpty &&
+              before.loop.state.atPoint.isNone &&
+              (previewDrawn before).isEmpty },
+    { name :=
+        "a session's preview is drawn in a view of its own buffer only, clipped to the range read, and not when a marker of its region refuses"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let previewed := keysFed driver "C-b C-n C-n"
+            let state := previewed.loop.state
+            let preview (state : EditorState) (buffer : BufferId) (start stop : Nat) :=
+              ((Loop.atPointPreviewOf state buffer start stop).runModel
+                  previewed.model.texts).1.toOption
+            let face := Loop.atPointPreviewFace
+            let unmarked :=
+              { state with
+                atPoint :=
+                  state.atPoint.map fun session =>
+                    { session with start := { session.start with index := 99 } } }
+            preview state ⟨0⟩ 0 20 == some #[{ start := 0, stop := 9, face }] &&
+              preview state ⟨0⟩ 4 6 == some #[{ start := 4, stop := 6, face }] &&
+              preview state ⟨0⟩ 9 20 == some #[] &&
+              preview state ⟨1⟩ 0 20 == some #[] &&
+              preview unmarked ⟨0⟩ 0 20 == some #[] }]
 
 /-- The checks of what a key asks of completion at point (`Loop.atPointAsks`),
 pure: a trigger's command, the pause armed, kept or withdrawn. -/

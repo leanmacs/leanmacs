@@ -1662,9 +1662,13 @@ and a rendered Markdown document's faces ("Rendered markdown, as built");
 then its layers' spans (below), layer by layer in ascending priority, such
 as the package `lsp`'s diagnostics; then, over each tracked excerpt no
 scene has shown, a span in `review-unexamined` ("As built: the review
-buffer"); then the matches of the last search, in the face `search-match`.
+buffer"); then the matches of the last search, in the face `search-match`;
+then, in a view of the buffer a session at point completes in, its region
+while it holds the chosen candidate's text, in `completion-preview`
+([keymaps-and-modes.md](keymaps-and-modes.md), "Completion at point").
 A later decoration is drawn over an earlier one, so a span is over a link,
-a match is over a span, the mark of what was not examined is over the
+the preview is over everything, a match on its text too, a match is over a
+span, the mark of what was not examined is over the
 buffer's own spans and its layers', and a layer's span is over the buffer's
 own. An excerpt buffer's sources' layers are not drawn in it, so a review
 buffer draws no diagnostics. Each view but the minibuffer's covers the range from the
@@ -1853,7 +1857,9 @@ underlines (`diagnostic-error` and `diagnostic-warning` curly,
 alone) and their gutter marks, mode-line counts and float headers
 (`diagnostic-mark.error`, `.warning`, `.info`, bold), which the package
 `lsp` draws ([language-servers.md](language-servers.md), "Diagnostics
-shown, as built"); `search-match`, the matches of the last search; the tab
+shown, as built"); `search-match`, the matches of the last search;
+`completion-preview`, a session at point's region while it holds the chosen
+candidate's text, a single underline in the palette's cyan; the tab
 bar's (`tab-bar` for each chip and `tab-bar.selected` for the tab in view's,
 window management phase 5); and the markup faces, `text.heading.1` to
 `text.heading.6`, `text.emphasis`, `text.strong`, `text.code-span`,
