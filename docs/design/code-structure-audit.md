@@ -292,7 +292,7 @@ registry and config can answer them (`Program.dispatched`,
 `lean/Editor/Command/Dispatch.lean`). Eleven are questions to the registry
 or config (`ex`, `exNames`, `themeNames`, `autoReloadMode`,
 `workspaceSettings`, `displayRules`, `shellTimeLimit`,
-`syntaxRefreshDelay`, `languageOf`, `indentUnitOf`, `compileHook`), and
+`syntaxRefreshDelay`, `languageOf`, `indentationOf`, `compileHook`), and
 three control the running command (`runCommand`, `giveUp`, `breakOff`).
 The module's own rules say a question is one read of the state and the
 handler reaches nothing outside it; each new config setting a command

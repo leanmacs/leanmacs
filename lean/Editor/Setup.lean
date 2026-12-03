@@ -495,8 +495,10 @@ them for every buffer from its next frame and its next command.
 
 Config defines a language with `defineLanguage` (`Editor/Language.lean`):
 the file names it is chosen for, its grammar with any query overrides, and
-its indent unit. One of a shipped language's name replaces it whole, so
-config overrides the shipped Rust entry's highlights query with
+its indentation: its indent unit (`indentUnit`) and its tab width
+(`tabWidth`), each `none` to leave it to config's default. One of a shipped
+language's name replaces it whole, so config overrides the shipped Rust
+entry's highlights query with
 
 ```lean
 def setup : SetupM Unit := do
@@ -504,6 +506,21 @@ def setup : SetupM Unit := do
     { Language.rust with
       syntaxTree := { Language.rust.syntaxTree with highlights := some "(identifier) @variable" } }
 ```
+
+and indents Go by tabs drawn four columns wide with
+
+```lean
+def setup : SetupM Unit := do
+  defineLanguage
+    { name := "go", patterns := [.extension "go"], syntaxTree := { grammar := "go" }
+      indentUnit := some .tab, tabWidth := some 4 }
+```
+
+Each setting of a buffer's indentation is the first of these that sets it:
+the buffer's own, set by a command (`set-tab-width`, `set-indent-unit`),
+over its language's entry, over config's default (`defaultIndentUnit`,
+`defaultTabWidth`), over the shipped default, two spaces and a tab width of
+2 (`Language.Indentation.resolve`, `Editor/Language/IndentUnit.lean`).
 
 Config's entries are matched before the shipped ones. Defining a language
 name twice, or a pattern that is empty or holds `/`, is refused; a reload's
@@ -516,7 +533,9 @@ as it names a package's:
 ```lean
 def setup : SetupM Unit := do
   defineGrammar "python" "/opt/grammars/libtree-sitter-python.dylib"
-  defineLanguage { name := "python", patterns := [.extension "py"], syntaxTree := { grammar := "python" } }
+  defineLanguage
+    { name := "python", patterns := [.extension "py"], syntaxTree := { grammar := "python" }
+      indentUnit := some (.spaces 4), tabWidth := some 8 }
 ```
 
 The symbol defaults to `tree_sitter_<name>` and the query directory to
