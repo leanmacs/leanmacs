@@ -839,7 +839,13 @@ float (`ViewId.capture`, `Editor/Api.lean`).
   language's and config's default (`Language.Indentation.resolve`,
   `Editor/Language/IndentUnit.lean`). It is typed data, not a local value,
   because the loop reads it when it builds the scene. It refuses
-  `noSuchBuffer`.
+  `zeroTabWidth` for a tab width of 0, and `noSuchBuffer`. A tab width of
+  0 is refused here, where a buffer's own setting is stored, as a
+  language's entry (`Language.problems`) and config's default
+  (`defaultTabWidth`) are refused where they are read, so no level of the
+  precedence holds a 0 and every view's tab width, which the display's
+  queries send to the library as they are and which refuses 0, is at
+  least 1.
 - `renameBuffer` gives a buffer another name. It refuses `noSuchBuffer`,
   and `nameTaken` for a name another buffer has; a buffer renamed to its
   own name is as it was. It is there for one rule: the buffer left after
@@ -2770,6 +2776,9 @@ inductive BufferRefusal where
   /-- A source buffer of an excerpt buffer's step, called `name` when the
   step was recorded, has been removed since. -/
   | sourceRemoved (name : String)
+  /-- A buffer's own tab width was to be 0: a tab reaches to the next
+  multiple of the tab width, so it is at least 1. -/
+  | zeroTabWidth
   deriving DecidableEq, Repr
 
 /-- Why a job was not started. -/
@@ -3642,10 +3651,12 @@ def setLanguage (id : BufferId) (name : Option String) (state : EditorState) :
 
 /-- Replaces the buffer `id`'s own indentation setting with `override`
 ("Buffers", in the module docs). Refused, with the state unchanged, with
-`noSuchBuffer` for a buffer there is none of. -/
+`zeroTabWidth` for a tab width of 0, and with `noSuchBuffer` for a buffer
+there is none of. -/
 def setIndentation (id : BufferId) (override : Language.Indentation.Override)
     (state : EditorState) : Except BufferRefusal Unit × EditorState :=
-  changeBuffer id (fun buffer => ((), { buffer with indentation := override })) state
+  if override.tabWidth == some 0 then (.error .zeroTabWidth, state)
+  else changeBuffer id (fun buffer => ((), { buffer with indentation := override })) state
 
 /-- Adds the minor mode `name` to the buffer `id`, first; a minor mode the
 buffer already has changes nothing. Refused, with the state unchanged,

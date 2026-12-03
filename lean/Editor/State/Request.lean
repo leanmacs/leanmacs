@@ -196,7 +196,7 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
 - **A buffer's language is recorded by name**, `setLanguage`, as its major
   mode is: any name is taken, and refused `noSuchBuffer` alone. Its own
   indentation setting is replaced by `setIndentation`, refused
-  `noSuchBuffer` alone.
+  `zeroTabWidth` for a tab width of 0 and `noSuchBuffer`.
 - **Config's grammars are answered by two requests**: `setGrammars`
   replaces the answers the registration of config's declared grammars
   brought back (`Editor/State.lean`, "Config's grammars"), never refused;

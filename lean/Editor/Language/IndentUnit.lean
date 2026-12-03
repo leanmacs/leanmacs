@@ -26,6 +26,12 @@ that says one of:
 A setting left out at one level is a `none` of `Language.Indentation.Override`,
 so a language that sets only its unit takes config's tab width.
 
+No level holds a tab width of 0: a buffer's own is refused where it is
+stored (`EditorState.setIndentation`, `zeroTabWidth`), a language's entry
+and config's default where config is read (`Language.problems`,
+`defaultTabWidth`), and the shipped one is 2. So a resolved tab width, the
+one a view is drawn at and the display's queries send, is at least 1.
+
 It is a module of its own, importing nothing, so that the questions to the
 registry (`Editor/Command/Registry.lean`), which a command asks the loop for
 a language's indentation with (`indentationOf`), and the state

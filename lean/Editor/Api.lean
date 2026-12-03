@@ -1143,6 +1143,7 @@ def BufferId.setLanguage (id : BufferId) (name : Option String) :
 indent unit and tab width, each `none` to take its language's entry's, or
 config's default (`Editor/Language/IndentUnit.lean`). It holds for that
 buffer alone, from its next command and its next frame. Refused with
+`zeroTabWidth` for a tab width of 0, which no view is drawn at, and with
 `noSuchBuffer` for a buffer there is none of. -/
 def BufferId.setIndentation (id : BufferId) (override : Language.Indentation.Override) :
     EditorM (Except BufferRefusal Unit) :=
