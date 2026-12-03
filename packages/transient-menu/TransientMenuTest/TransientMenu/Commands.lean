@@ -200,6 +200,58 @@ def shiftingAfter (text : String) : Option TestDriver :=
         [("C-t", invoke shiftingName), ("C-y", invoke Minibuffer.acceptName)]).map
     fun driver => (fedTo driver (presses text)).1
 
+/-- The name of the choice probe's transient. -/
+def choiceTestName : String :=
+  "choice-transient"
+
+/-- The choice probe's transient: the choice `- l` (`--colour=`), left to
+the menu, of four candidates, more than `cycleLimit`, with the words `Cyan`
+for `cyan`; the choice `- k` (`--short=`), left to the menu, of three; the
+choice `- f` (`--forced=`) of two, forced to be read with completion; the
+choice `- e` (`--empty=`) of none; the option `- b` (`--branch=`) with the
+candidates `main` and `topic`; and the suffix `x`, which runs the contract
+probe's recorder. -/
+def choiceTestTransient : Transient :=
+  { name := choiceTestName, title := "Choices"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- l", description := "A long choice", argument := "--colour=",
+                kind := .choice, candidates := #["red", "green", "blue", "cyan"]
+                labels := #[{ value := "cyan", text := "Cyan" }] },
+              { key := "- k", description := "A short choice", argument := "--short=",
+                kind := .choice, candidates := #["a", "b", "c"] },
+              { key := "- f", description := "A forced choice", argument := "--forced=",
+                kind := .choice, candidates := #["one", "two"], pick := .complete },
+              { key := "- e", description := "An empty choice", argument := "--empty=",
+                kind := .choice },
+              { key := "- b", description := "A branch", argument := "--branch=", kind := .option
+                candidates := #["main", "topic"] }]
+          suffixes :=
+            #[{ key := "x", description := "Record",
+                command := TransientApiTest.recorderName }] }] }
+
+/-- The choice probe: a package that defines `choiceTestTransient`. -/
+def choiceProbe : Package :=
+  { name := "transient-choice-probe"
+    setup := define choiceTestTransient }
+
+/-- The driver of the choice probe's transient, bound to `C-t`, beside the
+contract probe (its recorder and self-insert) and the kit's minibuffer,
+`C-y` accepting a prompt and `C-n` choosing its next candidate, once the
+keys `text` are pressed, every job settled. -/
+def choiceAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, choiceProbe]
+        [("C-t", invoke choiceTestName), ("C-y", invoke Minibuffer.acceptName),
+          ("C-n", invoke Minibuffer.nextName)]).map
+    fun driver => hostedSettled (fedTo driver (presses text)).1
+
+/-- The texts of the candidates the prompt open in `driver` offers, and
+their annotations. -/
+def offered (driver : TestDriver) : Option (Array String × Array (Option String)) :=
+  driver.loop.state.prompt.map fun asked =>
+    (asked.candidates.all.map (·.text), asked.candidates.all.map (·.annotation))
+
 /-- The anchors of the floats of `driver`, in stacking order. -/
 def anchorsOf (driver : TestDriver) : Array Floating.Anchor :=
   driver.loop.state.frame.floats.map (·.anchor)
@@ -586,6 +638,73 @@ def commandChecks : List Check :=
               focusedText empty == some (render (labelledComputed "") {} (columnsOf empty)) &&
               focusedSpans empty == some (spans (labelledComputed "") {} (columnsOf empty)) &&
               (lines empty).contains "  - o  An option  nothing typed"
-          | _, _, _, _ => false }]
+          | _, _, _, _ => false },
+    { name :=
+        "criterion 2: a choice read with completion offers exactly its candidates, their words beside them, and sets the one picked; an answer that is not one of them is said and changes nothing"
+      run :=
+        pure <|
+          let cyan : Chosen := { arguments := #["--colour=cyan"] }
+          match choiceAfter "C-t - l", choiceAfter "C-t - l c y C-n C-y",
+            choiceAfter "C-t - l c y C-n C-y x", choiceAfter "C-t - l z z",
+            choiceAfter "C-t - l z z C-y" with
+          | some asking, some picked, some ran, some typed, some refused =>
+            offered asking ==
+                some (#["red", "green", "blue", "cyan"], #[none, none, none, some "Cyan"]) &&
+              (recordOf picked).open?.map (·.chosen) == some cyan &&
+              floatText picked == some (render choiceTestTransient cyan (columnsOf picked)) &&
+              (((floatText picked).getD "").splitOn "\n").any (·.endsWith "  Cyan") &&
+              ran.loop.state.echo == "recorded [--colour=cyan] in 0" &&
+              (typed.loop.state.prompt.bind fun asked =>
+                  (showing typed asked.view).bind (·.text)) ==
+                some "zz" &&
+              refused.loop.state.prompt.isNone &&
+              refused.loop.state.echo ==
+                s!"{optionName}: zz is not one of A long choice's values" &&
+              (recordOf refused).open?.map (·.chosen) == some {} &&
+              floatText refused == some (render choiceTestTransient {} (columnsOf refused))
+          | _, _, _, _, _ => false },
+    { name :=
+        "criterion 4: an option with candidates completes from them and accepts text that is not one of them"
+      run :=
+        pure <|
+          match choiceAfter "C-t - b", choiceAfter "C-t - b m a C-n C-y x",
+            choiceAfter "C-t - b o t h e r C-y x" with
+          | some asking, some picked, some typed =>
+            (offered asking).map (·.1) == some #["main", "topic"] &&
+              picked.loop.state.echo == "recorded [--branch=main] in 0" &&
+              typed.loop.state.echo == "recorded [--branch=other] in 0"
+          | _, _, _ => false },
+    { name :=
+        "a choice with no more candidates than the menu's cycle limit cycles on its key and one with more is read with completion; a choice forced to complete is read with completion whatever its size"
+      run :=
+        pure <|
+          match choiceAfter "C-t - k", choiceAfter "C-t - l", choiceAfter "C-t - f" with
+          | some cycled, some long, some forced =>
+            cycleLimit == 3 && cycled.loop.state.prompt.isNone &&
+              floatText cycled ==
+                some
+                  (render choiceTestTransient { arguments := #["--short=a"] } (columnsOf cycled)) &&
+              long.loop.state.prompt.isSome &&
+              (offered forced).map (·.1) == some #["one", "two"]
+          | _, _, _ => false },
+    { name := "a choice with no candidates says so and changes nothing"
+      run :=
+        pure <|
+          match choiceAfter "C-t - e" with
+          | some driver =>
+            driver.loop.state.echo ==
+                s!"{infixName}: An empty choice has no values to choose from" &&
+              driver.loop.state.prompt.isNone &&
+              (recordOf driver).open?.map (·.chosen) == some {} &&
+              floatText driver == some (render choiceTestTransient {} (columnsOf driver))
+          | none => false },
+    { name := "a choice's value is remembered like an option's"
+      run :=
+        pure <|
+          match choiceAfter "C-t - k - k x C-t" with
+          | some driver =>
+            floatText driver ==
+              some (render choiceTestTransient { arguments := #["--short=b"] } (columnsOf driver))
+          | none => false }]
 
 end TransientMenuTest

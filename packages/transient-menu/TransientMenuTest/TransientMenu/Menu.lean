@@ -52,6 +52,18 @@ def labelled : Transient :=
                 labels := #[{ value := "v", text := "the words" }]
                 placeholder := some "nothing typed" } } }
 
+/-- An option `- c` (`--c=`) of the candidates `v` and `w`, with the words
+`the words` for `v` and the placeholder `nothing typed`. -/
+def offeringOption : Infix :=
+  { key := "- c", description := "Offering", argument := "--c=", kind := .option
+    candidates := #["v", "w"], labels := #[{ value := "v", text := "the words" }]
+    placeholder := some "nothing typed" }
+
+/-- A transient whose one infix is `declared`. -/
+def holding (declared : Infix) : Transient :=
+  { name := "holding", title := "Holding",
+    groups := #[{ title := "Arguments", infixes := #[declared] }] }
+
 /-- `labelled` with its switch also given the words `switch words` for
 the value `--switch` and the placeholder `switch placeholder`, neither of
 which a switch shows. -/
@@ -272,6 +284,20 @@ def menuChecks : List Check :=
               (faced (draw labelledSwitch on columns) "transient.argument").contains "--switch" &&
               !(faced (draw labelledSwitch on columns) "transient.inactive-argument").contains
                   "--switch" &&
-              faced (draw labelledSwitch on columns) "transient.value" == [] }]
+              faced (draw labelledSwitch on columns) "transient.value" == [] },
+    { name :=
+        "a choice's row reads as an option's: --choice=<value> set, its words for a labelled value, its placeholder or --choice= unset, in the same faces"
+      run :=
+        pure <|
+          let bare : Infix := { offeringOption with placeholder := none }
+          [offeringOption, bare].all fun option =>
+            let choice : Infix := { option with kind := .choice }
+            let t := holding choice
+            let states : List Chosen := [{}, ({} : Chosen).set t 0 "v", ({} : Chosen).set t 0 "w"]
+            (({} : Chosen).set t 0 "w").arguments == #["--c=w"] &&
+              states.all fun chosen =>
+                infixRow t chosen 0 choice == infixRow (holding option) chosen 0 option &&
+                  argumentPieces t chosen 0 choice ==
+                    argumentPieces (holding option) chosen 0 option }]
 
 end TransientMenuTest

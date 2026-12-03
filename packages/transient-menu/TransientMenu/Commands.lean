@@ -483,6 +483,10 @@ def optionCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn optionName call | return
   let [.str answer, .str key] := call.arguments | return
   let some index := t.infixes.findIdx? (·.key == key) | return
+  let some declared := t.infixes[index]? | return
+  unless declared.accepts answer do
+    message s!"{optionName}: {answer} is not one of {declared.description}'s values"
+    return
   let chosen := opened.chosen.set t index answer
   redraw t chosen opened.columns opened.buffer opened.float
   keep { record with open? := some { opened with chosen } }
