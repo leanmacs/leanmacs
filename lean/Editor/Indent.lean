@@ -123,6 +123,16 @@ with whitespace, the blanks either side of the bar on its row and the line
 ending go, replaced by the line ending and the whitespace, as Vim's
 `open_line` truncates the spaces left at the split under `autoindent`.
 
+## `TAB` (`Indent.tabInsertion`)
+
+What insert state's `TAB` inserts follows the buffer's indent unit: a tab
+character for `.tab`, and for `.spaces n` the spaces from the bar's column
+up to the next multiple of `n` (Vim's `expandtab` with `softtabstop` equal
+to `shiftwidth`, Emacs's `tab-to-tab-stop` with `indent-tabs-mode` nil).
+The bar's column counts each character before it on its line as one
+column and a tab up to the next multiple of the buffer's tab width
+(`columnsOf`).
+
 ## Known limits
 
 - An `ERROR` that holds a bare `{` and its bare `}` counts the `{` for the
@@ -138,8 +148,8 @@ ending go, replaced by the line ending and the whitespace, as Vim's
 
 Pinned by `ModelTest.indentRuleChecks` (the rule, pure),
 `ModelTest.indentOpeningChecks` (the opening rule and the widening, pure),
-`ModelTest.indentEditChecks` (whitespace, re-indent, new line and break,
-pure), `ModelTest.indentLevelChecks` (the primitives, on the editor's
+`ModelTest.indentEditChecks` (whitespace, re-indent, new line, break and
+`TAB`'s insertion, pure), `ModelTest.indentLevelChecks` (the primitives, on the editor's
 models) and, real-only, by `ContractTest`'s checks of the Rust fixture
 `tests/syntax/rust/indent.rs`, whose levels are its own indentation, of
 the levels of Rust texts with unclosed brackets, mid-function and at the
@@ -268,6 +278,25 @@ def whitespace (unit : Language.IndentUnit) (level : Nat) : String :=
   match unit with
   | .spaces count => String.ofList (List.replicate (level * count) ' ')
   | .tab => String.ofList (List.replicate level '\t')
+
+/-- The columns `before`, the text of a line before a position, reaches to:
+each character one column, and a tab up to the next multiple of
+`tabWidth` (taken as at least 1). -/
+def columnsOf (tabWidth : Nat) (before : String) : Nat :=
+  let width := max 1 tabWidth
+  before.foldl
+    (fun column char => if char == '\t' then column + (width - column % width) else column + 1) 0
+
+/-- What `TAB` inserts at a position whose line's text before it is `before`
+("`TAB`", in the module docs): with a tab unit, one tab; with `.spaces n`
+(`n` taken as at least 1), the spaces from the position's column
+(`columnsOf`) up to the next multiple of `n`. -/
+def tabInsertion (unit : Language.IndentUnit) (tabWidth : Nat) (before : String) : String :=
+  match unit with
+  | .tab => "\t"
+  | .spaces count =>
+    let count := max 1 count
+    String.ofList (List.replicate (count - columnsOf tabWidth before % count) ' ')
 
 /-- A row as the re-indent reads it: where it starts, where its first
 non-blank is (where its content ends on a blank row), where its content

@@ -217,7 +217,18 @@ def reindentRow (start : Nat) (leading : String) (content : Nat) (level : Option
 /-- The checks of the indent decisions as edits (`Indent.whitespace`,
 `Indent.reindent`, `Indent.newLine`, `Indent.breakAt`), pure. -/
 def indentEditChecks : List Check :=
-  [{  name := "a level is that many units: spaces times the count, or tabs, and level 0 is nothing"
+  [{  name :=
+        "TAB inserts a tab for a tab unit, and for spaces the spaces up to the next multiple of the unit from the bar's column, a tab before the bar counted to the next multiple of the tab width"
+      run :=
+        pure
+          (Indent.tabInsertion .tab 4 "ab" == "\t" &&
+            Indent.tabInsertion (.spaces 2) 8 "" == "  " &&
+            Indent.tabInsertion (.spaces 2) 8 "a" == " " &&
+            Indent.tabInsertion (.spaces 2) 8 "ab" == "  " &&
+            Indent.tabInsertion (.spaces 4) 2 "\t" == "  " &&
+            Indent.tabInsertion (.spaces 4) 8 "\t" == "    " &&
+            Indent.tabInsertion (.spaces 0) 8 "a" == " ") },
+    { name := "a level is that many units: spaces times the count, or tabs, and level 0 is nothing"
       run :=
         pure
           (Indent.whitespace (.spaces 4) 2 == "        " && Indent.whitespace .tab 2 == "\t\t" &&

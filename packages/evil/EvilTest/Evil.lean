@@ -330,10 +330,13 @@ def insertEnterRows : List (String × String × String) :=
   [("i RET <Escape>", "ab|c", "ab\n|c"), ("A RET x <Escape>", "a|b", "ab\n|x"),
     ("i RET <Escape>", "  a|b", "  a\n|b")]
 
-/-- The rows of the oracle table for `TAB` in insert state: a tab character
-at the bar, Vim 9.1's default under `noexpandtab` and `softtabstop=0`. -/
+/-- The rows of the oracle table for `TAB` in insert state under the
+kit's indentation (`evilIndentation`, four spaces): the spaces from the
+bar's column to the next multiple of four, Vim 9.1 under `expandtab` with
+`softtabstop=4`. -/
 def insertTabRows : List (String × String × String) :=
-  [("i TAB <Escape>", "a|b", "a|\tb"), ("i TAB x <Escape>", "|a", "\t|xa")]
+  [("i TAB <Escape>", "a|b", "a  | b"), ("i TAB x <Escape>", "|a", "    |xa"),
+    ("i TAB x <Escape>", "\t|a", "\t    |xa")]
 
 /-- The rows of the oracle table for `<ArrowLeft>` and `<ArrowRight>` in
 insert state: one cell left or right, and no further than the line's start
@@ -511,10 +514,19 @@ def evilInsertChecks : List Check :=
               evilText (evilUndone typed) == some "ab"
         return rows && crlf && step },
     { name :=
-        "TAB in insert state inserts a tab character at the bar, and is one step of the history with the text typed around it"
+        "TAB in insert state inserts the spaces from the bar's column to the next multiple of the buffer's indent unit, a tab before it counted to the next multiple of the tab width, and is one step of the history with the text typed around it"
       run := do
         let rows ← evilRows insertTabRows
-        return rows && arrowStep "a|b" "i x TAB y <Escape>" "ax\tyb" "" false },
+        return rows && arrowStep "a|b" "i x TAB y <Escape>" "ax  yb" "" false },
+    { name :=
+        "TAB in insert state follows the buffer's language's indent unit: two spaces pad to the next multiple of two, and a tab unit inserts a tab character"
+      run :=
+        let tabbed := #[{ modelJsonIndented with indentUnit := some .tab }]
+        pure <|
+          (indentEdited "a|b" "i TAB <Escape>").map (·.shown) == some "a| b" &&
+            (indentEdited "|ab" "i TAB <Escape>").map (·.shown) == some " | ab" &&
+            (indentEdited "a|b" "i TAB <Escape>" (config := tabbed)).map (·.shown) ==
+              some "a|\tb" },
     { name :=
         "<ArrowLeft> and <ArrowRight> in insert state move the bar one cell, and stop at the line's start and where its content ends: neither wraps"
       run := evilRows insertSideRows },

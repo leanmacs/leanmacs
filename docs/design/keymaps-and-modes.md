@@ -1646,7 +1646,8 @@ for). Typed text is no edit, so the change alone would not hold it.
   command has run to its end the loop tells the scheme each as a committed
   text (`Loop.ranInto`), on both its states, so it is added as typed text
   is; a command that does not run to its end tells nothing. `RET` and
-  `TAB` say a line feed and a tab when they typed one, and a preview of
+  `TAB` say a line feed and what `TAB` inserted (a tab, or the spaces to
+  the next stop of the buffer's indent unit) when they typed it, and a preview of
   completion at point says backspaces for the region and the candidate's
   text, so `.` after `a h e C-n C-n RET <Escape>` inserts what that insert
   left, as Vim's redo buffer holds a completion ("Completion at point").
@@ -2361,7 +2362,7 @@ options:
 | `<Backspace>` | `insert-delete-backward` | Deletes the character before the bar; a carriage return and line feed, or a character of several bytes, goes whole. At a line's start it joins the line to the one above, and it deletes past where the insert began: `i_<BS>` under `backspace=indent,eol,start`, Vim 9.1's default. At the text's start it deletes nothing |
 | `C-w` | `insert-delete-word-backward` | "Delete the word before the cursor" (`i_CTRL-W`): from the later of the line's start and the start of the word before the bar (`previousWordStart .word`) to the bar, so the blanks before the bar and the word before them go, as Vim's `ins_bs` with `BACKSPACE_WORD` does; a run of punctuation is a word; blanks back to the line's start go when no word is before them on the line. At a line's start it joins the line to the one above, as `<Backspace>` does there (`backspace=eol`); at the text's start it deletes nothing |
 | `RET` | `at-point-return`, which with no session runs `insert-newline` | Breaks the line at the bar with the buffer's own line ending, as `o` and `O` read it, and starts the new row at its indent level ("Indenting a new line", below): the blanks either side of the bar are replaced, so the row left keeps no trailing blanks and the rest starts at its level, and the bar goes after the indent. With no syntax tree or no indents query it inserts the line ending alone, as before indenting; a text not parsed yet gets the row's own indent. With several ranges it breaks the line at each (`Target.insertLineBreak`), with no indent |
-| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts a tab character: Vim's defaults `noexpandtab` and `softtabstop=0` |
+| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts the buffer's indent unit (`Target.indentation`, `Indent.tabInsertion`): a tab character for a tab unit, Vim's `noexpandtab`; for `.spaces n` the spaces from the bar's column to the next multiple of `n`, Vim's `expandtab` with `softtabstop` equal to `shiftwidth`, a tab before the bar counted to the next multiple of the buffer's tab width. `insert-tab` says what it inserted (`retype`); `at-point-tab` adds nothing of its own |
 | `C-SPC`, `C-n`, `C-p` | `at-point-complete`, `at-point-next`, `at-point-previous` | Ask for completion at point ("Completion at point"); with a session open, `C-n` and `C-p` move its choice down and up |
 | `S-TAB` | `at-point-backtab` | With a session open, moves its choice up; nothing otherwise |
 | `C-g` | `at-point-quit` | Closes the session, leaving the region as it is; with none, runs `keyboard-quit` as `C-g` does in normal state |
@@ -2400,7 +2401,7 @@ options:
   their bindings, `Command.typed`: the backspace character and Vim's
   `CTRL-W` character U+0017 (`Vim.wordDeleteTyped`); `RET` and `TAB` by
   what their commands say they typed, `EditorState.retyped`: a line feed
-  and a tab, only when they typed one), and `.` runs them again, so it makes the session's
+  and the tab or spaces `TAB` inserted, only when they typed them), and `.` runs them again, so it makes the session's
   result: after `i x <BS> y <Esc>` it inserts `y`, a `<Backspace>` past
   where the insert began deletes there too, `C-w` deletes the word before
   the bar, and `RET` is replayed by `RET`'s command (`Evil.newline`), so it

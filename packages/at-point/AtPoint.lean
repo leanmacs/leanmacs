@@ -18,7 +18,7 @@ the operations of the core's `lean/Editor/Api.lean`, "Completion at point".
 | `at-point-complete` | Nothing | `completeAtPoint .key`; says `nothing to complete at point` when nothing answers |
 | `at-point-next` | `previewAtPoint .next` | As `at-point-complete` |
 | `at-point-previous` | `previewAtPoint .previous` | As `at-point-complete` |
-| `at-point-tab` | `previewAtPoint .next` | Runs `insert-tab` by name, then says it typed a tab |
+| `at-point-tab` | `previewAtPoint .next` | Runs `insert-tab` by name, which says what it typed |
 | `at-point-backtab` | `previewAtPoint .previous` | Nothing |
 | `at-point-return` | `acceptAtPoint` when a candidate is chosen; otherwise `endAtPoint`, then as with none | Runs `insert-newline` by name, then says it typed a line feed |
 | `at-point-quit` | `quitAtPoint` | Runs `keyboard-quit` by name, as `C-g` does in normal state |
@@ -35,7 +35,10 @@ core's `Completion.AtPoint.noCompletions`.
 
 `insert-tab` and `insert-newline` run by name, so config's commands of those
 names stay reachable from `TAB` and `RET`. What they type reaches the last
-change's recording through `retype`, and only when they ran.
+change's recording through `retype`, and only when they ran: `insert-tab`
+says what it typed itself, since what it types (the buffer's indent unit,
+padded to a stop) is its own to know (`evil-api`), and `at-point-return`
+says it typed a line feed after `insert-newline` ran.
 
 ## Where an addition goes
 
@@ -132,12 +135,12 @@ def stepOrAsk (step : Candidates.Step) (call : Call) : EditorM Unit := do
     ask .key
 
 /-- `at-point-tab`: moves the choice down, or with no session runs
-`insert-tab` and says it typed a tab. -/
+`insert-tab`, which says what it typed. -/
 def tab (call : Call) : EditorM Unit := do
   if (← sessionOf call).isSome then
     discard <| previewAtPoint .next
-  else if ← runCommand EvilApi.insertTabName call then
-    retype call.target.window.id "\t"
+  else
+    discard <| runCommand EvilApi.insertTabName call
 
 /-- `at-point-backtab`: moves the choice up; nothing with no session. -/
 def backtab (call : Call) : EditorM Unit := do

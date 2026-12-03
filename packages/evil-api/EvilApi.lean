@@ -12,7 +12,10 @@ constant, never the text ("Reaches by name"):
 
 - completion at point (`packages/at-point/AtPoint.lean`) runs
   `insert-newline` and `insert-tab` when its `RET` and `TAB` find no
-  session open, and names `insertNewlineName` and `insertTabName`;
+  session open, and names `insertNewlineName` and `insertTabName`.
+  `insert-tab` says what it typed (`retype`), which at-point does not, so
+  the last change's recording gets exactly what it inserted: the buffer's
+  indent unit, a tab or spaces padded to a stop;
 - the Edit menu's Undo and Redo, and `s-z` and `s-Z`
   (`packages/menu/Menu/Compiled.lean`), run `undo` and `redo`: the default
   package `menu` requires this package and names `undoName` and
@@ -53,8 +56,9 @@ typing is text, is registered under. -/
 def insertNewlineName : String :=
   "insert-newline"
 
-/-- The name the command that types a tab at the selections, where typing
-is text, is registered under. -/
+/-- The name the command that types the buffer's indent unit at the
+selections, where typing is text, is registered under: a tab, or spaces to
+the next stop. It says what it typed at the primary range (`retype`). -/
 def insertTabName : String :=
   "insert-tab"
 

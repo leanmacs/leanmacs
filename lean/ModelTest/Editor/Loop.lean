@@ -916,7 +916,35 @@ def commitChecks : List Check :=
             told.loop.input.2 == [(⟨0⟩, "zz")] && refused.loop.input.2 == [(⟨0⟩, "zz")] &&
               told.loop.state.retyped.isEmpty &&
               refused.loop.state.retyped.isEmpty &&
-              refused.loop.state.echo.startsWith "refusing: refused: " }]
+              refused.loop.state.echo.startsWith "refusing: refused: " },
+    { name :=
+        "with no session open the kit's at-point-tab runs insert-tab by name and tells the scheme only what insert-tab says it typed: two spaces, once, and no tab of its own"
+      run :=
+        pure <|
+          let handed : Loop.Keys (telling true) :=
+            {
+              command? := fun name =>
+                if name == "insert-tab" then
+                  some fun call => do
+                    call.target.insertAtSelections "  "
+                    retype call.target.window.id "  "
+                    return none
+                else
+                  match Test.AtPoint.package.registered.commands.find? (·.name == name) with
+                  | some { action := .call run, .. } =>
+                    some fun call => do
+                      run call
+                      return none
+                  | _ => none }
+          match
+            (Loop.Driver.over handed (fun _ => none) (EditorState.initial ⟨640, 480⟩)
+                editorModel).toOption with
+          | none => false
+          | some driver =>
+            let tabbed :=
+              (driver.stepped
+                  (driver.loop.invoke driver.handed { command := Test.AtPoint.tabName })).1
+            tabbed.loop.input.2 == [(⟨0⟩, "  ")] && tabbed.model.texts.contents == #["  "] }]
 
 /-- The pending keys each scene of a run showed; none of them when the run
 was refused. -/
@@ -7194,7 +7222,10 @@ def atPointKeys : Loop.Keys switching :=
   let commands : List (String × Dispatched) :=
     editingDispatched ++
       [("insert-newline", ran fun call => call.target.insertLineBreak),
-        ("insert-tab", ran fun call => call.target.insertAtSelections "\t"),
+        ("insert-tab",
+          ran fun call => do
+            call.target.insertAtSelections "\t"
+            retype call.target.window.id "\t"),
         ("keyboard-quit", ran fun _ => pure ())]
   { maps := fun _ _ =>
       [Keymap.ofList
