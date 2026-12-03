@@ -16,8 +16,16 @@ empty; an empty `publishDiagnostics` before the one holding the error,
 whose diagnostic carries Lean's extra `fullRange`; the unasked
 `workspace/inlayHint/refresh` and `workspace/semanticTokens/refresh`
 requests with numeric ids; a hover answered with markdown
-`MarkupContent`; `shutdown` answered `null`. No recording is in the
-repository, verbatim or scrubbed. The shapes that probe did not show (a
+`MarkupContent`; `shutdown` answered `null`. A second probe of the same
+server on 2026-12-03 saw completion: the `initialize` result's
+`completionProvider` `{"resolveProvider": true, "triggerCharacters":
+["."]}`; `textDocument/completion` answered with a `CompletionList`,
+`isIncomplete` `false`, whose items hold only `label`, `kind` (3 for a
+function, 23 for a theorem) and `data`, an array of the document's URI,
+the position and an identifier; and `completionItem/resolve` of an item
+answered with the same item plus `detail`, its type, and `documentation`,
+markdown `MarkupContent`. No recording is in the repository, verbatim or
+scrubbed. The shapes that probe did not show (a
 `workspace/configuration` request, `window/workDoneProgress/create` and
 `$/progress`, a request no client knows, a cancelled hover's
 `RequestCancelled` error, a crash) follow the protocol's specification,
@@ -25,7 +33,10 @@ repository, verbatim or scrubbed. The shapes that probe did not show (a
 
 Every value is a placeholder written for these files: the root
 `/work/example`, its documents `Main.lean` (`def x : Nat := "a"`, one type
-error at 0:15-0:18) and `Other.lean`, the diagnostic's message
+error at 0:15-0:18), `Other.lean` and `Complete.lean` (`def y :=
+Array.fo`, completed at 0:17, its items `foldl`, `forM` and `foldlM_eq`,
+each `data` ending in an identifier named `example.<label>`, and
+`foldl`'s detail `Nat -> Nat` and documentation), the diagnostic's message
 `type mismatch`, the hover's answer `x : Nat` at 0:4-0:5, the progress
 token `example-token`, and the configuration sections, log line and
 request ids named `example`.
@@ -38,7 +49,9 @@ One JSON object a line, in one of these shapes:
   `start` (`root`, `language`), `open` (`path`, `version`, `text`),
   `change` (`path`, `version`, and `changes`, the change list's text as
   `Lsp.Codec.changesText` writes it), `save` and `close` (`path`), `hover`
-  (`path`, `line`, `character`), `end` and `next` (no argument). With
+  (`path`, `line`, `character`), `complete` (`ticket`, `path`, `line`,
+  `character`), `resolve` (`ticket`, `completion`, `index`), `end` and
+  `next` (no argument). With
   `"refused": true` beside it, the order must be refused at its start.
 - `{"client": <message>}`: the next message the crate must have written,
   compared as a JSON value, whole. The crate's request ids are its own,
@@ -92,6 +105,22 @@ fixture puts its `next` after the lines it wants batched.
   `didClose`; the document's later diagnostics, the hover's answer and its
   progress are dropped. The batch holds no event of `Main.lean`, its state
   `checking` then `checked`.
+- `completion.jsonl`: `Complete.lean` open, a completion (ticket 1, id 1)
+  at 0:17, its params the document and the position alone, answered with
+  Lean's three items: one completion event, its items in the server's
+  order, each its label as its text.
+- `completion-withdrawn.jsonl`: a second completion (ticket 2) before the
+  first is answered: `$/cancelRequest` of 1, then the completion (id 2);
+  the server answers 1 with `RequestCancelled` and 2 with the items. One
+  completion event, the second's.
+- `resolve.jsonl`: the completion answered and taken by a `next`, then a
+  resolve (ticket 2) of its item 0, `foldl`: `completionItem/resolve` with
+  the item exactly as it came, answered with its detail and markdown
+  documentation. One resolved event, with that documentation.
+- `close-completion.jsonl`: a completion outstanding when its document is
+  closed: its `$/cancelRequest` before `didClose`, and its late answer
+  dropped. The batch holds no completion event, its state `checking` then
+  `checked`.
 - `crash.jsonl`: the server exits 1 with a hover outstanding: the last
   event is `stopped how=exited code=1`, and a later `next` is refused.
 

@@ -113,6 +113,80 @@ fn hover_at(path: &str) -> Order {
     }
 }
 
+/// A completion, as the ticket `ticket`, at 0:17 of `path`.
+fn complete_at(ticket: u64, path: &str) -> Order {
+    Order::Complete {
+        ticket,
+        path: path.into(),
+        position: Position {
+            line: 0,
+            character: 17,
+        },
+    }
+}
+
+/// A resolve, as the ticket `ticket`, of the item `index` of the completion
+/// `completion`.
+const fn resolve(ticket: u64, completion: u64, index: u64) -> Order {
+    Order::Resolve {
+        ticket,
+        completion,
+        index,
+    }
+}
+
+/// Lean's item `foldl`, as it answers a completion.
+fn foldl() -> Value {
+    json!({"label": "foldl", "kind": 3, "data": ["file:///work/example/Main.lean", 0, 17, 0, "example.foldl"]})
+}
+
+/// Lean's item `forM`, as it answers a completion.
+fn for_m() -> Value {
+    json!({"label": "forM", "kind": 3, "data": ["file:///work/example/Main.lean", 0, 17, 0, "example.forM"]})
+}
+
+/// The server's answer to the request `id`: Lean's two items, `foldl` and
+/// `forM`.
+fn two_items(id: u64) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": {"isIncomplete": false, "items": [foldl(), for_m()]}})
+}
+
+/// Lean's two items as plain ones.
+fn plain_two_items() -> Vec<crate::reply::Item> {
+    ["foldl", "forM"]
+        .into_iter()
+        .map(|label| crate::reply::Item {
+            label: label.into(),
+            kind: Some(3),
+            detail: None,
+            documentation: None,
+            text: label.into(),
+            edit: None,
+        })
+        .collect()
+}
+
+/// The completion event of the ticket `ticket` with `items`.
+const fn completion_of(ticket: u64, items: Vec<crate::reply::Item>) -> Event {
+    Event::Completion {
+        ticket,
+        encoding: Encoding::Utf16,
+        incomplete: false,
+        items,
+    }
+}
+
+/// `session` with a completion of the ticket 5 asked (id 1), answered with
+/// Lean's two items and taken by a `next`: its writes and readies taken.
+fn completed(mut session: Session) -> Session {
+    session.order(20, complete_at(5, MAIN));
+    written(&mut session);
+    send(&mut session, &two_items(1));
+    assert_eq!(session.take_events(), [completion_of(5, plain_two_items())]);
+    session.take_ready();
+    session
+}
+
 #[test]
 fn start_writes_initialize_and_its_response_writes_initialized_and_readies_started() {
     let mut session = Session::start(START, ROOT, "lean").expect("an absolute root");
@@ -738,4 +812,319 @@ fn work_done_progress_begin_and_end_give_checking_then_checked() {
             Event::State(Progress::Checked)
         ]
     );
+}
+
+#[test]
+fn a_completion_asks_at_once_with_two_members_in_a_fixed_order_and_its_answer_is_its_ticket_s_event()
+ {
+    let mut session = opened(started());
+    session.order(20, complete_at(5, MAIN));
+    assert_eq!(session.take_ready(), [(20, Reply::Asked(1))]);
+    let outgoing = session.take_outgoing();
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&outgoing[0].body),
+        r#"{"jsonrpc":"2.0","id":1,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///work/example/Main.lean"},"position":{"line":0,"character":17}}}"#
+    );
+    assert_eq!(outgoing[0].then, None);
+    send(&mut session, &two_items(1));
+    assert_eq!(session.take_events(), [completion_of(5, plain_two_items())]);
+}
+
+#[test]
+fn a_completion_of_a_document_not_open_is_refused() {
+    let mut session = opened(started());
+    session.order(20, complete_at(5, "/work/example/Other.lean"));
+    assert_eq!(
+        refusal(&session.take_ready(), 20).as_deref(),
+        Some("/work/example/Other.lean is not open")
+    );
+    assert_eq!(written(&mut session).0, Vec::<Value>::new());
+}
+
+#[test]
+fn a_second_completion_cancels_the_first_before_its_request_and_only_the_second_is_answered() {
+    let mut session = opened(started());
+    session.order(20, complete_at(5, MAIN));
+    written(&mut session);
+    session.order(21, complete_at(6, MAIN));
+    assert_eq!(
+        session.take_ready(),
+        [(20, Reply::Asked(1)), (21, Reply::Asked(2))]
+    );
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        messages[0],
+        json!({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 1}})
+    );
+    assert_eq!(messages[1]["method"], json!("textDocument/completion"));
+    assert_eq!(messages[1]["id"], json!(2));
+    assert_eq!(messages.len(), 2);
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32800, "message": "cancelled"}}),
+    );
+    send(&mut session, &two_items(2));
+    assert_eq!(session.take_events(), [completion_of(6, plain_two_items())]);
+}
+
+#[test]
+fn a_completion_whose_answer_is_queued_and_not_taken_is_withdrawn_by_the_next_completion() {
+    let mut session = opened(started());
+    session.order(20, complete_at(5, MAIN));
+    written(&mut session);
+    send(&mut session, &two_items(1));
+    session.order(21, complete_at(6, MAIN));
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        methods(&messages),
+        ["$/cancelRequest", "textDocument/completion"]
+    );
+    assert_eq!(messages[0]["params"], json!({"id": 1}));
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 2, "result": []}),
+    );
+    assert_eq!(
+        session.take_events(),
+        [completion_of(6, Vec::new())],
+        "the first's queued answer removed"
+    );
+}
+
+#[test]
+fn a_completion_does_not_withdraw_a_hover_and_a_hover_does_not_withdraw_a_completion() {
+    let mut session = opened(started());
+    session.order(20, hover_at(MAIN));
+    session.order(21, complete_at(5, MAIN));
+    session.order(22, hover_at(MAIN));
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        methods(&messages),
+        [
+            "textDocument/hover",
+            "textDocument/completion",
+            "$/cancelRequest",
+            "textDocument/hover"
+        ]
+    );
+    assert_eq!(messages[2]["params"], json!({"id": 1}), "the hover's");
+}
+
+#[test]
+fn a_resolve_with_no_completion_taken_of_another_completion_or_past_its_items_is_refused() {
+    let mut session = opened(started());
+    session.order(30, resolve(7, 5, 0));
+    session.order(20, complete_at(5, MAIN));
+    written(&mut session);
+    send(&mut session, &two_items(1));
+    session.order(31, resolve(7, 5, 0));
+    let ready = session.take_ready();
+    assert_eq!(
+        refusal(&ready, 30).as_deref(),
+        Some("no completion item 0 of 5 to resolve")
+    );
+    assert!(
+        refusal(&ready, 31).is_some(),
+        "its answer is queued, not yet handed to Lean: {ready:?}"
+    );
+    session.take_events();
+    session.order(32, resolve(7, 4, 0));
+    session.order(33, resolve(7, 5, 2));
+    let ready = session.take_ready();
+    assert_eq!(
+        refusal(&ready, 32).as_deref(),
+        Some("no completion item 0 of 4 to resolve")
+    );
+    assert_eq!(
+        refusal(&ready, 33).as_deref(),
+        Some("no completion item 2 of 5 to resolve")
+    );
+    assert_eq!(written(&mut session).0, Vec::<Value>::new());
+}
+
+#[test]
+fn a_resolve_of_a_taken_completion_s_item_sends_the_raw_item_back_and_its_answer_is_its_ticket_s_event()
+ {
+    let mut session = completed(opened(started()));
+    session.order(30, resolve(7, 5, 1));
+    assert_eq!(session.take_ready(), [(30, Reply::Asked(2))]);
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        messages,
+        [json!({"jsonrpc": "2.0", "id": 2, "method": "completionItem/resolve", "params": for_m()})]
+    );
+    let mut answer = for_m();
+    answer["detail"] = json!("Nat -> Nat");
+    answer["documentation"] = json!({"kind": "markdown", "value": "Runs *each*."});
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 2, "result": answer}),
+    );
+    assert_eq!(
+        session.take_events(),
+        [Event::Resolved {
+            ticket: 7,
+            documentation: Some(crate::reply::Documentation {
+                format: crate::reply::Format::Markdown,
+                text: "Runs *each*.".into(),
+            }),
+        }]
+    );
+    session.order(31, resolve(8, 5, 0));
+    assert_eq!(
+        session.take_ready(),
+        [(31, Reply::Asked(3))],
+        "the items stay resolvable"
+    );
+}
+
+#[test]
+fn a_second_resolve_cancels_the_first_outstanding_or_queued() {
+    let mut session = completed(opened(started()));
+    session.order(30, resolve(7, 5, 0));
+    session.order(31, resolve(8, 5, 1));
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        methods(&messages),
+        [
+            "completionItem/resolve",
+            "$/cancelRequest",
+            "completionItem/resolve"
+        ]
+    );
+    assert_eq!(messages[1]["params"], json!({"id": 2}));
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32800, "message": "cancelled"}}),
+    );
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 3, "result": for_m()}),
+    );
+    session.order(32, resolve(9, 5, 0));
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        methods(&messages),
+        ["$/cancelRequest", "completionItem/resolve"]
+    );
+    assert_eq!(
+        messages[0]["params"],
+        json!({"id": 3}),
+        "the queued answer's"
+    );
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 4, "result": foldl()}),
+    );
+    assert_eq!(
+        session.take_events(),
+        [Event::Resolved {
+            ticket: 9,
+            documentation: None,
+        }]
+    );
+}
+
+#[test]
+fn a_live_completion_or_resolve_answered_with_an_error_is_an_empty_answer() {
+    let mut session = completed(opened(started()));
+    session.order(30, resolve(7, 5, 0));
+    written(&mut session);
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32603, "message": "internal"}}),
+    );
+    session.order(21, complete_at(6, MAIN));
+    written(&mut session);
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32603, "message": "internal"}}),
+    );
+    assert_eq!(
+        session.take_events(),
+        [
+            Event::Resolved {
+                ticket: 7,
+                documentation: None,
+            },
+            completion_of(6, Vec::new()),
+        ]
+    );
+    session.order(31, resolve(8, 6, 0));
+    assert!(
+        refusal(&session.take_ready(), 31).is_some(),
+        "an empty answer leaves nothing to resolve"
+    );
+}
+
+#[test]
+fn a_close_cancels_its_hovers_completions_and_resolves_lowest_first_and_drops_its_resolvable_items()
+{
+    let mut session = completed(opened(started()));
+    session.order(30, hover_at(MAIN));
+    session.order(31, resolve(7, 5, 0));
+    session.order(32, complete_at(6, MAIN));
+    written(&mut session);
+    session.take_ready();
+    session.order(33, Order::Close { path: MAIN.into() });
+    let (messages, _) = written(&mut session);
+    assert_eq!(
+        methods(&messages),
+        [
+            "$/cancelRequest",
+            "$/cancelRequest",
+            "$/cancelRequest",
+            "textDocument/didClose"
+        ]
+    );
+    assert_eq!(
+        messages[..3]
+            .iter()
+            .map(|message| message["params"]["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!(2), json!(3), json!(4)]
+    );
+    send(
+        &mut session,
+        &json!({"jsonrpc": "2.0", "id": 3, "result": foldl()}),
+    );
+    send(&mut session, &two_items(4));
+    assert_eq!(
+        session.take_events(),
+        [Event::State(Progress::Checked)],
+        "no answer of the closed document's requests"
+    );
+    session.order(
+        34,
+        Order::Open {
+            path: MAIN.into(),
+            version: 2,
+            text: String::new(),
+        },
+    );
+    session.order(35, resolve(8, 5, 0));
+    assert!(
+        refusal(&session.take_ready(), 35).is_some(),
+        "the closed document's items are dropped"
+    );
+}
+
+#[test]
+fn a_close_of_another_document_keeps_the_resolvable_items() {
+    let mut session = completed(opened(started()));
+    let other = "/work/example/Other.lean";
+    session.order(
+        30,
+        Order::Open {
+            path: other.into(),
+            version: 1,
+            text: String::new(),
+        },
+    );
+    session.order(31, Order::Close { path: other.into() });
+    written(&mut session);
+    session.take_ready();
+    session.order(32, resolve(7, 5, 0));
+    assert_eq!(session.take_ready(), [(32, Reply::Asked(2))]);
 }

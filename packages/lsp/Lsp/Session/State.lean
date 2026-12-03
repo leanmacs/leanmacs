@@ -30,7 +30,9 @@ side (`Lsp/Session.lean`) calls and the model tests hold
   its revision and a snapshot of the text then (`Sent`), oldest first, at
   most `sentBound`.
 - **Its outbox** (`Order`): the notices, the hovers asked (each by the
-  ticket `Lsp/Hover.lean` keeps for it) and the end not yet handed to the
+  ticket `Lsp/Hover.lean` keeps for it), the completions and resolves asked
+  (each by the ticket `Lsp/Completion.lean` keeps for it) and the end not
+  yet handed to the
   sender, and whether a send is in flight. One send at a time hands its
   orders over in order (`toSend`, `sent`), so versions reach the service in
   order, and a close goes before the end.
@@ -124,6 +126,14 @@ inductive Order where
   for it (`Lsp/Hover.lean`): the sender asks it and hands the ticket back
   with the hover's number. -/
   | hover (ticket : Nat) (path : String) (position : Position)
+  /-- A completion of the document `path` at `position`, by the ticket lsp
+  keeps for it (`Lsp/Completion.lean`), which its answer event carries
+  back. -/
+  | complete (ticket : Nat) (path : String) (position : Position)
+  /-- A resolve of the item `index` of the completion answered with the
+  ticket `completion`, by the ticket lsp keeps for it, which its answer
+  event carries back. -/
+  | resolve (ticket : Nat) (completion : Nat) (index : Nat)
   /-- The session's end. -/
   | «end»
   deriving DecidableEq, Repr, Inhabited
@@ -414,11 +424,15 @@ def Document.reported (document : Document) (version : Option Nat) :
       (document.sent.extract 0 index).map (·.snapshot))
 
 /-- An order as arguments: `notice` and the notice (`Arguments.notice`),
-`hover` and its ticket, path, line and character, or `end`. -/
+`hover` or `complete` and its ticket, path, line and character, `resolve`
+and its ticket, completion and index, or `end`. -/
 def Order.toArguments : Order → List Editor.Argument
   | .notice held => .str "notice" :: Arguments.notice held
   | .hover ticket path position =>
     [.str "hover", .nat ticket, .str path, .nat position.line, .nat position.character]
+  | .complete ticket path position =>
+    [.str "complete", .nat ticket, .str path, .nat position.line, .nat position.character]
+  | .resolve ticket completion index => [.str "resolve", .nat ticket, .nat completion, .nat index]
   | .end => [.str "end"]
 
 /-- An order off the front of `arguments`, and the rest. -/
@@ -428,6 +442,10 @@ def Order.take? : List Editor.Argument → Option (Order × List Editor.Argument
     return (.notice held, rest)
   | .str "hover" :: .nat ticket :: .str path :: .nat line :: .nat character :: rest =>
     some (.hover ticket path { line, character }, rest)
+  | .str "complete" :: .nat ticket :: .str path :: .nat line :: .nat character :: rest =>
+    some (.complete ticket path { line, character }, rest)
+  | .str "resolve" :: .nat ticket :: .nat completion :: .nat index :: rest =>
+    some (.resolve ticket completion index, rest)
   | .str "end" :: rest => some (.end, rest)
   | _ => none
 

@@ -149,8 +149,35 @@ pub enum Kind {
     Initialize,
     /// A hover of the document at this path.
     Hover(String),
+    /// A completion in a document.
+    Completion {
+        /// The document's path.
+        path: String,
+        /// Lean's ticket for it.
+        ticket: u64,
+    },
+    /// A resolve of an item of a completion in a document.
+    Resolve {
+        /// The completion's document's path.
+        path: String,
+        /// Lean's ticket for it.
+        ticket: u64,
+    },
     /// The request before `exit`.
     Shutdown,
+}
+
+impl Kind {
+    /// The path of the document it asks about; none for a request of the
+    /// connection's.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Hover(path) | Self::Completion { path, .. } | Self::Resolve { path, .. } => {
+                Some(path)
+            }
+            Self::Initialize | Self::Shutdown => None,
+        }
+    }
 }
 
 /// A request of the client's with no response yet.
@@ -216,7 +243,10 @@ impl Outstanding {
             .filter(|(_, entry)| !entry.withdrawn)
             .filter_map(|(&id, entry)| match &entry.kind {
                 Kind::Hover(path) => Some((id, path.clone())),
-                Kind::Initialize | Kind::Shutdown => None,
+                Kind::Initialize
+                | Kind::Completion { .. }
+                | Kind::Resolve { .. }
+                | Kind::Shutdown => None,
             })
             .collect()
     }
@@ -386,5 +416,22 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    #[test]
+    fn a_document_s_requests_name_its_path_and_the_connection_s_none() {
+        let path = String::from("/a");
+        assert_eq!(Kind::Hover(path.clone()).path(), Some("/a"));
+        assert_eq!(
+            Kind::Completion {
+                path: path.clone(),
+                ticket: 1
+            }
+            .path(),
+            Some("/a")
+        );
+        assert_eq!(Kind::Resolve { path, ticket: 2 }.path(), Some("/a"));
+        assert_eq!(Kind::Initialize.path(), None);
+        assert_eq!(Kind::Shutdown.path(), None);
     }
 }

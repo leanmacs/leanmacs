@@ -99,9 +99,9 @@ def protocolChecks : List Check :=
               other.map (·.delivered) == some [])
             s!"{repr state}" },
     -- Seen to bite once by hand, on 2026-11-28: with the close rule's
-    -- `Pending.isOf path` made `fun _ => true`, and again made
-    -- `Pending.isHover`, the close of B withdraws A's hover and this check
-    -- fails.
+    -- `Pending.isOf path` made `fun _ => true`, and again made the hovers'
+    -- filter (`Pending.isHover` then), the close of B withdraws A's hover and
+    -- this check fails.
     { name :=
         "a close of one document leaves another's hover live: with A and B open, a hover of A, then B closed, A's id is not cancelled and its response delivers A"
       run := do
@@ -115,7 +115,8 @@ def protocolChecks : List Check :=
               state.map (·.outstanding) == some [])
             s!"{repr state}" },
     -- Seen to bite once by hand, on 2026-11-28: with the hover rule's
-    -- `Pending.isHover` made `Pending.isOf path`, a same-path filter, the
+    -- same-kind filter (`Pending.isHover` then, `Pending.isLike kind` since
+    -- completion phase 4) made `Pending.isOf path`, a same-path filter, the
     -- hover of B leaves A's live and this check fails.
     { name :=
         "a hover of one document withdraws another's: with A and B open, a hover of A, then a hover of B, A's id is cancelled and its response delivers nothing"
@@ -128,6 +129,36 @@ def protocolChecks : List Check :=
             (state.map (·.cancels) == some [1] && state.map (·.delivered) == some [] &&
               state.map (·.outstanding) == some [{ id := 2, kind := .hover otherPath }])
             s!"{repr state}" },
+    { name :=
+        "a completion withdraws every earlier completion and a resolve every earlier resolve, of any document, and neither withdraws a request of another kind: each withdrawn id is cancelled and its response delivers nothing"
+      run := do
+        let state :=
+          after
+            (bothOpened ++
+              [.request 1 (.hover mainPath), .request 2 (.completion mainPath),
+                .request 3 (.resolve mainPath), .request 4 (.completion otherPath),
+                .request 5 (.resolve otherPath), .respond 1, .respond 2, .respond 3, .respond 4,
+                .respond 5])
+        saw
+            (state.map (·.cancels) == some [2, 3] &&
+              state.map (·.delivered) == some [mainPath, otherPath, otherPath] &&
+              state.map (·.outstanding) == some [])
+            s!"{repr state}" },
+    { name :=
+        "a completion and a resolve of a document not open are refused, and a close withdraws both of its document, leaving another's live"
+      run := do
+        let unopened := (after (opened ++ [.request 1 (.completion otherPath)])).isNone
+        let unresolved := (after (opened ++ [.request 1 (.resolve otherPath)])).isNone
+        let state :=
+          after
+            (bothOpened ++
+              [.request 1 (.completion mainPath), .request 2 (.resolve mainPath),
+                .request 3 (.hover otherPath), .notify (.didClose mainPath), .respond 1, .respond 2,
+                .respond 3])
+        saw
+            (unopened && unresolved && state.map (·.cancels) == some [1, 2] &&
+              state.map (·.delivered) == some [otherPath])
+            s!"completion of a document not open refused {unopened}, resolve refused {unresolved}, {repr state}" },
     { name :=
         "the end: shutdown only while running, exit only after its response and refused while a server request is pending, and every outstanding request withdrawn"
       run := do

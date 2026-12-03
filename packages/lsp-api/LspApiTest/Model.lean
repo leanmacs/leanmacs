@@ -1,6 +1,7 @@
 import LspApiTest.Check
 import LspApiTest.LspApi
 import LspApiTest.LspApi.Arguments
+import LspApiTest.LspApi.Completion
 import LspApiTest.LspApiTest.Contract
 import LspApiTest.LspApiTest.Fake
 import LspApiTest.LspApiTest.Protocol
@@ -25,11 +26,16 @@ imports the test modules and runs their checks:
   (`LspApi/Arguments.lean`), each read back as it was written, a batch of a
   thousand events among them, and a truncated list, one with something
   after the value and an unknown kind read as none;
+- `completionChecks`: a completion's items as candidates
+  (`LspApi/Completion.lean`): every `CompletionItemKind` a kind with a
+  distinct, non-empty word; the identifier before the cursor in each
+  encoding; the region an item replaces, its edit's range or that
+  identifier; and the candidate each shape of range gives, or none;
 - `fakeChecks`: the fake of the service (`LspApiTest/Fake.lean`) at the
   runner's port: what each request answers, when a `next` completes, the
   withdrawals, the server's own moves, when it holds nothing, and its
   record of every request;
-- `contractBiteChecks`: three flawed fakes, each refused by the contract on
+- `contractBiteChecks`: four flawed fakes, each refused by the contract on
   the property it breaks;
 - `contractFailures`: the contract (`LspApiTest/Contract.lean`) against
   the fake.
@@ -38,6 +44,7 @@ imports the test modules and runs their checks:
 /-- Every check of the test driver, in the order they run. -/
 def LspApiTest.checks : List LspApiTest.Check :=
   LspApiTest.protocolChecks ++ LspApiTest.lspApiChecks ++ LspApiTest.argumentsChecks ++
+    LspApiTest.completionChecks ++
     LspApiTest.fakeChecks ++
     LspApiTest.contractBiteChecks
 

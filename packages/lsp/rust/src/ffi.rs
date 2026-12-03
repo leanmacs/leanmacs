@@ -1,12 +1,13 @@
 //! The library's C interface, declared with the package wrapper's macro
 //! (`editor_package::package!`): its two exported symbols, its init
 //! ([`editor_package_init`]) and its declaration
-//! ([`editor_package_declaration`]: interface 1, the shape of
+//! ([`editor_package_declaration`]: interface 2, the shape of
 //! [`LspFunctions`], which the glue's `LSP_INTERFACE` names, and the runtime
 //! the wrapper needs), and the table of C functions it answers
 //! ([`LspFunctions`], behind the table's size), through which the package's
 //! glue (`ffi/glue.c`) forwards lsp's `@[extern]` calls. A change to the
-//! table's shape is a new interface version, here and in the glue together.
+//! table's shape is a new interface version, here and in the glue together:
+//! interface 2 added `complete` and `resolve` after `hover`.
 //!
 //! The init is the wrapper's ([`editor_package::Package::export`]): it
 //! refuses no runtime and one smaller than the wrapper requires, the table
@@ -114,6 +115,18 @@ pub struct LspFunctions {
         line: u64,
         character: u64,
     ) -> bool,
+    /// Asks a completion ([`Lsp::order`]).
+    pub complete: extern "C" fn(
+        request: u64,
+        session: u64,
+        ticket: u64,
+        path: Bytes<'_>,
+        line: u64,
+        character: u64,
+    ) -> bool,
+    /// Asks a resolve of a completion's item ([`Lsp::order`]).
+    pub resolve:
+        extern "C" fn(request: u64, session: u64, ticket: u64, completion: u64, index: u64) -> bool,
     /// Ends a session ([`Lsp::order`]).
     pub end: extern "C" fn(request: u64, session: u64) -> bool,
     /// Takes a request's reply into a [`RawReply`] ([`Lsp::take`]).
@@ -128,7 +141,7 @@ pub struct LspFunctions {
 }
 
 package! {
-    interface 1;
+    interface 2;
 
     /// lsp's library: its init ([`Loaded::new`]) and its table.
     pub static PACKAGE: Package<Loaded, LspFunctions> = Package::new(
@@ -141,6 +154,8 @@ package! {
             save,
             close,
             hover,
+            complete,
+            resolve,
             end,
             take,
             withdraw,
@@ -258,6 +273,46 @@ functions! {
             position,
         });
         ordered(request, session, order)
+    }
+
+    /// Asks the session `session` what may be completed at `line` and
+    /// `character` of the open document `path`, its answer under `ticket`,
+    /// as the request `request`: whether it started.
+    extern "C" fn complete(
+        request: u64,
+        session: u64,
+        ticket: u64,
+        path: Bytes<'_>,
+        line: u64,
+        character: u64,
+    ) -> bool {
+        let order = position_of(line, character).map(|position| Order::Complete {
+            ticket,
+            path: text_of(path),
+            position,
+        });
+        ordered(request, session, order)
+    }
+
+    /// Asks the session `session` for the item `index` of the completion
+    /// `completion`'s answer, with its documentation, its answer under
+    /// `ticket`, as the request `request`: whether it started.
+    extern "C" fn resolve(
+        request: u64,
+        session: u64,
+        ticket: u64,
+        completion: u64,
+        index: u64,
+    ) -> bool {
+        ordered(
+            request,
+            session,
+            Some(Order::Resolve {
+                ticket,
+                completion,
+                index,
+            }),
+        )
     }
 
     /// Ends the session `session`, as the request `request`: whether it

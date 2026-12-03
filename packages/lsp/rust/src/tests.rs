@@ -529,3 +529,87 @@ fn a_notice_whose_write_is_refused_completes_refused_with_the_platform_s_words()
     assert_eq!(rig.reported(), [2]);
     assert_eq!(rig.lsp.take(2), Some(Reply::Refused("Broken pipe".into())));
 }
+
+#[test]
+fn a_completion_s_items_are_resolvable_once_a_next_has_taken_its_answer() {
+    let rig = Rig::new();
+    let session = rig.started(1);
+    rig.opened(2, session, 1);
+    assert!(rig.lsp.next(10, session));
+    assert_eq!(rig.reported(), [10]);
+    rig.lsp.take(10);
+    let complete = Order::Complete {
+        ticket: 5,
+        path: MAIN.into(),
+        position: crate::reply::Position {
+            line: 0,
+            character: 17,
+        },
+    };
+    assert!(rig.lsp.order(3, session, complete));
+    assert_eq!(rig.reported(), [3], "ready at once");
+    assert_eq!(rig.lsp.take(3), Some(Reply::Asked(1)));
+    assert_eq!(
+        rig.written(1)[0]["method"],
+        json!("textDocument/completion")
+    );
+    let item = json!({"label": "foldl", "kind": 3, "data": ["file:///work/example/Main.lean", 0, 17, 0, "example"]});
+    rig.send(
+        1,
+        &json!({"jsonrpc": "2.0", "id": 1, "result": {"isIncomplete": false, "items": [item]}}),
+    );
+    let resolve = |ticket| Order::Resolve {
+        ticket,
+        completion: 5,
+        index: 0,
+    };
+    assert!(rig.lsp.order(4, session, resolve(6)));
+    assert_eq!(rig.reported(), [4]);
+    assert_eq!(
+        rig.lsp.take(4),
+        Some(Reply::Refused(
+            "no completion item 0 of 5 to resolve".into()
+        )),
+        "not before a next has taken the answer"
+    );
+    assert!(rig.lsp.next(11, session));
+    assert_eq!(rig.reported(), [11]);
+    assert_eq!(
+        rig.lsp.take(11),
+        Some(Reply::Batch(vec![Event::Completion {
+            ticket: 5,
+            encoding: Encoding::Utf16,
+            incomplete: false,
+            items: vec![crate::reply::Item {
+                label: "foldl".into(),
+                kind: Some(3),
+                detail: None,
+                documentation: None,
+                text: "foldl".into(),
+                edit: None,
+            }],
+        }]))
+    );
+    assert!(rig.lsp.order(5, session, resolve(7)));
+    assert_eq!(rig.reported(), [5]);
+    assert_eq!(rig.lsp.take(5), Some(Reply::Asked(2)));
+    assert_eq!(
+        rig.written(1),
+        [json!({"jsonrpc": "2.0", "id": 2, "method": "completionItem/resolve", "params": item})]
+    );
+    rig.send(
+        1,
+        &json!({"jsonrpc": "2.0", "id": 2, "result": {"label": "foldl", "documentation": "Folds."}}),
+    );
+    assert!(rig.lsp.next(12, session));
+    assert_eq!(
+        rig.lsp.take(12),
+        Some(Reply::Batch(vec![Event::Resolved {
+            ticket: 7,
+            documentation: Some(crate::reply::Documentation {
+                format: crate::reply::Format::Plaintext,
+                text: "Folds.".into(),
+            }),
+        }]))
+    );
+}

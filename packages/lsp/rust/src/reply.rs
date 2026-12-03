@@ -22,6 +22,14 @@
 //!   - `hover`: `request=`, `encoding=`, `contents=`, and the range's
 //!     `startLine=`, `startCharacter=`, `stopLine=`, `stopCharacter=` when
 //!     there is one;
+//!   - `completion`: `ticket=`, `encoding=`, `incomplete=true|false`, then
+//!     each item's `item.label=`, `item.kind=` (the protocol's number) and
+//!     `item.detail=` when present, `item.format=markdown|plaintext` and
+//!     `item.documentation=` when it has documentation, `item.text=`, and
+//!     its edit range's `item.startLine=`, `item.startCharacter=`,
+//!     `item.stopLine=`, `item.stopCharacter=` when it has one;
+//!   - `resolved`: `ticket=`, then `format=markdown|plaintext` and
+//!     `documentation=` when the server gave documentation;
 //!   - `state`: `progress=checking|checked`;
 //!   - `stopped`: `how=shutDown|exited|signalled|messageTooLong|failed|protocolError`,
 //!     with `code=`, `signal=` or `words=`. It is `lsp-api`'s `ended`
@@ -135,6 +143,52 @@ pub struct Diagnostic {
     pub code: Option<String>,
 }
 
+/// How a documentation's text is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// Markdown.
+    Markdown,
+    /// Plain text.
+    Plaintext,
+}
+
+impl Format {
+    /// Its word on the wire.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Markdown => "markdown",
+            Self::Plaintext => "plaintext",
+        }
+    }
+}
+
+/// A completion item's documentation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Documentation {
+    /// How its text is written.
+    pub format: Format,
+    /// Its text.
+    pub text: String,
+}
+
+/// One item of a completion's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    /// What the item is shown as.
+    pub label: String,
+    /// Its kind, the protocol's number, when the server gave one.
+    pub kind: Option<u32>,
+    /// Its detail, such as a type, when the server gave one.
+    pub detail: Option<String>,
+    /// Its documentation, when the server gave some.
+    pub documentation: Option<Documentation>,
+    /// The text it inserts.
+    pub text: String,
+    /// The span its text replaces, when the server said; otherwise the
+    /// client's choice.
+    pub edit: Option<Range>,
+}
+
 /// How far the session's checks are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Progress {
@@ -205,6 +259,25 @@ pub enum Event {
         /// The span it is about, when the server said.
         range: Option<Range>,
     },
+    /// The answer to a completion.
+    Completion {
+        /// The completion's ticket, Lean's number for it.
+        ticket: u64,
+        /// The encoding of its items' ranges.
+        encoding: Encoding,
+        /// Whether the server said the list is incomplete, so typing more
+        /// should ask again.
+        incomplete: bool,
+        /// The items, in the server's order.
+        items: Vec<Item>,
+    },
+    /// The answer to a resolve of a completion item.
+    Resolved {
+        /// The resolve's ticket, Lean's number for it.
+        ticket: u64,
+        /// The item's documentation, when the server gave some.
+        documentation: Option<Documentation>,
+    },
     /// The session's progress.
     State(Progress),
     /// The session ended: its last event.
@@ -231,7 +304,7 @@ pub enum Reply {
     Batch(Vec<Event>),
     /// A notice on its way.
     Sent,
-    /// A hover asked, by its number.
+    /// A hover, completion or resolve asked, by its number.
     Asked(u64),
     /// The end's `exit` on its way.
     Ended,
@@ -329,6 +402,13 @@ impl Line {
             .field(&format!("{prefix}stopCharacter"), range.stop.character)
     }
 
+    /// Adds a documentation's `format` and `documentation` fields, each
+    /// name after `prefix`.
+    fn documentation(&mut self, prefix: &str, documentation: &Documentation) -> &mut Self {
+        self.field(&format!("{prefix}format"), documentation.format.word())
+            .field(&format!("{prefix}documentation"), &documentation.text)
+    }
+
     /// The line.
     fn done(&mut self) -> String {
         std::mem::take(&mut self.0)
@@ -370,6 +450,41 @@ impl Event {
                     .field("contents", contents);
                 if let Some(range) = range {
                     line.range("", range);
+                }
+                line.done()
+            }
+            Self::Completion {
+                ticket,
+                encoding,
+                incomplete,
+                items,
+            } => {
+                let mut line = Line::of("completion");
+                line.field("ticket", ticket)
+                    .field("encoding", encoding.word())
+                    .field("incomplete", incomplete);
+                for item in items {
+                    line.field("item.label", &item.label)
+                        .optional("item.kind", item.kind)
+                        .optional("item.detail", item.detail.as_ref());
+                    if let Some(documentation) = &item.documentation {
+                        line.documentation("item.", documentation);
+                    }
+                    line.field("item.text", &item.text);
+                    if let Some(edit) = &item.edit {
+                        line.range("item.", edit);
+                    }
+                }
+                line.done()
+            }
+            Self::Resolved {
+                ticket,
+                documentation,
+            } => {
+                let mut line = Line::of("resolved");
+                line.field("ticket", ticket);
+                if let Some(documentation) = documentation {
+                    line.documentation("", documentation);
                 }
                 line.done()
             }
@@ -570,6 +685,71 @@ mod tests {
                     range: None,
                 },
                 "hover\trequest=3\tencoding=utf8\tcontents=",
+            ),
+            (
+                Event::Completion {
+                    ticket: 4,
+                    encoding: Encoding::Utf16,
+                    incomplete: false,
+                    items: vec![
+                        Item {
+                            label: "foldl".into(),
+                            kind: Some(3),
+                            detail: Some("Nat -> Nat".into()),
+                            documentation: Some(Documentation {
+                                format: Format::Markdown,
+                                text: "Folds *left*.\nMore.".into(),
+                            }),
+                            text: "foldl".into(),
+                            edit: Some(first_line(15, 17)),
+                        },
+                        Item {
+                            label: "forM".into(),
+                            kind: None,
+                            detail: None,
+                            documentation: None,
+                            text: "forM".into(),
+                            edit: None,
+                        },
+                    ],
+                },
+                "completion\tticket=4\tencoding=utf16\tincomplete=false\titem.label=foldl\titem.kind=3\titem.detail=Nat -> Nat\titem.format=markdown\titem.documentation=Folds *left*.\\nMore.\titem.text=foldl\titem.startLine=0\titem.startCharacter=15\titem.stopLine=0\titem.stopCharacter=17\titem.label=forM\titem.text=forM",
+            ),
+            (
+                Event::Completion {
+                    ticket: 5,
+                    encoding: Encoding::Utf8,
+                    incomplete: true,
+                    items: Vec::new(),
+                },
+                "completion\tticket=5\tencoding=utf8\tincomplete=true",
+            ),
+            (
+                Event::Resolved {
+                    ticket: 6,
+                    documentation: Some(Documentation {
+                        format: Format::Markdown,
+                        text: "Folds *left*.\nMore.".into(),
+                    }),
+                },
+                "resolved\tticket=6\tformat=markdown\tdocumentation=Folds *left*.\\nMore.",
+            ),
+            (
+                Event::Resolved {
+                    ticket: 7,
+                    documentation: Some(Documentation {
+                        format: Format::Plaintext,
+                        text: "Nat".into(),
+                    }),
+                },
+                "resolved\tticket=7\tformat=plaintext\tdocumentation=Nat",
+            ),
+            (
+                Event::Resolved {
+                    ticket: 8,
+                    documentation: None,
+                },
+                "resolved\tticket=8",
             ),
             (Event::State(Progress::Checking), "state\tprogress=checking"),
             (Event::State(Progress::Checked), "state\tprogress=checked"),

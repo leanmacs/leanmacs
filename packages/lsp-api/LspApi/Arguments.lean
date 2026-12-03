@@ -191,8 +191,57 @@ def Stop.take? : List Argument → Option (Stop × List Argument)
 def Stop.ofArguments? (arguments : List Argument) : Option Stop :=
   whole Stop.take? arguments
 
+/-- Optional documentation as arguments: `false`, or its format's word,
+`markdown` or `plain`, and its text. -/
+def documentationArguments : Option Editor.Completion.Documentation → List Argument
+  | none => [.bool false]
+  | some (.markdown text) => [.str "markdown", .str text]
+  | some (.plain text) => [.str "plain", .str text]
+
+/-- Optional documentation off the front of `arguments`, and the rest. -/
+def documentation? : List Argument → Option (Option Editor.Completion.Documentation × List Argument)
+  | .bool false :: rest => some (none, rest)
+  | .str "markdown" :: .str text :: rest => some (some (.markdown text), rest)
+  | .str "plain" :: .str text :: rest => some (some (.plain text), rest)
+  | _ => none
+
+/-- A completion's item as arguments: its label, its kind's number, its
+detail and its documentation, each optional, its text, and its edit's range,
+`false` or `true` and the range. -/
+def Completion.Item.toArguments (item : Completion.Item) : List Argument :=
+  [.str item.label] ++ optionalNat (item.kind.map Completion.Kind.number) ++
+    optionalString item.detail ++
+    documentationArguments item.documentation ++
+    [.str item.text] ++
+    match item.edit with
+    | none => [.bool false]
+    | some range => .bool true :: range.toArguments
+
+/-- A completion's item off the front of `arguments`, and the rest. -/
+def Completion.Item.take? (arguments : List Argument) : Option (Completion.Item × List Argument) :=
+  do
+  let .str label :: rest := arguments | none
+  let (number, rest) ← optionalNat? rest
+  let kind ←
+    match number with
+    | none =>
+      some none
+    | some number =>
+      (Completion.Kind.ofNumber? number).map some
+  let (detail, rest) ← optionalString? rest
+  let (documentation, rest) ← documentation? rest
+  let .str text :: rest := rest | none
+  match rest with
+  | .bool false :: rest =>
+    return ({ label, kind, detail, documentation, text }, rest)
+  | .bool true :: rest =>
+    let (range, rest) ← Range.take? rest
+    return ({ label, kind, detail, documentation, text, edit := some range }, rest)
+  | _ =>
+    none
+
 /-- An event as arguments: its kind's word, then its fields; a diagnostics
-event's items after their count. -/
+event's items after their count, and a completion's. -/
 def Event.toArguments : Event → List Argument
   | .diagnostics path version encoding items =>
     [.str "diagnostics", .str path] ++ optionalNat version ++
@@ -203,6 +252,12 @@ def Event.toArguments : Event → List Argument
       match range with
       | none => [.bool false]
       | some range => .bool true :: range.toArguments
+  | .completion ticket encoding answer =>
+    [.str "completion", .nat ticket, encoding.toArgument, .bool answer.incomplete,
+        .nat answer.items.size] ++
+      answer.items.toList.flatMap Completion.Item.toArguments
+  | .resolved ticket documentation =>
+    [.str "resolved", .nat ticket] ++ documentationArguments documentation
   | .state .checking => [.str "checking"]
   | .state .checked => [.str "checked"]
   | .ended why => .str "ended" :: why.toArguments
@@ -226,6 +281,14 @@ def Event.take? : List Argument → Option (Event × List Argument)
       return (.hover request encoding contents (some range), rest)
     | _ =>
       none
+  | .str "completion" :: .nat ticket :: rest => do
+    let (encoding, rest) ← Encoding.take? rest
+    let .bool incomplete :: .nat count :: rest := rest | none
+    let (items, rest) ← many Completion.Item.take? count rest #[]
+    return (.completion ticket encoding { incomplete, items }, rest)
+  | .str "resolved" :: .nat ticket :: rest => do
+    let (documentation, rest) ← documentation? rest
+    return (.resolved ticket documentation, rest)
   | .str "checking" :: rest => some (.state .checking, rest)
   | .str "checked" :: rest => some (.state .checked, rest)
   | .str "ended" :: rest => do

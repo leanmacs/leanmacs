@@ -10,13 +10,15 @@ made of it and their answers, and whether the connection has ended.
 
 - **`request id kind`**: the client sends a request, refused while `id` is
   outstanding. `initialize` only first, `shutdown` only while running, and a
-  hover only while running, of an open document. A hover withdraws every
-  earlier hover still outstanding: each is marked withdrawn, and its
-  `$/cancelRequest` is sent.
+  request of a document, a hover, a completion or a resolve of a
+  completion's item, only while running, of an open document. A request of
+  a document withdraws every earlier one of its kind still outstanding (a
+  hover the hovers, a completion the completions, a resolve the resolves):
+  each is marked withdrawn, and its `$/cancelRequest` is sent.
 - **`respond id`**: the server responds to the outstanding request `id`,
   refused unless it is outstanding: it takes that request out. A live
-  hover's answer is handed to Lean; a withdrawn request's answer is
-  dropped.
+  request of a document has its answer handed to Lean; a withdrawn
+  request's answer is dropped.
 - **`notify notice`**: the client sends a notification. `initialized` after
   `initialize`'s response; a document's open, change, save and close while
   running, an open only of a document not open and the others only of one
@@ -66,7 +68,25 @@ inductive Kind where
   | shutdown
   /-- A hover of the document `path`. -/
   | hover (path : Path)
+  /-- A completion of the document `path`. -/
+  | completion (path : Path)
+  /-- A resolve of an item of a completion of the document `path`. -/
+  | resolve (path : Path)
   deriving DecidableEq, Repr, Inhabited
+
+/-- The document a request of `kind` is of: a hover's, a completion's or a
+resolve's; none for `initialize` and `shutdown`. -/
+def Kind.document? : Kind → Option Path
+  | .hover path | .completion path | .resolve path => some path
+  | .initialize | .shutdown => none
+
+/-- Whether requests of `kind` and `other` are of the same kind, whatever
+their documents: a request of a document withdraws the earlier ones of its
+kind. -/
+def Kind.like : Kind → Kind → Bool
+  | .hover _, .hover _ | .completion _, .completion _ | .resolve _, .resolve _ => true
+  | .initialize, .initialize | .shutdown, .shutdown => true
+  | _, _ => false
 
 /-- A client's request with no response yet. -/
 structure Pending where
@@ -155,17 +175,14 @@ inductive Action where
   | close
   deriving DecidableEq, Repr, Inhabited
 
-/-- Whether `entry` is a hover. -/
-def Pending.isHover (entry : Pending) : Bool :=
-  match entry.kind with
-  | .hover _ => true
-  | _ => false
+/-- Whether `entry` is a request of the same kind as `kind`
+(`Kind.like`). -/
+def Pending.isLike (kind : Kind) (entry : Pending) : Bool :=
+  entry.kind.like kind
 
 /-- Whether `entry` is a request of the document `path`. -/
 def Pending.isOf (path : Path) (entry : Pending) : Bool :=
-  match entry.kind with
-  | .hover of => of == path
-  | _ => false
+  entry.kind.document? == some path
 
 /-- `outstanding` with every entry `which` picks marked withdrawn. -/
 def withdraw (which : Pending → Bool) (outstanding : List Pending) : List Pending :=
@@ -184,13 +201,10 @@ def responded : Kind → Stage → Stage
   | .shutdown, .shuttingDown => .shutDown
   | _, stage => stage
 
-/-- The documents a response to `entry` hands to Lean: a live hover's. -/
+/-- The documents a response to `entry` hands to Lean: a live hover's,
+completion's or resolve's. -/
 def answered (entry : Pending) : List Path :=
-  if entry.withdrawn then []
-  else
-    match entry.kind with
-    | .hover path => [path]
-    | _ => []
+  if entry.withdrawn then [] else entry.kind.document?.toList
 
 namespace State
 
@@ -217,12 +231,12 @@ def request (state : State) (id : RequestId) (kind : Kind) : Option State :=
           { state with
             stage := .shuttingDown, outstanding := state.outstanding ++ [entry] }
       else none
-    | .hover path =>
+    | .hover path | .completion path | .resolve path =>
       if state.stage = .running ∧ path ∈ state.opened then
         some
           { state with
-            outstanding := withdraw Pending.isHover state.outstanding ++ [entry]
-            cancels := state.cancels ++ cancelled Pending.isHover state.outstanding }
+            outstanding := withdraw (Pending.isLike kind) state.outstanding ++ [entry]
+            cancels := state.cancels ++ cancelled (Pending.isLike kind) state.outstanding }
       else none
 
 /-- The state after the client sends `notice`, or `none` when the protocol

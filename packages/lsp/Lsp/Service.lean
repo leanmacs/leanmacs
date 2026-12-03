@@ -38,6 +38,13 @@ structure Binding where
   close : (request session : UInt64) → (path : String) → IO Bool
   /-- Asks a session what is at a line and character of a document. -/
   hover : (request session : UInt64) → (path : String) → (line character : UInt64) → IO Bool
+  /-- Asks a session, with a ticket, what completes a line and character of a
+  document. -/
+  complete :
+    (request session ticket : UInt64) → (path : String) → (line character : UInt64) → IO Bool
+  /-- Asks a session, with a ticket, for more of an item of the completion
+  answered with another ticket. -/
+  resolve : (request session ticket completion index : UInt64) → IO Bool
   /-- Ends a session. -/
   «end» : (request session : UInt64) → IO Bool
   /-- The reply's text, once the request has completed. -/
@@ -68,6 +75,11 @@ def started (binding : Binding) (id : UInt64) : LspApi.Request → IO Bool
   | .send session (.close path) => binding.close id session.toUInt64 path
   | .hover session path position =>
     binding.hover id session.toUInt64 path position.line.toUInt64 position.character.toUInt64
+  | .complete session ticket path position =>
+    binding.complete id session.toUInt64 ticket.toUInt64 path position.line.toUInt64
+      position.character.toUInt64
+  | .resolve session ticket completion item =>
+    binding.resolve id session.toUInt64 ticket.toUInt64 completion.toUInt64 item.toUInt64
   | .«end» session => binding.«end» id session.toUInt64
 
 /-- The service `lsp` over `binding`: a request of `lsp-api`'s vocabulary is

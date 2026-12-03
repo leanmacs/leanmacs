@@ -42,6 +42,19 @@ These rules are the interface. The implementation and the fake
   of the open document `path`. It is answered at once with the hover's
   number, and its answer arrives later as an event (`Event.hover`) of that
   number. A hover of a document not open is refused.
+- **`complete session ticket path position`** asks the server what
+  completes `position` of the open document `path`, with `ticket`, a number
+  the client chose. It is answered at once with the request's number, and
+  its answer arrives later as an event (`Event.completion`) carrying that
+  ticket back, so the client matches it by ticket alone. A completion of a
+  document not open is refused.
+- **`resolve session ticket completion item`** asks the server for more of
+  the item `item` (counted from 0) of the completion answered with the
+  ticket `completion`, with `ticket`; its documentation arrives later as an
+  event (`Event.resolved`) carrying `ticket` back. The items it can name are
+  those of the completion answer a `next` last handed over in the session;
+  a resolve of another completion, or of an item past its last, is
+  refused, and so is one once that completion's document is closed.
 - **`end session`** ends the session: the implementation sends `shutdown`,
   has its answer and sends `exit`. It is answered once `exit` is on its
   way, and the session's last event is `ended .shutDown`.
@@ -52,8 +65,10 @@ ended, is refused.
 ## Which requests are withdrawn
 
 - Asking a hover withdraws every earlier hover of the same session that is
-  still outstanding.
-- Closing a document withdraws every outstanding request of that document.
+  still outstanding; asking a completion, every earlier completion; and
+  asking a resolve, every earlier resolve.
+- Closing a document withdraws every outstanding request of that document,
+  a resolve of a completion of it among them.
 
 The implementation sends `$/cancelRequest` for each withdrawn request and
 drops its answer. An event reaches Lean when a `next` takes it, so an
@@ -127,10 +142,11 @@ structure Batch where
 structure Sent where
   deriving DecidableEq, Repr, Inhabited, TypeName
 
-/-- What `hover` answers: the hover's number, which its answer event
-names. -/
+/-- What `hover`, `complete` and `resolve` answer: the request's number. A
+hover's answer event names it; a completion's and a resolve's name their
+ticket instead. -/
 structure Asked where
-  /-- The hover's number. -/
+  /-- The request's number. -/
   request : Nat
   deriving DecidableEq, Repr, Inhabited, TypeName
 
@@ -149,6 +165,12 @@ inductive Request where
   | send (session : Nat) (notice : Notice)
   /-- Ask what is at `position` of the open document `path`. -/
   | hover (session : Nat) (path : String) (position : Position)
+  /-- Ask, with `ticket`, what completes `position` of the open document
+  `path`. -/
+  | complete (session : Nat) (ticket : Nat) (path : String) (position : Position)
+  /-- Ask, with `ticket`, for more of the item `item` of the completion
+  answered with the ticket `completion`. -/
+  | resolve (session : Nat) (ticket : Nat) (completion : Nat) (item : Nat)
   /-- End the session. -/
   | «end» (session : Nat)
   deriving DecidableEq, Repr, Inhabited
@@ -204,6 +226,12 @@ def toPackage : Request → Editor.PackageRequest
   | .hover session path position =>
     { service := serviceName, operation := "hover",
       arguments := [.nat session, .str path] ++ positionArguments position }
+  | .complete session ticket path position =>
+    { service := serviceName, operation := "complete",
+      arguments := [.nat session, .nat ticket, .str path] ++ positionArguments position }
+  | .resolve session ticket completion item =>
+    { service := serviceName, operation := "resolve",
+      arguments := [.nat session, .nat ticket, .nat completion, .nat item] }
   | .end session => { service := serviceName, operation := "end", arguments := [.nat session] }
 
 /-- `count` changes off the front of `arguments`, which must hold nothing
@@ -243,6 +271,10 @@ def ofPackage? (request : Editor.PackageRequest) : Option Request :=
       return .send session (← notice? notice)
     | "hover", [.nat session, .str path, .nat line, .nat character] =>
       some (.hover session path { line, character })
+    | "complete", [.nat session, .nat ticket, .str path, .nat line, .nat character] =>
+      some (.complete session ticket path { line, character })
+    | "resolve", [.nat session, .nat ticket, .nat completion, .nat item] =>
+      some (.resolve session ticket completion item)
     | "end", [.nat session] => some (.end session)
     | _, _ => none
 

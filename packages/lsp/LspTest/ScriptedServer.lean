@@ -12,8 +12,9 @@ canonical scenario (`LspApiTest/Contract.lean`) in raw JSON-RPC over
 
 - `initialize`, which it accepts only offering the position encodings
   `utf-8` then `utf-16`, as the crate does, is answered with
-  `textDocumentSync` `{openClose: true, change: 2}` and `hoverProvider`,
-  and no `positionEncoding`: so the session is UTF-16 and incremental;
+  `textDocumentSync` `{openClose: true, change: 2}`, `hoverProvider` and a
+  `completionProvider` that resolves, as Lean's offers, and no
+  `positionEncoding`: so the session is UTF-16 and incremental;
 - after `initialized`, it asks the client `client/registerCapability`
   (id `register_lean_watcher`) and `workspace/semanticTokens/refresh`
   (id 0), as Lean's server does, and the replies must be `null` and the
@@ -24,7 +25,13 @@ canonical scenario (`LspApiTest/Contract.lean`) in raw JSON-RPC over
   `$/lean/fileProgress`; a `didChange` at version 2 gives the same three,
   the diagnostics none;
 - a hover is answered at once, `x : Nat` as a Lean code block, of the span
-  0:4-0:5; `$/cancelRequest`, `didSave` and `didClose` are taken;
+  0:4-0:5; a completion is answered at once with `LspApiTest.Contract.completed`
+  as a `CompletionList`: incomplete, `foldl` of kind 3 with its detail and
+  markdown documentation, then `forM` of kind 2 with plain documentation, a
+  string, and a `textEdit` of 0:4-0:5; a `completionItem/resolve` is
+  answered at once with the markdown documentation
+  `LspApiTest.Contract.resolvedText`; `$/cancelRequest`, `didSave` and
+  `didClose` are taken;
 - `shutdown` is answered `null`, and `exit`, once both replies came,
   exits 0.
 
@@ -74,7 +81,7 @@ checked() {
 }
 recv
 case $body in *'"id":0,"method":"initialize"'*'"positionEncodings":["utf-8","utf-16"]'*) ;; *) exit 3 ;; esac
-send '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":2},"hoverProvider":true}}}'
+send '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":2},"hoverProvider":true,"completionProvider":{"resolveProvider":true,"triggerCharacters":["."]}}}}'
 recv
 case $body in *'"method":"initialized"'*) ;; *) exit 3 ;; esac
 send '{"jsonrpc":"2.0","id":"register_lean_watcher","method":"client/registerCapability","params":{"registrations":[]}}'
@@ -93,6 +100,12 @@ while :; do
       checked 1 '[{"range":'"$(range 0 15 0 18)"',"severity":1,"message":"type mismatch"}]' ;;
     *'"method":"textDocument/didChange"'*'"version":2}'*)
       checked 2 '[]' ;;
+    *'"method":"textDocument/completion"'*)
+      id_of
+      send '{"jsonrpc":"2.0","id":'"$id"',"result":{"isIncomplete":true,"items":[{"label":"foldl","kind":3,"detail":"Nat","documentation":{"kind":"markdown","value":"Folds *left*."}},{"label":"forM","kind":2,"documentation":"Runs.","textEdit":{"range":'"$(range 0 4 0 5)"',"newText":"forM"}}]}}' ;;
+    *'"method":"completionItem/resolve"'*)
+      id_of
+      send '{"jsonrpc":"2.0","id":'"$id"',"result":{"label":"foldl","documentation":{"kind":"markdown","value":"Folds a function over an array from the left."}}}' ;;
     *'"method":"textDocument/hover"'*)
       id_of
       send '{"jsonrpc":"2.0","id":'"$id"',"result":{"contents":{"kind":"markdown","value":"```lean\nx : Nat\n```"},"range":'"$(range 0 4 0 5)"'}}' ;;

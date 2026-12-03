@@ -1,9 +1,9 @@
 //! The library's table before its init has run: each of its functions
 //! answers false, or none, and does nothing, as the glue's forwarders do
 //! when no table was loaded. `start` starts no session, `next`, `open`,
-//! `change`, `save`, `close`, `hover` and `end` start nothing, `take` fills
-//! no reply, `withdraw` withdraws nothing, and `flush` asks for no
-//! completion.
+//! `change`, `save`, `close`, `hover`, `complete`, `resolve` and `end`
+//! start nothing, `take` fills no reply, `withdraw` withdraws nothing, and
+//! `flush` asks for no completion.
 //!
 //! An integration test of its own, a process in which nothing calls the
 //! init: the library, once loaded, stays loaded for the process
@@ -33,6 +33,8 @@ fn each_table_function_answers_false_or_none_before_the_library_is_loaded() {
     assert!(!(functions.save)(45, 1, path), "save");
     assert!(!(functions.close)(46, 1, path), "close");
     assert!(!(functions.hover)(47, 1, path, 0, 4), "hover");
+    assert!(!(functions.complete)(50, 1, 5, path, 0, 17), "complete");
+    assert!(!(functions.resolve)(51, 1, 6, 5, 0), "resolve");
     assert!(!(functions.end)(48, 1), "end");
     (functions.flush)(49);
     let mut reply = RawReply {

@@ -8,6 +8,7 @@ import Editor.Jumps
 import Editor.Language
 import Editor.Marks
 import Editor.Process.Model
+import Editor.Test.Editing
 import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
@@ -27,9 +28,10 @@ import LspTest.Support.Hover
 # Linked tests' support: the stepped stage of language sessions
 
 What the linked checks of `Lsp/Session.lean`, of the diagnostics shown, of
-getting to them and of the hover stand on
+getting to them, of the hover and of completion at point stand on
 (`LspTest/Linked/Lsp/Session.lean`, `LspTest/Linked/Lsp/Diagnostics.lean`,
-`LspTest/Linked/Lsp/Navigation.lean`, `LspTest/Linked/Lsp/Hover.lean`): a
+`LspTest/Linked/Lsp/Navigation.lean`, `LspTest/Linked/Lsp/Hover.lean`,
+`LspTest/Linked/Lsp/Completion.lean`): a
 host stepped on the check's thread
 over a stepped stage whose service `lsp` is `lsp-api`'s fake and whose
 servers' children are the stage's process fake, paused for ever
@@ -54,12 +56,25 @@ whose changes publish nothing; `navigation`, whose opens of `shownFile`,
 nothing; `hovering`, the hover's, `quiet` with nothing published, whose
 hover of row 0 of `shownFile` or `arrowsFile` answers `foldlHover`
 (`LspTest/Support/Hover.lean`, a Lean-shaped answer) and every other
-hover nothing; and `crash`, a server's exit 1. So are the helpers the
-checks of the diagnostics shown, of getting to them and of the hover
-share: `openShown`, `goto` and `exSettled`.
+hover nothing; `completing` and `completingIncomplete`, the completion
+checks', `quiet` with nothing published, whose every completion answers
+`completedItems`, complete or incomplete, and whose resolve of an item
+answers `<label> resolved.`; and `crash`, a server's exit 1. So are the
+helpers the checks of the diagnostics shown, of getting to them, of the
+hover and of completion share: `openShown`, `goto` and `exSettled`, and
+`atPointProbe`.
+
+The completion checks hand one more package as an extra
+(`atPointProbePackage`): the kit's `self-insert` and `edit-left` with
+`<ArrowLeft>` on it, `test-at-point-probe`, which says the session at
+point (`atPointWords`), and `test-at-point-choose-<text>`, which moves its
+choice to the candidate of that text, each run with no prompt, which
+would close the session; and the major mode `code` given to every file
+opened, as the files feature gives it, which the kit's opener does not.
 
 The file model holds a Lake project at `/work/example`, among its files
-`Shown.lean`, six rows of eleven bytes for the diagnostics' checks, a file under no
+`Shown.lean`, six rows of eleven bytes for the diagnostics' checks,
+`Complete.lean` and `Dot.lean` for the completion checks, a file under no
 root at `/scratch/Loose.lean`, and a TOML project at `/work/toml`; the
 process fake runs `lake serve` in `/work/example` and `taplo lsp stdio` in
 `/work/toml`, each paused for ever, as a server lives until it is ended.
@@ -103,6 +118,17 @@ def shownFile : String :=
 def shownText : String :=
   "def a := 1\ndef b := 2\ndef c := 3\ndef d := 4\ndef e := 5\n#eval 1+2\n"
 
+/-- A file of the Lake project whose one line ends in `Array.fo`, the
+completion checks' identifier: its region is 15 to 17, row 0, characters
+15 to 17. -/
+def completeFile : String :=
+  "/work/example/Complete.lean"
+
+/-- A file of the Lake project whose one line ends in `Array`, where the
+completion checks type `.`, at 14. -/
+def dotFile : String :=
+  "/work/example/Dot.lean"
+
 /-- A file under no root. -/
 def looseFile : String :=
   "/scratch/Loose.lean"
@@ -144,6 +170,7 @@ def files : FileModel :=
   let model := directories.foldl FileModel.withDirectory {}
   [((root ++ "/lakefile.toml" : String), ""), (mainFile, Contract.text),
         (otherFile, "def y := 2\n"), (arrowsFile, arrowsText), (shownFile, shownText),
+        (completeFile, "def y := Array.fo\n"), (dotFile, "def z := Array\n"),
         (looseFile, "def z := 3\n"), ((tomlRoot ++ "/taplo.toml" : String), ""),
         (notesFile, "a = 1\n")].foldl
     (fun model (path, text) => model.withFile path text.toUTF8) model
@@ -460,6 +487,108 @@ def probePackage : Package :=
           message
               s!"float-probe: buffer {yes buffer}; minors {call.target.buffer.minors.toList}; kept {yes kept}; {anchored}" }
 
+/-- The name of the check's command that says, in the echo area, the session
+at point (`atPointWords`). -/
+def atPointProbeName : String :=
+  "test-at-point-probe"
+
+/-- The name of the check's command that moves the choice of the session at
+point down until the candidate whose text is `text` is chosen
+(`chooseText`): a name of its own for each text, so a check runs it with no
+argument and no prompt, which would close the session. -/
+def chooseName (text : String) : String :=
+  s!"test-at-point-choose-{text}"
+
+/-- The texts a choose command is registered for (`chooseName`). -/
+def chosenTexts : List String :=
+  ["foldl", "forIn"]
+
+/-- What the probe says of a documentation: its format and its length in
+characters, or `-` for none. -/
+def documentationWords : Option Editor.Completion.Documentation → String
+  | some (.markdown text) => s!"markdown {text.length}"
+  | some (.plain text) => s!"plain {text.length}"
+  | none => "-"
+
+/-- What the probe says of a candidate: its text, kind, annotation and
+documentation (`documentationWords`), each `-` when it has none, joined by
+`|`. -/
+def candidateWords (candidate : Editor.Completion.Candidate) : String :=
+  s!"{candidate.text}|{candidate.kind.getD "-"}|{candidate.annotation.getD "-"}|{documentationWords candidate.documentation}"
+
+/-- The chosen candidate of the session at point `session`, if one is. -/
+def chosenOf (session : AtPointSession) : Option Editor.Completion.Candidate :=
+  (session.candidates.chosen.bind (session.candidates.listed[·]?)).map (·.candidate)
+
+/-- What `test-at-point-probe` says of the session at point: `at-point:
+none` with none open; otherwise `at-point: source <name>; silent <yes or
+no>; rows [<candidate>, …]; chosen <candidate or ->`, each candidate its
+listed row's (`candidateWords`); then, for a check's failure to say,
+`; asking [<source> <done or asking>, …]; candidates <n>; kept <next>
+asked <ticket or -> delivered <ticket of <items> or ->`, the sources
+asked, how many candidates they answered, and what lsp keeps of its
+completions (`kept`). -/
+def atPointWords (atPoint : Option AtPointSession) (kept : Lsp.Completion.Kept) : String :=
+  match atPoint with
+  | none => "at-point: none"
+  | some session =>
+    let rows := session.candidates.listed.toList.map (candidateWords ·.candidate)
+    let chosen := ((chosenOf session).map candidateWords).getD "-"
+    let silent := if session.silent then "yes" else "no"
+    let asking :=
+      session.candidates.asking.toList.map fun asking =>
+        s!"{asking.source} {if asking.done then "done" else "asking"}"
+    let ticket (of : Option Nat) : String := (of.map toString).getD "-"
+    let delivered :=
+      match kept.delivered with
+      | some delivered => s!"{delivered.ticket} of {delivered.items.size}"
+      | none => "-"
+    s!"at-point: source {session.source}; silent {silent}; rows {rows}; chosen {chosen}; asking {asking}; candidates {session.candidates.all.size}; kept {kept.next} asked {ticket (kept.asked.map (·.ticket))} delivered {delivered}"
+
+/-- `test-at-point-choose-<text>`: moves the choice down
+(`previewAtPoint .next`) until the chosen candidate's text is `text`, or
+the listing has been gone round once. -/
+def chooseText (text : String) (_ : Call) : EditorM Unit := do
+  let some session := (← editorState).atPoint | return
+  for _ in [0:session.candidates.listed.size + 1] do
+    let some now := (← editorState).atPoint | return
+    if ((chosenOf now).map (·.text)) == some text then
+      return
+    discard <| previewAtPoint .next
+
+/-- The check's package of completion at point, which the completion checks
+hand as an extra package beside the kit's at-point package
+(`Editor.Test.AtPoint.package`): the kit's `self-insert` and `edit-left`
+(`Editor.Test.editingCommands`), so a printable key types its character
+under the test scheme and `<ArrowLeft>` moves the cursor with no prompt;
+`test-at-point-probe` (`atPointWords`); a `test-at-point-choose-<text>`
+for each of `chosenTexts` (`chooseText`); and, standing in for the files
+feature and the package `languages`, the major mode `code` defined and
+given to every file opened (a `FilesApi.Opened` value), so a buffer asks
+the at-point source `lsp` through its use in `code`. -/
+def atPointProbePackage : Package :=
+  { name := "lsp-test-at-point"
+    setup := do
+      for (name, run) in
+        editingCommands.filter (·.1 ∈ [(TestScheme.selfInsert "").command, "edit-left"]) do
+        commandWith name run
+      bindKey "<ArrowLeft>" "edit-left"
+      commandWith atPointProbeName fun _ => do
+          message (atPointWords (← editorState).atPoint (← Lsp.Completion.Listed.kept))
+      for text in chosenTexts do
+        commandWith (chooseName text) (chooseText text)
+      -- The files feature gives a file of a language the major mode `code`,
+      -- which the package `languages` defines; the kit's opener, which
+      -- `files-api`'s fake runs, sets no mode. So, as they do, `code` is
+      -- defined and every file opened takes it (each file these checks
+      -- open has a language), and the at-point source lsp is asked through
+      -- its use in `code`, as in the editor.
+      defineMode Language.codeMode
+      Extension.add
+          ({  name := "lsp-test-code"
+              opened := fun buffer _ => discard <| buffer.setMajorMode Language.codeName } :
+            FilesApi.Opened) }
+
 /-- The packages a stage's host is handed (the module docs): `first` before
 `packages`, and `extra` after them; `files-api`'s fake with no `Files`
 value when `filesApi` is false, so that a caller of the interface finds no
@@ -623,6 +752,34 @@ def hovering : Fake.Script :=
     onHover := fun path position =>
       if position.line == 0 && (path == shownFile || path == arrowsFile) then (foldlHover, none)
       else ("", none) }
+
+/-- The items `completing` answers: `foldl`, a function, its detail and
+markdown documentation; `forM`, a method, its detail and plain
+documentation; and `forIn`, with no kind, detail or documentation. -/
+def completedItems : Array LspApi.Completion.Item :=
+  #[{ label := "foldl", kind := LspApi.Completion.Kind.ofNumber? 3, detail := some "Array α → β"
+      documentation := some (.markdown "Folds *left*."), text := "foldl" },
+    { label := "forM", kind := LspApi.Completion.Kind.ofNumber? 2, detail := some "m PUnit"
+      documentation := some (.plain "Runs."), text := "forM" },
+    { label := "forIn", text := "forIn" }]
+
+/-- The completion checks' script: `quiet` with nothing published, each
+completion answered with `completedItems`, complete unless `incomplete`,
+and each resolve of an item with markdown documentation naming its label,
+`<label> resolved.`. -/
+def completing (incomplete : Bool := false) : Fake.Script :=
+  { quiet #[] with
+    onComplete := fun _ _ => { incomplete, items := completedItems }
+    onResolve := fun item => some (.markdown s!"{item.label} resolved.") }
+
+/-- The script `completing` whose every answer says it is incomplete. -/
+def completingIncomplete : Fake.Script :=
+  completing (incomplete := true)
+
+/-- The echo area's text after `test-at-point-probe`, its quotes kept. -/
+def atPointProbe (session : Session) : IO String := do
+  session.ask [.run atPointProbeName]
+  session.echo
 
 /-- The server of the session `number` crashes, exiting 1, and the session
 settles. -/

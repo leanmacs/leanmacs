@@ -22,7 +22,7 @@ bounded at `LspApi.messageBound`, and handed to the library by its number,
 which takes it over through the package runtime; each property's child is
 ended at its end, whatever state its session is in. So the fake the
 package's driver holds to the contract and the library cannot drift apart,
-and every one of the ten properties, the model's replay among them, runs
+and every one of the fourteen properties, the model's replay among them, runs
 on the crate's real threads.
 
 It runs the contract against the real library, outside the rule of the

@@ -1,11 +1,12 @@
 //! lsp's init and its table on the package wrapper's fake runtime
 //! (`editor_package::fake::FakeRuntime`), as the core's load calls them:
-//! the init answers the package's table, the same one twice, and registers
+//! the declaration says interface 2, the glue's `LSP_INTERFACE`; the init
+//! answers the package's table, the same one twice, and registers
 //! the service `lsp` once; an order to a session never started, started
 //! through the table, completes at once through the runtime with that
 //! service's id and the request's id, and its reply, taken once through the
 //! table, is the text `reply.rs` defines, handed back through the table's
-//! `free`; a `start` of a child the fake's source does not hold is refused
+//! `free`, and so does a completion's and a resolve's; a `start` of a child the fake's source does not hold is refused
 //! at its start, as a take-over of an unknown child is, and completes
 //! nothing; a version or position past the protocol's, and a change list
 //! that does not read, are refused at their start; and every buffer the
@@ -26,7 +27,7 @@ use std::ptr;
 use editor_package::buffer::{Bytes, Lent, Out};
 use editor_package::fake::FakeRuntime;
 use editor_package::raw::INIT_LOADED;
-use lsp_service::ffi::{PACKAGE, RawReply, editor_package_init};
+use lsp_service::ffi::{PACKAGE, RawReply, editor_package_declaration, editor_package_init};
 
 /// A place for a reply that owns nothing yet.
 fn place() -> RawReply {
@@ -38,6 +39,10 @@ fn place() -> RawReply {
 #[test]
 fn lsp_s_init_on_the_fake_registers_once_and_its_table_answers_refuses_and_hands_back_through_the_runtime()
  {
+    assert_eq!(
+        editor_package_declaration.interface, 2,
+        "the glue's LSP_INTERFACE"
+    );
     let fake = FakeRuntime::new().leak();
     let table: *const c_void = ptr::from_ref(PACKAGE.table()).cast();
 
@@ -63,6 +68,21 @@ fn lsp_s_init_on_the_fake_registers_once_and_its_table_answers_refuses_and_hands
     assert!(!(functions.take)(41, Out::of(&mut place())), "taken once");
     assert!(!(functions.withdraw)(41));
 
+    // So do a completion and a resolve.
+    assert!((functions.complete)(46, 99, 5, path, 0, 17));
+    assert_eq!(fake.next_completion(), Some((lsp, 46)));
+    assert!((functions.resolve)(47, 99, 6, 5, 0));
+    assert_eq!(fake.next_completion(), Some((lsp, 47)));
+    for request in [46, 47] {
+        let mut reply = place();
+        assert!((functions.take)(request, Out::of(&mut reply)));
+        assert_eq!(
+            reply.text.as_bytes(),
+            b"refused\treason=the session 99 has ended"
+        );
+        (functions.free)(reply.text);
+    }
+
     assert!(
         !(functions.start)(42, 7, Bytes::of(b"/work/example"), Bytes::of(b"lean")),
         "no child 7 in the fake's source: the take-over is refused"
@@ -78,6 +98,10 @@ fn lsp_s_init_on_the_fake_registers_once_and_its_table_answers_refuses_and_hands
     assert!(
         !(functions.change)(45, 99, path, 2, Bytes::of(b"whole")),
         "a change list that does not read"
+    );
+    assert!(
+        !(functions.complete)(48, 99, 5, path, 0, 1 << 32),
+        "a completion's character past u32"
     );
     assert_eq!(
         fake.next_completion(),

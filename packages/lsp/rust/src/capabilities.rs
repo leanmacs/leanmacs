@@ -9,6 +9,10 @@
 //!   - `textDocument.synchronization` with no dynamic registration and
 //!     `didSave`; `textDocument.publishDiagnostics` with `versionSupport`;
 //!     `textDocument.hover` taking markdown, then plain text;
+//!     `textDocument.completion` whose items' documentation is markdown,
+//!     then plain text, and may be left to a resolve (`resolveSupport` of
+//!     `documentation`); no snippets and no insert-or-replace edits, so a
+//!     server sends an item's text plain and its edit as one range;
 //!   - `window.workDoneProgress`, and `workspace.configuration` and
 //!     `workspace.workspaceFolders`.
 //!
@@ -45,6 +49,12 @@ pub fn initialize_params(root: &str, root_uri: &str) -> Value {
                 "synchronization": {"dynamicRegistration": false, "didSave": true},
                 "publishDiagnostics": {"versionSupport": true},
                 "hover": {"contentFormat": ["markdown", "plaintext"]},
+                "completion": {
+                    "completionItem": {
+                        "documentationFormat": ["markdown", "plaintext"],
+                        "resolveSupport": {"properties": ["documentation"]},
+                    },
+                },
             },
             "window": {"workDoneProgress": true},
             "workspace": {"configuration": true, "workspaceFolders": true},
@@ -117,7 +127,13 @@ mod tests {
                     "textDocument": {
                         "synchronization": {"dynamicRegistration": false, "didSave": true},
                         "publishDiagnostics": {"versionSupport": true},
-                        "hover": {"contentFormat": ["markdown", "plaintext"]}
+                        "hover": {"contentFormat": ["markdown", "plaintext"]},
+                        "completion": {
+                            "completionItem": {
+                                "documentationFormat": ["markdown", "plaintext"],
+                                "resolveSupport": {"properties": ["documentation"]}
+                            }
+                        }
                     },
                     "window": {"workDoneProgress": true},
                     "workspace": {"configuration": true, "workspaceFolders": true}

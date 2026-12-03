@@ -43,7 +43,8 @@ that builds the library.
   diagnostics kept `Lsp.Reported`), the diagnostics shown, moving to and
   listing them (`Lsp.Diagnostics` and the modules under it), the float beside the
   cursor (`Lsp.Float`), the hover at the cursor (`Lsp.Hover` and the module
-  under it), its list of packages and its entry module. `LspReal` is the Rust-backed binding
+  under it), the completion at point (`Lsp.Completion` and the module under
+  it), its list of packages and its entry module. `LspReal` is the Rust-backed binding
   alone, whose `moreLinkObjs` is the glue, so the glue is linked into
   exactly the executables that import `Lsp.Real`: the set's editor,
   through the entry module, and the linked test.
@@ -213,7 +214,8 @@ but its tests and the binding. -/
   globs :=
   #[.one `Lsp.Codec, .one `Lsp.Service, .one `Lsp.Lean, .one `Lsp.Positions, .one `Lsp.Reported,
     .andSubmodules `Lsp.Session, .andSubmodules `Lsp.Diagnostics, .one `Lsp.Float,
-    .andSubmodules `Lsp.Hover, .one `Lsp.Packages, .one `Lsp.EditorPackage]
+    .andSubmodules `Lsp.Hover, .andSubmodules `Lsp.Completion, .one `Lsp.Packages,
+    .one `Lsp.EditorPackage]
   plugins := lintPlugin
 
 /-- The Rust-backed binding, with the package's glue. -/

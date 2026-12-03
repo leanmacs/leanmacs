@@ -167,6 +167,19 @@ impl Replay {
                     character: u32::try_from(number(order, "character")).expect("a character"),
                 },
             }),
+            "complete" => ordered(Order::Complete {
+                ticket: number(order, "ticket"),
+                path: path(),
+                position: Position {
+                    line: u32::try_from(number(order, "line")).expect("a line"),
+                    character: u32::try_from(number(order, "character")).expect("a character"),
+                },
+            }),
+            "resolve" => ordered(Order::Resolve {
+                ticket: number(order, "ticket"),
+                completion: number(order, "completion"),
+                index: number(order, "index"),
+            }),
             "end" => ordered(Order::End),
             other => panic!("no such order: {other}"),
         }
@@ -321,6 +334,39 @@ fn the_close_fixture_drops_every_event_of_the_closed_document() {
     replays_to(
         include_str!("fixtures/close.jsonl"),
         include_str!("fixtures/close.events"),
+    );
+}
+
+#[test]
+fn the_completion_fixture_asks_at_the_position_and_gives_lean_s_items_in_order() {
+    replays_to(
+        include_str!("fixtures/completion.jsonl"),
+        include_str!("fixtures/completion.events"),
+    );
+}
+
+#[test]
+fn the_completion_withdrawn_fixture_cancels_the_first_completion_and_gives_one_answer_the_second_s()
+{
+    replays_to(
+        include_str!("fixtures/completion-withdrawn.jsonl"),
+        include_str!("fixtures/completion-withdrawn.events"),
+    );
+}
+
+#[test]
+fn the_resolve_fixture_sends_the_taken_item_back_unchanged_and_gives_its_documentation() {
+    replays_to(
+        include_str!("fixtures/resolve.jsonl"),
+        include_str!("fixtures/resolve.events"),
+    );
+}
+
+#[test]
+fn the_close_completion_fixture_cancels_the_completion_before_did_close_and_drops_its_answer() {
+    replays_to(
+        include_str!("fixtures/close-completion.jsonl"),
+        include_str!("fixtures/close-completion.events"),
     );
 }
 

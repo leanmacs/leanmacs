@@ -126,7 +126,9 @@ theorem inv_request {state after : State} {id : RequestId} {kind : Kind} (inv : 
         rw [List.map_append]
         exact nodup_snoc inv.ids absent
       · contradiction
-    | hover path =>
+    | hover path
+    | completion path
+    | resolve path =>
       dsimp only at stepped
       split at stepped
       · cases stepped
@@ -381,10 +383,10 @@ theorem server_request_answered_exactly_once {state : State} (reached : Reachabl
   simp [answered]
 
 /-- What keeps the document `path` silent: it is not open, and no live
-request of it is outstanding. -/
+request of it, a hover, a completion or a resolve, is outstanding. -/
 def Silent (path : Path) (state : State) : Prop :=
   path ∉ state.opened ∧
-    ∀ entry ∈ state.outstanding, entry.withdrawn = false → entry.kind ≠ .hover path
+    ∀ entry ∈ state.outstanding, entry.withdrawn = false → entry.kind.document? ≠ some path
 
 /-- A step that opens no `path` keeps it silent, and hands Lean nothing of
 it: the documents handed to Lean only grow, by documents other than
@@ -414,7 +416,7 @@ theorem Silent.step {state after : State} {path : Path} {action : Action}
             rcases inOutstanding with inOutstanding | same
             · exact quiet entry inOutstanding live
             · subst same
-              simp
+              simp [Kind.document?]
           · contradiction
         | shutdown =>
           dsimp only at stepped
@@ -426,9 +428,11 @@ theorem Silent.step {state after : State} {path : Path} {action : Action}
             rcases inOutstanding with inOutstanding | same
             · exact quiet entry inOutstanding live
             · subst same
-              simp
+              simp [Kind.document?]
           · contradiction
-        | hover other =>
+        | hover other
+        | completion other
+        | resolve other =>
           dsimp only at stepped
           split at stepped
           · rename_i ready
@@ -440,7 +444,7 @@ theorem Silent.step {state after : State} {path : Path} {action : Action}
             · exact quiet entry (withdraw_live inOutstanding live).1 live
             · subst same
               intro same
-              simp only [Kind.hover.injEq] at same
+              simp only [Kind.document?, Option.some.injEq] at same
               exact closed (same ▸ ready.2)
           · contradiction
     | respond id =>
@@ -454,13 +458,10 @@ theorem Silent.step {state after : State} {path : Path} {action : Action}
           exact quiet kept (List.mem_filter.mp inKept).1 live
         · unfold answered
           cases withdrawn : entry.withdrawn
-          · cases kind : entry.kind with
-            | hover other =>
-              simp only [Bool.false_eq_true, ite_false, List.mem_singleton]
-              intro same
-              exact quiet entry (List.mem_of_find?_eq_some found) withdrawn (same ▸ kind)
-            | «initialize» => simp
-            | shutdown => simp
+          · have unasked := quiet entry (List.mem_of_find?_eq_some found) withdrawn
+            simp only [Bool.false_eq_true, ite_false]
+            intro inDocument
+            exact unasked (Option.mem_toList.mp inDocument)
           · simp
     | notify notice =>
       dsimp only at stepped

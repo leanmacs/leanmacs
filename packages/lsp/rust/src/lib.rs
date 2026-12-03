@@ -7,7 +7,7 @@
 //! It is `lsp-api`'s service `lsp`, which `lsp`'s Lean library binds
 //! (`Lsp/Real.lean`): `start` hands it a child, `next` waits for a
 //! session's events, and an order (`open`, `change`, `save`, `close`,
-//! `hover`, `end`) goes to a session from any job.
+//! `hover`, `complete`, `resolve`, `end`) goes to a session from any job.
 //!
 //! It keeps the rules every service keeps (`editor-ffi`'s crate docs,
 //! "Services and completions"):

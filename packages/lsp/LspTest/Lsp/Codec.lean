@@ -40,8 +40,22 @@ def goldenEvents : List (String × LspApi.Event) :=
     ("hover\trequest=2\tencoding=utf16\tcontents=```lean\\nx : Nat\\n```\tstartLine=0\tstartCharacter=4\tstopLine=0\tstopCharacter=5",
       .hover 2 .utf16 "```lean\nx : Nat\n```" (some (firstLine 4 5))),
     ("hover\trequest=3\tencoding=utf8\tcontents=", .hover 3 .utf8 "" none),
-    ("state\tprogress=checking", .state .checking), ("state\tprogress=checked", .state .checked),
-    ("stopped\thow=shutDown", .ended .shutDown),
+    ("completion\tticket=4\tencoding=utf16\tincomplete=false\titem.label=foldl\titem.kind=3\titem.detail=Nat -> Nat\titem.format=markdown\titem.documentation=Folds *left*.\\nMore.\titem.text=foldl\titem.startLine=0\titem.startCharacter=15\titem.stopLine=0\titem.stopCharacter=17\titem.label=forM\titem.text=forM",
+      .completion 4 .utf16
+        {
+          items :=
+            #[{ label := "foldl", kind := LspApi.Completion.Kind.ofNumber? 3
+                detail := some "Nat -> Nat",
+                documentation := some (.markdown "Folds *left*.\nMore.")
+                text := "foldl", edit := some (firstLine 15 17) },
+              { label := "forM", text := "forM" }] }),
+    ("completion\tticket=5\tencoding=utf8\tincomplete=true",
+      .completion 5 .utf8 { incomplete := true }),
+    ("resolved\tticket=6\tformat=markdown\tdocumentation=Folds *left*.\\nMore.",
+      .resolved 6 (some (.markdown "Folds *left*.\nMore."))),
+    ("resolved\tticket=7\tformat=plaintext\tdocumentation=Nat", .resolved 7 (some (.plain "Nat"))),
+    ("resolved\tticket=8", .resolved 8 none), ("state\tprogress=checking", .state .checking),
+    ("state\tprogress=checked", .state .checked), ("stopped\thow=shutDown", .ended .shutDown),
     ("stopped\thow=exited\tcode=3", .ended (.exited 3)),
     ("stopped\thow=signalled\tsignal=9", .ended (.signalled 9)),
     ("stopped\thow=messageTooLong", .ended .messageTooLong),
@@ -101,7 +115,7 @@ def codecChecks : List Check :=
               batch.toOption == some { events := #[.state .checking, .ended .shutDown] })
             s!"started {repr started}, batch {repr batch}" },
     { name :=
-        "a line that does not decode is refused, never a panic: a bad escape, an unknown kind, a missing field, a field out of order, an extra field, a number that is not one, an empty batch"
+        "a line that does not decode is refused, never a panic: a bad escape, an unknown kind, a missing field, a field out of order, an extra field, a number that is not one, a flag that is not one, a completion kind past 25, a documentation format of no known name, an empty batch"
       run := do
         let bad :=
           ["state\tprogress=checking\\q", "shout\ttext=a", "hover\trequest=1\tencoding=utf16",
@@ -109,7 +123,12 @@ def codecChecks : List Check :=
             "hover\trequest=one\tencoding=utf16\tcontents=", "stopped\thow=sideways",
             "state\tprogress", "diagnostics\tpath=/a\tencoding=utf32",
             "diagnostics\tpath=/a\tencoding=utf16\titem.severity=fatal\titem.startLine=0\titem.startCharacter=0\titem.stopLine=0\titem.stopCharacter=0\titem.message=",
-            "hover\trequest=1\tencoding=utf16\tcontents=\tstartLine=0"]
+            "hover\trequest=1\tencoding=utf16\tcontents=\tstartLine=0",
+            "completion\tticket=1\tencoding=utf16\tincomplete=maybe",
+            "completion\tticket=1\tencoding=utf16\tincomplete=false\titem.label=a\titem.kind=26\titem.text=a",
+            "completion\tticket=1\tencoding=utf16\tincomplete=false\titem.label=a",
+            "resolved\tticket=1\tformat=html\tdocumentation=a",
+            "resolved\tticket=1\tformat=markdown"]
         let decoded := bad.map event?
         saw
             (decoded.all (·.toOption.isNone) && (batch? "").toOption.isNone &&

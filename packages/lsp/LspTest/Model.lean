@@ -1,4 +1,6 @@
 import LspTest.Lsp.Codec
+import LspTest.Lsp.Completion
+import LspTest.Lsp.Completion.Listed
 import LspTest.Lsp.Diagnostics
 import LspTest.Lsp.Diagnostics.Echo
 import LspTest.Lsp.Diagnostics.Listing
@@ -69,8 +71,15 @@ test modules and runs their checks:
 - `hoverChecks`: a hover's float text, its code fences in
   `text.code-block`, an answer matched to its hover in either order, what
   a matched answer comes to, and what is kept (`Lsp/Hover.lean`);
+- `completionChecks`: the verdict on a completion's answer, its items as
+  candidates with the item each came from, the resolve of a delivered
+  candidate, and what is kept (`Lsp/Completion.lean`);
+- `listedChecks`: the at-point source `lsp` held to the at-point sources'
+  contract, the region it answers, and where it answers none
+  (`Lsp/Completion/Listed.lean`);
 - `setupChecks`: what the setup registers for the diagnostics shown, for
-  getting to them and for the hover (`Lsp/Session.lean`).
+  getting to them, for the hover and for completion at point
+  (`Lsp/Session.lean`).
 
 The service over the real crate, with `lsp-api`'s contract, the library on
 the real `lake serve`, and the sessions on the stepped host over `lsp-api`'s
@@ -95,6 +104,8 @@ def LspTest.checks : List LspTest.Check :=
     LspTest.listingChecks ++
     LspTest.floatChecks ++
     LspTest.hoverChecks ++
+    LspTest.completionChecks ++
+    LspTest.listedChecks ++
     LspTest.setupChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when

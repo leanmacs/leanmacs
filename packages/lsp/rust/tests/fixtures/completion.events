@@ -1,0 +1,5 @@
+started	session=1	encoding=utf16	sync=incremental
+sent
+asked	request=1
+state	progress=checking
+completion	ticket=1	encoding=utf16	incomplete=false	item.label=foldl	item.kind=3	item.text=foldl	item.label=forM	item.kind=3	item.text=forM	item.label=foldlM_eq	item.kind=23	item.text=foldlM_eq

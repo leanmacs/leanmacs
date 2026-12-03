@@ -1,9 +1,11 @@
 import Editor.Api
 import Editor.Command.Call
+import Editor.Completion.Later
 import Editor.Extension
 import Editor.Reconciler
 import Editor.Vocabulary
 import FilesApi
+import Lsp.Completion.Listed
 import Lsp.Diagnostics.Listed
 import Lsp.Diagnostics.Motions
 import Lsp.Diagnostics.Segments
@@ -66,6 +68,9 @@ one version each.
   hover is asked after every change before it, and a close goes before the
   end.
 - **`lsp-root`** (`rootJob`), above.
+- **`lsp-complete`** (`Completion.jobName`), the completion source `lsp`'s
+  job, registered over `Completion.handing`: it hands its order to the
+  editor thread, as the command `hand` ("Completion at point" below).
 
 ## The commands
 
@@ -134,6 +139,27 @@ hands each hover event to `Hover.Shown.answered`
 (`Lsp/Float.lean`), say `lsp-hover: no information`, or drop it when the
 cursor moved. `docs/design/language-servers.md`, "The type under the
 cursor, as built", says the rules.
+
+## Completion at point
+
+The package defines the at-point source `lsp` and has the mode `code` ask
+it (`useAtPointIn`), so every buffer with a language asks it before the
+global `words`, and it answers none where no started session follows the
+buffer (`Lsp/Completion/Listed.lean`). Its region is completed from the
+source `lsp`, whose job `lsp-complete` hands its order to the editor thread
+(`hand`): with the session at point still at the order's generation, the
+buffer's document is synced, the cursor's position read against the
+snapshot just sent, the ask kept with a fresh ticket (`Lsp/Completion.lean`)
+and the order `complete` queued, so `lsp-send` asks it after every change
+before it. With no started session holding the document, or a position the
+text port refuses, the source is answered with nothing. `lsp-events` hands
+each completion event to `Completion.Listed.answered` and each resolve
+event to `Completion.Listed.resolved`; a refused send and the session's end
+answer a completion still asked with nothing (`Completion.Listed.unanswered`).
+After each publish the reconciler asks a resolve of the item of the session
+at point's chosen candidate when lsp listed it with no documentation
+(`resolveChosen`). `docs/design/language-servers.md`, "Completions at
+point, as built", says the rules.
 
 ## A save
 
@@ -362,6 +388,7 @@ def reportDiagnostics (record : Record) (path : String) (version : Option Nat) (
 /-- The command a finished session job hands the loop (the module docs): how
 the run `run` of `key`'s session ended, taken in (`Record.ended`). -/
 def endedCommand (key : Key) (run : Nat) (ending : Ending) : EditorM Unit := do
+  Completion.Listed.unanswered key run
   let was ← followed
   let some record := was.session? key | return
   let (record, outcome, released) := record.ended run ending
@@ -419,7 +446,9 @@ def sessionWork (servers : Array Server) (arguments : List Argument) : Work := f
 `key`'s session, the `count` orders sent dropped, or with none, a refusal,
 the whole outbox (`Record.sent`); then the next send started; then each
 hover it asked, a ticket and the hover's number of `asked`, handed to the
-hover's side (`Hover.Shown.asked`). -/
+hover's side (`Hover.Shown.asked`). A refusal answers a completion still
+asked with nothing (`Completion.Listed.unanswered`): its order was dropped
+with the outbox. -/
 def sentCommand (key : Key) (run : Nat) (count : Option Nat) (asked : Array (Nat × Nat)) :
     EditorM Unit := do
   let was ← followed
@@ -427,6 +456,8 @@ def sentCommand (key : Key) (run : Nat) (count : Option Nat) (asked : Array (Nat
   if record.run != run then
     return
   keep was (was.put (← flush (record.sent count)))
+  if count.isNone then
+    Completion.Listed.unanswered key run
   Hover.Shown.asked key run asked
 
 /-- `lsp-send`: hands its session its orders, in order, and finishes with how
@@ -450,6 +481,10 @@ def sendWork (arguments : List Argument) : Work := fun _ => do
           pure (true, some (ticket, answer.request))
         | .error _ =>
           pure (false, none)
+      | .complete ticket path position =>
+        pure ((← LspApi.Job.complete session ticket path position).toOption.isSome, none)
+      | .resolve ticket completion index =>
+        pure ((← LspApi.Job.resolve session ticket completion index).toOption.isSome, none)
       | .end =>
         pure ((← LspApi.Job.end session).toOption.isSome, none)
     if !sent then
@@ -486,16 +521,27 @@ def eventsCommand (call : Call) : EditorM Unit := do
     return
   let mut record := record
   let mut hovers : Array (Nat × String) := #[]
+  let mut answers : Array LspApi.Event := #[]
   for event in batch.events do
     record := record.afterEvent event
     if let .diagnostics path version encoding items := event then
       record ← reportDiagnostics record path version encoding items
     if let .hover request _ contents _ := event then
       hovers := hovers.push (request, contents)
+    if event matches .completion .. || event matches .resolved .. then
+      answers := answers.push event
   keep was (was.put record)
   publishStatus record
   for (request, contents) in hovers do
     Hover.Shown.answered { language, root } run request contents
+  for event in answers do
+    match event with
+    | .completion ticket encoding answer =>
+      Completion.Listed.answered { language, root } run ticket encoding answer
+    | .resolved ticket documentation =>
+      Completion.Listed.resolved { language, root } run ticket documentation
+    | _ =>
+      pure ()
 
 /-! ## Following buffers -/
 
@@ -562,8 +608,40 @@ def rootWork (arguments : List Argument) : Work := fun _ => do
   let root := found.bind fun file => (candidates.find? (·.2 == file)).map (·.1)
   return rootedCommand { buffer, path, language } root
 
+/-- The resolve of the session at point's chosen candidate, asked when lsp
+listed it with no documentation, it was not resolved yet and no resolve is
+pending (`Completion.Delivered.toResolve`; the module docs, "Completion at
+point"): kept pending with a fresh ticket and queued in its session's
+outbox. -/
+def resolveChosen : EditorM Unit := do
+  let state ← editorState
+  let some session := state.atPoint | return
+  let was ← Completion.Listed.kept
+  let some delivered := was.delivered | return
+  if delivered.view != session.view.index then
+    return
+  let candidates := session.candidates
+  let some (index, position) := candidates.chosenOrigin? | return
+  let some asking := candidates.asking[index]? | return
+  if
+      index != delivered.index || asking.generation != delivered.generation ||
+        asking.source != Completion.sourceName then
+    return
+  let some candidate := asking.answered[position]? | return
+  let some item := delivered.toResolve position candidate.documentation.isSome | return
+  let now ← followed
+  let some record := now.session? delivered.key | return
+  if record.run != delivered.run || record.started?.isNone then
+    return
+  let ticket := was.next
+  Workspace.setUnscoped Completion.store
+      { was with
+        next := ticket + 1, delivered := some (delivered.asking ticket position) }
+  keep now (now.put (← flush (record.queue (.resolve ticket delivered.ticket item))))
+
 /-- The package's reconciler (the module docs): the plan of the publish
-carried out. -/
+carried out, then the resolve of the chosen candidate asked
+(`resolveChosen`). -/
 def reconcile : EditorM Unit := do
   let state ← editorState
   let was ← followed
@@ -623,6 +701,7 @@ def reconcile : EditorM Unit := do
   keep was now
   for record in now.sessions do
     publishStatus record
+  resolveChosen
 
 /-- What a save does (the module docs): the saved buffer's document synced,
 then its save sent. -/
@@ -675,6 +754,69 @@ def hoverCommand (call : Call) : EditorM Unit := do
   let record ← hoverOrder synced started target
   keep was (was.put (← flush record))
 
+/-- `record`, synced, with the completion of `order` at the cursor of
+`session`'s window queued and kept asked (`Lsp/Completion.lean`), the
+cursor's position read against the snapshot of the last version sent, in
+`started`'s encoding, and the region the identifier before it; none when
+the document is not opened or the text port refuses a read. -/
+def completeOrder (record : Record) (started : Started) (session : AtPointSession)
+    (order : Editor.Completion.Order) : EditorM (Option Record) := do
+  let buffer := session.buffer.index
+  let some document := record.document? buffer | return none
+  let some last := document.sent.back? | return none
+  let some target := (← editorState).target? session.view | return none
+  try
+    let selection ← target.selection
+    let some range := selection.ranges[selection.primary]? | return none
+    let cursor := range.head
+    let text := target.buffer.text
+    let lineStart ← text.motion .lineStart cursor
+    let before ← text.slice lineStart cursor
+    let position ← (Positions.positionOf ⟨last.snapshot⟩ started.encoding cursor : EditorM _)
+    let was ← Completion.Listed.kept
+    let ticket := was.next
+    Workspace.setUnscoped Completion.store
+        { was with
+          next := ticket + 1
+          asked :=
+            some
+              { ticket, key := record.key, run := record.run, view := session.view.index, buffer
+                start := cursor - LspApi.Completion.identifierBytes before, cursor
+                index := order.index, generation := order.generation
+                region := LspApi.Completion.identifierBefore before position started.encoding
+                before } }
+    return some (record.queue (.complete ticket document.path position))
+  catch _ =>
+    return none
+
+/-- The command the job `lsp-complete` ends with (the module docs,
+"Completion at point"): with the session at point open in the order's view
+and its source at the order's generation, the completion asked of the
+session following its buffer, after its document is synced; the source
+answered with nothing when no started session holds the document or the
+ask cannot be made; nothing done for a session closed or asked again. -/
+def hand (order : Editor.Completion.Order) : EditorM Unit := do
+  let state ← editorState
+  let some session := state.atPoint | return
+  if session.view != order.view then
+    return
+  let some asking := session.candidates.asking[order.index]? | return
+  if asking.generation != order.generation then
+    return
+  let nothing : EditorM Unit :=
+    EditorState.ask (.sourceAnswered order.view order.index order.generation false)
+  let buffer := session.buffer.index
+  let was ← followed
+  let some record := was.sessions.find? (·.documents.any (·.buffer == buffer)) | nothing
+  let some started := record.started? | nothing
+  let synced ← changeDocument record buffer
+  match ← completeOrder synced started session order with
+  | some queued =>
+    keep was (was.put (← flush queued))
+  | none =>
+    keep was (was.put (← flush synced))
+    nothing
+
 /-- One session as `lsp-sessions` says it. -/
 def sessionLine (record : Record) : String :=
   let count := record.documents.size
@@ -704,7 +846,9 @@ jobs, the session job's two commands, `lsp-sessions` with its ex name,
 `Editor.Vocabulary.Motion`, with `] d`, `[ d`, `] e` and `[ e` bound to
 them as motions; `diagnostics-list` with its ex
 name `diagnostics`, `diagnostics-visit` and the list's mode; the mode
-line's two segments; and `lsp-hover`, with `K` in normal state. -/
+line's two segments; `lsp-hover`, with `K` in normal state; and the
+at-point source `lsp`, asked in the mode `code`, the completion source
+`lsp` and its job `lsp-complete`. -/
 def setup : SetupM Unit := do
   Extension.add leanServer
   Extension.add ({ name := valueName, reconcile } : Reconciler)
@@ -737,5 +881,9 @@ def setup : SetupM Unit := do
   defineSegment Diagnostics.serverSegment.name Diagnostics.serverSegment.fields
   commandWith Hover.commandName hoverCommand
   bindKey "K" Hover.commandName (states := [{ name := "normal" }]) (desc := "Show hover")
+  defineAtPoint Completion.Listed.atPoint
+  useAtPointIn "code" Completion.atPointName
+  defineSource Completion.source
+  workJob Completion.jobName (Editor.Completion.handing hand)
 
 end Lsp

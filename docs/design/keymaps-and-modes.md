@@ -5362,7 +5362,9 @@ asked and what accepting gives).
   read: `find-file-in-workspace` gives the workspace's root and the
   command that lists its files ([projects.md](projects.md),
   "`find-file-in-workspace`"). A candidate is the text accepting it
-  gives, and an optional label, annotation, kind and group; it may be
+  gives, and an optional label, annotation, kind, group and documentation
+  (`Candidate.documentation`, markdown or plain text, which a language
+  server's items carry; completion-at-cursor's phase 4); it may be
   partial (`Candidate.isPartial`: accepting it goes into it, as a
   directory is gone into, and keeps the prompt open), and hidden until
   the typed text reveals it (`Candidate.hiddenUntil`, below). The function
@@ -5430,7 +5432,11 @@ asked and what accepting gives).
   (`Completion.Reask`: `never`, asked once with the initial text and then
   matched as the text changes, or `afterPause ms`, asked again whenever
   the text it was asked with is not the typed text, the previous job
-  cancelled and the new one waiting `ms` first). `Source.answeringLater`
+  cancelled and the new one waiting `ms` first, or `whileIncomplete ms`,
+  asked again so only while its last answer said it was incomplete
+  (`Asking.incomplete`, set by `sourceAnswered` from the job's end), as
+  the language server's completion is, and matched as the text changes
+  after a complete one). `Source.answeringLater`
   builds one; config registers its job with `sourceJob name answer`
   (`answer` is given the query and a way to deliver a batch) and the
   source with `defineSource`. `prompt` runs none of it: it records the
@@ -5450,6 +5456,21 @@ asked and what accepting gives).
   end); a choice survives a batch, kept on its candidate. A reload cancels
   config's source jobs with config's other jobs, and the listing keeps what
   came.
+- **A source may be answered on the editor thread** (completion-at-cursor's
+  phase 4, `Completion.handing`): its job, registered with `workJob`, only
+  waits the order's pause and finishes with a command that hands the order
+  on, so the ask is ordered with the editor thread's own work, as a
+  language server's completion must follow every change of the document
+  sent before it. Whatever answers the order later answers the source
+  through the requests a job's batches and end reach
+  (`StateRequest.addCandidates`, then `sourceAnswered` with whether the
+  answer is incomplete), and can document a candidate it answered after the
+  fact (`documentCandidate`, by the source's index and generation and the
+  candidate's position: the answer and each listed entry equal to it gain
+  the documentation, the choice kept, a stale generation changing nothing),
+  which a language server's resolve does for the chosen candidate
+  (`Candidates.chosenOrigin?`; [language-servers.md](language-servers.md),
+  "Completions at point, as built").
 - **The match off the editor thread.** A prompt with more candidates to
   match than `Loop.inlineMatches` (250, set by the prompt benchmark) is
   matched by a match job of the loop's own, on Lean's task pool, spawned
@@ -6070,6 +6091,15 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   `corfu-auto` does, and on a key even with nothing typed, which lists every
   word. The `at-point` package uses it in every buffer
   (`packages/at-point/AtPoint/Compiled.lean`).
+- **`lsp`** (completion-at-cursor's phase 4), the opt-in package `lsp`'s
+  at-point source, used in the mode `code` and so asked before `words` in
+  every buffer with a language: the identifier before the cursor, in a
+  buffer a started language session follows, completed from the source
+  `lsp`, answered on the editor thread from the server's completion, its
+  items' kinds, details and documentation carried, asked by itself after
+  `.` and asked again while the server says its answer is incomplete
+  ([language-servers.md](language-servers.md), "Completions at point, as
+  built").
 - **The headless mode's clock is fake** (`docs/dev-practices/headless-mode.md`):
   a pause fires only when a script advances it (`advance 240`).
 - **Reload.** At-point sources run only inside commands, looked up through

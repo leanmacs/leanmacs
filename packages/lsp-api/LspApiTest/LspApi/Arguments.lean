@@ -6,11 +6,13 @@ import LspApiTest.Check
 
 `argumentsChecks`: a session's values as command arguments, each read back
 as it was written: every event, with every severity and the optional fields
-given and not, a hover with and without a range, both progresses and every
-stop; a batch of a thousand events; a started session; and a list of
+given and not, a hover with and without a range, a completion and a
+resolve, both progresses and every stop; a batch of a thousand events; a started session; and a list of
 notices holding each notice and both kinds of change. A list that is
 truncated, holds something after the value, or names an unknown kind is
-read as none. The test driver's root, `LspApiTest/Model.lean`, runs them.
+read as none, and so is a completion's item of no known kind and a
+resolve's documentation of no known format. The test driver's root,
+`LspApiTest/Model.lean`, runs them.
 -/
 
 namespace LspApiTest
@@ -29,9 +31,22 @@ def stops : List Stop :=
 
 /-- Events of every kind: diagnostics with every severity and the optional
 fields given and not, at a version and at none, a hover with and without a
-range, both progresses, and every stop. -/
-def everyEvent : List Event :=
-  [.diagnostics "/work/a.lean" (some 3) .utf16
+range, a completion with items of every optional field given and not and
+an empty incomplete one, a resolve with each format of documentation and
+with none, both progresses, and every stop. -/
+def everyEvent : List LspApi.Event :=
+  [.completion 7 .utf16
+        {
+          items :=
+            #[{ label := "foldl", text := "foldl" },
+              { label := "Array.foldl", kind := LspApi.Completion.Kind.ofNumber? 3
+                detail := some "(f : β → α → β)", documentation := some (.markdown "Folds.")
+                text := "Array.foldl", edit := some (spanOn 0 9 17) },
+              { label := "forM", kind := LspApi.Completion.Kind.ofNumber? 25
+                documentation := some (.plain ""), text := "" }] },
+      .completion 8 .utf8 { incomplete := true }, .resolved 9 (some (.markdown "*f*")),
+      .resolved 10 (some (.plain "f")), .resolved 11 none] ++
+    [.diagnostics "/work/a.lean" (some 3) .utf16
         #[{ range := spanOn 0 4 5, message := "type mismatch", source := some "Lean 4"
             code := some "E1" },
           { range := spanOn 2 0 9, severity := .warning, message := "unused" },
@@ -82,7 +97,7 @@ def argumentsChecks : List Check :=
         "a truncated list, one with something after the value, and an unknown kind are read as none"
       run :=
         pure <|
-          let event : Event := everyEvent.head!
+          let event : LspApi.Event := everyEvent.head!
           let written := event.toArguments
           let notices := Arguments.notices everyNotice
           Event.ofArguments? written.dropLast == none &&
@@ -93,6 +108,11 @@ def argumentsChecks : List Check :=
             Started.ofArguments? [.nat 1, .str "utf32", .str "full"] == none &&
             Arguments.ofNotices? notices.dropLast == none &&
             Arguments.ofNotices? (notices ++ [.str "close"]) == none &&
-            Arguments.ofNotices? [.nat 1, .nat 2, .str "rename", .str "/a"] == none }]
+            Arguments.ofNotices? [.nat 1, .nat 2, .str "rename", .str "/a"] == none &&
+            Event.ofArguments?
+                [.str "completion", .nat 1, .str "utf16", .bool false, .nat 1, .str "x", .bool true,
+                  .nat 26, .bool false, .bool false, .str "x", .bool false] ==
+              none &&
+            Event.ofArguments? [.str "resolved", .nat 1, .str "html", .str "x"] == none }]
 
 end LspApiTest

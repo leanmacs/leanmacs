@@ -1,4 +1,4 @@
-import LspApi.Position
+import LspApi.Completion
 
 /-!
 # What a session with a language server produces: its plain events
@@ -13,6 +13,13 @@ whatever protocol the implementation speaks:
 - **`hover`**: the answer to a hover the client asked, by the request's
   number. Its contents are markdown, the server's markup and marked strings
   flattened into it, and empty when the server had no information.
+- **`completion`**: the answer to a completion the client asked, by the
+  ticket it was asked with: whether it is incomplete, and its items
+  (`LspApi/Completion.lean`), their ranges in the event's encoding. A
+  server's error is an empty, complete answer.
+- **`resolved`**: the answer to a resolve of a completion's item, by the
+  ticket it was asked with: the item's documentation, none when the server
+  gave none.
 - **`state`**: the session's progress: some open document's check is in
   progress, or every open document's check has finished.
 - **`ended`**: the session's end, and why: always its last event.
@@ -99,6 +106,12 @@ inductive Event where
   the server had no information, and the span it is about, its positions in
   `encoding`. -/
   | hover (request : Nat) (encoding : Encoding) (contents : String) (range : Option Range)
+  /-- The answer to the completion asked with `ticket`, its items' ranges in
+  `encoding`. -/
+  | completion (ticket : Nat) (encoding : Encoding) (answer : Completion.Answer)
+  /-- The answer to the resolve asked with `ticket`: the item's
+  documentation, if the server gave it. -/
+  | resolved (ticket : Nat) (documentation : Option Editor.Completion.Documentation)
   /-- The session's progress. -/
   | state (progress : Progress)
   /-- The session ended: its last event. -/

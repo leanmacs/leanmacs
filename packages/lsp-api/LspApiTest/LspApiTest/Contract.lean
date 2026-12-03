@@ -6,7 +6,7 @@ import LspApiTest.Fake
 # Model tests: `LspApiTest/Contract.lean`
 
 `contractFailures`: the contract of the service `lsp` run against the fake,
-which must hold every property; and `contractBiteChecks`: three flawed
+which must hold every property; and `contractBiteChecks`: four flawed
 fakes, each of which the contract must refuse on the property it breaks, so
 a contract that stopped asking for a rule fails here. The test driver's
 root, `LspApiTest/Model.lean`, runs them.
@@ -63,6 +63,10 @@ def contractBiteChecks : List Check :=
     { name :=
         "the contract refuses a fake that completes a withdrawn next, on the withdrawn next's property"
       run := do
-        saw (← bites { completesWithdrawn := true } 8) "it held" }]
+        saw (← bites { completesWithdrawn := true } 8) "it held" },
+    { name :=
+        "the contract refuses a fake that hands over a withdrawn completion's answer, on the second completion's property"
+      run := do
+        saw (← bites { deliversWithdrawnCompletion := true } 11) "it held" }]
 
 end LspApiTest

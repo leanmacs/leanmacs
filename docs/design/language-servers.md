@@ -1,13 +1,14 @@
 # Language servers
 
 How the editor talks to language servers: a session per server and root,
-its documents, its diagnostics and its hovers. The client is generic:
+its documents, its diagnostics, its hovers and its completions. The client is generic:
 servers are named per language, and Lean's (`lake serve`) is the first. Each
 phase of the lsp-diagnostics-runner roadmap adds its "as built" section
 here, as [agent-hosting.md](agent-hosting.md) holds the agents roadmap's:
 the `lsp` crate and its JSON-RPC loop (phase 4), sessions from Lean with
 document sync and position conversion (phase 5), and showing diagnostics,
-navigation and hover (phases 6 to 8).
+navigation and hover (phases 6 to 8). Phase 4 of the completion-at-cursor
+roadmap adds completion at point from the server, the last section.
 
 ## The language session interface, as built (lsp-diagnostics-runner phase 3)
 
@@ -34,7 +35,7 @@ A running job reaches a language session through one package service, `lsp`
 (`Request.toPackage`, read back with `Request.ofPackage?`), and each reply
 is a type of this package's that derives `TypeName`, so no other service's
 reply passes for one. The typed wrappers are `LspApi/Job.lean`'s `start`,
-`next`, `send`, `hover` and `end`. A session is one long-lived job that
+`next`, `send`, `hover`, `complete`, `resolve` and `end`. A session is one long-lived job that
 owns the server's child ([concurrency.md](concurrency.md), "A long-lived job
 owns a handed-over child").
 
@@ -44,6 +45,8 @@ owns a handed-over child").
 | `next session` | A long poll for the session's next events, at least one. A second `next` while one is pending is refused at its start; one after the session's last event is refused | `Batch` |
 | `send session notice` | A document's `open` (path, version, text), `change` (path, a greater version, changes), `save` or `close`. An open of a document already open, a change, save or close of one not open, and a change whose version is not greater are refused | `Sent`, once the notice is on its way |
 | `hover session path position` | Asks what is at a position of an open document; its answer comes later, as an event | `Asked`, the hover's number, at once |
+| `complete session ticket path position` | Asks what may be completed at a position of an open document; its answer comes later, as an event carrying `ticket`, the caller's | `Asked`, the request's number, at once |
+| `resolve session ticket completion item` | Asks for the item `item` (from 0) of the completion `completion`'s answer, the last one handed over, with its documentation; its answer comes later, as an event carrying `ticket`. Refused at its start when no completion's answer was handed over, the ticket is not that one's, or the item is past its items | `Asked`, the request's number, at once |
 | `end session` | The implementation sends `shutdown`, has its answer and sends `exit`. The session's last event is `ended .shutDown` | `Ended`, once `exit` is on its way |
 
 A request naming a session the service does not hold, or one that has
@@ -55,7 +58,7 @@ server that offers none is taken as `full`) says which the server takes.
 
 ### The events, the state and its fold
 
-A session produces four kinds of event (`LspApi/Event.lean`):
+A session produces six kinds of event (`LspApi/Event.lean`):
 
 - `diagnostics path version encoding items`: a document's diagnostics at
   the server's version (`none` when it gave none), which replace the
@@ -63,6 +66,15 @@ A session produces four kinds of event (`LspApi/Event.lean`):
 - `hover request encoding contents range`: the answer to the hover of that
   number, its contents markdown (the implementation flattens the server's
   markup into it), and empty when the server had no information;
+- `completion ticket encoding answer`: the answer to the completion of that
+  ticket (`LspApi/Completion.lean`'s `Answer`): whether it is incomplete,
+  and its items in the server's order, each its label, its kind
+  (`Completion.Kind`, the protocol's 25), its detail, its documentation
+  (markdown or plain), the text it inserts (its edit's new text, else its
+  insert text, else its label) and the range its edit replaces, if it gave
+  one; empty when the server had nothing or answered with an error;
+- `resolved ticket documentation`: the answer to the resolve of that ticket,
+  the item's documentation, none when it gave none;
 - `state progress`: `checking` (some open document's check is in progress)
   or `checked` (every open document's check has finished);
 - `ended why`: the session's end, always its last event.
@@ -71,7 +83,7 @@ A session's state (`SessionState`, `LspApi/State.lean`) is `starting`,
 `checking`, `checked` or `stopped why`, the words phase 6's mode line shows
 (`SessionState.name`). It is one fold over the events
 (`SessionState.after`): a progress event sets `checking` or `checked`, the
-end gives `stopped why`, and diagnostics and hovers leave it. A session is
+end gives `stopped why`, and diagnostics, hovers, completions and resolves leave it. A session is
 `starting` (`SessionState.initial`) from its start until its first
 progress. An implementation cannot post `stopped`: a progress event carries
 only `checking` or `checked`.
@@ -108,10 +120,11 @@ information and tags are not carried.
 
 Two rules withdraw requests:
 
-- asking a hover withdraws every earlier hover of the same session that is
-  still outstanding;
-- closing a document withdraws every outstanding request of that document
-  (its hovers, in this roadmap).
+- asking a hover, a completion or a resolve withdraws every earlier request
+  of the same kind of the same session that is still outstanding
+  (`Kind.like`, `LspApiTest/Protocol.lean`);
+- closing a document withdraws every outstanding request of that document:
+  its hovers, completions and resolves.
 
 The implementation sends `$/cancelRequest` for each withdrawn request and
 drops its answer. An event reaches Lean when a `next` takes it, so an
@@ -304,7 +317,11 @@ full session is refused, as the crate keeps no text to convert it. The
 other capabilities, pinned by every fixture's `initialize` line
 (`src/capabilities.rs`): `textDocument.synchronization` without dynamic
 registration and with `didSave`, `publishDiagnostics.versionSupport`,
-`hover.contentFormat` markdown then plain text, `window.workDoneProgress`,
+`hover.contentFormat` markdown then plain text,
+`completion.completionItem` with `documentationFormat` markdown then plain
+text and `resolveSupport` of `documentation`, and no snippets and no
+insert-or-replace edits, so an item's text is plain and its edit one range,
+`window.workDoneProgress`,
 and `workspace.configuration` and `workspace.workspaceFolders`. Nothing
 under `lean`, so Lean's server keeps its incremental and silent diagnostics
 off and every `publishDiagnostics` replaces a document's set whole, which
@@ -337,6 +354,17 @@ phase 3's withdrawal rule:
   new hover or the `didClose`; its queued answer is removed, and its
   response, when it comes, is dropped by its id. A live hover answered with
   an error is an answer with empty contents and no range;
+- a completion withdraws every live completion, a resolve every live
+  resolve, and a close every live completion and resolve of its document,
+  as for hovers; a live one answered with an error is a completion with no
+  item, or a resolve with no documentation. Once a `next` hands a
+  completion's answer to Lean its items, kept as the JSON they came as, are
+  the session's resolvable items, until a later completion's are handed
+  over or their document is closed; a resolve sends the item unchanged,
+  Lean's `data` with it;
+- a completion's items are read from a `CompletionList` or an array of
+  items, each documentation a `MarkupContent` or a string, which is plain
+  text (`src/convert.rs`);
 - a hover's contents are flattened to markdown (a `MarkupContent`'s value,
   a marked string, a language string as a fenced block, an array's items
   joined by a blank line), `null` empty;
@@ -378,17 +406,23 @@ do not read as its method's is dropped.
 
 ### The C table and its text
 
-Interface 1 (`src/ffi.rs`, mirrored by the glue's `lsp_table` and
+Interface 2 (`src/ffi.rs`, mirrored by the glue's `lsp_table` and
 `LSP_INTERFACE`): `start`, `next`, `open`, `change`, `save`, `close`,
-`hover`, `end`, `take`, `withdraw`, `flush` and `free`. A version past the
+`hover`, `complete`, `resolve`, `end`, `take`, `withdraw`, `flush` and
+`free`. Completion at point raised it from 1, adding `complete` (request,
+session, ticket, path, line, character) and `resolve` (request, session,
+ticket, completion, index). A version past the
 protocol's `i32`, or a line or character past its `u32`, is refused at the
 start of the call. A change's list crosses as text, one change a line
 (`whole` with its text, or `edit` with its range's four numbers and its
 text), which `Lsp.Codec.changesText` writes and `changes_of` reads. A reply
 crosses as one text (`src/reply.rs`): `started`, `sent`, `asked`, `ended`,
-`refused`, or a batch, one event a line (`diagnostics`, `hover`, `state`,
-and `stopped`, `lsp-api`'s `ended` event, named apart so it never reads as
-the end's reply). The same golden lines are literals in `reply.rs`'s tests
+`refused`, or a batch, one event a line (`diagnostics`, `hover`,
+`completion`, its items as repeated `item.` fields as a diagnostics line
+holds its items, `resolved`, `state`, and `stopped`, `lsp-api`'s `ended`
+event, named apart so it never reads as the end's reply). A hover's line
+names its number `request=`, a completion's and a resolve's their ticket
+`ticket=`. The same golden lines are literals in `reply.rs`'s tests
 and in `LspTest/Lsp/Codec.lean`. No `lsp-types` type crosses the table or
 the events, which the root `deny.toml` holds: `lsp-types`'s one wrapper is
 `lsp-service`, and `fluent-uri`'s is `lsp-types`. The crate's own
@@ -409,13 +443,19 @@ two documents (`superseded`), Lean's and the protocol's progress
 (`progress`), every kind of server request (`server-requests`), the
 exchange's order (`exchange`), a second hover before the first is answered
 (`hover`) and after its answer is queued (`hover-queued`), a close
-(`close`) and a crash (`crash`).
+(`close`) and a crash (`crash`). Completion at point added a completion
+answered with Lean's items (`completion`), a second completion before the
+first is answered (`completion-withdrawn`), a resolve of an item of an
+answer taken (`resolve`), and a completion outstanding at its document's
+close (`close-completion`), in the shapes the 2026-12-03 probe of `lake
+serve` saw: a `CompletionList` whose items hold only a label, a kind and
+`data`, and a resolve that adds the detail and markdown documentation.
 
 ### The contract and the wiring check
 
 The linked test (`LspTest/Linked.lean`) runs, besides the library's load,
 `lsp-api`'s contract on the library (`LspTest/Linked/Lsp/Real/Contract.lean`,
-`.contract`), each of its ten properties on a scripted server, a POSIX
+`.contract`), each of its fourteen properties on a scripted server, a POSIX
 `sh` script run as `/bin/sh -c` that plays the canonical scenario over
 `Content-Length` framing and exits 3 on anything out of order, a wrong reply
 to its own requests among it (`LspTest/ScriptedServer.lean`); and the wiring
@@ -1051,3 +1091,119 @@ timers, process service and lsp's library (`withLakeHost`), opens the
 file, waits for its session to be checked, presses `K` on `Array.foldl`,
 and the float opens beside the cursor holding its signature, in
 `text.code-block`.
+
+## Completions at point, as built (completion-at-cursor phase 4)
+
+The language server answers completion at point: in a buffer a started
+session follows, `foldl` after `Array.fo` is listed from the server with
+its kind, its type and, once chosen, its documentation. The request, its
+answer and the resolve cross `lsp-api` as data ("The port and its
+requests"); the core's completion answers them on the editor thread
+([keymaps-and-modes.md](keymaps-and-modes.md), "Completion at point").
+
+### The at-point source and its region
+
+`lsp` defines the at-point source `lsp` (`Lsp/Completion/Listed.lean`,
+`atPoint`), triggered by `.`, and has the mode `code`, every buffer with a
+language's major mode, ask it before the global `words`. It answers none
+unless a started session follows the buffer and has opened its document;
+otherwise its region is the identifier before the cursor
+(`LspApi.Completion.identifierBytes`: letters, digits, `_`, `'`, `!`, `?`
+and every non-ASCII character that is not whitespace, never a `.`), so
+after `Array.fo` it is `fo` and after `Array.` the empty region at the
+cursor, completed from the completion source `lsp`, of the category `lsp`.
+It reads nothing but the store `lsp-sessions` and the buffer's text, and
+is held to the at-point sources' contract.
+
+### The ask, on the editor thread
+
+The source `lsp` answers later, from the job `lsp-complete`
+(`Completion.handing`, `Editor/Completion/Later.lean`), registered with
+`workJob`: the job only hands its order to the editor thread, where
+`hand` (`Lsp/Session.lean`) runs. With the session at point still open in
+the order's view and its source at the order's generation, it syncs the
+buffer's document (`changeDocument`), reads the cursor's position against
+the snapshot just sent, in the session's encoding, keeps the ask with a
+fresh ticket in the unscoped store `lsp-completion`, version 1
+(`Lsp/Completion.lean`, `Asked`), and queues the order `complete <ticket>
+<path> <line> <character>` (`Order.complete`), so `lsp-send` asks it after
+every change before it, as a hover is. With no started session holding the
+document, or a position the text port refuses, the source is answered with
+nothing; so is a completion still asked when its send is refused or its
+session ends (`Completion.Listed.unanswered`). A new ask replaces the one
+kept: the service withdraws the earlier request anyway.
+
+### What an answer comes to
+
+`lsp-events` hands each completion event of the ticket kept to
+`Completion.Listed.answered`; one of another ticket, session key or run is
+dropped. The verdict (`Completion.verdict`) lists it only while the session
+at point it was asked for is open in the same view on the same buffer, its
+region starts where it did, and the cursor is at the region's end, so text
+typed into the region keeps it and the core matches the answer against
+what is typed; a cursor moved inside the region, an edit before it, or
+another buffer drops it, and the source is answered with nothing.
+
+A listed answer's items become candidates (`LspApi.Completion.Item.candidate`),
+each with its label when it differs from its text, its kind's word
+(`Kind.word`, the protocol's 25 kinds, lowercase and hyphenated), its
+detail as its annotation and its documentation, markdown or plain
+(`Candidate.documentation`). An item replaces its edit's range, or the
+identifier before the cursor when it has none (`Item.replaces`), and its
+candidate's text is what the region must hold: the item's text, the
+region's text up to a range that starts inside it then the item's text, or
+the item's text less what a range that starts before the region replaces
+there. A range that spans lines or ends elsewhere than the cursor gives no
+candidate. The candidates are added to the session at point, and the source
+is answered (`sourceAnswered`) with the answer's incomplete flag: the source
+is asked again with no pause (`Reask.whileIncomplete 0`) as the text
+changes while the last answer was incomplete, and never after a complete
+one. The answer kept (`Delivered`) holds the item each candidate came from.
+
+### The resolve
+
+Lean's server sends an item's detail and documentation only in its answer
+to `completionItem/resolve`. After each publish the reconciler
+(`resolveChosen`) looks at the session at point's chosen candidate: when
+lsp listed it, it has no documentation, it was not resolved before and no
+resolve is pending, it syncs nothing and queues the order `resolve
+<ticket> <completion> <item>` (`Delivered.toResolve`), the item that
+candidate came from. The resolved event of that ticket documents the
+candidate in the answer and in the listing, keeping the choice
+(`documentCandidate`, by the source's index and generation and the
+candidate's position, so a stale one changes nothing). A candidate is
+resolved at most once.
+
+### Out of scope
+
+Snippets and insert-or-replace edits (the client offers neither); an item's
+additional edits and commands; the detail a resolve adds, which is not
+carried; signature help; a resolve of anything but documentation.
+
+### Where it is pinned
+
+The mapping by `lsp-api`'s `LspApiTest.completionChecks` (every kind has a
+word, an edit range is the region it replaces, no edit range means the
+identifier before the cursor, counted in the session's encoding), the
+withdrawals by `protocolChecks` and the theorems, and the service by the
+contract's four properties of completion and resolve, on the fake and on
+the crate over the scripted server. The crate by its fixtures
+(`completion`, `completion-withdrawn`, `resolve`, `close-completion`) and
+its unit tests. The pure rules by `lsp-test`: `LspTest.completionChecks`
+(the verdict, the candidates, the resolve's bookkeeping and the store),
+`LspTest.listedChecks` (the at-point contract on `lsp`, its region and where
+it answers none), `sessionStateChecks` (the orders written and read back),
+`codecChecks` (the golden lines) and `setupChecks` (the registrations).
+The core's half by `ModelTest.reaskChecks`, `laterChecks`,
+`completionJobChecks` and `atPointStateChecks`. On the stepped host over
+`lsp-api`'s fake by `LspTest/Linked/Lsp/Completion.lean`
+(`LspTest.Linked.completionShownChecks`): the items listed with their
+kinds, annotations and documentation; an answer after the cursor moved
+inside the region listing nothing, where the same steps with no move list
+it; `.` asking by itself; an incomplete answer asked again as `l` is typed
+and a complete one not; and a resolve asked once for a candidate with no
+documentation and never for one with it. The real server by the wiring
+check on `lake serve` (`LspTest/Linked/Lsp/Real/LakeServe.lean`, over
+`tests/lake-project/Complete.lean`): `at-point-complete` after `Array.fo`
+lists `foldl` with a kind, and `foldl` once chosen gets its documentation
+through the resolve.

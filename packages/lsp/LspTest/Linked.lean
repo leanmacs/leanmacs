@@ -6,6 +6,7 @@ import Editor.Test.Linked.Services
 import Lsp.Packages
 import LspApiTest.Contract
 import LspTest.Check
+import LspTest.Linked.Lsp.Completion
 import LspTest.Linked.Lsp.Diagnostics
 import LspTest.Linked.Lsp.Hover
 import LspTest.Linked.Lsp.Navigation
@@ -56,6 +57,13 @@ pump, one pump a process, which only the wired groups use, and runs:
   AC1 to AC4 of the roadmap's phase 8, `K`'s hover floated, the empty
   answer, the float closed and the late answer dropped, handed
   `Lsp.packages` too, a plain group;
+- completion at point, on the same stepped host
+  (`LspTest.Linked.completionShownChecks`,
+  `LspTest/Linked/Lsp/Completion.lean`): AC1 to AC3 and AC9 of the
+  completion-at-cursor roadmap's phase 4, the server's items listed, the
+  late answer dropped, `.` asking by itself and an incomplete answer asked
+  again, and the resolve of a chosen candidate, handed `Lsp.packages` too,
+  a plain group;
 
 and, the library's checks on real children being in the mirror of its
 binding (`Lsp/Real.lean`'s module docs):
@@ -73,7 +81,8 @@ binding (`Lsp/Real.lean`'s module docs):
   Lsp.packages`, named here as only this root may import the headless
   host; `LspTest.Linked.lakeServeChecks`,
   `LspTest/Linked/Lsp/Real/LakeServe.lean`), and, handed `Lsp.packages`
-  too, `K`'s hover floated by a host stepped on the check's thread whose
+  too, `K`'s hover floated and `foldl` completed, with its kind and, once
+  chosen, its documentation, by a host stepped on the check's thread whose
   session is that library on the real `lake serve`;
 - a config laid out as `install` leaves it, with lsp's library already
   built in its `lib/`, built with the toolchain's `lake` under the sysroot
@@ -86,8 +95,8 @@ binding (`Lsp/Real.lean`'s module docs):
 and says so. Its checks are a check set (`LspTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
 set runs"): the sessions' checks, the diagnostics' checks, the
-navigation's checks, the hover's checks and the load's checks in a plain
-group each, then three
+navigation's checks, the hover's checks, the completion's checks and the
+load's checks in a plain group each, then three
 groups, of its three
 modules of the wiring set, which the build's `linter.wiringSet` holds true
 and complete. With `--wiring` after the three arguments it runs those
@@ -107,8 +116,8 @@ abbrev LspTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
 /-- Every check of the linked test: its check set, the sessions' checks, the
-diagnostics' checks, the navigation's checks and the hover's checks over
-`Lsp.packages` and the load's checks in a plain group each, the contract's one check in the group of
+diagnostics' checks, the navigation's checks, the hover's checks and the
+completion's checks over `Lsp.packages` and the load's checks in a plain group each, the contract's one check in the group of
 `LspTest/Linked/Lsp/Real/Contract.lean`, and the check on `lake serve` in
 the group of `LspTest/Linked/Lsp/Real/LakeServe.lean`, over the context,
 its sysroot among it, the package services the edge builds from lsp's
@@ -120,6 +129,7 @@ def LspTest.Linked.checks : List (Editor.CheckGroup LspTest.Linked.Context LspTe
     .plain fun (context, _) => LspTest.Linked.diagnosticsShownChecks context Lsp.packages,
     .plain fun (context, _) => LspTest.Linked.diagnosticsNavigationChecks context Lsp.packages,
     .plain fun (context, _) => LspTest.Linked.hoverShownChecks context Lsp.packages,
+    .plain fun (context, _) => LspTest.Linked.completionShownChecks context Lsp.packages,
     .plain fun _ => LspTest.Linked.lspLoadChecks,
     .wired "LspTest.Linked.Lsp.Real.Contract" wiringSet.LspTest.Linked.Lsp.Real.Contract
       fun (_, services) => LspTest.Linked.contractChecks services,
@@ -149,7 +159,7 @@ private def LspTest.Linked.runSelected (sysroot oleans : String) (mode : Editor.
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        s!"lsp linked test: the language sessions hold on the stepped host over lsp-api's fake, lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, an #eval's value among them, each request completed through the completion queue, and the diagnostics are shown, moved to and listed and the hover floated on the stepped host and on a host whose session is the real lake serve"
+        s!"lsp linked test: the language sessions hold on the stepped host over lsp-api's fake, lsp's library loads, lsp-api's {LspApiTest.Contract.properties.length} properties hold on it over scripted servers, and it reads the real lake serve's diagnostics, an #eval's value among them, each request completed through the completion queue, and the diagnostics are shown, moved to and listed, the hover floated and completions listed on the stepped host and on a host whose session is the real lake serve"
   (← IO.getStdout).flush
   let stopped ← services.stop
   unless stopped do

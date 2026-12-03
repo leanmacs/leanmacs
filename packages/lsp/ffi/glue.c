@@ -67,6 +67,10 @@ typedef struct {
   bool (*close)(uint64_t request, uint64_t session, lsp_bytes path);
   bool (*hover)(uint64_t request, uint64_t session, lsp_bytes path,
                 uint64_t line, uint64_t character);
+  bool (*complete)(uint64_t request, uint64_t session, uint64_t ticket,
+                   lsp_bytes path, uint64_t line, uint64_t character);
+  bool (*resolve)(uint64_t request, uint64_t session, uint64_t ticket,
+                  uint64_t completion, uint64_t index);
   bool (*end)(uint64_t request, uint64_t session);
   bool (*take)(uint64_t request, lsp_raw_reply *out);
   bool (*withdraw)(uint64_t request);
@@ -75,10 +79,11 @@ typedef struct {
 } lsp_table;
 
 // The interface version this glue was compiled for: the shape of
-// `lsp_table`, which the library declares too (`package! { interface 1; …
+// `lsp_table`, which the library declares too (`package! { interface 2; …
 // }`, `rust/src/ffi.rs`). A change to the table's shape is a new version,
-// here and in the library together.
-#define LSP_INTERFACE 1u
+// here and in the library together: 2 added `complete` and `resolve` after
+// `hover`.
+#define LSP_INTERFACE 2u
 
 // The core's loader of a package's library (`editor-ffi`'s
 // `package_library.rs`): 0 with the table written, or a refusal, 1 to 8,
@@ -196,6 +201,28 @@ lean_obj_res lsp_glue_hover(uint64_t request, uint64_t session,
   return lean_io_result_mk_ok(
       lean_box(table != NULL && table->hover(request, session, bytes_of(path),
                                              line, character)));
+}
+
+// `Lsp.Real.complete : UInt64 → UInt64 → UInt64 → @& String → UInt64 →
+// UInt64 → IO Bool`
+lean_obj_res lsp_glue_complete(uint64_t request, uint64_t session,
+                               uint64_t ticket, b_lean_obj_arg path,
+                               uint64_t line, uint64_t character) {
+  const lsp_table *table = lsp_loaded();
+  return lean_io_result_mk_ok(lean_box(
+      table != NULL && table->complete(request, session, ticket, bytes_of(path),
+                                       line, character)));
+}
+
+// `Lsp.Real.resolve : UInt64 → UInt64 → UInt64 → UInt64 → UInt64 →
+// IO Bool`
+lean_obj_res lsp_glue_resolve(uint64_t request, uint64_t session,
+                              uint64_t ticket, uint64_t completion,
+                              uint64_t index) {
+  const lsp_table *table = lsp_loaded();
+  return lean_io_result_mk_ok(
+      lean_box(table != NULL &&
+               table->resolve(request, session, ticket, completion, index)));
 }
 
 // `Lsp.Real.end : UInt64 → UInt64 → IO Bool`

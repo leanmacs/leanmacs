@@ -41,6 +41,12 @@ def recording (calls : IO.Ref (Array String)) (replies : List (UInt64 × String)
   hover request session path line character := do
     calls.modify (·.push s!"hover {request} {session} {path} {line} {character}")
     return true
+  complete request session ticket path line character := do
+    calls.modify (·.push s!"complete {request} {session} {ticket} {path} {line} {character}")
+    return true
+  resolve request session ticket completion index := do
+    calls.modify (·.push s!"resolve {request} {session} {ticket} {completion} {index}")
+    return true
   «end» request session := do
     calls.modify (·.push s!"end {request} {session}")
     return true
@@ -59,6 +65,8 @@ def throwing : Lsp.Binding where
   save _ _ _ := throw (IO.userError "save")
   close _ _ _ := throw (IO.userError "close")
   hover _ _ _ _ _ := throw (IO.userError "hover")
+  complete _ _ _ _ _ _ := throw (IO.userError "complete")
+  resolve _ _ _ _ _ := throw (IO.userError "resolve")
   «end» _ _ := throw (IO.userError "end")
   take _ := throw (IO.userError "take")
   withdraw _ := throw (IO.userError "withdraw")
@@ -76,7 +84,9 @@ def serviceChecks : List Check :=
             .send 1 (.open "/work/example/Main.lean" 1 "a"),
             .send 1 (.change "/work/example/Main.lean" 2 #[.whole "b"]),
             .send 1 (.save "/work/example/Main.lean"), .send 1 (.close "/work/example/Main.lean"),
-            .hover 1 "/work/example/Main.lean" { line := 0, character := 4 }, .«end» 1]
+            .hover 1 "/work/example/Main.lean" { line := 0, character := 4 },
+            .complete 1 5 "/work/example/Main.lean" { line := 0, character := 17 },
+            .resolve 1 6 5 2, .«end» 1]
         let mut taken := true
         for (request, id) in requests.zip (List.range requests.length) do
           taken := taken && (← service.start id.toUInt64 request.toPackage)
@@ -91,10 +101,12 @@ def serviceChecks : List Check :=
                   "open 2 1 /work/example/Main.lean 1 \"a\"",
                   "change 3 1 /work/example/Main.lean 2 \"whole\\ttext=b\"",
                   "save 4 1 /work/example/Main.lean", "close 5 1 /work/example/Main.lean",
-                  "hover 6 1 /work/example/Main.lean 0 4", "end 7 1", "withdraw 3", "flush 4"])
+                  "hover 6 1 /work/example/Main.lean 0 4",
+                  "complete 7 1 5 /work/example/Main.lean 0 17", "resolve 8 1 6 5 2", "end 9 1",
+                  "withdraw 3", "flush 4"])
             s!"{seen}" },
     { name :=
-        "a reply is read back as the request's own type; the crate's refusal, text that does not read and no reply at all are refused"
+        "a reply is read back as the request's own type, a hover's, a completion's and a resolve's `asked` alike; the crate's refusal, text that does not read and no reply at all are refused"
       run := do
         let calls ← IO.mkRef #[]
         let service :=
@@ -108,16 +120,22 @@ def serviceChecks : List Check :=
         let garbled ← service.take 3 request
         let missing ← service.take 4 request
         let other ← service.take 1 { service := "agents", operation := "next" }
-        let number :=
-          match asked with
+        let completed ←
+          service.take 1
+              (Request.complete 1 5 "/w/Main.lean" { line := 0, character := 4 }).toPackage
+        let resolved ← service.take 1 (Request.resolve 1 6 5 0).toPackage
+        let numberOf (reply : Editor.PackageReply) : Option Nat :=
+          match reply with
           | .ok value => (value.get? Asked).map (·.request)
           | .error _ => none
+        let number := numberOf asked
         let reason (reply : Editor.PackageReply) : Option String :=
           match reply with
           | .error (.refused reason) => some reason
           | _ => none
         saw
-            (number == some 2 && reason refused == some "the session 1 has ended" &&
+            (number == some 2 && numberOf completed == some 2 && numberOf resolved == some 2 &&
+              reason refused == some "the session 1 has ended" &&
               (reason garbled).isSome &&
               (reason missing).isSome &&
               (reason other).isSome)

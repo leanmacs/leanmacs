@@ -12,7 +12,10 @@ field left out when absent.
 
 - The replies: `started` (`Started`), `sent` (`Sent`), `asked` (`Asked`),
   `ended` (`Ended`), and `refused` with its reason.
-- A batch's lines (`Batch`): `diagnostics`, `hover`, `state`, and
+- A batch's lines (`Batch`): `diagnostics`, `hover`, `completion` (its
+  ticket, encoding and incomplete flag, then its items, each starting with
+  `item.label`), `resolved` (its ticket, then the documentation's `format`,
+  `markdown` or `plaintext`, and text when there is one), `state`, and
   `stopped`, `lsp-api`'s `ended` event, named apart on the wire so it never
   reads as the end's reply.
 
@@ -212,6 +215,41 @@ def stop : Reader Stop := do
   | other =>
     throw s!"no such end: {other}"
 
+/-- A documentation's `format` field, `markdown` or `plaintext`, then its
+text in the field `text`, each name after `prefix`; nothing when no format
+comes next. -/
+def documentation («prefix» : String) : Reader (Option Editor.Completion.Documentation) := do
+  match ← optional s!"{«prefix»}format" with
+  | none =>
+    return none
+  | some "markdown" =>
+    return some (.markdown (← field s!"{«prefix»}documentation"))
+  | some "plaintext" =>
+    return some (.plain (← field s!"{«prefix»}documentation"))
+  | some other =>
+    throw s!"no such documentation format: {other}"
+
+/-- One completion item's fields. -/
+def completionItem : Reader LspApi.Completion.Item := do
+  let label ← field "item.label"
+  let kind ←
+    match ← optionalNat "item.kind" with
+    | none =>
+      pure none
+    | some number =>
+      match LspApi.Completion.Kind.ofNumber? number with
+      | some kind =>
+        pure (some kind)
+      | none =>
+        throw s!"no such completion kind: {number}"
+  let detail ← optional "item.detail"
+  let documentation ← documentation "item."
+  let text ← field "item.text"
+  if ← startsWith "item.startLine" then
+    return { label, kind, detail, documentation, text, edit := some (← range "item.") }
+  else
+    return { label, kind, detail, documentation, text }
+
 /-- The event a line of kind `kind` says. -/
 def eventOf (kind : String) : Reader LspApi.Event := do
   match kind with
@@ -228,6 +266,22 @@ def eventOf (kind : String) : Reader LspApi.Event := do
       return .hover request encoding contents (some (← range ""))
     else
       return .hover request encoding contents none
+  | "completion" =>
+    let ticket ← nat "ticket"
+    let encoding ← encoding
+    let incomplete ←
+      match ← field "incomplete" with
+      | "true" =>
+        pure true
+      | "false" =>
+        pure false
+      | other =>
+        throw s!"incomplete is no flag: {repr other}"
+    let items ← many "item.label" completionItem
+    return .completion ticket encoding { incomplete, items }
+  | "resolved" =>
+    let ticket ← nat "ticket"
+    return .resolved ticket (← documentation "")
   | "state" =>
     match ← field "progress" with
     | "checking" =>
@@ -286,7 +340,8 @@ def started? (line : String) : Except String Started :=
 def sent? (line : String) : Except String Sent :=
   readKind "sent" line (pure {})
 
-/-- The hover's number an `asked` line says. -/
+/-- The request's number an `asked` line says: a hover's, a completion's or
+a resolve's. -/
 def asked? (line : String) : Except String Asked :=
   readKind "asked" line do
     return { request := ← nat "request" }
@@ -310,7 +365,7 @@ def reply (request : Request) (text : String) : Editor.PackageReply :=
       | .start .. => (started? text).map .mk
       | .next _ => (batch? text).map .mk
       | .send .. => (sent? text).map .mk
-      | .hover .. => (asked? text).map .mk
+      | .hover .. | .complete .. | .resolve .. => (asked? text).map .mk
       | .«end» _ => (ended? text).map .mk
     typed.mapError fun reason => .refused s!"lsp answered with text it could not read: {reason}"
 

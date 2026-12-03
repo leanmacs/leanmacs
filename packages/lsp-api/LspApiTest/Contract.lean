@@ -26,6 +26,11 @@ a scripted server that plays the same exchange.
   document's diagnostics at version 2, none, then `checked`.
 - A hover at 0:4 gives the hover's answer, `x : Nat` as a Lean code block,
   of the span 0:4–0:5.
+- A completion at 0:5 gives an incomplete answer of two items (`completed`):
+  `foldl`, a function, with a detail and markdown documentation and no
+  edit; and `forM`, a method, with plain documentation and an edit of
+  0:4–0:5.
+- A resolve of any item gives the markdown documentation `resolvedText`.
 - An end gives `ended .shutDown`, the session's last event.
 
 A property waits on each completion itself, within the rig's patience, a
@@ -37,9 +42,13 @@ what it observed as a trace of the protocol's model (`Driven.record`):
 - each notice taken as its notification;
 - a hover taken as `request n (.hover path)`, `n` its number, and its
   answer event as `respond n`;
+- a completion taken as `request n (.completion path)` and a resolve as
+  `request n (.resolve path)`, the resolve's document the completion's, and
+  each one's answer event, which names its ticket, as `respond n` of the
+  request asked with that ticket;
 - a document's diagnostics as `publish path`;
 - the end as `request m .shutdown`, `respond m` and `notify .exit`, `m`
-  past every hover's number; another end of the session as `close`.
+  past every request's number; another end of the session as `close`.
 
 Each property's trace must replay on the model with no violation
 (`Protocol.replay`), which `withSession` checks after the property's own
@@ -107,6 +116,25 @@ def hoverContents : String :=
 def hoverRange : Option LspApi.Range :=
   some (firstLine 4 5)
 
+/-- Where a property asks a completion. -/
+def completeAt : Position :=
+  { line := 0, character := 5 }
+
+/-- The canonical server's answer to a completion: incomplete, `foldl`, a
+function with a detail and markdown documentation and no edit, then
+`forM`, a method with plain documentation and an edit of 0:4–0:5. -/
+def completed : LspApi.Completion.Answer :=
+  { incomplete := true
+    items :=
+      #[{ label := "foldl", kind := LspApi.Completion.Kind.ofNumber? 3, detail := some "Nat"
+          documentation := some (.markdown "Folds *left*."), text := "foldl" },
+        { label := "forM", kind := LspApi.Completion.Kind.ofNumber? 2
+          documentation := some (.plain "Runs."), text := "forM", edit := some (firstLine 4 5) }] }
+
+/-- The text of the canonical server's answer to a resolve. -/
+def resolvedText : String :=
+  "Folds a function over an array from the left."
+
 /-- A session no implementation holds. -/
 def unknown : Nat :=
   404
@@ -147,8 +175,11 @@ structure Driven where
   started : Started
   /-- The trace of the protocol's model it observed, oldest first. -/
   trace : IO.Ref (Array Protocol.Action)
-  /-- The greatest hover number it was answered, 0 before any. -/
+  /-- The greatest request number it was answered, 0 before any. -/
   latest : IO.Ref Nat
+  /-- Each completion and resolve it asked, by its ticket: the request's
+  number and its document. -/
+  tickets : IO.Ref (List (Nat × Nat × String))
 
 /-- Starts `request` at the rig's service as a wait of the rig's table, waits
 for its completion within the rig's patience, and takes its reply: a refusal
@@ -182,13 +213,26 @@ def askAs (α : Type) [TypeName α] (rig : Rig) (request : Request) : IO (Except
 def Driven.record (driven : Driven) (action : Protocol.Action) : IO Unit :=
   driven.trace.modify (·.push action)
 
+/-- Records the response to the request asked with `ticket`; a ticket never
+asked is recorded as a response to no request, which the model refuses. -/
+def Driven.respondTo (driven : Driven) (ticket : Nat) : IO Unit := do
+  match (← driven.tickets.get).lookup ticket with
+  | some (request, _) =>
+    driven.record (.respond request)
+  | none =>
+    driven.record (.respond ((← driven.latest.get) + 1000))
+
 /-- The trace's action for an observed event, recorded: a document's
-diagnostics are a publish; a hover's answer is the response to its request;
-a session's end by itself, a crash, is the close. The end the client asked
-for was recorded with the end, and progress is no action of the model's. -/
+diagnostics are a publish; a hover's answer is the response to its request,
+and a completion's or a resolve's the response to the request of its
+ticket; a session's end by itself, a crash, is the close. The end the
+client asked for was recorded with the end, and progress is no action of
+the model's. -/
 def Driven.observe (driven : Driven) : LspApi.Event → IO Unit
   | .diagnostics path .. => driven.record (.publish path)
   | .hover request .. => driven.record (.respond request)
+  | .completion ticket .. => driven.respondTo ticket
+  | .resolved ticket _ => driven.respondTo ticket
   | .ended .shutDown => pure ()
   | .ended _ => driven.record .close
   | .state _ => pure ()
@@ -199,7 +243,9 @@ def startSession (rig : Rig) : IO (Except String Driven) := do
   let child ← rig.opened
   match ← askAs Started rig (.start child root language) with
   | .ok started =>
-    let driven : Driven := { rig, child, started, trace := ← IO.mkRef #[], latest := ← IO.mkRef 0 }
+    let driven : Driven :=
+      { rig, child, started, trace := ← IO.mkRef #[], latest := ← IO.mkRef 0
+        tickets := ← IO.mkRef [] }
     driven.record (.request 0 .initialize)
     driven.record (.respond 0)
     driven.record (.notify .initialized)
@@ -271,8 +317,32 @@ def Driven.hover (driven : Driven) (path : String) (position : Position) :
     driven.latest.modify (max answer.request)
   return asked
 
+/-- Asks the session, with `ticket`, a completion of `path` at `position`,
+recording the request under its number once it is taken. -/
+def Driven.complete (driven : Driven) (ticket : Nat) (path : String) (position : Position) :
+    IO (Except PackageError Asked) := do
+  let asked ← askAs Asked driven.rig (.complete driven.started.session ticket path position)
+  if let .ok answer := asked then
+    driven.record (.request answer.request (.completion path))
+    driven.latest.modify (max answer.request)
+    driven.tickets.modify ((ticket, answer.request, path) :: ·)
+  return asked
+
+/-- Asks the session, with `ticket`, a resolve of the item `item` of the
+completion asked with `completion`, recording the request under its number,
+of the completion's document, once it is taken. -/
+def Driven.resolve (driven : Driven) (ticket completion item : Nat) :
+    IO (Except PackageError Asked) := do
+  let asked ← askAs Asked driven.rig (.resolve driven.started.session ticket completion item)
+  if let .ok answer := asked then
+    let path := (((← driven.tickets.get).lookup completion).map (·.2)).getD ""
+    driven.record (.request answer.request (.resolve path))
+    driven.latest.modify (max answer.request)
+    driven.tickets.modify ((ticket, answer.request, path) :: ·)
+  return asked
+
 /-- Ends the session, recording the protocol's end once it is taken: the
-`shutdown` request under a number past every hover's, its response and
+`shutdown` request under a number past every request's, its response and
 `exit`. -/
 def Driven.end (driven : Driven) : IO (Except PackageError Ended) := do
   let ended ← askAs Ended driven.rig (.end driven.started.session)
@@ -323,6 +393,12 @@ def concerns (path : String) (hovers : List Nat) : LspApi.Event → Bool
   | .diagnostics of .. => of == path
   | .hover request .. => hovers.contains request
   | _ => false
+
+/-- The tickets of the completion answers among `events`, in order. -/
+def completionTickets (events : Array LspApi.Event) : Array Nat :=
+  events.filterMap fun
+    | .completion ticket .. => some ticket
+    | _ => none
 
 /-- The properties every implementation of the service has. -/
 def properties : List Property :=
@@ -472,7 +548,70 @@ def properties : List Property :=
                 state.delivered == [document, document, document] &&
                 state.opened == []
           | .error _ =>
-            return false }]
+            return false },
+    { name :=
+        "a completion is answered with its request's number, and its answer event carries its ticket, the incomplete flag as the server sent it, and the items in order with each kind, detail, documentation, text and edit"
+      holds := fun rig =>
+        withSession rig fun driven => do
+          let held ← opened driven
+          let asked ← driven.complete 7 document completeAt
+          let events ← driven.until (· matches .completion ..)
+          return held && asked.toOption.isSome &&
+              events.toOption == some #[.completion 7 encoding completed] },
+    { name :=
+        "a second completion asked before the session's events are taken withdraws the first: the events hold one completion answer, the second's"
+      holds := fun rig =>
+        withSession rig fun driven => do
+          let held ← opened driven
+          let first ← driven.complete 1 document completeAt
+          let second ← driven.complete 2 document completeAt
+          let answered ← driven.until (· matches .completion ..)
+          let ended ← driven.end
+          let rest ← driven.until (· matches .ended _)
+          let events := answered.toOption.getD #[] ++ rest.toOption.getD #[]
+          return held && first.toOption.isSome && second.toOption.isSome && ended.toOption.isSome &&
+              rest.toOption.isSome &&
+              completionTickets events == #[2] },
+    { name :=
+        "a resolve of an item of the completion last handed over is answered, and its event carries its ticket and the item's documentation; a resolve before any completion, of another completion or of an item past the last is refused, and so are a completion of a document not open and one of an unknown session"
+      holds := fun rig =>
+        withSession rig fun driven => do
+          let held ← opened driven
+          let session := driven.started.session
+          let early ← askAs Asked rig (.resolve session 9 1 0)
+          let asked ← driven.complete 1 document completeAt
+          let answered ← driven.until (· matches .completion ..)
+          let other ← askAs Asked rig (.resolve session 9 5 0)
+          let past ← askAs Asked rig (.resolve session 9 1 completed.items.size)
+          let notOpen ← askAs Asked rig (.complete session 9 "/work/example/Other.lean" completeAt)
+          let unknownSession ← askAs Asked rig (.complete unknown 9 document completeAt)
+          let resolved ← driven.resolve 2 1 0
+          let events ← driven.until (· matches .resolved ..)
+          return held && refused early && asked.toOption.isSome && answered.toOption.isSome &&
+              refused other &&
+              refused past &&
+              refused notOpen &&
+              refused unknownSession &&
+              resolved.toOption.isSome &&
+              events.toOption == some #[.resolved 2 (some (.markdown resolvedText))] },
+    { name :=
+        "a close withdraws the document's completion not yet taken, so no completion event of it follows up to the session's end, and a resolve of the items of its completion handed over before is refused"
+      holds := fun rig =>
+        withSession rig fun driven => do
+          let held ← opened driven
+          let first ← driven.complete 1 document completeAt
+          let answered ← driven.until (· matches .completion ..)
+          let second ← driven.complete 2 document completeAt
+          let closed ← driven.send (.close document)
+          let resolve ← askAs Asked rig (.resolve driven.started.session 3 1 0)
+          let ended ← driven.end
+          let events ← driven.until (· matches .ended _)
+          return held && first.toOption.isSome && answered.toOption.isSome &&
+              second.toOption.isSome &&
+              closed.toOption.isSome &&
+              refused resolve &&
+              ended.toOption.isSome &&
+              (events.toOption.map completionTickets) == some #[] }]
 
 /-- The names of the properties that do not hold of `rig`, each with the
 rig's name; a property that throws, a hang among them, has failed. -/

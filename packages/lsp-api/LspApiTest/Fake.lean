@@ -13,8 +13,9 @@ on the runner with no crate and no child.
   goes through `Protocol.State.step`, so the fake keeps the theorems' rules
   (`LspApiTest/Protocol/Theorems.lean`) by construction, and the contract
   holds it to them (`LspApiTest/Contract.lean`).
-- **The script** says what the server does for each notice and hover
-  (`Fake.Script`): `canonical`, the contract's scenario. Between requests
+- **The script** says what the server does for each notice, hover,
+  completion and resolve (`Fake.Script`): `canonical`, the contract's
+  scenario. Between requests
   the server may also send by itself (`Fake.serverSends`), through the same
   model: a late publish, a request of its own, which the fake, playing the
   implementation, answers at once, or a crash.
@@ -23,8 +24,12 @@ on the runner with no crate and no child.
   later hover, or a closed document's diagnostics, is dropped even when the
   server sent it before the withdrawal, as the interface's rule says (an
   event reaches Lean when a `next` takes it).
+- **A completion's items can be resolved** once a `next` hands its answer
+  over: the fake keeps the last completion answer handed over in each
+  session, as the interface says, drops it when its document is closed, and
+  refuses a resolve of any other.
 - **A request completes** as the stage says (`FakeAnswer`): `start`,
-  `send`, `hover` and `end` at once; `next` at once when the outbox gives
+  `send`, `hover`, `complete`, `resolve` and `end` at once; `next` at once when the outbox gives
   an event, and otherwise once a request or a move of the server's gives
   one, or never if it is withdrawn first. A second `next` of a session
   while one is pending is refused at its start, and so is a `next` once
@@ -55,6 +60,12 @@ inductive Fake.Move where
   | publish (path : String) (version : Option Nat) (items : Array Diagnostic)
   /-- Answers the hover `request` with `contents`, of `range`. -/
   | respond (request : Nat) (contents : String) (range : Option LspApi.Range)
+  /-- Answers the completion `request` of the document `path`, asked with
+  `ticket`, with `answer`. -/
+  | answerCompletion (request ticket : Nat) (path : String) (answer : LspApi.Completion.Answer)
+  /-- Answers the resolve `request`, asked with `ticket`, with
+  `documentation`. -/
+  | answerResolve (request ticket : Nat) (documentation : Option Editor.Completion.Documentation)
   /-- Makes the request `id` of the client, which the fake answers at
   once. -/
   | ask (id : Nat)
@@ -79,6 +90,13 @@ structure Fake.Script where
   /-- Its answer to a hover of the document `path` at `position`: the
   contents and their span. -/
   onHover : (path : String) → (position : Position) → String × Option LspApi.Range
+  /-- Its answer to a completion of the document `path` at `position`:
+  empty and complete unless a script says. -/
+  onComplete : (path : String) → (position : Position) → LspApi.Completion.Answer := fun _ _ => {}
+  /-- Its answer to a resolve of `item`: the item's documentation, none
+  unless a script says. -/
+  onResolve : (item : LspApi.Completion.Item) → Option Editor.Completion.Documentation := fun _ =>
+    none
 
 /-- The rules a flawed fake breaks, for the contract's own tests. The fake
 keeps every rule with `Fake.Flaws.none`. -/
@@ -89,6 +107,8 @@ structure Fake.Flaws where
   deliversAfterClose : Bool := false
   /-- A withdrawn `next` is completed all the same, once events come. -/
   completesWithdrawn : Bool := false
+  /-- A withdrawn completion's answer is handed over all the same. -/
+  deliversWithdrawnCompletion : Bool := false
   deriving Repr, Inhabited
 
 /-- A fake that keeps every rule. -/
@@ -112,11 +132,14 @@ structure Fake.Session where
   ending : Option Stop := none
   /-- Whether its last event has been handed over. -/
   last : Bool := false
-  /-- The id of the next request the client sends: the next hover's number,
-  or the `shutdown`'s. -/
+  /-- The id of the next request the client sends: the next hover's,
+  completion's or resolve's number, or the `shutdown`'s. -/
   nextRequest : Nat := 1
   /-- Each open document's last version. -/
   versions : List (String × Nat) := []
+  /-- The last completion answer handed over, whose items a resolve may
+  name: its ticket, its document and its items. -/
+  resolvable : Option (Nat × String × Array LspApi.Completion.Item) := none
   /-- The model's actions, oldest first. -/
   trace : Array Protocol.Action := #[]
   deriving Repr, Inhabited
@@ -155,7 +178,9 @@ namespace Fake
 /-- The contract's scenario: an open of the text `Contract.text` gives
 `checking`, the mismatch at the open's version and `checked`; a change
 gives `checking`, no diagnostics at the change's version and `checked`; a
-save gives nothing; a hover answers `x : Nat` of the span 0:4–0:5. -/
+save gives nothing; a hover answers `x : Nat` of the span 0:4–0:5; a
+completion answers `Contract.completed`; and a resolve answers the markdown
+`Contract.resolvedText`. -/
 def canonical : Script where
   encoding := Contract.encoding
   sync := Contract.sync
@@ -166,6 +191,8 @@ def canonical : Script where
   onChange path version _ := [.state .checking, .publish path (some version) #[], .state .checked]
   onSave _ := []
   onHover _ _ := (Contract.hoverContents, Contract.hoverRange)
+  onComplete _ _ := Contract.completed
+  onResolve _ := some (.markdown Contract.resolvedText)
 
 /-- A fake over `script`, breaking the rules `flaws` names. -/
 def new (script : Script := canonical) (flaws : Flaws := .none) : BaseIO Fake :=
@@ -214,6 +241,15 @@ def deliver (fake : Fake) (session : Session) : Move → Session
   | .respond request contents range =>
     session.through (.respond request) (.hover request fake.script.encoding contents range)
       fake.flaws.deliversWithdrawn
+  | .answerCompletion request ticket path answer =>
+    let after :=
+      session.through (.respond request) (.completion ticket fake.script.encoding answer)
+        fake.flaws.deliversWithdrawnCompletion
+    if after.queue.size > session.queue.size then
+      { after with resolvable := some (ticket, path, answer.items) }
+    else after
+  | .answerResolve request ticket documentation =>
+    session.through (.respond request) (.resolved ticket documentation) false
   | .ask _ => session
   | .exit code =>
     match session.protocol.step .close with
@@ -282,7 +318,8 @@ def sendNotice (fake : Fake) (session : Session) (notice : Notice) : Session × 
   | .close path, some protocol =>
     ({ session with
         protocol, trace := session.trace.push (.notify (.didClose path))
-        versions := session.versions.filter (·.1 != path) },
+        versions := session.versions.filter (·.1 != path)
+        resolvable := session.resolvable.filter (·.2.1 != path) },
       .ok (.mk ({} : Sent)))
 
 /-- What the fake does with a hover of `path` at `position` in `session`. -/
@@ -298,6 +335,42 @@ def hover (fake : Fake) (session : Session) (path : String) (position : Position
             trace := session.trace.push (.request request (.hover path)) }.push
         [.respond request contents range],
       .ok (.mk ({ request } : Asked)))
+
+/-- What the fake does with a completion of `path` at `position` in
+`session`, asked with `ticket`. -/
+def complete (fake : Fake) (session : Session) (ticket : Nat) (path : String)
+    (position : Position) : Session × PackageReply :=
+  let request := session.nextRequest
+  match session.protocol.step (.request request (.completion path)) with
+  | none => (session, refusal s!"the document {path} is not open")
+  | some protocol =>
+    ({ session with
+            protocol, nextRequest := request + 1,
+            trace := session.trace.push (.request request (.completion path)) }.push
+        [.answerCompletion request ticket path (fake.script.onComplete path position)],
+      .ok (.mk ({ request } : Asked)))
+
+/-- What the fake does with a resolve of the item `item` of the completion
+answered with the ticket `completion` in `session`, asked with `ticket`:
+refused unless that completion's answer is the last handed over and holds
+the item. -/
+def resolve (fake : Fake) (session : Session) (ticket completion item : Nat) :
+    Session × PackageReply :=
+  let request := session.nextRequest
+  match session.resolvable with
+  | some (handed, path, items) =>
+    match (if handed == completion then items[item]? else none) with
+    | none => (session, refusal s!"no completion item {item} of {completion} to resolve")
+    | some resolved =>
+      match session.protocol.step (.request request (.resolve path)) with
+      | none => (session, refusal s!"the document {path} is not open")
+      | some protocol =>
+        ({ session with
+                protocol, nextRequest := request + 1,
+                trace := session.trace.push (.request request (.resolve path)) }.push
+            [.answerResolve request ticket (fake.script.onResolve resolved)],
+          .ok (.mk ({ request } : Asked)))
+  | none => (session, refusal s!"no completion item {item} of {completion} to resolve")
 
 /-- What the fake does with the end of `session`: the protocol's end, behind
 it. -/
@@ -385,6 +458,10 @@ def startIn (fake : Fake) (id : UInt64) (request : Request) (thread : UInt64) (s
   | .send number notice => fake.toSession id request number thread state (fake.sendNotice · notice)
   | .hover number path position =>
     fake.toSession id request number thread state (fake.hover · path position)
+  | .complete number ticket path position =>
+    fake.toSession id request number thread state (fake.complete · ticket path position)
+  | .resolve number ticket completion item =>
+    fake.toSession id request number thread state (fake.resolve · ticket completion item)
   | .end number => fake.toSession id request number thread state Fake.end
 
 /-- The reply to the wait `id`: a `next`'s is the events handed over to it,

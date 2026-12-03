@@ -21,7 +21,9 @@ the stepped checks cannot type since their stage runs the test scheme
 (evil's checks type such keys, `EvilTest.evilContributedChecks`),
 `diagnostics-list` with its ex name `diagnostics`, `diagnostics-visit`, and
 the list's mode filling `activate` and `refresh`; and for the hover:
-`lsp-hover`, and `K` bound to it in normal state.
+`lsp-hover`, and `K` bound to it in normal state; and for completion at
+point: the at-point source `lsp` with its trigger `.`, its use in the mode
+`code`, the completion source `lsp` and its job `lsp-complete`.
 The test driver's root, `LspTest/Model.lean`, runs them.
 -/
 
@@ -97,6 +99,20 @@ def setupChecks : List Check :=
               entry.binding.command == "lsp-hover" && entry.binding.states == ["normal"] &&
                 !entry.binding.motion &&
                 entry.binding.desc == some "Show hover")
-          s!"lsp-hover {commands.contains "lsp-hover"}; K {bound.map fun entry => (entry.binding.command, entry.binding.states, entry.binding.desc)}" }]
+          s!"lsp-hover {commands.contains "lsp-hover"}; K {bound.map fun entry => (entry.binding.command, entry.binding.states, entry.binding.desc)}" },
+    { name :=
+        "lsp's setup registers the at-point source lsp, asked by itself after `.`, has the mode code ask it, and registers the completion source lsp of the category lsp, answered later by the job lsp-complete and asked again while incomplete, and that job"
+      run :=
+        let registry := hostedRegistry #[lspSetup]
+        let atPoint := registry.atPoint? "lsp"
+        let source := registry.source? "lsp"
+        let used :=
+          registry.atPointUses.any fun use => use.mode == some "code" && use.source == "lsp"
+        saw
+          (atPoint.map (·.triggers) == some ['.'] && used &&
+            source.map (·.category) == some "lsp" &&
+            source.bind (·.later) == some { job := "lsp-complete", reask := .whileIncomplete 0 } &&
+            (registry.findJob? "lsp-complete").isSome)
+          s!"at-point {atPoint.map (·.triggers)}; used {used}; source {source.map (·.category)} {repr (source.bind (·.later))}; job {(registry.findJob? "lsp-complete").isSome}" }]
 
 end LspTest

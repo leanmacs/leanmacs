@@ -9,8 +9,10 @@
 //!   diagnostics replace any of the same document still queued, whatever
 //!   their versions, so of two that arrive before a `next`, Lean sees the
 //!   second's. Every other event keeps its place.
-//! - **Withdrawn answers** ([`Queue::withdraw_hover`]): a withdrawn hover's
-//!   queued answer is removed.
+//! - **Withdrawn answers** ([`Queue::withdraw`]): the answer of a hover,
+//!   a completion or a resolve is queued under its request's id
+//!   ([`Queue::answer`]), and a withdrawn request's queued answer is
+//!   removed by it.
 //! - **Closed documents** ([`Queue::close`]): closing a document removes its
 //!   queued diagnostics.
 //! - **Progress, coalesced** ([`Queue::state`]): the session's state is
@@ -27,8 +29,8 @@ use crate::reply::{Event, Progress, Stop};
 /// posted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Queue {
-    /// The events, oldest first.
-    events: Vec<Event>,
+    /// The events, oldest first, each answer with its request's id.
+    events: Vec<(Option<u64>, Event)>,
     /// The last state posted, taken or not; none before the first.
     posted: Option<Progress>,
 }
@@ -39,15 +41,16 @@ impl Queue {
     pub fn diagnostics(&mut self, event: Event) {
         if let Event::Diagnostics { path, .. } = &event {
             self.events.retain(
-                |queued| !matches!(queued, Event::Diagnostics { path: of, .. } if of == path),
+                |(_, queued)| !matches!(queued, Event::Diagnostics { path: of, .. } if of == path),
             );
         }
-        self.events.push(event);
+        self.events.push((None, event));
     }
 
-    /// Queues a hover's answer, `event`.
-    pub fn hover(&mut self, event: Event) {
-        self.events.push(event);
+    /// Queues `event`, the answer to the request `id`: a hover, a
+    /// completion or a resolve.
+    pub fn answer(&mut self, id: u64, event: Event) {
+        self.events.push((Some(id), event));
     }
 
     /// Posts the session's state `progress`, unless it is the last one
@@ -55,33 +58,36 @@ impl Queue {
     pub fn state(&mut self, progress: Progress) {
         if self.posted != Some(progress) {
             self.posted = Some(progress);
-            self.events.push(Event::State(progress));
+            self.events.push((None, Event::State(progress)));
         }
     }
 
     /// Queues the session's last event.
     pub fn stopped(&mut self, stop: Stop) {
-        self.events.push(Event::Stopped(stop));
+        self.events.push((None, Event::Stopped(stop)));
     }
 
-    /// Removes the queued answer of the hover `request`: whether there was
+    /// Removes the queued answer to the request `id`: whether there was
     /// one.
-    pub fn withdraw_hover(&mut self, request: u64) -> bool {
+    pub fn withdraw(&mut self, id: u64) -> bool {
         let before = self.events.len();
-        self.events
-            .retain(|queued| !matches!(queued, Event::Hover { request: of, .. } if *of == request));
+        self.events.retain(|(answers, _)| *answers != Some(id));
         self.events.len() != before
     }
 
     /// Removes the queued diagnostics of the closed document `path`.
     pub fn close(&mut self, path: &str) {
-        self.events
-            .retain(|queued| !matches!(queued, Event::Diagnostics { path: of, .. } if of == path));
+        self.events.retain(
+            |(_, queued)| !matches!(queued, Event::Diagnostics { path: of, .. } if of == path),
+        );
     }
 
     /// Takes every queued event, oldest first.
     pub fn take(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect()
     }
 
     /// Whether no event is queued.
@@ -141,14 +147,54 @@ mod tests {
         );
     }
 
+    /// The answer of the completion `ticket`, with no item.
+    fn completion(ticket: u64) -> Event {
+        Event::Completion {
+            ticket,
+            encoding: Encoding::Utf16,
+            incomplete: false,
+            items: Vec::new(),
+        }
+    }
+
+    /// The answer of the resolve `ticket`, with no documentation.
+    fn resolved(ticket: u64) -> Event {
+        Event::Resolved {
+            ticket,
+            documentation: None,
+        }
+    }
+
     #[test]
     fn a_withdrawn_hover_s_queued_answer_is_removed_and_another_s_stays() {
         let mut queue = Queue::default();
-        queue.hover(hover(1));
-        queue.hover(hover(2));
-        assert!(queue.withdraw_hover(1));
-        assert!(!queue.withdraw_hover(1), "removed once");
+        queue.answer(1, hover(1));
+        queue.answer(2, hover(2));
+        assert!(queue.withdraw(1));
+        assert!(!queue.withdraw(1), "removed once");
         assert_eq!(queue.take(), [hover(2)]);
+    }
+
+    #[test]
+    fn a_withdrawn_completion_s_or_resolve_s_queued_answer_is_removed_by_its_request_id() {
+        let mut queue = Queue::default();
+        queue.answer(1, completion(10));
+        queue.state(Progress::Checking);
+        queue.answer(2, resolved(11));
+        queue.answer(3, completion(12));
+        queue.answer(4, resolved(13));
+        assert!(queue.withdraw(1));
+        assert!(queue.withdraw(4));
+        assert!(!queue.withdraw(10), "by its request's id, not its ticket");
+        assert_eq!(
+            queue.take(),
+            [
+                Event::State(Progress::Checking),
+                resolved(11),
+                completion(12)
+            ]
+        );
+        assert!(!queue.withdraw(2), "an answer taken is handed to Lean");
     }
 
     #[test]

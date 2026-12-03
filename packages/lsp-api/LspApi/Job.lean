@@ -9,14 +9,16 @@ import LspApi.State
 # A session, as a running job reaches it
 
 The typed wrappers through which a job starts a session, waits for its
-events, sends it a document's notices, asks it a hover and ends it, over
+events, sends it a document's notices, asks it a hover, a completion or a
+resolve of a completion's item and ends it, over
 the service `lsp` (`LspApi/Request.lean`) and the job port
 (`PackageService.askAs`).
 
 A session is one long-lived job (`docs/design/concurrency.md`, "A long-lived
 job owns a handed-over child"): it starts the session and loops on `next`,
 and the session's child, opened by that job, ends with it. Any other job
-may `send` the session a notice, ask it a hover or end it, by the number
+may `send` the session a notice, ask it a hover, a completion or a resolve,
+or end it, by the number
 `start` answered.
 -/
 
@@ -57,6 +59,24 @@ def hover (session : Nat) (path : String) (position : Position) :
   return (←
           Editor.PackageService.askAs Asked
               (Request.hover session path position).toPackage).mapError
+      .service
+
+/-- Asks `session`, with `ticket`, what completes `position` of the open
+document `path`: the request's number; its answer event names `ticket`. -/
+def complete (session ticket : Nat) (path : String) (position : Position) :
+    Editor.JobM (Except Refusal Asked) := do
+  return (←
+          Editor.PackageService.askAs Asked
+              (Request.complete session ticket path position).toPackage).mapError
+      .service
+
+/-- Asks `session`, with `ticket`, for more of the item `item` of the
+completion answered with the ticket `completion`: the request's number; its
+answer event names `ticket`. -/
+def resolve (session ticket completion item : Nat) : Editor.JobM (Except Refusal Asked) := do
+  return (←
+          Editor.PackageService.askAs Asked
+              (Request.resolve session ticket completion item).toPackage).mapError
       .service
 
 /-- Ends `session`, and waits until its `exit` is on its way. -/

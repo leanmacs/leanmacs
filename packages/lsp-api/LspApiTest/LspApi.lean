@@ -30,7 +30,9 @@ def requests : List Request :=
       (.change "/work/example/Main.lean" 2 #[.whole "def x := 2\n", .edit (lineRange 4 5) "y"]),
     .send 3 (.change "/work/example/Main.lean" 3 #[]), .send 3 (.save "/work/example/Main.lean"),
     .send 3 (.close "/work/example/Main.lean"),
-    .hover 3 "/work/example/Main.lean" { line := 2, character := 9 }, .end 3]
+    .hover 3 "/work/example/Main.lean" { line := 2, character := 9 },
+    .complete 3 4 "/work/example/Main.lean" { line := 0, character := 17 }, .resolve 3 5 4 2,
+    .end 3]
 
 /-- A package named `name` that registers each of `servers`. -/
 def registering (name : String) (servers : List Server) : Package :=
@@ -49,7 +51,7 @@ def lakeRule : RootRule :=
 /-- The checks of `LspApi.lean`. -/
 def lspApiChecks : List Check :=
   [{  name :=
-        "every request of the service lsp, start, next, send with each notice and both changes, hover and end, is read back as it was written"
+        "every request of the service lsp, start, next, send with each notice and both changes, hover, complete, resolve and end, is read back as it was written"
       run := do
         let back := requests.map fun request => Request.ofPackage? request.toPackage
         saw (back == requests.map some) s!"{repr back}" },
@@ -70,7 +72,11 @@ def lspApiChecks : List Check :=
             { changed with arguments := changed.arguments.dropLast },
             { changed with arguments := changed.arguments ++ [.str "whole", .str "b"] },
             { service := serviceName, operation := "hover",
-              arguments := [.nat 3, .str "/w/a", .nat 1] }]
+              arguments := [.nat 3, .str "/w/a", .nat 1] },
+            { service := serviceName, operation := "complete",
+              arguments := [.nat 3, .str "/w/a", .nat 1, .nat 2] },
+            { service := serviceName, operation := "resolve",
+              arguments := [.nat 3, .nat 4, .nat 5] }]
         let read := malformed.map Request.ofPackage?
         saw (read.all (·.isNone)) s!"{repr read}" },
     { name :=

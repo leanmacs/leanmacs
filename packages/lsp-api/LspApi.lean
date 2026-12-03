@@ -10,8 +10,11 @@ client is generic: servers are named per language, Lean's first.
 - positions as the server gives them, with their encoding, and a
   document's changes (`LspApi/Position.lean`);
 - the plain events a session produces: a document's diagnostics at a
-  version, a hover's answer, the session's progress and its end
-  (`LspApi/Event.lean`);
+  version, a hover's answer, a completion's answer and a resolve's, the
+  session's progress and its end (`LspApi/Event.lean`);
+- a completion's answer, its items and their kinds, and the pure mapping of
+  an item to the editor's completion candidate that replaces the
+  identifier before the cursor (`LspApi/Completion.lean`);
 - a session's state, `starting`, `checking`, `checked` or `stopped`, as one
   fold over its events (`LspApi/State.lean`);
 - the server registration point, `LspApi.Server`, a choice by language,

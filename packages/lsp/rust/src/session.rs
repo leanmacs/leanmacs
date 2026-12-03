@@ -19,31 +19,51 @@
 //!   its version the order's, and its request ready, `sent`, once the
 //!   connector has written it. A `save` carries no text. Refused, at once:
 //!   an order before `started`, or once `end` was asked; an open of a
-//!   document already open; a change, save, close or hover of one not
-//!   open; a change whose version is not greater than the document's last;
-//!   and an edit sent to a server that takes only whole texts.
+//!   document already open; a change, save, close, hover or completion of
+//!   one not open; a change whose version is not greater than the
+//!   document's last; and an edit sent to a server that takes only whole
+//!   texts.
 //! - **Hover**: `textDocument/hover`, its request ready at once, `asked`
 //!   with its JSON-RPC id as its number.
+//! - **Complete**: `textDocument/completion`, its params the document and
+//!   the position alone, its request ready at once, `asked` with its
+//!   JSON-RPC id. Its answer is a completion event under the ticket Lean
+//!   gave the order (`convert.rs` reads it), and its items, as the JSON
+//!   values they came as, are kept beside the event; once a `next` takes
+//!   the event they are the session's resolvable items, the last
+//!   completion's handed to Lean, until a later one's are taken or their
+//!   document is closed.
+//! - **Resolve**: `completionItem/resolve` of one of the resolvable items,
+//!   named by its completion's ticket and its index, its params the item
+//!   unchanged (Lean's carries its `data`), its request ready at once,
+//!   `asked` with its JSON-RPC id. Its answer is a resolved event under the
+//!   resolve's ticket, holding the item's documentation. Refused, at once,
+//!   when no completion's items were handed to Lean, when the ticket is
+//!   not that completion's, or when the index is past its items.
 //! - **End**: `shutdown`, then, on its response, `exit`, which every
 //!   request still outstanding is withdrawn at; the end is ready, `ended`,
 //!   once `exit` is written.
 //!
 //! The client numbers its requests 0, 1, 2, … , `initialize` first, so a
-//! hover's number is its id and `shutdown` takes the next id after every
-//! hover's (`jsonrpc::Outstanding`). A response to an id not outstanding is
-//! dropped, with no event.
+//! hover's, completion's or resolve's number is its id and `shutdown` takes
+//! the next id after every one of theirs (`jsonrpc::Outstanding`). A
+//! response to an id not outstanding is dropped, with no event.
 //!
 //! # Withdrawals
 //!
-//! A hover withdraws every live hover of the session, and a close every
-//! live hover of its document: a hover is live until its answer is handed
-//! to Lean, so one whose answer is queued and not yet taken is withdrawn
-//! too, as the protocol's model holds it (`lsp-api`'s
-//! `LspApiTest/Protocol.lean`). Each gets its `$/cancelRequest`, before the
-//! new hover or the `didClose`; its queued answer is removed, and its
-//! response, when it comes, an answer or the server's `RequestCancelled`,
-//! is dropped by its id. A live hover answered with an error is a hover
-//! event with empty contents and no range, so every live hover gets one
+//! A hover withdraws every live hover of the session, a completion every
+//! live completion, a resolve every live resolve, and a close every live
+//! hover, completion and resolve of its document: each is live until its
+//! answer is handed to Lean, so one whose answer is queued and not yet
+//! taken is withdrawn too, as the protocol's model holds it (`lsp-api`'s
+//! `LspApiTest/Protocol.lean`). Each gets its `$/cancelRequest`, lowest id
+//! first, before the new request or the `didClose`; its queued answer is
+//! removed (`queue.rs`, by its id), and its response, when it comes, an
+//! answer or the server's `RequestCancelled`, is dropped by its id. A close
+//! drops the resolvable items too when they are its document's. A live
+//! request answered with an error is an empty answer: a hover event with
+//! empty contents and no range, a completion event complete with no item,
+//! a resolved event with no documentation; so every live request gets one
 //! answer event.
 //!
 //! # What the server sends
@@ -91,7 +111,7 @@ use lsp_types::{
 use serde_json::Value;
 
 use crate::capabilities;
-use crate::convert;
+use crate::convert::{self, Completion};
 use crate::entry::{self, Entry};
 use crate::jsonrpc::{self, Incoming, Kind, Outstanding};
 use crate::queue::Queue;
@@ -152,6 +172,27 @@ pub enum Order {
         /// Where.
         position: Position,
     },
+    /// Ask what may be completed at `position` of the open document `path`,
+    /// its answer under `ticket`.
+    Complete {
+        /// Lean's ticket for it, which its answer carries.
+        ticket: u64,
+        /// Its absolute path.
+        path: String,
+        /// Where.
+        position: Position,
+    },
+    /// Ask for the item `index` of the completion `completion`'s answer,
+    /// the last handed to Lean, with its documentation, its answer under
+    /// `ticket`.
+    Resolve {
+        /// Lean's ticket for it, which its answer carries.
+        ticket: u64,
+        /// The completion's ticket.
+        completion: u64,
+        /// The item's index in that completion's answer, from 0.
+        index: u64,
+    },
     /// End the session.
     End,
 }
@@ -187,6 +228,30 @@ enum Stage {
     Over,
 }
 
+/// A request's answer queued and not yet taken: live until a `next` takes
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Answered {
+    /// The request's id, which its queued answer is under.
+    id: u64,
+    /// What it asked.
+    kind: Kind,
+    /// A completion's items as they came, beside its event; none otherwise.
+    raw: Vec<Value>,
+}
+
+/// The items of the last completion answer handed to Lean, which a resolve
+/// names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Resolvable {
+    /// The completion's ticket.
+    ticket: u64,
+    /// Its document's path.
+    path: String,
+    /// Its items, as they came.
+    items: Vec<Value>,
+}
+
 /// One session.
 pub struct Session {
     /// The language: every document's language id.
@@ -197,9 +262,12 @@ pub struct Session {
     next_id: u64,
     /// The client's requests with no response yet.
     outstanding: Outstanding,
-    /// The hovers whose answers are queued and not yet taken, by id and
-    /// path: live until a `next` takes them.
-    answered: Vec<(u64, String)>,
+    /// The hovers, completions and resolves whose answers are queued and
+    /// not yet taken, oldest first: live until a `next` takes them.
+    answered: Vec<Answered>,
+    /// The items of the last completion answer handed to Lean, until a
+    /// later one's are or their document is closed.
+    resolvable: Option<Resolvable>,
     /// Each open document's last version, by path.
     documents: HashMap<String, i32>,
     /// The encoding of the session's positions.
@@ -265,6 +333,7 @@ impl Session {
             next_id: 1,
             outstanding: Outstanding::default(),
             answered: Vec::new(),
+            resolvable: None,
             documents: HashMap::new(),
             encoding: Encoding::Utf16,
             sync: Sync::Full,
@@ -294,9 +363,18 @@ impl Session {
     }
 
     /// The events Lean may see, oldest first, taken: from now on they are
-    /// handed to Lean, so no withdrawal reaches them.
+    /// handed to Lean, so no withdrawal reaches them, and the last
+    /// completion's items among them are the resolvable ones.
     pub fn take_events(&mut self) -> Vec<Event> {
-        self.answered.clear();
+        for answered in std::mem::take(&mut self.answered) {
+            if let Kind::Completion { path, ticket } = answered.kind {
+                self.resolvable = Some(Resolvable {
+                    ticket,
+                    path,
+                    items: answered.raw,
+                });
+            }
+        }
         self.queue.take()
     }
 
@@ -347,19 +425,18 @@ impl Session {
         }
     }
 
-    /// Withdraws every live hover of a document `which` picks: each gets its
-    /// `$/cancelRequest`, lowest id first, and its queued answer is removed.
-    fn withdraw_hovers(&mut self, which: impl Fn(&str) -> bool) {
-        let mut ids = self
-            .outstanding
-            .withdraw(|kind| matches!(kind, Kind::Hover(path) if which(path)));
+    /// Withdraws every live request `which` picks, outstanding or with its
+    /// answer queued: each gets its `$/cancelRequest`, lowest id first, and
+    /// its queued answer is removed.
+    fn withdraw(&mut self, which: impl Fn(&Kind) -> bool) {
+        let mut ids = self.outstanding.withdraw(&which);
         let (queued, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.answered)
             .into_iter()
-            .partition(|(_, path)| which(path));
+            .partition(|answered| which(&answered.kind));
         self.answered = kept;
-        for (id, _) in queued {
-            self.queue.withdraw_hover(id);
-            ids.push(id);
+        for answered in queued {
+            self.queue.withdraw(answered.id);
+            ids.push(answered.id);
         }
         ids.sort_unstable();
         for id in ids {
@@ -424,19 +501,10 @@ impl Session {
         };
         match pending.kind {
             Kind::Initialize => self.initialized(outcome),
-            Kind::Hover(path) => {
-                if pending.withdrawn {
-                    return;
+            kind @ (Kind::Hover(_) | Kind::Completion { .. } | Kind::Resolve { .. }) => {
+                if !pending.withdrawn {
+                    self.answer(number, kind, outcome);
                 }
-                let (contents, range) =
-                    outcome.map_or_else(|_| (String::new(), None), convert::hover);
-                self.queue.hover(Event::Hover {
-                    request: number,
-                    encoding: self.encoding,
-                    contents,
-                    range,
-                });
-                self.answered.push((number, path));
             }
             Kind::Shutdown => {
                 if let Stage::ShuttingDown { end } = self.stage {
@@ -449,6 +517,44 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Queues the answer `outcome` of the live request `id` asking `kind`, a
+    /// hover, a completion or a resolve: an error is an empty answer.
+    fn answer(&mut self, id: u64, kind: Kind, outcome: Result<Value, Value>) {
+        let (event, raw) = match &kind {
+            Kind::Hover(_) => {
+                let (contents, range) =
+                    outcome.map_or_else(|_| (String::new(), None), convert::hover);
+                let event = Event::Hover {
+                    request: id,
+                    encoding: self.encoding,
+                    contents,
+                    range,
+                };
+                (event, Vec::new())
+            }
+            Kind::Completion { ticket, .. } => {
+                let answer = outcome.map_or_else(|_| Completion::default(), convert::completion);
+                let event = Event::Completion {
+                    ticket: *ticket,
+                    encoding: self.encoding,
+                    incomplete: answer.incomplete,
+                    items: answer.items,
+                };
+                (event, answer.raw)
+            }
+            Kind::Resolve { ticket, .. } => {
+                let event = Event::Resolved {
+                    ticket: *ticket,
+                    documentation: outcome.ok().and_then(convert::resolved),
+                };
+                (event, Vec::new())
+            }
+            Kind::Initialize | Kind::Shutdown => return,
+        };
+        self.queue.answer(id, event);
+        self.answered.push(Answered { id, kind, raw });
     }
 
     /// The server's answer `outcome` to `initialize`.
@@ -553,8 +659,8 @@ impl Session {
     }
 
     /// Hands the session Lean's order `order`, as the request `request`,
-    /// which is ready at once when it is refused or a hover, and otherwise
-    /// once its message is written.
+    /// which is ready at once when it is refused, a hover, a completion or a
+    /// resolve, and otherwise once its message is written.
     pub fn order(&mut self, request: u64, order: Order) {
         match self.stage {
             Stage::Running => {}
@@ -593,6 +699,16 @@ impl Session {
             }
             Order::Close { path } => self.close(request, &path),
             Order::Hover { path, position } => self.hover(request, path, position),
+            Order::Complete {
+                ticket,
+                path,
+                position,
+            } => self.complete(request, ticket, path, position),
+            Order::Resolve {
+                ticket,
+                completion,
+                index,
+            } => self.resolve(request, ticket, completion, index),
             Order::End => {
                 let id = self.next_request();
                 self.outstanding.insert(id, Kind::Shutdown);
@@ -697,13 +813,21 @@ impl Session {
         );
     }
 
-    /// Closes the document `path`: its live hovers withdrawn, its queued
+    /// Closes the document `path`: its live hovers, completions and
+    /// resolves withdrawn, its resolvable items dropped, its queued
     /// diagnostics removed, then `didClose`.
     fn close(&mut self, request: u64, path: &str) {
         let Some(uri) = self.open_uri(request, path) else {
             return;
         };
-        self.withdraw_hovers(|of| of == path);
+        self.withdraw(|kind| kind.path() == Some(path));
+        if self
+            .resolvable
+            .as_ref()
+            .is_some_and(|resolvable| resolvable.path == path)
+        {
+            self.resolvable = None;
+        }
         self.queue.close(path);
         self.documents.remove(path);
         self.entry.closed(path);
@@ -718,15 +842,23 @@ impl Session {
         self.settle();
     }
 
+    /// Asks the server `method` with `params`, as the request `request`,
+    /// ready at once, `asked` with its id, which is recorded outstanding
+    /// asking `kind`.
+    fn ask(&mut self, request: u64, kind: Kind, method: &str, params: &str) {
+        let id = self.next_request();
+        self.outstanding.insert(id, kind);
+        self.write(jsonrpc::request(id, method, Some(params)), None);
+        self.ready.push((request, Reply::Asked(id)));
+    }
+
     /// Asks a hover of the document `path` at `position`, withdrawing every
     /// live hover first.
     fn hover(&mut self, request: u64, path: String, position: Position) {
         let Some(uri) = self.open_uri(request, &path) else {
             return;
         };
-        self.withdraw_hovers(|_| true);
-        let id = self.next_request();
-        self.outstanding.insert(id, Kind::Hover(path));
+        self.withdraw(|kind| matches!(kind, Kind::Hover(_)));
         let params = HoverParams {
             text_document_position_params: TextDocumentPositionParams {
                 text_document: TextDocumentIdentifier { uri },
@@ -734,15 +866,59 @@ impl Session {
             },
             work_done_progress_params: WorkDoneProgressParams::default(),
         };
-        self.write(
-            jsonrpc::request(
-                id,
-                "textDocument/hover",
-                Some(&json_text(serde_json::to_string(&params))),
-            ),
-            None,
+        self.ask(
+            request,
+            Kind::Hover(path),
+            "textDocument/hover",
+            &json_text(serde_json::to_string(&params)),
         );
-        self.ready.push((request, Reply::Asked(id)));
+    }
+
+    /// Asks a completion, as the ticket `ticket`, of the document `path` at
+    /// `position`, withdrawing every live completion first. Its params are
+    /// the document and the position alone, which serialise in that order.
+    fn complete(&mut self, request: u64, ticket: u64, path: String, position: Position) {
+        let Some(uri) = self.open_uri(request, &path) else {
+            return;
+        };
+        self.withdraw(|kind| matches!(kind, Kind::Completion { .. }));
+        let params = TextDocumentPositionParams {
+            text_document: TextDocumentIdentifier { uri },
+            position: convert::position(position),
+        };
+        self.ask(
+            request,
+            Kind::Completion { path, ticket },
+            "textDocument/completion",
+            &json_text(serde_json::to_string(&params)),
+        );
+    }
+
+    /// Asks a resolve, as the ticket `ticket`, of the item `index` of the
+    /// resolvable items, which must be the completion `completion`'s,
+    /// withdrawing every live resolve first: the item is sent unchanged.
+    fn resolve(&mut self, request: u64, ticket: u64, completion: u64, index: u64) {
+        let named = self
+            .resolvable
+            .as_ref()
+            .filter(|resolvable| resolvable.ticket == completion)
+            .and_then(|resolvable| {
+                let item = resolvable.items.get(usize::try_from(index).ok()?)?;
+                Some((resolvable.path.clone(), item.to_string()))
+            });
+        let Some((path, item)) = named else {
+            return self.refuse(
+                request,
+                format!("no completion item {index} of {completion} to resolve"),
+            );
+        };
+        self.withdraw(|kind| matches!(kind, Kind::Resolve { .. }));
+        self.ask(
+            request,
+            Kind::Resolve { path, ticket },
+            "completionItem/resolve",
+            &item,
+        );
     }
 }
 

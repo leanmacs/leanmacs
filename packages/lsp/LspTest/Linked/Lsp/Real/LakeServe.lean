@@ -1,6 +1,7 @@
 import Editor.Job.Fake
 import Editor.Job.Runner
 import Editor.RealHost
+import Editor.Test.AtPoint
 import Editor.Test.Jobs
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Jobs
@@ -33,7 +34,7 @@ wrappers alone.
 - **Its project** is a copy of the fixture Lake project checked in at
   `tests/lake-project/` (`lakefile.toml` named `lsp-fixture`,
   `Main.lean`, `def x : Nat := "a"`, one type error on line 0,
-  `Eval.lean` and `Hover.lean`, below), in a
+  `Eval.lean`, `Hover.lean` and `Complete.lean`, below), in a
   temporary directory of the check's own, its path resolved
   (`IO.FS.realPath`) so the paths the crate sends are the ones the server
   echoes: `lake serve` writes `lake-manifest.json` and `.lake/` into the
@@ -71,6 +72,23 @@ wrappers alone.
   cursor. Each read is made again only at a post to the host's queue
   (`lakeShown`), an event, never after a time. It meets phase 8's
   criterion on the real server.
+- **A fourth check** is completion at point on the same host, handed the
+  kit's at-point package (`Editor.Test.AtPoint.package`) and the stage's
+  at-point probe (`atPointProbePackage`) too. It opens `Complete.lean`
+  (`def y := Array.fo`), reads the session's state until it is `checked`,
+  puts the cursor at byte 17, after `Array.fo`, runs `at-point-complete`,
+  and reads the probe until the session at point of the source `lsp`
+  lists `foldl` with a kind's word (AC7 of the completion-at-cursor
+  roadmap's phase 4). It then runs `test-at-point-choose-foldl`, a request
+  with no argument, since a prompt would close the session, and reads the
+  probe until the chosen `foldl` holds documentation, which Lean's server
+  sends only in its answer to `completionItem/resolve`: the reconciler
+  asked it, the server answered, and the answer filled the candidate in
+  (AC8). Every ordering it leans on is pinned elsewhere: the stale rule
+  and the two steps of delivery on the stepped host over the fake
+  (`LspTest/Linked/Lsp/Completion.lean`), the withdrawals by the
+  protocol's model (`LspApiTest/Protocol.lean`), and the shapes by the
+  fixtures `completion.jsonl` and `resolve.jsonl`.
 - **What must hold** of the first: the start answers the encoding UTF-16, which Lean's
   server leaves to the protocol's default; some diagnostics event of
   `Main.lean` at version 1 holds one diagnostic, an error, whose range
@@ -89,7 +107,7 @@ this check shows the crate and the server the toolchain ships agree.
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
 def wiringSet.LspTest.Linked.Lsp.Real.LakeServe : Editor.WiringSet :=
   .wiring "lsp's library on the real lake serve, through the process service"
-    "only the real server shows that the crate's exchange, notices and reading of lake serve's diagnostics, $/lean/fileProgress and hovers agree with the server the toolchain ships"
+    "only the real server shows that the crate's exchange, notices and reading of lake serve's diagnostics, $/lean/fileProgress, hovers, completions and their resolves agree with the server the toolchain ships"
 
 namespace LspTest.Linked
 
@@ -106,7 +124,7 @@ def lakeRecord (word : String) : JobM Unit :=
 
 /-- The fixture project's files, copied into each check's directory. -/
 def projectFiles : List String :=
-  ["lakefile.toml", "Main.lean", "Eval.lean", "Hover.lean"]
+  ["lakefile.toml", "Main.lean", "Eval.lean", "Hover.lean", "Complete.lean"]
 
 /-- The document the session opens, in the project at `directory`. -/
 def mainOf (directory : String) : String :=
@@ -129,6 +147,8 @@ def lakeSaid : LspApi.Event → String
       | none => ""
     s!"diagnostics {path} {repr version} {items.size}{first}"
   | .hover request .. => s!"hover {request}"
+  | .completion ticket _ answer => s!"completion {ticket} {answer.items.size}"
+  | .resolved ticket _ => s!"resolved {ticket}"
   | .state .checking => "state checking"
   | .state .checked => "state checked"
   | .ended why => s!"ended {repr why}"
@@ -281,27 +301,63 @@ def withLakeHost (context : Editor.Test.Linked.HostContext) (services : Editor.T
   Editor.Test.Linked.onStage stage fun drive stage =>
       check (Editor.Test.Linked.Session.ofStage drive "/" stage)
 
+/-- A read of the host by `lakeShown`: the requests that ask the host to
+print what is read, and what is read of the lines it printed for them. -/
+structure LakeRead (α : Type) where
+  /-- The requests, sent in order. -/
+  requests : List Headless.Request
+  /-- What is read of the lines the host printed once they were handled. -/
+  extract : Array String → α
+
+/-- The echo area's text in the last scene line of `lines`, quoted as the
+scene line has it (as `Session.scene` reads it), or `""` with none. -/
+def lakeEcho (lines : Array String) : String :=
+  match (lines.filter (·.startsWith "scene ")).back?.map (·.splitOn ", echo padding ") with
+  | some (head :: _) =>
+    match head.splitOn ", echo " with
+    | _ :: rest => ", echo ".intercalate rest
+    | [] => ""
+  | _ => ""
+
+/-- The echo area's text after the command `name` runs, read by
+`lakeShown`. -/
+def lakeEchoOf (name : String) : LakeRead String :=
+  { requests := [.run name, .scene], extract := lakeEcho }
+
+/-- The scene's view lines, read by `lakeShown`. -/
+def lakeViews : LakeRead (Array String) :=
+  { requests := [.scene], extract := (·.filter (·.startsWith "view ")) }
+
 /-- Reads `read` of the host stepped on the check's thread over real
 services, and again at each post to its queue, until `done` holds of what it
-read: whether it did, and what it read last. Each read drains the queue (a
-request asked and settled), and the next is made only once a post has come
-since, an event, never after a time; at most `budget` reads. -/
-def lakeShown {α : Type} [Inhabited α] (session : Editor.Test.Linked.Session) (read : IO α)
+read: whether it did, and what it read last. Each read sends its requests,
+waits until the host has handled them, and reads what it printed; the next
+is made only once a post has come since the requests were sent, an event,
+never after a time; at most `budget` reads.
+
+The wait is armed once the read's requests are on the queue and before they
+are handled: a post that lands behind them is handled after them, so what
+they printed does not show it, and it ends the wait, so the next read does.
+Armed before the requests, the read's own would end it, a read at every
+turn; armed after the handling, such a post would be missed and the wait
+run to its guard. -/
+def lakeShown {α : Type} [Inhabited α] (session : Editor.Test.Linked.Session) (read : LakeRead α)
     (done : α → Bool) (budget : Nat := 100000) : IO (Bool × α) := do
   let some queue := session.queue | return (false, default)
   let mut seen := default
   for _ in [0:budget] do
-    seen ← read
+    let before := (← session.output.get).size
+    for request in read.requests do
+      session.send request
+    let arrived ← queue.arrived
+    session.ask []
+    seen := read.extract ((← session.output.get).extract before)
     if done seen then
       return (true, seen)
-    let arrived ← queue.arrived
-    -- A post that came after the read and before the wait was armed is in
-    -- the queue: the next read takes it.
-    if (← queue.size) == 0 then
-      -- hang guard: the next post to the host's queue; only a hang reaches
-      -- the bound.
-      if (← Job.awaitWithin Editor.Test.Linked.hangGuard arrived).isNone then
-        return (false, seen)
+    -- hang guard: the next post to the host's queue since the requests
+    -- were sent; only a hang reaches the bound.
+    if (← Job.awaitWithin Editor.Test.Linked.hangGuard arrived).isNone then
+      return (false, seen)
   return (false, seen)
 
 /-- The checks of the crate on the real `lake serve` under `context`'s
@@ -404,7 +460,8 @@ def lakeServeChecks (context : Editor.Test.Linked.HostContext)
               session.resize shownFrame.1 shownFrame.2
               session.ask [.reload, .open path]
               let (checked, state) ←
-                lakeShown session (probe session) (says · s!"session lean {directory} checked")
+                lakeShown session (lakeEchoOf probeName)
+                    (says · s!"session lean {directory} checked")
               unless checked do
                 return ← saw false s!"the session was never checked: {state}"
               -- Inside `foldl`, which starts at byte 25 of `def total : Nat :=
@@ -413,7 +470,7 @@ def lakeServeChecks (context : Editor.Test.Linked.HostContext)
               unless ← session.settle do
                 return false
               session.pressKeys (Editor.Test.Linked.keysOf "K")
-              let (floated, views) ← lakeShown session (viewLines session) (·.size == 2)
+              let (floated, views) ← lakeShown session lakeViews (·.size == 2)
               let float := views[1]?.getD ""
               let decorations := lineOf (← session.sceneLines) s!"decorations {floatId views}: "
               let probed ← floatProbe session
@@ -421,6 +478,44 @@ def lakeServeChecks (context : Editor.Test.Linked.HostContext)
                   (floated && says float "Array.foldl" && says float "(init : β)" &&
                     says decorations s!"{Lsp.Hover.codeFace.name} " &&
                     says probed "buffer yes; minors [lsp-float]; kept yes; at 0 27; beside yes")
-                  s!"state {state}; views {views}; {decorations}; probe {probed}" }]
+                  s!"state {state}; views {views}; {decorations}; probe {probed}" },
+    { name :=
+        "at-point-complete after Array.fo, on a host whose session is the real lake serve, lists foldl with a kind, and foldl once chosen gets its documentation"
+      run :=
+        Editor.Test.Linked.withFiles services.jobs (targets := [.files, .processes])
+          fun temporary => do
+          let directory ← copyProject temporary
+          let path := s!"{directory}/Complete.lean"
+          withLakeHost context services crates packages
+              #[lakeServerPackage sysroot, Editor.Test.AtPoint.package, atPointProbePackage]
+              fun session => do
+              session.resize shownFrame.1 shownFrame.2
+              session.ask [.reload, .open path]
+              let (checked, state) ←
+                lakeShown session (lakeEchoOf probeName)
+                    (says · s!"session lean {directory} checked")
+              unless checked do
+                return ← saw false s!"the session was never checked: {state}"
+              -- After `Array.fo`, the end of `def y := Array.fo`.
+              sendEx session s!"{gotoName} 17"
+              unless ← session.settle do
+                return false
+              session.ask [.run Editor.Test.AtPoint.completeName]
+              -- AC7: `foldl` listed with a kind, the word of one of the
+              -- protocol's kinds.
+              let (listed, rows) ←
+                lakeShown session (lakeEchoOf atPointProbeName) fun probed =>
+                    says probed "source lsp" && says probed "foldl|" && !says probed "foldl|-|"
+              unless listed do
+                return ← saw false s!"foldl was never listed with a kind: {rows}"
+              -- AC8: chosen with no prompt, which would close the session,
+              -- and its documentation resolved by the server.
+              session.ask [.run (chooseName "foldl")]
+              let documentedIn (probed : String) : Bool :=
+                says probed "chosen foldl|" && !says probed "|-; asking"
+              let (documented, chosen) ←
+                lakeShown session (lakeEchoOf atPointProbeName) documentedIn
+              saw (documented && says chosen "|markdown " && !says chosen "|markdown 0;")
+                  s!"state {state}; rows {rows}; chosen {chosen}" }]
 
 end LspTest.Linked

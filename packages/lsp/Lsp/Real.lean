@@ -57,7 +57,8 @@ namespace Lsp.Real
 
 /-- The interface version the glue was compiled for, `LSP_INTERFACE`: the
 shape of the table it mirrors, which the library declares too
-(`package! { interface 1; … }`). -/
+(`package! { interface 2; … }`): 2 since the table gained `complete` and
+`resolve`. -/
 @[extern "lsp_glue_interface"]
 opaque interface : IO UInt32
 
@@ -123,6 +124,17 @@ opaque close (request session : UInt64) (path : @& String) : IO Bool
 @[extern "lsp_glue_hover"]
 opaque hover (request session : UInt64) (path : @& String) (line character : UInt64) : IO Bool
 
+/-- Asks the session, with `ticket`, what completes `line` and `character` of
+its document `path`. -/
+@[extern "lsp_glue_complete"]
+opaque complete (request session ticket : UInt64) (path : @& String) (line character : UInt64) :
+    IO Bool
+
+/-- Asks the session, with `ticket`, for more of the item `index` of the
+completion answered with the ticket `completion`. -/
+@[extern "lsp_glue_resolve"]
+opaque resolve (request session ticket completion index : UInt64) : IO Bool
+
 /-- Ends the session `session`. -/
 @[extern "lsp_glue_end"]
 opaque «end» (request session : UInt64) : IO Bool
@@ -149,6 +161,8 @@ def real : Binding where
   save := save
   close := close
   hover := hover
+  complete := complete
+  resolve := resolve
   «end» := «end»
   take := take
   withdraw := withdraw
