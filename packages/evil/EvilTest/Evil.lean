@@ -519,14 +519,17 @@ def evilInsertChecks : List Check :=
         let rows ← evilRows insertTabRows
         return rows && arrowStep "a|b" "i x TAB y <Escape>" "ax  yb" "" false },
     { name :=
-        "TAB in insert state follows the buffer's language's indent unit: two spaces pad to the next multiple of two, and a tab unit inserts a tab character"
+        "TAB in insert state follows the buffer's indent unit: its language's two spaces pad to the next multiple of two, a tab unit inserts a tab character, and the buffer's own four spaces over its language's pad to the next multiple of four"
       run :=
         let tabbed := #[{ modelJsonIndented with indentUnit := some .tab }]
         pure <|
           (indentEdited "a|b" "i TAB <Escape>").map (·.shown) == some "a| b" &&
             (indentEdited "|ab" "i TAB <Escape>").map (·.shown) == some " | ab" &&
             (indentEdited "a|b" "i TAB <Escape>" (config := tabbed)).map (·.shown) ==
-              some "a|\tb" },
+              some "a|\tb" &&
+            (indentEdited "a|b" "i TAB <Escape>" (own := { unit := some (.spaces 4) })).map
+                (·.shown) ==
+              some "a  | b" },
     { name :=
         "<ArrowLeft> and <ArrowRight> in insert state move the bar one cell, and stop at the line's start and where its content ends: neither wraps"
       run := evilRows insertSideRows },

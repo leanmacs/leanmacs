@@ -1,4 +1,5 @@
 import Buffers
+import Buffers.Indentation
 import Editor.Extension
 import Editor.Package
 
@@ -28,6 +29,10 @@ any config (`Editor/Config/Packages.lean`).
     (`Buffers.closeCommand`).
   - The ex names `b`, `ls` and `bd` are bound to these three, by their
     names in `buffers-api` (`packages/ex/Ex/Compiled.lean`).
+  - `set-tab-width` and `set-indent-unit` set the buffer's own tab width
+    and indent unit (`Buffers.setTabWidthCommand`,
+    `Buffers.setIndentUnitCommand`, `Buffers/Indentation.lean`), asking
+    with a prompt when called with nothing, as `switch-buffer` asks.
 
 - **The source**: the buffer completion source, so config can ask for it
   by name.
@@ -39,8 +44,9 @@ This module is apart from `Buffers.lean` because it is what a host is
 handed, not what config calls: the set's base, through the package's entry
 module (`Buffers/EditorPackage.lean`), brings both to config.
 
-Pinned by `BuffersTest.bufferCommandChecks` and
-`BuffersTest.buffersPackageChecks`, on the models.
+Pinned by `BuffersTest.bufferCommandChecks`,
+`BuffersTest.indentationChecks` and `BuffersTest.buffersPackageChecks`, on
+the models.
 -/
 
 namespace Editor.Buffers
@@ -54,6 +60,8 @@ def package : Package :=
       commandWith switchName switchCommand
       commandWith listName listCommand
       commandWith closeName closeCommand
+      commandWith setTabWidthName setTabWidthCommand
+      commandWith setIndentUnitName setIndentUnitCommand
       defineSource source }
 
 end Editor.Buffers

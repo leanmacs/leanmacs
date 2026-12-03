@@ -326,15 +326,22 @@ def indentHanded (languages : Array Language) (config : Array Language := #[]) :
 with the unnamed register holding `evilSentinel`, whose buffer's language
 is `language`, `modelJsonIndented` unless another is given, and whose text
 is entered in its tree; the table registers `language`, and `config` for
-config. On the editor's models. -/
+config; the buffer's own indentation (`Buffer.indentation`) is `own`, none
+unless given. On the editor's models. -/
 def indentDriver (fixture : String) (language : Language := modelJsonIndented)
-    (config : Array Language := #[]) : Option EvilDriver :=
+    (config : Array Language := #[]) (own : Language.Indentation.Override := {}) :
+    Option EvilDriver :=
   let (contents, head) := barred fixture
   let prepared : EditorM EditorState := do
     let state ← evilState contents head
     let named := some language.name
     let state : EditorState :=
-      { state with buffers := state.buffers.map (·.map ({ · with language := named })) }
+      { state with
+        buffers :=
+          state.buffers.map
+            (·.map
+              ({ · with
+                language := named, indentation := own })) }
     if let some (some buffer) := state.buffers[0]? then
       Highlight.enter Language.codeName buffer.text language.syntaxTree
     return state.setRegister Evil.unnamed evilSentinel
@@ -346,8 +353,9 @@ def indentDriver (fixture : String) (language : Language := modelJsonIndented)
 /-- The keys `typed` pressed from `fixture` on `indentDriver`: what they
 left. -/
 def indentEdited (fixture typed : String) (language : Language := modelJsonIndented)
-    (config : Array Language := #[]) : Option EvilEdited :=
-  (indentDriver fixture language config).map fun driver => evilLeft (evilFed driver typed)
+    (config : Array Language := #[]) (own : Language.Indentation.Override := {}) :
+    Option EvilEdited :=
+  (indentDriver fixture language config own).map fun driver => evilLeft (evilFed driver typed)
 
 /-- Whether `left` is what a command that gave up with `reason` leaves: the
 text and the cursor `shown`, the register as it was, the view not in insert
