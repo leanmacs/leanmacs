@@ -2385,6 +2385,23 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_reaches_to_the_views_tab_width() {
+        let mut layout = layout();
+        for columns in [2, 4] {
+            let mut tabbed = view("\tb", 12, 64, 0, &[]);
+            tabbed.tab_width = crate::tabs::TabWidth::new(columns).unwrap();
+            let laid = frame(&mut layout, tabbed);
+            let b = laid.rows[0]
+                .line
+                .glyphs
+                .iter()
+                .find(|glyph| glyph.id == u32::from('b'))
+                .map(|glyph| glyph.x);
+            assert_eq!(b, Some(columns as f32 * 10.0), "at tab width {columns}");
+        }
+    }
+
+    #[test]
     fn a_selected_tab_is_as_wide_as_the_spaces_of_it_each_row_draws() {
         let mut layout = layout();
         // Tabs are 8 columns wide. Unwrapped, the tab of "a\tb" is columns

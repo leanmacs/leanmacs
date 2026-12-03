@@ -171,6 +171,21 @@ def sceneChecks (_ : Unit) : List Check :=
             encoded.strings == "fixturegénotes.txtApQSéUundoc1c2kwNORMALmode1:1posdimc3rule" &&
             encoded.snapshots.size == 2 },
     { name :=
+        "a view's tab width crosses after its padding as its own columns, and a tab width of 0 as 1"
+      run := do
+        let fixture ← sceneFixture
+        let tabbed (tabWidth : Nat) : Editor.Scene :=
+          { fixture.mixed with
+            views := fixture.mixed.views.modify 2 fun view => { view with tabWidth } }
+        -- The tab width, then no block, no mark, no stop, no fold, no
+        -- indent, the divider and no faces, end the words.
+        let tail (tabWidth : Nat) : IO (Array UInt64) := do
+          let encoded ← fixture.real.encode (tabbed tabWidth) none
+          return encoded.words.extract (encoded.words.size - 13) encoded.words.size
+        let rest : Array UInt64 := #[0, 0, 0, 0, 0, 1, 0, 46, 32, 2, 4, 0]
+        return (← tail 2) == #[2] ++ rest && (← tail 4) == #[4] ++ rest &&
+            (← tail 0) == #[1] ++ rest },
+    { name :=
         "a view's blocks cross after its padding, each its offset, its text and its decorations, come back as sent, and are drawn as block rows above their rows, which the rows query, asked with them, leaves out"
       run := do
         let fixture ← sceneFixture
