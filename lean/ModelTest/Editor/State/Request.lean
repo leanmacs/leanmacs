@@ -68,12 +68,13 @@ def stateRequests : List StateRequest :=
         asking :=
           #[{ source := "later", later := { job := "j" }, askedFor := "", generation := 1 }] },
     .addCandidates ⟨3⟩ 0 1 (offered #["three"]), .addCandidates ⟨3⟩ 4 1 #[],
-    .sourceAnswered ⟨3⟩ 0 1, .listMatched ⟨3⟩ "" 0 #[], .matchFailed ⟨3⟩ "" 0 "no",
-    .chooseCandidate .next, .chooseCandidate .previous,
-    .setWanted ⟨0⟩ (some { column := .goal 3, head := 7 }), .setWanted ⟨1⟩ none,
-    .setWanted ⟨9⟩ (some { column := .lineEnd, head := 0 }), .loadTheme "second", .invoke asked,
-    .quit, .quitDiscarding, .reload, .setRegister "a" { text := "a line\n", linewise := true },
-    .setScrollMargin 2, .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
+    .sourceAnswered ⟨3⟩ 0 1 true, .documentCandidate ⟨3⟩ 0 1 0 (.plain "d"),
+    .listMatched ⟨3⟩ "" 0 #[], .matchFailed ⟨3⟩ "" 0 "no", .chooseCandidate .next,
+    .chooseCandidate .previous, .setWanted ⟨0⟩ (some { column := .goal 3, head := 7 }),
+    .setWanted ⟨1⟩ none, .setWanted ⟨9⟩ (some { column := .lineEnd, head := 0 }),
+    .loadTheme "second", .invoke asked, .quit, .quitDiscarding, .reload,
+    .setRegister "a" { text := "a line\n", linewise := true }, .setScrollMargin 2,
+    .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
     .arrange ⟨0⟩ .promote, .arrange ⟨1⟩ (.exchange none), .arrange ⟨0⟩ .zoom, .arrange ⟨9⟩ .zoom,
     .arrange ⟨0⟩ (.mainCount true 1), .arrange ⟨1⟩ (.edge .left),
     .openWindow ⟨0⟩ (marker 0 8) (marker 0 9) .stack,
@@ -978,10 +979,10 @@ def stateRequestChecks : List Check :=
                   answered := offered #["old"] }
               let (_, set) := asking.setCandidates { asking := #[source] }
               let (_, one) := set.handle (.addCandidates view 0 1 (offered #["a"]))
-              let (_, cleared) := set.handle (.sourceAnswered view 0 1)
-              let (_, kept) := one.handle (.sourceAnswered view 0 1)
-              let (_, stale) := one.handle (.sourceAnswered view 0 2)
-              let (_, closed) := state.handle (.sourceAnswered view 0 1)
+              let (_, cleared) := set.handle (.sourceAnswered view 0 1 false)
+              let (_, kept) := one.handle (.sourceAnswered view 0 1 false)
+              let (_, stale) := one.handle (.sourceAnswered view 0 2 false)
+              let (_, closed) := state.handle (.sourceAnswered view 0 1 false)
               let held (state : EditorState) : Option (Array (Array String × Bool) × Nat) :=
                 state.prompt.map fun asked =>
                   (asked.candidates.asking.map fun source =>

@@ -16,7 +16,9 @@ no program.
   (`packages/completion/Completion/Displays.lean`): the minibuffer display
   draws the label, the annotation and the group, and the corfu display, a
   session at point's by default, the label, the annotation and the kind
-  (`docs/design/keymaps-and-modes.md`, "A prompt's sources").
+  (`docs/design/keymaps-and-modes.md`, "A prompt's sources"). It may also
+  carry its documentation (`Documentation`, markdown or plain text), which
+  no display draws yet (completion-at-cursor phase 5).
 - **A query** is the text typed so far and the view the prompt was asked
   from, with the place names are read from (`Place`): the directory a
   name that is not absolute is read under, and the home directory; and the
@@ -42,6 +44,20 @@ no program.
 -/
 
 namespace Editor.Completion
+
+/-- What a candidate documents, for a display to show beside it: markdown or
+plain text. -/
+inductive Documentation where
+  /-- Markdown. -/
+  | markdown (text : String)
+  /-- Plain text. -/
+  | plain (text : String)
+  deriving DecidableEq, Repr
+
+/-- The documentation's text, whatever its format. -/
+def Documentation.text : Documentation → String
+  | .markdown text => text
+  | .plain text => text
 
 /-- What a source answers: one thing the answer may be chosen from. -/
 structure Candidate where
@@ -69,6 +85,10 @@ structure Candidate where
   `Editor/Api.lean`). Generic data, which the file source sets on a
   directory. (`partial` is a keyword, hence the name.) -/
   isPartial : Bool := false
+  /-- What documents it, markdown or plain text, for a display to show beside
+  it; `none` when its source gave none, or has not yet (a language server's
+  candidate is documented once chosen, `StateRequest.documentCandidate`). -/
+  documentation : Option Documentation := none
   deriving DecidableEq, Repr
 
 /-- The candidate of `text`, with nothing beside it. -/
@@ -211,6 +231,12 @@ inductive Reask where
   again at once, and an answer for another part is not listed
   (`Reask.answers`). -/
   | beforeLast (separator : Char)
+  /-- Whenever the text it was asked with is not the typed text, as
+  `afterPause`, but only while its last answer said it was incomplete
+  (`Asking.incomplete`): a language server's answer says so, and may change
+  from one answer to the next. A complete answer is matched as the text
+  changes. The new job waits `pause` milliseconds before it asks. -/
+  | whileIncomplete (pause : Nat)
   deriving DecidableEq, Repr
 
 /-- `text` through its last `separator`, or `""` when it has none. -/
@@ -218,12 +244,14 @@ def Reask.before (separator : Char) (text : String) : String :=
   let chars := text.toList
   String.ofList (chars.take (chars.length - (chars.reverse.takeWhile (· != separator)).length))
 
-/-- Whether a source that answers so, asked with `asked`, is asked again now
-that `typed` is typed. -/
-def Reask.asksAgain : Reask → (asked typed : String) → Bool
-  | .never, _, _ => false
-  | .afterPause _, asked, typed => asked != typed
-  | .beforeLast separator, asked, typed => before separator asked != before separator typed
+/-- Whether a source that answers so, asked with `asked`, whose last answer
+said it was `incomplete` (`Asking.incomplete`), is asked again now that
+`typed` is typed. Only `whileIncomplete` reads the flag. -/
+def Reask.asksAgain : Reask → (incomplete : Bool) → (asked typed : String) → Bool
+  | .never, _, _, _ => false
+  | .afterPause _, _, asked, typed => asked != typed
+  | .beforeLast separator, _, asked, typed => before separator asked != before separator typed
+  | .whileIncomplete _, incomplete, asked, typed => incomplete && asked != typed
 
 /-- How long the job of a source that answers so waits before it asks, in
 milliseconds, when it is asked again. -/
@@ -231,6 +259,7 @@ def Reask.pause : Reask → Nat
   | .never => 0
   | .afterPause pause => pause
   | .beforeLast _ => 0
+  | .whileIncomplete pause => pause
 
 /-- Whether what a source that answers so answered for `answeredFor` is
 listed while `typed` is typed: always, but for a source asked again by the
@@ -289,6 +318,10 @@ structure Asking where
   fresh : Bool := false
   /-- Whether the current generation's job has ended. -/
   done : Bool := false
+  /-- Whether its current answer said it was incomplete, as its job said when
+  it ended (`StateRequest.sourceAnswered`): what `Reask.whileIncomplete`
+  reads. -/
+  incomplete : Bool := false
   deriving DecidableEq, Repr
 
 /-- The match a worker is running for an open prompt: the text and the

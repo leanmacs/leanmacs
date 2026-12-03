@@ -25,6 +25,7 @@ import ModelTest.Editor.Command.Control
 import ModelTest.Editor.Command.Dispatch
 import ModelTest.Editor.Command.Registry
 import ModelTest.Editor.Completion.AtPointContract
+import ModelTest.Editor.Completion.Candidate
 import ModelTest.Editor.Completion.Contract
 import ModelTest.Editor.Completion.Display
 import ModelTest.Editor.Completion.DisplayContract
@@ -670,9 +671,16 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   at the tail's start made, and one of a tail edit before a write that
   edited no text, an undo with the text's log forgotten refused, and made
   with the tail from 0, and the owner's raw write inside `writing` made;
+- `reaskChecks`: when a source that answers later is asked again
+  (`Completion.Reask`, `Editor/Completion/Candidate.lean`): the reask that
+  follows its answer's incomplete flag, `whileIncomplete`, asking again
+  only after an incomplete answer, with its pause, its answers listed for
+  any text and its hidden candidates matched against the whole text, and
+  every other reask ignoring the flag;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
-  as arguments and their jobs on the job model; the reconciler of a
+  as arguments and their jobs on the job model, a job that hands its order
+  to the editor thread (`handing`) among them; the reconciler of a
   prompt's jobs (`Loop.completionJobs`), pure over the state; and, through
   the loop on that driver, completion phase 3's four criteria on the
   models, with a job held at each post and a match job delivered at
@@ -2115,6 +2123,7 @@ def checks : List Check :=
     driverChecks ++
     promptChecks ++
     candidateChecks ++
+    reaskChecks ++
     laterChecks ++
     completionJobChecks ++
     directoryChecks ++

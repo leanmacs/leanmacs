@@ -706,7 +706,14 @@ A prompt is a request for one string, with a text to show beside the input
     chooses between listing inline and a match job projects only the
     stale answers (`Candidates.current`), per source, reading no
     candidate. A source's job that fails ends the source as `sourceAnswered`
-    does and says why in the echo area (`sourceFailed`);
+    does and says why in the echo area (`sourceFailed`). `sourceAnswered`
+    keeps whether the source's answer is incomplete
+    (`Completion.Asking.incomplete`), which `Completion.Reask.whileIncomplete`
+    reads to ask again; a failure is complete. `documentCandidate` fills
+    the documentation of a candidate a source already answered, at its
+    generation, and of each listed entry equal to it, bumping no revision
+    and keeping the choice; `Candidates.chosenOrigin?` says which source
+    and position the chosen candidate came from;
   - **what `TAB` and `RET` take from the listing**: `toInsert`, the chosen
     candidate, or the first listed with none chosen, of a listing for the
     minibuffer's text, which `minibuffer-insert` puts in the input; and
@@ -751,8 +758,10 @@ candidates, sheet and high-water mark.
   high-water mark, and the typed text for a session), and
   `withCompleting view` writes back to whichever is in `view`. So
   `candidatesIn?`, `replaceCandidatesIn`, `addCandidates`, `sourceAnswered`,
-  `listMatched`, `matchFailed` and `displayed` reach a session by its view
-  with no rule of their own.
+  `documentCandidate`, `listMatched`, `matchFailed` and `displayed` reach a
+  session by its view with no rule of their own. So a source answered on
+  the editor thread (`Editor/Completion/Later.lean`), as a language
+  server's is, answers a session at point as a job's batches do.
 - `openAtPoint` opens one with the candidates its sources answered, nothing
   chosen; it is refused `promptOpen`, `alreadyOpen` and `noWindow`.
   `closeAtPoint` closes it and hands it back: its markers and snapshots
@@ -2197,6 +2206,21 @@ def answer (candidates : Candidates) (text : String) : String :=
       (candidates.listed[index]?.map (·.candidate.text)).getD text
     else text
   | none => text
+
+/-- Where the chosen candidate came from, when an asking source answered it:
+the source's index among the asking ones and the candidate's position in
+what it answered, the first that is equal to it; none with nothing chosen,
+and for a candidate no asking source answered. -/
+def chosenOrigin? (candidates : Candidates) : Option (Nat × Nat) := do
+  let index ← candidates.chosen
+  let chosen ← candidates.listed[index]?
+  let rec find : List (Nat × Completion.Asking) → Option (Nat × Nat)
+    | [] => none
+    | (source, asking) :: rest =>
+      match asking.answered.findIdx? (· == chosen.candidate) with
+      | some position => some (source, position)
+      | none => find rest
+  find (List.range candidates.asking.size |>.zip candidates.asking.toList)
 
 end Candidates
 
@@ -5486,10 +5510,13 @@ def addCandidates (view : ViewId) (index generation : Nat) (batch : Array Comple
               revision := candidates.revision + 1 })
 
 /-- Marks the asking source `index` of the prompt open in `view` done, when
-it is at `generation`: a generation that delivered nothing clears what the
-source answered, bumping the revision when there was anything. Otherwise
-the state is as it was. -/
-def sourceAnswered (view : ViewId) (index generation : Nat) (state : EditorState) : EditorState :=
+it is at `generation`, keeping whether its answer is `incomplete`
+(`Completion.Asking.incomplete`, which `Completion.Reask.whileIncomplete`
+reads): a generation that delivered nothing clears what the source
+answered, bumping the revision when there was anything. Otherwise the
+state is as it was. -/
+def sourceAnswered (view : ViewId) (index generation : Nat) (incomplete : Bool)
+    (state : EditorState) : EditorState :=
   match state.candidatesIn? view with
   | none => state
   | some candidates =>
@@ -5504,23 +5531,57 @@ def sourceAnswered (view : ViewId) (index generation : Nat) (state : EditorState
             asking :=
               candidates.asking.set! index
                 { source with
-                  done := true, fresh := true
+                  done := true, fresh := true, incomplete
                   answered := if source.fresh then source.answered else #[]
                   answeredFor := if source.fresh then source.answeredFor else some source.askedFor }
             revision := if cleared then candidates.revision + 1 else candidates.revision }
 
 /-- Marks the asking source `index` of the prompt open in `view` done, as
-`sourceAnswered` does, when its job at `generation` failed with `message`,
-and says `<source>: <message>` in the echo area, as `matchFailed` says why a
-match failed. A stale job's failure, of another generation or view, changes
-nothing and says nothing. -/
+`sourceAnswered` does, its answer complete, when its job at `generation`
+failed with `message`, and says `<source>: <message>` in the echo area, as
+`matchFailed` says why a match failed. A stale job's failure, of another
+generation or view, changes nothing and says nothing. -/
 def sourceFailed (view : ViewId) (index generation : Nat) (message : String) (state : EditorState) :
     EditorState :=
   match (state.candidatesIn? view).bind (·.asking[index]?) with
   | some source =>
     if source.generation != generation then state
-    else { state.sourceAnswered view index generation with echo := s!"{source.source}: {message}" }
+    else
+      { state.sourceAnswered view index generation false with
+        echo := s!"{source.source}: {message}" }
   | none => state
+
+/-- Documents the candidate at `position` of what the asking source `index`
+of what is completing in `view` answered, when the source is at
+`generation`: that candidate, and every listed entry equal to it as it was,
+take `documentation`. The revision is not bumped and the choice is kept,
+so the listing and its choice stand. Says whether it was taken: for
+another view, a source or a position there is none of, or another
+generation, the state is as it was. -/
+def documentCandidate (view : ViewId) (index generation position : Nat)
+    (documentation : Completion.Documentation) (state : EditorState) : Bool × EditorState :=
+  match state.candidatesIn? view with
+  | none => (false, state)
+  | some candidates =>
+    match candidates.asking[index]? with
+    | none => (false, state)
+    | some source =>
+      match source.answered[position]? with
+      | none => (false, state)
+      | some old =>
+        if source.generation != generation then (false, state)
+        else
+          let documented := { old with documentation := some documentation }
+          (true,
+            state.replaceCandidatesIn view
+              { candidates with
+                asking :=
+                  candidates.asking.set! index
+                    { source with answered := source.answered.set! position documented }
+                listed :=
+                  candidates.listed.map fun listed =>
+                    if listed.candidate == old then { listed with candidate := documented }
+                    else listed })
 
 /-- Lists `listed`, which a match job made for `pattern` at `revision`, in
 the prompt open in `view`, when that is the match in flight: the choice is

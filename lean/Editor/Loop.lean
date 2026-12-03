@@ -4131,7 +4131,8 @@ spawn.
 - **Each asking source** whose job is registered is asked once: its job
   starts under `sourceKey`, at generation 1, for the text it was asked
   with and with no pause. A source that depends on the text and was asked
-  with another than the typed one (`Reask.asksAgain`) has its key
+  with another than the typed one (`Reask.asksAgain`, handed whether its
+  last answer was incomplete, `Asking.incomplete`) has its key
   cancelled and its job started again at the next generation, for the
   typed text, after its pause; what it answered stays listed until the new
   generation's first batch.
@@ -4183,7 +4184,7 @@ def completionJobs (loop : Loop scheme) (keys : Keys scheme) :
             else
               match loop.typed with
               | some typed =>
-                if source.later.reask.asksAgain source.askedFor typed then
+                if source.later.reask.asksAgain source.incomplete source.askedFor typed then
                   let generation := source.generation + 1
                   (asking.set! index
                       { source with

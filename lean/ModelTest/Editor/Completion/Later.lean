@@ -90,7 +90,7 @@ def laterChecks : List Check :=
             Completion.Order.ofArguments? (whole.arguments.take (whole.arguments.length - 3)) ==
               none },
     { name :=
-        "an order and a batch round-trip through their arguments: an order with a region and texts, one with texts alone, and the six arguments of one with neither; a candidate with nothing beside its text, one with each optional field, all of them, and empty strings among them; malformed lists decode to none"
+        "an order and a batch round-trip through their arguments: an order with a region and texts, one with texts alone, and the six arguments of one with neither; a candidate with nothing beside its text, one with each optional field, documentation in markdown and in plain text, all of them, and empty strings among them; malformed lists, the seven arguments a candidate had before its documentation and a documentation of no known format among them, decode to none"
       run :=
         pure <|
           let batch : Array Completion.Candidate :=
@@ -100,7 +100,14 @@ def laterChecks : List Check :=
               { text := "b", annotation := some "n" }, { text := "c", kind := some "k" },
               { text := "d", group := some "g" },
               { text := "e", label := some "l", annotation := some "a", kind := some "k"
-                group := some "g" }]
+                group := some "g" }, { text := "f", documentation := some (.markdown "*folds*") },
+              { text := "g", documentation := some (.plain "") },
+              { text := "h", label := some "l", annotation := some "a", kind := some "k"
+                group := some "g", isPartial := true, hiddenUntil := some "."
+                documentation := some (.plain "the h") }]
+          let candidate (format documentation : Argument) : List Argument :=
+            [.nat 3, .nat 1, .nat 2, .str "a", .bool false, .bool false, .bool false, .bool false,
+              .bool false, .bool false, format, documentation]
           let atPoint : Completion.Order :=
             { laterOrder with
               query :=
@@ -134,7 +141,18 @@ def laterChecks : List Check :=
                 [.nat 3, .nat 1, .nat 2, .str "a", .bool false, .bool false, .bool false,
                   .bool false, .bool false] ==
               none &&
-            (Completion.Candidate.arguments { text := "a" }).length == 7 },
+            Completion.batchOfArguments?
+                [.nat 3, .nat 1, .nat 2, .str "a", .bool false, .bool false, .bool false,
+                  .bool false, .bool false, .bool false] ==
+              none &&
+            Completion.batchOfArguments? (candidate (.bool false) (.str "")) ==
+              some (⟨3⟩, 1, 2, #[.ofText "a"]) &&
+            Completion.batchOfArguments? (candidate (.str "markdown") (.str "m")) ==
+              some (⟨3⟩, 1, 2, #[{ text := "a", documentation := some (.markdown "m") }]) &&
+            Completion.batchOfArguments? (candidate (.str "html") (.str "m")) == none &&
+            Completion.batchOfArguments? (candidate (.bool false) (.str "m")) == none &&
+            Completion.batchOfArguments? (candidate (.str "plain") (.bool false)) == none &&
+            (Completion.Candidate.arguments { text := "a" }).length == 9 },
     { name :=
         "a source's job on the job model, given two batches, posts a minibuffer-candidates invocation for each, whose arguments decode to the batch with the order's view, index and generation, and then finishes; it waits the order's pause before its first post; one that echoes posts a candidate of the text it was asked; a malformed order fails the job"
       run :=
@@ -182,6 +200,37 @@ def laterChecks : List Check :=
               let bad := deliveredBatch set [.str "x"]
               (candidatesOf added).map (·.asking.map (·.answered)) ==
                   some #[#[(Completion.Candidate.ofText "a").inGroup "later"]] &&
-                (candidatesOf bad).map (·.asking) == (candidatesOf set).map (·.asking) }]
+                (candidatesOf bad).map (·.asking) == (candidatesOf set).map (·.asking) },
+    { name :=
+        "a source answered on the editor thread: its job on the job model posts nothing and finishes with its command, after the order's pause, leaving the source not done; the command answers the source, its candidate of the text asked with `!` after it listed and the source done; a malformed order fails the job"
+      run :=
+        pure <|
+          match pickDriver with
+          | none => false
+          | some driver =>
+            let (asking, _) := fedTo driver (presses "C-c a")
+            match asking.loop.state.minibufferView? with
+            | none => false
+            | some view =>
+              let source : Completion.Asking :=
+                { source := "later", later := { job := "j" }, askedFor := "w", generation := 1 }
+              let state := (asking.loop.state.setCandidates { asking := #[source] }).2
+              let order : Completion.Order :=
+                { view, index := 0, generation := 1, query := { text := "w", view := ⟨0⟩ }
+                  pause := 30 }
+              let (outcome, model) := (Completion.Later.handed order.arguments ()).runModel {}
+              let (bad, _) := (Completion.Later.handed [] ()).runModel {}
+              let answered : Option (Array Completion.Asking) :=
+                match outcome with
+                | .finished command =>
+                  match (command.dispatched {} state).runModel editorModel with
+                  | (.ok (_, after), _) => (EditorState.candidatesIn? after view).map (·.asking)
+                  | (.error _, _) => none
+                | _ => none
+              model.posted.isEmpty && model.now == 30 &&
+                (state.candidatesIn? view).map (·.asking.map (·.done)) == some #[false] &&
+                answered.map (·.map (fun held => (held.answered, held.done, held.incomplete))) ==
+                  some #[(#[(Completion.Candidate.ofText "w!").inGroup "later"], true, false)] &&
+                (bad matches .failed _) }]
 
 end ModelTest

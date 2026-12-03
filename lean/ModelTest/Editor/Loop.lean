@@ -4910,6 +4910,37 @@ def completionJobChecks : List Check :=
                       askedFor := "b", generation := 2, fresh := false, done := false }] &&
               after.state.completionKeys == #[key] },
     { name :=
+        "a source asked again while incomplete, asked with another text than the typed one, is asked again at the next generation, after its pause, only when its last answer said it was incomplete, the flag kept; after a complete answer nothing is started or cancelled"
+      run :=
+        pure <|
+          let asked (incomplete : Bool) : Completion.Asking :=
+            { source (.whileIncomplete 20) with
+              generation := 1, answered := offered #["old"], fresh := true, done := true
+              incomplete }
+          let run (incomplete : Bool) :=
+            (promptLoop { asking := #[asked incomplete] } (some "b")).map fun (loop, view) =>
+              let key := Loop.sourceKey view "later"
+              let (after, starts, cancels, _) :=
+                { loop with state := { loop.state with completionKeys := #[key] } }.completionJobs
+                  (jobKeys)
+              (view, key, after, starts, cancels)
+          match run true, run false with
+          | some (view, key, after, starts, cancels), some (_, _, complete, unstarted, kept) =>
+            let order : Completion.Order :=
+              { view, index := 0, generation := 2, query := { text := "b", view := ⟨0⟩ }
+                pause := 20 }
+            cancels == #[key] &&
+              starts ==
+                #[{ name := "later-pick", arguments := order.arguments, key := some key }] &&
+              after.state.prompt.map (·.candidates.asking) ==
+                some
+                  #[{ asked true with
+                      askedFor := "b", generation := 2, fresh := false, done := false }] &&
+              unstarted.isEmpty &&
+              kept.isEmpty &&
+              complete.state.prompt.map (·.candidates.asking) == some #[asked false]
+          | _, _ => false },
+    { name :=
         "with no prompt open every key recorded for a prompt's jobs is cancelled, none is kept, and nothing is started or spawned"
       run :=
         pure <|

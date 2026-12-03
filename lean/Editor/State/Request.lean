@@ -85,13 +85,16 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   listing has no request: the loop makes it, between a command and the
   scene, from what the prompt's style answers (`Editor/Loop.lean`), so no
   command can list what the style did not answer.
-- **What comes later is taken by five requests, none guarded**, so a
+- **What comes later is taken by six requests, none guarded**, so a
   delivery is not interrupted between them (`Editor/Completion/Later.lean`):
   `addCandidates`, a batch of a source's job, taken only for the open
   prompt's view, the source's index and its generation, and dropped
   otherwise (a stale job's), with a `Bool` reply; `sourceAnswered`, the
-  end of that job; `sourceFailed`, the end of a job that threw, which says
-  `<source>: <message>` in the echo area; `listMatched`, the listing a match job made, kept only
+  end of that job, with whether its answer is incomplete; `sourceFailed`,
+  the end of a job that threw, which says `<source>: <message>` in the
+  echo area; `documentCandidate`, the documentation of a candidate a
+  source already answered, taken only for that source's generation, with
+  a `Bool` reply; `listMatched`, the listing a match job made, kept only
   for the match in flight; and `matchFailed`, a match job that could not
   list, which says why in the echo area. Each is the operation of the same
   name (`Editor/State.lean`, "Prompts"). A delivery is never wrong to
@@ -403,8 +406,14 @@ inductive StateRequest where
   prompt open in `view`, at `generation`; dropped otherwise. -/
   | addCandidates (view : ViewId) (index generation : Nat) (batch : Array Completion.Candidate)
   /-- The job of the asking source `index` of the prompt open in `view`, at
-  `generation`, has ended. -/
-  | sourceAnswered (view : ViewId) (index generation : Nat)
+  `generation`, has ended, its answer `incomplete` or not. -/
+  | sourceAnswered (view : ViewId) (index generation : Nat) (incomplete : Bool)
+  /-- The candidate at `position` of what the asking source `index` of what is
+  completing in `view` answered, at `generation`, is documented by
+  `documentation`; nothing changes otherwise. -/
+  |
+  documentCandidate (view : ViewId) (index generation position : Nat)
+    (documentation : Completion.Documentation)
   /-- The job of the asking source `index` of the prompt open in `view`, at
   `generation`, failed with `message`. -/
   | sourceFailed (view : ViewId) (index generation : Nat) (message : String)
@@ -556,6 +565,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .chooseCandidate _ => Except PromptRefusal Unit
   | .addCandidates .. => Bool
   | .sourceAnswered .. => Unit
+  | .documentCandidate .. => Bool
   | .sourceFailed .. => Unit
   | .listMatched .. => Unit
   | .matchFailed .. => Unit
@@ -689,7 +699,10 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .chooseCandidate step, state => state.chooseCandidate step
   | .addCandidates view index generation batch, state =>
     state.addCandidates view index generation batch
-  | .sourceAnswered view index generation, state => ((), state.sourceAnswered view index generation)
+  | .sourceAnswered view index generation incomplete, state =>
+    ((), state.sourceAnswered view index generation incomplete)
+  | .documentCandidate view index generation position documentation, state =>
+    state.documentCandidate view index generation position documentation
   | .sourceFailed view index generation message, state =>
     ((), state.sourceFailed view index generation message)
   | .listMatched view pattern revision listed, state =>

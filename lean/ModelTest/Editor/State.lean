@@ -4418,7 +4418,7 @@ def atPointStateChecks : List Check :=
             let (_, opened) := state.openAtPoint stateSession { asking := #[asking] }
             let (taken, batched) := opened.addCandidates ⟨0⟩ 0 1 (offered #["ab", "ac"])
             let (other, _) := opened.addCandidates ⟨5⟩ 0 1 (offered #["ab"])
-            let ended := batched.sourceAnswered ⟨0⟩ 0 1
+            let ended := batched.sourceAnswered ⟨0⟩ 0 1 false
             let inFlight :=
               ended.replaceCandidatesIn ⟨0⟩
                 { (ended.candidatesIn? ⟨0⟩).getD {} with
@@ -4431,6 +4431,64 @@ def atPointStateChecks : List Check :=
               (listedIn.candidatesIn? ⟨0⟩).map (·.listed.map (·.text)) == some #["ab"] &&
               (failed.candidatesIn? ⟨0⟩).bind (·.unmatched) == some ("a", 1) &&
               (state.candidatesIn? ⟨0⟩).isNone },
+    { name := "a source's end keeps whether its answer is incomplete, and a failure is complete"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let asking : Completion.Asking :=
+              { source := "lsp", later := { job := "lsp" }, askedFor := "a", generation := 1 }
+            let (_, opened) := state.openAtPoint stateSession { asking := #[asking] }
+            let (_, batched) := opened.addCandidates ⟨0⟩ 0 1 (offered #["ab"])
+            let flag (state : EditorState) :=
+              (state.candidatesIn? ⟨0⟩).map (·.asking.map (·.incomplete))
+            let incomplete := batched.sourceAnswered ⟨0⟩ 0 1 true
+            let complete := batched.sourceAnswered ⟨0⟩ 0 1 false
+            let failed := incomplete.sourceFailed ⟨0⟩ 0 1 "gone"
+            flag incomplete == some #[true] && flag complete == some #[false] &&
+              flag failed == some #[false] },
+    { name :=
+        "a candidate a source answered is documented in the answer and in every listed entry equal to it, the choice and the revision kept, and chosenOrigin? names its source and position; another generation, view, source or position changes nothing"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let words : Completion.Asking :=
+              { source := "words", later := { job := "words" }, askedFor := "a", generation := 1 }
+            let lsp : Completion.Asking :=
+              { source := "lsp", later := { job := "lsp" }, askedFor := "a", generation := 1 }
+            let (_, opened) := state.openAtPoint stateSession { asking := #[words, lsp] }
+            let (_, one) := opened.addCandidates ⟨0⟩ 0 1 (offered #["aw"])
+            let (_, two) := one.addCandidates ⟨0⟩ 1 1 (offered #["ab", "ac"])
+            let candidates := (two.candidatesIn? ⟨0⟩).getD {}
+            let listed :=
+              (candidates.list "a" #[.ofIndex 0, .ofIndex 1, .ofIndex 2]).choose .next |>.choose
+                .next
+            let chosen := two.replaceCandidatesIn ⟨0⟩ listed
+            let markdown : Completion.Documentation := .markdown "*b*"
+            let (taken, documented) := chosen.documentCandidate ⟨0⟩ 1 1 0 markdown
+            let (stale, staleState) := chosen.documentCandidate ⟨0⟩ 1 2 0 markdown
+            let (otherView, _) := chosen.documentCandidate ⟨5⟩ 1 1 0 markdown
+            let (otherSource, _) := chosen.documentCandidate ⟨0⟩ 2 1 0 markdown
+            let (otherPosition, _) := chosen.documentCandidate ⟨0⟩ 1 1 2 markdown
+            let after := (documented.candidatesIn? ⟨0⟩).getD {}
+            listed.chosenOrigin? == some (1, 0) &&
+              ((listed.choose .next).chosenOrigin?) == some (1, 1) &&
+              ((listed.choose .previous).chosenOrigin?) == some (0, 0) &&
+              ({ listed with chosen := none } : Candidates).chosenOrigin? == none &&
+              taken &&
+              (after.asking[1]?.bind (·.answered[0]?)).bind (·.documentation) == some markdown &&
+              (after.listed[1]?).bind (·.candidate.documentation) == some markdown &&
+              (after.listed.map (·.candidate.documentation.isSome)) == #[false, true, false] &&
+              after.chosen == listed.chosen &&
+              after.revision == listed.revision &&
+              !stale &&
+              staleState == chosen &&
+              !otherView &&
+              !otherSource &&
+              !otherPosition },
     { name :=
         "under the minibuffer placement, while a session is open and no prompt is, the place is the list's rows and the bottom row, with no input row; it grows and never shrinks, and closing the session gives the bottom row back"
       run :=

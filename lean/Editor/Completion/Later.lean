@@ -41,7 +41,20 @@ server, answers from a job (`Editor/Job.lean`), in batches, as they come.
   until the new generation's first batch, or its end. A source asked again
   by the part of the text before a separator (`Reask.beforeLast`, a
   directory) is asked again at once when that part changes, and its answer
-  for another part is not listed (`Reask.answers`).
+  for another part is not listed (`Reask.answers`). A source whose answer
+  may be incomplete (`Reask.whileIncomplete`, a language server) is asked
+  again as `afterPause` is, but only while its last answer said it was
+  incomplete (`Asking.incomplete`, set by `StateRequest.sourceAnswered`);
+  after a complete one its candidates are matched as the text changes.
+- **A source answered on the editor thread** (`handing`): a source whose
+  ask must be ordered with the editor thread's own work, as a language
+  server's must follow every change of the document sent before it, has a
+  job that only waits the order's pause and finishes with a command that
+  hands the order on (`hand`). That command starts the ask, and whatever
+  answers it later answers the source through the same requests a job's
+  batches and end reach: `StateRequest.addCandidates`, then
+  `sourceAnswered` with whether the answer is incomplete. The job marks
+  nothing done.
 - **Closing the prompt cancels its jobs**, by their keys, at the publish of
   the closing step.
 
@@ -50,8 +63,10 @@ server, answers from a job (`Editor/Job.lean`), in batches, as they come.
 `Later.batches` answers the batches it is given in turn, whatever the
 query, and `Later.echoing` one batch of one candidate, the query's text with
 `!` after it, for tests that see which text was asked. They are made with
-`answering`, the only way a source's job is built, so what they do is what
-any source's job does; it is pinned on the job model by
+`answering` or `handing`, the two ways a source's job is built, so what
+they do is what any source's job does; `Later.handed` is the model of a
+source answered on the editor thread, whose command answers the query's
+text with `!` after it. They are pinned on the job model by
 `ModelTest.laterChecks`.
 
 ## Where an addition goes
@@ -61,6 +76,7 @@ any source's job does; it is pinned on the job model by
 | A new way to ask again | A constructor of `Completion.Reask` and its cases of `Reask.asksAgain`, `pause`, `answers` and `after` (`Editor/Completion/Candidate.lean`) |
 | Something more a source's job is handed | A field of `Order`, or of its `Query`, and its argument in `Order.arguments` and `Order.ofArguments?` |
 | A source's job | A function given to `answering`, registered with `sourceJob` (`Editor/Setup.lean`) |
+| A source answered on the editor thread | A command given to `handing`, registered with `workJob` over `Completion.handing` (`sourceJob` wraps its function in `answering` itself), as the package `lsp` registers `lsp-complete` |
 
 Pinned by `ModelTest.laterChecks`, `completionJobChecks` and
 `candidateChecks`, and over the recorder by `ConfigTest.promptChecks`.
@@ -165,25 +181,47 @@ def optionalOfArgument? : Argument → Option (Option String)
   | .bool false => some none
   | _ => none
 
-/-- `candidate` as seven arguments: its text, then its label, annotation,
+/-- A candidate's documentation as two arguments: its format, `markdown` or
+`plain`, and its text; `false` and `""` for none. -/
+def documentationArguments : Option Documentation → List Argument
+  | some (.markdown text) => [.str "markdown", .str text]
+  | some (.plain text) => [.str "plain", .str text]
+  | none => [.bool false, .str ""]
+
+/-- The documentation two arguments hold (`documentationArguments`); `none`
+for arguments that are not one. -/
+def documentationOfArguments? : Argument → Argument → Option (Option Documentation)
+  | .str "markdown", .str text => some (some (.markdown text))
+  | .str "plain", .str text => some (some (.plain text))
+  | .bool false, .str "" => some none
+  | _, _ => none
+
+/-- `candidate` as nine arguments: its text, then its label, annotation,
 kind and group, each a string or `false` for none, then whether it is
 partial, a `Bool`, then what reveals it when it is hidden, a string or
-`false` for none. -/
+`false` for none, then its documentation's format, `markdown`, `plain` or
+`false` for none, and its text, `""` for none. -/
 def Candidate.arguments (candidate : Candidate) : List Argument :=
   [.str candidate.text, optionalArgument candidate.label, optionalArgument candidate.annotation,
-    optionalArgument candidate.kind, optionalArgument candidate.group, .bool candidate.isPartial,
-    optionalArgument candidate.hiddenUntil]
+      optionalArgument candidate.kind, optionalArgument candidate.group, .bool candidate.isPartial,
+      optionalArgument candidate.hiddenUntil] ++
+    documentationArguments candidate.documentation
 
-/-- The candidates `arguments` hold, seven arguments each, after
+/-- The candidates `arguments` hold, nine arguments each, after
 `gathered`; `none` for arguments that are not candidates. -/
 def candidatesOfArguments? (gathered : Array Candidate) : List Argument → Option (Array Candidate)
   | [] => some gathered
-  | .str text :: label :: annotation :: kind :: group :: .bool isPartial :: hiddenUntil :: rest =>
+  |
+  .str text ::
+      label ::
+      annotation ::
+      kind :: group :: .bool isPartial :: hiddenUntil :: format :: documentation :: rest =>
     do
     let candidate : Candidate :=
       { text, label := ← optionalOfArgument? label, annotation := ← optionalOfArgument? annotation
         kind := ← optionalOfArgument? kind, group := ← optionalOfArgument? group, isPartial
-        hiddenUntil := ← optionalOfArgument? hiddenUntil }
+        hiddenUntil := ← optionalOfArgument? hiddenUntil
+        documentation := ← documentationOfArguments? format documentation }
     candidatesOfArguments? (gathered.push candidate) rest
   | _ => none
 
@@ -229,7 +267,21 @@ def answering (answer : Query → (Array Candidate → JobM Unit) → JobM Unit)
     -- A job that throws says why: its command marks the source done and
     -- says the message in the echo area.
     return EditorState.ask (.sourceFailed order.view order.index order.generation message)
-  return EditorState.ask (.sourceAnswered order.view order.index order.generation)
+  return EditorState.ask (.sourceAnswered order.view order.index order.generation false)
+
+/-- A source's job that hands its order to the editor thread ("A source
+answered on the editor thread", in the module docs): started with an
+order's arguments, it decodes the order (and fails on arguments that are
+not one), waits the order's pause when there is one, and finishes with the
+command `hand order`. It posts nothing and marks nothing done: what
+answers the order answers the source, through
+`StateRequest.addCandidates` and `sourceAnswered`. -/
+def handing (hand : Order → EditorM Unit) (arguments : List Argument) : Work := fun _ => do
+  let some order :=
+    Order.ofArguments? arguments | throw "a completion source's job was started with no order"
+  if order.pause != 0 then
+    sleep order.pause
+  return hand order
 
 /-- The model of a source's job: answers each of `batches` in turn, whatever
 it is asked. -/
@@ -245,5 +297,17 @@ def Later.refusing (message : String) : List Argument → Work :=
 a candidate of the text it was asked with `!` after it. -/
 def Later.echoing : List Argument → Work :=
   answering fun query deliver => deliver #[.ofText (query.text ++ "!")]
+
+/-- The model of a source answered on the editor thread (`handing`): its
+command answers one batch, a candidate of the text it was asked with `!`
+after it, through `StateRequest.addCandidates`, then marks the source done,
+complete (`sourceAnswered`). -/
+def Later.handed : List Argument → Work :=
+  handing fun order => do
+    discard <|
+        EditorState.ask
+          (.addCandidates order.view order.index order.generation
+            #[.ofText (order.query.text ++ "!")])
+    EditorState.ask (.sourceAnswered order.view order.index order.generation false)
 
 end Editor.Completion
