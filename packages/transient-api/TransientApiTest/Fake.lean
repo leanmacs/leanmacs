@@ -70,7 +70,7 @@ structure Opened where
 
 /-- The fake's store: the transient open, if one is. -/
 def fakeStore : Store (Option Opened) :=
-  { name := "transient-fake", version := 3, initial := none
+  { name := "transient-fake", version := 4, initial := none
     encode := fun
       | none => .null
       | some opened =>
@@ -142,9 +142,8 @@ def fakeCapture (origin : ViewId) (t : Transient) : EditorM (Except CaptureRefus
     { command, arguments := [.str t.name, .nat index] }
   let infixes :=
     t.infixes.toList.zipIdx.map fun (declared, index) =>
-      match declared.kind with
-      | .switch => (declared.key, named fakeToggleName index)
-      | .option => (declared.key, named fakeAskName index)
+      if declared.kind == .switch then (declared.key, named fakeToggleName index)
+      else (declared.key, named fakeAskName index)
   let suffixes :=
     t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named fakeRunName index)
   let quits := quitKeys.map fun key => (key, ({ command := fakeQuitName } : Invocation))

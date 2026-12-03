@@ -231,7 +231,7 @@ end Record
 /-- The store of the record: unscoped, with no codec, so it is kept for the
 session alone. -/
 def recordStore : Store Record :=
-  { name := "transient-menu", version := 4, initial := {}, encode := Record.encode
+  { name := "transient-menu", version := 5, initial := {}, encode := Record.encode
     decode := Record.decode? }
 
 /-- The record as the state holds it. -/
@@ -456,12 +456,11 @@ def infixCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn infixName call | return
   let some index := indexOf call | return
   let some declared := t.infixes[index]? | return
-  match declared.kind with
-  | .switch =>
+  if declared.kind == .switch then
     let chosen := opened.chosen.toggle t index
     redraw t chosen opened.columns opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
-  | .option =>
+  else
     discard <|
         prompt s!"{declared.description}: "
           { command := optionName, arguments := [.str declared.key] }

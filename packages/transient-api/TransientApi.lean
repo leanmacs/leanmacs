@@ -173,6 +173,29 @@ inductive Infix.Kind where
   /-- A value read through the prompt: handed as its argument followed by
   the value when set. -/
   | option
+  /-- One of the infix's candidates: by cycling on its key or read with
+  completion, handed as its argument followed by the value when set. -/
+  | choice
+  deriving DecidableEq, Repr
+
+/-- Whether an infix of `kind` is handed on as its argument followed by a
+value (`<argument><value>`): an option and a choice; a switch is handed as
+its argument alone. -/
+def Infix.Kind.valued : Infix.Kind → Bool
+  | .switch => false
+  | .option => true
+  | .choice => true
+
+/-- How a choice is set ("Choices and candidates", in the module docs):
+ignored for a switch and an option. -/
+inductive Infix.Pick where
+  /-- As the implementation's threshold says: cycling for a short list,
+  completion for a long one. -/
+  | auto
+  /-- By cycling on its key, whatever the list's length. -/
+  | cycle
+  /-- Read with completion, whatever the list's length. -/
+  | complete
   deriving DecidableEq, Repr
 
 /-- The words an option's row shows for one value ("Words for a value", in
@@ -194,21 +217,65 @@ structure Infix where
   /-- The argument: `--switch` for a switch, `--option=` for an option, its
   value written after it. -/
   argument : String
-  /-- A switch or an option. -/
+  /-- A switch, an option or a choice. -/
   kind : Infix.Kind
-  /-- An option's words for its values, keyed by value: the first label of
-  the value chosen is shown in place of `--option=<value>`. None by
-  default; a switch's are not shown. -/
+  /-- An option's or a choice's words for its values, keyed by value: the
+  first label of the value chosen is shown in place of `--option=<value>`.
+  None by default; a switch's are not shown. -/
   labels : Array Label := #[]
-  /-- The words an option's row shows while it is unset, in place of
-  `--option=`. None by default; a switch's is not shown. -/
+  /-- The words an option's or a choice's row shows while it is unset, in
+  place of `--option=`. None by default; a switch's is not shown. -/
   placeholder : Option String := none
+  /-- The values, in order: for a choice those it can be set to, for an
+  option those its prompt completes from. None by default; a switch's are
+  not used. Their words are the infix's `labels`. -/
+  candidates : Array String := #[]
+  /-- How a choice is set; `auto` by default. Ignored for a switch and an
+  option. -/
+  pick : Infix.Pick := .auto
   deriving DecidableEq, Repr
 
 /-- The words `declared` shows for `value`: the text of its first label of
 that value; none when no label names it. -/
 def Infix.label? (declared : Infix) (value : String) : Option String :=
   (declared.labels.find? (·.value == value)).map (·.text)
+
+/-- Whether `declared` is a choice set by cycling on its key with an
+implementation whose threshold is `limit`: forced by `pick := .cycle`,
+refused by `.complete`, and with `.auto` when it has at most `limit`
+candidates. A switch or an option never cycles. -/
+def Infix.cycles (declared : Infix) (limit : Nat) : Bool :=
+  declared.kind == .choice &&
+    match declared.pick with
+    | .cycle => true
+    | .complete => false
+    | .auto => declared.candidates.size ≤ limit
+
+/-- Whether `declared` may be set to `value`: anything for a switch or an
+option; for a choice, the empty value, which unsets it, or one of its
+candidates. -/
+def Infix.accepts (declared : Infix) (value : String) : Bool :=
+  declared.kind != .choice || value.isEmpty || declared.candidates.contains value
+
+/-- The category of the source an infix's prompt completes from. -/
+def transientValueCategory : String :=
+  "transient-value"
+
+/-- What `declared`'s prompt completes from: each candidate, in order, its
+text the value and its words (`Infix.label?`) as its annotation, so what is
+matched and handed on is the value. -/
+def Infix.completionCandidates (declared : Infix) : Array Completion.Candidate :=
+  declared.candidates.map fun value => { text := value, annotation := declared.label? value }
+
+/-- The sources `declared`'s prompt is asked with: none when it has no
+candidates, otherwise one source, given, of its completion candidates, named
+by its description. -/
+def Infix.sources (declared : Infix) : List Completion.SourceRef :=
+  if declared.candidates.isEmpty then []
+  else
+    [.given
+        (Completion.Source.fixed declared.description transientValueCategory
+          declared.completionCandidates)]
 
 /-- A command a transient runs with the arguments chosen. -/
 structure Suffix where
@@ -262,11 +329,10 @@ structure Chosen where
 namespace Chosen
 
 /-- Whether `argument`, chosen, belongs to `infix`: is a switch's argument,
-or begins with an option's. -/
+or begins with an option's or a choice's (`Infix.Kind.valued`). -/
 def belongsTo (declared : Infix) (argument : String) : Bool :=
-  match declared.kind with
-  | .switch => argument == declared.argument
-  | .option => argument.startsWith declared.argument
+  if declared.kind.valued then argument.startsWith declared.argument
+  else argument == declared.argument
 
 /-- What each infix of `t` is chosen with, in declaration order: its
 argument, written out, or none. -/
@@ -293,12 +359,13 @@ def toggle (chosen : Chosen) (t : Transient) (i : Nat) : Chosen :=
     else chosen
   | none => chosen
 
-/-- `chosen` with the option `i` of `t` set to `value`, or unset for the
-empty value; as it was for an index that is no option's. -/
+/-- `chosen` with the option or choice `i` of `t` set to `value`, or unset
+for the empty value; as it was for an index that is no option's or
+choice's, and for a value a choice does not offer (`Infix.accepts`). -/
 def set (chosen : Chosen) (t : Transient) (i : Nat) (value : String) : Chosen :=
   match t.infixes[i]? with
   | some declared =>
-    if declared.kind == .option then
+    if declared.kind.valued && declared.accepts value then
       ofSlots
         ((chosen.slots t).set! i
           (if value.isEmpty then none else some (declared.argument ++ value)))
@@ -306,15 +373,35 @@ def set (chosen : Chosen) (t : Transient) (i : Nat) (value : String) : Chosen :=
   | none => chosen
 
 /-- What the infix `i` of `t` is chosen with: a switch's argument when it is
-on, an option's value when it is set; none when it is off or unset. -/
+on, an option's or a choice's value when it is set; none when it is off or
+unset. -/
 def value? (chosen : Chosen) (t : Transient) (i : Nat) : Option String := do
   let declared ← t.infixes[i]?
   let argument ← (chosen.slots t)[i]?.join
-  match declared.kind with
-  | .switch =>
-    some argument
-  | .option =>
+  if declared.kind.valued then
     some (argument.drop declared.argument.length).toString
+  else
+    some argument
+
+/-- `chosen` with the choice `i` of `t` moved one step round its candidates
+(`Infix.candidates`, `c₀ … cₙ`): unset to `c₀`, `cₖ` to `cₖ₊₁`, `cₙ` to
+unset, and a value it does not offer to `c₀` ("Choices and candidates", in
+the module docs). As it was for a choice with no candidates and for an
+index that is no choice's. -/
+def cycle (chosen : Chosen) (t : Transient) (i : Nat) : Chosen :=
+  match t.infixes[i]? with
+  | some declared =>
+    if declared.kind == .choice && !declared.candidates.isEmpty then
+      let next :=
+        match chosen.value? t i with
+        | none => declared.candidates[0]?
+        | some value =>
+          match declared.candidates.findIdx? (· == value) with
+          | some k => declared.candidates[k + 1]?
+          | none => declared.candidates[0]?
+      ofSlots ((chosen.slots t).set! i (next.map (declared.argument ++ ·)))
+    else chosen
+  | none => chosen
 
 /-- The arguments as a call's, each a string, in order. -/
 def callArguments (chosen : Chosen) : List Argument :=
@@ -358,9 +445,17 @@ def usedTwice? : List (String × List Key) → Option String
   | [] => none
   | (key, keyChords) :: rest => if rest.any (·.2 == keyChords) then some key else usedTwice? rest
 
+/-- The first value `values` holds twice, if one is. -/
+def offeredTwice? : List String → Option String
+  | [] => none
+  | value :: rest => if rest.contains value then some value else offeredTwice? rest
+
 /-- What is wrong with `t`, if anything: the first of an empty name, a key
 that is not keys or names none, a key used twice, a key that is a strict
-prefix of another key, and a quit key used as an infix or suffix key. -/
+prefix of another key, a quit key used as an infix or suffix key, an infix
+that offers the empty value, which means unset, among its candidates, and
+one that offers a value twice. An infix with no candidates is not a
+problem. -/
 def Transient.problem? (t : Transient) : Option String :=
   Id.run do
     if t.name.isEmpty then
@@ -385,6 +480,11 @@ def Transient.problem? (t : Transient) : Option String :=
     for (key, keyChords) in chords do
       if quits.contains keyChords then
         return some s!"{t.name}: the key `{key}` closes a transient and cannot be bound in one"
+    for declared in t.infixes do
+      if declared.candidates.contains "" then
+        return some s!"{t.name}: the infix `{declared.key}` offers an empty value"
+      if let some value := offeredTwice? declared.candidates.toList then
+        return some s!"{t.name}: the infix `{declared.key}` offers the value `{value}` twice"
     return none
 
 /-- The transient of `name` among `values`, in registration order: the
@@ -446,11 +546,26 @@ def Transient.refreshIn (t : Transient) (call : Call) : EditorM Unit := do
 def Infix.Kind.encode : Infix.Kind → Value
   | .switch => .str "switch"
   | .option => .str "option"
+  | .choice => .str "choice"
 
 /-- The kind a tree stands for. -/
 def Infix.Kind.decode? : Value → Option Infix.Kind
   | .str "switch" => some .switch
   | .str "option" => some .option
+  | .str "choice" => some .choice
+  | _ => none
+
+/-- The tree of `pick`. -/
+def Infix.Pick.encode : Infix.Pick → Value
+  | .auto => .str "auto"
+  | .cycle => .str "cycle"
+  | .complete => .str "complete"
+
+/-- The way of picking a tree stands for. -/
+def Infix.Pick.decode? : Value → Option Infix.Pick
+  | .str "auto" => some .auto
+  | .str "cycle" => some .cycle
+  | .str "complete" => some .complete
   | _ => none
 
 /-- The tree of `label`. -/
@@ -471,14 +586,17 @@ def Infix.encode (declared : Infix) : Value :=
       ("placeholder",
         match declared.placeholder with
         | some placeholder => .str placeholder
-        | none => .null)]
+        | none => .null),
+      ("candidates", .list (declared.candidates.toList.map Value.str)),
+      ("pick", declared.pick.encode)]
 
 /-- The infix a tree stands for. -/
 def Infix.decode? : Value → Option Infix
   |
   .record
       [("key", .str key), ("description", .str description), ("argument", .str argument),
-        ("kind", kind), ("labels", .list labels), ("placeholder", given)] =>
+        ("kind", kind), ("labels", .list labels), ("placeholder", given),
+        ("candidates", .list candidates), ("pick", pick)] =>
     do
     let kind ← Infix.Kind.decode? kind
     let labels ← labels.toArray.mapM Label.decode?
@@ -490,7 +608,12 @@ def Infix.decode? : Value → Option Infix
         some none
       | _ =>
         none
-    return { key, description, argument, kind, labels, placeholder }
+    let candidates ←
+      candidates.toArray.mapM fun
+          | .str value => some value
+          | _ => none
+    let pick ← Infix.Pick.decode? pick
+    return { key, description, argument, kind, labels, placeholder, candidates, pick }
   | _ => none
 
 /-- The tree of `suffix`. -/

@@ -64,6 +64,42 @@ def labelledGroups : Transient :=
                 labels := #[{ value := "a", text := "first" }, { value := "b", text := "second" }]
                 placeholder := some "none yet" } } }
 
+/-- A choice `- c` (`--c=`) of the candidates `red`, `green` and `blue`,
+with the words `Blue` for `blue`, forced to cycle. -/
+def choiceInfix : Infix :=
+  { key := "- c", description := "C", argument := "--c=", kind := .choice
+    candidates := #["red", "green", "blue"], labels := #[{ value := "blue", text := "Blue" }]
+    pick := .cycle }
+
+/-- `twoGroups` with its option given the candidates `main` and `topic`, and
+`choiceInfix` after the switch `- v` in its second group: the choice is the
+infix of index 3. -/
+def choiceGroups : Transient :=
+  { twoGroups with
+    groups :=
+      (twoGroups.groups.modify 0 fun group =>
+            { group with
+              infixes :=
+                group.infixes.modify 1 fun declared =>
+                  { declared with candidates := #["main", "topic"] } }).modify
+        1 fun group => { group with infixes := group.infixes.push choiceInfix } }
+
+/-- `choiceGroups` with its choice offering `candidates` instead. -/
+def choiceOffering (candidates : Array String) : Transient :=
+  { choiceGroups with
+    groups :=
+      choiceGroups.groups.modify 1 fun group =>
+        { group with
+          infixes := group.infixes.modify 1 fun declared => { declared with candidates } } }
+
+/-- `choiceGroups` with its option offering `candidates` instead. -/
+def optionOffering (candidates : Array String) : Transient :=
+  { choiceGroups with
+    groups :=
+      choiceGroups.groups.modify 0 fun group =>
+        { group with
+          infixes := group.infixes.modify 1 fun declared => { declared with candidates } } }
+
 /-- A provider that ignores the state: it adds a group holding the suffix
 `y` and opens with the option `--o=` set to `i`. -/
 def addingProvider : Provider :=
@@ -122,8 +158,22 @@ def transientApiChecks : List (String × Bool) :=
       names == #["transient-open", "transient-recompute"] && openName == "transient-open" &&
         recomputeName == "transient-recompute" &&
         quitKeys == ["<Escape>", "q"]),
-    ("a transient, its provider's name, its options' words and placeholders included, is the transient its tree decodes to; a tree of another shape decodes to none",
-      [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups].all
+    ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates and how a choice is picked included, is the transient its tree decodes to; a tree of another shape decodes to none",
+      [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups,
+              choiceGroups, choiceOffering #[],
+              { choiceGroups with
+                groups :=
+                  choiceGroups.groups.modify 1 fun group =>
+                    { group with
+                      infixes :=
+                        group.infixes.modify 1 fun declared => { declared with pick := .auto } } },
+              { choiceGroups with
+                groups :=
+                  choiceGroups.groups.modify 1 fun group =>
+                    { group with
+                      infixes :=
+                        group.infixes.modify 1 fun declared =>
+                          { declared with pick := .complete } } }].all
           (fun t => Transient.decode? t.encode == some t) &&
         Transient.decode? (.nat 1) == none),
     ("values carried to a recomputed transient keep those its infixes still declare, in its order",
@@ -176,6 +226,66 @@ def transientApiChecks : List (String × Bool) :=
       declared.label? "a" == some "first" && declared.label? "b" == some "second" &&
         declared.label? "c" == none &&
         ({ declared with labels := #[] } : Infix).label? "a" == none),
+    ("a choice cycles from unset to its first candidate, through each, and from its last to unset; a value it does not offer goes to the first; a choice with no candidates, or an index of no choice, is unchanged",
+      let t := choiceGroups
+      let one := empty.cycle t 3
+      let two := one.cycle t 3
+      let three := two.cycle t 3
+      let four := three.cycle t 3
+      let stray : Chosen := { arguments := #["--c=purple"] }
+      one.value? t 3 == some "red" && one.arguments == #["--c=red"] &&
+        two.value? t 3 == some "green" &&
+        three.value? t 3 == some "blue" &&
+        four.value? t 3 == none &&
+        four.arguments == #[] &&
+        (four.cycle t 3).value? t 3 == some "red" &&
+        (stray.cycle t 3).value? t 3 == some "red" &&
+        empty.cycle (choiceOffering #[]) 3 == empty &&
+        stray.cycle (choiceOffering #[]) 3 == stray &&
+        empty.cycle t 0 == empty &&
+        empty.cycle t 1 == empty &&
+        empty.cycle t 9 == empty),
+    ("a choice set to one of its candidates holds it, handed as --choice=<value>; set to a value it does not offer is unchanged; set to nothing is unset; an option set to any text holds it",
+      let t := choiceGroups
+      let green := empty.set t 3 "green"
+      green.arguments == #["--c=green"] && green.value? t 3 == some "green" &&
+        empty.set t 3 "purple" == empty &&
+        green.set t 3 "purple" == green &&
+        (green.set t 3 "").arguments == #[] &&
+        (empty.set t 1 "other").arguments == #["--o=other"] &&
+        choiceInfix.accepts "red" &&
+        choiceInfix.accepts "" &&
+        !choiceInfix.accepts "purple" &&
+        ({ choiceInfix with kind := .option } : Infix).accepts "purple" &&
+        ({ choiceInfix with kind := .switch } : Infix).accepts "purple" &&
+        Infix.Kind.valued .option &&
+        Infix.Kind.valued .choice &&
+        !Infix.Kind.valued .switch),
+    ("a choice cycles when forced to, completes when forced to, and with auto cycles up to the implementation's limit; a switch or option never cycles",
+      choiceInfix.cycles 2 && choiceInfix.cycles 3 &&
+        !({ choiceInfix with pick := .complete } : Infix).cycles 3 &&
+        !({ choiceInfix with pick := .complete } : Infix).cycles 10 &&
+        ({ choiceInfix with pick := .auto } : Infix).cycles 3 &&
+        !({ choiceInfix with pick := .auto } : Infix).cycles 2 &&
+        !({ choiceInfix with
+                  kind := .option, pick := .cycle } :
+                Infix).cycles
+            10 &&
+        !({ choiceInfix with
+                  kind := .switch, pick := .cycle } :
+                Infix).cycles
+            10),
+    ("an infix's completion candidates are its candidates in order, each with the words of its value as its annotation; an infix with no candidates is asked with no source",
+      choiceInfix.completionCandidates ==
+          #[{ text := "red" }, { text := "green" },
+            { text := "blue", annotation := some "Blue" }] &&
+        (match choiceInfix.sources with
+        | [.given source] =>
+          source.name == choiceInfix.description && source.category == transientValueCategory
+        | _ => false) &&
+        ({ choiceInfix with candidates := #[] } : Infix).completionCandidates.isEmpty &&
+        ({ choiceInfix with candidates := #[] } : Infix).sources.isEmpty &&
+        transientValueCategory == "transient-value"),
     ("a transient's infixes and suffixes are every group's, in order",
       twoGroups.infixes.map (·.key) == #["- s", "- o", "- v"] &&
         twoGroups.suffixes.map (·.key) == #["x"]),
@@ -203,8 +313,15 @@ def transientApiChecks : List (String × Bool) :=
           Chosen.optionValue? call "--o=" == some "w" &&
           Chosen.optionValue? call "--x=" == none
       | none => false),
-    ("a well-formed transient has no problem; each malformed one names its first: an empty name, a key that is not keys, a key string naming no keys, a key used twice, a key that is a prefix of another, and a quit key",
-      twoGroups.problem? == none &&
+    ("a well-formed transient has no problem; each malformed one names its first: an empty name, a key that is not keys, a key string naming no keys, a key used twice, a key that is a prefix of another, a quit key, an infix that offers an empty value and one that offers a value twice; a choice with no candidates has no problem",
+      choiceGroups.problem? == none && (choiceOffering #[]).problem? == none &&
+        (optionOffering #["a", ""]).problem? == some "two: the infix `- o` offers an empty value" &&
+        (choiceOffering #[""]).problem? == some "two: the infix `- c` offers an empty value" &&
+        (optionOffering #["a", "b", "a"]).problem? ==
+          some "two: the infix `- o` offers the value `a` twice" &&
+        (choiceOffering #["red", "red"]).problem? ==
+          some "two: the infix `- c` offers the value `red` twice" &&
+        twoGroups.problem? == none &&
         ({ twoGroups with name := "" } : Transient).problem? == some "a transient has no name" &&
         (withSuffixKey "C-").problem?.map (·.startsWith "two: the key `C-` is not keys") ==
           some true &&

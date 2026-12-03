@@ -145,14 +145,17 @@ words alone, in the value's face, and an unset option with a placeholder
 reads the placeholder, in the inactive face. -/
 def argumentPieces (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) :
     Array (String × Option FaceName) :=
-  match declared.kind, chosen.value? t i with
-  | .switch, some _ => #[(declared.argument, some argumentFace)]
-  | .option, some value =>
-    match declared.label? value with
-    | some text => #[(text, some valueFace)]
-    | none => #[(declared.argument, some argumentFace), (value, some valueFace)]
-  | .option, none => #[(declared.placeholder.getD declared.argument, some inactiveArgumentFace)]
-  | .switch, none => #[(declared.argument, some inactiveArgumentFace)]
+  if declared.kind.valued then
+    match chosen.value? t i with
+    | some value =>
+      match declared.label? value with
+      | some text => #[(text, some valueFace)]
+      | none => #[(declared.argument, some argumentFace), (value, some valueFace)]
+    | none => #[(declared.placeholder.getD declared.argument, some inactiveArgumentFace)]
+  else
+    match chosen.value? t i with
+    | some _ => #[(declared.argument, some argumentFace)]
+    | none => #[(declared.argument, some inactiveArgumentFace)]
 
 /-- The pieces that start the row of the key `key` of `t`: the indent, the
 key in the key's face, and its padding. -/
