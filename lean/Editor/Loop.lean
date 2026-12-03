@@ -463,6 +463,23 @@ the publish, before `listed`:
   (`closedAtPoint`, `EditorState.closeGroupOf`). One a command closed is
   given up by `gaveUp`.
 
+**Where it lists.** By default a session lists in a float at its region's
+start, as corfu does (`EditorState.listsInFloat`; `Completion.Placement`).
+Once the floats have followed their cursors, `atPointSpot` asks where the
+session's start marker is drawn in its window's view (`spotIn`, the
+question `spots` asks for a float anchored at a position), offset into
+frame pixels. `candidateListView` then makes the list's view, measures in
+it how wide the sheet's widest row is (`sheetWidth`: one spot question per
+row and one more, in the default face, since a spot query carries no
+decorations), keeps the spot and the width on the session
+(`EditorState.drawAtPoint`) and places the view in
+`EditorState.candidateListRect?`: below the start's row, or above it when
+it does not fit below, its rows tall (`Floating.besideSized`). With the
+start not drawn, or a sheet of no rows, no list is drawn and the session
+stays open. Config's `atPointPlacement .minibuffer`, handed in
+`Keys.atPointPlacement` and set on the state by the publish, lists it in
+the top of the minibuffer's place instead, as a prompt's list is.
+
 **What a command typed** in place of typed text (`EditorState.retyped`) is
 told to the scheme, once the command has run to its end, as committed text
 (`ranInto`).
@@ -1136,7 +1153,9 @@ then:
    shown a row (`EditorState.candidateListRect?`), the candidate list's
    view is appended, in the top of the minibuffer's place directly above
    the minibuffer's view, as tall as the most rows shown since the prompt
-   opened. It is made and kept as the tab bar's is (`EditorState.candidateList`),
+   opened. A session at point's list is appended in a float at its
+   region's start instead, unless config chose the minibuffer's place for
+   it ("Completion at point"). It is made and kept as the tab bar's is (`EditorState.candidateList`),
    its text is the rows the display answered for this scene
    (`Prompt.sheet`, `Completion.Sheet.text`), with blank rows under them
    when the list shows fewer than it has, its decorations the rows' faces,
@@ -1849,6 +1868,11 @@ structure Loop.Keys (scheme : InputScheme) where
   sets on the state (`EditorState.tabBarShown`); `none` keeps the state's.
   The host hands config's choice, or the editor's own (`Headless.keys`). -/
   tabBar : Option TabBar.Shown := none
+  /-- Where a session at point lists (`Completion.Placement`), which the
+  publish sets on the state (`EditorState.atPointPlacement`); `none` keeps
+  the state's. The host hands config's choice, or the float
+  (`Headless.keys`). -/
+  atPointPlacement : Option Completion.Placement := none
   /-- The menu bar the scene names, its key equivalents filled from the
   registry's bindings as they are now (`Config.Registry.menuOf`,
   `packages/menu/Menu/Compiled.lean`); `none` for a host with no menu bar, whose
@@ -2761,31 +2785,83 @@ def closedViews (before after : EditorState) : Array ViewId :=
 def forgetViews (views : Array ViewId) (state : scheme.State) : scheme.State :=
   views.foldl (fun state view => scheme.closeView view state) state
 
+/-- Where the anchor marker `marker` is drawn in the view `view`, one of
+`views`, as the display answers (`Display.spotOf`): from the view's top
+left, asked with the view's snapshot, its rectangle less its bottom row,
+its padding, and its scroll anchor where the follow left it. None when the
+view does not show the position, when `view` is not among `views` or has
+no height, and when a marker of it was given up or its snapshot released.
+It costs two text requests, the anchor marker and the view's scroll anchor,
+and one display request. -/
+def spotIn (state : EditorState) (views : Array View) (view : ViewId) (marker : MarkerId) :
+    EditorM (Option Display.Spot) := do
+  let some shown := views.find? (·.id == view) | return none
+  if shown.rect.height == 0 then
+    return none
+  let answer ←
+    observing do
+        let .anchor anchor ← marker.text.marker marker | throw .noSuchMarker
+        let .anchor scroll ← shown.scroll.text.marker shown.scroll | throw .noSuchMarker
+        let area :=
+          Scroll.Area.ofRect shown.snapshot shown.rect (state.bottomRow view) shown.padding
+            shown.blocks shown.folds
+        area.spot scroll.offset anchor.offset
+  return (answer : Except TextError (Option Display.Spot)).toOption.join
+
 /-- Where each float of `state` anchored at a position is drawn in its
-window's view, one of `views`, as the display answers (`Display.spotOf`):
-from the view's top left, asked with the view's snapshot, its rectangle less
-its bottom row, its padding, and its scroll anchor where the follow left it.
-None when the view does not show the position, when the window has no view
-or no height, and when a marker of it was given up or its snapshot
-released: its anchor is not drawn ("After each event", in the module
-docs). Each costs two text requests, the anchor marker and the view's
-scroll anchor, and one display request. -/
+window's view, one of `views` (`spotIn`). None when its anchor is not drawn
+("After each event", in the module docs). -/
 def spots (state : EditorState) (views : Array View) :
     EditorM (Array (ViewId × Option Display.Spot)) :=
   state.frame.floats.filterMapM fun float => do
     let .position view marker := float.anchor | return none
-    let some shown := views.find? (·.id == view) | return some (float.view, none)
-    if shown.rect.height == 0 then
-      return some (float.view, none)
-    let answer ←
-      observing do
-          let .anchor anchor ← marker.text.marker marker | throw .noSuchMarker
-          let .anchor scroll ← shown.scroll.text.marker shown.scroll | throw .noSuchMarker
-          let area :=
-            Scroll.Area.ofRect shown.snapshot shown.rect (state.bottomRow view) shown.padding
-              shown.blocks shown.folds
-          area.spot scroll.offset anchor.offset
-    return some (float.view, (answer : Except TextError (Option Display.Spot)).toOption.join)
+    return some (float.view, ← spotIn state views view marker)
+
+/-- Where the open session at point's region starts is drawn, in frame
+pixels ("Completion at point", in the module docs): while it lists in a
+float (`EditorState.listsInFloat`), the spot of its start marker in its
+window's view, one of `views` (`spotIn`), offset by that window's rectangle
+(`EditorState.rect?`), as `EditorState.located` offsets a float's. None
+otherwise, and when the start is not drawn: the scene then shows no list,
+and the session stays open (`atPointKept` judges it, not the float). -/
+def atPointSpot (state : EditorState) (views : Array View) : EditorM (Option Display.Spot) := do
+  unless state.listsInFloat do
+    return none
+  let some session := state.atPoint | return none
+  let some rect := state.rect? session.view | return none
+  let some spot ← spotIn state views session.view session.start | return none
+  return some { x := rect.x + spot.x, y := rect.y + spot.y, height := spot.height }
+
+/-- How wide, in pixels, a view showing `sheet`'s text (`Completion.Sheet.text`)
+from `snapshot` with `padding` must be to hold its widest row unwrapped, at
+most `area`'s width ("Completion at point", in the module docs). Lean knows
+no column width and no scale, so the display is asked: for each row, the
+spot of its end from its start (`Display.spotOf`) in `area`, whose `x`
+and the left padding (the spot of the text's start, mirrored on the right)
+are its width when it is on the row's first visual row. A row that wraps,
+or whose spot is not answered or is refused, counts as `area`'s width. A
+spot query carries no decorations, so the rows are measured in the default
+face. One spot question per row, and one more; none for a sheet of no
+rows, which is 0 wide. -/
+def sheetWidth (snapshot : SnapshotId) (sheet : Completion.Sheet) (padding : Padding)
+    (area : Rect) : DisplayM Nat := do
+  if sheet.rows.isEmpty then
+    return 0
+  let asked := Scroll.Area.ofRect snapshot area 0 padding
+  let spotOf (start stop : Nat) : DisplayM (Option Display.Spot) :=
+    tryCatch (asked.spot start stop) fun _ => pure none
+  let some left ← spotOf 0 0 | return area.width
+  let mut widest := 0
+  let mut start := 0
+  for row in sheet.rows do
+    let stop := start + row.text.utf8ByteSize
+    let width :=
+      match ← spotOf start stop with
+      | some spot => if spot.y == left.y then spot.x + left.x else area.width
+      | none => area.width
+    widest := max widest width
+    start := stop + 1
+  return min widest area.width
 
 /-- A view over generated text (`GeneratedView`, `Editor/GeneratedView.lean`)
 in `rect`, holding `content` with `decorations`, what it shows, and `state`
@@ -2863,14 +2939,39 @@ list drawn: a view over generated text (`generatedView`) kept in
 display answered at this publish (`EditorState.candidateSheet?`: the
 prompt's, the session's or the hints', `Completion.Sheet.text`) with the
 sheet's decorations, and the list's padding. Its anchor stays at 0: the
-sheet holds only the rows shown. -/
-def candidateListView (state : EditorState) (shown : Array Shown) :
-    TextM (EditorState × Option (View × Shown) × Option TextError) := do
-  let some rect := state.candidateListRect? | return (state, none, none)
-  let some (sheet, _) := state.candidateSheet? | return (state, none, none)
-  generatedView state state.candidateList
-      (fun state drawn => { state with candidateList := some drawn }) rect sheet.text
-      sheet.decorations shown
+sheet holds only the rows shown.
+
+While a session lists in a float (`EditorState.listsInFloat`), the view is
+drawn in the float at its region's start, `anchor` (`atPointSpot`): the
+sheet's width is measured in the view (`sheetWidth`) and kept with the
+spot on the session (`EditorState.drawAtPoint`), and the view is placed in
+`EditorState.candidateListRect?` with the float's padding. With no anchor,
+or a sheet of no rows, the session keeps no float and no view is drawn. -/
+def candidateListView (state : EditorState) (shown : Array Shown) (anchor : Option Display.Spot) :
+    EditorM (EditorState × Option (View × Shown) × Option TextError) := do
+  let keep (state : EditorState) (drawn : GeneratedView) : EditorState :=
+    { state with candidateList := some drawn }
+  if state.listsInFloat then
+    let some (sheet, _) := state.candidateSheet? | return (state, none, none)
+    let some spot := anchor | return (state.drawAtPoint none, none, none)
+    if sheet.rows.isEmpty then
+      return (state.drawAtPoint none, none, none)
+    let (state, made, refusal) ←
+      generatedView state state.candidateList keep state.tiled sheet.text sheet.decorations shown
+    let some (view, was) := made | return (state.drawAtPoint none, none, refusal)
+    let width ← sheetWidth view.snapshot sheet (state.paddingOf view.id) state.tiled
+    let state := state.drawAtPoint (some { spot, width })
+    let rect := state.candidateListRect?.getD view.rect
+    return (state,
+        some
+          ({ view with
+              rect, padding := state.paddingOf view.id },
+            was),
+        refusal)
+  else
+    let some rect := state.candidateListRect? | return (state, none, none)
+    let some (sheet, _) := state.candidateSheet? | return (state, none, none)
+    generatedView state state.candidateList keep rect sheet.text sheet.decorations shown
 
 /-- What `views` of `state` show of tracked excerpts ("After each event", in
 the module docs, step 4b): for each view of an excerpt buffer with a tracked
@@ -2934,7 +3035,8 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
     (layout : Option Layout := none) (tabBar : Option TabBar.Shown := none)
     (matching : Completion.Matching := .unregistered) (inlineMatches : Nat := Loop.inlineMatches)
     (displaying : Completion.Displaying := .unregistered) (now : Nat := 0)
-    (keyHints : Array KeyHint := #[]) (generation : Nat := 0) : EditorM (Loop scheme) := do
+    (keyHints : Array KeyHint := #[]) (generation : Nat := 0)
+    (atPointPlacement : Option Completion.Placement := none) : EditorM (Loop scheme) := do
   let (state, unrecorded) ← loop.state.recordHistories loop.sessions
   -- The marks follow the event's line deletions and undo, now that the
   -- histories know where their texts are.
@@ -2981,7 +3083,8 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
   let state :=
     { state with
       heights := ← Display.heights, padding, frame
-      tabBarShown := tabBar.getD state.tabBarShown }
+      tabBarShown := tabBar.getD state.tabBarShown
+      atPointPlacement := atPointPlacement.getD state.atPointPlacement }
   let (views, shown, unshown) ← ({ loop with state } : Loop scheme).views modeLine
   -- Each view follows its cursor before the scene names its anchor: the
   -- snapshots the questions of layout need were taken just above. Each is
@@ -3000,6 +3103,9 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
         { view with
           rect, padding := placed.paddingOf view.id }
   followed placed.scrollMargin placed.bottomRow (views.filter (floating placed))
+  -- Where a session at point's region starts, in the views as the follow
+  -- left them: its list's float is placed there.
+  let atPointAnchor ← atPointSpot placed views
   -- The matches are read from where each anchor now is.
   let views ← decorated placed views
   -- What was viewed of tracked excerpts, once the decorations have read
@@ -3025,7 +3131,8 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
     | some (view, was) =>
       (views.push view, if shown.any (·.snapshot == was.snapshot) then shown else shown.push was)
     | none => (views, shown)
-  let (placed, listedView, unlistedView) ← candidateListView placed (shown ++ loop.shown)
+  let (placed, listedView, unlistedView) ←
+    candidateListView placed (shown ++ loop.shown) atPointAnchor
   let (views, shown) := add views shown listedView
   let (placed, barred, unbarred) ← tabBarView placed (shown ++ loop.shown)
   let (views, shown) := add views shown barred
@@ -4059,7 +4166,7 @@ def publishHinted (keys : Keys scheme) (loop : Loop scheme) :
   let published ←
     hinted.publish keys.modeLine keys.padding keys.layout keys.tabBar keys.matching
         keys.inlineMatches keys.displaying keys.now (keyHints := hinted.shownHints keys)
-        (generation := keys.registered.generation)
+        (generation := keys.registered.generation) (atPointPlacement := keys.atPointPlacement)
   return (published, change)
 
 /-- `stepped`, a step whose scene is not yet published, once the packages'

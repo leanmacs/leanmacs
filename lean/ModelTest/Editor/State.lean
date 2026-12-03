@@ -4405,12 +4405,13 @@ def atPointStateChecks : List Check :=
               (failed.candidatesIn? ⟨0⟩).bind (·.unmatched) == some ("a", 1) &&
               (state.candidatesIn? ⟨0⟩).isNone },
     { name :=
-        "while a session is open and no prompt is, the place is the list's rows and the bottom row, with no input row; it grows and never shrinks, and closing the session gives the bottom row back"
+        "under the minibuffer placement, while a session is open and no prompt is, the place is the list's rows and the bottom row, with no input row; it grows and never shrinks, and closing the session gives the bottom row back"
       run :=
         pure <|
           match atPointBase with
           | none => false
-          | some state =>
+          | some base =>
+            let state := { base with atPointPlacement := .minibuffer }
             let texts := (Array.range 8).map (s!"a{·}")
             let five := (sessionListing state texts (Array.range 5)).displayed windowedDisplaying
             let two :=
@@ -4433,6 +4434,58 @@ def atPointStateChecks : List Check :=
               closed.minibufferPlace == heights.message &&
               closed.candidateListRect? == none &&
               (sessionListing state texts #[]).candidateListRect? == none },
+    { name :=
+        "criterion 4: under the float placement, a session drawn at a spot lists in a float beside it, its rows tall and its width wide in the tiled area, padded across and not down, and the minibuffer's place is the bottom row alone; with no rows, or not drawn, it has no float"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some base =>
+            let list : GeneratedView :=
+              { view := ⟨7⟩, text := ⟨0⟩, scroll := ⟨⟨0⟩, 0⟩, content := "" }
+            -- The corner clearance makes the bottom row's inset wider than
+            -- the frame padding, so the two paddings differ.
+            let state :=
+              { base with
+                candidateList := some list, padding := 6,
+                frame := { base.frame with corner := 10 } }
+            let texts := (Array.range 8).map (s!"a{·}")
+            let drawn : Floating.Drawn :=
+              { spot := { x := 40, y := 32, height := 16 }, width := 96 }
+            let listed := (sessionListing state texts (Array.range 3)).displayed windowedDisplaying
+            let three := listed.drawAtPoint (some drawn)
+            let empty := (sessionListing state texts #[]).drawAtPoint (some drawn)
+            let undrawn := listed.drawAtPoint none
+            let heights := three.heights
+            three.atPointPlacement == .float && (three.atPoint.map (·.sheet.rows.size)) == some 3 &&
+              three.candidateListRect? == some (drawn.placed 3 heights three.tiled) &&
+              three.candidateListRect? ==
+                some { x := 40, y := 48, width := 96, height := 3 * heights.text } &&
+              three.minibufferPlace == heights.message &&
+              three.tiled.height == 480 - heights.message &&
+              three.paddingOf list.view == three.bottomPadding &&
+              three.paddingOf list.view != { across := three.bottomInset, down := 0 } &&
+              three.rect? list.view == three.candidateListRect? &&
+              empty.candidateListRect? == none &&
+              undrawn.candidateListRect? == none &&
+              (state.drawAtPoint (some drawn)).atPoint.isNone },
+    { name :=
+        "criterion 6: closing a session whose list is drawn in a float closes the float in the same step"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let texts := (Array.range 8).map (s!"a{·}")
+            let drawn : Floating.Drawn :=
+              { spot := { x := 40, y := 32, height := 16 }, width := 96 }
+            let three :=
+              ((sessionListing state texts (Array.range 3)).displayed
+                    windowedDisplaying).drawAtPoint
+                (some drawn)
+            let (_, closed) := three.closeAtPoint
+            three.candidateListRect?.isSome && closed.candidateListRect? == none &&
+              closed.minibufferPlace == closed.heights.message },
     { name :=
         "the state is not well formed with a session whose view is no window, or whose choice is past its listing"
       run :=

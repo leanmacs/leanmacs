@@ -1872,7 +1872,9 @@ over the registry's segments, a name nobody registered left out
 (`Config.Registry.resolve`); the frame padding config set, or the editor's
 8 (`Loop.padding`); the layout config chose, or the default
 (`Layout.default`); when config chose the tab bar to be shown, or while
-there are two tabs or more (`TabBar.Shown.several`); the menu bar the registry's menus make, with its key equivalents filled
+there are two tabs or more (`TabBar.Shown.several`); where config chose a
+session of completion at point to list, or in a float at its region's
+start (`Completion.Placement.float`); the menu bar the registry's menus make, with its key equivalents filled
 from the registry's bindings (`Config.Registry.menuBar?`), or none while no menu is registered; and the
 completion styles config chose by category over the registry's styles, or
 the fuzzy style (`Config.Registry.matching`); and the completion displays
@@ -1892,6 +1894,7 @@ def keys (collaborators : Collaborators β σ scheme) (running : Running β σ s
     padding := running.config.framePadding.getD Loop.padding
     layout := some (running.config.layout.getD Layout.default)
     tabBar := some (running.config.tabBar.getD .several)
+    atPointPlacement := some (running.config.atPointPlacement.getD .float)
     menu := running.config.registry.menuBar?
     matching := running.config.registry.matching, inlineMatches := collaborators.inlineMatches
     displaying := running.config.registry.displaying

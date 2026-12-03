@@ -1374,6 +1374,14 @@ TOML loader.
   the loop for each step (`Headless.keys`, `Loop.Keys.tabBar`), whose
   publish sets it on the state (`EditorState.tabBarShown`). Choosing it
   twice rejects the reload.
+- **Where completion at point lists is config's**: `atPointPlacement
+  .minibuffer` keeps a session's list in the minibuffer's place, in place
+  of the float at its region's start (completion-at-cursor's phase 1,
+  `Completion.Placement`). It is the reducer's state
+  (`State.atPointPlacement`) set at every install, handed to the loop for
+  each step (`Headless.keys`, `Loop.Keys.atPointPlacement`), whose publish
+  sets it on the state (`EditorState.atPointPlacement`), as the tab bar
+  is. Choosing it twice rejects the reload.
 - **Display rules are config's**: `displayRule { mode := some "notes",
   target := .edge .left }` adds a rule, in order, that says where a buffer
   a command makes is shown (window management's phase 3,

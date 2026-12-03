@@ -66,7 +66,7 @@ keys bound twice. What it collected is then one of three kinds.
   package's is used (`Config.Registry.baseName`).
 - **Config's alone, refused in a package** (`Registrations.configOnly`):
   `useTheme`, `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
-  `tabBar`, `titleBar`, `autoReload`, `workspace`,
+  `tabBar`, `atPointPlacement`, `titleBar`, `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. They are what an install
@@ -159,8 +159,9 @@ def Registrations.configOnly (collected : Registrations) : List String :=
         (!collected.framePaddings.isEmpty, "framePadding"),
         (!collected.keyHintDelays.isEmpty, "keyHintDelay"),
         (!collected.wheelRowsSet.isEmpty, "wheelRows"), (!collected.layouts.isEmpty, "layout"),
-        (!collected.tabBars.isEmpty, "tabBar"), (!collected.titleBars.isEmpty, "titleBar"),
-        (!collected.autoReload.isEmpty, "autoReload"),
+        (!collected.tabBars.isEmpty, "tabBar"),
+        (!collected.atPointPlacements.isEmpty, "atPointPlacement"),
+        (!collected.titleBars.isEmpty, "titleBar"), (!collected.autoReload.isEmpty, "autoReload"),
         (!collected.workspaceRoots.isEmpty, "workspace"), (listers false, "workspaceLister"),
         (listers true, "projectLister"), (!collected.displayRules.isEmpty, "displayRule"),
         (!collected.shellTimeLimits.isEmpty, "shellTimeLimit"),

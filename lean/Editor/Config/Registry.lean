@@ -1516,6 +1516,10 @@ accepted names at most one (`theme`). -/
   than one is refused, so a `setup` that is accepted chooses it once at
   most (`tabBar`). -/
   tabBars : Array TabBar.Shown := #[]
+  /-- Where `setup` chose a session of completion at point to list
+  (`atPointPlacement`), in order: more than one is refused, so a `setup` that
+  is accepted chooses it once at most (`atPointPlacement`). -/
+  atPointPlacements : Array Completion.Placement := #[]
   /-- The title bars `setup` chose (`titleBar`), in order: more than one is
   refused, so a `setup` that is accepted chooses at most one (`titleBar`). -/
   titleBars : Array Window.TitleBar := #[]
@@ -1614,6 +1618,11 @@ def layout (collected : Registrations) : Option Layout :=
 /-- When a `setup` chose the tab bar to be shown, if it chose. -/
 def tabBar (collected : Registrations) : Option TabBar.Shown :=
   collected.tabBars[0]?
+
+/-- Where a `setup` chose a session of completion at point to list, if it
+chose. -/
+def atPointPlacement (collected : Registrations) : Option Completion.Placement :=
+  collected.atPointPlacements[0]?
 
 /-- The title bar a `setup` chose, if it chose one. -/
 def titleBar (collected : Registrations) : Option Window.TitleBar :=
@@ -1717,6 +1726,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with wheelRowsSet := collected.wheelRowsSet.push rows })
   | .layout chosen, collected => ((), { collected with layouts := collected.layouts.push chosen })
   | .tabBar shown, collected => ((), { collected with tabBars := collected.tabBars.push shown })
+  | .atPointPlacement placement, collected =>
+    ((), { collected with atPointPlacements := collected.atPointPlacements.push placement })
   | .titleBar style, collected =>
     ((), { collected with titleBars := collected.titleBars.push style })
   | .environmentBase name, collected =>
@@ -1893,6 +1904,8 @@ def problem? (collected : Registrations) : Option String := do
     return "the layout is chosen twice"
   if collected.tabBars.size > 1 then
     return "the tab bar is chosen twice"
+  if collected.atPointPlacements.size > 1 then
+    return "the placement of completion at point is chosen twice"
   if collected.titleBars.size > 1 then
     return "the title bar is chosen twice"
   if collected.environmentBases.size > 1 then

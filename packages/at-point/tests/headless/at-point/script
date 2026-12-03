@@ -14,13 +14,14 @@ key a KeyA -
 key l KeyL -
 settle
 # The pause fires: the session of `words` opens with nothing chosen, and its
-# job lists the words of the open buffers that match `al`.
+# job lists the words of the open buffers that match `al`, in a float under
+# the region's start.
 advance 240
 join
 scene
 # C-n chooses the first and previews it in the region.
 key n KeyN control
 scene
-# RET accepts it: the list closes and the window is full height again.
+# RET accepts it: the session closes, and its float with it.
 key <Enter> Enter -
 scene

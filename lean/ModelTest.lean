@@ -332,7 +332,13 @@ examples of each case, centred, and a share resized; and docked at the
 bottom, as a property over the sample areas, row counts and row heights,
 that it spans the area's width with its last row on the area's last row,
 its rows and status row tall, clamped to the area, and placed so whatever
-the laid windows, its share and its spot.
+the laid windows, its share and its spot. Beside a position again, over the
+same areas, windows and spots, two sets of row heights, and sizes of every
+share and of row counts and widths up to past the area's, that the float is
+inside the area; and, for a size of its content, that it is its rows of
+text tall with no status row, below the row when that fits and else above
+it, else on the side with more room clamped to that room, and as wide as
+asked or as the area, with an example.
 
 The syntax tree interface's contract (`Editor/SyntaxTree/Contract.lean`)
 is run against its model here (`syntaxTreeFailures`), with each property's

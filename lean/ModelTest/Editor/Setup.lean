@@ -792,6 +792,19 @@ def setupChecks : List Check :=
               refusal twice == some "the tab bar is chosen twice")
         | _, _ => pure false },
     { name :=
+        "a setup's placement of completion at point is collected, a setup that chooses none has none, and one that chooses it twice is refused with a message that says so"
+      run :=
+        let twice : SetupM Unit := do
+          atPointPlacement .minibuffer
+          atPointPlacement .float
+        match Config.Registrations.ofSetup (atPointPlacement .minibuffer),
+          Config.Registrations.ofSetup (command "x" (makes "1")) with
+        | .ok collected, .ok plain =>
+          pure
+            (collected.atPointPlacement == some .minibuffer && plain.atPointPlacement == none &&
+              refusal twice == some "the placement of completion at point is chosen twice")
+        | _, _ => pure false },
+    { name :=
         "a setup's edge layout is collected; an edge above 100 percent, a side given twice and a share above 100 inside an edge are each refused with their message"
       run :=
         let edged := Layout.edge .left 25 (.edge .bottom 30 Layout.manual)

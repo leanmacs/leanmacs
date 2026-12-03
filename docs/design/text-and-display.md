@@ -3364,9 +3364,12 @@ echo area, the preedit, and the prompt that is open, if one is.
     frame's bottom row, the display's `message` height, and holds the
     echo; with one open it is the candidate list's rows, a text row and
     that row, the list's view on top and the minibuffer's view filling the
-    rest. While a session of completion at point is open and no prompt is
-    (completion's phase 5), it is the list's rows above the bottom row, with
-    no input row: `listRows·text + message`, the session's high-water mark
+    rest. While a session of completion at point is open and no prompt is,
+    its list is in a float at the region's start by default
+    (completion-at-cursor's phase 1; [keymaps-and-modes.md](keymaps-and-modes.md),
+    "Completion at point") and the strip stays the bottom row. Under
+    config's `atPointPlacement .minibuffer` (completion's phase 5) it is
+    the list's rows above the bottom row, with no input row: `listRows·text + message`, the session's high-water mark
     of rows (`AtPointSession.tallest`), so it grows and never shrinks while
     the session is open, and the echo stays in the bottom row. The window
     being edited is shorter by the list while it is open, the follow keeps

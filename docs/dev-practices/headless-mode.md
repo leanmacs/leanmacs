@@ -1775,10 +1775,12 @@ the Vim scheme that ships: in insert state it commits `alpha alpine beta`,
 breaks the line with `RET`, types `a` and `l`, each re-arming the pause of
 the shipped `words` source, and settles; then `advance 240` fires the pause,
 `join` waits for the `words` job, and the scene lists the words of the open
-buffers that match `al`, nothing chosen, in the candidate list's view above
-the bottom row, the window shorter by its two rows. `C-n` chooses the first
-and previews it in the buffer's text; `RET` accepts it, and the list is
-gone and the window full height again. Its output must be exactly
+buffers that match `al`, nothing chosen, in the candidate list's view in a
+float under the region's start (`8,40`: the window's padding across, and
+the row below the region's), its two rows tall and its widest row,
+`alpine`, wide with the padding on each side, while the window keeps its
+full height. `C-n` chooses the first and previews it in the buffer's text;
+`RET` accepts it, and the session and its float are gone. Its output must be exactly
 `packages/at-point/tests/headless/at-point/expected`. Its sibling
 `at-point-tuned`, written before the move, runs the same script with
 `advance 100` on a config that defines `Completion.AtPoint.words (pause
@@ -1796,16 +1798,16 @@ job 1 words: started
 job 1 words: ok
 job 1 words: ok
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
-view 0 0,0 640x432: "alpha alpine beta\nal", scroll 0, selections 20..20, padding 8 8
+view 0 0,0 640x464: "alpha alpine beta\nal", scroll 0, selections 20..20, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:3" +4, mode-line.secondary "Bot" +4
-view 1 0,432 640x32: "alpha\nalpine", scroll 0, selections , padding 8 0
+view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
 decorations 1: minibuffer.candidate 0..5 minibuffer.match 0..2 minibuffer.candidate 6..12 minibuffer.match 6..8
 status 1: -
 key arrived: n KeyN control
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
-view 0 0,0 640x432: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
+view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
-view 1 0,432 640x32: "alpha\nalpine", scroll 0, selections , padding 8 0
+view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
 decorations 1: minibuffer.chosen 0..5 minibuffer.match 0..2 minibuffer.candidate 6..12 minibuffer.match 6..8
 status 1: -
 key arrived: <Enter> Enter -

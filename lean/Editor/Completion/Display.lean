@@ -56,6 +56,16 @@ that is told of no registry hands `Displaying.unregistered`. A name no
 display is registered under is said in the install report
 (`Display.unknown`).
 
+## Where a session at point lists
+
+`Placement` says where a session at point's sheet is drawn: in a float at
+its region's start, sized to its rows and widest row (`float`, the core's
+default, as corfu lists), or in the minibuffer's place, as a prompt's is
+(`minibuffer`). It is data: config chooses it (`atPointPlacement`,
+`Editor/Setup.lean`), the state holds it (`EditorState.atPointPlacement`)
+and the loop reads it (`Editor/Loop.lean`, "Completion at point"). The
+display answers the same sheet either way.
+
 ## Where an addition goes
 
 | Addition | Where |
@@ -64,7 +74,7 @@ display is registered under is said in the install report
 | Something more a row says | A field of `Row` |
 | A new display that ships | A value in the `completion` package (`packages/completion/Completion/Displays.lean`), in `Displays.shipped`, and run by `CompletionTest.minibufferDisplayChecks` |
 | A rule every display keeps | A property of `Editor/Completion/DisplayContract.lean` |
-| A placement other than the minibuffer's place | A later phase's (`rdm:task/completion-float-displays`) |
+| A placement other than the minibuffer's place | For a session at point, a constructor of `Placement` and its case in `EditorState.candidateListRect?`; for a prompt, a later phase's (`rdm:task/completion-float-displays`) |
 
 Pinned by `ModelTest.displayContractChecks` (the contract, on the model and
 the core's own display) and `completionDisplayChecks` (the model and the
@@ -113,6 +123,16 @@ structure Display where
   name : String
   /-- What it shows of `showing`. -/
   sheet : Showing → Sheet
+
+/-- Where a session at point's list is drawn (the module docs, "Where a
+session at point lists"). -/
+inductive Placement where
+  /-- In a float at its region's start, sized to its rows and widest row:
+  the core's default, as corfu lists. -/
+  | float
+  /-- In the minibuffer's place, as a prompt's is. -/
+  | minibuffer
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The displays a host hands the loop: a default, and one per category
 when chosen. -/

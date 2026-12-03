@@ -5558,7 +5558,10 @@ asked and what accepting gives).
     (`EditorState.candidateList`, `Loop.candidateListView`), at the top of
     the minibuffer's place, directly above the minibuffer's view, with no
     selection, no status field and its anchor at 0. The minibuffer's
-    status line is the prompt's label alone.
+    status line is the prompt's label alone. A session at point's sheet
+    is drawn in the same view, in a float at its region's start unless
+    config chooses the minibuffer's place for it ("Completion at
+    point").
   - **Reload.** A display runs only inside the publish, on the editor
     thread, and is looked up from the registry for every step and every
     publish (`Loop.Keys.displaying`), so the scene an install publishes
@@ -5967,11 +5970,25 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   matches on that, never on the previewed region. Typing on keeps the
   preview: the region's text, preview and all, becomes what is typed
   (`retakeAtPoint`).
-- **The list** is the minibuffer display's, in the bottom strip, above the
-  bottom row, with no input row: at most ten rows, growing and never
-  shrinking while the session is open (`docs/design/text-and-display.md`).
-  A float at the cursor is set aside (rdm task
-  `completion-float-displays`).
+- **The list** is the display's sheet (the minibuffer display's by
+  default, at most ten rows), drawn in a float at the region's start, as
+  corfu draws it (completion-at-cursor's phase 1): below the row of the
+  region's start, its left edge at that start's column, its rows tall and
+  as wide as its widest row, each clamped to the tiled area, and flipped
+  above the row when it does not fit below, as hover's float is
+  (`Floating.besideSized`, `lean/Editor/Floating.lean`). The float is no
+  window: it is the candidate list's view, placed from what the publish
+  found, the spot of the session's start marker and the sheet's measured
+  width (`AtPointSession.float`, `Loop.atPointSpot`, `Loop.sheetWidth`), so
+  it is not focused, cycled or hit. It lives and dies with the session:
+  every path that closes the session drops it in the same step, and a
+  session that answers no rows, or whose start is not drawn, shows none.
+  Nothing is drawn in the minibuffer's place, which stays the bottom row,
+  so the windows keep their rows. Config's `atPointPlacement .minibuffer`
+  keeps the list in the bottom strip, above the bottom row, with no input
+  row, growing and never shrinking while the session is open
+  (`docs/design/text-and-display.md`). A prompt's list in a float is set
+  aside (rdm task `completion-float-displays`).
 - **Closing.** At each publish the session closes when its view is not
   focused or shows another buffer, a prompt opens, insert state is left,
   its markers cannot be read, or the cursor is before the region's start or
@@ -6027,7 +6044,7 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   after an install. The pause holds only a view and a number. A session
   holds only data, and one a dropped config source opened keeps working on
   what was collected.
-- **Set aside**: a float at the cursor; Vim's `C-x` submodes; removing a
+- **Set aside**: Vim's `C-x` submodes; removing a
   compiled use; a per-language word class; `C-SPC` while a session is open
   (Doom's separator insert for orderless); clicking a row; re-arming the
   pause in place of restarting it.
@@ -7142,6 +7159,9 @@ under the default config).
   the modes derived from it, before the mode's own list. A name nobody
   registered is said at install (`at-point:`); a `setup` that defines one
   name twice is refused (`atPointTwice`).
+  `atPointPlacement .minibuffer` lists a session in the minibuffer's place,
+  as a prompt is listed, in place of the float at the region's start;
+  choosing it twice is refused, and a package may not choose it.
 - Built: `setup` defines a mode with `defineMode { name := "listing", roles
   := [(Role.nextItem, "listing-next")], locals := [("x", "listing-run")] }`.
   A `setup` that defines a mode name twice, or a mode with a problem

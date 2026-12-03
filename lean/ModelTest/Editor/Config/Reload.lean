@@ -334,6 +334,17 @@ def reloadChecks : List Check :=
           (themed.tabBar == none && state.tabBar == some .never && dropped.tabBar == none &&
             kept.tabBar == some .never) },
     { name :=
+        "an install sets where completion at point lists as config chooses, a later install that chooses none goes back to none, the editor's own, and a rejected one changes nothing"
+      run :=
+        let (state, _) :=
+          reduceFrom themed [.requested, .finished (accepted ["a"] (atPointPlacement .minibuffer))]
+        let (dropped, _) := reduceFrom state [.requested, .finished (accepted ["a"] (pure ()))]
+        let (kept, _) := reduceFrom state [.requested, .finished (rejected "a")]
+        pure
+          (themed.atPointPlacement == none && state.atPointPlacement == some .minibuffer &&
+            dropped.atPointPlacement == none &&
+            kept.atPointPlacement == some .minibuffer) },
+    { name :=
         "an install sets the layout config chooses, a later install that chooses none goes back to none, the editor's own, and a rejected one changes nothing"
       run :=
         let (state, _) :=

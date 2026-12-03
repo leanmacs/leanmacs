@@ -155,21 +155,26 @@ def atPointHanded {scheme : InputScheme} (handed : Loop.Keys scheme) (chain : Ar
   atPointHandedOver handed atPointSources [laterAtPoint] chain atPoints
 
 /-- A driver of the at-point checks over the fixture `fixture`
-(`barState`), handed `handed`, with the jobs `jobs` registered. -/
+(`barState`), handed `handed`, with the jobs `jobs` registered, in a frame
+of `size`. -/
 def atPointDriverOver {scheme : InputScheme} (handed : Loop.Keys scheme)
-    (jobs : String → Option (List Argument → Work)) (fixture : String) :
+    (jobs : String → Option (List Argument → Work)) (fixture : String) (size : Size := ⟨640, 480⟩) :
     Option (Loop.Driver scheme) :=
   let (contents, head) := barred fixture
-  (Loop.Driver.over handed jobs (barState contents head) editorModel).toOption
+  let start : TextM EditorState := do
+    let state ← barState contents head
+    return { state with frame := { state.frame with size } }
+  (Loop.Driver.over handed jobs start editorModel).toOption
 
 /-- A driver of the at-point loop checks over the fixture `fixture`
 (`barState`), handed `atPointHanded handed chain atPoints`, with the job
-`later` registered. -/
+`later` registered, in a frame of `size`. -/
 def atPointDriverUnder {scheme : InputScheme} (handed : Loop.Keys scheme) (fixture : String)
-    (chain : Array String) (atPoints : List Completion.AtPoint) : Option (Loop.Driver scheme) :=
+    (chain : Array String) (atPoints : List Completion.AtPoint) (size : Size := ⟨640, 480⟩) :
+    Option (Loop.Driver scheme) :=
   let jobs (name : String) : Option (List Argument → Work) :=
     if name == laterJob then some (Completion.Later.batches laterBatches) else none
-  atPointDriverOver (atPointHanded handed chain atPoints) jobs fixture
+  atPointDriverOver (atPointHanded handed chain atPoints) jobs fixture size
 
 /-- Whether the last scene `driver` published shows the candidate list's
 view. -/
@@ -177,6 +182,13 @@ def listShown {scheme : InputScheme} (driver : Loop.Driver scheme) : Bool :=
   match driver.loop.state.candidateList, driver.model.display.scenes.back? with
   | some drawn, some scene => scene.views.any (·.id == drawn.view)
   | _, _ => false
+
+/-- The rectangle of the candidate list's view in the last scene `driver`
+published; none when that scene does not show it. -/
+def listRect {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Rect :=
+  match driver.loop.state.candidateList, driver.model.display.scenes.back? with
+  | some drawn, some scene => (scene.views.find? (·.id == drawn.view)).map (·.rect)
+  | _, _ => none
 
 /-- The texts the candidate list's last sheet shows, of the open session. -/
 def sessionRows {scheme : InputScheme} (driver : Loop.Driver scheme) : Array String :=

@@ -116,7 +116,11 @@ shorter than the input and the bottom row is all the minibuffer's view, so
 the list is cut before the input. The list's part is the prompt's, a
 session at point's, or the key hints' shown ("Key hints"), whichever the
 candidate list draws (`candidateSheet?`); a session and the hints have no
-input row, so the strip is their list's rows and the bottom row.
+input row, so the strip is their list's rows and the bottom row. A
+session at point lists there only under config's minibuffer placement
+(`atPointPlacement`): by default its list is in a float at its region's
+start and takes no row of the strip (`listsInFloat`; "A session at
+point").
 
 **The list's part grows and never shrinks while the prompt is open**, as
 vertico's default `vertico-resize` (grow-only) does: `listRows` is the
@@ -759,7 +763,17 @@ candidates, sheet and high-water mark.
   the snapshots taken for sources that read the open buffers' texts, and
   `Candidates.exhausted` says nothing more is to come and nothing matches
   the typed text: the session closes then.
-- **Its place.** While a session is open and no prompt is, the
+- **Its place.** While a session is open and no prompt is, its list is in
+  a float at its region's start (`listsInFloat`, the default placement,
+  `atPointPlacement`): the candidate list's view, which is no window,
+  placed beside the spot of the session's start marker and sized to the
+  sheet's rows and measured width (`atPointFloatRect?`,
+  `Floating.Drawn.placed`), from what the last publish drew
+  (`AtPointSession.float`, set by `drawAtPoint`), padded across and not
+  down (`bottomPadding`). The minibuffer's place stays the bottom row
+  (`listRows` is 0). The float is derived from the session, so whatever
+  closes the session drops it in the same step, and a session with no rows
+  or not drawn has none. Under config's minibuffer placement the
   minibuffer's strip is the list's rows above the bottom row, with no input
   row (`listRows`, `minibufferPlace`, `cutStrip`, `candidateListRect?`),
   growing and never shrinking while it is open.
@@ -2256,6 +2270,11 @@ structure AtPointSession where
   sheet : Completion.Sheet := {}
   /-- The most rows any sheet has shown since the session opened. -/
   tallest : Nat := 0
+  /-- What the last publish drew of its list's float ("A session at point",
+  in the module docs): the spot of the region's start, in frame pixels, and
+  the sheet's measured width. None before the first publish, while the
+  region's start is not drawn, and under the minibuffer placement. -/
+  float : Option Floating.Drawn := none
   deriving DecidableEq, Repr
 
 /-- What is completing now, a prompt or a session at point, as the loop's
@@ -2495,6 +2514,11 @@ structure EditorState where
   the last publish was handed it (`Loop.publish`); while there are two tabs
   or more before any. -/
   tabBarShown : TabBar.Shown := .several
+  /-- Where a session at point lists (`Completion.Placement`): config's
+  choice, as the last publish was handed it (`Loop.publish`); in a float at
+  the region's start before any ("A session at point", in the module
+  docs). -/
+  atPointPlacement : Completion.Placement := .float
   /-- The tab bar's view, text and line, once a publish has drawn it; kept
   for the editor's life (`Editor/TabBar.lean`, "What it is"). -/
   tabBar : Option GeneratedView := none
@@ -2912,13 +2936,21 @@ def listKeyHints (candidates : Array Completion.Candidate) (state : EditorState)
     else state
   | none => state
 
+/-- Whether the candidate list's view draws a session at point's list in a
+float at its region's start ("A session at point", in the module docs): a
+session is open, no prompt is, and the placement is the float's
+(`atPointPlacement`). -/
+def listsInFloat (state : EditorState) : Bool :=
+  state.prompt.isNone && state.atPoint.isSome && state.atPointPlacement == .float
+
 /-- How many text rows the candidate list's part of the minibuffer's place
 is: the high-water mark of what the list's view draws (`candidateSheet?`),
 the open prompt's (`Prompt.tallest`), the session's or the key hints', the
 most rows any sheet has shown since it opened, so it grows and never
-shrinks while it is open; 0 with none. -/
+shrinks while it is open; 0 with none, and while a session lists in a
+float (`listsInFloat`), which takes no row of the minibuffer's place. -/
 def listRows (state : EditorState) : Nat :=
-  (state.candidateSheet?.map (·.2)).getD 0
+  if state.listsInFloat then 0 else (state.candidateSheet?.map (·.2)).getD 0
 
 /-- How tall the minibuffer's strip at the frame's bottom is: the frame's
 bottom row while no prompt is open, where the echo is drawn; and while one
@@ -3063,14 +3095,31 @@ this (`Scroll.Area.ofRect`), which is what the display's frame shows. -/
 def bottomRow (state : EditorState) (id : ViewId) : Nat :=
   if state.minibufferView? == some id then state.heights.message else state.heights.status
 
-/-- The candidate list's strip: the upper part of the minibuffer's
-(`cutStrip`), `listRows` text rows tall or what the frame leaves of it,
-directly above the minibuffer's view, while a prompt, a session at point or
-the key hints shown (`candidateSheet?`) have a list that has shown a row
-(even when the current sheet has fewer rows, or none, and when it is 0
-pixels tall); none otherwise. -/
+/-- The float a session at point lists in ("A session at point", in the
+module docs): while it lists in a float (`listsInFloat`), the last publish
+drew its region's start (`AtPointSession.float`) and its sheet has rows,
+beside that spot in the tiled area, its rows tall and its measured width
+wide (`Floating.Drawn.placed`); none otherwise, so a session that answers
+no rows opens no float. -/
+def atPointFloatRect? (state : EditorState) : Option Rect :=
+  if state.listsInFloat then
+    state.atPoint.bind fun session =>
+      session.float.bind fun drawn =>
+        let rows := session.sheet.rows.size
+        if 0 < rows then some (drawn.placed rows state.heights state.tiled) else none
+  else none
+
+/-- The candidate list's rectangle. While a session lists in a float
+(`listsInFloat`), the float at its region's start (`atPointFloatRect?`).
+Otherwise its strip: the upper part of the minibuffer's (`cutStrip`),
+`listRows` text rows tall or what the frame leaves of it, directly above
+the minibuffer's view, while a prompt, a session at point or the key hints
+shown (`candidateSheet?`) have a list that has shown a row (even when the
+current sheet has fewer rows, or none, and when it is 0 pixels tall); none
+otherwise. -/
 def candidateListRect? (state : EditorState) : Option Rect :=
-  if state.candidateSheet?.isSome && 0 < state.listRows then some state.cutStrip.1 else none
+  if state.listsInFloat then state.atPointFloatRect?
+  else if state.candidateSheet?.isSome && 0 < state.listRows then some state.cutStrip.1 else none
 
 /-- Whether `id` is the tab bar's view (`tabBar`). -/
 def isTabBar (state : EditorState) (id : ViewId) : Bool :=
@@ -3110,33 +3159,37 @@ the bottom row (`minibufferPlace`) and must stay that tall; and for the
 tab bar's view the frame padding across and none down, since its strip is
 exactly one text row; and for the candidate list's view the bottom row's
 inset across, as the minibuffer's, and none down, since its strip is
-exactly its rows; and for a float docked at the bottom its bottom padding
-(`bottomPadding`) with a window's top inset and gutter, since its height is
+exactly its rows, or while a session lists in a float (`listsInFloat`) its
+bottom padding (`bottomPadding`), since the float is exactly its rows and
+is not at the frame's bottom row; and for a float docked at the bottom its
+bottom padding with a window's top inset and gutter, since its height is
 exactly its rows and its status row. Each window has
 its own: two windows side by side are each padded, with no gap of their own
 between them. -/
 def paddingOf (state : EditorState) (id : ViewId) : Padding :=
-  if state.minibufferView? == some id || state.isCandidateList id then
-    { across := state.bottomInset, down := 0 }
+  if state.isCandidateList id && state.listsInFloat then state.bottomPadding
   else
-    if state.isTabBar id then { across := state.padding, down := 0 }
+    if state.minibufferView? == some id || state.isCandidateList id then
+      { across := state.bottomInset, down := 0 }
     else
-      let top := if (state.rect? id).any (·.y == 0) then state.topInset else 0
-      let gutter :=
-        if
-            ((state.window? id).bind fun window => state.buffer? window.buffer).any
-              (!·.layers.isEmpty) then
-          Buffer.Layer.width
-        else 0
-      let docked :=
-        (state.frame.floating? id).any fun float =>
-          match float.anchor with
-          | .bottom _ => true
-          | _ => false
-      if docked then
-        { state.bottomPadding with
-          top, gutter }
-      else { across := state.padding, down := state.padding, top, gutter }
+      if state.isTabBar id then { across := state.padding, down := 0 }
+      else
+        let top := if (state.rect? id).any (·.y == 0) then state.topInset else 0
+        let gutter :=
+          if
+              ((state.window? id).bind fun window => state.buffer? window.buffer).any
+                (!·.layers.isEmpty) then
+            Buffer.Layer.width
+          else 0
+        let docked :=
+          (state.frame.floating? id).any fun float =>
+            match float.anchor with
+            | .bottom _ => true
+            | _ => false
+        if docked then
+          { state.bottomPadding with
+            top, gutter }
+        else { across := state.padding, down := state.padding, top, gutter }
 
 /-- The shown folds of the view `id` with the rows they cover: its buffer's
 folded ranges a view draws as placeholders, outermost first (`Fold.shown`),
@@ -5559,6 +5612,11 @@ def changeAtPoint (change : AtPointSession → AtPointSession) (state : EditorSt
   match state.atPoint with
   | none => (.error .notOpen, state)
   | some session => (.ok (), { state with atPoint := some (change session) })
+
+/-- The state with what a publish drew of the open session's list float
+(`AtPointSession.float`) set to `float`; as it was with no session open. -/
+def drawAtPoint (float : Option Floating.Drawn) (state : EditorState) : EditorState :=
+  { state with atPoint := state.atPoint.map fun session => { session with float } }
 
 /-- Moves the open session's choice by `step` through its listing
 (`Candidates.choose`). Refused with `notOpen` when no session is open. -/

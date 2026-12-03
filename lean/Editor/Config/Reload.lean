@@ -124,6 +124,12 @@ the model tests run it with outcomes built by hand
   goes back to it. The host hands it to the loop for each step
   (`Headless.keys`, `Loop.Keys.tabBar`). A rejected outcome changes none
   of it.
+- **Where completion at point lists follows config.** An install sets it
+  (`State.atPointPlacement`) to what the config chose, or none for the
+  editor's own (`Completion.Placement.float`), so a reload that chooses
+  none goes back to it. The host hands it to the loop for each step
+  (`Headless.keys`, `Loop.Keys.atPointPlacement`). A rejected outcome
+  changes none of it.
 - **The display rules follow config.** An install checks each display
   rule the config made (`displayRule`) against the layout it chose, or the
   editor's when it chose none (`DisplayTarget.missing?`): a rule whose
@@ -381,6 +387,11 @@ structure State (β σ : Type) where
   none for the editor's own (`TabBar.Shown.several`): set at every install,
   so a config that chooses none goes back to it. -/
   tabBar : Option TabBar.Shown := none
+  /-- Where the installed config chose a session of completion at point to
+  list (`atPointPlacement`), or none for the editor's own
+  (`Completion.Placement.float`): set at every install, so a config that
+  chooses none goes back to it. -/
+  atPointPlacement : Option Completion.Placement := none
   /-- The title bar the installed config chose (`titleBar`), or none for the
   themed one: set at every install, so a config that chooses none goes
   back to it. The window mode reads it when it opens the window. -/
@@ -555,6 +566,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
           keyHintDelay := built.registrations.keyHintDelay
           wheelRows := built.registrations.wheelRows
           layout := built.registrations.layout, tabBar := built.registrations.tabBar
+          atPointPlacement := built.registrations.atPointPlacement
           titleBar := built.registrations.titleBar },
         { number := state.finished, installed := true, diagnostics := outcome.diagnostics ++ lost,
           files := state.files.size, commands := state.commands, unknownTheme, unknownSegments

@@ -141,13 +141,41 @@ def keyPointNextTypingCheck (context : Context) : Check :=
         let some (_, listY, _, listHeight) := printedRect lines listId | return false
         let some (_, windowY, _, windowHeight) := printedRect lines 0 | return false
         let output ← session.lines
+        -- The list is in a float over the window, which keeps its rows:
+        -- the frame less the bottom row of the host's 16 px cells.
         return rows.length == 3 && listViewShows lines rows && noneChosen lines &&
-            windowY + windowHeight == listY &&
-            listY + listHeight < 480 &&
+            windowY < listY &&
+            listY + listHeight ≤ windowY + windowHeight &&
+            windowHeight == 480 - 16 &&
             listHeight > 0 &&
             (lines.filter (·.startsWith "view ")).size == 2 &&
             output.any (fun line => line.startsWith "job " && line.endsWith " listed: started") &&
             !output.any (·.startsWith "loop: refused") }
+
+/-- `listedText` with config choosing the minibuffer placement for
+completion at point. -/
+def listedInMinibufferText : String :=
+  listedText ++ "  atPointPlacement .minibuffer\n"
+
+/-- A check of `atPointChecks`, a declaration of its own. -/
+def minibufferPlacementCheck (context : Context) : Check :=
+  { name :=
+      "criterion 7: a config that chooses the minibuffer placement for completion at point lists the session in the minibuffer's place, directly below the window"
+    run :=
+      withAtPointHost context [("init.lean", listedInMinibufferText)] fun session => do
+        session.ask [.reload]
+        session.resize 640 480
+        session.commit "alpha beta al"
+        session.typed "C-n"
+        session.step
+        let lines ← session.sceneLines
+        let rows ← realOrder "al" listedTexts
+        let some listId := listViewId lines | return false
+        let some (_, listY, _, listHeight) := printedRect lines listId | return false
+        let some (_, windowY, _, windowHeight) := printedRect lines 0 | return false
+        return rows.length == 3 && listViewShows lines rows && windowY + windowHeight == listY &&
+            listY + listHeight < 480 &&
+            listHeight > 0 }
 
 /-- A check of `atPointChecks`, a declaration of its own. -/
 def pausingTypingTwoCharactersCheck (context : Context) : Check :=
@@ -239,7 +267,7 @@ binding, the recorder and the stage's fake clock
 (`docs/design/keymaps-and-modes.md`, "Completion at point"), on the kit's
 at-point package and keys of the checks' own (`atPointTyping`). -/
 def atPointChecks (context : Context) : List Check :=
-  [keyPointNextTypingCheck context,
+  [keyPointNextTypingCheck context, minibufferPlacementCheck context,
     { name :=
         "a source that declares a trigger character opens a session when that character is typed, and no other character does"
       run :=

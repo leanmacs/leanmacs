@@ -7263,7 +7263,7 @@ def atPointLoopChecks : List Check :=
               atPointText undone == some "say he" &&
               atPointText typedOn == some "say hellox" },
     { name :=
-        "moving the cursor out of the region closes the session and gives the windows back their rows; moving inside it keeps it; a view that stops taking text closes it with the preview left, and so does typing on to a text nothing matches"
+        "moving the cursor out of the region closes the session and its float, the windows keeping their rows; moving inside it keeps it; a view that stops taking text closes it with the preview left, and so does typing on to a text nothing matches"
       run :=
         pure <|
           match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
@@ -7284,7 +7284,7 @@ def atPointLoopChecks : List Check :=
                 outside.loop.state.minibufferPlace == heights.message &&
                 (outside.loop.state.rects.find? (·.1 == ⟨0⟩)).map (·.2.height) ==
                   some (480 - heights.message) &&
-                opened.loop.state.minibufferPlace == 2 * heights.text + heights.message &&
+                opened.loop.state.minibufferPlace == heights.message &&
                 markerGone outside session.start &&
                 markerGone outside session.stop &&
                 escaped.loop.state.atPoint.isNone &&
@@ -7386,7 +7386,113 @@ def atPointLoopChecks : List Check :=
             let drained := atPointDrained asked
             asked.loop.state.atPoint.map (·.source) == some "later" &&
               drained.loop.state.atPoint.isNone &&
-              drained.loop.state.echo == Completion.AtPoint.noCompletions }]
+              drained.loop.state.echo == Completion.AtPoint.noCompletions },
+    { name :=
+        "criterion 1: a session with room below its row and to the right lists in a float whose top is the bottom of the region start's row and whose left is the region start's column, its rows tall and its widest row wide"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let state := opened.loop.state
+            let heights := state.heights
+            let rows := sessionRows opened
+            let widest := rows.foldl (fun widest row => max widest row.length) 0
+            match listRect opened, state.rect? ⟨0⟩ with
+            | some r, some w =>
+              rows.size == 2 && r.x == w.x + 6 && r.y == w.y + heights.text &&
+                r.height == rows.size * heights.text &&
+                r.width == widest
+            | _, _ => false },
+    { name :=
+        "criterion 3: a session on the last visible row lists in a float flipped above it, its bottom the top of that row"
+      run :=
+        pure <|
+          let threes : Completion.AtPoint :=
+            { lineAtPoint [.source "threes"] with name := "threes" }
+          match atPointDriverUnder atPointKeys "a\nb\nc\nd\na|" #["threes"] [threes] ⟨640, 7⟩ with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-SPC"
+            let heights := opened.loop.state.heights
+            match listRect opened, opened.loop.state.rect? ⟨0⟩ with
+            | some r, some w =>
+              let top := w.y + 4 * heights.text
+              (sessionRows opened).size == 3 &&
+                top + heights.text == w.y + w.height - heights.status &&
+                r.y + r.height == top &&
+                r.height == 3 * heights.text &&
+                r.x == w.x
+            | _, _ => false },
+    { name :=
+        "criterion 5: while a session lists in a float, the minibuffer's place is the bottom row alone and shows no list: the windows keep their rows and the float lies in the tiled area"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let state := opened.loop.state
+            let heights := state.heights
+            let tiled := state.tiled
+            let bottom := tiled.y + tiled.height
+            match listRect opened, opened.model.display.scenes.back? with
+            | some r, some scene =>
+              state.atPoint.isSome && state.minibufferPlace == heights.message &&
+                tiled.height == 480 - heights.message &&
+                (state.rect? ⟨0⟩).map (·.height) == some (480 - heights.message) &&
+                tiled.x ≤ r.x &&
+                tiled.y ≤ r.y &&
+                r.x + r.width ≤ tiled.x + tiled.width &&
+                r.y + r.height ≤ bottom &&
+                state.minibufferView?.isNone &&
+                scene.views.all fun view => view.rect.y + view.rect.height ≤ bottom
+            | _, _ => false },
+    { name :=
+        "criterion 6: accepting, quitting and leaving insert state each close the session's float in the step that closes the session"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let closedBy (keys : String) : Bool :=
+              let closed := keysFed opened keys
+              closed.loop.state.atPoint.isNone && closed.loop.state.candidateListRect? == none &&
+                !listShown closed
+            (listRect opened).isSome && closedBy "C-n RET" && closedBy "C-g" && closedBy "C-d" },
+    { name :=
+        "criterion 7: a config that chooses the minibuffer placement lists a session in the minibuffer's place, its rows above the bottom row"
+      run :=
+        pure <|
+          match
+            atPointDriverUnder { atPointKeys with atPointPlacement := some .minibuffer } "alpha al|"
+              #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let heights := opened.loop.state.heights
+            opened.loop.state.atPoint.isSome && opened.loop.state.atPointPlacement == .minibuffer &&
+              listRect opened ==
+                some
+                  { x := 0, y := 480 - (2 * heights.text + heights.message), width := 640
+                    height := 2 * heights.text } &&
+              opened.loop.state.minibufferPlace == 2 * heights.text + heights.message },
+    { name :=
+        "a sheet's width is its widest row's, its padding on both sides, in the display's pixels; a row wider than the area counts as the area's width"
+      run :=
+        pure <|
+          let width (rows : Array String) (area : Rect) : Option Nat :=
+            let sheet : Completion.Sheet := { rows := rows.map ({ text := · }) }
+            let program : EditorM Nat := do
+              let text ← createText sheet.text
+              Loop.sheetWidth (← text.snapshot) sheet { across := 2 } area
+            (program.runModel (EditorModel.over { advance := 8, lineHeight := 16 })).1.toOption
+          width #["ab", "abcd", "a"] { x := 0, y := 0, width := 640, height := 480 } ==
+              some (4 * 8 + 2 * 2) &&
+            width #["ab", "abcdefgh", "a"] { x := 0, y := 0, width := 40, height := 480 } ==
+              some 40 }]
 
 /-- The checks of what a key asks of completion at point (`Loop.atPointAsks`),
 pure: a trigger's command, the pause armed, kept or withdrawn. -/

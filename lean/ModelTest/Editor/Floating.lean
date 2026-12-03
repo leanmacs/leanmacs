@@ -49,17 +49,94 @@ def besideHolds (share : Floating.Share) (spot : Display.Spot) (area : Rect) : B
     if height ≤ below then placed.height == height && placed.y == rowBottom
     else if height ≤ above then placed.height == height else true
 
+/-- Whether the float `Floating.besideSized` places for a size of `rows`
+text rows and `width` pixels against `spot` in `area`, in `heights`, keeps
+the content rule (`Editor/Floating.lean`, "Placement"): its rows tall, with
+no status row, below the row when that fits and else above it, its bottom
+at the row's top; and else on the side with more room, below on a tie, as
+tall as that room; and the width asked for, or the area's when that is
+wider. The spot is clamped into the area first, as the placement clamps
+it. -/
+def contentHolds (rows width : Nat) (heights : Display.Heights) (spot : Display.Spot)
+    (area : Rect) : Bool :=
+  let placed := Floating.besideSized (.content rows width) heights spot area
+  let bottom := area.y + area.height
+  let top := max area.y (min spot.y bottom)
+  let rowBottom := min bottom (top + spot.height)
+  let below := bottom - rowBottom
+  let above := top - area.y
+  let want := rows * heights.text
+  placed.width == min width area.width &&
+    if want ≤ below then placed.height == want && placed.y == rowBottom
+    else
+      if want ≤ above then placed.height == want && placed.y + placed.height == top
+      else
+        placed.height == max below above &&
+          if above ≤ below then placed.y == rowBottom else placed.y == area.y
+
+/-- The windows of the placement properties in `area`: the area itself, and
+each window master-and-stack gives one to three windows in it. -/
+def floatWindows (area : Rect) : List Rect :=
+  area ::
+    (List.range 3).flatMap fun count =>
+      (Layout.default.place (windowsUpTo (count + 1)) ⟨0⟩ area).toList.map (·.2)
+
+/-- The spots of the placement properties in `window`: at its left, middle
+and last pixel, and at its top, middle and last row, of rows 1, 16 and the
+window tall. -/
+def floatSpots (window : Rect) : List Display.Spot :=
+  let xs := [window.x, window.x + window.width / 2, window.x + window.width - 1]
+  [1, 16, window.height].flatMap fun height =>
+    let ys := [window.y, window.y + window.height / 2, window.y + window.height - height]
+    xs.flatMap fun x => ys.map fun y => { x, y, height }
+
+/-- The row heights of the placement properties: square rows, and rows
+whose status row is taller than a text row. -/
+def floatHeights : List Display.Heights :=
+  [{ text := 16, status := 16, message := 16 }, { text := 17, status := 20, message := 16 }]
+
 /-- The checks of the placement of a float (`Editor/Floating.lean`): beside a
 position, as a property over areas, windows in them, spots anywhere in
-those windows, row heights and shares, and by examples; centred; and a
-share resized. -/
+those windows, row heights and shares, and by examples; inside the area
+whatever its size, and sized to its content, as properties over the same,
+two sets of row heights, row counts and widths, and by an example;
+centred; and a share resized. -/
 def floatChecks : List Check :=
   let rect (x y width height : Nat) : Rect := { x, y, width, height }
   let percents := [0, 1, 25, 50, 60, 100]
   let shares : List Floating.Share :=
     percents.flatMap fun width => percents.map fun height => { width, height }
   let area := rect 0 0 640 464
+  let widths (area : Rect) : List Nat := [0, 1, area.width / 2, area.width, area.width + 50]
   [{  name :=
+        "criterion 2: a float placed beside a position lies inside the tiled area, for spots at the left, middle and last pixel and at the top, middle and last row of the area and of each window master-and-stack gives one to three windows in it, rows 1, 16 and the window tall, two sets of row heights, and sizes of every share from 0 to 100 on each axis and of 0, 1, 3, 28 and 100 rows each 0, 1, half the area's, the area's and more than the area's pixels wide"
+      run :=
+        pure <|
+          sampleRects.all fun area =>
+            let sizes : List Floating.Size :=
+              shares.map .share ++
+                [0, 1, 3, 28, 100].flatMap fun rows => (widths area).map (.content rows ·)
+            (floatWindows area).all fun window =>
+              (floatSpots window).all fun spot =>
+                floatHeights.all fun heights =>
+                  sizes.all fun size => inside area (Floating.besideSized size heights spot area) },
+    { name :=
+        "criterion 4: a float sized to its content is its rows times the text row tall, with no status row, below the row when that fits and else above it, and else on the side with more room clamped to that room, and as wide as asked or as the area, for spots at the left, middle and last pixel and at the top, middle and last row of the area and of each window master-and-stack gives one to three windows in it, rows 1, 16 and the window tall, two sets of row heights, 0, 1, 3, 6, 28 and 100 rows, and 0, 1, half the area's, the area's and more than the area's pixels wide; 6 rows of 16 px 96 wide at 40, 40 in 640 by 464 is 96 by 96 at 40, 56"
+      run :=
+        pure <|
+          (sampleRects.all fun area =>
+              (floatWindows area).all fun window =>
+                (floatSpots window).all fun spot =>
+                  floatHeights.all fun heights =>
+                    [0, 1, 3, 6, 28, 100].all fun rows =>
+                      (widths area).all fun width => contentHolds rows width heights spot area) &&
+            Floating.besideSized (.content 6 96) { text := 16, status := 16, message := 16 }
+                { x := 40, y := 40, height := 16 } area ==
+              rect 40 56 96 96 &&
+            ({ spot := { x := 40, y := 40, height := 16 }, width := 96 } : Floating.Drawn).placed 6
+                { text := 16, status := 20, message := 16 } area ==
+              rect 40 56 96 96 },
+    { name :=
         "criterion 1: a float beside a position is inside the area, against the row and clear of it, at the position or shifted left just enough, the share wide, and the share tall below when it fits there and above when it fits there, for spots at the left, middle and last pixel and at the top, middle and last row of the area and of each window master-and-stack gives one to three windows in it, rows 1, 16 and the window tall, every share from 0 to 100 on each axis, at even, odd, small and zero sizes"
       run :=
         pure <|
