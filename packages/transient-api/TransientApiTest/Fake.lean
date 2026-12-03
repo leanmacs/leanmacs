@@ -20,9 +20,10 @@ passes):
   reads the transient at the point (`Extension.named`), computes it in the
   window it is called in, the origin (`Transient.computeIn`), and captures
   that window's keys for the computed transient (`ViewId.capture`): each
-  switch's key toggles it (`transient-fake-toggle`), each option's asks
-  for its value through the prompt (`transient-fake-ask`, its answer taken
-  by `transient-fake-set`), each suffix's runs it (`transient-fake-run`),
+  switch's key toggles it (`transient-fake-toggle`), each choice's that
+  cycles moves it to its next candidate (`transient-fake-cycle`), each
+  option's and other choice's asks for its value through the prompt
+  (`transient-fake-ask`, its answer taken by `transient-fake-set`), each suffix's runs it (`transient-fake-run`),
   and the quit keys close it (`transient-fake-quit`). It then runs the
   provider's refresh (`Transient.refreshIn`). For a name nobody registered
   it says `transient-open: no transient named <name>`, and for a provider
@@ -46,6 +47,15 @@ passes):
 - **Words for a value** are not drawn, since the fake draws nothing: an
   option is asked with its value, labelled or not, and handed on as
   `--option=<value>`.
+- **Choices and candidates.** A choice cycles when `Infix.cycles` says so
+  with the fake's own limit (`fakeCycleLimit`, 3), through
+  `Chosen.cycle`; otherwise it is asked for, as an option is. An option or
+  choice with candidates is asked with them as the prompt's source
+  (`Infix.sources`). An answer a choice does not offer is said,
+  `transient-fake-set: <answer> is not one of <description>'s values`, and
+  changes nothing; a choice with no candidates is said,
+  `<command>: <description> has no values to choose from`, and changes
+  nothing.
 
 Its commands' names are its own: nothing outside a test reaches them.
 -/
@@ -104,6 +114,17 @@ def openedTransient? (state : EditorState) : Option Transient :=
 def fakeToggleName : String :=
   "transient-fake-toggle"
 
+/-- The name of the fake's command that moves a choice to its next
+candidate. -/
+def fakeCycleName : String :=
+  "transient-fake-cycle"
+
+/-- The most candidates a choice that leaves it to the implementation
+(`Infix.Pick.auto`) may have for the fake to cycle it: one with more is
+asked for with completion. -/
+def fakeCycleLimit : Nat :=
+  3
+
 /-- The name of the fake's command that asks for an option's value. -/
 def fakeAskName : String :=
   "transient-fake-ask"
@@ -143,7 +164,9 @@ def fakeCapture (origin : ViewId) (t : Transient) : EditorM (Except CaptureRefus
   let infixes :=
     t.infixes.toList.zipIdx.map fun (declared, index) =>
       if declared.kind == .switch then (declared.key, named fakeToggleName index)
-      else (declared.key, named fakeAskName index)
+      else
+        if declared.cycles fakeCycleLimit then (declared.key, named fakeCycleName index)
+        else (declared.key, named fakeAskName index)
   let suffixes :=
     t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named fakeRunName index)
   let quits := quitKeys.map fun key => (key, ({ command := fakeQuitName } : Invocation))
@@ -210,21 +233,42 @@ def fakeToggle (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
   Workspace.setUnscoped fakeStore (some { opened with chosen := opened.chosen.toggle t index })
 
-/-- `transient-fake-ask`, with the transient's name and an option's index:
-asks for its value, with `transient-fake-set` as the continuation. -/
+/-- `transient-fake-cycle`, with the transient's name and a choice's index:
+moves it to its next candidate (`Chosen.cycle`); a choice with no
+candidates is said and unchanged. -/
+def fakeCycle (call : Call) : EditorM Unit := do
+  let some (opened, t, index) ← openedFor call | return
+  let some declared := t.infixes[index]? | return
+  if declared.candidates.isEmpty then
+    message s!"{fakeCycleName}: {declared.description} has no values to choose from"
+    return
+  Workspace.setUnscoped fakeStore (some { opened with chosen := opened.chosen.cycle t index })
+
+/-- `transient-fake-ask`, with the transient's name and an option's or a
+choice's index: asks for its value, completing from its candidates
+(`Infix.sources`), with `transient-fake-set` as the continuation; a choice
+with no candidates is said and not asked for. -/
 def fakeAsk (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
   let some declared := t.infixes[index]? | return
+  if declared.kind == .choice && declared.candidates.isEmpty then
+    message s!"{fakeAskName}: {declared.description} has no values to choose from"
+    return
   discard <|
       prompt s!"{declared.description}: "
         { command := fakeSetName, arguments := [.str opened.name, .nat index] }
-        ((opened.chosen.value? t index).getD "")
+        ((opened.chosen.value? t index).getD "") (sources := declared.sources)
 
 /-- `transient-fake-set`, with the answer, the transient's name and an
-option's index: sets its value. -/
+option's or a choice's index: sets its value; an answer a choice does not
+offer (`Infix.accepts`) is said and changes nothing. -/
 def fakeSet (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
   let .str answer :: _ := call.arguments | return
+  let some declared := t.infixes[index]? | return
+  unless declared.accepts answer do
+    message s!"{fakeSetName}: {answer} is not one of {declared.description}'s values"
+    return
   Workspace.setUnscoped fakeStore (some { opened with chosen := opened.chosen.set t index answer })
 
 /-- `transient-fake-run`, with the transient's name and a suffix's index:
@@ -249,7 +293,7 @@ def fakeQuit (_ : Call) : EditorM Unit := do
   Workspace.setUnscoped fakeStore none
 
 /-- A package named `name` that registers `transient-open`,
-`transient-recompute` and the five commands its capture binds, its suffixes
+`transient-recompute` and the six commands its capture binds, its suffixes
 handed what `handed` makes of the arguments chosen. -/
 def fakeWith (name : String) (handed : Chosen → List Argument) : Package :=
   { name
@@ -257,6 +301,7 @@ def fakeWith (name : String) (handed : Chosen → List Argument) : Package :=
       commandWith openName fakeOpen
       commandWith recomputeName fakeRecompute
       commandWith fakeToggleName fakeToggle
+      commandWith fakeCycleName fakeCycle
       commandWith fakeAskName fakeAsk
       commandWith fakeSetName fakeSet
       commandWith fakeRunName (fakeRunWith handed)

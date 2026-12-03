@@ -241,6 +241,51 @@ def labelledProvider : Provider :=
           transient := labelledComputed t text
           initial := if text.isEmpty then {} else { arguments := #["--option=" ++ text] } } }
 
+/-- The name of the probe's transient of choices. -/
+def choiceName : String :=
+  "contract-choice"
+
+/-- The probe's transient of choices, as declared: `contractTransient` under
+`choiceName`, plus a group `Choices` holding the choice `- c`
+(`--choice=`), forced to cycle through `red`, `green` and `blue`, and the
+choice `- p` (`--picked=`), forced to be read with completion, with no
+candidates declared. -/
+def choiceTransient : Transient :=
+  { contractTransient with
+    name := choiceName, title := "Choices"
+    groups :=
+      contractTransient.groups.push
+        { title := "Choices"
+          infixes :=
+            #[{ key := "- c", description := "A choice", argument := "--choice=", kind := .choice
+                candidates := #["red", "green", "blue"], pick := .cycle },
+              { key := "- p", description := "A picked choice", argument := "--picked=",
+                kind := .choice, pick := .complete }] } }
+
+/-- What the choice provider computes of `t` for the origin's text `text`:
+`t` with its choice `- p` offering `<text>-one` and `<text>-two`, or
+nothing for an empty text. -/
+def choiceComputed (t : Transient) (text : String) : Transient :=
+  { t with
+    groups :=
+      t.groups.map fun group =>
+        { group with
+          infixes :=
+            group.infixes.map fun declared =>
+              if declared.key == "- p" then
+                { declared with
+                  candidates := if text.isEmpty then #[] else #[text ++ "-one", text ++ "-two"] }
+              else declared } }
+
+/-- The probe's choice provider, pure, with no refresh: what
+`choiceComputed` makes of the declaration for the origin's text, trimmed,
+opening with nothing set. -/
+def choiceProvider : Provider :=
+  { name := "contract-choice-provider"
+    compute := fun call t => do
+      let text := (← call.target.buffer.text.read).trimAscii.toString
+      return { transient := choiceComputed t text } }
+
 /-- What the recorder says of `call`: the strings it was handed and the
 window it ran in. -/
 def recorded (call : Call) : String :=
@@ -258,6 +303,7 @@ def probe : Package :=
       define providedTransient (provider := some probeProvider)
       define malformedTransient (provider := some malformedProvider)
       define labelledTransient (provider := some labelledProvider)
+      define choiceTransient (provider := some choiceProvider)
       Extension.add { probeProvider with name := contractName }
       Extension.add
           { contractTransient with
@@ -275,11 +321,11 @@ def probe : Package :=
 
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
 to its provided transient, `C-r` to its malformed transient, `C-l` to its
-labelled transient, `C-y` to the minibuffer's accept and `C-g` to its
-cancel. -/
+labelled transient, `C-o` to its transient of choices, `C-y` to the
+minibuffer's accept and `C-g` to its cancel. -/
 def contractKeys : List (String × Invocation) :=
   [("C-t", invoke contractName), ("C-u", invoke providedName), ("C-r", invoke malformedName),
-    ("C-l", invoke labelledName), ("C-y", invoke Minibuffer.acceptName),
+    ("C-l", invoke labelledName), ("C-o", invoke choiceName), ("C-y", invoke Minibuffer.acceptName),
     ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
@@ -428,6 +474,22 @@ def contractChecks (package : Package) : List (String × Bool) :=
                 (showing asking asked.view).bind (·.text)) ==
               some "a"
           | none => false) &&
-          recordedAfter package "a C-l - o b C-y x" "recorded [--option=ab] in 0")]
+          recordedAfter package "a C-l - o b C-y x" "recorded [--option=ab] in 0"),
+      (s!"`{package.name}`: a choice's key that cycles sets its first candidate from unset and each next candidate after, and after the last unsets it, opening no prompt; the value set is handed to a suffix as its argument",
+        recordedAfter package "C-o - c x" "recorded [--choice=red] in 0" &&
+          recordedAfter package "C-o - c - c - c x" "recorded [--choice=blue] in 0" &&
+          recordedAfter package "C-o - c - c - c - c x" "recorded [] in 0" &&
+          recordedAfter package "C-o - c - c - c - c - c x" "recorded [--choice=red] in 0" &&
+          (match pressedOn package "C-o - c" with
+          | some cycled => cycled.loop.state.prompt.isNone && captureLabel cycled == some choiceName
+          | none => false)),
+      (s!"`{package.name}`: a choice set is handed to a suffix as `--choice=<value>`, exactly as an option, in the order the infixes are declared",
+        recordedAfter package "C-o - c - c - s x" "recorded [--switch, --choice=green] in 0"),
+      (s!"`{package.name}`: a choice whose candidates its provider computed from the origin offers exactly them when the transient opens, and one of them answered is handed to a suffix as its argument",
+        (match pressedOn package "a C-o - p" with
+          | some asking =>
+            asking.loop.state.prompt.map (·.candidates.all.map (·.text)) == some #["a-one", "a-two"]
+          | none => false) &&
+          recordedAfter package "a C-o - p a - t w o C-y x" "recorded [--picked=a-two] in 0")]
 
 end TransientApiTest

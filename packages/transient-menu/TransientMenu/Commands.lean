@@ -128,6 +128,12 @@ def suffixName : String :=
 def quitName : String :=
   "transient-quit"
 
+/-- The most candidates a choice that leaves it to the implementation
+(`Infix.Pick.auto`) may have to cycle on its key: one with more is read with
+completion ("The commands", in the module docs). -/
+def cycleLimit : Nat :=
+  3
+
 /-- The menu open: the transient's name, the window it was opened from,
 its float, its buffer, the values chosen so far, its layout, the transient
 as computed, and whether a recompute waits on a prompt. -/
@@ -460,11 +466,17 @@ def infixCommand (call : Call) : EditorM Unit := do
     let chosen := opened.chosen.toggle t index
     redraw t chosen opened.columns opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
+  else if declared.kind == .choice && declared.candidates.isEmpty then
+    message s!"{infixName}: {declared.description} has no values to choose from"
+  else if declared.cycles cycleLimit then
+    let chosen := opened.chosen.cycle t index
+    redraw t chosen opened.columns opened.buffer opened.float
+    keep { record with open? := some { opened with chosen } }
   else
     discard <|
         prompt s!"{declared.description}: "
           { command := optionName, arguments := [.str declared.key] }
-          ((opened.chosen.value? t index).getD "")
+          ((opened.chosen.value? t index).getD "") (sources := declared.sources)
 
 /-- `transient-option` ("The commands", in the module docs). -/
 def optionCommand (call : Call) : EditorM Unit := do
