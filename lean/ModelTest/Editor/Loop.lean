@@ -7225,6 +7225,26 @@ def atPointDriver (fixture : String) (chain : Array String) (atPoints : List Com
     Option (Loop.Driver switching) :=
   atPointDriverUnder atPointKeys fixture chain atPoints
 
+/-- A display written for the loop's checks that aligns a cell of each row:
+the candidate's text, two spaces, then `long-note` for the first candidate
+and `n` for the rest, the cell starting at the note. -/
+def alignedDisplay : Completion.Display :=
+  { name := "aligned"
+    sheet := fun showing =>
+      {
+        rows :=
+          showing.listed.mapIdx fun index listed =>
+            let before := listed.text ++ "  "
+            { text := before ++ if index == 0 then "long-note" else "n"
+              alignAt := some before.utf8ByteSize } } }
+
+/-- The align-to stops of the candidate list's view in the last scene
+`driver` published; none when that scene does not show it. -/
+def listStops {scheme : InputScheme} (driver : Loop.Driver scheme) : Option (Array AlignStop) :=
+  match driver.loop.state.candidateList, driver.model.display.scenes.back? with
+  | some drawn, some scene => (scene.views.find? (·.id == drawn.view)).map (·.stops)
+  | _, _ => none
+
 /-- The checks of completion at point through the loop (`Editor/Loop.lean`,
 "Completion at point"), on the driver of `atPointDriver` over the models:
 under `switching`, in a session it reports (`C-b`). -/
@@ -7492,7 +7512,74 @@ def atPointLoopChecks : List Check :=
           width #["ab", "abcd", "a"] { x := 0, y := 0, width := 640, height := 480 } ==
               some (4 * 8 + 2 * 2) &&
             width #["ab", "abcdefgh", "a"] { x := 0, y := 0, width := 40, height := 480 } ==
-              some 40 }]
+              some 40 },
+    { name :=
+        "a sheet whose rows align a cell is as wide as the furthest stop and the widest cell after it, its padding on both sides; an unaligned row beside them is measured as before"
+      run :=
+        pure <|
+          let width (rows : Array Completion.Row) (area : Rect) : Option Nat :=
+            let sheet : Completion.Sheet := { rows }
+            let program : EditorM Nat := do
+              let text ← createText sheet.text
+              Loop.sheetWidth (← text.snapshot) sheet { across := 2 } area
+            (program.runModel (EditorModel.over { advance := 8, lineHeight := 16 })).1.toOption
+          let area : Rect := { x := 0, y := 0, width := 640, height := 480 }
+          -- The cells start past "abcd  ", 6 columns: "long" makes the
+          -- first row 6 + 4 columns wide, though its own text is 8.
+          width
+                #[{ text := "ab  long", alignAt := some 4 },
+                  { text := "abcd  n", alignAt := some 6 }]
+                area ==
+              some ((6 + 4) * 8 + 2 * 2) &&
+            width
+                #[{ text := "ab  long", alignAt := some 4 },
+                  { text := "abcd  n", alignAt := some 6 }, { text := "a much wider row" }]
+                area ==
+              some (16 * 8 + 2 * 2) &&
+            width
+                #[{ text := "ab  long", alignAt := some 4 },
+                  { text := "abcd  n", alignAt := some 6 }]
+                { area with width := 50 } ==
+              some 50 },
+    { name :=
+        "a session's list shown by a display that aligns a cell of each row gets one align-to stop per aligned row, at the cell's offset, all at the widest prefix the display measures, and its float holds the widest aligned row: the stop and its cell"
+      run :=
+        pure <|
+          match
+            atPointDriverUnder
+              { atPointKeys with
+                displaying :=
+                  { Completion.Displaying.unregistered with atPoint := some alignedDisplay } }
+              "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            -- "alpha  long-note" and "alpine  n": the stop is past
+            -- "alpine  ", 8 columns, so the first row is 8 + 9 wide.
+            sessionRows opened == #["alpha  long-note", "alpine  n"] &&
+              listStops opened == some #[{ offset := 7, x := 8 }, { offset := 25, x := 8 }] &&
+              (listRect opened).map (·.width) == some 17 },
+    { name :=
+        "a session listed in the minibuffer's place by a display that aligns a cell of each row gets the same align-to stops"
+      run :=
+        pure <|
+          match
+            atPointDriverUnder
+              { atPointKeys with
+                atPointPlacement := some .minibuffer
+                displaying :=
+                  { Completion.Displaying.unregistered with atPoint := some alignedDisplay } }
+              "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            listStops opened == some #[{ offset := 7, x := 8 }, { offset := 25, x := 8 }] },
+    { name := "a session's list whose display aligns no cell gets no align-to stops"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
+          | none => false
+          | some driver => listStops (keysFed driver "C-b C-n") == some #[] }]
 
 /-- The checks of what a key asks of completion at point (`Loop.atPointAsks`),
 pure: a trigger's command, the pause armed, kept or withdrawn. -/

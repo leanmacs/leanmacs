@@ -1817,7 +1817,11 @@ the row of the selected one; `window-divider`, the divider between tiled
 windows; the minibuffer's
 (`minibuffer.prompt`) and its candidate list's (`minibuffer.candidate`,
 `minibuffer.chosen`, `minibuffer.match`, `minibuffer.annotation`,
-`minibuffer.group`, completion's phase 4); the
+`minibuffer.group`, completion's phase 4); a session at point's corfu
+rows (`corfu.candidate`, `corfu.chosen`, `corfu.match`,
+`corfu.annotation`, and a kind's, `corfu.kind` and
+`corfu.kind.function`, `.variable`, `.type`, `.module`, `.keyword`,
+`.text`; completion-at-cursor's phase 2), which set colours alone; the
 compile mode's locations by severity (`compilation.error`,
 `compilation.warning`, `compilation.note`: the core's names, which the
 compile mode's package draws with, `packages/compile/Compile.lean`,
@@ -3231,7 +3235,13 @@ echo area, the preedit, and the prompt that is open, if one is.
     typed text drawn by the display chosen for the category `key`, with
     no input row below it, growing and never shrinking while the sequence
     is pending ([keymaps-and-modes.md](keymaps-and-modes.md), "The key
-    hints (built)").
+    hints (built)"). A display may align a cell of its rows
+    (`Completion.Row.alignAt`), as the corfu display aligns its
+    annotations: the list's view, in the minibuffer's place or in a
+    session's float, then carries one align-to stop per aligned row, all
+    at the widest text before a cell measured in its faces
+    (`Loop.sheetStops`, `Completion.Sheet.alignStops`), so the column
+    lines up in a proportional font (completion-at-cursor's phase 2).
 - **The floating layer** (window management's phase 4, decided
   2026-11-17; `lean/Editor/Floating.lean`, `lean/Editor/State.lean`, "A
   floating window").

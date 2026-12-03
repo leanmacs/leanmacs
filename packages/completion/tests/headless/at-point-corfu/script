@@ -1,0 +1,26 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which defines an
+# at-point source `dots`, triggered by `.`, over members with kinds and
+# annotations, and chooses no display. What it prints must be exactly
+# `expected`. It touches no file.
+
+reload
+settle
+resize 640 480
+key i KeyI -
+commit xs
+# `.` triggers `dots`: the session opens with nothing chosen, and the float
+# under the region's start lists its members with the `completion`
+# package's at-point display, `corfu`: each row's kind in its family's
+# face, its text, and its annotation at one align-to stop.
+commit .
+settle
+join
+scene
+# C-n chooses the first, in `corfu.chosen`, and previews it in the region.
+key n KeyN control
+scene
+# RET accepts it: the session closes, and its float with it.
+key <Enter> Enter -
+scene

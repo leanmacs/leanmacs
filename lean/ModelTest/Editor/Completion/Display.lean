@@ -83,6 +83,40 @@ def completionDisplayChecks : List Check :=
               byCategory := fun category =>
                 if category == "key" then some (Completion.Display.plain "fake") else none }
           let chosen := displaying.displayFor showing.category
-          chosen.name == "fake" && rowTexts (chosen.sheet showing) == #["  f", "  s"] }]
+          chosen.name == "fake" && rowTexts (chosen.sheet showing) == #["  f", "  s"] },
+    { name :=
+        "a sheet's align-to stops put each aligned row's cell at the widest prefix among the aligned rows, at the row's offset in the sheet's text plus its aligned offset, across a character of two bytes and a row holding a line feed; an unaligned row's width is ignored and it gets no stop"
+      run :=
+        pure <|
+          let sheet : Completion.Sheet :=
+            {
+              rows :=
+                #[{ text := "é ab", alignAt := some 4 }, { text := "a\nb" },
+                  { text := "wide unaligned" }, { text := "xy  z", alignAt := some 4 }] }
+          sheet.alignStops #[30, 99, 500, 42] ==
+              #[{ offset := 4, x := 42 }, { offset := 29, x := 42 }] &&
+            sheet.text == "é ab\na b\nwide unaligned\nxy  z" },
+    { name := "a sheet with no aligned row has no align-to stops"
+      run :=
+        pure <|
+          ({ rows := #[{ text := "a" }, { text := "b" }] } : Completion.Sheet).alignStops #[3, 4] ==
+              #[] &&
+            ({} : Completion.Sheet).alignStops #[] == #[] },
+    { name :=
+        "a session at point is shown with the display config chose for its category, else the at-point display, else the default; a prompt's display ignores the at-point display"
+      run :=
+        pure <|
+          let displaying : Completion.Displaying :=
+            { default := Completion.Display.plain "default"
+              atPoint := some (Completion.Display.plain "at-point")
+              byCategory := fun category =>
+                if category == "pick" then some (Completion.Display.plain "picked") else none }
+          let bare : Completion.Displaying := { displaying with atPoint := none }
+          (displaying.atPointFor (some "pick")).name == "picked" &&
+            (displaying.atPointFor (some "other")).name == "at-point" &&
+            (displaying.atPointFor none).name == "at-point" &&
+            (bare.atPointFor (some "other")).name == "default" &&
+            (displaying.displayFor (some "other")).name == "default" &&
+            (displaying.displayFor none).name == "default" }]
 
 end ModelTest

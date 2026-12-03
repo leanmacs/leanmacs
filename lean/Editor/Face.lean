@@ -339,7 +339,13 @@ bar's chips are faint on raised, and the selected one strong on selected,
 bold. The candidate list's matched ranges are blue and bold, as orderless's
 first match face and `completions-common-part`; its annotations faint and
 italic, as `completions-annotations`; and its group headers strong and
-bold, as `vertico-group-title`. The compile mode's locations are bold, an error red, a warning orange
+bold, as `vertico-group-title`. A session at point's corfu rows set
+colours alone, no weight, slant or size, so a row measured in its faces is
+as wide as in the default face: the chosen row the paper on cyan, as the
+minibuffer's; a matched range blue; an annotation faint; and a kind blue
+for a function, cyan for a variable, magenta for a type, green for a
+module, orange for a keyword and faint for text or a word of no family.
+The compile mode's locations are bold, an error red, a warning orange
 and a note green, as Emacs's `compilation-error`, `-warning` and `-info`
 inherit `error`, `warning` and `success`. A run's standard error lines
 (`run.stderr`) are red and not bold, so a location's bold face still reads
@@ -418,7 +424,12 @@ def Palette.theme (palette : Palette) : Theme :=
       bold "minibuffer.match" palette.blue,
       defined "minibuffer.annotation" { foreground := some palette.faint, slant := some .italic },
       defined "minibuffer.group" { foreground := some palette.strong, weight := some 700 },
-      on "tab-bar" palette.faint palette.raised,
+      ink "corfu.candidate" palette.ink, on "corfu.chosen" palette.paper palette.cyan,
+      ink "corfu.match" palette.blue, ink "corfu.annotation" palette.faint,
+      ink "corfu.kind" palette.faint, ink "corfu.kind.function" palette.blue,
+      ink "corfu.kind.variable" palette.cyan, ink "corfu.kind.type" palette.magenta,
+      ink "corfu.kind.module" palette.green, ink "corfu.kind.keyword" palette.orange,
+      ink "corfu.kind.text" palette.faint, on "tab-bar" palette.faint palette.raised,
       defined "tab-bar.selected"
         { foreground := some palette.strong, background := some palette.selected
           weight := some 700 },

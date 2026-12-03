@@ -299,12 +299,15 @@ binding. The styles that ship are the default package `completion`'s
 
 The completion display interface (`Editor/Completion/Display.lean`) is
 checked pure (`completionDisplayChecks`): a sheet's text, whether a listing
-is grouped, the model, the core's own display, and a category's display
-chosen. Its contract (`Editor/Completion/DisplayContract.lean`) is run
-against the model, `Display.plain`, and the core's own display
+is grouped, the model, the core's own display, a category's display
+chosen, a session at point's display (`atPointFor`) and a sheet's align-to
+stops (`alignStops`). Its contract (`Editor/Completion/DisplayContract.lean`)
+is run against the model, `Display.plain`, and the core's own display
 (`displayContractChecks`), and seen to bite on a display with a decoration
-past its row's end. The minibuffer display, the one that ships, is the
-`completion` package's too (`CompletionTest.minibufferDisplayChecks`).
+past its row's end and on one whose aligned offset is not a character
+boundary of its row. The displays that ship, `minibuffer` and `corfu`, are
+the `completion` package's too (`CompletionTest.minibufferDisplayChecks`,
+`CompletionTest.corfuDisplayChecks`).
 
 The layouts (`Editor/Layout.lean`) are pure functions, checked by
 enumeration (`layoutChecks`): master-and-stack's rectangles tile the area

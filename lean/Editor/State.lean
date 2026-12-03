@@ -5534,7 +5534,10 @@ the display is handed the listing, the choice, where its window started
 last and whether the listing is grouped, and what it answers is kept on
 the prompt (`Prompt.sheet`), where its window starts now as the
 candidates' `first`, and the high-water mark raised to its rows
-(`Prompt.tallest`); a session at point's the same way. With neither open,
+(`Prompt.tallest`); a session at point's the same way, by the display
+`displaying` chooses for a session of its category
+(`Completion.Displaying.atPointFor`: the category's, else the at-point
+display, else the default). With neither open,
 the key hints shown (`hinting?`) are shown by the display chosen for the
 category `key` (`KeyHintList.category`), handed their listing with nothing
 chosen, its window at 0 and not grouped, and what it answers is kept on
@@ -5557,8 +5560,11 @@ def displayed (state : EditorState) (displaying : Completion.Displaying) : Edito
   | some completing =>
     state.withCompleting completing.view fun completing =>
       let candidates := completing.candidates
+      let display :=
+        if completing.typed.isSome then displaying.atPointFor candidates.category
+        else displaying.displayFor candidates.category
       let sheet :=
-        (displaying.displayFor candidates.category).sheet
+        display.sheet
           { listed := candidates.listed, chosen := candidates.chosen, first := candidates.first
             grouped := candidates.grouped, category := candidates.category }
       { completing with

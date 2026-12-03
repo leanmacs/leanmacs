@@ -1,4 +1,5 @@
 import Editor.Completion.Candidate
+import Editor.Scene
 
 /-!
 # Completion displays
@@ -42,9 +43,15 @@ scene.
 ## Choosing one
 
 `Displaying` is what the loop is handed (`Loop.Keys.displaying`): a default
-display and, for a category, the display config chose for it.
-`displayFor` answers a category's display, or the default for a category
-with none and for a prompt with no category.
+display, for a category the display config chose for it, and the display
+of a session at point (`atPoint`). `displayFor` answers a prompt's
+display: its category's, or the default for a category with none and for a
+prompt with no category. `atPointFor` answers a session at point's: its
+category's when config chose one, else the at-point display, else the
+default. In the default set the at-point display is `corfu`, the
+`completion` package's default (`useDisplayAtPoint`, `Editor/Setup.lean`),
+which config's `useDisplayAtPoint` overrides
+(`Config.Registry.atPointDisplayEntry`).
 
 With no choice made, the default display is the one **registered first**,
 by the rule of styles (`Editor/Completion/Style.lean`, "Choosing one"): in
@@ -55,6 +62,18 @@ answered as the owner `compiled`'s (`Config.Registry.displayEntry`). A host
 that is told of no registry hands `Displaying.unregistered`. A name no
 display is registered under is said in the install report
 (`Display.unknown`).
+
+## A row's aligned cell
+
+A row may say where an aligned cell of it starts (`Row.alignAt`, a byte
+offset of its text): every aligned row of a sheet starts that cell at one
+align-to stop (`AlignStop`, `Editor/Scene.lean`), as `corfu` lines up its
+annotations. The display reads no width: the view measures each aligned
+row's text before its cell in its faces (`Loop.sheetStops`,
+`Editor/Loop.lean`) and the stops follow the rule here
+(`Sheet.alignStops`): the cell starts past the widest of those prefixes,
+which hold the gap before it, as a column starts past the widest cell
+before it (`Editor/Columns.lean`).
 
 ## Where a session at point lists
 
@@ -72,13 +91,15 @@ display answers the same sheet either way.
 |---|---|
 | Something more a display is handed | A field of `Showing` |
 | Something more a row says | A field of `Row` |
-| A new display that ships | A value in the `completion` package (`packages/completion/Completion/Displays.lean`), in `Displays.shipped`, and run by `CompletionTest.minibufferDisplayChecks` |
+| A new display that ships | A value in the `completion` package (`packages/completion/Completion/Displays.lean`), in `Displays.shipped`, and run by `CompletionTest`'s display checks (`minibufferDisplayChecks`, `corfuDisplayChecks`) |
+| The display a session at point is shown with | A package's default or config's choice, `useDisplayAtPoint` (`Editor/Setup.lean`), resolved by `Config.Registry.atPointDisplayEntry` |
 | A rule every display keeps | A property of `Editor/Completion/DisplayContract.lean` |
 | A placement other than the minibuffer's place | For a session at point, a constructor of `Placement` and its case in `EditorState.candidateListRect?`; for a prompt, a later phase's (`rdm:task/completion-float-displays`) |
 
 Pinned by `ModelTest.displayContractChecks` (the contract, on the model and
-the core's own display) and `completionDisplayChecks` (the model and the
-choice). The shipped display is pinned by `CompletionTest.minibufferDisplayChecks`.
+the core's own display) and `completionDisplayChecks` (the model, the
+choice and the align-to stops). The shipped displays are pinned by
+`CompletionTest.minibufferDisplayChecks` and `CompletionTest.corfuDisplayChecks`.
 -/
 
 namespace Editor.Completion
@@ -106,6 +127,10 @@ structure Row where
   text : String
   /-- Spans of `text` in faces, as byte offsets of the row. -/
   decorations : Array Decoration := #[]
+  /-- Where the row's aligned cell starts, as a byte offset of `text`, a
+  character boundary; `none` for a row with no aligned cell (the module
+  docs, "A row's aligned cell"). -/
+  alignAt : Option Nat := none
   deriving DecidableEq, Repr
 
 /-- What a display answers: its rows, top to bottom, and where its window
@@ -143,11 +168,19 @@ structure Displaying where
   /-- The display of a category; `none` for one that falls to the
   default. -/
   byCategory : String → Option Display := fun _ => none
+  /-- The display of a session at point whose category has none chosen;
+  `none` for the default. -/
+  atPoint : Option Display := none
 
 /-- The display a listing of `category` is shown with: the one chosen for
 it, else the default. -/
 def Displaying.displayFor (displaying : Displaying) (category : Option String) : Display :=
   (category.bind displaying.byCategory).getD displaying.default
+
+/-- The display a session at point listing `category` is shown with: the
+one chosen for it, else the at-point display, else the default. -/
+def Displaying.atPointFor (displaying : Displaying) (category : Option String) : Display :=
+  (category.bind displaying.byCategory).getD (displaying.atPoint.getD displaying.default)
 
 /-- `text` with each line feed replaced by a space: the same bytes, one
 line. -/
@@ -170,6 +203,24 @@ def Sheet.decorations (sheet : Sheet) : Array Decoration :=
                 start := decoration.start + offset, stop := decoration.stop + offset },
           offset + row.text.utf8ByteSize + 1))
       (#[], 0)).1
+
+/-- The align-to stops of `sheet`'s text (`Sheet.text`; the module docs,
+"A row's aligned cell"), given `widths`, where `widths[i]` is how wide row
+`i`'s text before its aligned cell is, in whole points (ignored for a row
+with none): one stop for each aligned row, at its cell's offset in the
+sheet's text, every one at the widest of those widths over the aligned
+rows. A sheet with no aligned row has none. -/
+def Sheet.alignStops (sheet : Sheet) (widths : Array Nat) : Array AlignStop :=
+  let aligned :=
+    (sheet.rows.foldl
+        (fun (aligned, offset, index) row =>
+          (match row.alignAt with
+            | some at' => aligned.push (offset + at', widths[index]?.getD 0)
+            | none => aligned,
+            offset + row.text.utf8ByteSize + 1, index + 1))
+        ((#[] : Array (Nat × Nat)), 0, 0)).1
+  let x := aligned.foldl (fun x (_, width) => max x width) 0
+  aligned.map fun (offset, _) => { offset, x }
 
 /-- Whether `listed` holds two groups or more: two of its candidates'
 groups differ. It stops at the first difference. -/

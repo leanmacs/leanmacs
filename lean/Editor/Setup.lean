@@ -352,13 +352,18 @@ name` chooses the display of the prompts of `category`, and `useDisplay
 name` the default for the others; with none chosen the default is the
 display registered first, by the rule of styles: in the default set,
 `minibuffer`, and with none registered the core's own
-(`Completion.Display.unregistered`). A name no display is registered under
+(`Completion.Display.unregistered`). `useDisplayAtPoint name` chooses the
+display of a session at point whose category has none chosen: with none
+chosen it is a package's default, in the default set the `completion`
+package's `corfu`, which lines up each candidate's kind, text and
+annotation, and else the default display. A name no display is registered under
 is not refused: it is looked up at install, the category falls to the
 default, and the echo area says so (`Completion.Display.unknown`).
 A `setup` that defines a display name twice is refused
 (`Config.Registrations.displayTwice`), and so is one that chooses the
 display of one category, or the default, twice
-(`Config.Registrations.displayChosenTwice`).
+(`Config.Registrations.displayChosenTwice`), or the display of a session at
+point twice (`Config.Registrations.atPointDisplayChosenTwice`).
 
 Config defines segments of the mode line and lists them for each side
 (`Editor/ModeLine.lean`):
@@ -605,7 +610,9 @@ for the same reasons. Two things differ, both said in
   refused whole, with a message that names it and the setting.
 - **A package's `useStyleFor` is a default**, not a choice: the style of
   the category unless config's `useStyleFor` chooses another. So is a
-  package's `environmentBase`: the base unless config's chooses another.
+  package's `environmentBase`: the base unless config's chooses another;
+  and a package's `useDisplayAtPoint`: the display of a session at point
+  unless config's chooses another.
 
 What a package registers belongs to the owner named after it, so the
 sentences here that say "for this config" read "for this package", and a
@@ -761,6 +768,10 @@ inductive SetupRequest where
   of `category`, or, with `none`, for every prompt whose category has none
   chosen. -/
   | useDisplay (category : Option String) (name : String)
+  /-- Choose the completion display registered under `name` for a session at
+  point whose category has none chosen; in a package, a default config's
+  overrides. -/
+  | useDisplayAtPoint (name : String)
   /-- Register `atPoint` as an at-point completion source, by its name
   (`Editor/Completion/AtPoint.lean`). -/
   | atPoint (atPoint : Completion.AtPoint)
@@ -827,6 +838,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .useStyle .. => Unit
   | .display _ => Unit
   | .useDisplay .. => Unit
+  | .useDisplayAtPoint _ => Unit
   | .atPoint _ => Unit
   | .useAtPoint .. => Unit
   | .menu _ => Unit
@@ -1190,6 +1202,16 @@ in the echo area. The editor refuses the `setup` for choosing one
 category's display twice. -/
 def useDisplayFor (category name : String) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.useDisplay (some category) name))
+
+/-- Chooses the completion display registered under `name` for a session at
+point whose category has none chosen (`useDisplayFor`): in the default set
+the `completion` package's `corfu`. In config it is a choice; in a package
+it is a default, which config's overrides. The name is looked up when the
+config is installed; one no display is registered under leaves the
+package's default, or the default display, and is said in the echo area.
+The editor refuses the `setup` for choosing it twice. -/
+def useDisplayAtPoint (name : String) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.useDisplayAtPoint name))
 
 /-- Registers `atPoint` as an at-point completion source, for this config,
 under its name (`Editor/Completion/AtPoint.lean`): a mode's list and

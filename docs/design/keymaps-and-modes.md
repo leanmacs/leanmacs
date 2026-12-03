@@ -5532,6 +5532,24 @@ asked and what accepting gives).
     differs from the one above it; headers count toward the rows and a
     header is never the last. The listing keeps the style's order and is
     never regrouped, so a group that comes back gets its header again.
+  - **The corfu display**, `corfu`, the `completion` package's display of
+    a session at point (completion-at-cursor's phase 2), as Emacs's corfu
+    lists. A row is the candidate's kind and a space, when it has one, in
+    its family's face (`corfu.kind.function`, `.variable`, `.type`,
+    `.module`, `.keyword`, `.text`, or `corfu.kind` for a word of no
+    family; `Completion.Displays.kindFaces`, over the LSP kinds' names and
+    the files source's words); then its label or text, the matched ranges
+    in `corfu.match`; then, with an annotation, two spaces and the
+    annotation in `corfu.annotation`. The whole row is in
+    `corfu.candidate`, or `corfu.chosen`. The annotations line up in a
+    proportional font: a row says where its annotation starts
+    (`Completion.Row.alignAt`), and the list's view puts every one at one
+    align-to stop past the widest text before one, measured in its faces
+    (`Loop.sheetStops`, `Completion.Sheet.alignStops`); the display itself
+    reads no width. Its faces set colours alone, so a row measured in them
+    is as wide as the float's width measures it. It keeps the minibuffer
+    display's window round the choice and draws no group headers. Config
+    may choose it for prompts too (`useDisplayFor`).
   - **The window round the choice.** The listing stays the whole listing,
     so the choice moves over all of it. The window starts where it last
     did, at the chosen candidate when that is above it, and later, one at a
@@ -5548,7 +5566,13 @@ asked and what accepting gives).
     registered first (`minibuffer` in the default set), else the core's
     own. So `defineDisplay (Completion.Displays.minibuffer (rows
     := 15))` replaces the shipped display under its own name and sets the
-    rows. A chosen name nobody registered is reported, and a `setup` that
+    rows. A session at point whose category config chose none for is
+    shown with the at-point display (`Completion.Displaying.atPointFor`,
+    `Config.Registry.atPointDisplayEntry`): config's `useDisplayAtPoint`,
+    else a package's `useDisplayAtPoint`, a default as a package's
+    `useStyleFor` is (the `completion` package's `corfu` in the default
+    set), else the default display; a prompt's display is untouched by it.
+    A chosen name nobody registered is reported, and a `setup` that
     defines a display twice or chooses one twice is refused.
   - **The list is a view of its own, not text in the minibuffer's
     buffer.** The whole text of the minibuffer's buffer is the input:
@@ -5970,8 +5994,10 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   matches on that, never on the previewed region. Typing on keeps the
   preview: the region's text, preview and all, becomes what is typed
   (`retakeAtPoint`).
-- **The list** is the display's sheet (the minibuffer display's by
-  default, at most ten rows), drawn in a float at the region's start, as
+- **The list** is the display's sheet (the at-point display's,
+  `corfu` in the default set, chosen with `useDisplayAtPoint`, or the
+  category's when config chose one; at most ten rows), its annotations at
+  one align-to stop (`Loop.sheetStops`), drawn in a float at the region's start, as
   corfu draws it (completion-at-cursor's phase 1): below the row of the
   region's start, its left edge at that start's column, its rows tall and
   as wide as its widest row, each clamped to the tiled area, and flipped

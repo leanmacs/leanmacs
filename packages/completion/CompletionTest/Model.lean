@@ -30,16 +30,22 @@ sentences as they were.
 - `minibufferDisplayChecks`: the shipped display
   (`Completion/Displays.lean`): its rule, pure, over listings written
   there, the display contract on it, and its faces in the vocabulary;
+- `corfuDisplayChecks`: the shipped display of a session at point
+  (`Completion/Displays.lean`): its rows of kind, text and annotation, its
+  aligned annotations, pure, over listings written there, the display
+  contract on it, and its faces in the vocabulary;
 - `completionPackageChecks`: the `Package` value
   (`Completion/Compiled.lean`) against the contract check of the interface
   package `completion-api`, each of the contract's checks one check here,
   so the count below holds them; then that it registers the shipped styles
-  and displays, in order, and no command or source.
+  and displays, in order, `corfu` as its display of a session at point,
+  and no command or source.
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def CompletionTest.checks : List CompletionTest.Check :=
   CompletionTest.shippedStyleChecks ++ CompletionTest.minibufferDisplayChecks ++
+    CompletionTest.corfuDisplayChecks ++
     CompletionTest.completionPackageChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when

@@ -10,8 +10,9 @@ import Editor.Scene
 /-!
 # Model tests: `Completion/Displays.lean`
 
-The model tests of the display that ships, which the `completion` package
-registers (`Completion/Displays.lean`): `minibufferDisplayChecks`. The
+The model tests of the displays that ship, which the `completion` package
+registers (`Completion/Displays.lean`): `minibufferDisplayChecks` and
+`corfuDisplayChecks`. The
 model and the choice are the core's `ModelTest.completionDisplayChecks`
 (`lean/ModelTest/Editor/Completion/Display.lean`). The test driver's root,
 `CompletionTest/Model.lean`, runs them; its module doc says what each
@@ -27,10 +28,10 @@ namespace CompletionTest
 open Editor
 
 /-- A listed candidate of `text` for the display checks, with `ranges`, and
-a label, an annotation and a group when given. -/
+a label, an annotation, a group and a kind when given. -/
 def listedOf (text : String) (ranges : Array Completion.Span := #[])
-    (label annotation group : Option String := none) : Completion.Listed :=
-  { candidate := { text, label, annotation, group }, ranges }
+    (label annotation group kind : Option String := none) : Completion.Listed :=
+  { candidate := { text, label, annotation, group, kind }, ranges }
 
 /-- The listing of a candidate of each of `texts`, with no ranges. -/
 def listingOf (texts : Array String) : Array Completion.Listed :=
@@ -187,7 +188,7 @@ def minibufferDisplayChecks : List Check :=
             minibufferSheet { first := 4 } == {} &&
             (Completion.Display.plain "p").sheet {} == {} },
     { name :=
-        "the minibuffer display starts its window at 0 for a listing of the key category with nothing chosen and no typed text, and shows the annotations in their column; the shipped displays are the minibuffer's"
+        "the minibuffer display starts its window at 0 for a listing of the key category with nothing chosen and no typed text, and shows the annotations in their column; the shipped displays are the minibuffer's, then corfu's"
       run :=
         pure <|
           let hints : Array KeyHint :=
@@ -198,7 +199,7 @@ def minibufferDisplayChecks : List Check :=
               category := some Completion.Keys.category }
           let shipped := Completion.Displays.minibuffer.sheet showing
           shipped.first == 0 && rowTexts shipped == #["f  +file (1)", "s  Save"] &&
-            Completion.Displays.shipped.map (·.name) == #["minibuffer"] },
+            Completion.Displays.shipped.map (·.name) == #["minibuffer", "corfu"] },
     { name :=
         "every property of the display contract holds of the minibuffer display at 0, 1, 3 and 10 rows, over every showing of its table"
       run :=
@@ -222,6 +223,111 @@ def minibufferDisplayChecks : List Check :=
             Completion.Displays.groupFace]
         pure
           (drawn.all Face.vocabularyNames.contains &&
+            faces.all fun face => drawn.contains face && Face.vocabularyNames.contains face) }]
+
+/-- The sheet the corfu display at `rows` rows answers for `showing`. -/
+def corfuSheet (showing : Completion.Showing) (rows : Nat := Completion.Displays.rows) :
+    Completion.Sheet :=
+  (Completion.Displays.corfu rows).sheet showing
+
+/-- The listing the corfu checks show: candidates with a kind and an
+annotation, one with a kind alone, and one with a label and an annotation
+and no kind. -/
+def kindedListing : Array Completion.Listed :=
+  #[listedOf "foldl" #[⟨0, 2⟩] (kind := some "function") (annotation := some "(f : β → α → β)"),
+    listedOf "forM" (kind := some "method") (annotation := some "m Unit"),
+    listedOf "fold" (kind := some "variable"),
+    listedOf "toList" (label := some "list") (annotation := some "α")]
+
+/-- The checks of the shipped corfu display (`Completion/Displays.lean`):
+its rows, faces and aligned annotations, pure, over listings written here,
+the display contract on it, and its faces in the vocabulary. -/
+def corfuDisplayChecks : List Check :=
+  [{  name :=
+        "every property of the display contract holds of the corfu display at 0, 1, 3 and 10 rows, over every showing of its table, kinds among them"
+      run :=
+        pure <|
+          [0, 1, 3, 10].all fun rows =>
+            (Completion.DisplayContract.failures (Completion.Displays.corfu rows)).isEmpty },
+    { name :=
+        "the corfu display shows each row's kind, its text and its annotation: the kind in its family's face, the matched ranges past the kind, the annotation in the annotation face from its aligned offset, every annotation at one align-to stop; a row with a kind and no annotation has no trailing spaces and no aligned offset"
+      run :=
+        pure <|
+          let sheet := corfuSheet { listed := kindedListing, chosen := some 1 }
+          let at' (start stop : Nat) (face : FaceName) : Decoration := { start, stop, face }
+          let stops := sheet.alignStops #[100, 120, 50, 40]
+          rowTexts sheet ==
+              #["function foldl  (f : β → α → β)", "method forM  m Unit", "variable fold",
+                "list  α"] &&
+            sheet.rows.map (·.alignAt) == #[some 16, some 13, none, some 6] &&
+            sheet.rows.map (·.decorations) ==
+              #[#[at' 0 38 Completion.Displays.corfuCandidateFace,
+                  at' 0 8 (Completion.Displays.kindFace "function"),
+                  at' 9 11 Completion.Displays.corfuMatchFace,
+                  at' 16 38 Completion.Displays.corfuAnnotationFace],
+                #[at' 0 19 Completion.Displays.corfuChosenFace,
+                  at' 0 6 (Completion.Displays.kindFace "method"),
+                  at' 13 19 Completion.Displays.corfuAnnotationFace],
+                #[at' 0 13 Completion.Displays.corfuCandidateFace,
+                  at' 0 8 (Completion.Displays.kindFace "variable")],
+                #[at' 0 8 Completion.Displays.corfuCandidateFace,
+                  at' 6 8 Completion.Displays.corfuAnnotationFace]] &&
+            Completion.Displays.kindFace "function" == ⟨"corfu.kind.function"⟩ &&
+            Completion.Displays.kindFace "method" == ⟨"corfu.kind.function"⟩ &&
+            Completion.Displays.kindFace "variable" == ⟨"corfu.kind.variable"⟩ &&
+            Completion.Displays.kindFace "class" == ⟨"corfu.kind.type"⟩ &&
+            Completion.Displays.kindFace "module" == ⟨"corfu.kind.module"⟩ &&
+            Completion.Displays.kindFace "keyword" == ⟨"corfu.kind.keyword"⟩ &&
+            Completion.Displays.kindFace "word" == ⟨"corfu.kind.text"⟩ &&
+            Completion.Displays.kindFace "unheard-of" == ⟨"corfu.kind"⟩ &&
+            stops.map (·.offset) == #[16, 39 + 13, 73 + 6] &&
+            stops.all (·.x == (stops[0]?.map (·.x)).getD 0) },
+    { name :=
+        "a corfu row whose candidate has no kind and no annotation shows its text alone, with no aligned offset, in the row face with its matched range"
+      run :=
+        pure <|
+          let sheet :=
+            corfuSheet
+              {
+                listed :=
+                  #[listedOf "alpha" #[⟨0, 1⟩] (kind := some "function") (annotation := some "a"),
+                    listedOf "beta" #[⟨0, 1⟩]] }
+          (sheet.rows[1]?.map (·.text)) == some "beta" &&
+            (sheet.rows[1]?.map (·.alignAt)) == some none &&
+            (sheet.rows[1]?.map (·.decorations)) ==
+              some
+                #[{ start := 0, stop := 4, face := Completion.Displays.corfuCandidateFace },
+                  { start := 0, stop := 1, face := Completion.Displays.corfuMatchFace }] },
+    { name :=
+        "the corfu display shows at most its rows, its window following the choice as the minibuffer display's does, and no group headers"
+      run :=
+        pure <|
+          let texts := (Array.range 15).map (s!"c{·}")
+          let grouped : Array Completion.Listed :=
+            #[listedOf "a" (group := some "A"), listedOf "b" (group := some "B")]
+          let scrolled := corfuSheet { listed := listingOf texts, chosen := some 12 }
+          rowTexts (corfuSheet { listed := listingOf texts }) == texts.extract 0 10 &&
+            scrolled.first == 3 &&
+            rowTexts scrolled == texts.extract 3 13 &&
+            rowTexts (corfuSheet { listed := grouped, grouped := true }) == #["a", "b"] &&
+            corfuSheet {} == {} },
+    { name :=
+        "the faces the corfu display draws are in the face vocabulary, and each is drawn on a listing with kinds of every family, an annotation, ranges and a choice"
+      run :=
+        let kinds := #["function", "variable", "class", "module", "keyword", "text", "unheard-of"]
+        let listed : Array Completion.Listed :=
+          kinds.map fun kind =>
+            listedOf s!"{kind}x" #[⟨0, 1⟩] (kind := some kind) (annotation := some "n")
+        let drawn :=
+          ((Completion.Displays.corfu 10).sheet { listed, chosen := some 0 }).rows.flatMap
+            fun row => row.decorations.map (·.face)
+        let faces :=
+          #[Completion.Displays.corfuCandidateFace, Completion.Displays.corfuChosenFace,
+              Completion.Displays.corfuMatchFace, Completion.Displays.corfuAnnotationFace,
+              Completion.Displays.corfuKindFace] ++
+            Completion.Displays.kindFaces.map (·.2)
+        pure
+          (faces.size == 11 && drawn.all Face.vocabularyNames.contains &&
             faces.all fun face => drawn.contains face && Face.vocabularyNames.contains face) }]
 
 end CompletionTest

@@ -4291,10 +4291,10 @@ def atPointBase : Option EditorState :=
   onTextModel (EditorState.initial ⟨640, 480⟩)
 
 /-- `state` with a session open (`stateSession`) whose candidates are each
-of `texts`, listed for `typed` at the indices `indices`. -/
+of `texts`, of `category`, listed for `typed` at the indices `indices`. -/
 def sessionListing (state : EditorState) (texts : Array String) (indices : Array Nat)
-    (typed : String := "a") : EditorState :=
-  let (_, opened) := state.openAtPoint (stateSession typed) { all := offered texts }
+    (typed : String := "a") (category : Option String := none) : EditorState :=
+  let (_, opened) := state.openAtPoint (stateSession typed) { all := offered texts, category }
   match opened.candidatesIn? ⟨0⟩ with
   | some candidates =>
     opened.replaceCandidatesIn ⟨0⟩ (candidates.list typed (indices.map Completion.Hit.ofIndex))
@@ -4306,6 +4306,32 @@ record, when nothing more is to come, batches and matches reaching it by
 its view, the place it takes and the invariants. -/
 def atPointStateChecks : List Check :=
   [{  name :=
+        "a session at point is shown with the at-point display, a prompt with the default display, and a session whose category has a display chosen with that one"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let named (name : String) : Completion.Display :=
+              { name
+                sheet := fun showing =>
+                  {
+                    rows :=
+                      showing.listed.map fun listed => { text := s!"{name} {listed.text}" } } }
+            let displaying : Completion.Displaying :=
+              { default := named "default"
+                atPoint := some (named "point")
+                byCategory := fun category =>
+                  if category == "pick" then some (named "picked") else none }
+            let texts := #["a1", "a2"]
+            let session := (sessionListing state texts #[0]).displayed displaying
+            let picked :=
+              (sessionListing state texts #[0] (category := some "pick")).displayed displaying
+            let prompt := (listingIn (prompted state).2 texts #[0]).displayed displaying
+            session.atPoint.map (·.sheet.rows.map (·.text)) == some #["point a1"] &&
+              picked.atPoint.map (·.sheet.rows.map (·.text)) == some #["picked a1"] &&
+              prompt.prompt.map (·.sheet.rows.map (·.text)) == some #["default a1"] },
+    { name :=
         "a session opens with the candidates its sources answered, its region and texts, and nothing chosen; it is refused while a prompt is open, while a session is, and for a view with no window"
       run :=
         pure <|

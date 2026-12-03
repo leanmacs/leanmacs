@@ -1775,7 +1775,9 @@ the Vim scheme that ships: in insert state it commits `alpha alpine beta`,
 breaks the line with `RET`, types `a` and `l`, each re-arming the pause of
 the shipped `words` source, and settles; then `advance 240` fires the pause,
 `join` waits for the `words` job, and the scene lists the words of the open
-buffers that match `al`, nothing chosen, in the candidate list's view in a
+buffers that match `al`, nothing chosen, with the `completion` package's
+at-point display, `corfu` (in `corfu.candidate`, the match in
+`corfu.match`), in the candidate list's view in a
 float under the region's start (`8,40`: the window's padding across, and
 the row below the region's), its two rows tall and its widest row,
 `alpine`, wide with the padding on each side, while the window keeps its
@@ -1801,20 +1803,34 @@ scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nal", scroll 0, selections 20..20, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:3" +4, mode-line.secondary "Bot" +4
 view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
-decorations 1: minibuffer.candidate 0..5 minibuffer.match 0..2 minibuffer.candidate 6..12 minibuffer.match 6..8
+decorations 1: corfu.candidate 0..5 corfu.match 0..2 corfu.candidate 6..12 corfu.match 6..8
 status 1: -
 key arrived: n KeyN control
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 view 1 8,40 64x32: "alpha\nalpine", scroll 0, selections , padding 8 0
-decorations 1: minibuffer.chosen 0..5 minibuffer.match 0..2 minibuffer.candidate 6..12 minibuffer.match 6..8
+decorations 1: corfu.chosen 0..5 corfu.match 0..2 corfu.candidate 6..12 corfu.match 6..8
 status 1: -
 key arrived: <Enter> Enter -
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "alpha alpine beta\nalpha", scroll 0, selections 23..23, padding 8 8
 status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:6" +4, mode-line.secondary "Bot" +4
 ```
+
+The default package `completion`'s `at-point-corfu`
+(`packages/completion/tests/headless/at-point-corfu/`) shows that display
+with kinds and annotations: its config defines an at-point source `dots`,
+triggered by `.`, over members that carry kinds and annotations, and
+chooses no display. In insert state it commits `xs` and `.`, and the scene
+lists the members in a float, each row its kind in its family's face
+(`corfu.kind.function`, `corfu.kind.variable`), its text and its
+annotation in `corfu.annotation`, the float as wide as the widest row;
+`C-n` draws the first row in `corfu.chosen` and previews it, and `RET`
+accepts it. The scene prints no align-to stops: the annotations' stop is
+pinned by the core's model tests (`ModelTest.atPointLoopChecks`) and the
+display's checks (`CompletionTest.corfuDisplayChecks`). Its output must be
+exactly `packages/completion/tests/headless/at-point-corfu/expected`.
 
 A twenty-fifth, `tests/headless/click/`, shows a click (mouse support's
 phase 2) on the config in `tests/headless/click/config`, which sets

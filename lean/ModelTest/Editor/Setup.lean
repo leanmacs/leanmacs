@@ -714,6 +714,24 @@ def setupChecks : List Check :=
               "the default completion display is chosen twice" &&
             refusal apart == none) },
     { name :=
+        "a setup's choice of the display of a session at point is collected; one that chooses it twice is refused with exactly the reason that names it"
+      run :=
+        let setup : SetupM Unit := do
+          useDisplayAtPoint "corfu"
+          useDisplay "minibuffer"
+        let twice : SetupM Unit := do
+          useDisplayAtPoint "a"
+          useDisplayAtPoint "b"
+        pure
+          ((match Config.Registrations.ofSetup setup with
+            | .ok collected =>
+              collected.atPointDisplayChoices == #["corfu"] &&
+                collected.displayChoices == #[(none, "minibuffer")]
+            | .error _ => false) &&
+            refusal twice == some Config.Registrations.atPointDisplayChosenTwice &&
+            Config.Registrations.atPointDisplayChosenTwice ==
+              "the completion display of a session at point is chosen twice") },
+    { name :=
         "a setup's segments are collected in the order it defined them, with the mode line it lists; a setup that defines and lists none has none"
       run :=
         let setup : SetupM Unit := do

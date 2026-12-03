@@ -1,11 +1,15 @@
 # completion
 
-A default package: the completion styles and the completion display that
+A default package: the completion styles and the completion displays that
 ship. The styles `fuzzy`, the default, `orderless` and `path` decide which
 of a prompt's candidates the typed text matches and in what order; the
 display `minibuffer` draws the candidate list above the minibuffer's
-input, vertico-style. Config chooses them by name (`useStyle`,
-`useStyleFor`, `useDisplay`) and defines the display again to set its rows
+input, vertico-style, and the display `corfu`, the package's default for a
+session of completion at point (`useDisplayAtPoint`), lists each
+candidate's kind, its text and its annotation in a float, corfu-style, the
+annotations lined up at one align-to stop. Config chooses them by name
+(`useStyle`, `useStyleFor`, `useDisplay`, `useDisplayFor`,
+`useDisplayAtPoint`) and defines a display again to set its rows
 (`defineDisplay (Completion.Displays.minibuffer (rows := 15))`).
 
 It implements the interface package
@@ -34,12 +38,15 @@ packages of the features-as-packages roadmap's phase 4".
 3. [`Completion/Compiled.lean`](Completion/Compiled.lean): the `Package`
    value, `Editor.Completion.package`, named `completion`. Its `setup`
    registers each shipped style with `defineStyle`, then each shipped
-   display with `defineDisplay`.
+   display with `defineDisplay`, then chooses `corfu` as its default
+   display of a session at point with `useDisplayAtPoint`.
 4. [`Completion/Styles.lean`](Completion/Styles.lean): the styles, each a
    program over the fuzzy port. The path style's name is
    `CompletionApi.pathStyleName`.
 5. [`Completion/Displays.lean`](Completion/Displays.lean): the minibuffer
-   display, its rows, faces, annotation column, group headers and window.
+   display, its rows, faces, annotation column, group headers and window;
+   and the corfu display, its rows of kind, text and annotation, its kind
+   faces and its aligned annotation column.
 
 Every declaration is in the namespace `Editor.Completion`, where it was in
 the core, so config names them as `Completion.Styles.orderless` under
@@ -53,7 +60,7 @@ core's API alone, and the interface package.
 - **The test driver**, [`CompletionTest/Model.lean`](CompletionTest/Model.lean),
   run by `lake test`: `shippedStyleChecks`
   ([`CompletionTest/Completion/Styles.lean`](CompletionTest/Completion/Styles.lean)),
-  over the fuzzy model, `minibufferDisplayChecks`
+  over the fuzzy model, `minibufferDisplayChecks` and `corfuDisplayChecks`
   ([`CompletionTest/Completion/Displays.lean`](CompletionTest/Completion/Displays.lean)),
   and `completionPackageChecks`
   ([`CompletionTest/Completion/Compiled.lean`](CompletionTest/Completion/Compiled.lean)),
@@ -62,11 +69,14 @@ core's API alone, and the interface package.
   an executable linked as the editor is. It holds the fuzzy style and the
   path style to the completion styles' contract over the library's matcher
   ([`CompletionTest/Linked/Completion/Styles.lean`](CompletionTest/Linked/Completion/Styles.lean)).
-- **The headless fixture**, [`tests/headless/completion-choices`](tests/headless/completion-choices/):
+- **The headless fixtures.** [`tests/headless/completion-choices`](tests/headless/completion-choices/):
   config defines the shipped display again with two rows and chooses
   orderless for a category of its own. It was written on the editor with
   completion still in the core and moved here with two lines changed, its
-  config's imports.
+  config's imports. [`tests/headless/at-point-corfu`](tests/headless/at-point-corfu/):
+  config defines an at-point source over members with kinds and
+  annotations and chooses no display, and a session at point is listed
+  with `corfu`, the package's default.
 
 The gate runs all three kinds over the fixture set and the default set
 ([the-gate.md](../../docs/dev-practices/the-gate.md), "The package steps").
@@ -76,6 +86,7 @@ The gate runs all three kinds over the fixture set and the default set
 `:package-remove completion` rebuilds your editor without it. A prompt is
 then matched by the core's own style, the fuzzy matcher's ranking with no
 match ranges, and its candidates are drawn by the core's own display, one
-row each with no faces, `> ` before the chosen one; config's choice of `fuzzy`, `orderless` or `path` names no
+row each with no faces, `> ` before the chosen one, as is a session at
+point's; config's choice of `fuzzy`, `orderless` or `path` names no
 style, which the install report says
 ([installing-packages.md](../../docs/packages/installing-packages.md)).

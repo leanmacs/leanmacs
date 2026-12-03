@@ -1480,6 +1480,11 @@ def package : Package :=
 - **A package's `useStyleFor` is a default**, the style of a category
   unless config's `useStyleFor` chooses another
   (`Config.Registry.styleDefaults`); config's `useStyle` does not reach it.
+- **A package's `useDisplayAtPoint` is a default**, the display of a
+  session at point unless config's `useDisplayAtPoint` chooses another
+  (`Config.Registry.atPointDisplayDefaults`, the later package's winning);
+  config's `useDisplay` does not reach it. The `completion` package's is
+  `corfu`.
 - **What is refused.** A package's `setup` is collected by the handler
   that collects config's, so it is all-or-nothing and refused for the same
   reasons: a name registered twice, a mode that cannot be meant, keys

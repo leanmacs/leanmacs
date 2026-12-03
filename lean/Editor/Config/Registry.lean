@@ -356,9 +356,22 @@ up for every step, so no code of an old config runs after an install, and
 no owner is needed: unlike a style's match job, nothing of a display
 outlives the step.
 
+A session at point whose category config chose no display for is shown
+with the at-point display (`atPointDisplayEntry`): config's choice
+(`useDisplayAtPoint`, `atPointDisplay`, set by each install), else a
+package's default (`useDisplayAtPoint` in a package,
+`atPointDisplayDefaults`, set when the host starts and never by an
+install, the later package's winning), as a package's `useStyleFor` is a
+default config overrides, else the default display. In the default set
+that is the `completion` package's `corfu`. Config's `useDisplay` does not
+reach it. A name config chose for it that no display is registered under
+is reported with the others (`unknownDisplays`).
+
 A `setup` that defines a display name twice is refused
 (`Registrations.displayTwice`), and so is one that chooses the display of
-one category, or the default, twice (`Registrations.displayChosenTwice`).
+one category, or the default, twice (`Registrations.displayChosenTwice`),
+or the display of a session at point twice
+(`Registrations.atPointDisplayChosenTwice`).
 
 ## At-point sources
 
@@ -782,6 +795,15 @@ structure Registry where
   default, and a display's name, in the order it made them: set at every
   install. -/
   displayChoices : Array (Option String × String) := #[]
+  /-- Config's choice of the display of a session at point
+  (`useDisplayAtPoint`, `Editor/Setup.lean`), a display's name: set at
+  every install. -/
+  atPointDisplay : Option String := none
+  /-- The packages' displays of a session at point (`useDisplayAtPoint` in
+  a package), each a display's name: set when the host starts
+  (`Config.State.register`) and never by an install; the latest is the one
+  used ("Displays", in the module docs). -/
+  atPointDisplayDefaults : Array String := #[]
   /-- The at-point source entries ("At-point sources", in the module
   docs). -/
   atPoints : Array AtPointEntry := #[]
@@ -895,18 +917,34 @@ def displayEntry (registry : Registry) (category : Option String) : DisplayEntry
         chosen none <|> (registry.displays[0]?).bind fun first => named first.display.name).getD
     { owner := .compiled, display := Completion.Display.unregistered }
 
-/-- The displays a prompt is shown with ("Displays", in the module docs):
-the default is the entry's for no category, and a category's the entry's
-for it, which is the default's when config chose nothing for it
-(`displayEntry`). -/
+/-- The display entry a session at point whose category has none chosen is
+shown with ("Displays", in the module docs): the latest entry registered
+under config's choice (`atPointDisplay`), when one is; else under the
+latest package's default (`atPointDisplayDefaults`), when one is; else the
+default display's (`displayEntry none`). -/
+def atPointDisplayEntry (registry : Registry) : DisplayEntry :=
+  let named (name : String) : Option DisplayEntry :=
+    registry.displays.findRev? (·.display.name == name)
+  ((registry.atPointDisplay.bind named) <|> (registry.atPointDisplayDefaults.back?.bind named)).getD
+    (registry.displayEntry none)
+
+/-- The displays a prompt and a session at point are shown with
+("Displays", in the module docs): the default is the entry's for no
+category (`displayEntry`); a category's the display config chose for it
+when one is registered under that name, and none otherwise, so it falls to
+the default for a prompt and to the at-point display for a session; and
+the at-point display `atPointDisplayEntry`'s. -/
 def displaying (registry : Registry) : Completion.Displaying :=
   { default := (registry.displayEntry none).display
-    byCategory := fun category => some (registry.displayEntry (some category)).display }
+    byCategory := fun category =>
+      (registry.displayChoices.find? (·.1 == some category)).bind fun (_, name) =>
+        registry.display? name
+    atPoint := some registry.atPointDisplayEntry.display }
 
-/-- The names config chose that no display is registered under, in the
-order chosen, each once. -/
+/-- The names config chose that no display is registered under, its choice
+for a session at point among them, in the order chosen, each once. -/
 def unknownDisplays (registry : Registry) : Array String :=
-  ((registry.displayChoices.map (·.2)).filter fun name =>
+  ((registry.displayChoices.map (·.2) ++ registry.atPointDisplay.toArray).filter fun name =>
       (registry.display? name).isNone).toList.eraseDups.toArray
 
 /-- `registry` with every at-point entry of `owner` removed and `atPoints`
@@ -1564,6 +1602,10 @@ accepted names at most one (`theme`). -/
   order: a category, or the default, once at most in a `setup` that is not
   refused. -/
   displayChoices : Array (Option String × String) := #[]
+  /-- The choices of the display of a session at point
+  (`useDisplayAtPoint`), each a display's name, in order: once at most in a
+  `setup` that is not refused. -/
+  atPointDisplayChoices : Array String := #[]
   /-- The at-point sources, in the order they were defined. -/
   atPoints : Array Completion.AtPoint := #[]
   /-- The uses of at-point sources (`useAtPoint`, `useAtPointIn`), each a
@@ -1755,6 +1797,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with displays := collected.displays.push display })
   | .useDisplay category name, collected =>
     ((), { collected with displayChoices := collected.displayChoices.push (category, name) })
+  | .useDisplayAtPoint name, collected =>
+    ((), { collected with atPointDisplayChoices := collected.atPointDisplayChoices.push name })
   | .atPoint atPoint, collected =>
     ((), { collected with atPoints := collected.atPoints.push atPoint })
   | .useAtPoint mode name, collected =>
@@ -1822,6 +1866,11 @@ def displayChosenTwice : Option String → String
   | some category => s!"the completion display of `{category}` is chosen twice"
   | none => "the default completion display is chosen twice"
 
+/-- What a `setup` that chooses the completion display of a session at point
+twice is refused with. -/
+def atPointDisplayChosenTwice : String :=
+  "the completion display of a session at point is chosen twice"
+
 /-- What a `setup` that defines the at-point source `name` twice is refused
 with. -/
 def atPointTwice (name : String) : String :=
@@ -1859,7 +1908,8 @@ named, a grammar name declared twice (`grammarTwice`), a completion source defin
 style defined twice (`styleTwice`), the style of a category, or the
 default style, chosen twice (`styleChosenTwice`), a completion display
 defined twice (`displayTwice`), or the display of a category, or the
-default display, chosen twice (`displayChosenTwice`), or an at-point source
+default display, chosen twice (`displayChosenTwice`), the display of a
+session at point chosen twice (`atPointDisplayChosenTwice`), or an at-point source
 defined twice (`atPointTwice`), or a menu title defined twice
 (`menuTwice`).
 
@@ -1967,6 +2017,8 @@ def problem? (collected : Registrations) : Option String := do
     return displayTwice name
   if let some category := repeated? (collected.displayChoices.map (·.1)) then
     return displayChosenTwice category
+  if collected.atPointDisplayChoices.size > 1 then
+    return atPointDisplayChosenTwice
   if let some name := repeated? (collected.atPoints.map (·.name)) then
     return atPointTwice name
   if let some title := repeated? (collected.menus.map (·.title)) then

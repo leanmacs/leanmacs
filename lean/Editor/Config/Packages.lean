@@ -63,7 +63,12 @@ keys bound twice. What it collected is then one of three kinds.
   package's is used. `environmentBase name` is the package's default base
   of a child's environment (`Config.Registry.baseDefaults`): config's
   `environmentBase` overrides it, and of two packages' defaults the later
-  package's is used (`Config.Registry.baseName`).
+  package's is used (`Config.Registry.baseName`). `useDisplayAtPoint name`
+  is the package's display of a session at point
+  (`Config.Registry.atPointDisplayDefaults`): config's `useDisplayAtPoint`
+  overrides it, its `useDisplay` does not reach it, and of two packages'
+  defaults the later package's is used
+  (`Config.Registry.atPointDisplayEntry`).
 - **Config's alone, refused in a package** (`Registrations.configOnly`):
   `useTheme`, `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
   `tabBar`, `atPointPlacement`, `titleBar`, `autoReload`, `workspace`,
@@ -256,8 +261,8 @@ variable {β σ : Type}
 
 /-- `state` with `package` registered: its owned registrations for its owner
 (`Registry.replaceOwned`), its grammars among them, resolved against the
-directory `directories` names for its Lake package; its style defaults and
-its base default after the ones there are, the cells of its stores, and its
+directory `directories` names for its Lake package; its style defaults, its
+base default and its display of a session at point after the ones there are, the cells of its stores, and its
 name among the packages registered. Or the message it is refused with, when
 its name is one already registered (`Package.namedTwice`) or the package is
 refused by itself
@@ -275,6 +280,8 @@ def register (state : State β σ) (package : Package)
       registry :=
         { registry with
           styleDefaults := registry.styleDefaults ++ collected.styleDefaults
+          atPointDisplayDefaults :=
+            registry.atPointDisplayDefaults ++ collected.atPointDisplayChoices
           baseDefaults := registry.baseDefaults ++ collected.environmentBases }
       cells := (state.cells.install package.owner collected.stores).1
       cellsRevision := state.cellsRevision + 1 }

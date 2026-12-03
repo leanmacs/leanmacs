@@ -294,6 +294,30 @@ def packageChecks : List Check :=
             styleOf overridden "pick" == ("mine", "config") &&
             (chooses (pure ())).registry.styleDefaults == state.registry.styleDefaults) },
     { name :=
+        "a package's `useDisplayAtPoint` is a default, not refused: of two packages' defaults the later package's shows a session at point, and config's `useDisplayAtPoint` overrides it until a reload drops it"
+      run :=
+        let shows (name : String) (display : String) : Package :=
+          { name
+            setup := do
+              defineDisplay (Completion.Display.plain s!"{name}-display")
+              useDisplayAtPoint display }
+        let (state, refused) := packaged #[shows "one" "one-display", shows "two" "two-display"]
+        let chooses (setup : SetupM Unit) : ModelState :=
+          (reduceFrom state [.requested, .finished (accepted ["a"] setup)]).1
+        let atPointName (state : ModelState) : String :=
+          (state.registry.displaying.atPointFor none).name
+        let overridden := chooses (useDisplayAtPoint "one-display")
+        pure
+          (refused.isEmpty &&
+            state.registry.atPointDisplayDefaults == #["one-display", "two-display"] &&
+            state.registry.atPointDisplay == none &&
+            atPointName state == "two-display" &&
+            (state.registry.displaying.displayFor none).name == "one-display" &&
+            atPointName overridden == "one-display" &&
+            atPointName (chooses (pure ())) == "two-display" &&
+            (chooses (pure ())).registry.atPointDisplayDefaults ==
+              state.registry.atPointDisplayDefaults) },
+    { name :=
         "a package that sets something only config may choose is refused, for each such setting, and the message names the package and the setting"
       run :=
         pure <|

@@ -474,7 +474,13 @@ row and one more, in the default face, since a spot query carries no
 decorations), keeps the spot and the width on the session
 (`EditorState.drawAtPoint`) and places the view in
 `EditorState.candidateListRect?`: below the start's row, or above it when
-it does not fit below, its rows tall (`Floating.besideSized`). With the
+it does not fit below, its rows tall (`Floating.besideSized`). A row whose
+display aligns a cell of it (`Completion.Row.alignAt`, as `corfu` aligns
+its annotations) is measured to that cell's stop and the cell (two more
+spot questions), and the list's view gets the sheet's align-to stops
+(`sheetStops`: each aligned row's text before its cell measured in its
+faces, `Display.measure`, and the stops put by the core's rule,
+`Completion.Sheet.alignStops`), wherever the list is drawn. With the
 start not drawn, or a sheet of no rows, no list is drawn and the session
 stays open. Config's `atPointPlacement .minibuffer`, handed in
 `Keys.atPointPlacement` and set on the state by the publish, lists it in
@@ -2838,11 +2844,18 @@ most `area`'s width ("Completion at point", in the module docs). Lean knows
 no column width and no scale, so the display is asked: for each row, the
 spot of its end from its start (`Display.spotOf`) in `area`, whose `x`
 and the left padding (the spot of the text's start, mirrored on the right)
-are its width when it is on the row's first visual row. A row that wraps,
-or whose spot is not answered or is refused, counts as `area`'s width. A
-spot query carries no decorations, so the rows are measured in the default
-face. One spot question per row, and one more; none for a sheet of no
-rows, which is 0 wide. -/
+are its width when it is on the row's first visual row. A row with an
+aligned cell (`Completion.Row.alignAt`) is as wide as the cell's stop and
+the cell: the stop is the furthest right any aligned row's cell starts, its
+spot's `x` less the left padding, and the cell is its end's spot's `x` less
+its own start's. That holds whether layout lays the text out under the
+last frame's stops or not: fresh text has none, and the widest prefix is
+then where the stop falls. A row that wraps, or whose spot is not answered
+or is refused, counts as `area`'s width. A spot query carries no
+decorations, so the rows are measured in the default face, which the
+faces of a display that aligns a cell keep by setting only colours. One
+spot question per row, one more for each aligned row, and one more; none
+for a sheet of no rows, which is 0 wide. -/
 def sheetWidth (snapshot : SnapshotId) (sheet : Completion.Sheet) (padding : Padding)
     (area : Rect) : DisplayM Nat := do
   if sheet.rows.isEmpty then
@@ -2851,17 +2864,62 @@ def sheetWidth (snapshot : SnapshotId) (sheet : Completion.Sheet) (padding : Pad
   let spotOf (start stop : Nat) : DisplayM (Option Display.Spot) :=
     tryCatch (asked.spot start stop) fun _ => pure none
   let some left ← spotOf 0 0 | return area.width
-  let mut widest := 0
+  let onRow (spot : Option Display.Spot) : Option Nat :=
+    spot.bind fun spot => if spot.y == left.y then some (spot.x - left.x) else none
+  -- Each row's measure: none for one that counts as the area's width, else
+  -- how far its aligned cell starts, if it has one, and how wide the rest is.
+  let mut measured : Array (Option (Option Nat × Nat)) := #[]
   let mut start := 0
   for row in sheet.rows do
     let stop := start + row.text.utf8ByteSize
-    let width :=
-      match ← spotOf start stop with
-      | some spot => if spot.y == left.y then spot.x + left.x else area.width
-      | none => area.width
-    widest := max widest width
+    let last := onRow (← spotOf start stop)
+    let width ←
+      match row.alignAt with
+      | some at' =>
+        let cell := onRow (← spotOf start (start + at'))
+        pure
+            (do
+              let cell ← cell
+              let last ← last
+              return (some cell, last - cell))
+      | none =>
+        pure (last.map (none, ·))
+    measured := measured.push width
     start := stop + 1
+  let stopAt := measured.foldl (fun most row => max most ((row.bind (·.1)).getD 0)) 0
+  let widest :=
+    measured.foldl
+      (fun widest row =>
+        max widest
+          (match row with
+          | some (some _, rest) => left.x + stopAt + rest + left.x
+          | some (none, width) => left.x + width + left.x
+          | none => area.width))
+      0
   return min widest area.width
+
+/-- The align-to stops of `sheet`'s text ("Completion at point", in the
+module docs): each aligned row's text before its cell
+(`Completion.Row.alignAt`) measured in its own decorations, clipped to it,
+over the default face (`Display.measure`), and the stops the core's rule
+puts at those widths (`Completion.Sheet.alignStops`). One measure for each
+aligned row; none, and no stops, for a sheet with no aligned row. -/
+def sheetStops (sheet : Completion.Sheet) : DisplayM (Array AlignStop) := do
+  if sheet.rows.all (·.alignAt.isNone) then
+    return #[]
+  let widths ←
+    sheet.rows.mapM fun row =>
+        match row.alignAt with
+        | some at' =>
+          let text := (String.fromUTF8? (row.text.toUTF8.extract 0 at')).getD ""
+          let decorations :=
+            row.decorations.filterMap fun decoration =>
+              if decoration.start < at' then
+                some { decoration with stop := min decoration.stop at' }
+              else none
+          Display.measure { text, decorations }
+        | none => pure 0
+  return sheet.alignStops widths
 
 /-- A view over generated text (`GeneratedView`, `Editor/GeneratedView.lean`)
 in `rect`, holding `content` with `decorations`, what it shows, and `state`
@@ -2946,7 +3004,9 @@ drawn in the float at its region's start, `anchor` (`atPointSpot`): the
 sheet's width is measured in the view (`sheetWidth`) and kept with the
 spot on the session (`EditorState.drawAtPoint`), and the view is placed in
 `EditorState.candidateListRect?` with the float's padding. With no anchor,
-or a sheet of no rows, the session keeps no float and no view is drawn. -/
+or a sheet of no rows, the session keeps no float and no view is drawn.
+In either place the view gets the align-to stops of the sheet's aligned
+cells (`sheetStops`). -/
 def candidateListView (state : EditorState) (shown : Array Shown) (anchor : Option Display.Spot) :
     EditorM (EditorState × Option (View × Shown) × Option TextError) := do
   let keep (state : EditorState) (drawn : GeneratedView) : EditorState :=
@@ -2960,18 +3020,23 @@ def candidateListView (state : EditorState) (shown : Array Shown) (anchor : Opti
       generatedView state state.candidateList keep state.tiled sheet.text sheet.decorations shown
     let some (view, was) := made | return (state.drawAtPoint none, none, refusal)
     let width ← sheetWidth view.snapshot sheet (state.paddingOf view.id) state.tiled
+    let stops ← sheetStops sheet
     let state := state.drawAtPoint (some { spot, width })
     let rect := state.candidateListRect?.getD view.rect
     return (state,
         some
           ({ view with
-              rect, padding := state.paddingOf view.id },
+              rect, padding := state.paddingOf view.id, stops },
             was),
         refusal)
   else
     let some rect := state.candidateListRect? | return (state, none, none)
     let some (sheet, _) := state.candidateSheet? | return (state, none, none)
-    generatedView state state.candidateList keep rect sheet.text sheet.decorations shown
+    let (state, made, refusal) ←
+      generatedView state state.candidateList keep rect sheet.text sheet.decorations shown
+    let some (view, was) := made | return (state, none, refusal)
+    let stops ← sheetStops sheet
+    return (state, some ({ view with stops }, was), refusal)
 
 /-- What `views` of `state` show of tracked excerpts ("After each event", in
 the module docs, step 4b): for each view of an excerpt buffer with a tracked

@@ -486,6 +486,30 @@ def reloadChecks : List Check :=
             (owned.registry.displaying.displayFor none).name == "plain" &&
             (owned.registry.display? "plain").isSome) },
     { name :=
+        "an install sets config's choice of the display of a session at point over the package's default, and a later install that chooses none drops back to the package's default; a rejected one changes nothing"
+      run :=
+        let shown : ModelState :=
+          { themed with
+            registry :=
+              {
+                themed.registry.replaceDisplays .compiled
+                  #[Completion.Display.plain "minibuffer", Completion.Display.plain "corfu"] with
+                atPointDisplayDefaults := #["corfu"] } }
+        let choosing : SetupM Unit := useDisplayAtPoint "minibuffer"
+        let (state, _) := reduceFrom shown [.requested, .finished (accepted ["a"] choosing)]
+        let (dropped, _) := reduceFrom state [.requested, .finished (accepted ["a"] (pure ()))]
+        let (kept, _) := reduceFrom state [.requested, .finished (rejected "a")]
+        let atPointName (state : ModelState) : String :=
+          (state.registry.displaying.atPointFor none).name
+        pure
+          (atPointName shown == "corfu" && state.registry.atPointDisplay == some "minibuffer" &&
+            atPointName state == "minibuffer" &&
+            dropped.registry.atPointDisplay == none &&
+            atPointName dropped == "corfu" &&
+            kept.registry.atPointDisplay == some "minibuffer" &&
+            (reportFrom shown (accepted ["a"] (useDisplayAtPoint "nope"))).unknownDisplays ==
+              #["nope"]) },
+    { name :=
         "a config's segments are replaced at every install: one it defines can be listed, and is gone once a reload no longer defines it"
       run :=
         let own : SetupM Unit := do

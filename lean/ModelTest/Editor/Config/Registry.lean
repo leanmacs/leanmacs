@@ -834,6 +834,39 @@ def registryChecks : List Check :=
             (three.display? "minibuffer").isSome &&
             (({} : Config.Registry).display? "plain").isNone) },
     { name :=
+        "a session at point is shown with config's choice of its display when one is registered under it, else the latest package default when one is registered under it, else the default display; a prompt's display is as it was, and a category answers a display only when config chose one for it; an at-point name nobody registered is reported"
+      run :=
+        let shipped : Config.Registry :=
+          ({} : Config.Registry).replaceDisplays .compiled
+            #[cappedDisplay 10, Completion.Display.plain "corfu", Completion.Display.plain "other"]
+        let defaulted : Config.Registry :=
+          { shipped with atPointDisplayDefaults := #["other", "corfu"] }
+        let chosen : Config.Registry := { defaulted with atPointDisplay := some "other" }
+        let unknown : Config.Registry := { defaulted with atPointDisplay := some "gone" }
+        let lost : Config.Registry := { shipped with atPointDisplayDefaults := #["corfu", "nope"] }
+        let picked : Config.Registry :=
+          { chosen with displayChoices := #[(some "pick", "minibuffer")] }
+        let atPointName (registry : Config.Registry) (category : Option String) : String :=
+          (registry.displaying.atPointFor category).name
+        pure
+          (atPointName shipped none == "minibuffer" &&
+            (shipped.atPointDisplayEntry).display.name == "minibuffer" &&
+            atPointName defaulted none == "corfu" &&
+            atPointName chosen none == "other" &&
+            atPointName chosen (some "pick") == "other" &&
+            atPointName picked (some "pick") == "minibuffer" &&
+            atPointName unknown none == "corfu" &&
+            atPointName lost none == "minibuffer" &&
+            lost.unknownDisplays == #[] &&
+            unknown.unknownDisplays == #["gone"] &&
+            chosen.unknownDisplays == #[] &&
+            (chosen.displaying.displayFor none).name == "minibuffer" &&
+            (chosen.displaying.displayFor (some "pick")).name == "minibuffer" &&
+            (chosen.displaying.byCategory "pick").isNone &&
+            ((picked.displaying.byCategory "pick").map (·.name)) == some "minibuffer" &&
+            (({} : Config.Registry).displaying.atPointFor none).name ==
+              Completion.Display.unregistered.name) },
+    { name :=
         "with no style registered, every category, and a prompt with none, is matched with the core's own style, ranked, owned by compiled: it lists what the fuzzy port ranks, in its order, with no ranges"
       run :=
         let empty : Config.Registry := {}

@@ -12,10 +12,11 @@ no program.
 
 - **A candidate** is the text accepting it gives, with what a display may
   show beside it: a label shown in its place, an annotation, a kind and a
-  group, each optional. The label, the annotation and the group are drawn
-  by the display (`packages/completion/Completion/Displays.lean`); the kind is carried
-  and not drawn (`docs/design/keymaps-and-modes.md`, "A prompt's
-  sources").
+  group, each optional, drawn by the display
+  (`packages/completion/Completion/Displays.lean`): the minibuffer display
+  draws the label, the annotation and the group, and the corfu display, a
+  session at point's by default, the label, the annotation and the kind
+  (`docs/design/keymaps-and-modes.md`, "A prompt's sources").
 - **A query** is the text typed so far and the view the prompt was asked
   from, with the place names are read from (`Place`): the directory a
   name that is not absolute is read under, and the home directory; and the

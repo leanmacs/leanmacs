@@ -26,7 +26,11 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   (`Loop.promptFace`), the rows of the candidate list the minibuffer
   display draws (`Completion.Displays.candidateFace`, `chosenFace`,
   `matchFace`, `annotationFace`, `groupFace`,
-  `packages/completion/Completion/Displays.lean`), the
+  `packages/completion/Completion/Displays.lean`), the rows of a session at
+  point's list the corfu display draws (`corfu.candidate`, `corfu.chosen`,
+  `corfu.match`, `corfu.annotation`, and a kind's, `corfu.kind` and
+  `corfu.kind.<family>`; `Completion.Displays.corfuCandidateFace`,
+  `kindFace`), the
   compile mode's locations by severity (`compilation.error`,
   `compilation.warning`, `compilation.note`; `Compile.Severity.face`), a
   run's standard error lines (`run.stderr`; `Compile.stderrSpans`), a
@@ -255,6 +259,39 @@ def vocabulary : Array Entry :=
       { name := ⟨"minibuffer.group"⟩
         meaning :=
           "A group's header row in the candidate list (`Completion.Displays.groupFace`)." },
+      { name := ⟨"corfu.candidate"⟩
+        meaning :=
+          "A row of a session at point's list, the corfu display's, unless it is the chosen one (`Completion.Displays.corfuCandidateFace`)." },
+      { name := ⟨"corfu.chosen"⟩
+        meaning :=
+          "The chosen row of a session at point's list, drawn by the corfu display (`Completion.Displays.corfuChosenFace`)." },
+      { name := ⟨"corfu.match"⟩
+        meaning :=
+          "The ranges of a candidate's text the typed text matched, over its corfu row (`Completion.Displays.corfuMatchFace`)." },
+      { name := ⟨"corfu.annotation"⟩
+        meaning :=
+          "A candidate's annotation, in its aligned column of a corfu row (`Completion.Displays.corfuAnnotationFace`)." },
+      { name := ⟨"corfu.kind"⟩
+        meaning :=
+          "A candidate's kind word, at the start of its corfu row, when the word is of no family below (`Completion.Displays.kindFace`)." },
+      { name := ⟨"corfu.kind.function"⟩
+        meaning :=
+          "A kind word of the function family on a corfu row: function, method, constructor (`Completion.Displays.kindFaces`)." },
+      { name := ⟨"corfu.kind.variable"⟩
+        meaning :=
+          "A kind word of the variable family on a corfu row: variable, field, property, constant, value, enum-member (`Completion.Displays.kindFaces`)." },
+      { name := ⟨"corfu.kind.type"⟩
+        meaning :=
+          "A kind word of the type family on a corfu row: class, interface, struct, structure, enum, type-parameter (`Completion.Displays.kindFaces`)." },
+      { name := ⟨"corfu.kind.module"⟩
+        meaning :=
+          "A kind word of the module family on a corfu row: module, namespace, file, directory, folder (`Completion.Displays.kindFaces`)." },
+      { name := ⟨"corfu.kind.keyword"⟩
+        meaning :=
+          "A kind word of the keyword family on a corfu row: keyword, operator, snippet (`Completion.Displays.kindFaces`)." },
+      { name := ⟨"corfu.kind.text"⟩
+        meaning :=
+          "A kind word of the text family on a corfu row: text, word (`Completion.Displays.kindFaces`)." },
       { name := ⟨"tab-bar"⟩
         meaning :=
           "Each tab's chip in the tab bar, its number and label, drawn by the loop (`TabBar.face`)." },

@@ -87,7 +87,10 @@ the model tests run it with outcomes built by hand
   no display is registered under leaves its category to the default, and
   the default to the minibuffer display, and the report names it
   (`Report.unknownDisplays`), which the echo area says after the styles'
-  sentences. The host resolves the choices over the registry for each step
+  sentences. Its choice of the display of a session at point
+  (`useDisplayAtPoint`, `Registry.atPointDisplay`) is set the same way: a
+  reload that makes none goes back to the packages' default
+  (`Registry.atPointDisplayDefaults`), which no install changes. The host resolves the choices over the registry for each step
   and for every publish (`Registry.displaying`, `Headless.Running.keys`), so
   the scene the install itself publishes draws an open prompt's list with
   the new config's display. A display runs only inside the publish, on the
@@ -528,6 +531,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
           built.registrations with
         styleChoices := built.registrations.styleChoices
         displayChoices := built.registrations.displayChoices
+        atPointDisplay := built.registrations.atPointDisplayChoices[0]?
         environmentBase := built.registrations.environmentBases.back?
         autoReload := built.registrations.autoReload.back?.getD false
         workspaceRoots := built.registrations.workspaceRoots

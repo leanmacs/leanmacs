@@ -133,12 +133,14 @@ def atPointSources : List Completion.Source :=
 buffer's chain is `chain`, that the at-point sources are `atPoints` and
 `also`, and that the sources are `sources`, by name and by category; its
 listings matched and shown by the style and the display written for the
-core's tests (`marking`, `windowed`). -/
+core's tests (`marking`, `windowed`), a session's by `handed`'s at-point
+display when it has one. -/
 def atPointHandedOver {scheme : InputScheme} (handed : Loop.Keys scheme)
     (sources : List Completion.Source) (also : List Completion.AtPoint) (chain : Array String)
     (atPoints : List Completion.AtPoint) : Loop.Keys scheme :=
   { handed with
-    matching := markingMatching, displaying := windowedDisplaying
+    matching := markingMatching
+    displaying := { windowedDisplaying with atPoint := handed.displaying.atPoint }
     registered :=
       { handed.registered with
         atPoint := fun name => (atPoints ++ also).find? (·.name == name)

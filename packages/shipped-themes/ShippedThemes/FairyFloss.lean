@@ -113,6 +113,10 @@ a later definition's set attributes are over an earlier one's
 | `minibuffer.match` | renamed, bold | the same | Not covered: shared mapping kept |
 | `minibuffer.annotation` | lavender, italic | the same | Not covered: shared mapping kept |
 | `minibuffer.group` | foreground, bold | the same | Not covered: shared mapping kept |
+| `corfu.candidate` | fg foreground | the same | Not covered: shared mapping kept |
+| `corfu.chosen` | background on mint | the same | Not covered: shared mapping kept |
+| `corfu.match`, `corfu.annotation` | fg renamed, lavender | the same | Not covered: shared mapping kept |
+| `corfu.kind`, `corfu.kind.function/variable/type/module/keyword/text` | fg lavender, renamed, mint, pink, added, peach, lavender | the same | Not covered: shared mapping kept |
 | `tab-bar` | lavender on lineHighlight | the same | Not covered: shared mapping kept |
 | `tab-bar.selected` | foreground on selection, bold | the same | Not covered: shared mapping kept |
 | `compilation.error`, `compilation.warning`, `compilation.note` | fg removed, peach, added, bold | the same | Not covered: shared mapping kept |

@@ -3,11 +3,15 @@ import Editor.Completion.Display
 /-!
 # The completion displays that ship
 
-One display (the core's `lean/Editor/Completion/Display.lean`): the minibuffer's,
-`Displays.minibuffer`, the default. It is drawn in a view of its own over
-generated text, at the top of the minibuffer's place, directly above the
-input (`Loop.candidateListView`, the core's `lean/Editor/Loop.lean`;
-`EditorState`'s "The minibuffer's place", `lean/Editor/State.lean`). Its rule is pure.
+Two displays (the core's `lean/Editor/Completion/Display.lean`): the
+minibuffer's, `Displays.minibuffer`, the default, and corfu's,
+`Displays.corfu`, the package's default display of a session at point
+(`useDisplayAtPoint`, `Completion/Compiled.lean`). Each is drawn in a view
+of its own over generated text: the minibuffer's at the top of the
+minibuffer's place, directly above the input, and a session's in a float
+at its region's start (`Loop.candidateListView`, the core's
+`lean/Editor/Loop.lean`; `EditorState`'s "The minibuffer's place",
+`lean/Editor/State.lean`). Their rules are pure: neither reads a width.
 
 ## The minibuffer display
 
@@ -50,14 +54,51 @@ input (`Loop.candidateListView`, the core's `lean/Editor/Loop.lean`;
 - **Nothing.** Zero rows show nothing, and an empty listing shows no rows,
   its window at 0.
 
+## The corfu display
+
+As Emacs's corfu lists a completion at point, beside the text, one
+candidate a row.
+
+- **Rows.** A row is the candidate's kind, when it has one, and a space;
+  then its label, or its text when it has none; then, when it has an
+  annotation, `gap` (2) spaces and the annotation. Each part has its line
+  feeds made spaces. A row with neither a kind nor an annotation is its
+  shown text alone, and one with no annotation has no trailing spaces.
+- **The aligned annotation column.** A row with an annotation says where
+  the annotation starts (`Row.alignAt`): the view puts every annotation of
+  the sheet at one align-to stop past the widest text before one, measured
+  in its faces (`Loop.sheetStops`, `Sheet.alignStops`), so the column
+  lines up in a proportional font. The display reads no width; the `gap`
+  spaces before the annotation are measured with the text before it, so
+  they are the gap between the widest text and the column.
+- **Faces.** The whole row is in `corfuCandidateFace` (`corfu.candidate`),
+  or `corfuChosenFace` (`corfu.chosen`) for the chosen one; the kind word
+  in its family's face (`kindFace`); each matched range of the shown text
+  (`labelRanges`), shifted past the kind, in `corfuMatchFace`
+  (`corfu.match`); and the annotation in `corfuAnnotationFace`
+  (`corfu.annotation`). They set only colours, no weight, slant or size,
+  so the text measured in its faces is as wide as the text the view's spot
+  questions measure in the default face (`Loop.sheetWidth`).
+- **Kinds.** A kind is the source's word. Its face is its family's
+  (`kindFaces`): `corfu.kind.function`, `.variable`, `.type`, `.module`,
+  `.keyword` or `.text`, over the lowercase kebab-case names of LSP's
+  completion item kinds and the files source's words; any other word is
+  in `corfu.kind`.
+- **The window.** The minibuffer display's (`window`, `lines`): at most
+  `rows` rows round the choice, scrolling one at a time, with no group
+  headers.
+- **Nothing.** An empty listing shows no rows, its window at 0.
+
 ## Where an addition goes
 
 | Addition | Where |
 |---|---|
-| A new display | A value here, in `shipped`, and run by `CompletionTest.minibufferDisplayChecks` |
-| A face the minibuffer display draws | A definition here, an entry of the vocabulary (the core's `lean/Editor/Face/Vocabulary.lean`) and a definition of `Palette.theme` (`lean/Editor/Face.lean`) |
+| A new display | A value here, in `shipped`, and run by `CompletionTest`'s display checks (`minibufferDisplayChecks`, `corfuDisplayChecks`) |
+| A face a display draws | A definition here, an entry of the vocabulary (the core's `lean/Editor/Face/Vocabulary.lean`) and a definition of `Palette.theme` (`lean/Editor/Face.lean`) |
+| A kind word's family | A word in a row of `kindFaces` |
 
-Pinned by `CompletionTest.minibufferDisplayChecks`: its rule, the display
+Pinned by `CompletionTest.minibufferDisplayChecks` and
+`CompletionTest.corfuDisplayChecks`: each display's rule, the display
 contract on it and its faces in the vocabulary.
 -/
 
@@ -242,10 +283,106 @@ rows: the default display. -/
 def minibuffer (rows : Nat := Displays.rows) : Display :=
   { name := "minibuffer", sheet := sheetOf rows }
 
+/-- The face of a corfu row, unless it is the chosen one: a colour alone,
+as each corfu face is ("The corfu display", in the module docs). -/
+def corfuCandidateFace : FaceName :=
+  ⟨"corfu.candidate"⟩
+
+/-- The face of the chosen corfu row. -/
+def corfuChosenFace : FaceName :=
+  ⟨"corfu.chosen"⟩
+
+/-- The face of a corfu row's matched ranges, over its row's. -/
+def corfuMatchFace : FaceName :=
+  ⟨"corfu.match"⟩
+
+/-- The face of a corfu row's annotation. -/
+def corfuAnnotationFace : FaceName :=
+  ⟨"corfu.annotation"⟩
+
+/-- The face of a kind word of no family of `kindFaces`. -/
+def corfuKindFace : FaceName :=
+  ⟨"corfu.kind"⟩
+
+/-- The families of kind words, each its words and its face: the
+lowercase kebab-case names of LSP's completion item kinds, and the files
+source's words. -/
+def kindFaces : Array (Array String × FaceName) :=
+  #[(#["function", "method", "constructor"], ⟨"corfu.kind.function"⟩),
+    (#["variable", "field", "property", "constant", "value", "enum-member"],
+      ⟨"corfu.kind.variable"⟩),
+    (#["class", "interface", "struct", "structure", "enum", "type-parameter"], ⟨"corfu.kind.type"⟩),
+    (#["module", "namespace", "file", "directory", "folder"], ⟨"corfu.kind.module"⟩),
+    (#["keyword", "operator", "snippet"], ⟨"corfu.kind.keyword"⟩),
+    (#["text", "word"], ⟨"corfu.kind.text"⟩)]
+
+/-- The face of the kind word `kind`: its family's (`kindFaces`), else
+`corfuKindFace`. -/
+def kindFace (kind : String) : FaceName :=
+  ((kindFaces.find? (·.1.contains kind)).map (·.2)).getD corfuKindFace
+
+/-- The corfu row of the candidate `listed`, chosen or not ("The corfu
+display", in the module docs): its kind and a space, its shown text, and
+`gap` spaces and its annotation, which starts at the row's aligned
+offset. -/
+def corfuRow (listed : Listed) (chosen : Bool) : Row :=
+  let kind := listed.candidate.kind.map fun kind => oneLine kind ++ " "
+  let before := kind.getD ""
+  let shown := before ++ oneLine (shownText listed)
+  let (text, alignAt) :=
+    match listed.candidate.annotation with
+    | some annotation =>
+      let start := shown.utf8ByteSize + gap
+      (shown.pushn ' ' gap ++ oneLine annotation, some start)
+    | none => (shown, none)
+  let span (start stop : Nat) (face : FaceName) : Array Decoration :=
+    if start < stop then #[{ start, stop, face }] else #[]
+  let offset := before.utf8ByteSize
+  let kindSpan :=
+    match listed.candidate.kind with
+    | some word => span 0 (offset - 1) (kindFace word)
+    | none => #[]
+  let ranges :=
+    (labelRanges listed |>.filter fun range => offset + range.stop ≤ shown.utf8ByteSize).flatMap
+      fun range => span (offset + range.start) (offset + range.stop) corfuMatchFace
+  let annotation :=
+    match alignAt with
+    | some start => span start text.utf8ByteSize corfuAnnotationFace
+    | none => #[]
+  { text, alignAt
+    decorations :=
+      span 0 text.utf8ByteSize (if chosen then corfuChosenFace else corfuCandidateFace) ++
+        kindSpan ++
+        ranges ++
+        annotation }
+
+/-- What the corfu display at `rows` rows shows of `showing`: the
+candidates of the minibuffer display's window with no group headers
+(`window`, `lines`), each a corfu row (`corfuRow`). -/
+def corfuSheetOf (rows : Nat) (showing : Showing) : Sheet :=
+  if showing.listed.isEmpty then {}
+  else
+    let showing := { showing with grouped := false }
+    let first := window showing rows
+    { first
+      rows :=
+        (lines showing first rows).filterMap fun line =>
+          match line with
+          | .candidate index =>
+            (showing.listed[index]?).map (corfuRow · (showing.chosen == some index))
+          | .header _ => none }
+
+/-- The corfu display, named `corfu`, showing at most `rows` rows: the
+`completion` package's display of a session at point ("The corfu display",
+in the module docs). -/
+def corfu (rows : Nat := Displays.rows) : Display :=
+  { name := "corfu", sheet := corfuSheetOf rows }
+
 /-- The displays that ship, which the `completion` package registers
-(`Completion/Compiled.lean`). -/
+(`Completion/Compiled.lean`): the minibuffer's first, so it is the default
+display, the one registered first. -/
 def shipped : Array Display :=
-  #[minibuffer]
+  #[minibuffer, corfu]
 
 end Displays
 
