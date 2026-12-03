@@ -231,8 +231,10 @@ the core's list).
   buffer, the head, the upstream, the branches and the remotes written and
   the transient recomputed, with no status buffer made; with a kept status
   buffer, the branches and remotes alone; a read of an older generation
-  dropped; a refusal said as the transient's and writing nothing, and git
-  that could not run said nothing;
+  dropped; a refusal said as the transient's and writing nothing, git
+  that could not run said nothing; and from a buffer with no workspace,
+  the push and branch transients opening as declared with no read, no git
+  and nothing said;
 - `branchJobChecks`: the branch job (`VersionControl/Branch.lean`), on
   that driver, started by a command of the checks' own: its order's
   arguments for each branch write, a success said and the status read

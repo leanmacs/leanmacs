@@ -22,7 +22,9 @@ with `transient-api`'s fake from a file buffer of `/r` (`fileStart`, `C-v
 P`), or from the status buffer (`remoteStart`, `C-c P`), on the remote
 driver (`remoteDriverOf`), whose git answers as the job model of its
 repository; `answeringAs` (the support's) has it answer as another
-repository's from then on, for the reads started after.
+repository's from then on, for the reads started after. The silent gate's
+check opens the push and branch transients from the buffer the driver
+starts in, before any file is opened, which has no workspace.
 -/
 
 namespace VersionControlTest
@@ -113,6 +115,27 @@ def repositoryReadChecks : List Check :=
               !(echoOf silent).any (·.startsWith "vc-push-transient") &&
               repositoryRecordOf silent == {})
             s!"{echoOf said} {repr (repositoryRecordOf said)} {echoOf silent}"
-        | _, _ => pure false }]
+        | _, _ => pure false },
+    { name :=
+        "from a buffer with no workspace, the push and branch transients open as declared, naming their providers, start no repository read, run no git and say nothing"
+      run :=
+        match remoteDriverOf remoteRepository (keys := fileTransientKeys) with
+        | none => pure false
+        | some start =>
+          let started := start.jobs.processes.started
+          let silent (keys : String) (t : TransientApi.Transient) : Bool :=
+            let opened := (fedTo start (presses keys)).1
+            let landed := settledOn opened []
+            TransientApiTest.openedTransient? opened.loop.state ==
+                some { t with provider := some t.name } &&
+              !opened.pending.any (·.name == VersionControl.repositoryReadJob) &&
+              opened.jobs.processes.started == started &&
+              landed.jobs.processes.started == started &&
+              opened.loop.state.echo == "" &&
+              landed.loop.state.echo == ""
+          saw
+            (shownWorkspace start == none && silent "C-v P" VersionControl.pushTransient &&
+              silent "C-v b" VersionControl.branchTransient)
+            s!"{repr (shownWorkspace start).isSome} {repr ((fedTo start (presses "C-v P")).1.pending.map (·.name))} {(fedTo start (presses "C-v P")).1.loop.state.echo}" }]
 
 end VersionControlTest

@@ -1854,7 +1854,9 @@ the first; a push transient opened from a file buffer whose status buffer
 was never opened describing `u` as `upstream`, then `origin/main` once the
 read lands, and pushing; by `VersionControlTest.repositoryReadChecks` (what
 the repository read writes with and without a kept status buffer, an older
-generation dropped, and a refusal said or, when git could not run, not);
+generation dropped, a refusal said or, when git could not run, not, and
+the push and branch transients opened from a buffer with no workspace as
+declared, with no read, no git and nothing said);
 by `VersionControlTest.remoteJobChecks` (a refused push's
 output buffer and echo, a second refusal replacing its text, none for a
 success, a pull refused after its fetch moved `origin/main` reading the
