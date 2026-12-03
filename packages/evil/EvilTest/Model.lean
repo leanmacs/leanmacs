@@ -255,7 +255,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   `gw`'s on the character it was on, on a blank row, on a blank of a row
   with words on that row, in the indent of a later paragraph's first row
   where it was, and in each other class of head position, `g w w` as `gw` over a word, the text
-  width config gives through `EvilApi.textWidth` (`fillDriver`), a join of
+  width config gives through `EvilApi.textWidth` (`fillDriver`), a tab
+  indent counted at the buffer's tab width (`gqap` under a language's), a join of
   short lines, a last line with no line feed, the empty text, a register
   ignored, the give-up on the last line, CRLF line breaks, mixed LF and CRLF
   rows each split at their own line break, and no step of

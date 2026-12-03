@@ -1921,6 +1921,17 @@ def evilFormatChecks : List Check :=
             filledWith (some 0) ("|" ++ long) == atDefault &&
             filledWith none ("|" ++ line) == some ("|" ++ line)) },
     { name :=
+        "g q a p reads the buffer's tab width: a paragraph indented by a tab, 77 characters after it, fills one line of 79 columns under a language whose tab is two columns wide, and breaks before lima under one whose tab is eight"
+      run :=
+        let words := "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo"
+        let fixture := "|\t" ++ words ++ "\nlima zed\n"
+        let filled (tabWidth : Nat) :=
+          (indentEdited fixture "g q a p" { modelJsonIndented with tabWidth := some tabWidth }).map
+            (·.shown)
+        pure <|
+          filled 2 == some ("\t|" ++ words ++ " lima zed\n") &&
+            filled 8 == some ("\t" ++ words ++ "\n\t|lima zed\n") },
+    { name :=
         "g q j joins two short lines into one; a last line with no line feed keeps none; in the empty text g q q changes nothing; a register named before g q is ignored; on the last line 2 g q q gives up"
       run :=
         operatorRows
