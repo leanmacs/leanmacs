@@ -6440,7 +6440,10 @@ with version control as its first user.
     the provider's initial values again; applying them after a read lands
     is left for later.
   A provider named but not registered, or a computed transient that is
-  malformed, is said (`transient-open: <problem>`) and nothing opens.
+  malformed, is said (`transient-open: <problem>`) and nothing opens; a
+  recompute that computes a malformed transient is said
+  (`transient-recompute: <problem>`) and the menu stays as it was, with
+  nothing left waiting.
 - **The arguments travel on the suffix's call.** A suffix's command is
   handed the values chosen as its call's arguments, strings in the order
   the infixes are declared: `--switch` for a switch that is on,
@@ -6551,8 +6554,10 @@ replacement dropping the package's provider, and the contract holding of
 the fake and failing where it must), `TransientApiTest.contractChecks` (a
 transient with a provider opening on its computed rows and initial values,
 one without opening as declared, a read that lands recomputing it, under
-a prompt once the prompt is cancelled, and one that lands after it closed
-doing nothing and saying nothing, over the fake and `transient-menu`),
+a prompt once the prompt is cancelled, one that lands after it closed
+doing nothing and saying nothing, a malformed recompute said with the
+transient kept, and a provider nobody registered said at opening, over the
+fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 and its row count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
@@ -6560,7 +6565,8 @@ toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, a provider's computed rows and initial values, a read that
 lands redrawing and re-placing the float, a recompute held under a prompt
 and run once the prompt is answered or cancelled, an option answered after
-a recompute that moved its row,
+a recompute that moved its row, a malformed recompute leaving the menu and
+its record as they were,
 and remembered values beating the provider's, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding

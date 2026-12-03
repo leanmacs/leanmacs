@@ -27,7 +27,8 @@ checks run on a probe of two groups written here too (`columnsProbe`,
 does not. The provider checks open the probe's provided transient,
 bound to `C-u`, from an origin whose text is `a`, stepped with `fedTo` so
 the provider's read is still pending, then with the read settled
-(`providedFed`, `providedComputed`); `C-g` cancels a prompt. The check of
+(`providedFed`, `providedComputed`); `C-g` cancels a prompt. The malformed
+recompute's check opens the probe's malformed transient, bound to `C-r`. The check of
 an option answered after a recompute that moved its row runs on a probe
 written here (`shiftingProbe`, `shiftingAfter`), whose provider's read puts
 a switch before its option. The test driver's root,
@@ -504,6 +505,33 @@ def commandChecks : List Check :=
               focusedText answered == some (render shifted set (columnsOf answered)) &&
               ran.loop.state.echo == "recorded [--option=b] in 0"
           | none => false },
+    { name :=
+        "a recompute whose provider computes a malformed transient is said and leaves the menu as it was: its text, its float, its keys and the record, the transient as computed before kept; one held under a prompt is said once the prompt is cancelled, and nothing is left waiting"
+      run :=
+        pure <|
+          let said :=
+            s!"{recomputeName}: {TransientApiTest.malformedName}: the key `x` is used twice"
+          match providedFed 640 "C-r - s", providedFed 640 "C-r - o" with
+          | some opened, some asking =>
+            let landed := hostedSettled opened
+            let held := hostedSettled asking
+            let cancelled := pressedThen held "C-g"
+            let float := landed.loop.state.frame.focused
+            opened.pending.any (·.name == TransientApiTest.probeReadName) &&
+              landed.loop.state.echo == said &&
+              floatText landed == floatText opened &&
+              anchorsOf landed == anchorsOf opened &&
+              (landed.loop.state.captureFor? float).map (·.label) ==
+                some TransientApiTest.malformedName &&
+              recordOf landed == recordOf opened &&
+              (recordOf held).open?.map (·.stale) == some true &&
+              cancelled.loop.state.prompt.isNone &&
+              cancelled.loop.state.echo == said &&
+              floatText cancelled == floatText asking &&
+              anchorsOf cancelled == anchorsOf asking &&
+              (recordOf cancelled).open?.map (fun opened => (opened.transient, opened.stale)) ==
+                (recordOf asking).open?.map (fun opened => (opened.transient, false))
+          | _, _ => false },
     { name := "remembered values beat the provider's initial values"
       run :=
         pure <|

@@ -31,8 +31,10 @@ passes):
 - **`transient-recompute`** (`TransientApi.recomputeName`), handed a
   transient's name: when that transient is open, it computes it again in
   the origin, captures the origin's keys for it again, and keeps the values
-  chosen that it still declares (`Chosen.keptFor`); otherwise it does
-  nothing. It recomputes at once, even under a prompt.
+  chosen that it still declares (`Chosen.keptFor`); a malformed result is
+  said, `transient-recompute: <problem>`, and the transient open is kept as
+  it was. Otherwise it does nothing and says nothing. It recomputes at
+  once, even under a prompt.
 - **The values chosen** are kept, with the computed transient, in an
   unscoped store, `transient-fake`, from one key to the next, and start at
   the provider's initial values (`Provided.initial`), or empty, at each
@@ -173,7 +175,8 @@ def fakeOpen (call : Call) : EditorM Unit := do
 
 /-- `transient-recompute`, with a transient's name: when it is open, computes
 it again in the origin, captures the origin's keys for it again and keeps
-the values it still declares (the module docs). -/
+the values it still declares; a malformed result is said (the module
+docs). -/
 def fakeRecompute (call : Call) : EditorM Unit := do
   let some opened := (← editorState).workspaces.getUnscoped fakeStore | return
   let .str name :: _ := call.arguments | return
@@ -181,10 +184,17 @@ def fakeRecompute (call : Call) : EditorM Unit := do
     return
   let some declared ← Extension.named Transient (·.name) name | return
   let .ok target ← opened.origin.target | return
-  let .ok provided ←
-    declared.computeIn
-        { call with
-          target, arguments := [.str name] } | return
+  let provided ←
+    match
+      ←
+        declared.computeIn
+            { call with
+              target, arguments := [.str name] } with
+    | .ok provided =>
+      pure provided
+    | .error problem =>
+      message s!"{recomputeName}: {problem}"
+      return
   if let .ok ()← fakeCapture opened.origin provided.transient then
     Workspace.setUnscoped fakeStore
         (some

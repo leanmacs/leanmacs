@@ -125,7 +125,11 @@ computed from the origin window's state, one without opens as declared,
 a provider's read that lands while it is open recomputes its rows and
 keeps the values chosen, under a prompt asked from it at the latest once
 the prompt is cancelled, and one that lands after it closed does nothing,
-says nothing and leaves a transient opened since as it was. How the menu
+says nothing and leaves a transient opened since as it was; a recompute
+that computes a malformed transient is said
+(`transient-recompute: <problem>`) and keeps the transient open as it was,
+and opening a transient whose provider nobody registered says so
+(`transient-open: <problem>`) and captures nothing. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 

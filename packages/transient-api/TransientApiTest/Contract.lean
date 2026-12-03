@@ -20,8 +20,8 @@ name the interface declares, and its transients behave as consumers rely
 on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 `lean/Editor/Test/Hosted.lean`) over the package, a probe written here and
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
-to the probe's transient, `C-u` to its provided transient, `C-y` to the
-minibuffer's accept and `C-g` to its cancel:
+to the probe's transient, `C-u` to its provided transient, `C-r` to its
+malformed one, `C-y` to the minibuffer's accept and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
    among them;
@@ -56,7 +56,14 @@ minibuffer's accept and `C-g` to its cancel:
 12. `a C-u - s - o`, the provider's read landing while the option's prompt
     is open, then the prompt cancelled with `C-g`: the recomputed
     transient has the suffix `w`, which hands the recorder
-    `--switch --option=a`, the values chosen kept.
+    `--switch --option=a`, the values chosen kept;
+13. `C-r - s`, the provider's read landing and its recompute computing a
+    malformed transient, says `transient-recompute: <problem>` and keeps
+    the transient open as it was: its capture holds and `x` hands the
+    recorder `--switch`;
+14. `transient-open` of a transient naming a provider nobody registered
+    says `transient-open: <name>: no provider named <provider>` and
+    captures nothing.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -67,7 +74,12 @@ minibuffer. It also defines `contract-provided` with its provider
 and `w` once its read (the job `transient-contract-read`, which records in
 `probeReadStore` that it landed and runs `TransientApi.recompute`) has
 landed, and opens with the option set to the origin's text. It registers
-the same provider under `contract-transient`'s name, which names none.
+the same provider under `contract-transient`'s name, which names none. It
+defines `contract-malformed` with a provider (`malformedProvider`) that
+computes the declaration until the read has landed and then a second
+suffix `x`, a malformed transient, and registers `contract-unprovided`,
+which names a provider nobody registers. The read is started with the name
+of the transient it recomputes.
 
 It is a list of sentences, each with whether it holds, as the fixture
 interface package `greeting-api`'s (`tests/packages/greeting-api`).
@@ -142,35 +154,82 @@ def probeProvider : Provider :=
       return {
           transient := probeComputed t landed
           initial := if text.isEmpty then {} else { arguments := #["--option=" ++ text] } }
-    refresh := fun _ => discard <| startJob probeReadName }
+    refresh := fun _ => discard <| startJob probeReadName [.str providedName] }
+
+/-- The name of the probe's malformed transient. -/
+def malformedName : String :=
+  "contract-malformed"
+
+/-- The probe's malformed transient, as declared: `contractTransient` under
+`malformedName`. -/
+def malformedTransient : Transient :=
+  { contractTransient with
+    name := malformedName, title := "Malformed" }
+
+/-- The probe's provider that goes wrong: the declaration until the probe's
+read has landed, then the declaration with a second suffix `x`, a malformed
+transient. Its refresh starts the read. -/
+def malformedProvider : Provider :=
+  { name := "contract-malformed-provider"
+    compute := fun _ t => do
+      if !(← editorState).workspaces.getUnscoped probeReadStore then
+        return { transient := t }
+      return {
+          transient :=
+            { t with
+              groups :=
+                t.groups.push
+                  { title := "Again"
+                    suffixes :=
+                      #[{ key := "x", description := "Again", command := recorderName }] } } }
+    refresh := fun _ => discard <| startJob probeReadName [.str malformedName] }
+
+/-- The name of the probe's transient that names a provider nobody
+registers. -/
+def unprovidedName : String :=
+  "contract-unprovided"
+
+/-- The name of the provider `contract-unprovided` names, which nobody
+registers. -/
+def absentProviderName : String :=
+  "contract-absent"
 
 /-- What the recorder says of `call`: the strings it was handed and the
 window it ran in. -/
 def recorded (call : Call) : String :=
   s!"recorded {(Chosen.ofCall call).arguments.toList} in {call.target.window.id.index}"
 
-/-- The probe: a package that defines `contractTransient`, and
-`providedTransient` with its provider, registers the provider under
-`contractTransient`'s name too, and registers its read, its recorder and
-the test scheme's self-insert. -/
+/-- The probe: a package that defines `contractTransient`, `providedTransient`
+and `malformedTransient` with their providers, registers the provider under
+`contractTransient`'s name too, registers `contract-unprovided`, and
+registers its read, which recomputes the transient it is handed the name
+of, its recorder and the test scheme's self-insert. -/
 def probe : Package :=
   { name := "transient-contract-probe"
     setup := do
       define contractTransient
       define providedTransient (provider := some probeProvider)
+      define malformedTransient (provider := some malformedProvider)
       Extension.add { probeProvider with name := contractName }
-      workJob probeReadName fun _ _ =>
+      Extension.add
+          { contractTransient with
+            name := unprovidedName, provider := some absentProviderName }
+      workJob probeReadName fun arguments _ =>
           pure do
             Workspace.setUnscoped probeReadStore true
-            recompute providedName
+            match arguments with
+            | .str name :: _ =>
+              recompute name
+            | _ =>
+              pure ()
       commandWith recorderName fun call => message (recorded call)
       commandWith (TestScheme.selfInsert "").command Editing.selfInsert }
 
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
-to its provided transient, `C-y` to the minibuffer's accept and `C-g` to its
-cancel. -/
+to its provided transient, `C-r` to its malformed transient, `C-y` to the
+minibuffer's accept and `C-g` to its cancel. -/
 def contractKeys : List (String × Invocation) :=
-  [("C-t", invoke contractName), ("C-u", invoke providedName),
+  [("C-t", invoke contractName), ("C-u", invoke providedName), ("C-r", invoke malformedName),
     ("C-y", invoke Minibuffer.acceptName), ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
@@ -186,6 +245,11 @@ def pressedOn (package : Package) (text : String) : Option TestDriver :=
 /-- Whether a key capture holds for the focused window of `driver`. -/
 def captured (driver : TestDriver) : Bool :=
   (driver.loop.state.captureFor? driver.loop.state.frame.focused).isSome
+
+/-- The label of the key capture that holds for the focused window of
+`driver`, if one does. -/
+def captureLabel (driver : TestDriver) : Option String :=
+  (driver.loop.state.captureFor? driver.loop.state.frame.focused).map (·.label)
 
 /-- Whether, after the keys `text`, the recorder said `said`, the focus is
 on the origin, view 0, and no capture holds. -/
@@ -257,16 +321,14 @@ def contractChecks (package : Package) : List (String × Bool) :=
           let refused := hostedSettled (fedTo otherLanded (presses "y")).1
           let ran := hostedSettled (fedTo otherLanded (presses "x")).1
           let state := landed.loop.state
-          let labelOf (driver : TestDriver) : Option String :=
-            (driver.loop.state.captureFor? driver.loop.state.frame.focused).map (·.label)
           closed.pending.any (·.name == probeReadName) && !captured landed &&
             state.frame.focused == ⟨0⟩ &&
             state.frame.floats.isEmpty &&
             state.echo == closed.loop.state.echo &&
             !state.echo.startsWith recomputeName &&
             other.pending.any (·.name == probeReadName) &&
-            labelOf otherLanded == some contractName &&
-            labelOf refused == some contractName &&
+            captureLabel otherLanded == some contractName &&
+            captureLabel refused == some contractName &&
             !refused.loop.state.echo.startsWith "recorded" &&
             ran.loop.state.echo == "recorded [] in 0" &&
             !captured ran
@@ -283,6 +345,30 @@ def contractChecks (package : Package) : List (String × Bool) :=
             ran.loop.state.echo == "recorded [--switch, --option=a] in 0" &&
             ran.loop.state.frame.focused == ⟨0⟩ &&
             !captured ran
+        | none => false),
+      (s!"`{package.name}`: a provider's recompute that computes a malformed transient is said, as `{recomputeName}`, and keeps the transient open as it was, the values chosen handed to a suffix as its arguments",
+        match contractDriver package with
+        | some driver =>
+          let pending := (fedTo driver (presses "C-r - s")).1
+          let landed := hostedSettled pending
+          let ran := hostedSettled (fedTo landed (presses "x")).1
+          pending.pending.any (·.name == probeReadName) &&
+            landed.loop.state.echo ==
+              s!"{recomputeName}: {malformedName}: the key `x` is used twice" &&
+            captureLabel landed == some malformedName &&
+            ran.loop.state.echo == "recorded [--switch] in 0" &&
+            ran.loop.state.frame.focused == ⟨0⟩ &&
+            !captured ran
+        | none => false),
+      (s!"`{package.name}`: `{openName}` of a transient that names a provider nobody registered says so and captures nothing",
+        match contractDriver package with
+        | some driver =>
+          let ran := hostedRan driver { command := openName, arguments := [.str unprovidedName] }
+          ran.loop.state.echo ==
+              s!"{openName}: {unprovidedName}: no provider named {absentProviderName}" &&
+            !captured ran &&
+            ran.loop.state.frame.floats.isEmpty &&
+            ran.loop.state.frame.focused == ⟨0⟩
         | none => false)]
 
 end TransientApiTest

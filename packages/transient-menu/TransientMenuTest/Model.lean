@@ -24,8 +24,8 @@ interface's probe and contract (`TransientApiTest`).
   provider: opening on the computed rows and initial values, a read landing
   that redraws and re-places the float, a recompute held under a prompt and
   run once the prompt is answered or cancelled, an option answered after a
-  recompute that moved its row, and remembered values beating the
-  provider's;
+  recompute that moved its row, a malformed recompute leaving the menu as
+  it was, and remembered values beating the provider's;
 - `compiledChecks`: the `Package` value, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/
