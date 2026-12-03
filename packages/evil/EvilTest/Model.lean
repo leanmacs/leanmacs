@@ -241,7 +241,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   non-blank lines, a blank-only line emptied, evil's rounding to the unit,
   a tab measured to the next multiple of eight, motions and the brace
   objects, a register ignored, the give-up on the last line, a tab unit,
-  and the pure rules `Evil.indentColumns` and `Evil.shiftedIndent`;
+  and the pure rule `Evil.shiftedIndent` (a tab's columns are the core's
+  `Indent.columnsOf`, pinned by `ModelTest`'s `indentEditChecks`);
 - `evilFillChecks`: the pure rule the format operators refill lines by
   (`Evil.fill`, `Evil/Fill.lean`): lines filled greedily to the width, a
   paragraph's indent kept on every line with a tab measured to the next

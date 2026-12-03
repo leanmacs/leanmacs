@@ -1523,7 +1523,9 @@ names a scheme's key:
   the first non-blank that moves takes a level away, a position inside an
   ignored node adds nothing, and an incomplete node widens a question to
   its start;
-- `indentEditChecks`: levels as edits (`Editor/Indent.lean`), pure: a
+- `indentEditChecks`: levels as edits (`Editor/Indent.lean`), pure: the
+  columns a line's text reaches to, a tab to the next multiple of the tab
+  width (`Indent.columnsOf`, which evil's shift and fill count by), a
   level's whitespace in spaces or tabs, the re-indent's edits, a blank row
   emptied and a kept row left, what a new line gets for each answer, and
   the edit that breaks a line;

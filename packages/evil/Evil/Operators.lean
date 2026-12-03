@@ -295,8 +295,8 @@ blanks, spaces and tabs, become:
   of blanks only is emptied, evil's rule without `preserve-empty`; Vim
   shifts a row of blanks, a recorded departure.
 - **On any other row, `shiftedIndent`**: the blanks' width in columns
-  (`indentColumns`, a tab going to the next multiple of the buffer's tab
-  width, `Target.tabWidth`, the one the display draws it at) rounded to a
+  (the core's `Indent.columnsOf`, a tab going to the next multiple of the
+  buffer's tab width, `Target.tabWidth`, the one the display draws it at) rounded to a
   whole level of the buffer's indent unit (`Target.indentUnit`, the one `=`
   reads) and moved one level, written in the unit: spaces for a unit of
   spaces, tabs for a tab. Rounding is evil's `evil-shift-round`, on by
@@ -723,7 +723,7 @@ written in the unit (`Indent.whitespace`). A tab is `tabWidth` columns. -/
 def shiftedIndent (unit : Language.IndentUnit) (tabWidth : Nat) (leading : String) (right : Bool) :
     String :=
   let width := max 1 (unitColumns tabWidth unit)
-  let columns := indentColumns tabWidth leading
+  let columns := Indent.columnsOf tabWidth leading
   let levels := if right then columns / width + 1 else (columns + width - 1) / width - 1
   Indent.whitespace unit levels
 

@@ -1,4 +1,5 @@
 import Editor.Extension
+import Editor.Indent
 import EvilApi
 
 /-!
@@ -19,9 +20,10 @@ line breaks, and gives back the lines they are filled into.
 - **Words are the paragraph's runs of characters that are not blank**,
   split at spaces, tabs and the line breaks between its lines. They are
   packed greedily, one space between two, so that no line is wider than the
-  width: a line's width is its indent's columns (`indentColumns`, a tab to
-  the next multiple of the buffer's tab width, `Target.tabWidth`) and then
-  one column for each character.
+  width: a line's width is its indent's columns (the core's
+  `Indent.columnsOf`, `Editor/Indent.lean`: a tab to the next multiple of
+  the buffer's tab width, `Target.tabWidth`) and then one column for each
+  character.
   A wide character is not measured as two, a recorded departure. A word
   that does not fit even at a line's start goes on a line of its own and is
   never broken.
@@ -52,14 +54,6 @@ are the two characters Vim's rule for a deletion over lines names. -/
 def blanksOnly (text : String) : Bool :=
   text.all isBlankChar
 
-/-- The width of the leading blanks `leading` in columns: a space is one,
-and a tab goes to the next multiple of `tabWidth` (taken as at least 1), the
-buffer's (`Target.tabWidth`), as the display draws it. -/
-def indentColumns (tabWidth : Nat) (leading : String) : Nat :=
-  let stop := max 1 tabWidth
-  leading.foldl
-    (fun column char => if char == '\t' then column + (stop - column % stop) else column + 1) 0
-
 /-- The words of `line`: its runs of characters that are not blank, in
 order. -/
 def wordsOf (line : String) : List String :=
@@ -77,7 +71,7 @@ its first line's indent, then its words packed greedily, one space between
 two. -/
 def fillParagraph (tabWidth width : Nat) (paragraph : List String) : List String :=
   let indent := String.ofList ((paragraph.headD "").toList.takeWhile isBlankChar)
-  let start := indentColumns tabWidth indent
+  let start := Indent.columnsOf tabWidth indent
   let (lines, current, _) :=
     (paragraph.flatMap wordsOf).foldl
       (fun (lines, current, column) word =>

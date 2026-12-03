@@ -1777,11 +1777,7 @@ def evilShiftChecks : List Check :=
         "a row's new indent is its width in columns, a tab to the next multiple of eight, rounded to the unit and moved one unit, written in the unit"
       run :=
         pure <|
-          Evil.indentColumns 8 "" == 0 && Evil.indentColumns 8 "  " == 2 &&
-            Evil.indentColumns 8 "\t" == 8 &&
-            Evil.indentColumns 8 "  \t" == 8 &&
-            Evil.indentColumns 8 "\t  " == 10 &&
-            Evil.shiftedIndent (.spaces 4) 8 "" true == "    " &&
+          Evil.shiftedIndent (.spaces 4) 8 "" true == "    " &&
             Evil.shiftedIndent (.spaces 4) 8 "" false == "" &&
             Evil.shiftedIndent (.spaces 4) 8 "  " true == "    " &&
             Evil.shiftedIndent (.spaces 4) 8 "  " false == "" &&
@@ -1794,13 +1790,9 @@ def evilShiftChecks : List Check :=
         "a row's new indent counts a tab at the buffer's tab width: at 4 a tab is four columns, so one more level of two spaces after a tab is six spaces, and a tab unit is a level of four columns"
       run :=
         pure <|
-          Evil.indentColumns 4 "\t" == 4 && Evil.indentColumns 4 "  \t" == 4 &&
-            Evil.indentColumns 2 "\t  " == 4 &&
-            Evil.shiftedIndent (.spaces 2) 4 "\t" true == "      " &&
+          Evil.shiftedIndent (.spaces 2) 4 "\t" true == "      " &&
             Evil.shiftedIndent .tab 4 "    " true == "\t\t" &&
             Evil.shiftedIndent .tab 4 "  " false == "" &&
-            Evil.indentColumns 4 "\t " == 5 &&
-            Evil.indentColumns 8 "\t " == 9 &&
             Evil.shiftedIndent .tab 4 "  " true == "\t" &&
             Evil.shiftedIndent .tab 4 "\t  " true == "\t\t" },
     { name :=

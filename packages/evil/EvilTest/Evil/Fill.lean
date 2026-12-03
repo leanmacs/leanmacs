@@ -1,3 +1,4 @@
+import Editor.Indent
 import Evil.Fill
 import EvilTest.Check
 
@@ -14,12 +15,12 @@ namespace EvilTest
 open Editor
 
 /-- Whether every line of `lines` is at most `width` columns wide, an
-indent measured by `Evil.indentColumns` with tabs `tabWidth` columns apart
+indent measured by `Indent.columnsOf` with tabs `tabWidth` columns apart
 (8 unless given) and every other character as one column. -/
 def fitsIn (width : Nat) (lines : List String) (tabWidth : Nat := 8) : Bool :=
   lines.all fun line =>
     let indent := String.ofList (line.toList.takeWhile Evil.isBlankChar)
-    Evil.indentColumns tabWidth indent + (line.length - indent.length) ≤ width
+    Indent.columnsOf tabWidth indent + (line.length - indent.length) ≤ width
 
 /-- The words of `lines`, in order. -/
 def wordsIn (lines : List String) : List String :=
