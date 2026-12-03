@@ -75,11 +75,11 @@ their nodes. -/
 def capturedTexts (text : String) (captures : Array SyntaxTree.Capture) : Array String :=
   captures.map fun capture => String.fromUTF8! (text.toUTF8.extract capture.start capture.stop)
 
-/-- What the indent primitive answers of each row of `text`, whose major
-mode is the shipped Rust one, over the real syntax tree binding: the text,
-the levels, and the texts the run left. Each question waits for its
-snapshot's tree (`settling`). -/
-def rustIndentLevels (table : Snapshots) (texts : RealTexts) (text : TextId) :
+/-- What the indent primitive answers of each row of `text`, entered with a
+language's tree, over the real syntax tree binding: the levels, `none` when
+the run was refused. Each question waits for its snapshot's tree
+(`settling`). -/
+def indentLevelsOf (table : Snapshots) (texts : RealTexts) (text : TextId) :
     IO (Option (Array (Option Nat))) := do
   let real ← RealSyntaxTree.new table.reader
   let levels : EditorM (Except SyntaxTreeError (Array (Option Nat))) := do
@@ -89,20 +89,20 @@ def rustIndentLevels (table : Snapshots) (texts : RealTexts) (text : TextId) :
         settling table real.handle) | return none
   return some answered
 
-/-- The opening level of a Rust text, written with a bar where the line
-opens (`fixture`), entered with the test grammars' Rust tree (`rust`), over
-the real syntax tree binding, with what follows the bar on its row moved to
-the new row when `rest`: `none` when the run was refused. The question
-waits for its snapshot's tree (`settling`). -/
-def rustOpeningLevel (rust : Mode.SyntaxTree) (fixture : String) (rest : Bool) :
-    IO (Option (Except SyntaxTreeError (Option Nat))) := do
-  let offset := ((fixture.splitOn "|").headD "").utf8ByteSize
-  let source := fixture.replace "|" ""
+/-- The opening level of a text, written with `bar` where the line opens
+(`fixture`), entered as `grammar` with the test grammars' tree for it
+(`tree`), over the real syntax tree binding, with what follows the bar on
+its row moved to the new row when `rest`: `none` when the run was refused.
+The question waits for its snapshot's tree (`settling`). -/
+def openingLevelOf (grammar : String) (tree : Mode.SyntaxTree) (bar fixture : String)
+    (rest : Bool) : IO (Option (Except SyntaxTreeError (Option Nat))) := do
+  let offset := ((fixture.splitOn bar).headD "").utf8ByteSize
+  let source := fixture.replace bar ""
   let table ← Snapshots.new
   let real ← RealSyntaxTree.new table.reader
   let asked : EditorM (Except SyntaxTreeError (Option Nat)) := do
     let text ← createText source
-    Highlight.enter "rust" text rust
+    Highlight.enter grammar text tree
     text.openingLevel offset rest
   let (.ok answered, _) ←
     asked.runReal (.over table) (← recorderOf table).handle (syntaxTree :=
@@ -129,18 +129,20 @@ def rustOpeningRows : List (String × Bool × Option Nat) :=
     ("impl A {\n    fn f() {\n        x();|\n    }\n}\n", false, some 2),
     ("fn main() {\n    let s = \"ab|c\";\n}\n", true, none)]
 
-/-- The levels the indent rule must give `source`, a rustfmt-formatted Rust
-text indented four spaces a level, for each of its rows: `none` for the
+/-- The levels the indent rule must give `source`, a conventionally formatted
+text indented `width` spaces a level, for each of its rows: `none` for the
 rows in `kept`, kept as they are, `some` of the leading spaces divided by
-four for every other row with content, and nothing asked of a blank row. -/
-def rustIndentHolds (source : String) (kept : List String) (levels : Array (Option Nat)) : Bool :=
+`width` for every other row with content, and nothing asked of a blank
+row. -/
+def indentHolds (width : Nat) (source : String) (kept : List String) (levels : Array (Option Nat)) :
+    Bool :=
   let lines := (source.splitOn "\n").toArray
   lines.size == levels.size &&
     (lines.zip levels).all fun (line, level) =>
       if kept.contains line then level == none
       else
         if line.trimAscii.isEmpty then true
-        else level == some ((line.toList.takeWhile (· == ' ')).length / 4)
+        else level == some ((line.toList.takeWhile (· == ' ')).length / width)
 
 /-- Rust texts with a bracket the tree did not close, each indented as its
 levels must be: a call's `(` and an array's `[` whose partner is missing,
@@ -152,21 +154,93 @@ def rustUnclosedTexts : List String :=
     "fn a() {\n    let v = [1, 2;\n}\n\nfn b() {\n    x\n}\n", "fn main() {\n    let x = 1;\n",
     "impl A {\n    fn f(&self) {\n        x();\n"]
 
-/-- The indent levels of `source`, entered with the test grammars' Rust tree
-(`rust`), over the real syntax tree binding: `none` when the run was
-refused. The question waits for its snapshot's tree (`settling`). -/
-def rustSourceLevels (rust : Mode.SyntaxTree) (source : String) :
+/-- The indent levels of `source`, entered as `grammar` with the test
+grammars' tree for it (`tree`), over the real syntax tree binding: `none`
+when the run was refused. The question waits for its snapshot's tree
+(`settling`). -/
+def sourceLevels (grammar : String) (tree : Mode.SyntaxTree) (source : String) :
     IO (Option (Array (Option Nat))) := do
   let table ← Snapshots.new
   let real ← RealSyntaxTree.new table.reader
   let entered : EditorM TextId := do
     let text ← createText source
-    Highlight.enter "rust" text rust
+    Highlight.enter grammar text tree
     return text
   let (.ok text, texts) ←
     entered.runReal (.over table) (← recorderOf table).handle (syntaxTree :=
         settling table real.handle) | return none
-  rustIndentLevels table texts text
+  indentLevelsOf table texts text
+
+/-- The edits that re-indent every row of `source`, entered as `grammar`
+with the test grammars' tree for it (`tree`), in `unit`, over the real
+syntax tree binding: `none` when the run was refused, and the refusal as a
+value. The question waits for its snapshot's tree (`settling`). -/
+def reindentEditsOf (grammar : String) (tree : Mode.SyntaxTree) (unit : Language.IndentUnit)
+    (source : String) : IO (Option (Except SyntaxTreeError (Array (Extent × String)))) := do
+  let table ← Snapshots.new
+  let real ← RealSyntaxTree.new table.reader
+  let asked : EditorM (Except SyntaxTreeError (Array (Extent × String))) := do
+    let text ← createText source
+    Highlight.enter grammar text tree
+    text.reindentEdits 0 ((← text.rowCount) - 1) unit
+  let (.ok answered, _) ←
+    asked.runReal (.over table) (← recorderOf table).handle (syntaxTree :=
+        settling table real.handle) | return none
+  return some answered
+
+/-- The rows of the Lean fixture (`tests/syntax/lean/Indent.lean`) inside
+its multi-line strings and block comment, after the first row of each,
+which keep the indentation they have. -/
+def leanIndentKept : List String :=
+  ["  string over two rows\"", "by the rule\"", "       comment -/"]
+
+/-- `source` with its indentation mangled but the order of its rows' widths
+kept, since the Lean grammar's layout is syntax: a row `w` spaces in for
+`w > 0` is `3w + 1` spaces in, a blank row is three spaces, and a row with
+no indentation, a row of `kept` and the last row are as they are. -/
+def mangledLayout (source : String) (kept : List String) : String :=
+  let lines := source.splitOn "\n"
+  let last := lines.length - 1
+  let mangled :=
+    lines.zipIdx.map fun (line, index) =>
+      if index == last || kept.contains line then line
+      else
+        if line.trimAscii.isEmpty then "   "
+        else
+          let width := (line.toList.takeWhile (· == ' ')).length
+          if width == 0 then line else "".pushn ' ' (3 * width + 1) ++ (line.drop width).toString
+  "\n".intercalate mangled
+
+/-- `source` with `edits`, sorted and not overlapping byte extents each
+replaced by its text, applied back to front so each extent is of the
+source. -/
+def spliced (source : String) (edits : Array (Extent × String)) : String :=
+  let bytes := source.toUTF8
+  let replaced :=
+    edits.foldr (init := bytes) fun (extent, replacement) bytes =>
+      bytes.extract 0 extent.start ++ replacement.toUTF8 ++ bytes.extract extent.stop bytes.size
+  String.fromUTF8! replaced
+
+/-- The rows of the opening rule's table over the real Lean grammar: a text
+with a `‸` where a line opens (Lean writes `|` itself), whether what follows
+it moves to the new row (`RET`) or the new row is empty (`o`, `O`), and the
+level. -/
+def leanOpeningRows : List (String × Bool × Option Nat) :=
+  [("def f : Nat := (‸", true, some 1), ("def xs : List Nat := [‸", true, some 1),
+    ("def p : Point := {‸", true, some 1), ("def q : Nat × Nat := ⟨‸", true, some 1),
+    ("def main : IO Unit := do\n  IO.println (‸", true, some 2),
+    ("def main : IO Unit := do\n  let xs := [1,‸", true, some 2),
+    ("def main : IO Unit := do‸", true, some 1), ("theorem t : True := by‸", true, some 1),
+    ("def f (n : Nat) : Nat :=‸", true, some 1),
+    ("def f (n : Nat) : Nat :=\n  if n > 0 then‸", true, some 2),
+    ("def main : IO Unit := do\n  let x :=‸", true, some 2),
+    ("def f (n : Nat) : Nat :=‸\n  n\n", true, some 1),
+    ("def f (n : Nat) : Nat :=\n  match n with‸\n  | 0 => 1\n", true, some 1),
+    ("def f (n : Nat) : Nat :=\n  match n with\n  | _ =>‸\n  | 0 => 1\n", true, some 2),
+    ("def items : List Nat := [‸1, 2]\n", true, some 1),
+    ("def items : List Nat := [1, 2‸]\n", true, some 0),
+    ("def main : IO Unit := do\n  let x := 1‸\n  pure ()\n", false, some 1),
+    ("def s : String := \"ab‸c\"\n", true, none)]
 
 /-- What only the real syntax tree binding shows over the fixtures in
 `fixtures` (`tests/syntax`): the indent levels of a Rust fixture, before
@@ -195,7 +269,7 @@ def syntaxFixtureChecks (grammars : TestGrammars) (fixtures : System.FilePath) :
         let (.ok text, texts) ←
           entered.runReal (.over table) (← recorderOf table).handle (syntaxTree :=
               settling table real.handle) | return false
-        let some before ← rustIndentLevels table texts text | return false
+        let some before ← indentLevelsOf table texts text | return false
         -- A statement wrapped in a new `if` block, formatted.
         let statement := "                let y = x + 1;\n"
         let wrapped :=
@@ -206,19 +280,19 @@ def syntaxFixtureChecks (grammars : TestGrammars) (fixtures : System.FilePath) :
           text.insert offset wrapped
         let (.ok (), texts) ← edit.runReal texts (← recorderOf table).handle | return false
         let edited := source.replace statement wrapped
-        let some after ← rustIndentLevels table texts text | return false
+        let some after ← indentLevelsOf table texts text | return false
         -- The documents are read, so they live to here.
         let read : EditorM String := text.read
         let (.ok now, _) ← read.runReal texts (← recorderOf table).handle | return false
-        return now == edited && rustIndentHolds source kept before &&
-            rustIndentHolds edited kept after },
+        return now == edited && indentHolds 4 source kept before &&
+            indentHolds 4 edited kept after },
     { name :=
         "the opening level of Rust texts at an unclosed bracket counts every bracket the tree did not close, widened to the incomplete node that holds them: closed and unclosed at the text's end, three deep, a match, an if, a call and a vec! opened mid-function, a balanced error elsewhere, o and O on a closing row and in a body, and nothing inside a string"
       run := do
         let rust ← grammars.tree "rust"
         let mut wrong := #[]
         for (fixture, rest, level) in rustOpeningRows do
-          let answered ← rustOpeningLevel rust fixture rest
+          let answered ← openingLevelOf "rust" rust "|" fixture rest
           let said :=
             match answered with
             | some (.ok got) => if got == level then none else some (repr got)
@@ -235,12 +309,61 @@ def syntaxFixtureChecks (grammars : TestGrammars) (fixtures : System.FilePath) :
         let rust ← grammars.tree "rust"
         let mut wrong := #[]
         for source in rustUnclosedTexts do
-          match ← rustSourceLevels rust source with
+          match ← sourceLevels "rust" rust source with
           | some levels =>
-            unless rustIndentHolds source [] levels do
+            unless indentHolds 4 source [] levels do
               wrong := wrong.push s!"{repr source} answered {repr levels}"
           | none =>
             wrong := wrong.push s!"{repr source} was refused"
+        unless wrong.isEmpty do
+          throw (IO.userError ("; ".intercalate wrong.toList))
+        return true },
+    { name := "the Lean indents query names only what the indent rule reads"
+      run := do
+        let some names ← testQueryCaptureNames grammars "lean" .indents | return false
+        return !names.isEmpty && names.all Indent.names.contains },
+    { name :=
+        "the indent levels of the Lean fixture are its own indentation, and the rows inside its multi-line strings and block comment keep theirs"
+      run := do
+        let source ← IO.FS.readFile (fixtures / "lean" / "Indent.lean")
+        let lean ← grammars.tree "lean"
+        match ← sourceLevels "lean" lean source with
+        | some levels =>
+          unless indentHolds 2 source leanIndentKept levels do
+            throw (IO.userError s!"answered {repr levels}")
+          return true
+        | none =>
+          throw (IO.userError "the levels were refused") },
+    { name :=
+        "re-indenting the Lean fixture with its indentation mangled, keeping the order of its widths since Lean's layout is syntax, gives the fixture back, its string and comment rows kept"
+      run := do
+        let source ← IO.FS.readFile (fixtures / "lean" / "Indent.lean")
+        let mangled := mangledLayout source leanIndentKept
+        let lean ← grammars.tree "lean"
+        match ← reindentEditsOf "lean" lean (.spaces 2) mangled with
+        | some (.ok edits) =>
+          let reindented := spliced mangled edits
+          unless reindented == source do
+            throw (IO.userError s!"re-indented to {repr reindented}")
+          return mangled != source
+        | some (.error refusal) =>
+          throw (IO.userError s!"refused: {repr refusal}")
+        | none =>
+          throw (IO.userError "the run was refused") },
+    { name :=
+        "the opening level of Lean texts at an unclosed bracket or an untyped body counts what the tree did not close: a bracket open at the text's end on a declaration's row and inside a do block, a body after :=, do, by and => not typed yet, then and let in an error, inside and after a match, closed brackets and nothing inside a string"
+      run := do
+        let lean ← grammars.tree "lean"
+        let mut wrong := #[]
+        for (fixture, rest, level) in leanOpeningRows do
+          let answered ← openingLevelOf "lean" lean "‸" fixture rest
+          let said :=
+            match answered with
+            | some (.ok got) => if got == level then none else some (repr got)
+            | some (.error refusal) => some (repr refusal)
+            | none => some "nothing"
+          if let some said := said then
+            wrong := wrong.push s!"{repr fixture} (rest {rest}) answered {said}"
         unless wrong.isEmpty do
           throw (IO.userError ("; ".intercalate wrong.toList))
         return true }]

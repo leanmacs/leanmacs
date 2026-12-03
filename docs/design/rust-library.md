@@ -2904,7 +2904,7 @@ wherever it ships one, as phase 2 decided for highlights:
 | `markdown` | ours, the crate's block query changed (below) | the crate's, of the block grammar (a fence's code in the language its info string names, and each `(inline)` node as `markdown_inline`) | none | none | ours, with its rendered injections |
 | `markdown_inline` | ours, the crate's inline query changed (below) | the crate's, of the inline grammar (`html` and `latex`, which the service has not, so nothing) | none | none | ours |
 | `toml` | the crate's | none | none | none | none |
-| `lean` | upstream's, vendored with the grammar | none | none | none | none |
+| `lean` | upstream's, vendored with the grammar | none | none | ours | none |
 
 The rendered queries (`grammars/queries/markdown/rendered.scm`,
 `grammars/queries/markdown_inline/rendered.scm`) are a kind of our own, as
@@ -2952,7 +2952,7 @@ their captures and directives are written for their own editors' rules
 Rust crate does not evaluate and our rules do not read. Drift is guarded
 twice: the contract's `SHIPPED` (every kind a corpus lists compiles), and
 real-only Lean checks that the capture names of Rust's shipped indents and
-text objects are among the names their rules read. A mode's config may
+text objects, and of Lean's indents, are among the names their rules read. A mode's config may
 replace any of the four with a source of its own; an empty source captures
 nothing, which turns that part off. The indents query's `>` is a branch
 only as a generic list's closing angle bracket (`type_arguments`,
@@ -2985,6 +2985,37 @@ widening, and without the widening five of the end-of-text cases were
 wrong. The indents query over a whole 4,153-row Rust file takes 4.3 ms in
 tree-sitter alone, so a new line asks a narrow range and widens only
 inside an error, never the whole text before it.
+
+**Lean's indents** (`task/indents-query-lean`) are this repository's too
+(`packages/languages/grammars/queries/lean/indents.scm`), in the same five
+names. The vendored grammar ships an `indents.scm`, but it captures only
+`@indent.begin`, and under our rule its `(match)` beside `(match_alt)`
+puts every alternative one level too deep, its `(let)` and `(have)` push
+levels onto rows the grammar folds into a `let`'s value, and it marks no
+closing bracket as a branch; it was set aside and used only as a list of
+node kinds. Begin nodes are the declarations, `where` auxiliaries, `fun`,
+`by`, `do`, each `match` alternative, `if`, and the bracketed literals;
+the closing brackets, a `where` and an `else` are branches. Lean's nodes
+end at their last token, and a body not typed yet (`def f : Nat :=`, `do`,
+`by` or `| _ =>` at the text's end) is no `MISSING` node but a zero-width
+`(identifier)` with no error, so a pattern with `#eq?` (applied through
+tree-sitter's text provider, `crates/editor-syntax-treesitter/src/lib.rs`)
+captures the token before it as `@indent.open` and the empty identifier as
+`@indent.incomplete`. The grammar's layout is syntax: its scanner emits
+indent and dedent tokens from each row's width, so the check that
+re-indents the mangled fixture mangles it keeping the order of its widths
+(width `w` becomes `3w + 1`); Rust's mangle, which moves rows to column 0
+or uses a tab, changes the Lean parse. Lean aligns a continued bracket's
+next row to a column; the rule counts levels, so such a row is one level
+in, which lands on the column only for a one-level-wide bracket and space
+(`{ `); an `indent.align` capture would be a rule change. A line opened at
+the text's end inside a body the end closed (`def f : Nat :=\n  g (`)
+is a level short, since the opening rule counts a begin node only when the
+position is strictly inside it; the fix is a rule change, filed as
+`task/indent-opening-at-text-end`. Pinned by `ContractTest`'s checks over
+the fixture `tests/syntax/lean/Indent.lean` (its levels, and the mangled
+fixture re-indented) and its table of Lean opening levels
+(`lean/ContractTest/Editor/SyntaxTree/Real.lean`).
 
 **A new line's level is asked before the break, so the port gains
 nothing.** `RET`, `o` and `O` ask the level of the new row at the position

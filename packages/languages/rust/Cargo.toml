@@ -132,8 +132,9 @@ tree-sitter-toml-ng = { version = "=0.7.0" }
 # Markdown) is not used: under it each doc comment is a Markdown layer, and
 # its inline layers, parsed whole every round, and doc comments already
 # draw as comments (`docs/design/rust-library.md`, "Injections, indentation
-# and text objects, as built"). Its indents, folds and locals queries are
-# not used.
+# and text objects, as built"). Its folds and locals queries are not used,
+# nor its indents query, whose captures are nvim's rule; the repository's
+# own `indents.scm` is shipped instead.
 #
 # Its reparse policy is `incremental`: on 2026-11-17, 6,894 incremental
 # reparses of texts without errors, of random edits to the fixtures under

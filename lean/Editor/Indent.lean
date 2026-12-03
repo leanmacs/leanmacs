@@ -145,6 +145,20 @@ column and a tab up to the next multiple of the buffer's tab width
 - A continuation in an error state (`let x =` with nothing after) is one
   level in where rustfmt would give two.
 - Indentation inside an injected layer is not asked.
+- Lean (`packages/languages/grammars/queries/lean/indents.scm`): a
+  continued bracket's next row is one level in, not under its first
+  argument, since the rule counts levels and has no `indent.align`. A line
+  opened at the text's end inside a body the end closed
+  (`def f : Nat :=` then `  g (`; `fun x =>` or `else` as a body's last
+  row) is a level short: Lean's nodes end at their last token, and the
+  opening rule counts a begin node only when `start < at < stop`
+  (`task/indent-opening-at-text-end`). A bracket left open mid-text
+  (`def a : Nat := (1 +` above another `def`) recovers as an `ERROR` that
+  swallows the next declaration, so its rows count the bracket until `=`
+  runs on code that parses. The forms the vendored grammar parses wrongly
+  (`for x in xs do`, reassignment in `do`, a nested `have ... := by`, a
+  term-mode `let` whose body is on its next row, an application or a `·`
+  bullet continued over rows) give their rows the misparse's levels.
 
 Pinned by `ModelTest.indentRuleChecks` (the rule, pure),
 `ModelTest.indentOpeningChecks` (the opening rule and the widening, pure),
@@ -153,7 +167,11 @@ Pinned by `ModelTest.indentRuleChecks` (the rule, pure),
 models) and, real-only, by `ContractTest`'s checks of the Rust fixture
 `tests/syntax/rust/indent.rs`, whose levels are its own indentation, of
 the levels of Rust texts with unclosed brackets, mid-function and at the
-text's end, and of the opening level of Rust texts at unclosed brackets.
+text's end, and of the opening level of Rust texts at unclosed brackets;
+and of the Lean fixture `tests/syntax/lean/Indent.lean`, whose levels are
+its own indentation and which re-indenting gives back from a mangled
+copy, and of the opening level of Lean texts at unclosed brackets and
+untyped bodies.
 -/
 
 namespace Editor.Indent

@@ -3289,7 +3289,7 @@ library's Rust grammar):
   changed nothing, and is not the last change: a buffer with no syntax
   tree (`indent: this buffer has no syntax tree`), a tree that keeps no
   indents query (`indent: its language has no indents query`, JSON,
-  Markdown, TOML and Lean today), or a text whose last edit's tree is not delivered yet
+  Markdown and TOML today), or a text whose last edit's tree is not delivered yet
   (`indent: the syntax tree is not parsed yet`).
 - **A recorded departure**: Vim's own `=` reads `indentexpr` or `cindent`;
   ours reads the language's indents query, so its levels are the query's.

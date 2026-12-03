@@ -331,7 +331,13 @@ the same list against the model. `syntaxTreeChecks` pins what only the real
 binding shows: that the grammars registered from the directory are listed, a Rust function's name
 captured, a query of one grammar asked of a text parsed with another, and a
 text edited through its document reparsed, its new function's name captured
-once the tree of the edit is delivered. That the text of a file the file
+once the tree of the edit is delivered. `syntaxFixtureChecks` pins the
+shipped indents queries over the fixtures in its first argument: that each
+of Rust's and Lean's names only what the indent rule reads, that the levels
+of each one's fixture (`tests/syntax/rust/indent.rs`,
+`tests/syntax/lean/Indent.lean`) are its own indentation, that re-indenting
+the Lean fixture with its indentation mangled gives it back, and the
+opening levels of Rust and Lean texts at unclosed brackets. That the text of a file the file
 service loaded is of no document is `ffi-test`'s (`FfiTest.syntaxChecks`).
 
 `markdownCaseChecks` (`ContractTest/Editor/Markdown/Cases.lean`) holds the
