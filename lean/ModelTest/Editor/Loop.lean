@@ -7746,7 +7746,7 @@ def atPointLoopChecks : List Check :=
               (state.atPoint.bind (·.documented)).isNone &&
               (chosen.model.display.scenes.back?.map (·.views.size)) == some 2 },
     { name :=
-        "a documentation's extent is its widest line, its padding on both sides, and the rows its text takes wrapped at that width: capped, a line wraps and takes more rows; an area that does not hold the text's end gives its own rows"
+        "a documentation's extent is its widest line, its padding on both sides, the same wherever the area is placed, and the rows its text takes wrapped at that width: a line wider than the area is the area's width, on the rows it wraps onto; capped, a line wraps and takes more rows; an area that does not hold the text's end gives its own rows"
       run :=
         pure <|
           let heights : Display.Heights := { text := 16, status := 16, message := 16 }
@@ -7757,6 +7757,12 @@ def atPointLoopChecks : List Check :=
             (program.runModel (EditorModel.over { advance := 8, lineHeight := 16 })).1.toOption
           let area : Rect := { x := 0, y := 0, width := 640, height := 480 }
           extent "ab\nabcd" area 320 == some (4 * 8 + 2 * 2, 2) &&
+            extent "ab\nabcd"
+                { area with
+                  x := 100, y := 50 }
+                320 ==
+              some (4 * 8 + 2 * 2, 2) &&
+            extent "abcdefgh" { area with width := 40 } 320 == some (40, 2) &&
             extent "ab\nabcd" area 20 == some (20, 3) &&
             extent "ab\nabcd" { area with height := 16 } 320 == some (4 * 8 + 2 * 2, 1) &&
             extent "ab\nabcd"
