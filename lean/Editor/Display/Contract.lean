@@ -42,8 +42,9 @@ stays the display pipeline's. A carriage return before a line feed is part
 of the break.
 
 A character of a property is one cell wide, but for a tab, which reaches to
-the next multiple of eight cells from its line's start: the default tab
-width, named here until a view has a setting for it. No property has a
+the next multiple of the query's tab width from its line's start: eight
+cells, the library's default, for a query that names none, and two or four
+for the properties that name those. No property has a
 character that a font draws wide. How wide a character is drawn is the
 shaper's, and the fake shaper a runner uses makes every glyph one cell, so
 what is wide, and how wide, is left open. No property has a tab or a wide
@@ -407,6 +408,28 @@ def properties (cells : Display.Cells) : List Property :=
           return moved.position
         return (← move 2 1) == 12 && (← move 8 (-1)) == 1 && (← move 11 (-1)) == 1 &&
             (← move 12 (-1)) == 2 },
+    { name :=
+        "a query that names a tab width of 2 lays a tab to the next multiple of two cells: the character after a tab at a line's start is two cells in, and a move that aims inside the tab lands on the tab"
+      texts := #["\tb\n0123456789"]
+      holds := fun snapshots => do
+        let move (position : Nat) (lines : Int) : DisplayM Display.Moved :=
+          Display.linesFrom
+            { snapshot := nth snapshots 0, width := 20 * cells.advance, position, lines
+              goal := none, tabWidth := 2 }
+        return (← move 1 1).position == 5 && (← move 1 0).goal == 2 * cells.advance &&
+            (← move 4 (-1)).position == 0 &&
+            (← move 5 (-1)).position == 1 },
+    { name :=
+        "a query that names a tab width of 4 lays a tab to the next multiple of four cells: the character after a tab at a line's start is four cells in, and a move that aims inside the tab lands on the tab"
+      texts := #["\tb\n0123456789"]
+      holds := fun snapshots => do
+        let move (position : Nat) (lines : Int) : DisplayM Display.Moved :=
+          Display.linesFrom
+            { snapshot := nth snapshots 0, width := 20 * cells.advance, position, lines
+              goal := none, tabWidth := 4 }
+        return (← move 1 1).position == 7 && (← move 1 0).goal == 4 * cells.advance &&
+            (← move 6 (-1)).position == 0 &&
+            (← move 7 (-1)).position == 1 },
     { name :=
         "a padded question is the unpadded question of the smaller area: at the scale 1 a runner lays out at, a view padded a cell across and a row down shows the rows of a view two cells narrower and two rows shorter, one also padded a row at the top the rows of one three rows shorter, and a move padded a cell across goes as in a view two cells narrower"
       texts := #["abcdefghijkl\nmn\nop\nqr"]

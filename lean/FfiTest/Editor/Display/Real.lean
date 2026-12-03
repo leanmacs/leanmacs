@@ -147,22 +147,22 @@ def sceneChecks (_ : Unit) : List Check :=
             0, 0, 0, 3]
         -- No snapshot; its scroll marker; no selection; a block cursor; no
         -- status field and no status face; padded 8 across, 4 down and 28
-        -- at the top, with no gutter; no block, no mark, no stop, no fold
-        -- and no indent.
+        -- at the top, with no gutter; a tab width of 8, the default; no
+        -- block, no mark, no stop, no fold and no indent.
         let first : Array UInt64 :=
-          #[1, 0, 0, 32, 48, 0, 0, 1, anchor, 0, 0, 2, 0, 0, 0, 0, 8, 4, 28, 0, 0, 0, 0, 0, 0]
+          #[1, 0, 0, 32, 48, 0, 0, 1, anchor, 0, 0, 2, 0, 0, 0, 0, 8, 4, 28, 0, 8, 0, 0, 0, 0, 0]
         -- The first handle; its scroll marker and its selection; a bar
         -- cursor; a decoration; a left status field with no padding and a
-        -- right one padded 4; a status face; and no block, no mark, no
-        -- stop, no fold and no indent.
+        -- right one padded 4; a status face; a tab width of 8; and no
+        -- block, no mark, no stop, no fold and no indent.
         let second : Array UInt64 :=
           #[2, 0, 48, 32, 48, 1, 0, 1, anchor, 1, selection, 1, 2, 1, 0, 2, 2, 2, 6, 4, 0, 0, 3, 3,
-            1, 4, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            1, 4, 1, 3, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0]
         -- The second handle; no scroll marker and no selection; an
-        -- underline cursor; no block, no mark, no stop, no fold and no
-        -- indent.
+        -- underline cursor; a tab width of 8; no block, no mark, no stop,
+        -- no fold and no indent.
         let third : Array UInt64 :=
-          #[3, 0, 96, 32, 48, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+          #[3, 0, 96, 32, 48, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0]
         -- One divider: its rectangle and its face's length.
         let dividers : Array UInt64 := #[1, 0, 46, 32, 2, 4]
         -- No faces: as last published.

@@ -372,6 +372,10 @@ structure View where
   the range its decorations are read over (`Loop.indentsOf`). None by
   default. -/
   indents : Array WrapIndent := #[]
+  /-- The columns a tab of its text reaches to: its buffer's resolved tab
+  width (`Language.Indentation`, `Editor/Language/IndentUnit.lean`), which
+  the loop hands it (`Loop.views`). 8, the library's default, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 /-- A divider: a strip of the frame between two tiled views, filled in the

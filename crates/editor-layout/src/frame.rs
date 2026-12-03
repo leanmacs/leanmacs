@@ -845,7 +845,8 @@ impl<S: Shaper> Layout<S> {
             if let Some(text) = &view.text {
                 let (_, last) = self.last_frame(view, &text.snapshot);
                 let width = self.text_width(view.rect.width as f32, view.padding);
-                state(&mut self.texts, text, self.tab_width, Some(width)).sources = Some(last);
+                state(&mut self.texts, text, view.tab_width.get(), Some(width)).sources =
+                    Some(last);
             }
             views.push(laid);
         }
@@ -1271,7 +1272,12 @@ impl<S: Shaper> Layout<S> {
         sources.push(selection_source);
         let (styles, shaper, base) = (&self.styles, &self.shaper, self.base);
         let fonts = |bytes: Range<usize>| fonts_of(&sources, snapshot, bytes, styles, shaper, base);
-        let mut held = state(&mut self.texts, text, self.tab_width, Some(text_width));
+        let mut held = state(
+            &mut self.texts,
+            text,
+            view.tab_width.get(),
+            Some(text_width),
+        );
         let state = &mut *held;
         let mut seen: HashMap<(usize, usize), Outcome> = HashMap::new();
         let mut walker = Walker {
@@ -1292,7 +1298,6 @@ impl<S: Shaper> Layout<S> {
             shaper,
             styles,
             base,
-            tab_width: self.tab_width,
             width: text_width,
             counters: &mut self.counters,
         };
@@ -1839,6 +1844,7 @@ mod tests {
             stops: vec![],
             folds: vec![],
             indents: vec![],
+            tab_width: crate::tabs::TabWidth::default(),
         }
     }
 

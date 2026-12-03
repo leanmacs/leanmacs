@@ -154,6 +154,7 @@ fn queries_at(scale: f32) {
     let around = Around {
         blocks: &[],
         folds: &folds,
+        ..Around::default()
     };
     let (width, height) = (400.0 * scale, 160.0 * scale);
     let rows = layout

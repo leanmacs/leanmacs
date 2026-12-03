@@ -247,6 +247,9 @@ structure RowsQuery where
   /-- The view's folds: each shows its covered lines as one row (the module
   docs, "Folds"). None by default. -/
   folds : Array Fold := #[]
+  /-- The columns a tab reaches to: the view's (`View.tabWidth`). The
+  library's default, 8, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 /-- Where a position goes when it moves some visual lines. -/
@@ -272,6 +275,9 @@ structure MoveQuery where
   /-- The view's folds, as `RowsQuery.folds`: a fold is one row to a move,
   and a move that lands on it goes to its start. -/
   folds : Array Fold := #[]
+  /-- The columns a tab reaches to: the view's (`View.tabWidth`). The
+  library's default, 8, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 /-- Where a move went. -/
@@ -304,6 +310,9 @@ structure SpotQuery where
   drawn at its placeholder's x 0, and one below a fold is higher by the rows
   it hides. -/
   folds : Array Fold := #[]
+  /-- The columns a tab reaches to: the view's (`View.tabWidth`). The
+  library's default, 8, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 /-- Where a position is drawn in a view, in whole pixels from the view's
@@ -350,12 +359,16 @@ structure HitQuery where
   /-- The view's folds, as `SpotQuery.folds`: a point on a placeholder
   answers its fold's start. -/
   folds : Array Fold := #[]
+  /-- The columns a tab reaches to: the view's (`View.tabWidth`). The
+  library's default, 8, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 /-- How wide a run is (`Display.measure`). -/
 structure MeasureQuery where
   /-- The run: up to its first line feed, its tabs reaching to the next
-  multiple of eight cells from its start. -/
+  multiple of eight cells from its start, the library's default tab width,
+  whatever a view's is. -/
   text : String
   /-- Spans of `text` drawn in a face, its offsets bytes of `text`: the
   run's faces, over the default face. None by default. -/

@@ -21,8 +21,9 @@ command loop fills from the text model when it runs both ports together.
 
 - The text is split into lines at each line feed; a carriage return before
   a line feed is part of the break. A cell is `advance` pixels across.
-- A tab takes the cells up to the next multiple of 8 (`tabStop`), counted
-  from its line's start. A wide character takes two cells; which are wide is
+- A tab takes the cells up to the next multiple of the query's tab width
+  (`RowsQuery.tabWidth` and the others', the view's, 8 by default), counted
+  from its line's start; a width of 0 is taken as 1. A wide character takes two cells; which are wide is
   the model's own list of blocks (`isWide`), not Unicode's table, and an
   emoji is not in it. Every other character, a carriage return alone
   included, is one cell.
@@ -57,7 +58,8 @@ command loop fills from the text model when it runs both ports together.
   `height - 2 * down - top` tall, each at 0 at least. A spot's x has
   `across + gutter` added back.
 - A run measures the cells of its first line, placed as a line's are (a
-  tab to the next tab stop, a wide character two cells), times `advance`:
+  tab to the next multiple of 8, the library's default tab width, a wide
+  character two cells), times `advance`:
   its faces are not looked at, since every face is one cell here, and it
   is in points, which at scale 1 are pixels.
 - A wrap indent (`WrapIndent`, `Editor/Scene.lean`) covers the lines that
@@ -129,10 +131,6 @@ def scenes (model : DisplayModel) : Array Scene :=
 def text? (model : DisplayModel) (snapshot : SnapshotId) : Option String :=
   (model.texts.find? (·.1 == snapshot)).map (·.2)
 
-/-- The cells a tab stop is from the one before it. -/
-def tabStop : Nat :=
-  8
-
 /-- Whether `char` is two cells across: the model's own list of blocks of
 East Asian characters, not Unicode's table of widths. -/
 def isWide (char : Char) : Bool :=
@@ -145,10 +143,11 @@ def isWide (char : Char) : Bool :=
     (0xFFE0 ≤ code && code ≤ 0xFFE6)
 
 /-- How many cells `char` takes when its first is `cell` cells from its
-line's start: a tab up to the next tab stop, a wide character two, any other
-one. -/
-def span (char : Char) (cell : Nat) : Nat :=
-  if char == '\t' then tabStop - cell % tabStop else if isWide char then 2 else 1
+line's start: a tab up to the next multiple of `tabWidth` (taken as at least
+1), a wide character two, any other one. -/
+def span (tabWidth : Nat) (char : Char) (cell : Nat) : Nat :=
+  let stop := max 1 tabWidth
+  if char == '\t' then stop - cell % stop else if isWide char then 2 else 1
 
 /-- A character of a line as the model places it. -/
 structure Placed where
@@ -192,22 +191,22 @@ structure Laid where
   deriving Inhabited
 
 /-- The lines of a text whose characters, from the byte offset `offset`, are
-`chars`, added to `lines`, the next character's first cell being `cell`: for
+`chars`, added to `lines`, its tabs reaching to multiples of `tabWidth`, the next character's first cell being `cell`: for
 each line, its characters as placed, the offset where they stop, and the
 offset after its line break (its stop, for the last line). A carriage return
 before a line feed is part of the break; any other character is one of the
 line's. -/
-def splitLines :
+def splitLines (tabWidth : Nat) :
     List Char →
       Nat → Nat → Array Placed → Array (Array Placed × Nat × Nat) → Array (Array Placed × Nat × Nat)
   | [], offset, _, line, lines => lines.push (line, offset, offset)
   | '\r' :: '\n' :: rest, offset, _, line, lines =>
-    splitLines rest (offset + 2) 0 #[] (lines.push (line, offset, offset + 2))
+    splitLines tabWidth rest (offset + 2) 0 #[] (lines.push (line, offset, offset + 2))
   | '\n' :: rest, offset, _, line, lines =>
-    splitLines rest (offset + 1) 0 #[] (lines.push (line, offset, offset + 1))
+    splitLines tabWidth rest (offset + 1) 0 #[] (lines.push (line, offset, offset + 1))
   | char :: rest, offset, cell, line, lines =>
-    let width := span char cell
-    splitLines rest (offset + char.utf8Size) (cell + width)
+    let width := span tabWidth char cell
+    splitLines tabWidth rest (offset + char.utf8Size) (cell + width)
       (line.push { offset, cell, span := width }) lines
 
 /-- How many cells a row of a view `width` pixels wide holds: as many whole
@@ -273,10 +272,10 @@ given the line's index, its characters as placed, the offset where it
 starts and the offset where its characters stop. A character is of the row
 its first cell is in; an empty line takes one empty row, at its geometry's
 first x. -/
-def layoutWith (text : String) (geometry : Nat → Array Placed → Nat → Nat → Geometry) :
-    Array Laid :=
+def layoutWith (text : String) (geometry : Nat → Array Placed → Nat → Nat → Geometry)
+    (tabWidth : Nat := 8) : Array Laid :=
   Id.run do
-    let lines := splitLines text.toList 0 0 #[] #[]
+    let lines := splitLines tabWidth text.toList 0 0 #[] #[]
     let mut laid := #[]
     let mut lineStart := 0
     for index in [0:lines.size] do
@@ -300,9 +299,9 @@ def layoutWith (text : String) (geometry : Nat → Array Placed → Nat → Nat 
     return laid
 
 /-- The layout rule with no wrap indent: `text` in rows of `columns`
-cells. -/
-def layout (text : String) (columns : Nat) : Array Laid :=
-  layoutWith text fun _ _ _ _ => Geometry.plain columns
+cells, its tabs reaching to multiples of `tabWidth`. -/
+def layout (text : String) (columns : Nat) (tabWidth : Nat := 8) : Array Laid :=
+  layoutWith text (fun _ _ _ _ => Geometry.plain columns) tabWidth
 
 /-- The line of `text` that holds the byte offset `offset`: the line feeds
 before it, an offset past the end being the end. An offset inside a
@@ -419,21 +418,24 @@ def rowOf (laid : Array Laid) (offset : Nat) : Nat :=
   (laid.findIdx? fun row => row.row.start <= offset && offset < row.upTo).getD 0
 
 /-- The text of `snapshot`, laid out for a view `width` pixels wide under
-the wrap indents of the last scene published (`indentsOf`), with `folds`
-collapsed, with the position `offset` checked: refused with
-`noSuchSnapshot` or `badPosition`. -/
+the wrap indents of the last scene published (`indentsOf`), its tabs
+reaching to multiples of `tabWidth`, with `folds` collapsed, with the
+position `offset` checked: refused with `noSuchSnapshot` or
+`badPosition`. -/
 def laidOut (model : DisplayModel) (snapshot : SnapshotId) (width offset : Nat)
-    (folds : Array Fold := #[]) : Except DisplayError (Array Laid) := do
+    (folds : Array Fold := #[]) (tabWidth : Nat := 8) : Except DisplayError (Array Laid) := do
   let some text := model.text? snapshot | throw .noSuchSnapshot
   unless isPosition text offset do
     throw .badPosition
   let indents := model.indentsOf snapshot
   let plain := Geometry.plain (columns model.cells width)
   let laid :=
-    layoutWith text fun line chars lineStart stop =>
-      match indentOf text indents line with
-      | some indent => indentGeometry model.cells width indent chars lineStart stop
-      | none => plain
+    layoutWith text
+      (fun line chars lineStart stop =>
+        match indentOf text indents line with
+        | some indent => indentGeometry model.cells width indent chars lineStart stop
+        | none => plain)
+      tabWidth
   return collapse laid (foldLines text folds)
 
 /-- How many rows of a view `columns` cells wide the blocks of `blocks`
@@ -474,9 +476,9 @@ def shownFrom (laid : Array Laid) (first capacity : Nat) (above : Laid → Nat) 
 that holds the anchor, as many as fit its height with its blocks, fewer at
 the end of the text; the view less its padding, as points at scale 1. -/
 def shownRows (model : DisplayModel) (snapshot : SnapshotId) (width height anchor : Nat)
-    (blocks : Array Block) (folds : Array Fold := #[]) :
+    (blocks : Array Block) (folds : Array Fold := #[]) (tabWidth : Nat := 8) :
     Except DisplayError (Array Laid × Array (Nat × Nat)) := do
-  let laid ← model.laidOut snapshot width anchor folds
+  let laid ← model.laidOut snapshot width anchor folds tabWidth
   let text := (model.text? snapshot).getD ""
   let columns := columns model.cells width
   let shown :=
@@ -492,7 +494,7 @@ def rows (model : DisplayModel) (query : Display.RowsQuery) :
   let width := query.width - 2 * query.padding.across - query.padding.gutter
   let height := query.height - 2 * query.padding.down - query.padding.top
   let (laid, shown) ←
-    model.shownRows query.snapshot width height query.anchor query.blocks query.folds
+    model.shownRows query.snapshot width height query.anchor query.blocks query.folds query.tabWidth
   return shown.map fun (index, _) => laid[index]!.row
 
 /-- The position at the cell `aimed` of `row`, counted from its first cell:
@@ -518,7 +520,7 @@ def move (model : DisplayModel) (query : Display.MoveQuery) : Except DisplayErro
   do
   let laid ←
     model.laidOut query.snapshot (query.width - 2 * query.across - query.gutter) query.position
-        query.folds
+        query.folds query.tabWidth
   let here := rowOf laid query.position
   let held := laid[here]!
   let own := held.firsts[(held.chars.filter (· < query.position)).size]?.getD held.reach
@@ -539,7 +541,7 @@ def spot (model : DisplayModel) (query : Display.SpotQuery) :
   let width := query.width - 2 * query.padding.across - query.padding.gutter
   let height := query.height - 2 * query.padding.down - query.padding.top
   let (laid, shown) ←
-    model.shownRows query.snapshot width height query.anchor query.blocks query.folds
+    model.shownRows query.snapshot width height query.anchor query.blocks query.folds query.tabWidth
   discard <| model.laidOut query.snapshot width query.position
   let here := rowOf laid query.position
   let some place := shown.findIdx? (·.1 == here) | return none
@@ -565,7 +567,7 @@ def hit (model : DisplayModel) (query : Display.HitQuery) : Except DisplayError 
   let width := query.width - 2 * query.padding.across - query.padding.gutter
   let height := query.height - 2 * query.padding.down - query.padding.top
   let (laid, shown) ←
-    model.shownRows query.snapshot width height query.anchor query.blocks query.folds
+    model.shownRows query.snapshot width height query.anchor query.blocks query.folds query.tabWidth
   let some last := shown.back? | return query.anchor
   let down := query.y - query.padding.down - query.padding.top
   let (_, under) :=
@@ -583,7 +585,7 @@ def hit (model : DisplayModel) (query : Display.HitQuery) : Except DisplayError 
 /-- How wide a run is ("The layout rule"): the cells of its first line
 times `advance`. -/
 def measure (cells : Display.Cells) (query : Display.MeasureQuery) : Nat :=
-  let first := (splitLines query.text.toList 0 0 #[] #[])[0]?.map (·.1) |>.getD #[]
+  let first := (splitLines 8 query.text.toList 0 0 #[] #[])[0]?.map (·.1) |>.getD #[]
   ((first.back?.map fun last => last.cell + last.span).getD 0) * cells.advance
 
 /-- Answers `request`: a scene is recorded, a request of the window is

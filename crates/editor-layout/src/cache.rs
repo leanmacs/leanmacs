@@ -226,7 +226,8 @@ impl<L: ShapedLine> TextState<L> {
 ///   snapshot's, pulled through `text.changes`;
 /// - rebuilt from the snapshot when that patch cannot be had (the log has
 ///   forgotten it, the text is gone, or it does not reach the snapshot's
-///   revision);
+///   revision), or when what is kept was laid out at another tab width
+///   than `tab_width`;
 /// - a scratch state for a snapshot older than what is kept.
 pub(crate) fn state<'a, L: ShapedLine>(
     texts: &'a mut Texts<L>,
@@ -239,6 +240,9 @@ pub(crate) fn state<'a, L: ShapedLine>(
     let state = texts
         .entry(text.key)
         .or_insert_with(|| TextState::fresh(snapshot, tab_width, width));
+    if state.wrap.tabs().tab_width() != tab_width {
+        *state = TextState::fresh(snapshot, tab_width, width);
+    }
     let kept = state.wrap.tabs().buffer().revision();
     if kept > revision {
         return Held::Scratch(Box::new(TextState::fresh(snapshot, tab_width, width)));

@@ -49,6 +49,7 @@ use editor_layout::scene::{
 };
 use editor_layout::shaper::fake::CellShaper;
 use editor_layout::shaper::{Slant, Weight};
+use editor_layout::tabs::TabWidth;
 use editor_text::{Selection, SelectionRange, Text};
 
 /// Text A of the fixture.
@@ -197,6 +198,7 @@ fn scene() -> Scene {
                 stops: vec![],
                 folds: vec![],
                 indents: vec![],
+                tab_width: TabWidth::default(),
             },
             View {
                 id: ViewId(2),
@@ -222,6 +224,7 @@ fn scene() -> Scene {
                 stops: vec![],
                 folds: vec![],
                 indents: vec![],
+                tab_width: TabWidth::default(),
             },
         ],
         focused: Some(ViewId(1)),

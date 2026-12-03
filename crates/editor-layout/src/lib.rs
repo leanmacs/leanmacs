@@ -185,8 +185,6 @@ fn pixels(points: u32, scale: f32) -> f32 {
 pub struct Layout<S: Shaper> {
     /// The shaper.
     shaper: S,
-    /// The tab width, in columns.
-    tab_width: usize,
     /// The faces: the definitions of the last scene that carried any, and
     /// what each stack of them comes to.
     styles: Styles,
@@ -204,15 +202,15 @@ pub struct Layout<S: Shaper> {
 }
 
 impl<S: Shaper> Layout<S> {
-    /// A layout measuring with `shaper`, with tabs [`DEFAULT_TAB_WIDTH`]
-    /// columns wide and no face defined.
+    /// A layout measuring with `shaper`, with no face defined. Each view
+    /// and each query names its own tab width
+    /// ([`View::tab_width`](scene::View::tab_width), [`Around::tab_width`]).
     pub fn new(shaper: S) -> Self {
         let mut styles = Styles::default();
         styles.intern(SELECTION_FACE);
         let base = styles.style(&shaper, &[]).font;
         Self {
             shaper,
-            tab_width: DEFAULT_TAB_WIDTH,
             styles,
             base,
             counters: Counters::default(),
@@ -420,6 +418,7 @@ impl<S: Shaper> Layout<S> {
         let folds = Around {
             blocks: &[],
             folds: around.folds,
+            tab_width: around.tab_width,
         };
         self.query(text, width, folds, |walker, _| {
             walker.lines_from(position, lines, goal)
@@ -595,7 +594,7 @@ impl<S: Shaper> Layout<S> {
             &self.shaper,
             self.base,
         );
-        let expanded = expand(run, self.tab_width);
+        let expanded = expand(run, DEFAULT_TAB_WIDTH);
         let runs = font_runs(&expanded, run.len(), &fonts, self.base);
         let shaped = self.shaper.shape(&ShapeInput {
             text: expanded.text().to_owned(),
@@ -658,7 +657,7 @@ impl<S: Shaper> Layout<S> {
         let mut view_folds = ViewFolds::new(around.folds, &mut self.styles);
         let folds = FoldSnapshot::new(&text.snapshot, around.folds);
         let scale = self.scale();
-        let mut state = state(&mut self.texts, text, self.tab_width, Some(width));
+        let mut state = state(&mut self.texts, text, around.tab_width.get(), Some(width));
         let state = &mut *state;
         // Lowest layer first: the text's own spans, the decorations, then
         // the selections.
@@ -691,7 +690,6 @@ impl<S: Shaper> Layout<S> {
             shaper,
             styles,
             base,
-            tab_width: self.tab_width,
             width,
             counters: &mut self.counters,
         };
