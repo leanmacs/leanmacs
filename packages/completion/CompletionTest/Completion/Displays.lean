@@ -283,6 +283,27 @@ def corfuDisplayChecks : List Check :=
             stops.map (·.offset) == #[16, 39 + 13, 73 + 6] &&
             stops.all (·.x == (stops[0]?.map (·.x)).getD 0) },
     { name :=
+        "a corfu row whose kind and annotation hold line feeds shows a space for each, its decorations and aligned offset over the one-line row, its align-to stops at the flattened offsets, and the sheet's text one line per row"
+      run :=
+        pure <|
+          let sheet :=
+            corfuSheet
+              {
+                listed :=
+                  #[listedOf "foo" (kind := some "fun\nction") (annotation := some "(x : α)\n→ β"),
+                    listedOf "bar" (annotation := some "b\nc")] }
+          let at' (start stop : Nat) (face : FaceName) : Decoration := { start, stop, face }
+          rowTexts sheet == #["fun ction foo  (x : α) → β", "bar  b c"] &&
+            sheet.rows.map (·.alignAt) == #[some 15, some 5] &&
+            sheet.rows.map (·.decorations) ==
+              #[#[at' 0 30 Completion.Displays.corfuCandidateFace,
+                  at' 0 9 Completion.Displays.corfuKindFace,
+                  at' 15 30 Completion.Displays.corfuAnnotationFace],
+                #[at' 0 8 Completion.Displays.corfuCandidateFace,
+                  at' 5 8 Completion.Displays.corfuAnnotationFace]] &&
+            (sheet.alignStops #[100, 40]).map (·.offset) == #[15, 31 + 5] &&
+            (sheet.text.splitOn "\n").length == sheet.rows.size },
+    { name :=
         "a corfu row whose candidate has no kind and no annotation shows its text alone, with no aligned offset, in the row face with its matched range"
       run :=
         pure <|

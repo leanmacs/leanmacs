@@ -18,9 +18,9 @@ display.
 Each property runs over a table of what a display is shown (`showings`):
 listings of 0, 1, 4, 15 and 30 candidates, of texts with a character of
 two bytes among them, some with a label, some with an annotation, some
-with a kind, in two groups, with nothing chosen and with the first, a middle and the last
-chosen, and with the window last started at 0, the middle, the last and
-past the end.
+with a kind, each annotation and kind holding a line feed, in two groups,
+with nothing chosen and with the first, a middle and the last chosen, and
+with the window last started at 0, the middle, the last and past the end.
 
 - **The decorations** (`decorations`): each decoration of a row is not
   empty and lies within the row's text, both ends on character boundaries.
@@ -56,7 +56,8 @@ def texts : Array String :=
   #["w", "édit", "wq", "rewrite", "xé"]
 
 /-- The `index`th candidate of the table: a text of `texts`, a label on
-every third, an annotation on every other, a kind on every fourth, in group `a` for the first half
+every third, an annotation on every other, a kind on every fourth (each
+annotation and kind holding a line feed), in group `a` for the first half
 of `count` and `b` for the rest, and its first character's bytes matched. -/
 def listedAt (count index : Nat) : Listed :=
   let text := (texts[index % texts.size]?).getD "w"
@@ -64,8 +65,8 @@ def listedAt (count index : Nat) : Listed :=
   { candidate :=
       { text
         label := if index % 3 == 2 then some s!"label {index}" else none
-        annotation := if index % 2 == 1 then some s!"note é{index}" else none
-        kind := if index % 4 == 3 then some "function" else none
+        annotation := if index % 2 == 1 then some s!"note\né{index}" else none
+        kind := if index % 4 == 3 then some "func\ntion" else none
         group := some (if 2 * index < count then "a" else "b") }
     ranges := if first == 0 then #[] else #[⟨0, first⟩] }
 
