@@ -148,8 +148,9 @@ global `words`, and it answers none where no started session follows the
 buffer (`Lsp/Completion/Listed.lean`). Its region is completed from the
 source `lsp`, whose job `lsp-complete` hands its order to the editor thread
 (`hand`): with the session at point still at the order's generation, the
-buffer's document is synced, the cursor's position read against the
-snapshot just sent, the ask kept with a fresh ticket (`Lsp/Completion.lean`)
+buffer's document is synced, the cursor's position and the session's own
+region, from its start up to the cursor, read against the snapshot just
+sent, the ask kept with a fresh ticket (`Lsp/Completion.lean`)
 and the order `complete` queued, so `lsp-send` asks it after every change
 before it. With no started session holding the document, or a position the
 text port refuses, the source is answered with nothing. `lsp-events` hands
@@ -754,25 +755,24 @@ def hoverCommand (call : Call) : EditorM Unit := do
   let record ← hoverOrder synced started target
   keep was (was.put (← flush record))
 
-/-- `record`, synced, with the completion of `order` at the cursor of
-`session`'s window queued and kept asked (`Lsp/Completion.lean`), the
-cursor's position read against the snapshot of the last version sent, in
-`started`'s encoding, and the region the identifier before it; none when
-the document is not opened or the text port refuses a read. -/
-def completeOrder (record : Record) (started : Started) (session : AtPointSession)
-    (order : Editor.Completion.Order) : EditorM (Option Record) := do
-  let buffer := session.buffer.index
-  let some document := record.document? buffer | return none
+/-- `record`, synced, with the completion of `order` at the cursor of the
+session at point queued and kept asked (`Lsp/Completion.lean`). The
+session's region and the cursor are read by `Completion.Listed.now?`, as
+the answer's verdict reads them, and the cursor's position and the region,
+from the session's start up to the cursor, are read against the snapshot of
+the last version sent, in `started`'s encoding. None when no session is at
+point, the document is not opened or the text port refuses a read. -/
+def completeOrder (record : Record) (started : Started) (order : Editor.Completion.Order) :
+    EditorM (Option Record) := do
+  let some now ← Completion.Listed.now? | return none
+  let some document := record.document? now.buffer | return none
   let some last := document.sent.back? | return none
-  let some target := (← editorState).target? session.view | return none
+  let some text := ((← editorState).buffer? ⟨now.buffer⟩).map (·.text) | return none
   try
-    let selection ← target.selection
-    let some range := selection.ranges[selection.primary]? | return none
-    let cursor := range.head
-    let text := target.buffer.text
-    let lineStart ← text.motion .lineStart cursor
-    let before ← text.slice lineStart cursor
-    let position ← (Positions.positionOf ⟨last.snapshot⟩ started.encoding cursor : EditorM _)
+    let lineStart ← text.motion .lineStart now.cursor
+    let before ← text.slice lineStart now.cursor
+    let position ← (Positions.positionOf ⟨last.snapshot⟩ started.encoding now.cursor : EditorM _)
+    let start ← (Positions.positionOf ⟨last.snapshot⟩ started.encoding now.start : EditorM _)
     let was ← Completion.Listed.kept
     let ticket := was.next
     Workspace.setUnscoped Completion.store
@@ -780,11 +780,9 @@ def completeOrder (record : Record) (started : Started) (session : AtPointSessio
           next := ticket + 1
           asked :=
             some
-              { ticket, key := record.key, run := record.run, view := session.view.index, buffer
-                start := cursor - LspApi.Completion.identifierBytes before, cursor
-                index := order.index, generation := order.generation
-                region := LspApi.Completion.identifierBefore before position started.encoding
-                before } }
+              { ticket, key := record.key, run := record.run, view := now.view, buffer := now.buffer
+                start := now.start, cursor := now.cursor, index := order.index
+                generation := order.generation, region := { start, stop := position }, before } }
     return some (record.queue (.complete ticket document.path position))
   catch _ =>
     return none
@@ -810,7 +808,7 @@ def hand (order : Editor.Completion.Order) : EditorM Unit := do
   let some record := was.sessions.find? (·.documents.any (·.buffer == buffer)) | nothing
   let some started := record.started? | nothing
   let synced ← changeDocument record buffer
-  match ← completeOrder synced started session order with
+  match ← completeOrder synced started order with
   | some queued =>
     keep was (was.put (← flush queued))
   | none =>

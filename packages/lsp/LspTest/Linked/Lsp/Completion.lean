@@ -36,6 +36,10 @@ a prompt closes the session; a printable key types its character there and
   silent, listing the answer.
 - **AC9**: after an incomplete answer, typing `l` asks again, at 0:18; after
   a complete one it does not, and the listing narrows to `foldl`.
+- **The region asked over**: after an incomplete answer, typing `-`, which
+  no identifier holds, into the region (`throughDash`) keeps the session
+  open and asks again over the session's own region, from its start, so
+  the answer is listed: the ask and the verdict read the same region.
 - **The resolve**: choosing a candidate with no documentation asks its
   resolve once and fills it in; choosing one with documentation asks
   nothing, and choosing the first again asks nothing more.
@@ -135,6 +139,21 @@ def lateAnswer (session : Session) (fake : Fake) (move : Bool) :
   let after ← atPointProbe session
   return some (asked, before, after)
 
+/-- An item whose text is `text`, with no kind, detail or documentation. -/
+def plainItem (text : String) : LspApi.Completion.Item :=
+  { label := text, text }
+
+/-- The script whose completion at 0:17, after `Array.fo`, answers `fo-x`,
+incomplete, so typing asks again, and whose every other completion answers
+`fo-y`, complete: so typing `-`, which no identifier holds, keeps the
+session open, its text `fo-` matching `fo-x`, and asks again from the
+cursor past the identifier. -/
+def throughDash : Fake.Script :=
+  { completingIncomplete with
+    onComplete := fun _ position =>
+      if position.character == 17 then { incomplete := true, items := #[plainItem "fo-x"] }
+      else { items := #[plainItem "fo-y"] } }
+
 /-- The checks of completion at point through the stepped host, over
 `packages`, the packages the root hands in (`Lsp.packages`). -/
 def completionShownChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -203,6 +222,23 @@ def completionShownChecks (context : HostContext) (packages : Array Package) : L
               (asked == #[(completeFile, 0, 17), (completeFile, 0, 18)] && says probed foldlRow &&
                 !says probed forMRow)
               s!"asked {asked}; probe {probed}" },
+    { name :=
+        "after an incomplete answer, a - typed into the region, which no identifier holds, asks again over the session's region, from its start, and its answer is listed"
+      run :=
+        withCompletion context packages throughDash fun session fake => do
+          unless ← completedAfterFo session do
+            return false
+          let first ← atPointProbe session
+          session.pressKeys (keysOf "-")
+          settled session
+          let asked ← completesAsked fake
+          let probed ← atPointProbe session
+          saw
+              (says first "rows [fo-x|-|-|-]" &&
+                asked == #[(completeFile, 0, 17), (completeFile, 0, 18)] &&
+                says probed "source lsp; silent no" &&
+                says probed "rows [fo-y|-|-|-]")
+              s!"first {first}; asked {asked}; probe {probed}" },
     { name :=
         "AC9: after a complete answer, typing l asks nothing more, and the listing narrows to foldl"
       run :=

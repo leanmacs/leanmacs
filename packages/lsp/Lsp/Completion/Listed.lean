@@ -77,7 +77,10 @@ def atPoint : Editor.Completion.AtPoint :=
 def answerNothing (asked : Asked) : EditorM Unit :=
   EditorState.ask (.sourceAnswered ⟨asked.view⟩ asked.index asked.generation false)
 
-/-- Where the session at point is now, if one is open. -/
+/-- Where the session at point is now, if one is open: its region as the
+session holds it and the primary cursor. The ask (`Lsp.Session.hand`) and
+the answer's verdict (`answered`) both read it, so an answer is judged
+against the region it was asked over. -/
 def now? : EditorM (Option Now) := do
   let some session := (← editorState).atPoint | return none
   let some target := (← editorState).target? session.view | return none

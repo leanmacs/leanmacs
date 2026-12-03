@@ -1122,12 +1122,17 @@ The source `lsp` answers later, from the job `lsp-complete`
 `workJob`: the job only hands its order to the editor thread, where
 `hand` (`Lsp/Session.lean`) runs. With the session at point still open in
 the order's view and its source at the order's generation, it syncs the
-buffer's document (`changeDocument`), reads the cursor's position against
-the snapshot just sent, in the session's encoding, keeps the ask with a
-fresh ticket in the unscoped store `lsp-completion`, version 1
+buffer's document (`changeDocument`), reads the cursor's position and the
+session's region, from the start the session holds up to the cursor,
+against the snapshot just sent, in the session's encoding, keeps the ask
+with a fresh ticket in the unscoped store `lsp-completion`, version 1
 (`Lsp/Completion.lean`, `Asked`), and queues the order `complete <ticket>
 <path> <line> <character>` (`Order.complete`), so `lsp-send` asks it after
-every change before it, as a hover is. With no started session holding the
+every change before it, as a hover is. The region is the session's, never
+worked out again from the text: a re-ask after a character no identifier
+holds was typed into it (`-`, say, while a candidate still matches) asks
+over the region the session holds, and the verdict below reads the same
+region (`Completion.Listed.now?`). With no started session holding the
 document, or a position the text port refuses, the source is answered with
 nothing; so is a completion still asked when its send is refused or its
 session ends (`Completion.Listed.unanswered`). A new ask replaces the one
