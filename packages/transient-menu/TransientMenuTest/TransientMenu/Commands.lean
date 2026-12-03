@@ -23,8 +23,11 @@ failing suffixes run on a probe written here instead (`failingProbe`,
 no package registers, one that gives up and one that throws. The layout
 checks run on a probe of two groups written here too (`columnsProbe`,
 `columnsAfter`), its frame resized to a width that holds its columns or
-does not. The test driver's root, `TransientMenuTest/Model.lean`, runs
-them.
+does not. The provider checks open the probe's provided transient,
+bound to `C-u`, from an origin whose text is `a`, stepped with `fedTo` so
+the provider's read is still pending, then with the read settled
+(`providedFed`, `providedComputed`). The test driver's root,
+`TransientMenuTest/Model.lean`, runs them.
 -/
 
 namespace TransientMenuTest
@@ -143,6 +146,32 @@ def contractMenu (chosen : Chosen) : String :=
 /-- The spans of the probe's transient's menu with `chosen`, stacked. -/
 def contractSpans (chosen : Chosen) : Array Decoration :=
   spans TransientApiTest.contractTransient chosen
+
+/-- The contract's driver over the package, its frame resized to `width` by
+480 pixels, once the keys `text` are pressed, no job finished: a provider's
+read is still pending. -/
+def providedFed (width : Nat) (text : String) : Option TestDriver :=
+  (TransientApiTest.contractDriver TransientMenu.package).map fun driver =>
+    let resize : Event := .resize { width, height := 480, scale := 1.0 }
+    (fedTo driver (resize :: presses text)).1
+
+/-- `driver` once the keys `text` are pressed, every job settled. -/
+def pressedThen (driver : TestDriver) (text : String) : TestDriver :=
+  hostedSettled (fedTo driver (presses text)).1
+
+/-- The probe's provided transient as its provider computes it, its read
+landed or not, naming its provider as `define` registers it. -/
+def providedComputed (landed : Bool) : Transient :=
+  { TransientApiTest.probeComputed TransientApiTest.providedTransient landed with
+    provider := some TransientApiTest.providedName }
+
+/-- What the float of the menu open in `driver` shows. -/
+def floatText (driver : TestDriver) : Option String :=
+  (recordOf driver).open?.bind fun opened => (showing driver opened.float).bind (·.text)
+
+/-- Whether the menu open in `driver` is drawn as columns. -/
+def columnsOf (driver : TestDriver) : Bool :=
+  ((recordOf driver).open?.map (·.columns)).getD false
 
 /-- The checks of the transient's commands (the module docs). -/
 def commandChecks : List Check :=
@@ -309,6 +338,69 @@ def commandChecks : List Check :=
                   focusedText driver == focusedText opened &&
                   recordOf driver == recordOf opened
           | _, _, _ => false },
+    { name :=
+        "a transient with a provider opens its float on the computed rows, the initial value drawn set, as tall as the computed menu"
+      run :=
+        pure <|
+          let initial : Chosen := { arguments := #["--option=a"] }
+          match providedFed 640 "a C-u", providedFed 30 "a C-u" with
+          | some wide, some narrow =>
+            [wide, narrow].all fun driver =>
+              let columns := columnsOf driver
+              focusedText driver == some (render (providedComputed false) initial columns) &&
+                focusedSpans driver == some (spans (providedComputed false) initial columns) &&
+                anchorsOf driver == #[.bottom (rowCount (providedComputed false) columns)] &&
+                (recordOf driver).open?.map (·.transient) == some (providedComputed false)
+          | _, _ => false },
+    { name :=
+        "a read that lands while it is open redraws the menu with the new row and grows the float to the new count, from the same origin, focused, with its keys captured"
+      run :=
+        pure <|
+          let initial : Chosen := { arguments := #["--option=a"] }
+          match providedFed 30 "a C-u" with
+          | some opened =>
+            let landed := hostedSettled opened
+            let float := landed.loop.state.frame.focused
+            let ran := pressedThen landed "w"
+            rowCount (providedComputed true) false > rowCount (providedComputed false) false &&
+              anchorsOf opened == #[.bottom (rowCount (providedComputed false) false)] &&
+              anchorsOf landed == #[.bottom (rowCount (providedComputed true) false)] &&
+              focusedText landed == some (render (providedComputed true) initial false) &&
+              (recordOf landed).open?.map (fun opened => (opened.origin, opened.float)) ==
+                some (⟨0⟩, float) &&
+              (landed.loop.state.captureFor? float).map (·.label) ==
+                some TransientApiTest.providedName &&
+              ran.loop.state.echo == "recorded [--option=a] in 0"
+          | none => false },
+    { name :=
+        "a recompute that lands while a prompt asked from the menu is open leaves the menu as it was until the option is answered, then redraws it"
+      run :=
+        pure <|
+          match providedFed 640 "a C-u - o" with
+          | some asking =>
+            let landed := hostedSettled asking
+            let answered := pressedThen landed "b C-y"
+            let columns := columnsOf answered
+            landed.loop.state.prompt.isSome && floatText landed == floatText asking &&
+              anchorsOf landed == anchorsOf asking &&
+              (recordOf landed).open?.map (·.transient) == some (providedComputed false) &&
+              focusedText answered ==
+                some (render (providedComputed true) { arguments := #["--option=ab"] } columns) &&
+              anchorsOf answered == #[.bottom (rowCount (providedComputed true) columns)] &&
+              (recordOf answered).open?.map (·.transient) == some (providedComputed true)
+          | none => false },
+    { name := "remembered values beat the provider's initial values"
+      run :=
+        pure <|
+          match menuAfter "a C-u - o z C-y x C-u" with
+          | some driver =>
+            let remembered := (recordOf driver).remembered
+            remembered == #[(TransientApiTest.providedName, #["--option=az"])] &&
+              focusedText driver ==
+                some
+                  (render (providedComputed true) { arguments := #["--option=az"] }
+                    (columnsOf driver))
+          | none => false },
     { name :=
         "a menu's command called where no menu is open says so: transient-infix from the origin runs nothing"
       run :=

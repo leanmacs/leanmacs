@@ -18,14 +18,14 @@ open Editor
 check of `transient-api`'s contract over it, one check each. -/
 def compiledChecks : List Check :=
   [{    name :=
-          "the package transient-menu registers its five commands, transient-open first, and nothing at the point it reads"
+          "the package transient-menu registers its six commands, transient-open first, and nothing at the points it reads"
         run :=
           pure <|
             let registered := Package.registered TransientMenu.package
             TransientMenu.package.name == "transient-menu" &&
               registered.commands.map (·.name) ==
-                #["transient-open", "transient-infix", "transient-option", "transient-suffix",
-                  "transient-quit"] &&
+                #["transient-open", "transient-recompute", "transient-infix", "transient-option",
+                  "transient-suffix", "transient-quit"] &&
               registered.extensions.isEmpty }] ++
     (TransientApiTest.contractChecks TransientMenu.package).map fun (name, held) =>
       { name := s!"the contract of transient-api: {name}", run := pure held }

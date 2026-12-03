@@ -18,24 +18,36 @@ before a suffix runs a command with them.
 ## Its role among the three layers
 
 - **This package** declares the data a transient is (`Transient`, its
-  `Group`s, `Infix`es and `Suffix`es, all plain strings), the extension
-  point that data is registered at, the arguments codec (`Chosen`), the one
-  name it reaches (`openName`), and `define`, the setup operation a
-  defining package runs. It registers nothing itself. Its test library
-  publishes a fake (`TransientApiTest.fake`) and the contract every
-  implementation runs (`TransientApiTest.contractChecks`).
-- **The implementation**, `transient-menu`, registers `transient-open`: it
-  draws the menu in a float, takes its keys, keeps the values chosen and
-  runs the suffixes.
+  `Group`s, `Infix`es and `Suffix`es, all plain strings, and its tree
+  codec, `Transient.encode`), the extension point that data is registered
+  at, the point of the part computed when it opens (`Provider`, what it
+  computes a `Provided`), the arguments codec (`Chosen`), the names it
+  reaches (`openName`, `recomputeName`), the rule every implementation
+  computes a transient by (`Transient.computeIn`, `Transient.refreshIn`,
+  `Chosen.keptFor`), and `define`, the setup operation a defining package
+  runs. It registers nothing itself. Its test library publishes a fake
+  (`TransientApiTest.fake`) and the contract every implementation runs
+  (`TransientApiTest.contractChecks`).
+- **The implementation**, `transient-menu`, registers `transient-open` and
+  `transient-recompute`: it draws the menu in a float, takes its keys,
+  keeps the values chosen, redraws when a provider's read lands and runs
+  the suffixes.
 - **The core** adds one mechanism no package can build, the key capture
   (`Editor/KeyCapture.lean`): while the menu's view is focused, every key is
   looked up in the menu's keymap alone.
 
-## The point is a choice by name
+## The points are choices by name
 
 `Transient` is a choice (`Extension.named`): the latest value of a name is
 the transient, so a value config registers under a package's transient's
 name replaces the package's. `Transient.choose` is that choice, pure.
+
+`Provider` is a choice by name too, and a transient names the provider that
+computes it (`Transient.provider`), none by default. So a config that
+registers its own transient under a package's name replaces the provider
+with it: config's transient names none, and the package's provider no
+longer applies, whether config used `define` or `Extension.add`. A config
+that wants the package's provider names it (`provider := some "<name>"`).
 
 ## `define`
 
@@ -45,7 +57,39 @@ name replaces the package's. `Transient.choose` is that choice, pure.
 under `t.name` that runs `transient-open` by name with `t.name` as its one
 argument. So the prefix key is an ordinary binding, or a mode's suffix, to
 the command of the transient's name. With no implementation registered, the
-command says so.
+command says so. `define t (provider := some p)` also registers `p` under
+`t.name` at the point `Provider`, and registers `t` naming it.
+
+## The computed part
+
+A transient is plain data, so config can replace it and an implementation
+can keep and compare it. What depends on the editor's state when it opens
+(a row's description, a group's title, the values it opens with) is
+computed by its provider, not held as a function in the transient: a
+function could not be compared or kept, and config could replace it only
+as an opaque value.
+
+- **At the opening**, the implementation computes the transient in the
+  window it was opened from (`Transient.computeIn`): the provider's
+  `compute` reads the state as it is and does not wait. What it computes
+  (`Provided`) is a whole transient, its name and provider forced back to
+  the declaration's, and the values to open with when the implementation
+  remembers none (`Provided.initial`). A provider named but not registered,
+  or a computed transient that is malformed, is said
+  (`transient-open: <problem>`) and nothing opens. A transient that names
+  no provider opens as declared.
+- **A slow read** never holds the opening: the menu opens at once, its keys
+  captured, and only then is the provider's `refresh` run
+  (`Transient.refreshIn`), which starts any read as a job. A command may not
+  wait in this editor, and keys typed before a waiting menu opened would
+  reach the origin buffer. The read's continuation writes what it read and
+  runs `recompute` with the transient's name.
+- **A recompute** (`transient-recompute`, `recomputeName`) of the transient
+  open computes it again in its origin and redraws it, keeping the values
+  chosen that it still declares (`Chosen.keptFor`); the provider's initial
+  values are not applied again. Of a transient that is not open it does
+  nothing and says nothing: a read that lands after the menu closed is
+  ordinary.
 
 ## The arguments protocol
 
@@ -66,14 +110,18 @@ with `Chosen.ofCall`, `Chosen.switchOn` and `Chosen.optionValue?`.
 
 What consumers rely on, held by `TransientApiTest.contractChecks` over the
 fake and over every implementation: `transient-open` and each defined
-transient's command are registered; once a transient is open the focused
-window's keys are captured, and a key the transient does not define runs
+transient's command are registered, `transient-recompute` among them; once
+a transient is open the focused window's keys are captured, and a key the transient does not define runs
 nothing and keeps it open; a suffix runs its command with exactly the
 arguments chosen, in the window the transient was opened from, and leaves
 no capture with the focus back on that window; a switch toggled is handed
 as its argument, an option answered as `--option=<value>`; a quit key runs
-nothing, leaves no capture and gives the focus back; and opening a name no
-transient is registered under captures nothing and says so. How the menu
+nothing, leaves no capture and gives the focus back; opening a name no
+transient is registered under captures nothing and says so; a transient
+with a provider opens with the rows and initial values its provider
+computed from the origin window's state, one without opens as declared,
+and a provider's read that lands while it is open recomputes its rows and
+keeps the values chosen. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 
@@ -85,6 +133,7 @@ own tests.
 | A field every transient declares | A field of `Transient` (or `Group`, `Infix`, `Suffix`) with a default, so no defining package changes |
 | A behaviour consumers rely on | A sentence of the contract (`TransientApiTest/Contract.lean`) and of "The contract" above |
 | A name another package reaches | A constant here, and in `names` |
+| A part computed when it opens | A provider (`Provider`) the transient names; what it computes is a `Provided` |
 | Values kept across sessions | The implementation's store, with its codec; nothing here |
 
 Pinned by `TransientApiTest.transientApiChecks`.
@@ -145,6 +194,9 @@ structure Transient where
   title : String
   /-- Its groups, in order. -/
   groups : Array Group := #[]
+  /-- The name of the provider (`Provider`) that computes its rows when it
+  opens; none for a transient that opens as declared. -/
+  provider : Option String := none
   deriving DecidableEq, Repr, TypeName
 
 /-- The transient's infixes, every group's in order. -/
@@ -179,6 +231,11 @@ def slots (chosen : Chosen) (t : Transient) : Array (Option String) :=
 /-- The arguments `slots` holds, in order. -/
 def ofSlots (slots : Array (Option String)) : Chosen :=
   { arguments := slots.filterMap id }
+
+/-- The values carried to `t`, recomputed, from `chosen`: those its infixes
+still declare, in its order. -/
+def keptFor (chosen : Chosen) (t : Transient) : Chosen :=
+  ofSlots (chosen.slots t)
 
 /-- `chosen` with the switch `i` of `t` turned on if it was off, and off if
 it was on; as it was for an index that is no switch's. -/
@@ -290,24 +347,175 @@ latest, the choice `Extension.named` makes. -/
 def Transient.choose (values : Array Transient) (name : String) : Option Transient :=
   values.findRev? (·.name == name)
 
+/-- What a provider computes when a transient opens: the transient to show
+(its rows, descriptions and titles) and the values it opens with when
+nothing is remembered ("The computed part", in the module docs). -/
+structure Provided where
+  /-- The transient to show. -/
+  transient : Transient
+  /-- The values it opens with when nothing is remembered. -/
+  initial : Chosen := {}
+  deriving DecidableEq, Repr
+
+/-- The extension point of the computed part, a choice by name
+(`Extension.named Provider (·.name)`): what computes a transient's rows when
+it opens, named by the transient (`Transient.provider`). -/
+structure Provider where
+  /-- Its name, which a transient names it by. -/
+  name : String
+  /-- Run in the origin window (the call's target) at the opening and at
+  each recompute, handed the declared transient: it reads the state and does
+  not wait. -/
+  compute : Call → Transient → EditorM Provided
+  /-- Run once when the menu has opened, in the origin window: starts any
+  slow read, whose continuation runs `TransientApi.recompute`. -/
+  refresh : Call → EditorM Unit := fun _ => pure ()
+  deriving TypeName
+
+/-- What `t` opens as, computed in the window of `call`: the declaration with
+no values when it names no provider; otherwise what its provider computed
+(`Provider.compute`), its name and provider forced back to `t`'s. A provider
+named but not registered, and a computed transient that is malformed
+(`Transient.problem?`), are refused with the problem. -/
+def Transient.computeIn (t : Transient) (call : Call) : EditorM (Except String Provided) := do
+  let some wanted := t.provider | return .ok { transient := t }
+  let some provider ←
+    Extension.named Provider (·.name)
+        wanted | return .error s!"{t.name}: no provider named {wanted}"
+  let provided ← provider.compute call t
+  let transient :=
+    { provided.transient with
+      name := t.name, provider := t.provider }
+  if let some problem := transient.problem? then
+    return .error problem
+  return .ok { provided with transient }
+
+/-- Runs the refresh of the provider `t` names (`Provider.refresh`), in the
+window of `call`; nothing when it names none, or one not registered. -/
+def Transient.refreshIn (t : Transient) (call : Call) : EditorM Unit := do
+  let some wanted := t.provider | return
+  let some provider ← Extension.named Provider (·.name) wanted | return
+  provider.refresh call
+
+/-- The tree of `kind`. -/
+def Infix.Kind.encode : Infix.Kind → Value
+  | .switch => .str "switch"
+  | .option => .str "option"
+
+/-- The kind a tree stands for. -/
+def Infix.Kind.decode? : Value → Option Infix.Kind
+  | .str "switch" => some .switch
+  | .str "option" => some .option
+  | _ => none
+
+/-- The tree of `declared`. -/
+def Infix.encode (declared : Infix) : Value :=
+  .record
+    [("key", .str declared.key), ("description", .str declared.description),
+      ("argument", .str declared.argument), ("kind", declared.kind.encode)]
+
+/-- The infix a tree stands for. -/
+def Infix.decode? : Value → Option Infix
+  |
+  .record
+      [("key", .str key), ("description", .str description), ("argument", .str argument),
+        ("kind", kind)] =>
+    (Infix.Kind.decode? kind).map fun kind => { key, description, argument, kind }
+  | _ => none
+
+/-- The tree of `suffix`. -/
+def Suffix.encode (suffix : Suffix) : Value :=
+  .record
+    [("key", .str suffix.key), ("description", .str suffix.description),
+      ("command", .str suffix.command)]
+
+/-- The suffix a tree stands for. -/
+def Suffix.decode? : Value → Option Suffix
+  | .record [("key", .str key), ("description", .str description), ("command", .str command)] =>
+    some { key, description, command }
+  | _ => none
+
+/-- The tree of `group`. -/
+def Group.encode (group : Group) : Value :=
+  .record
+    [("title", .str group.title), ("infixes", .list (group.infixes.toList.map Infix.encode)),
+      ("suffixes", .list (group.suffixes.toList.map Suffix.encode))]
+
+/-- The group a tree stands for. -/
+def Group.decode? : Value → Option Group
+  | .record [("title", .str title), ("infixes", .list infixes), ("suffixes", .list suffixes)] => do
+    let infixes ← infixes.toArray.mapM Infix.decode?
+    let suffixes ← suffixes.toArray.mapM Suffix.decode?
+    return { title, infixes, suffixes }
+  | _ => none
+
+/-- The tree of `t`, for an implementation's store that keeps the transient
+it computed. -/
+def Transient.encode (t : Transient) : Value :=
+  .record
+    [("name", .str t.name), ("title", .str t.title),
+      ("groups", .list (t.groups.toList.map Group.encode)),
+      ("provider",
+        match t.provider with
+        | some provider => .str provider
+        | none => .null)]
+
+/-- The transient a tree stands for; none for a tree of another shape. -/
+def Transient.decode? : Value → Option Transient
+  |
+  .record
+      [("name", .str name), ("title", .str title), ("groups", .list groups), ("provider", given)] =>
+    do
+    let groups ← groups.toArray.mapM Group.decode?
+    let provider ←
+      match given with
+      | .str provider =>
+        some (some provider)
+      | .null =>
+        some none
+      | _ =>
+        none
+    return { name, title, groups, provider }
+  | _ => none
+
 /-- The name of the command that opens a transient: handed the transient's
 name as its one argument. The implementation registers it. -/
 def openName : String :=
   "transient-open"
 
+/-- The name of the command that recomputes a transient that is open: handed
+the transient's name as its one argument, it recomputes the transient in its
+origin and redraws it, when that transient is open, and does nothing and
+says nothing otherwise. The implementation registers it. -/
+def recomputeName : String :=
+  "transient-recompute"
+
 /-- Every name this interface declares: the names an implementation must
 register, which the contract check holds it to. -/
 def names : Array String :=
-  #[openName]
+  #[openName, recomputeName]
+
+/-- Recomputes the transient `name` if it is open (`recomputeName`), run in
+the focused window: what a provider's read runs when it lands. -/
+def recompute (name : String) : EditorM Unit := do
+  let some target := (← editorState).focusedTarget? | return
+  discard <| runCommand recomputeName { target, arguments := [.str name] }
 
 /-- Defines the transient `t` ("`define`", in the module docs): refuses the
 `setup` with what is wrong with `t`, if anything; otherwise registers `t` at
 the point and a command under `t.name` that runs `transient-open` with
-`t.name`, or says there is no implementation. -/
-def define (t : Transient) : SetupM Unit := do
+`t.name`, or says there is no implementation. With a `provider`, it also
+registers the provider under `t.name` at the point `Provider`, and `t`
+naming it. -/
+def define (t : Transient) (provider : Option Provider := none) : SetupM Unit := do
   if let some problem := t.problem? then
     throw problem
-  Extension.add t
+  match provider with
+  | some provider =>
+    Extension.add { provider with name := t.name }
+    Extension.add { t with provider := some t.name }
+  | none =>
+    Extension.add t
   commandWith t.name fun call => do
       unless ← runCommand openName { call with arguments := [.str t.name] } do
         message s!"{t.name}: no transient implementation"

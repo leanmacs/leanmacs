@@ -90,11 +90,12 @@ def hostedKeys (registry : Config.Registry) (bindings : List (String × Invocati
     registered := registry.registered }
 
 /-- A driver over the initial state with what `packages` register, installed
-as a host installs them, `bindings` bound, and `files` as the files its
-jobs reach; `none` if making the state was refused. -/
+as a host installs them, then what `config` registers, installed for config
+as a reload installs it (`hostedRegistry`), `bindings` bound, and `files` as
+the files its jobs reach; `none` if making the state was refused. -/
 def hostedDriver (packages : Array Package) (bindings : List (String × Invocation) := [])
-    (files : FileModel := {}) : Option TestDriver :=
-  let registry := hostedRegistry packages
+    (files : FileModel := {}) (config : SetupM Unit := pure ()) : Option TestDriver :=
+  let registry := hostedRegistry packages config
   let jobs (name : String) : Option (List Argument → Work) :=
     (registry.findJob? name).map (·.registration.workWith registry.extensionsAt)
   (Loop.Driver.over (hostedKeys registry bindings) jobs (EditorState.initial ⟨640, 480⟩)

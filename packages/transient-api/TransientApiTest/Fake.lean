@@ -17,16 +17,27 @@ fake keeps exactly those (`TransientApiTest.contractChecks`, which it
 passes):
 
 - **`transient-open`** (`TransientApi.openName`), handed a transient's name,
-  reads the transient at the point (`Extension.named`) and captures the
-  keys of the window it is called in, the origin (`ViewId.capture`): each
+  reads the transient at the point (`Extension.named`), computes it in the
+  window it is called in, the origin (`Transient.computeIn`), and captures
+  that window's keys for the computed transient (`ViewId.capture`): each
   switch's key toggles it (`transient-fake-toggle`), each option's asks
   for its value through the prompt (`transient-fake-ask`, its answer taken
   by `transient-fake-set`), each suffix's runs it (`transient-fake-run`),
-  and the quit keys close it (`transient-fake-quit`). For a name nobody
-  registered it says `transient-open: no transient named <name>`.
-- **The values chosen** are kept in an unscoped store, `transient-fake`,
-  with no codec, from one key to the next, and start empty at each open:
-  the fake remembers nothing between openings.
+  and the quit keys close it (`transient-fake-quit`). It then runs the
+  provider's refresh (`Transient.refreshIn`). For a name nobody registered
+  it says `transient-open: no transient named <name>`, and for a provider
+  that is not registered, or computes a malformed transient,
+  `transient-open: <problem>`, capturing nothing.
+- **`transient-recompute`** (`TransientApi.recomputeName`), handed a
+  transient's name: when that transient is open, it computes it again in
+  the origin, captures the origin's keys for it again, and keeps the values
+  chosen that it still declares (`Chosen.keptFor`); otherwise it does
+  nothing. It recomputes at once, even under a prompt.
+- **The values chosen** are kept, with the computed transient, in an
+  unscoped store, `transient-fake`, from one key to the next, and start at
+  the provider's initial values (`Provided.initial`), or empty, at each
+  open: the fake remembers nothing between openings. A consumer's test
+  reads the transient open with `openedTransient?`.
 - **A suffix** releases the capture and runs its command (`runCommand`) in
   the origin, with the arguments chosen (`Chosen.callArguments`); a quit
   key releases the capture and runs nothing.
@@ -40,7 +51,7 @@ open Editor
 open TransientApi
 
 /-- What the fake keeps of the transient open: its name, the window it was
-opened from, and the arguments chosen. -/
+opened from, the arguments chosen and the transient as computed. -/
 structure Opened where
   /-- The transient's name. -/
   name : String
@@ -48,27 +59,41 @@ structure Opened where
   origin : ViewId
   /-- The arguments chosen. -/
   chosen : Chosen
+  /-- The transient as its provider computed it, or as declared. -/
+  transient : Transient
   deriving DecidableEq, Repr
 
 /-- The fake's store: the transient open, if one is. -/
 def fakeStore : Store (Option Opened) :=
-  { name := "transient-fake", version := 1, initial := none
+  { name := "transient-fake", version := 2, initial := none
     encode := fun
       | none => .null
       | some opened =>
         .record
           [("name", .str opened.name), ("origin", .nat opened.origin.index),
-            ("chosen", .list (opened.chosen.arguments.toList.map Value.str))]
+            ("chosen", .list (opened.chosen.arguments.toList.map Value.str)),
+            ("transient", opened.transient.encode)]
     decode := fun
       | .null => some none
-      | .record [("name", .str name), ("origin", .nat origin), ("chosen", .list items)] =>
-        (items.mapM fun (item : Value) =>
+      |
+      .record
+          [("name", .str name), ("origin", .nat origin), ("chosen", .list items),
+            ("transient", transient)] =>
+        do
+        let arguments ←
+          items.mapM fun (item : Value) =>
               match item with
               | .str text => some text
-              | _ => none).map
-          fun (arguments : List String) =>
-          some { name, origin := ⟨origin⟩, chosen := { arguments := arguments.toArray } }
+              | _ => none
+        let transient ← Transient.decode? transient
+        return some
+            { name, origin := ⟨origin⟩, chosen := { arguments := arguments.toArray }, transient }
       | _ => none }
+
+/-- The transient open in `state` under the fake, as computed: for a
+consumer's test of what its provider computed. -/
+def openedTransient? (state : EditorState) : Option Transient :=
+  (state.workspaces.getUnscoped fakeStore).map (·.transient)
 
 /-- The name of the fake's command that toggles a switch. -/
 def fakeToggleName : String :=
@@ -90,7 +115,7 @@ def fakeRunName : String :=
 def fakeQuitName : String :=
   "transient-fake-quit"
 
-/-- The transient open and its value at the point, when the call's first
+/-- The transient open and the transient it computed, when the call's first
 two arguments name it and an index: the name and the index. -/
 def openedFor (call : Call) : EditorM (Option (Opened × Transient × Nat)) := do
   let some opened := (← editorState).workspaces.getUnscoped fakeStore | return none
@@ -104,20 +129,12 @@ def openedFor (call : Call) : EditorM (Option (Opened × Transient × Nat)) := d
       return none
   if name != opened.name then
     return none
-  let some t ← Extension.named Transient (·.name) name | return none
-  return some (opened, t, index)
+  return some (opened, opened.transient, index)
 
-/-- `transient-open`: captures the origin's keys for the transient named by
-the first argument (the module docs). -/
-def fakeOpen (call : Call) : EditorM Unit := do
-  let name :=
-    match call.arguments with
-    | .str name :: _ => name
-    | _ => ""
-  let some t ←
-    Extension.named Transient (·.name) name | message s!"{openName}: no transient named {name}"
+/-- Captures the keys of `origin` for `t`, computed (the module docs). -/
+def fakeCapture (origin : ViewId) (t : Transient) : EditorM (Except CaptureRefusal Unit) := do
   let named (command : String) (index : Nat) : Invocation :=
-    { command, arguments := [.str name, .nat index] }
+    { command, arguments := [.str t.name, .nat index] }
   let infixes :=
     t.infixes.toList.zipIdx.map fun (declared, index) =>
       match declared.kind with
@@ -126,12 +143,54 @@ def fakeOpen (call : Call) : EditorM Unit := do
   let suffixes :=
     t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named fakeRunName index)
   let quits := quitKeys.map fun key => (key, ({ command := fakeQuitName } : Invocation))
+  origin.capture t.name (infixes ++ suffixes ++ quits)
+
+/-- `transient-open`: computes the transient named by the first argument in
+the origin, captures the origin's keys for it and runs its provider's
+refresh (the module docs). -/
+def fakeOpen (call : Call) : EditorM Unit := do
+  let name :=
+    match call.arguments with
+    | .str name :: _ => name
+    | _ => ""
+  let some declared ←
+    Extension.named Transient (·.name) name | message s!"{openName}: no transient named {name}"
+  let provided ←
+    match ← declared.computeIn call with
+    | .ok provided =>
+      pure provided
+    | .error problem =>
+      message s!"{openName}: {problem}"
+      return
   let origin := call.target.window.id
-  match ← origin.capture name (infixes ++ suffixes ++ quits) with
+  match ← fakeCapture origin provided.transient with
   | .ok () =>
-    Workspace.setUnscoped fakeStore (some { name, origin, chosen := {} })
+    Workspace.setUnscoped fakeStore
+        (some { name, origin, chosen := provided.initial, transient := provided.transient })
+    declared.refreshIn call
   | .error refusal =>
     message s!"{openName}: {refusal.describe}"
+
+/-- `transient-recompute`, with a transient's name: when it is open, computes
+it again in the origin, captures the origin's keys for it again and keeps
+the values it still declares (the module docs). -/
+def fakeRecompute (call : Call) : EditorM Unit := do
+  let some opened := (← editorState).workspaces.getUnscoped fakeStore | return
+  let .str name :: _ := call.arguments | return
+  if name != opened.name then
+    return
+  let some declared ← Extension.named Transient (·.name) name | return
+  let .ok target ← opened.origin.target | return
+  let .ok provided ←
+    declared.computeIn
+        { call with
+          target, arguments := [.str name] } | return
+  if let .ok ()← fakeCapture opened.origin provided.transient then
+    Workspace.setUnscoped fakeStore
+        (some
+          { opened with
+            chosen := opened.chosen.keptFor provided.transient
+            transient := provided.transient })
 
 /-- `transient-fake-toggle`, with the transient's name and a switch's index:
 toggles it. -/
@@ -177,13 +236,14 @@ def fakeQuit (_ : Call) : EditorM Unit := do
   releaseCapture
   Workspace.setUnscoped fakeStore none
 
-/-- A package named `name` that registers `transient-open` and the five
-commands its capture binds, its suffixes handed what `handed` makes of the
-arguments chosen. -/
+/-- A package named `name` that registers `transient-open`,
+`transient-recompute` and the five commands its capture binds, its suffixes
+handed what `handed` makes of the arguments chosen. -/
 def fakeWith (name : String) (handed : Chosen → List Argument) : Package :=
   { name
     setup := do
       commandWith openName fakeOpen
+      commandWith recomputeName fakeRecompute
       commandWith fakeToggleName fakeToggle
       commandWith fakeAskName fakeAsk
       commandWith fakeSetName fakeSet
