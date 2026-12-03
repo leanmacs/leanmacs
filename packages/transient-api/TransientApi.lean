@@ -120,8 +120,9 @@ nothing, leaves no capture and gives the focus back; opening a name no
 transient is registered under captures nothing and says so; a transient
 with a provider opens with the rows and initial values its provider
 computed from the origin window's state, one without opens as declared,
-and a provider's read that lands while it is open recomputes its rows and
-keeps the values chosen. How the menu
+a provider's read that lands while it is open recomputes its rows and
+keeps the values chosen, and one that lands after it closed does nothing,
+says nothing and leaves a transient opened since as it was. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 

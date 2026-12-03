@@ -6543,8 +6543,9 @@ Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
 replacement dropping the package's provider, and the contract holding of
 the fake and failing where it must), `TransientApiTest.contractChecks` (a
 transient with a provider opening on its computed rows and initial values,
-one without opening as declared, and a read that lands recomputing it,
-over the fake and `transient-menu`),
+one without opening as declared, a read that lands recomputing it, and
+one that lands after it closed doing nothing and saying nothing, over the
+fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 and its row count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,

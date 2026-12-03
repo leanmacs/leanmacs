@@ -47,7 +47,12 @@ minibuffer's accept:
    name;
 10. `a C-u - s w` runs nothing while the provider's read is pending; once
     the read lands, the recomputed transient has the suffix `w`, which
-    hands the recorder `--switch --option=a`, the values chosen kept.
+    hands the recorder `--switch --option=a`, the values chosen kept;
+11. `a C-u q`, the provider's read still pending, then the read landing,
+    opens nothing, captures nothing, leaves the focus on the origin and the
+    echo area as `q` left it; and `a C-u q C-t`, the read landing while
+    `contract-transient` is open, leaves that transient as it was: `y`
+    runs nothing, the capture holding, and `x` runs the recorder.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -186,7 +191,7 @@ def recordedAfter (package : Package) (text said : String) : Bool :=
   | none => false
 
 /-- The checks of the contract over `package`: one for each name the
-interface declares, then the six of what its transients do (the module
+interface declares, then those of what its transients do (the module
 docs), each with what must hold as a sentence. -/
 def contractChecks (package : Package) : List (String × Bool) :=
   let registered := (Package.registered package).commands.map (·.name)
@@ -235,6 +240,30 @@ def contractChecks (package : Package) : List (String × Bool) :=
             pending.pending.any (·.name == probeReadName) &&
             ran.loop.state.echo == "recorded [--switch, --option=a] in 0" &&
             ran.loop.state.frame.focused == ⟨0⟩ &&
+            !captured ran
+        | none => false),
+      (s!"`{package.name}`: a provider's read that lands after its transient closed does nothing and says nothing, and leaves a transient opened since as it was",
+        match contractDriver package with
+        | some driver =>
+          let closed := (fedTo driver (presses "a C-u q")).1
+          let landed := hostedSettled closed
+          let other := (fedTo driver (presses "a C-u q C-t")).1
+          let otherLanded := hostedSettled other
+          let refused := hostedSettled (fedTo otherLanded (presses "y")).1
+          let ran := hostedSettled (fedTo otherLanded (presses "x")).1
+          let state := landed.loop.state
+          let labelOf (driver : TestDriver) : Option String :=
+            (driver.loop.state.captureFor? driver.loop.state.frame.focused).map (·.label)
+          closed.pending.any (·.name == probeReadName) && !captured landed &&
+            state.frame.focused == ⟨0⟩ &&
+            state.frame.floats.isEmpty &&
+            state.echo == closed.loop.state.echo &&
+            !state.echo.startsWith recomputeName &&
+            other.pending.any (·.name == probeReadName) &&
+            labelOf otherLanded == some contractName &&
+            labelOf refused == some contractName &&
+            !refused.loop.state.echo.startsWith "recorded" &&
+            ran.loop.state.echo == "recorded [] in 0" &&
             !captured ran
         | none => false)]
 
