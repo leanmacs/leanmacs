@@ -25,7 +25,12 @@ interface's probe and contract (`TransientApiTest`).
   that redraws and re-places the float, a recompute held under a prompt and
   run once the prompt is answered or cancelled, an option answered after a
   recompute that moved its row, a malformed recompute leaving the menu as
-  it was, and remembered values beating the provider's;
+  it was, and remembered values beating the provider's; and choices: a
+  short one cycling on its key and a long or forced one read with
+  completion (the cycle limit), completion offering exactly the candidates
+  with their words and refusing an answer a choice does not offer, an
+  option completing from its candidates and taking other text, a choice
+  with no candidates said, and a choice's value remembered;
 - `compiledChecks`: the `Package` value, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/

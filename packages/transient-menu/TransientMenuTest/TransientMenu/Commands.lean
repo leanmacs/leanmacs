@@ -33,7 +33,11 @@ an option answered after a recompute that moved its row runs on a probe
 written here (`shiftingProbe`, `shiftingAfter`), whose provider's read puts
 a switch before its option. The check of words for a value opens the
 probe's labelled transient, bound to `C-l`, from an origin whose text is
-`a` or empty (`labelledComputed`). The test driver's root,
+`a` or empty (`labelledComputed`). The choice checks run on a probe
+written here (`choiceProbe`, `choiceAfter`), whose transient has a long,
+a short, a forced, an empty choice and an option with candidates, `C-t`
+opening it, `C-y` accepting a prompt and `C-n` choosing its next
+candidate. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 

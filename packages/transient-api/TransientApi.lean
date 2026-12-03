@@ -12,8 +12,9 @@ The interface package of transients (`docs/design/extension-points.md`,
 the contract between the default package `transient-menu`, which implements
 it, and every package that defines a transient, `version-control`'s
 `vc-dispatch` the first. A transient is magit's: a prefix key opens a menu
-whose infixes, switches (`--amend`) and options (`--author=`), are set
-before a suffix runs a command with them.
+whose infixes, switches (`--amend`), options (`--author=`) and choices
+(one of a list of values), are set before a suffix runs a command with
+them.
 
 ## Its role among the three layers
 
@@ -102,12 +103,50 @@ as an opaque value.
   names shows as `--option=<value>`. A switch's labels and placeholder are
   not shown.
 
+## Choices and candidates
+
+- **A choice** (`Infix.Kind.choice`) is one value from a list: its
+  `candidates`, in order. It is handed on as an option is,
+  `--choice=<value>` when set and nothing when unset, so `Chosen`'s codec
+  and every suffix decode it with `optionValue?`. Option and choice are
+  the `valued` kinds (`Infix.Kind.valued`), and `Chosen` and the
+  implementations branch on that, not on each kind.
+- **An option may name candidates too**: its prompt completes from them
+  and still accepts any text.
+- **Their words are the infix's labels.** A candidate is a value only; the
+  words for `v` are `Infix.label? v`, so one mechanism covers the row, the
+  completion list and a typed value. In completion the words go beside the
+  candidate, as its annotation (`Infix.completionCandidates`), never in
+  place of its text, since the text is what is matched and handed on.
+- **How a choice is set** is its `pick`: `cycle` on its key, read with
+  `complete`ion, or `auto`, which leaves it to the implementation's
+  threshold (`Infix.cycles`, handed the implementation's limit).
+- **Cycling** (`Chosen.cycle`) goes unset, `c₀`, …, `cₙ`, unset: after the
+  last it wraps to unset, as magit's choices do and as the core's choice
+  of a candidate treats "nothing chosen" as one stop of the round, and
+  because a short choice is never read through a prompt, so unset is the
+  only way to clear it. A value it no longer offers goes to `c₀`.
+- **Completion** asks through the core's prompt with one given source of
+  the candidates (`Infix.sources`, category `transient-value`), starting at
+  the value. An answer a choice does not offer is refused
+  (`Infix.accepts`): said by the implementation, and `Chosen.set` leaves
+  the value as it was, so the pure layer never holds an off-list value. The
+  empty answer unsets.
+- **A choice with no candidates** is not malformed, since a provider may
+  find none: its key says so and changes nothing. An infix that offers the
+  empty value, or a value twice, is malformed (`Transient.problem?`).
+- **A provider computes candidates** as it computes words: it returns the
+  infix with `candidates` (and `labels`) filled, and may set the opening
+  value in `Provided.initial`. A value chosen survives a recompute while
+  the infix is still declared, even one the new list no longer offers.
+
 ## The arguments protocol
 
 A suffix's command is handed the arguments chosen as its call's arguments
 (`Call.arguments`), each a string, in the order the infixes are declared:
 `--switch` for a switch that is on, `--option=<value>` for an option that
-is set, nothing for one that is off or unset. An option's words and
+is set, `--choice=<value>` for a choice that is set, nothing for one that
+is off or unset. An option's words and
 placeholder never reach `Chosen`: a labelled value is handed on as
 `--option=<value>`, and its prompt starts at the value. Nothing is held in
 global state. `Chosen` is the codec: a defining package's suffix decodes its call
@@ -143,7 +182,12 @@ and opening a transient whose provider nobody registered says so
 (`transient-open: <problem>`) and captures nothing; an option whose value
 its provider computed with words to show is handed to a suffix as
 `--option=<value>`, not its words, its prompt starts at the value, and a
-value typed over it is handed to a suffix as typed. How the menu
+value typed over it is handed to a suffix as typed; a choice's key that
+cycles sets its first candidate from unset, each next after, and unsets it
+after the last, opening no prompt; a choice set is handed to a suffix as
+`--choice=<value>`, in the order the infixes are declared; and a choice
+whose candidates its provider computed offers exactly them when the
+transient opens. How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 
@@ -157,6 +201,7 @@ own tests.
 | A name another package reaches | A constant here, and in `names` |
 | A part computed when it opens | A provider (`Provider`) the transient names; what it computes is a `Provided` |
 | Words for a value, or for an unset option | A `Label` in the infix's `labels`, or its `placeholder`; drawn by each implementation |
+| Values to pick from | `candidates` of a choice or option, and how a choice is picked, its `pick`; the threshold is each implementation's |
 | Values kept across sessions | The implementation's store, with its codec; nothing here |
 
 Pinned by `TransientApiTest.transientApiChecks`.

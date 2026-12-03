@@ -21,8 +21,8 @@ on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 `lean/Editor/Test/Hosted.lean`) over the package, a probe written here and
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
 to the probe's transient, `C-u` to its provided transient, `C-r` to its
-malformed one, `C-l` to its labelled one, `C-y` to the minibuffer's accept
-and `C-g` to its cancel:
+malformed one, `C-l` to its labelled one, `C-o` to its transient of
+choices, `C-y` to the minibuffer's accept and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
    among them;
@@ -69,7 +69,14 @@ and `C-g` to its cancel:
     transient, whose option is set to `a` with words to show: `x` hands
     the recorder `--option=a`, not the words; `- o` opens a prompt whose
     input (`showing driver prompt.view`) is `a`; and `- o b C-y x` hands
-    it `--option=ab`.
+    it `--option=ab`;
+16. `C-o - c x` hands the recorder `--choice=red`, `- c` pressed three
+    times `--choice=blue`, four times nothing and five times
+    `--choice=red`, and `C-o - c` opens no prompt, the capture holding;
+17. `C-o - c - c - s x` hands it `--switch --choice=green`;
+18. after `a` is typed into the origin, `C-o - p` opens a prompt offering
+    exactly `a-one` and `a-two`, and `a C-o - p a - t w o C-y x` hands the
+    recorder `--picked=a-two`.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -88,8 +95,14 @@ which names a provider nobody registers. It defines `contract-labelled`
 with a pure provider with no refresh (`labelledProvider`), which gives the
 option the words `the origin's text` for the origin's text
 (`labelledComputed`) and the placeholder `nothing typed`, and opens with
-the option set to that text. The read is started with the name of the
-transient it recomputes.
+the option set to that text. It defines `contract-choice`,
+`contractTransient` plus a group `Choices` holding the choice `- c`
+(`--choice=`), forced to cycle through `red`, `green` and `blue`, and the
+choice `- p` (`--picked=`), forced to be read with completion, with a pure
+provider with no refresh (`choiceProvider`), which gives `- p` the
+candidates `<text>-one` and `<text>-two` for the origin's text, none for an
+empty text, and opens with nothing set. The read is started with the name
+of the transient it recomputes.
 
 It is a list of sentences, each with whether it holds, as the fixture
 interface package `greeting-api`'s (`tests/packages/greeting-api`).

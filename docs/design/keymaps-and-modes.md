@@ -6363,8 +6363,9 @@ scheme.
 ## Transients (built)
 
 magit's operations are reached through transients: a prefix key opens a
-menu whose infixes, switches (`--amend`) and options (`--author=`), are set
-before a suffix runs a command with them. The editor has them as a generic
+menu whose infixes, switches (`--amend`), options (`--author=`) and
+choices (one of a list of values), are set before a suffix runs a command
+with them. The editor has them as a generic
 facility any package can define, built in the magit porcelain's phase 3,
 with version control as its first user.
 
@@ -6381,7 +6382,8 @@ with version control as its first user.
   package can build, the key capture ("A key capture (built)").
 - **Defining one.** `TransientApi.define t` refuses a malformed transient
   (an empty name, a key that is not keys, a key used twice, a key that is
-  a prefix of another, a quit key), registers `t` at the point and a
+  a prefix of another, a quit key, an infix offering the empty value or a
+  value twice), registers `t` at the point and a
   command under `t.name` that runs `transient-open` with the name. The
   prefix key is an ordinary binding, or a mode's suffix, to that command.
   `define t (provider := some p)` also registers `p` under `t.name` at the
@@ -6459,6 +6461,29 @@ with version control as its first user.
   label names shows as `--option=<typed>`, since nothing says what words
   it would have; typed back to the labelled value, its words show again.
   A switch's labels and placeholder are not shown.
+- **Choices and candidates.** A third kind of infix, a choice
+  (`Infix.Kind.choice`), is one value from its `candidates`, an array of
+  values; an option may name candidates too, which its prompt completes
+  from while still taking any text. A candidate is a value only, and its
+  words are the infix's labels. A choice set is handed on as an option is,
+  `--choice=<value>`, so no suffix changes. How it is set is its `pick`:
+  `cycle` on its key, `complete` through the prompt, or `auto`, which
+  `transient-menu` resolves with its threshold, `TransientMenu.cycleLimit`
+  (3): a choice of at most 3 candidates cycles, a longer one completes.
+  Cycling goes unset, the first, …, the last, unset: unset is a stop of
+  the round as in magit and as in the core's choice of a candidate, and it
+  is the only way to clear a choice that is never read through the
+  prompt. Completion asks through the core's prompt with one given source
+  of the candidates (`Infix.sources`), each candidate's words as its
+  annotation, beside the text that is matched and handed on. An answer a
+  choice does not offer is said
+  (`transient-option: <answer> is not one of <description>'s values`) and
+  changes nothing, as the core's prompt has no require-match. A choice
+  with no candidates, which a provider may compute, says so on its key and
+  changes nothing; an infix offering the empty value or a value twice is
+  malformed. A provider computes candidates as it computes words. A choice
+  is drawn as an option: `--choice=<value>`, its words, or its
+  placeholder.
 - **The arguments travel on the suffix's call.** A suffix's command is
   handed the values chosen as its call's arguments, strings in the order
   the infixes are declared: `--switch` for a switch that is on,
@@ -6505,9 +6530,10 @@ with version control as its first user.
   the minibuffer's strip shrinks the tiled area and the float is placed
   above the strip by the same rule.
 - **Its keys are a key capture of the float.** An infix's key changes the
-  values and redraws; an option's asks for its value through the prompt,
-  labelled with its description, the float kept and the focus back on it
-  once answered. A suffix's key remembers the values, closes the float,
+  values and redraws; a short choice's moves it to its next candidate; an
+  option's, or a long choice's, asks for its value through the prompt,
+  labelled with its description and completing from its candidates, the
+  float kept and the focus back on it once answered. A suffix's key remembers the values, closes the float,
   focuses the window it was opened from and runs the command there with
   the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
   or suffix may use) close it and run nothing. Any other key is said as

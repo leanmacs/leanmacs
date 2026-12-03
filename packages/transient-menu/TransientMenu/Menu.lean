@@ -19,7 +19,10 @@ argument, its description padded to the widest infix description:
 - an option set to a value it has words for (`Infix.label?`): the words
   alone, in place of `--option=<value>`;
 - an unset option with a placeholder (`Infix.placeholder`): the
-  placeholder, in place of `--option=`.
+  placeholder, in place of `--option=`;
+- a choice: exactly as an option, `--choice=<value>`, its words or its
+  placeholder (`Infix.Kind.valued`), not magit's inline `[a|b|c]`, so the
+  rows and their count are those of an option.
 
 Whether an argument is passed is told by its face, as magit tells it, not
 by its text, so a switch's row's text stays the same when it is toggled.

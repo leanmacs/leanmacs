@@ -2263,7 +2263,10 @@ layers"):
   the menu's keys run, and a value before the scene
   (`transient-menu-stale`) that recomputes a menu whose recompute waited
   on a prompt once the prompt has closed, and reads both points, the
-  providers through `Transient.computeIn` and `refreshIn`; its entry module
+  providers through `Transient.computeIn` and `refreshIn`. An option's or
+  a choice's prompt completes from its candidates through the core's
+  `prompt … (sources := [.given …])` (`lean/Editor/Api.lean`), so it
+  registers no source, command or extension for them; its entry module
   is
   `TransientMenu.EditorPackage`. Its test driver,
   `transient-menu-test`, holds the menu's text, the commands on the loop's

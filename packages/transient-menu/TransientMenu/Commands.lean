@@ -68,16 +68,25 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   step that closed the prompt, before the answer's command runs, which
   names its option by key for that reason.
 - **`transient-infix`**, with an infix's index: a switch is toggled and the
-  menu redrawn; an option asks for its value through the prompt, labelled
-  with its description and holding its value, with `transient-option` and
-  the option's key as the continuation. The prompt is asked from the float, which stays open
+  menu redrawn; a choice with no candidates says
+  `transient-infix: <description> has no values to choose from` and
+  changes nothing; a choice that cycles (`Infix.cycles` with `cycleLimit`,
+  3: forced, or `auto` with at most 3 candidates) moves to its next
+  candidate (`Chosen.cycle`) and the menu is redrawn; any other option or
+  choice asks for its value through the prompt, labelled with its
+  description, holding its value and completing from its candidates
+  (`Infix.sources`), with `transient-option` and the infix's key as the
+  continuation. The prompt is asked from the float, which stays open
   ("Opening and closing a prompt is no move", `Editor/State.lean`),
   re-placed above the minibuffer's strip while the prompt shrinks the
   tiled area, and the focus comes back to it.
 - **`transient-option`**, with the answer and the option's key: the value
-  of the option of that key in the transient as it is now is set, the empty
-  answer unsetting it, and the menu redrawn; an answer for a key the
-  transient no longer has changes nothing.
+  of the option or choice of that key in the transient as it is now is
+  set, the empty answer unsetting it, and the menu redrawn; an answer for a
+  key the transient no longer has changes nothing. An answer a choice does
+  not offer (`Infix.accepts`) is said,
+  `transient-option: <answer> is not one of <description>'s values`, and
+  changes nothing; an option takes any text.
 - **`transient-suffix`**, with a suffix's index: the values chosen are
   remembered for the transient's name, the float is closed, which drops the
   capture with its view, the origin is focused, and the suffix's command
