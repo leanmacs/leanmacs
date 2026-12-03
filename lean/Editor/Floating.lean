@@ -16,7 +16,14 @@ over any rectangles.
   its text, beside which the float goes; or the bottom edge of
   that area, a number of text rows tall, across its full width (a transient
   menu's panel, as magit draws one). An anchor window is a tiled or docked
-  window, never a float, so placement never recurses.
+  window, never a float. A float that is no window may also be placed
+  **beside a float** (`besideFloat`), against that float's rectangle: a
+  session at point's documentation, beside its candidate list. The anchor
+  float is always placed first, and its rectangle handed in, so placement
+  never recurses. `Anchor` has no case for it: no window float is placed
+  against another float, and one that was would make the state's
+  rectangles (`EditorState.rects`) order floats by what each is placed
+  against.
 - **A size** (`Floating.Share`) is a share in percent of what the float is
   placed in: the area for the frame and a position, the window's rectangle
   for a window. It is the same unit as an edge's size and main's share,
@@ -61,6 +68,19 @@ over any rectangles.
      flipped, its bottom at the row's top, when it fits there.
   4. Else it goes on the side with more room, below on a tie, its height
      clamped to that room: corfu's and Vim's popup rule.
+- `besideFloat size heights anchor area` places a float against another
+  float's rectangle `anchor`, corfu-popupinfo's order (right, left, then
+  vertical). The anchor is clamped into the area first, so the rule is
+  total.
+  1. Its width and height are what its size asks for in `area`
+     (`Size.extent`).
+  2. Across, its top is the anchor's, shifted up just enough to stay
+     inside the area.
+  3. It goes right of the anchor when its width fits there, and else left
+     of it when it fits there.
+  4. Else it goes below or above the anchor, whichever has more room,
+     below on a tie, its height clamped to that room, and across at the
+     anchor's left, shifted left just enough to stay inside the area.
 - `docked rows heights area` is the float docked at the bottom: the area's
   full width, its last row on the area's last row, `rows` text rows and its
   status row tall (`Display.Heights`, the row heights of the last publish),
@@ -71,7 +91,10 @@ The area a float is kept in is the tiled area (`EditorState.tiled`), not
 the whole frame, so a float never covers the echo row, the minibuffer's
 view or a tab bar cut off the frame. `ModelTest.floatChecks` pins the
 placement, by properties over areas, windows, spots anywhere in them, row
-heights, shares, row counts and widths, and by examples.
+heights, shares, row counts and widths, and by examples; beside a float,
+by properties over areas, anchor floats anywhere in them and past their
+edges, row heights and sizes (inside the area, disjoint from the anchor
+when its size fits on a side, and in the rule's order), and by examples.
 -/
 
 namespace Editor
@@ -182,6 +205,33 @@ def besideSized (size : Size) (heights : Display.Heights) (spot : Display.Spot) 
 "Placement"): `besideSized` of the share. -/
 def beside (share : Share) (spot : Display.Spot) (area : Rect) : Rect :=
   besideSized (.share share) default spot area
+
+/-- A float of `size`, its text rows `heights.text` tall, placed against the
+float whose rectangle is `anchor` (placed first, so placement never
+recurses), inside `area` (the module docs, "Placement"): right of it when
+it fits there, else left, else below or above, whichever has more room,
+clamped to that room. -/
+def besideFloat (size : Size) (heights : Display.Heights) (anchor : Rect) (area : Rect) : Rect :=
+  let right := area.x + area.width
+  let bottom := area.y + area.height
+  let (width, height) := size.extent heights area
+  -- The anchor clamped into the area, so the placement stays total.
+  let ax := max area.x (min anchor.x right)
+  let ay := max area.y (min anchor.y bottom)
+  let aRight := max ax (min (anchor.x + anchor.width) right)
+  let aBottom := max ay (min (anchor.y + anchor.height) bottom)
+  let y := max area.y (min ay (bottom - height))
+  if width ≤ right - aRight then { x := aRight, y, width, height }
+  else
+    if width ≤ ax - area.x then { x := ax - width, y, width, height }
+    else
+      let x := max area.x (min ax (right - width))
+      let below := bottom - aBottom
+      let above := ay - area.y
+      if above ≤ below then { x, y := aBottom, width, height := min height below }
+      else
+        let tall := min height above
+        { x, y := ay - tall, width, height := tall }
 
 /-- What a publish found of a float placed beside a position and sized to
 its content that is no window (the module docs, "Drawn beside a

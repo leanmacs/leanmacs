@@ -157,6 +157,71 @@ completion at point. -/
 def listedInMinibufferText : String :=
   listedText ++ "  atPointPlacement .minibuffer\n"
 
+/-- A config whose `setup` defines the source `documented`, of the category
+`documented`, answering `alpha`, with markdown documentation (a sentence
+and a fenced signature), and `almond`, with none; the at-point source
+`typed`, the run of letters before the cursor on its line completed from
+`documented`; and uses `typed` in every buffer. It chooses nothing of the
+documentation float, so it has the editor's own: shown. -/
+def documentedText : String :=
+  "def setup : SetupM Unit := do
+  defineSource
+    (Completion.Source.fixed \"documented\" \"documented\"
+      #[{ text := \"alpha\", documentation := some (.markdown \"Alpha.\\n```lean\\nalpha : Nat\\n```\") },
+        .ofText \"almond\"])
+  defineAtPoint
+    { name := \"typed\"
+      ask := fun spot => do
+        let .ok target ← spot.view.target | return none
+        let text := target.buffer.text
+        let lineStart ← text.motion .lineStart spot.offset
+        let line ← text.slice lineStart spot.offset
+        let word := String.ofList (line.toList.reverse.takeWhile Char.isAlpha).reverse
+        return some
+          { start := spot.offset - word.utf8ByteSize, stop := spot.offset
+            sources := [.source \"documented\"] } }
+  useAtPoint \"typed\"
+"
+
+/-- A check of `atPointChecks`, a declaration of its own: a session opened
+with `C-n` after `alpha beta al`, and `alpha` chosen by as many more `C-n`
+as the real fuzzy ranking puts it down the listing. -/
+def documentationFloatCheck (context : Context) : Check :=
+  { name :=
+      "completion-at-cursor phase 5: with config choosing nothing of it, a session's chosen candidate with documentation shows it in a third view, right of the list's float; with atPointDocumentation false the scene holds the window and the list alone"
+    run := do
+      let rows ← realOrder "al" #["alpha", "almond"]
+      let some index := rows.idxOf? "alpha" | return false
+      let viewsOf (init : String) (holds : Array String → Bool) : IO Bool :=
+        withAtPointHost context [("init.lean", init)] fun session => do
+          session.ask [.reload]
+          session.resize 640 480
+          session.commit "alpha beta al"
+          session.typed "C-n"
+          session.step
+          for _ in [0:index + 1] do
+            session.typed "C-n"
+            session.step
+          return holds (← session.sceneLines)
+      let shown ←
+        viewsOf documentedText fun lines =>
+            let views := lines.filter (·.startsWith "view ")
+            match listViewId lines with
+            | none => false
+            | some listId =>
+              match printedRect lines listId,
+                views.find? fun line =>
+                  !line.startsWith "view 0 " && !line.startsWith s!"view {listId} " with
+              | some (listX, _, listWidth, _), some documented =>
+                let documentedId := ((documented.splitOn " ")[1]?.bind (·.toNat?)).getD 0
+                views.size == 3 && (documented.splitOn "Alpha.").length > 1 &&
+                  (printedRect lines documentedId).any fun (x, _, _, _) => listX + listWidth ≤ x
+              | _, _ => false
+      let alone ←
+        viewsOf (documentedText ++ "  atPointDocumentation false\n") fun lines =>
+            (listViewId lines).isSome && (lines.filter (·.startsWith "view ")).size == 2
+      return shown && alone }
+
 /-- A check of `atPointChecks`, a declaration of its own. -/
 def minibufferPlacementCheck (context : Context) : Check :=
   { name :=
@@ -268,6 +333,7 @@ binding, the recorder and the stage's fake clock
 at-point package and keys of the checks' own (`atPointTyping`). -/
 def atPointChecks (context : Context) : List Check :=
   [keyPointNextTypingCheck context, minibufferPlacementCheck context,
+    documentationFloatCheck context,
     { name :=
         "a source that declares a trigger character opens a session when that character is typed, and no other character does"
       run :=

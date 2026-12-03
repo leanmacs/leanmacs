@@ -71,7 +71,8 @@ keys bound twice. What it collected is then one of three kinds.
   (`Config.Registry.atPointDisplayEntry`).
 - **Config's alone, refused in a package** (`Registrations.configOnly`):
   `useTheme`, `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
-  `tabBar`, `atPointPlacement`, `titleBar`, `autoReload`, `workspace`,
+  `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
+  `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. They are what an install
@@ -166,6 +167,7 @@ def Registrations.configOnly (collected : Registrations) : List String :=
         (!collected.wheelRowsSet.isEmpty, "wheelRows"), (!collected.layouts.isEmpty, "layout"),
         (!collected.tabBars.isEmpty, "tabBar"),
         (!collected.atPointPlacements.isEmpty, "atPointPlacement"),
+        (!collected.atPointDocumentations.isEmpty, "atPointDocumentation"),
         (!collected.titleBars.isEmpty, "titleBar"), (!collected.autoReload.isEmpty, "autoReload"),
         (!collected.workspaceRoots.isEmpty, "workspace"), (listers false, "workspaceLister"),
         (listers true, "projectLister"), (!collected.displayRules.isEmpty, "displayRule"),

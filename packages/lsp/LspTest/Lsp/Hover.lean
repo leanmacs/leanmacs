@@ -6,25 +6,19 @@ import LspTest.Support.Session
 /-!
 # Model tests: `Lsp/Hover.lean`
 
-`hoverChecks`: the float's text of a hover's markdown, its code fences in
-`text.code-block` and the rest as written; how an answer is matched to the
-hover kept, whichever of the sender's number and the answer comes first;
-what a matched answer comes to, dropped when the cursor moved; and the
-store read back. The test driver's root, `LspTest/Model.lean`, runs them.
+`hoverChecks`: a Lean hover's float, its signature's fence in
+`text.code-block` and the rest as written (the rule itself, the core's
+`Markdown.Fenced.floatText`, is pinned by `ModelTest.fencedChecks`); how an
+answer is matched to the hover kept, whichever of the sender's number and
+the answer comes first; what a matched answer comes to, dropped when the
+cursor moved; and the store read back. The test driver's root,
+`LspTest/Model.lean`, runs them.
 -/
 
 namespace LspTest
 
 open Editor
 open Lsp.Hover
-
-/-- The spans of `floatText markdown`, each as its start and stop. -/
-def codeSpans (markdown : String) : Array (Nat × Nat) :=
-  (floatText markdown).2.map fun span => (span.start, span.stop)
-
-/-- Whether every span of `floatText markdown` is in `text.code-block`. -/
-def allCode (markdown : String) : Bool :=
-  (floatText markdown).2.all (·.face == codeFace)
 
 /-- The checks of the hover's pure rules. -/
 def hoverChecks : List Check :=
@@ -35,65 +29,13 @@ def hoverChecks : List Check :=
   [{  name :=
         "a Lean hover floats its signature in text.code-block, its fence lines dropped, then the rule and the documentation as written"
       run :=
-        let (text, spans) := floatText foldlHover
+        let shown := verdict asked (some same) foldlHover
         saw
-          (text == s!"{foldlSignature}\n***\nFolds an operation over an array." &&
-            spans.map (fun span => (span.start, span.stop, span.face)) ==
-              #[(0, foldlSignature.utf8ByteSize, codeFace)])
-          s!"{text.quote}; {codeSpans foldlHover}" },
-    { name := "a tilde fence is a fence, its info string ignored"
-      run :=
-        pure <|
-          floatText "~~~ lean extra\nx : Nat\n~~~" ==
-            ("x : Nat", #[{ start := 0, stop := 7, face := codeFace }]) },
-    { name := "a four-backtick fence is not closed by three backticks, and is by four"
-      run :=
-        pure <|
-          floatText "````\na\n```\nb\n````\nc" ==
-            ("a\n```\nb\nc",
-              #[{ start := 0, stop := 1, face := codeFace },
-                { start := 2, stop := 5, face := codeFace },
-                { start := 6, stop := 7, face := codeFace }]) },
-    { name := "an unclosed fence runs to the end, and up to three spaces may open and close one"
-      run :=
-        pure <|
-          floatText "intro\n```\nx\ny" ==
-              ("intro\nx\ny",
-                #[{ start := 6, stop := 7, face := codeFace },
-                  { start := 8, stop := 9, face := codeFace }]) &&
-            floatText "   ```\nx\n   ```  \ndone" ==
-              ("x\ndone", #[{ start := 0, stop := 1, face := codeFace }]) &&
-            (floatText "    ```\nx").2.isEmpty },
-    { name := "two blocks joined by a blank line, as the crate joins an array, give two spans"
-      run :=
-        pure <|
-          floatText "```lean\na : Nat\n```\n\n```lean\nb : Int\n```" ==
-            ("a : Nat\n\nb : Int",
-              #[{ start := 0, stop := 7, face := codeFace },
-                { start := 9, stop := 16, face := codeFace }]) },
-    { name := "an empty line inside a fence has no span"
-      run :=
-        pure <|
-          floatText "```\na\n\nb\n```" ==
-            ("a\n\nb",
-              #[{ start := 0, stop := 1, face := codeFace },
-                { start := 3, stop := 4, face := codeFace }]) },
-    { name := "blank lines at the start and the end are dropped, and the spans shifted to match"
-      run :=
-        pure <|
-          floatText "\n  \n```\nβ → α\n```\n\n \n" ==
-            ("β → α", #[{ start := 0, stop := "β → α".utf8ByteSize, face := codeFace }]) },
-    { name := "an empty answer, one of blank lines and an empty fence are all empty"
-      run :=
-        pure <|
-          floatText "" == ("", #[]) && floatText "  \n\n" == ("", #[]) &&
-            floatText "```\n```" == ("", #[]) },
-    { name := "markdown with no fence is kept verbatim, with no spans"
-      run :=
-        pure <|
-          floatText "**bold** and `code`\n***\n- item" ==
-              ("**bold** and `code`\n***\n- item", #[]) &&
-            allCode foldlHover },
+          (shown ==
+            .float s!"{foldlSignature}\n***\nFolds an operation over an array."
+              #[{ start := 0, stop := foldlSignature.utf8ByteSize
+                  face := Markdown.Fenced.codeFace }])
+          s!"{repr shown}" },
     { name := "the sender's number, then the answer of that number, takes the answer"
       run :=
         pure <|
@@ -135,7 +77,8 @@ def hoverChecks : List Check :=
       run :=
         pure <|
           verdict pending (some same) foldlHover ==
-              .float (floatText foldlHover).1 (floatText foldlHover).2 &&
+              .float (Markdown.Fenced.floatText foldlHover).1
+                (Markdown.Fenced.floatText foldlHover).2 &&
             verdict pending (some same) " \n" == .nothing },
     { name :=
         "an answer after the cursor moved, the text changed, the window shows another buffer or is gone is dropped, even an empty one"

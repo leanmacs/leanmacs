@@ -4290,21 +4290,54 @@ by 480. -/
 def atPointBase : Option EditorState :=
   onTextModel (EditorState.initial ⟨640, 480⟩)
 
+/-- `state` with a session open (`stateSession`) whose candidates are
+`candidates`, of `category`, listed for `typed` at the indices `indices`. -/
+def documentedListing (state : EditorState) (candidates : Array Completion.Candidate)
+    (indices : Array Nat) (typed : String := "a") (category : Option String := none) :
+    EditorState :=
+  let (_, opened) := state.openAtPoint (stateSession typed) { all := candidates, category }
+  match opened.candidatesIn? ⟨0⟩ with
+  | some listing =>
+    opened.replaceCandidatesIn ⟨0⟩ (listing.list typed (indices.map Completion.Hit.ofIndex))
+  | none => opened
+
 /-- `state` with a session open (`stateSession`) whose candidates are each
 of `texts`, of `category`, listed for `typed` at the indices `indices`. -/
 def sessionListing (state : EditorState) (texts : Array String) (indices : Array Nat)
     (typed : String := "a") (category : Option String := none) : EditorState :=
-  let (_, opened) := state.openAtPoint (stateSession typed) { all := offered texts, category }
-  match opened.candidatesIn? ⟨0⟩ with
-  | some candidates =>
-    opened.replaceCandidatesIn ⟨0⟩ (candidates.list typed (indices.map Completion.Hit.ofIndex))
-  | none => opened
+  documentedListing state (offered texts) indices typed category
+
+/-- The documentation of the first candidate of the documentation float's
+state checks (`documentedCandidates`). -/
+def alphaDocumentation : Completion.Documentation :=
+  .markdown "Alpha."
+
+/-- The candidates of the documentation float's state checks: `a1`, with
+`alphaDocumentation`; `a2`, with none; and `a3`, with other
+documentation. -/
+def documentedCandidates : Array Completion.Candidate :=
+  #[{ text := "a1", documentation := some alphaDocumentation }, { text := "a2" },
+    { text := "a3", documentation := some (.plain "Other.") }]
+
+/-- A session listing `documentedCandidates` in `state`, shown with the
+windowed display, its list drawn beside the spot 40, 32 at 96 pixels wide
+and, after `choose` moves its choice from nothing chosen, its documentation
+drawn as 2 rows of 80 pixels measured for `alphaDocumentation`. -/
+def documentedDrawn (state : EditorState) (choose : List Candidates.Step := [.next]) :
+    EditorState :=
+  let listed :=
+    (documentedListing state documentedCandidates #[0, 1, 2]).displayed windowedDisplaying
+  let chosen := choose.foldl (fun state step => (state.chooseAtPoint step).2) listed
+  (chosen.drawAtPoint
+        (some { spot := { x := 40, y := 32, height := 16 }, width := 96 })).drawDocumentation
+    (some { documentation := alphaDocumentation, rows := 2, width := 80 })
 
 /-- The checks of a session at point in the state (`Editor/State.lean`, "A
 session at point"): opening, closing, the choice, what a preview and an edit
 record, when the region holds the chosen text (`AtPointSession.previewing`,
 each of its conditions false alone), when nothing more is to come, batches and matches reaching it by
-its view, the place it takes and the invariants. -/
+its view, the place it takes, its documentation's float and the
+invariants. -/
 def atPointStateChecks : List Check :=
   [{  name :=
         "a session at point is shown with the at-point display, a prompt with the default display, and a session whose category has a display chosen with that one"
@@ -4571,6 +4604,77 @@ def atPointStateChecks : List Check :=
             let (_, closed) := three.closeAtPoint
             three.candidateListRect?.isSome && closed.candidateListRect? == none &&
               closed.minibufferPlace == closed.heights.message },
+    { name :=
+        "completion-at-cursor phase 5, criterion 5: closing a session whose list and documentation are drawn in floats closes both in the same step"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let documented := documentedDrawn state
+            let (_, closed) := documented.closeAtPoint
+            match documented.candidateListRect? with
+            | none => false
+            | some list =>
+              documented.documentationRect? ==
+                  some
+                    (Floating.besideFloat (.content 2 80) documented.heights list
+                      documented.tiled) &&
+                documented.documentationRect? ==
+                  some
+                    { x := 40 + 96, y := 48, width := 80, height := 2 * documented.heights.text } &&
+                closed.atPoint.isNone &&
+                closed.candidateListRect? == none &&
+                closed.documentationRect? == none },
+    { name :=
+        "a session's documentation float is placed only while it lists in a float, config shows documentation, a candidate is chosen and its documentation is what was measured: not under the minibuffer placement, with documentation off, with nothing chosen, nor, before any publish, once the choice moves to a candidate without documentation or with other documentation"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some state =>
+            let documented := documentedDrawn state
+            let none' := documentedDrawn state []
+            let without := documentedDrawn state [.next, .next]
+            let other := documentedDrawn state [.next, .next, .next]
+            let undrawn := documented.drawDocumentation none
+            documented.documentationRect?.isSome && documented.showsDocumentation &&
+              !{ documented with atPointPlacement := .minibuffer }.showsDocumentation &&
+              { documented with atPointPlacement := .minibuffer }.documentationRect? == none &&
+              !{ documented with atPointDocumentation := false }.showsDocumentation &&
+              { documented with atPointDocumentation := false }.documentationRect? == none &&
+              (documented.drawAtPoint none).documentationRect? == none &&
+              none'.documentationRect? == none &&
+              without.documentationRect? == none &&
+              (without.atPoint.bind (·.documented)).isSome &&
+              other.documentationRect? == none &&
+              (other.atPoint.bind (·.chosenDocumentation?)) == some (.plain "Other.") &&
+              undrawn.documentationRect? == none &&
+              (undrawn.atPoint.bind (·.documented)).isNone &&
+              (state.drawDocumentation
+                  (some
+                    { documentation := alphaDocumentation, rows := 2,
+                      width := 80 })).atPoint.isNone },
+    { name :=
+        "the documentation's view is read through rect? and paddingOf as the list's is: its float, padded across and not down; and the state is not well formed with a documentation view that is a window's"
+      run :=
+        pure <|
+          match atPointBase with
+          | none => false
+          | some base =>
+            let view : GeneratedView :=
+              { view := ⟨8⟩, text := ⟨0⟩, scroll := ⟨⟨0⟩, 0⟩, content := "" }
+            let state :=
+              { base with
+                documentationView := some view, padding := 6 }
+            let documented := documentedDrawn state
+            documented.isDocumentationView ⟨8⟩ && !documented.isDocumentationView ⟨0⟩ &&
+              documented.rect? ⟨8⟩ == documented.documentationRect? &&
+              (documented.rect? ⟨8⟩).isSome &&
+              documented.paddingOf ⟨8⟩ == documented.bottomPadding &&
+              documented.paddingOf ⟨8⟩ != { across := 6, down := 6 } &&
+              documented.wellFormed &&
+              !{ documented with documentationView := some { view with view := ⟨0⟩ } }.wellFormed },
     { name :=
         "the state is not well formed with a session whose view is no window, or whose choice is past its listing"
       run :=

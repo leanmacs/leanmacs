@@ -62,14 +62,16 @@ checks', `quiet` with nothing published, whose every completion answers
 answers `<label> resolved.`; and `crash`, a server's exit 1. So are the
 helpers the checks of the diagnostics shown, of getting to them, of the
 hover and of completion share: `openShown`, `goto` and `exSettled`, and
-`atPointProbe`.
+`atPointProbe` and `atPointFloats`.
 
 The completion checks hand one more package as an extra
 (`atPointProbePackage`): the kit's `self-insert` and `edit-left` with
 `<ArrowLeft>` on it, `test-at-point-probe`, which says the session at
-point (`atPointWords`), and `test-at-point-choose-<text>`, which moves its
-choice to the candidate of that text, each run with no prompt, which
-would close the session; and the major mode `code` given to every file
+point (`atPointWords`), `test-at-point-floats`, which says its list's and
+its documentation's floats, whether they lie side by side and the
+documentation's text (`atPointFloatsWords`), and
+`test-at-point-choose-<text>`, which moves its choice to the candidate of
+that text, each run with no prompt, which would close the session; and the major mode `code` given to every file
 opened, as the files feature gives it, which the kit's opener does not.
 
 The file model holds a Lake project at `/work/example`, among its files
@@ -503,6 +505,44 @@ def chooseName (text : String) : String :=
 def chosenTexts : List String :=
   ["foldl", "forIn"]
 
+/-- The name of the check's command that says, in the echo area, the floats
+of the session at point (`atPointFloatsWords`). -/
+def atPointFloatsName : String :=
+  "test-at-point-floats"
+
+/-- Whether the rectangles `list` and `documentation` lie side by side: they
+share no pixel, and an edge of one lies on the opposite edge of the other. -/
+def besideOf (list documentation : Rect) : Bool :=
+  let apart :=
+    list.x + list.width ≤ documentation.x || documentation.x + documentation.width ≤ list.x ||
+      list.y + list.height ≤ documentation.y ||
+      documentation.y + documentation.height ≤ list.y
+  let touching :=
+    list.x + list.width == documentation.x || documentation.x + documentation.width == list.x ||
+      list.y + list.height == documentation.y ||
+      documentation.y + documentation.height == list.y
+  apart && touching
+
+/-- What `test-at-point-floats` says of the floats of the session at point
+in `state`: `floats: list <x,y wxh or ->; documentation <x,y wxh or ->;
+beside <yes or no>; text <the documentation view's content, quoted, or
+->>`, from the list's rectangle (`EditorState.candidateListRect?`), the
+documentation's (`EditorState.documentationRect?`) and its view's content
+(`EditorState.documentationView`) while it is placed; `beside` is
+`besideOf` of the two, `no` without both. -/
+def atPointFloatsWords (state : EditorState) : String :=
+  let words (rect : Option Rect) : String :=
+    (rect.map fun rect => s!"{rect.x},{rect.y} {rect.width}x{rect.height}").getD "-"
+  let list := state.candidateListRect?
+  let documentation := state.documentationRect?
+  let beside :=
+    match list, documentation with
+    | some list, some documentation => besideOf list documentation
+    | _, _ => false
+  let text :=
+    if documentation.isSome then (state.documentationView.map (·.content.quote)).getD "-" else "-"
+  s!"floats: list {words list}; documentation {words documentation}; beside {if beside then "yes" else "no"}; text {text}"
+
 /-- What the probe says of a documentation: its format and its length in
 characters, or `-` for none. -/
 def documentationWords : Option Editor.Completion.Documentation → String
@@ -561,7 +601,8 @@ hand as an extra package beside the kit's at-point package
 (`Editor.Test.AtPoint.package`): the kit's `self-insert` and `edit-left`
 (`Editor.Test.editingCommands`), so a printable key types its character
 under the test scheme and `<ArrowLeft>` moves the cursor with no prompt;
-`test-at-point-probe` (`atPointWords`); a `test-at-point-choose-<text>`
+`test-at-point-probe` (`atPointWords`); `test-at-point-floats`
+(`atPointFloatsWords`); a `test-at-point-choose-<text>`
 for each of `chosenTexts` (`chooseText`); and, standing in for the files
 feature and the package `languages`, the major mode `code` defined and
 given to every file opened (a `FilesApi.Opened` value), so a buffer asks
@@ -575,6 +616,8 @@ def atPointProbePackage : Package :=
       bindKey "<ArrowLeft>" "edit-left"
       commandWith atPointProbeName fun _ => do
           message (atPointWords (← editorState).atPoint (← Lsp.Completion.Listed.kept))
+      commandWith atPointFloatsName fun _ => do
+          message (atPointFloatsWords (← editorState))
       for text in chosenTexts do
         commandWith (chooseName text) (chooseText text)
       -- The files feature gives a file of a language the major mode `code`,
@@ -780,6 +823,17 @@ def completingIncomplete : Fake.Script :=
 def atPointProbe (session : Session) : IO String := do
   session.ask [.run atPointProbeName]
   session.echo
+
+/-- The echo area's text after `test-at-point-floats`, its quotes kept. -/
+def atPointFloats (session : Session) : IO String := do
+  session.ask [.run atPointFloatsName]
+  session.echo
+
+/-- What `atPointFloats` holds of a documentation view whose content is
+`content`: `text <content quoted>`, escaped as the echo area's own quotes
+escape it, since the echo is kept quoted. -/
+def floatsText (content : String) : String :=
+  String.ofList ((s!"text {content.quote}").quote.toList.drop 1).dropLast
 
 /-- The server of the session `number` crashes, exiting 1, and the session
 settles. -/

@@ -433,6 +433,11 @@ has them in a float at the region's start, and `atPointPlacement
 .minibuffer` keeps them in the minibuffer's place, as a prompt's are. A
 reload changes it. Choosing it twice is refused.
 
+Config chooses whether a session at point shows its chosen candidate's
+documentation in a float beside its list (`atPointDocumentation`): a
+config that chooses none shows it, and `atPointDocumentation false` shows
+the list alone. A reload changes it. Choosing it twice is refused.
+
 Config says where a buffer a command makes is shown with display rules
 (`displayRule`, `Editor/DisplayRules.lean`), matched in order on the
 buffer's modes, its name and the command that opened it:
@@ -603,7 +608,8 @@ for the same reasons. Two things differ, both said in
 
 - **A package may not set what only config chooses**: `useTheme`,
   `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
-  `tabBar`, `atPointPlacement`, `titleBar`, `autoReload`, `workspace`,
+  `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
+  `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. A package that calls one is
@@ -720,6 +726,10 @@ inductive SetupRequest where
   /-- Choose where a session of completion at point lists its candidates,
   once the config is installed (`Completion.Placement`). -/
   | atPointPlacement (placement : Completion.Placement)
+  /-- Choose whether a session of completion at point shows its chosen
+  candidate's documentation in a float beside its list, once the config is
+  installed. -/
+  | atPointDocumentation (shown : Bool)
   /-- Choose the title bar the window opens with (`Window.TitleBar`). -/
   | titleBar (style : Window.TitleBar)
   /-- Choose the base of a child's environment by name: a base source
@@ -823,6 +833,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .layout _ => Unit
   | .tabBar _ => Unit
   | .atPointPlacement _ => Unit
+  | .atPointDocumentation _ => Unit
   | .titleBar _ => Unit
   | .environmentBase _ => Unit
   | .autoReload _ => Unit
@@ -1349,6 +1360,15 @@ region's start. A reload changes it with no restart. The editor refuses
 the `setup` for choosing it twice. -/
 def atPointPlacement (placement : Completion.Placement) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.atPointPlacement placement))
+
+/-- Chooses whether a session of completion at point shows its chosen
+candidate's documentation in a float beside its list once the config is
+installed: `atPointDocumentation false` shows the list alone, and
+`atPointDocumentation true`, the editor's own, shows the documentation
+beside it. A reload changes it with no restart. The editor refuses the
+`setup` for choosing it twice. -/
+def atPointDocumentation (shown : Bool) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.atPointDocumentation shown))
 
 /-- Adds `rule` to the display rules, after the ones made before it: where a
 buffer a command shows goes, matched in order on its modes, its name and

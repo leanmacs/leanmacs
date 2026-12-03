@@ -345,6 +345,17 @@ def reloadChecks : List Check :=
             dropped.atPointPlacement == none &&
             kept.atPointPlacement == some .minibuffer) },
     { name :=
+        "an install sets whether completion at point shows documentation as config chooses, a later install that chooses none goes back to none, the editor's own, and a rejected one changes nothing"
+      run :=
+        let (state, _) :=
+          reduceFrom themed [.requested, .finished (accepted ["a"] (atPointDocumentation false))]
+        let (dropped, _) := reduceFrom state [.requested, .finished (accepted ["a"] (pure ()))]
+        let (kept, _) := reduceFrom state [.requested, .finished (rejected "a")]
+        pure
+          (themed.atPointDocumentation == none && state.atPointDocumentation == some false &&
+            dropped.atPointDocumentation == none &&
+            kept.atPointDocumentation == some false) },
+    { name :=
         "an install sets the layout config chooses, a later install that chooses none goes back to none, the editor's own, and a rejected one changes nothing"
       run :=
         let (state, _) :=

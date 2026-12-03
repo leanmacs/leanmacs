@@ -495,6 +495,27 @@ stays open. Config's `atPointPlacement .minibuffer`, handed in
 `Keys.atPointPlacement` and set on the state by the publish, lists it in
 the top of the minibuffer's place instead, as a prompt's list is.
 
+**Its documentation.** Once the list's float is placed, `documentationView`
+shows the chosen candidate's documentation in a second float beside it, as
+corfu-popupinfo does (`EditorState.documentationRect?`,
+`Floating.besideFloat`: right of the list when it fits, else left, else
+below or above). Its text is the documentation as hover shows a server's
+(`Completion.Documentation.shown?`: markdown by the core's fenced rule, its
+code fences' lines in `text.code-block`). Its extent is measured in its
+view (`documentationExtent`: one spot question per line for the widest,
+unwrapped, and one for the text's end in an area of that width for its
+rows), its width at most `atPointDocumentationShare` percent of the tiled
+width so long prose wraps, and kept on the session with the documentation
+measured (`EditorState.drawDocumentation`). Each publish re-renders it for
+the choice then, so moving the choice replaces its text, a candidate with
+no documentation shows none, and documentation that arrives later (a
+language server's resolve) is drawn at the next publish. It is derived
+from the session, so whatever closes the session closes both floats in the
+same step. Config's `atPointDocumentation false`, handed in
+`Keys.atPointDocumentation` and set on the state by the publish, turns it
+off; under the minibuffer placement there is no list float, and it is not
+shown.
+
 **What a command typed** in place of typed text (`EditorState.retyped`) is
 told to the scheme, once the command has run to its end, as committed text
 (`ranInto`).
@@ -1175,9 +1196,13 @@ then:
    (`Prompt.sheet`, `Completion.Sheet.text`), with blank rows under them
    when the list shows fewer than it has, its decorations the rows' faces,
    with no selection and no status field, and its anchor at 0, since the
-   sheet holds only the rows shown. Then, while the bar is shown
+   sheet holds only the rows shown. Next, while a session lists in a float
+   whose chosen candidate has documentation, the documentation's view
+   (`Loop.documentationView`, `EditorState.documentationView`) is
+   appended in its float beside the list's, which is placed first
+   ("Completion at point"). Then, while the bar is shown
    (`EditorState.tabBarRect?`), the tab bar's view is appended last, in
-   its strip above the minibuffer's place. The two are the views of the
+   its strip above the minibuffer's place. These are the views of the
    scene that are not windows. For the tab bar: The first time, the publish makes its text, an anchor marker
    at 0 and its view id, which the state keeps (`EditorState.tabBar`); when
    the line of the tabs' labels changes, the text's content is replaced
@@ -1892,6 +1917,11 @@ structure Loop.Keys (scheme : InputScheme) where
   the state's. The host hands config's choice, or the float
   (`Headless.keys`). -/
   atPointPlacement : Option Completion.Placement := none
+  /-- Whether a session at point shows its chosen candidate's documentation
+  in a float beside its list, which the publish sets on the state
+  (`EditorState.atPointDocumentation`); `none` keeps the state's. The host
+  hands config's choice, or `true` (`Headless.keys`). -/
+  atPointDocumentation : Option Bool := none
   /-- The menu bar the scene names, its key equivalents filled from the
   registry's bindings as they are now (`Config.Registry.menuOf`,
   `packages/menu/Menu/Compiled.lean`); `none` for a host with no menu bar, whose
@@ -2966,6 +2996,52 @@ def sheetStops (sheet : Completion.Sheet) : DisplayM (Array AlignStop) := do
         | none => pure 0
   return sheet.alignStops widths
 
+/-- How wide, in pixels, and how many text rows tall a view showing `text`
+from `snapshot` with `padding` must be to hold it, at most `cap` wide
+("Completion at point", in the module docs): a session at point's
+documentation float. Lean knows no column width and no scale, so the
+display is asked, as `sheetWidth` asks it.
+
+- **The width**: for each line, the spot of its end from its start
+  (`Display.spotOf`) in `area`, whose `x` less the spot of the text's
+  start and that left padding mirrored on the right are its width when it
+  is on the line's first visual row; a line that wraps, or whose spot is
+  not answered or is refused, counts as `area`'s width. The widest line's,
+  at most `area`'s width and `cap`.
+- **The rows**: the spot of the text's end from its start in an area of
+  that width and `area`'s height, whose distance below the text's start in
+  rows of `heights.text`, and one, are the rows the text takes wrapped at
+  that width; a text whose end is not drawn, or whose spot is refused,
+  takes the area's rows.
+
+One spot question per line, one for the text's start and one for its end.
+With the start not answered the width is the area's, at most `cap`, and
+the rows the area's. -/
+def documentationExtent (snapshot : SnapshotId) (text : String) (padding : Padding) (area : Rect)
+    (cap : Nat) (heights : Display.Heights) : DisplayM (Nat × Nat) := do
+  let spotOf (asked : Scroll.Area) (start stop : Nat) : DisplayM (Option Display.Spot) :=
+    tryCatch (asked.spot start stop) fun _ => pure none
+  let areaRows := area.height / heights.text
+  let asked := Scroll.Area.ofRect snapshot area 0 padding
+  let some left ← spotOf asked 0 0 | return (min cap area.width, areaRows)
+  let mut widest := 0
+  let mut start := 0
+  for line in text.splitOn "\n" do
+    let stop := start + line.utf8ByteSize
+    let width :=
+      match ← spotOf asked start stop with
+      | some spot => if spot.y == left.y then left.x + (spot.x - left.x) + left.x else area.width
+      | none => area.width
+    widest := max widest width
+    start := stop + 1
+  let width := min cap (min widest area.width)
+  let wrapped := Scroll.Area.ofRect snapshot { area with width } 0 padding
+  let rows :=
+    match ← spotOf wrapped 0 text.utf8ByteSize with
+    | some last => (last.y - left.y) / heights.text + 1
+    | none => areaRows
+  return (width, rows)
+
 /-- A view over generated text (`GeneratedView`, `Editor/GeneratedView.lean`)
 in `rect`, holding `content` with `decorations`, what it shows, and `state`
 with it kept by `keep`. `drawn?` is what `state` keeps of it so far: the
@@ -3083,6 +3159,46 @@ def candidateListView (state : EditorState) (shown : Array Shown) (anchor : Opti
     let stops ← sheetStops sheet
     return (state, some ({ view with stops }, was), refusal)
 
+/-- The view of a session at point's documentation float, what it shows, and
+the state with it drawn ("Completion at point", in the module docs): while
+the session shows documentation (`EditorState.showsDocumentation`), its
+list's float is placed (`EditorState.atPointFloatRect?`, so the list's view
+comes first) and its chosen candidate has documentation that shows text
+(`AtPointSession.chosenDocumentation?`, `Completion.Documentation.shown?`),
+a view over generated text (`generatedView`) kept in
+`EditorState.documentationView`, whose content is that text with its
+spans. Its width and rows are measured in the view
+(`documentationExtent`, at most `atPointDocumentationShare` percent of
+the tiled width) and kept on the session with the documentation they were
+measured for (`EditorState.drawDocumentation`), and the view is placed in
+`EditorState.documentationRect?`, beside the list's float, with its
+padding. Otherwise the session keeps nothing of it and no view is drawn.
+Its anchor stays at 0: a text taller than the area is cut at its last
+row. -/
+def documentationView (state : EditorState) (shown : Array Shown) :
+    EditorM (EditorState × Option (View × Shown) × Option TextError) := do
+  let keep (state : EditorState) (drawn : GeneratedView) : EditorState :=
+    { state with documentationView := some drawn }
+  let nothing := (state.drawDocumentation none, none, none)
+  unless state.showsDocumentation && state.atPointFloatRect?.isSome do
+    return nothing
+  let some documentation := state.atPoint.bind (·.chosenDocumentation?) | return nothing
+  let some (text, spans) := documentation.shown? | return nothing
+  let (state, made, refusal) ←
+    generatedView state state.documentationView keep state.tiled text spans shown
+  let some (view, was) := made | return (state.drawDocumentation none, none, refusal)
+  let cap := Floating.Share.of atPointDocumentationShare state.tiled.width
+  let (width, rows) ←
+    documentationExtent view.snapshot text (state.paddingOf view.id) state.tiled cap state.heights
+  let state := state.drawDocumentation (some { documentation, rows, width })
+  let rect := state.documentationRect?.getD view.rect
+  return (state,
+      some
+        ({ view with
+            rect, padding := state.paddingOf view.id },
+          was),
+      refusal)
+
 /-- What `views` of `state` show of tracked excerpts ("After each event", in
 the module docs, step 4b): for each view of an excerpt buffer with a tracked
 entry (`Buffer.ExcerptEntry.viewed`), the excerpts the rows the display
@@ -3133,7 +3249,10 @@ one whose anchor is not drawn (`spots`, `EditorState.located`), has the
 floats follow their cursors, appends the candidate list's view while a
 prompt's, a session's or the key hints' list has shown a row
 (`candidateListView`; the hints are shown by the display `displaying`
-chooses for the category `key`) and the tab bar's view
+chooses for the category `key`), then a session's documentation view
+beside its list's float while its chosen candidate has documentation and
+`atPointDocumentation` (or the state's choice) shows it
+(`documentationView`), and the tab bar's view
 while the bar is shown (`tabBarView`), publishes a scene
 of the state, with `keyHints` as its key hints (`shownHints`), releases each
 snapshot the last scene named that this one does not, and gives up what
@@ -3146,7 +3265,8 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
     (matching : Completion.Matching := .unregistered) (inlineMatches : Nat := Loop.inlineMatches)
     (displaying : Completion.Displaying := .unregistered) (now : Nat := 0)
     (keyHints : Array KeyHint := #[]) (generation : Nat := 0)
-    (atPointPlacement : Option Completion.Placement := none) : EditorM (Loop scheme) := do
+    (atPointPlacement : Option Completion.Placement := none)
+    (atPointDocumentation : Option Bool := none) : EditorM (Loop scheme) := do
   let (state, unrecorded) ← loop.state.recordHistories loop.sessions
   -- The marks follow the event's line deletions and undo, now that the
   -- histories know where their texts are.
@@ -3194,7 +3314,8 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
     { state with
       heights := ← Display.heights, padding, frame
       tabBarShown := tabBar.getD state.tabBarShown
-      atPointPlacement := atPointPlacement.getD state.atPointPlacement }
+      atPointPlacement := atPointPlacement.getD state.atPointPlacement
+      atPointDocumentation := atPointDocumentation.getD state.atPointDocumentation }
   let (views, shown, unshown) ← ({ loop with state } : Loop scheme).views modeLine
   -- Each view follows its cursor before the scene names its anchor: the
   -- snapshots the questions of layout need were taken just above. Each is
@@ -3244,12 +3365,17 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
   let (placed, listedView, unlistedView) ←
     candidateListView placed (shown ++ loop.shown) atPointAnchor
   let (views, shown) := add views shown listedView
+  -- The documentation's float is placed against the list's, so it comes
+  -- once the list's is placed.
+  let (placed, documentedView, undocumented) ← documentationView placed (shown ++ loop.shown)
+  let (views, shown) := add views shown documentedView
   let (placed, barred, unbarred) ← tabBarView placed (shown ++ loop.shown)
   let (views, shown) := add views shown barred
   let state :=
     placed.refusedBy
       (unrecorded <|>
-        unfollowed <|> unlisted <|> unclosed <|> unshown <|> unlistedView <|> unbarred)
+        unfollowed <|>
+        unlisted <|> unclosed <|> unshown <|> unlistedView <|> undocumented <|> unbarred)
   Display.publish (scene state views loop.pending loop.menu keyHints)
   -- A snapshot is kept while a view of the scene names it: one taken for a
   -- float that closed above is released with the last scene's others.
@@ -4278,6 +4404,7 @@ def publishHinted (keys : Keys scheme) (loop : Loop scheme) :
     hinted.publish keys.modeLine keys.padding keys.layout keys.tabBar keys.matching
         keys.inlineMatches keys.displaying keys.now (keyHints := hinted.shownHints keys)
         (generation := keys.registered.generation) (atPointPlacement := keys.atPointPlacement)
+        (atPointDocumentation := keys.atPointDocumentation)
   return (published, change)
 
 /-- `stepped`, a step whose scene is not yet published, once the packages'

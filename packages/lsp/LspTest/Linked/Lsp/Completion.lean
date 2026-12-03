@@ -43,6 +43,11 @@ a prompt closes the session; a printable key types its character there and
 - **The resolve**: choosing a candidate with no documentation asks its
   resolve once and fills it in; choosing one with documentation asks
   nothing, and choosing the first again asks nothing more.
+- **The documentation float**: choosing `foldl` shows its markdown in a
+  float beside the list (the stage's `test-at-point-floats`), and choosing
+  `forIn`, documented only by its resolve, shows the resolve's text once
+  settled: the lsp-to-core path of completion-at-cursor phase 5 with no
+  real server.
 - **A completion no server will answer** (`Completion.Listed.unanswered`),
   each with the session job asleep, no `next` parked (`openedAsleep`): a
   server whose exit waits in the fake behind nothing, so the completion is
@@ -308,6 +313,23 @@ def completionShownChecks (context : HostContext) (packages : Array Package) : L
                 says again "chosen forIn|-|-|markdown 15" &&
                 resolves == once)
               s!"resolves {once} then {resolves}; {forIn}; {foldl}; {again}" },
+    { name :=
+        "choosing a candidate with documentation shows it in a float beside the list, and choosing one documented only by its resolve shows that once settled"
+      run :=
+        withCompletion context packages (completing) fun session _ => do
+          unless ← completedAfterFo session do
+            return false
+          let choose (text : String) : IO String := do
+            session.ask [.run (chooseName text)]
+            settled session
+            atPointFloats session
+          let foldl ← choose "foldl"
+          let forIn ← choose "forIn"
+          saw
+              (says foldl "beside yes" && says foldl (floatsText "Folds *left*.") &&
+                says forIn "beside yes" &&
+                says forIn (floatsText "forIn resolved."))
+              s!"{foldl}; {forIn}" },
     { name :=
         "a session that ends while its completion is asked and not answered answers it with nothing: the session at point closes, saying no completions, and waits for no answer"
       run :=

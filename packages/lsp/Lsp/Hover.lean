@@ -1,3 +1,4 @@
+import Editor.Markdown.Fenced
 import Editor.Scene
 import Editor.Store
 import Lsp.Float
@@ -52,14 +53,13 @@ float of the text otherwise. The pending hover is cleared in every case.
 
 ## The float's text
 
-`floatText`: a hover's markdown, its code fences (CommonMark's: up to three
-spaces, at least three backticks or tildes and an info string, which is
-ignored; closed by up to three spaces and at least as many of the same
-character, alone; an unclosed fence runs to the end) dropped and each line
-inside drawn in `text.code-block` (`codeFace`), from its start to before
-its line break, an empty line with no span. Everything else is kept as
-written, `***` included. Blank lines at the start and the end are dropped.
-Offsets count bytes.
+A hover's markdown is shown by the core's rule
+(`Editor.Markdown.Fenced.floatText`, `Editor/Markdown/Fenced.lean`): its
+code fences dropped and each line inside drawn in `text.code-block`
+(`Markdown.Fenced.codeFace`), everything else kept as written, blank lines
+at the start and the end dropped. A session at point's documentation float
+shows a candidate's markdown by the same rule, so the two floats render
+markdown alike; `ModelTest.fencedChecks` pins the rule.
 
 Pinned by `LspTest.hoverChecks` and `LspTest.Linked.hoverShownChecks`.
 -/
@@ -75,10 +75,6 @@ def commandName : String :=
 /-- What an answer with nothing to show says. -/
 def noInformation : String :=
   s!"{commandName}: no information"
-
-/-- The face a code fence's lines are drawn in: the core's code block. -/
-def codeFace : FaceName :=
-  ⟨"text.code-block"⟩
 
 /-- The most answers kept before their hover's number is known. -/
 def earlyBound : Nat :=
@@ -149,70 +145,6 @@ inductive Verdict where
   | float (text : String) (spans : Array Decoration)
   deriving DecidableEq, Repr
 
-/-- Whether `line` is blank: only spaces and tabs. -/
-def blank (line : String) : Bool :=
-  line.all fun char => char == ' ' || char == '\t'
-
-/-- `line` with up to three spaces taken off its start, if it has no more
-than three. -/
-def indented? (line : String) : Option String :=
-  let spaces := (line.takeWhile (· == ' ')).toString
-  if spaces.length > 3 then none else some (line.drop spaces.length).toString
-
-/-- The fence `line` opens, its character and its length, if it opens one
-(the module docs, "The float's text"). -/
-def opens? (line : String) : Option (Char × Nat) := do
-  let rest ← indented? line
-  let char ← rest.front?
-  guard (char == '`' || char == '~')
-  let run := (rest.takeWhile (· == char)).toString.length
-  guard (run ≥ 3)
-  return (char, run)
-
-/-- Whether `line` closes the fence of `char` and length `run`. -/
-def closes (line : String) (char : Char) (run : Nat) : Bool :=
-  match indented? line with
-  | none => false
-  | some rest =>
-    let length := (rest.takeWhile (· == char)).toString.length
-    length ≥ run && blank (rest.drop length).toString
-
-/-- The float's text of a hover's `markdown`, and its spans in `codeFace`
-(the module docs, "The float's text"). -/
-def floatText (markdown : String) : String × Array Decoration :=
-  Id.run do
-    let mut lines : Array (String × Bool) := #[]
-    let mut fence : Option (Char × Nat) := none
-    for line in markdown.splitOn "\n" do
-      match fence with
-      | none =>
-        match opens? line with
-        | some opened =>
-          fence := some opened
-        | none =>
-          lines := lines.push (line, false)
-      | some (char, run) =>
-        if closes line char run then
-          fence := none
-        else
-          lines := lines.push (line, true)
-    let leading := (lines.findIdx? fun (line, _) => !blank line).getD lines.size
-    let kept := lines.extract leading lines.size
-    let trailing := (kept.reverse.findIdx? fun (line, _) => !blank line).getD kept.size
-    let kept := kept.extract 0 (kept.size - trailing)
-    let mut text := ""
-    let mut spans : Array Decoration := #[]
-    let mut first := true
-    for (line, code) in kept do
-      unless first do
-        text := text ++ "\n"
-      first := false
-      let start := text.utf8ByteSize
-      if code && !line.isEmpty then
-        spans := spans.push { start, stop := start + line.utf8ByteSize, face := codeFace }
-      text := text ++ line
-    return (text, spans)
-
 /-- What the answer `contents` to `pending` comes to, with the window of its
 view showing `source` now (the module docs, "What a matched answer comes
 to"). -/
@@ -223,7 +155,7 @@ def verdict (pending : Pending) (source : Option Float.Source) (contents : Strin
           { buffer := pending.buffer, offset := pending.offset, revision := pending.revision } then
     .drop
   else
-    let (text, spans) := floatText contents
+    let (text, spans) := Markdown.Fenced.floatText contents
     if text.isEmpty then .nothing else .float text spans
 
 /-- An answer kept early, as a tree. -/

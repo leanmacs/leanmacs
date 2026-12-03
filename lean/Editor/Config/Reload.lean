@@ -133,6 +133,12 @@ the model tests run it with outcomes built by hand
   none goes back to it. The host hands it to the loop for each step
   (`Headless.keys`, `Loop.Keys.atPointPlacement`). A rejected outcome
   changes none of it.
+- **Whether completion at point shows documentation follows config.** An
+  install sets it (`State.atPointDocumentation`) to what the config chose,
+  or none for the editor's own (shown), so a reload that chooses none goes
+  back to it. The host hands it to the loop for each step
+  (`Headless.keys`, `Loop.Keys.atPointDocumentation`). A rejected outcome
+  changes none of it.
 - **The display rules follow config.** An install checks each display
   rule the config made (`displayRule`) against the layout it chose, or the
   editor's when it chose none (`DisplayTarget.missing?`): a rule whose
@@ -395,6 +401,11 @@ structure State (β σ : Type) where
   (`Completion.Placement.float`): set at every install, so a config that
   chooses none goes back to it. -/
   atPointPlacement : Option Completion.Placement := none
+  /-- Whether the installed config chose a session of completion at point to
+  show its chosen candidate's documentation (`atPointDocumentation`), or
+  none for the editor's own (shown): set at every install, so a config
+  that chooses none goes back to it. -/
+  atPointDocumentation : Option Bool := none
   /-- The title bar the installed config chose (`titleBar`), or none for the
   themed one: set at every install, so a config that chooses none goes
   back to it. The window mode reads it when it opens the window. -/
@@ -571,6 +582,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
           wheelRows := built.registrations.wheelRows
           layout := built.registrations.layout, tabBar := built.registrations.tabBar
           atPointPlacement := built.registrations.atPointPlacement
+          atPointDocumentation := built.registrations.atPointDocumentation
           titleBar := built.registrations.titleBar },
         { number := state.finished, installed := true, diagnostics := outcome.diagnostics ++ lost,
           files := state.files.size, commands := state.commands, unknownTheme, unknownSegments

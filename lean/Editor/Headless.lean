@@ -1895,6 +1895,7 @@ def keys (collaborators : Collaborators β σ scheme) (running : Running β σ s
     layout := some (running.config.layout.getD Layout.default)
     tabBar := some (running.config.tabBar.getD .several)
     atPointPlacement := some (running.config.atPointPlacement.getD .float)
+    atPointDocumentation := some (running.config.atPointDocumentation.getD true)
     menu := running.config.registry.menuBar?
     matching := running.config.registry.matching, inlineMatches := collaborators.inlineMatches
     displaying := running.config.registry.displaying

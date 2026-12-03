@@ -1382,6 +1382,15 @@ TOML loader.
   each step (`Headless.keys`, `Loop.Keys.atPointPlacement`), whose publish
   sets it on the state (`EditorState.atPointPlacement`), as the tab bar
   is. Choosing it twice rejects the reload.
+- **Whether completion at point shows documentation is config's**:
+  `atPointDocumentation false` shows a session's list alone, with no float
+  of its chosen candidate's documentation beside it
+  (completion-at-cursor's phase 5); a config that chooses none shows it.
+  It is set as the placement is: the reducer's state
+  (`State.atPointDocumentation`) set at every install, handed to the loop
+  for each step (`Headless.keys`, `Loop.Keys.atPointDocumentation`), whose
+  publish sets it on the state (`EditorState.atPointDocumentation`).
+  Choosing it twice rejects the reload, and a package may not choose it.
 - **Display rules are config's**: `displayRule { mode := some "notes",
   target := .edge .left }` adds a rule, in order, that says where a buffer
   a command makes is shown (window management's phase 3,

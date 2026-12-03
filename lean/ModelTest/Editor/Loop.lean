@@ -7297,7 +7297,14 @@ def previewDrawn {scheme : InputScheme} (driver : Loop.Driver scheme) :
 
 /-- The checks of completion at point through the loop (`Editor/Loop.lean`,
 "Completion at point"), on the driver of `atPointDriver` over the models:
-under `switching`, in a session it reports (`C-b`). The last of them pin
+under `switching`, in a session it reports (`C-b`). Those of the
+documentation float (`Loop.documentationView`) run over the source
+`documented` and pin, over the recorder's last scene, the float beside the
+list showing the chosen candidate's documentation, its text replaced as
+the choice moves and gone for a candidate with none, its width capped so
+prose wraps, both floats closed with the session, none with config's
+`atPointDocumentation false`, and the extent measured
+(`Loop.documentationExtent`). The last of them pin
 the preview face (`Loop.atPointPreviewFace`) over the recorder's last
 scene (`previewDrawn`): drawn over a previewed region, and not with nothing
 chosen, after typing in the region, after an accept, a quit or a close,
@@ -7636,6 +7643,127 @@ def atPointLoopChecks : List Check :=
           match atPointDriver "alpha al|" #["last2"] [lastTwoAtPoint] with
           | none => false
           | some driver => listStops (keysFed driver "C-b C-n") == some #[] },
+    { name :=
+        "completion-at-cursor phase 5, criterion 1: with a session open on a chosen candidate that has documentation, a float beside the list, on its right and level with its top, shows that documentation, its fence dropped and its line in the code face, as wide as its widest line and its rows tall, its view after the list's; with nothing chosen there is none"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["documented"] [documentedAtPoint] with
+          | none => false
+          | some driver =>
+            let opened := keysFed driver "C-b C-n"
+            let chosen := chooseFed opened "alpha"
+            let heights := chosen.loop.state.heights
+            let after :=
+              match chosen.loop.state.candidateList, chosen.loop.state.documentationView,
+                chosen.model.display.scenes.back? with
+              | some list, some documentation, some scene =>
+                match scene.views.findIdx? (·.id == list.view),
+                  scene.views.findIdx? (·.id == documentation.view) with
+                | some listed, some documented => listed + 1 == documented
+                | _, _ => false
+              | _, _, _ => false
+            sessionRows opened == #["alpha", "alto", "alpine", "alpaca"] &&
+              sessionChosen opened == none &&
+              (listRect opened).isSome &&
+              documentationRectOf opened == none &&
+              sessionChosenText chosen == some "alpha" &&
+              documentationShownOf chosen ==
+                some
+                  ("Alpha.\nalpha : Nat",
+                    #[{ start := 7, stop := 18, face := Markdown.Fenced.codeFace }]) &&
+              after &&
+              match listRect chosen, documentationRectOf chosen with
+              | some l, some d =>
+                d == { x := l.x + l.width, y := l.y, width := 11, height := 2 * heights.text } &&
+                  chosen.loop.state.documentationRect? == some d
+              | _, _ => false },
+    { name :=
+        "completion-at-cursor phase 5, criterion 4: moving the choice replaces the documentation float's text, and onto a candidate with no documentation leaves no documentation float, the list still shown"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["documented"] [documentedAtPoint] with
+          | none => false
+          | some driver =>
+            let alpha := chooseFed (keysFed driver "C-b C-n") "alpha"
+            let alto := keysFed alpha "C-n"
+            let alpine := keysFed alto "C-n"
+            let state := alpine.loop.state
+            sessionChosenText alto == some "alto" &&
+              documentationShownOf alto == some ("Alto, plain.", #[]) &&
+              (documentationRectOf alto).isSome &&
+              (alto.loop.state.documentationView.map (·.view)) ==
+                (alpha.loop.state.documentationView.map (·.view)) &&
+              sessionChosenText alpine == some "alpine" &&
+              documentationRectOf alpine == none &&
+              state.documentationRect? == none &&
+              (state.atPoint.bind (·.documented)).isNone &&
+              (listRect alpine).isSome },
+    { name :=
+        "a chosen candidate's long documentation is half the tiled area wide, so its line wraps onto the rows below"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["documented"] [documentedAtPoint] with
+          | none => false
+          | some driver =>
+            let alpaca := chooseFed (keysFed driver "C-b C-n") "alpaca"
+            let state := alpaca.loop.state
+            sessionChosenText alpaca == some "alpaca" &&
+              Floating.Share.of atPointDocumentationShare state.tiled.width == 320 &&
+              (documentationRectOf alpaca).map (fun rect => (rect.width, rect.height)) ==
+                some (320, 2 * state.heights.text) },
+    { name :=
+        "accepting, quitting and leaving insert state each close the session's list float and its documentation float in the step that closes the session"
+      run :=
+        pure <|
+          match atPointDriver "alpha al|" #["documented"] [documentedAtPoint] with
+          | none => false
+          | some driver =>
+            let chosen := chooseFed (keysFed driver "C-b C-n") "alpha"
+            let closedBy (keys : String) : Bool :=
+              let closed := keysFed chosen keys
+              let state := closed.loop.state
+              state.atPoint.isNone && state.documentationRect? == none &&
+                documentationRectOf closed == none &&
+                state.candidateListRect? == none &&
+                !listShown closed
+            (documentationRectOf chosen).isSome && closedBy "RET" && closedBy "C-g" &&
+              closedBy "C-d" },
+    { name :=
+        "completion-at-cursor phase 5, criterion 6: a config that turns documentation off shows the list float alone: the scene holds the window's view and the list's"
+      run :=
+        pure <|
+          match
+            atPointDriverUnder { atPointKeys with atPointDocumentation := some false } "alpha al|"
+              #["documented"] [documentedAtPoint] with
+          | none => false
+          | some driver =>
+            let chosen := chooseFed (keysFed driver "C-b C-n") "alpha"
+            let state := chosen.loop.state
+            sessionChosenText chosen == some "alpha" && state.atPointDocumentation == false &&
+              (listRect chosen).isSome &&
+              documentationRectOf chosen == none &&
+              state.documentationRect? == none &&
+              (state.atPoint.bind (·.documented)).isNone &&
+              (chosen.model.display.scenes.back?.map (·.views.size)) == some 2 },
+    { name :=
+        "a documentation's extent is its widest line, its padding on both sides, and the rows its text takes wrapped at that width: capped, a line wraps and takes more rows; an area that does not hold the text's end gives its own rows"
+      run :=
+        pure <|
+          let heights : Display.Heights := { text := 16, status := 16, message := 16 }
+          let extent (text : String) (area : Rect) (cap : Nat) : Option (Nat × Nat) :=
+            let program : EditorM (Nat × Nat) := do
+              let made ← createText text
+              Loop.documentationExtent (← made.snapshot) text { across := 2 } area cap heights
+            (program.runModel (EditorModel.over { advance := 8, lineHeight := 16 })).1.toOption
+          let area : Rect := { x := 0, y := 0, width := 640, height := 480 }
+          extent "ab\nabcd" area 320 == some (4 * 8 + 2 * 2, 2) &&
+            extent "ab\nabcd" area 20 == some (20, 3) &&
+            extent "ab\nabcd" { area with height := 16 } 320 == some (4 * 8 + 2 * 2, 1) &&
+            extent "ab\nabcd"
+                { area with
+                  width := 0, height := 0 }
+                320 ==
+              some (0, 0) },
     { name :=
         "a previewed candidate's text is drawn in the preview face over the whole region, in the window's view and nowhere else"
       run :=

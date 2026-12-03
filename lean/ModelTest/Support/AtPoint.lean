@@ -123,11 +123,38 @@ def laterAtPoint (triggers : List Char := []) : Completion.AtPoint :=
           { start := spot.offset - word.utf8ByteSize, stop := spot.offset
             sources := [.source laterSource.name] } }
 
+/-- The markdown documentation of `alpha`, of the source `documented`: a
+sentence, then a fenced signature. -/
+def alphaMarkdown : String :=
+  "Alpha.\n```lean\nalpha : Nat\n```"
+
+/-- The plain documentation of `alpaca`, of the source `documented`: a line
+of 400 `x`s, wider than half of any frame the checks draw. -/
+def alpacaPlain : String :=
+  String.ofList (List.replicate 400 'x')
+
+/-- The completion source `documented` of the documentation float's checks:
+`alpha`, with markdown documentation (`alphaMarkdown`); `alto`, with plain
+documentation; `alpine`, with none; and `alpaca`, with plain documentation
+of one long line (`alpacaPlain`). -/
+def documentedSource : Completion.Source :=
+  .fixed "documented" "documented"
+    #[{ text := "alpha", documentation := some (.markdown alphaMarkdown) },
+      { text := "alto", documentation := some (.plain "Alto, plain.") }, { text := "alpine" },
+      { text := "alpaca", documentation := some (.plain alpacaPlain) }]
+
 /-- The completion sources the loop checks complete from, by name. -/
 def atPointSources : List Completion.Source :=
   [.ofTexts "say" "say" #["say hello", "say hi"], .ofTexts "pick" "pick" #["wq", "w"],
     .ofTexts "alphas" "alpha" #["alpha", "alpine"], .ofTexts "threes" "three" #["a1", "a2", "a3"],
-    laterSource]
+    laterSource, documentedSource]
+
+/-- The at-point source `documented` of the documentation float's checks:
+the two bytes before the cursor, or from the text's start, completed from
+the source `documented`. -/
+def documentedAtPoint : Completion.AtPoint :=
+  .fixed "documented" fun spot =>
+    some { start := spot.offset - 2, stop := spot.offset, sources := [.source "documented"] }
 
 /-- What a step of the at-point checks is handed: `handed`, told that a
 buffer's chain is `chain`, that the at-point sources are `atPoints` and
@@ -192,6 +219,24 @@ def listRect {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Rect 
   | some drawn, some scene => (scene.views.find? (·.id == drawn.view)).map (·.rect)
   | _, _ => none
 
+/-- The rectangle of a session at point's documentation view in the last
+scene `driver` published; none when that scene does not show it. -/
+def documentationRectOf {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Rect :=
+  match driver.loop.state.documentationView, driver.model.display.scenes.back? with
+  | some drawn, some scene => (scene.views.find? (·.id == drawn.view)).map (·.rect)
+  | _, _ => none
+
+/-- What a session at point's documentation view shows in the last scene
+`driver` published: its text, as the text model holds it, and its
+decorations; none when that scene does not show it. -/
+def documentationShownOf {scheme : InputScheme} (driver : Loop.Driver scheme) :
+    Option (String × Array Decoration) := do
+  let drawn ← driver.loop.state.documentationView
+  let scene ← driver.model.display.scenes.back?
+  let view ← scene.views.find? (·.id == drawn.view)
+  let text ← (driver.model.texts.texts[drawn.text.index]?).join
+  return (text.contents, view.decorations)
+
 /-- The texts the candidate list's last sheet shows, of the open session. -/
 def sessionRows {scheme : InputScheme} (driver : Loop.Driver scheme) : Array String :=
   (driver.loop.state.atPoint.map fun session => session.sheet.rows.map (·.text)).getD #[]
@@ -199,6 +244,20 @@ def sessionRows {scheme : InputScheme} (driver : Loop.Driver scheme) : Array Str
 /-- The open session's choice in `driver`. -/
 def sessionChosen {scheme : InputScheme} (driver : Loop.Driver scheme) : Option Nat :=
   driver.loop.state.atPoint.bind (·.candidates.chosen)
+
+/-- The text of the open session's chosen candidate in `driver`. -/
+def sessionChosenText {scheme : InputScheme} (driver : Loop.Driver scheme) : Option String :=
+  driver.loop.state.atPoint.bind fun session =>
+    (session.candidates.chosen.bind (session.candidates.listed[·]?)).map (·.candidate.text)
+
+/-- `driver` fed `C-n` until the open session's chosen candidate is the one
+of `text`, at most once round a listing of eight, so a check finds its
+step by the candidate's text and not by an index it assumes. -/
+def chooseFed {scheme : InputScheme} (driver : Loop.Driver scheme) (text : String) :
+    Loop.Driver scheme :=
+  (List.range 8).foldl
+    (fun driver _ => if sessionChosenText driver == some text then driver else keysFed driver "C-n")
+    driver
 
 /-- Whether the text model refuses the marker `id`: given up. -/
 def markerGone {scheme : InputScheme} (driver : Loop.Driver scheme) (id : MarkerId) : Bool :=

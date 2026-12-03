@@ -1,4 +1,5 @@
 import Editor.Invocation
+import Editor.Markdown.Fenced
 import Editor.Scene
 
 /-!
@@ -18,7 +19,13 @@ no program.
   session at point's by default, the label, the annotation and the kind
   (`docs/design/keymaps-and-modes.md`, "A prompt's sources"). It may also
   carry its documentation (`Documentation`, markdown or plain text), which
-  no display draws yet (completion-at-cursor phase 5).
+  a session at point shows in a float beside its list while the candidate
+  is chosen (`Editor/State.lean`, "A session at point"). It is shown
+  (`Documentation.shown?`) as hover shows a language server's text:
+  markdown by the core's fenced rule (`Markdown.Fenced.floatText`, its
+  code fences dropped and their lines in `text.code-block`), plain text as
+  written with no spans and its blank lines at both ends dropped. A blank
+  documentation, of either format, shows nothing.
 - **A query** is the text typed so far and the view the prompt was asked
   from, with the place names are read from (`Place`): the directory a
   name that is not absolute is read under, and the home directory; and the
@@ -58,6 +65,23 @@ inductive Documentation where
 def Documentation.text : Documentation → String
   | .markdown text => text
   | .plain text => text
+
+/-- The text a float shows of `documentation`, with its spans (the module
+docs, "A candidate"): markdown by the core's fenced rule
+(`Markdown.Fenced.floatText`); plain text as written, with no spans and its
+blank lines at both ends dropped. None when that text is empty, so a blank
+documentation shows no float. -/
+def Documentation.shown? (documentation : Documentation) : Option (String × Array Decoration) :=
+  let (text, spans) :=
+    match documentation with
+    | .markdown written => Editor.Markdown.Fenced.floatText written
+    | .plain written =>
+      let lines := (written.splitOn "\n").toArray
+      let leading := (lines.findIdx? (!Markdown.Fenced.blank ·)).getD lines.size
+      let kept := lines.extract leading lines.size
+      let trailing := (kept.reverse.findIdx? (!Markdown.Fenced.blank ·)).getD kept.size
+      ("\n".intercalate (kept.extract 0 (kept.size - trailing)).toList, #[])
+  if text.isEmpty then none else some (text, spans)
 
 /-- What a source answers: one thing the answer may be chosen from. -/
 structure Candidate where

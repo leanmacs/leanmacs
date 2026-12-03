@@ -1041,7 +1041,10 @@ until the next move.
 ### The float's text
 
 The answer's markdown with its code fences drawn in the code face and the
-rest as written (`Hover.floatText`):
+rest as written, by the core's rule (`Editor.Markdown.Fenced.floatText`,
+`lean/Editor/Markdown/Fenced.lean`), which a session at point's
+documentation float shares (completion-at-cursor phase 5), so the two
+floats render a server's markdown alike:
 
 - **Fences** are CommonMark's: up to three spaces, then at least three
   backticks or tildes and an info string, which is ignored; closed by up
@@ -1181,7 +1184,11 @@ candidate came from. The resolved event of that ticket documents the
 candidate in the answer and in the listing, keeping the choice
 (`documentCandidate`, by the source's index and generation and the
 candidate's position, so a stale one changes nothing). A candidate is
-resolved at most once.
+resolved at most once. The documentation, a listed one or a resolved one,
+is shown in a float beside the session's list (completion-at-cursor phase
+5, [keymaps-and-modes.md](keymaps-and-modes.md), "Completion at point"),
+rendered by the rule hover's float uses ("The float's text"); a resolved
+one is drawn at the publish after its event.
 
 ### Out of scope
 
@@ -1210,9 +1217,11 @@ The core's half by `ModelTest.reaskChecks`, `laterChecks`,
 kinds, annotations and documentation; an answer after the cursor moved
 inside the region listing nothing, where the same steps with no move list
 it; `.` asking by itself; an incomplete answer asked again as `l` is typed
-and a complete one not; and a resolve asked once for a candidate with no
-documentation and never for one with it. The real server by the wiring
-check on `lake serve` (`LspTest/Linked/Lsp/Real/LakeServe.lean`, over
+and a complete one not; a resolve asked once for a candidate with no
+documentation and never for one with it; and the chosen candidate's
+documentation, listed or resolved, in a float beside the list. The real
+server by the wiring check on `lake serve`
+(`LspTest/Linked/Lsp/Real/LakeServe.lean`, over
 `tests/lake-project/Complete.lean`): `at-point-complete` after `Array.fo`
 lists `foldl` with a kind, and `foldl` once chosen gets its documentation
-through the resolve.
+through the resolve and shows it in a float beside the list.

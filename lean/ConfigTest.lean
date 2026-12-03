@@ -302,6 +302,14 @@ show:
   one category, redrawn with the default by the install's own scene once a
   reload drops the choice. The accept key and the cancel key are the test scheme's
   for the roles the minibuffer's mode fills;
+- `atPointChecks`: completion at point through the host, with the test
+  scheme and the kit's at-point package (`ConfigTest/Editor/AtPoint.lean`):
+  config's source that answers later listed in a float, or in the
+  minibuffer's place when config chooses it; a trigger character and a
+  pause opening a session; the pause's wait armed and queued; and a chosen
+  candidate's documentation shown in a third view right of the list's
+  float when config chooses nothing of it, and the list alone with
+  `atPointDocumentation false`;
 - `processEnvironmentChecks`: a config that still calls the retired
   `processEnvironment` is refused at reload, with a diagnostic that names
   the mise package's setting, `Mise.executable`, or says to leave the

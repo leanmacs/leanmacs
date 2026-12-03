@@ -142,7 +142,10 @@ key reaches it, it is never focused or followed; its rectangle and padding
 are read through `rect?` and `paddingOf` as a window's are. Its rows are
 not written into the minibuffer's buffer, because the whole text of that
 buffer is the input. A command that asks `rect?` while a prompt is open is
-answered with the rows the last publish displayed.
+answered with the rows the last publish displayed. A session at point's
+documentation float has a view of its own beside it
+(`EditorState.documentationView`), made and kept the same way and read
+through `rect?` and `paddingOf` alike ("A session at point").
 
 **The tab bar's strip** (`EditorState.tabBarRect?`, `Editor/TabBar.lean`)
 is cut off the bottom of the tiled area, directly above the minibuffer's,
@@ -794,6 +797,24 @@ candidates, sheet and high-water mark.
   minibuffer's strip is the list's rows above the bottom row, with no input
   row (`listRows`, `minibufferPlace`, `cutStrip`, `candidateListRect?`),
   growing and never shrinking while it is open.
+- **Its documentation.** While it lists in a float and config has not
+  turned it off (`showsDocumentation`, `atPointDocumentation`), the chosen
+  candidate's documentation (`AtPointSession.chosenDocumentation?`) is in
+  a second float beside the list's (`documentationRect?`,
+  `Floating.besideFloat`): the documentation's view, which is no window,
+  placed against the list's float, its measured rows tall and its
+  measured width wide, from what the last publish drew
+  (`AtPointSession.documented`, set by `drawDocumentation`: the
+  documentation it measured, its rows and its width, at most
+  `atPointDocumentationShare` percent of the tiled width), padded across
+  and not down (`bottomPadding`). It is placed only while the chosen
+  candidate's documentation is the one measured, so a choice a command
+  moves shows no stale float before the next publish, and a candidate
+  without documentation shows none. Like the list's, it is derived from
+  the session, so whatever closes the session drops both floats in the
+  same step, and it is never focused, cycled or reached by a key. Under
+  the minibuffer placement, or with a prompt open, there is no list float
+  to place it against, and it is not shown.
 - `retyped` is a one-shot, as the outbox's `answered` is: what commands
   typed in place of typed text (`retype`), which the loop tells the input
   scheme.
@@ -2266,6 +2287,27 @@ name (`EditorState.freeName`). -/
 def Prompt.bufferName : String :=
   "minibuffer"
 
+/-- What the last publish drew of a session at point's documentation float
+("A session at point", in the module docs): the documentation it was
+measured for, and how many text rows and how many pixels wide its shown
+text measured. -/
+structure AtPointDocumented where
+  /-- The documentation it was measured for: the float is placed only while
+  the chosen candidate's is this one. -/
+  documentation : Completion.Documentation
+  /-- How many text rows the shown text takes, wrapped at `width`. -/
+  rows : Nat
+  /-- How wide the float is, in pixels: its widest line and its padding, at
+  most its share of the tiled area. -/
+  width : Nat
+  deriving DecidableEq, Repr
+
+/-- The share of the tiled area's width, in percent, a session at point's
+documentation float is at most ("A session at point", in the module docs):
+prose longer than that wraps. -/
+def atPointDocumentationShare : Nat :=
+  50
+
 /-- A session of completion at point ("A session at point", in the module
 docs): the region of a buffer being completed, held by markers, what the
 user typed in it and what the session last left there, and the prompt's own
@@ -2307,7 +2349,19 @@ structure AtPointSession where
   the sheet's measured width. None before the first publish, while the
   region's start is not drawn, and under the minibuffer placement. -/
   float : Option Floating.Drawn := none
+  /-- What the last publish drew of its documentation's float ("A session at
+  point", in the module docs): the documentation it measured and its rows
+  and width. None before the first publish, while no candidate with
+  documentation is chosen, while the list's float is not placed, and when
+  config turned the documentation off. -/
+  documented : Option AtPointDocumented := none
   deriving DecidableEq, Repr
+
+/-- The documentation of the session's chosen candidate, if a candidate is
+chosen and it has documentation. -/
+def AtPointSession.chosenDocumentation? (session : AtPointSession) :
+    Option Completion.Documentation :=
+  (session.candidates.chosen.bind (session.candidates.listed[·]?)).bind (·.candidate.documentation)
 
 /-- The text the open session's region is to hold once its choice is what
 it is: the chosen candidate's text, when one is chosen and the listing is
@@ -2577,6 +2631,11 @@ structure EditorState where
   the region's start before any ("A session at point", in the module
   docs). -/
   atPointPlacement : Completion.Placement := .float
+  /-- Whether a session at point shows its chosen candidate's documentation
+  in a float beside its list: config's choice, as the last publish was
+  handed it (`Loop.publish`); shown before any ("A session at point", in
+  the module docs). -/
+  atPointDocumentation : Bool := true
   /-- The tab bar's view, text and line, once a publish has drawn it; kept
   for the editor's life (`Editor/TabBar.lean`, "What it is"). -/
   tabBar : Option GeneratedView := none
@@ -2584,6 +2643,10 @@ structure EditorState where
   it; kept for the editor's life, as `tabBar` is ("The minibuffer's place",
   in the module docs). -/
   candidateList : Option GeneratedView := none
+  /-- The view of a session at point's documentation float, text and
+  content, once a publish has drawn it; kept for the editor's life, as
+  `candidateList` is ("A session at point", in the module docs). -/
+  documentationView : Option GeneratedView := none
   /-- What the registration of config's declared grammars answered, of the
   config generation it is stamped with ("Config's grammars", in the module
   docs). -/
@@ -3187,17 +3250,54 @@ def isTabBar (state : EditorState) (id : ViewId) : Bool :=
 def isCandidateList (state : EditorState) (id : ViewId) : Bool :=
   state.candidateList.any (·.view == id)
 
+/-- Whether a session at point shows its documentation in a float beside its
+list ("A session at point", in the module docs): it lists in a float
+(`listsInFloat`), and config has not turned the documentation off
+(`atPointDocumentation`). -/
+def showsDocumentation (state : EditorState) : Bool :=
+  state.listsInFloat && state.atPointDocumentation
+
+/-- The documentation float of a session at point ("A session at point", in
+the module docs): while it shows documentation (`showsDocumentation`), its
+list's float is placed (`atPointFloatRect?`), and the last publish drew the
+documentation of the candidate chosen now (`AtPointSession.documented`,
+`AtPointSession.chosenDocumentation?`), beside the list's float in the
+tiled area, its measured rows tall and its measured width wide
+(`Floating.besideFloat`); none otherwise, so a choice a command moved shows
+no stale float before the next publish. -/
+def documentationRect? (state : EditorState) : Option Rect := do
+  guard state.showsDocumentation
+  let list ← state.atPointFloatRect?
+  let session ← state.atPoint
+  let drawn ← session.documented
+  guard (session.chosenDocumentation? == some drawn.documentation)
+  return Floating.besideFloat (.content drawn.rows drawn.width) state.heights list state.tiled
+
+/-- Whether `id` is the view of a session at point's documentation float
+(`documentationView`). -/
+def isDocumentationView (state : EditorState) (id : ViewId) : Bool :=
+  state.documentationView.any (·.view == id)
+
+/-- The state with what a publish drew of the open session's documentation
+float (`AtPointSession.documented`) set to `documented`; as it was with no
+session open. -/
+def drawDocumentation (documented : Option AtPointDocumented) (state : EditorState) : EditorState :=
+  { state with atPoint := state.atPoint.map fun session => { session with documented } }
+
 /-- The rectangle of the view `id` in the frame (`rects`), the tab bar's
-strip for its view (`tabBarRect?`), or the candidate list's for its view
-(`candidateListRect?`); none for a view that is not laid out: one with no
-window in the list, a window the layout does not show, the minibuffer's
-when no prompt is open, the tab bar's while it is not shown, and the
-candidate list's while no prompt, session or key hints shown have listed a
-row. -/
+strip for its view (`tabBarRect?`), the candidate list's for its view
+(`candidateListRect?`), or a session at point's documentation float for
+its view (`documentationRect?`); none for a view that is not laid out: one
+with no window in the list, a window the layout does not show, the
+minibuffer's when no prompt is open, the tab bar's while it is not shown,
+the candidate list's while no prompt, session or key hints shown have
+listed a row, and the documentation's while no float of it is placed. -/
 def rect? (state : EditorState) (id : ViewId) : Option Rect :=
   (state.rects.find? (·.1 == id)).map (·.2) <|>
     if state.isTabBar id then state.tabBarRect?
-    else if state.isCandidateList id then state.candidateListRect? else none
+    else
+      if state.isCandidateList id then state.candidateListRect?
+      else if state.isDocumentationView id then state.documentationRect? else none
 
 /-- The padding of a float docked at the bottom, in points: the frame
 padding across and none down, so that its rows and its status row fill its
@@ -3219,13 +3319,16 @@ exactly one text row; and for the candidate list's view the bottom row's
 inset across, as the minibuffer's, and none down, since its strip is
 exactly its rows, or while a session lists in a float (`listsInFloat`) its
 bottom padding (`bottomPadding`), since the float is exactly its rows and
-is not at the frame's bottom row; and for a float docked at the bottom its
+is not at the frame's bottom row; and for a session at point's
+documentation float's view its bottom padding, since that float too is
+exactly its rows; and for a float docked at the bottom its
 bottom padding with a window's top inset and gutter, since its height is
 exactly its rows and its status row. Each window has
 its own: two windows side by side are each padded, with no gap of their own
 between them. -/
 def paddingOf (state : EditorState) (id : ViewId) : Padding :=
-  if state.isCandidateList id && state.listsInFloat then state.bottomPadding
+  if state.isCandidateList id && state.listsInFloat || state.isDocumentationView id then
+    state.bottomPadding
   else
     if state.minibufferView? == some id || state.isCandidateList id then
       { across := state.bottomInset, down := 0 }
@@ -3287,8 +3390,8 @@ windows (`Tab.contains`). The ids of every window of every tab
 exactly the windows' ids, and each window's buffer exists. And whether an
 open prompt's choice, if it has one, is an index of its listing, whether
 every buffer of the order they were used in (`recent`) is open and is there
-once, whether the tab bar's view and the candidate list's, once drawn,
-are no window's, and whether every place of a window's jumps and of the
+once, whether the tab bar's view, the candidate list's and the
+documentation float's, once drawn, are no window's, and whether every place of a window's jumps and of the
 global marks holds (`placeHolds`) and every buffer's marks are markers of
 its own text. -/
 def wellFormed (state : EditorState) : Bool :=
@@ -3318,6 +3421,7 @@ def wellFormed (state : EditorState) : Bool :=
     state.recent.toList.eraseDups.length == state.recent.size &&
     state.tabBar.all (fun drawn => (state.window? drawn.view).isNone) &&
     (state.candidateList.all fun drawn => (state.window? drawn.view).isNone) &&
+    (state.documentationView.all fun drawn => (state.window? drawn.view).isNone) &&
     (state.windows.all fun window => window.jumps.places.all state.placeHolds) &&
     (state.remembered.globalMarks.all fun (_, place) => state.placeHolds place) &&
     state.buffers.all fun slot => slot.all fun buffer => buffer.marks.all (·.2.text == buffer.text)

@@ -95,12 +95,76 @@ whose status row is taller than a text row. -/
 def floatHeights : List Display.Heights :=
   [{ text := 16, status := 16, message := 16 }, { text := 17, status := 20, message := 16 }]
 
+/-- Whether `a` and `b` share no pixel: either is empty, or one lies wholly
+to a side of the other. -/
+def disjoint (a b : Rect) : Bool :=
+  a.width == 0 || a.height == 0 || b.width == 0 || b.height == 0 || a.x + a.width ≤ b.x ||
+    b.x + b.width ≤ a.x ||
+    a.y + a.height ≤ b.y ||
+    b.y + b.height ≤ a.y
+
+/-- The anchor floats of the properties of a float placed beside another, in
+`area`: a quarter of the area at each of its four corners and in its
+middle, one across its full width, the whole area, an empty one in its
+middle, and one that runs past its right and bottom edges. -/
+def floatAnchors (area : Rect) : List Rect :=
+  let width := area.width / 4
+  let height := area.height / 4
+  let right := area.x + area.width
+  let bottom := area.y + area.height
+  [{ x := area.x, y := area.y, width, height }, { x := right - width, y := area.y, width, height },
+    { x := area.x, y := bottom - height, width, height },
+    { x := right - width, y := bottom - height, width, height },
+    { x := area.x + (area.width - width) / 2, y := area.y + (area.height - height) / 2, width
+      height }, { x := area.x, y := area.y + area.height / 2, width := area.width, height }, area,
+    { x := area.x + area.width / 2, y := area.y + area.height / 2, width := 0, height := 0 },
+    { x := right - width / 2, y := bottom - height / 2, width, height }]
+
+/-- The sizes of the properties of a float placed beside another, in
+`area`: every share made of `percents`, and a content of 0, 1, 3, 28 and
+100 rows, each 0, 1, half the area's, the area's and more than the area's
+pixels wide. -/
+def besideFloatSizes (percents : List Nat) (area : Rect) : List Floating.Size :=
+  (percents.flatMap fun width => percents.map fun height => .share { width, height }) ++
+    [0, 1, 3, 28, 100].flatMap fun rows =>
+      [0, 1, area.width / 2, area.width, area.width + 50].map (.content rows ·)
+
+/-- Whether the float `Floating.besideFloat` places for `size` against the
+float `anchor`, which lies inside `area`, in `heights`, keeps the order of
+the rule (`Editor/Floating.lean`, "Placement"): right of the anchor, its
+size, whenever its width fits there; else left of it whenever it fits
+there; in either, its top the anchor's, or shifted up just enough to end
+at the area's bottom. Else on the vertical side with more room, below on a
+tie, against the anchor and as tall as its height or that room, whichever
+is less, inside the area across. -/
+def besideFloatOrders (size : Floating.Size) (heights : Display.Heights) (anchor area : Rect) :
+    Bool :=
+  let placed := Floating.besideFloat size heights anchor area
+  let (width, height) := size.extent heights area
+  let right := area.x + area.width
+  let bottom := area.y + area.height
+  let anchorRight := anchor.x + anchor.width
+  let anchorBottom := anchor.y + anchor.height
+  let below := bottom - anchorBottom
+  let above := anchor.y - area.y
+  let top := if anchor.y + height ≤ bottom then anchor.y else bottom - height
+  if width ≤ right - anchorRight then placed == { x := anchorRight, y := top, width, height }
+  else
+    if width ≤ anchor.x - area.x then placed == { x := anchor.x - width, y := top, width, height }
+    else
+      placed.width == width && area.x ≤ placed.x && placed.x + width ≤ right &&
+        if above ≤ below then placed.y == anchorBottom && placed.height == min height below
+        else placed.y + placed.height == anchor.y && placed.height == min height above
+
 /-- The checks of the placement of a float (`Editor/Floating.lean`): beside a
 position, as a property over areas, windows in them, spots anywhere in
 those windows, row heights and shares, and by examples; inside the area
 whatever its size, and sized to its content, as properties over the same,
 two sets of row heights, row counts and widths, and by an example;
-centred; and a share resized. -/
+beside another float, as properties over areas, anchor floats, row heights
+and sizes (inside the area, disjoint from the anchor when it fits on a
+side, and in the rule's order), and by examples; centred; and a share
+resized. -/
 def floatChecks : List Check :=
   let rect (x y width height : Nat) : Rect := { x, y, width, height }
   let percents := [0, 1, 25, 50, 60, 100]
@@ -165,6 +229,47 @@ def floatChecks : List Check :=
               rect 320 56 320 116 &&
             Floating.beside tall { x := 40, y := 100, height := 16 } area == rect 40 116 320 348 &&
             Floating.beside tall { x := 40, y := 400, height := 16 } area == rect 40 0 320 400 },
+    { name :=
+        "completion-at-cursor phase 5, criterion 2: a float placed beside another float lies inside the area, for every sample area, anchor floats at its corners, in its middle, across its width, the whole area, an empty one and one past its right and bottom edges, two sets of row heights, and sizes of every share from 0 to 100 on each axis and of 0, 1, 3, 28 and 100 rows each 0, 1, half the area's, the area's and more than the area's pixels wide"
+      run :=
+        pure <|
+          sampleRects.all fun area =>
+            (floatAnchors area).all fun anchor =>
+              floatHeights.all fun heights =>
+                (besideFloatSizes percents area).all fun size =>
+                  inside area (Floating.besideFloat size heights anchor area) },
+    { name :=
+        "completion-at-cursor phase 5, criterion 3: a float placed beside another float inside the area shares no pixel with it whenever its size fits to the right, the left, below or above, over the same areas, anchors, row heights and sizes"
+      run :=
+        pure <|
+          sampleRects.all fun area =>
+            ((floatAnchors area).filter (inside area)).all fun anchor =>
+              floatHeights.all fun heights =>
+                (besideFloatSizes percents area).all fun size =>
+                  let (width, height) := size.extent heights area
+                  let fits :=
+                    width ≤ area.x + area.width - (anchor.x + anchor.width) ||
+                      width ≤ anchor.x - area.x ||
+                      height ≤ area.y + area.height - (anchor.y + anchor.height) ||
+                      height ≤ anchor.y - area.y
+                  !fits || disjoint (Floating.besideFloat size heights anchor area) anchor },
+    { name :=
+        "a float placed beside another float goes right of it when it fits there, else left, else below or above, whichever has more room, below on a tie, clamped to that room, over the same areas, anchors, row heights and sizes; and by examples: right of a float, left of one at the area's right, below one across the area, above one near its bottom, clamped below one that leaves little room, and shifted up to stay in the area"
+      run :=
+        pure <|
+          let heights : Display.Heights := { text := 10, status := 10, message := 10 }
+          let size : Floating.Size := .content 5 100
+          (sampleRects.all fun area =>
+              ((floatAnchors area).filter (inside area)).all fun anchor =>
+                floatHeights.all fun heights =>
+                  (besideFloatSizes percents area).all fun size =>
+                    besideFloatOrders size heights anchor area) &&
+            Floating.besideFloat size heights (rect 40 40 96 48) area == rect 136 40 100 50 &&
+            Floating.besideFloat size heights (rect 560 40 96 48) area == rect 460 40 100 50 &&
+            Floating.besideFloat size heights (rect 0 40 640 48) area == rect 0 88 100 50 &&
+            Floating.besideFloat size heights (rect 0 400 640 48) area == rect 0 350 100 50 &&
+            Floating.besideFloat size heights (rect 0 0 640 440) area == rect 0 440 100 24 &&
+            Floating.besideFloat size heights (rect 40 440 96 20) area == rect 136 414 100 50 },
     { name :=
         "criterion 1: a float docked at the bottom spans the area's full width with its last row on the area's last row, its rows and status row tall when that fits, for every sample area, 0, 1, 3 and 28 rows and two sets of row heights; 6 rows of 16 px in 640 by 464 is 640 by 112 at 0, 352"
       run :=

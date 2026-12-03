@@ -3262,7 +3262,14 @@ echo area, the preedit, and the prompt that is open, if one is.
     window, or a position of a window's buffer, an anchor marker of its
     text, or docked at the bottom edge of the tiled area with a number of
     text rows (`Floating.Anchor`). An anchor window is a tiled or docked window,
-    never a float, so placement never recurses. Its size is a share in
+    never a float. A float that is no window may also be placed beside
+    another float (`Floating.besideFloat`, completion-at-cursor phase 5):
+    a session at point's documentation, against its candidate list's
+    float. The anchor float is always placed first and its rectangle
+    handed in, so placement never recurses. `Floating.Anchor` does not
+    hold it: no window float is placed against another float, and one
+    that was would make `EditorState.rects` order floats by what each is
+    placed against. Its size is a share in
     percent (`Floating.Share`, 60 by 50 by default): of the tiled area for
     the frame and a position, of the window's rectangle for a window. It
     is the unit of an edge's size and main's share, since Lean knows no
@@ -3272,8 +3279,12 @@ echo area, the preedit, and the prompt that is open, if one is.
     vc-porcelain-polish phase 3): the anchor keeps the rows, not pixels,
     and the placement turns them into pixels with the row heights the last
     publish measured (`Display.Heights`), so a new font re-sizes it. Its
-    share is unused. A float sized to its content in other ways waits for
-    the completion floats that need it.
+    share is unused. A float that is no window may be sized to its content
+    instead (`Floating.Size.content rows width`): beside a position, as a
+    session at point's candidate list is (`Floating.besideSized`,
+    completion-at-cursor phase 1), and beside a float, as that session's
+    documentation is (`Floating.besideFloat`, phase 5), its width measured
+    by the display.
   - **The placement** (`Floating.centred`, `Floating.beside`,
     `Floating.docked`): docked at the bottom, the tiled area's full width,
     its last row on the area's last row, its rows and its status row tall,
@@ -3287,7 +3298,15 @@ echo area, the preedit, and the prompt that is open, if one is.
     left just enough to stay inside, below the row when it fits there,
     else flipped above it, else on the side with more room, below on a
     tie, its height clamped to that room (corfu's and Vim's popup rule). A
-    spot outside the area is clamped into it, so placement is total. The
+    spot outside the area is clamped into it, so placement is total.
+    Beside a float (`Floating.besideFloat`), in corfu-popupinfo's order:
+    right of the anchor float when its width fits there, else left of it,
+    its top the anchor's shifted up just enough to stay inside; else below
+    or above it, whichever has more room, below on a tie, its height
+    clamped to that room and its left at the anchor's, shifted left just
+    enough. The anchor is clamped into the area first, so this too is
+    total; `ModelTest.floatChecks` holds it inside the area and, whenever
+    its size fits on a side, clear of the anchor. The
     area is the tiled one, not the whole frame, so a float never covers the
     echo row, the minibuffer's view or a tab bar cut off the frame.
   - **Where a position is drawn is a display query of its own**

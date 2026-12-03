@@ -5,8 +5,9 @@ import Editor.Scene
 
 A view of the scene that is no window: the loop writes its text and the
 state keeps the handles it is drawn with, as the tab bar
-(`Editor/TabBar.lean`) and the candidate list (`EditorState.candidateList`,
-`Editor/State.lean`) are kept.
+(`Editor/TabBar.lean`), the candidate list (`EditorState.candidateList`,
+`Editor/State.lean`) and a session at point's documentation float
+(`EditorState.documentationView`) are kept.
 
 - **What it is** (`GeneratedView`): a text of the text store, an anchor
   marker at its start, a view id taken once from the state's next one, so

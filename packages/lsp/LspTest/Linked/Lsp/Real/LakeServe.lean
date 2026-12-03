@@ -9,7 +9,6 @@ import Editor.Test.Linked.Keys
 import Editor.Test.Linked.Services
 import Editor.Test.Models
 import Lsp.Diagnostics.Shown
-import Lsp.Hover
 import Lsp.Positions
 import Lsp.Real
 import LspTest.Check
@@ -84,7 +83,12 @@ wrappers alone.
   probe until the chosen `foldl` holds documentation, which Lean's server
   sends only in its answer to `completionItem/resolve`: the reconciler
   asked it, the server answered, and the answer filled the candidate in
-  (AC8). Every ordering it leans on is pinned elsewhere: the stale rule
+  (AC8). It then reads the stage's floats probe (`test-at-point-floats`)
+  with the scene of the same step until the documentation's float lies
+  beside the list's and holds the start of `foldl`'s documentation
+  (`foldlDocumentationStart`), and a view of that scene other than the
+  window's and the list's holds it: the documentation float of
+  completion-at-cursor phase 5 (AC7) on the real server. Every ordering it leans on is pinned elsewhere: the stale rule
   and the two steps of delivery on the stepped host over the fake
   (`LspTest/Linked/Lsp/Completion.lean`), the withdrawals by the
   protocol's model (`LspApiTest/Protocol.lean`), and the shapes by the
@@ -107,7 +111,7 @@ this check shows the crate and the server the toolchain ships agree.
 /-- This module is of the wiring set (`Editor/RealHost.lean`). -/
 def wiringSet.LspTest.Linked.Lsp.Real.LakeServe : Editor.WiringSet :=
   .wiring "lsp's library on the real lake serve, through the process service"
-    "only the real server shows that the crate's exchange, notices and reading of lake serve's diagnostics, $/lean/fileProgress, hovers, completions and their resolves agree with the server the toolchain ships"
+    "only the real server shows that the crate's exchange, notices and reading of lake serve's diagnostics, $/lean/fileProgress, hovers, completions, their resolves and the documentation float agree with the server the toolchain ships"
 
 namespace LspTest.Linked
 
@@ -328,6 +332,18 @@ def lakeEchoOf (name : String) : LakeRead String :=
 def lakeViews : LakeRead (Array String) :=
   { requests := [.scene], extract := (·.filter (·.startsWith "view ")) }
 
+/-- What the stage's `test-at-point-floats` says of the session at point's
+floats (`atPointFloatsWords`), and the view lines of the scene of the same
+step, read by `lakeShown`. -/
+def lakeFloats : LakeRead (String × Array String) :=
+  { requests := [.run atPointFloatsName, .scene]
+    extract := fun lines => (lakeEcho lines, lines.filter (·.startsWith "view ")) }
+
+/-- The start of the documentation of `Array.foldl` the toolchain's server
+sends in its answer to `completionItem/resolve`. -/
+def foldlDocumentationStart : String :=
+  "Folds a function over an array"
+
 /-- Reads `read` of the host stepped on the check's thread over real
 services, and again at each post to its queue, until `done` holds of what it
 read: whether it did, and what it read last. Each read sends its requests,
@@ -476,11 +492,11 @@ def lakeServeChecks (context : Editor.Test.Linked.HostContext)
               let probed ← floatProbe session
               saw
                   (floated && says float "Array.foldl" && says float "(init : β)" &&
-                    says decorations s!"{Lsp.Hover.codeFace.name} " &&
+                    says decorations s!"{Editor.Markdown.Fenced.codeFace.name} " &&
                     says probed "buffer yes; minors [lsp-float]; kept yes; at 0 27; beside yes")
                   s!"state {state}; views {views}; {decorations}; probe {probed}" },
     { name :=
-        "at-point-complete after Array.fo, on a host whose session is the real lake serve, lists foldl with a kind, and foldl once chosen gets its documentation"
+        "at-point-complete after Array.fo, on a host whose session is the real lake serve, lists foldl with a kind, and foldl once chosen gets its documentation and shows it in a float beside the list"
       run :=
         Editor.Test.Linked.withFiles services.jobs (targets := [.files, .processes])
           fun temporary => do
@@ -515,7 +531,17 @@ def lakeServeChecks (context : Editor.Test.Linked.HostContext)
                 says probed "chosen foldl|" && !says probed "|-; asking"
               let (documented, chosen) ←
                 lakeShown session (lakeEchoOf atPointProbeName) documentedIn
-              saw (documented && says chosen "|markdown " && !says chosen "|markdown 0;")
-                  s!"state {state}; rows {rows}; chosen {chosen}" }]
+              unless documented && says chosen "|markdown " && !says chosen "|markdown 0;" do
+                return ← saw false s!"state {state}; rows {rows}; chosen {chosen}"
+              -- Completion-at-cursor phase 5, AC7: the documentation drawn in
+              -- a float beside the list's, read with the scene of the same
+              -- step, so the view line is of the float the probe placed.
+              let (floated, (floats, views)) ←
+                lakeShown session lakeFloats fun (floats, _) =>
+                    says floats "beside yes" && says floats foldlDocumentationStart
+              let documentationView :=
+                (views.extract 2 views.size).any (says · foldlDocumentationStart)
+              saw (floated && documentationView)
+                  s!"state {state}; rows {rows}; chosen {chosen}; floats {floats}; views {views}" }]
 
 end LspTest.Linked

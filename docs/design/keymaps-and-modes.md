@@ -6043,6 +6043,27 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   row, growing and never shrinking while the session is open
   (`docs/design/text-and-display.md`). A prompt's list in a float is set
   aside (rdm task `completion-float-displays`).
+- **The documentation** of the chosen candidate is in a second float
+  beside the list's, as corfu-popupinfo shows it (completion-at-cursor's
+  phase 5): right of the list when it fits there, else left, else below
+  or above, whichever has more room, clamped to the area
+  (`Floating.besideFloat`, a pure anchor of the floating layer, the list's
+  float placed first). Its text is rendered as hover renders a server's,
+  by the core's fenced-markdown rule (`Markdown.Fenced.floatText`: code
+  fences dropped and their lines in `text.code-block`; plain text as
+  written). It follows the choice: each publish re-renders it for the
+  candidate chosen, a candidate without documentation shows none, and
+  documentation a language server's resolve brings later is drawn at the
+  next publish. It is derived from the session
+  (`EditorState.documentationRect?`), so every path that closes the
+  session closes both floats in the same step. Its size is its content's,
+  measured by the display (`Loop.documentationExtent`), its width at most
+  half the tiled area's (`atPointDocumentationShare`), so long prose
+  wraps; a text taller than the area is cut at its last row. It is shown
+  only beside a float: under `atPointPlacement .minibuffer`, or while a
+  prompt is open, there is none. It is on by default, as the roadmap
+  wants it seen though corfu-popupinfo is opt-in in corfu; config's
+  `atPointDocumentation false` turns it off.
 - **Closing.** At each publish the session closes when its view is not
   focused or shows another buffer, a prompt opens, insert state is left,
   its markers cannot be read, or the cursor is before the region's start or
@@ -6115,7 +6136,8 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   `atPointStateChecks`, `atPointChecks`, `atPointRepeatChecks`,
   `atPointLoopChecks`, `atPointAskChecks`, `atPointByItselfChecks`,
   `registryChecks`, `setupChecks`, `reloadChecks`, `dispatchStateChecks`,
-  `stateRequestChecks` and `vimDefaultChecks`; `ConfigTest.atPointChecks`;
+  `stateRequestChecks`, `vimDefaultChecks`, `floatChecks`, `fencedChecks`
+  and `documentationChecks`; `ConfigTest.atPointChecks`;
   `AtPointTest.atPointPackageChecks`; and the fixture
   `tests/headless/at-point`.
 
@@ -7225,6 +7247,9 @@ under the default config).
   `atPointPlacement .minibuffer` lists a session in the minibuffer's place,
   as a prompt is listed, in place of the float at the region's start;
   choosing it twice is refused, and a package may not choose it.
+  `atPointDocumentation false` shows a session's list alone, with no
+  documentation float beside it; a config that chooses none shows it.
+  Choosing it twice is refused, and a package may not choose it.
 - Built: `setup` defines a mode with `defineMode { name := "listing", roles
   := [(Role.nextItem, "listing-next")], locals := [("x", "listing-run")] }`.
   A `setup` that defines a mode name twice, or a mode with a problem

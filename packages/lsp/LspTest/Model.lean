@@ -68,8 +68,8 @@ test modules and runs their checks:
   buffers a scope takes and what is kept (`Lsp/Diagnostics/Listing.lean`);
 - `floatChecks`: when the float is stale, its share, and what is kept of it
   (`Lsp/Float.lean`);
-- `hoverChecks`: a hover's float text, its code fences in
-  `text.code-block`, an answer matched to its hover in either order, what
+- `hoverChecks`: a Lean hover's float, its signature's fence in
+  `text.code-block` by the core's rule (`Markdown.Fenced.floatText`), an answer matched to its hover in either order, what
   a matched answer comes to, and what is kept (`Lsp/Hover.lean`);
 - `completionChecks`: the verdict on a completion's answer, its items as
   candidates with the item each came from, the resolve of a delivered

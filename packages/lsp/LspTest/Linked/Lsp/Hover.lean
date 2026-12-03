@@ -72,7 +72,7 @@ def hoverShownChecks (context : HostContext) (packages : Array Package) : List C
           let probed ← floatProbe session
           saw
               (asked == #[(shownFile, 0, 4)] && views.size == 2 &&
-                says (views[1]?.getD "") (Lsp.Hover.floatText foldlHover).1.quote &&
+                says (views[1]?.getD "") (Editor.Markdown.Fenced.floatText foldlHover).1.quote &&
                 says decorations s!"text.code-block 0..{foldlSignature.utf8ByteSize}" &&
                 says probed "buffer yes; minors [lsp-float]; kept yes; at 0 4; beside yes")
               s!"asked {asked}; views {views}; {decorations}; probe {probed}" },

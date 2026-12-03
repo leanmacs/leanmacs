@@ -110,6 +110,7 @@ import ModelTest.Editor.Loop
 import ModelTest.Editor.Loop.Driver
 import ModelTest.Editor.Markdown.Cases
 import ModelTest.Editor.Markdown.Doc
+import ModelTest.Editor.Markdown.Fenced
 import ModelTest.Editor.Markdown.Parse
 import ModelTest.Editor.Markdown.Target
 import ModelTest.Editor.Markdown.View
@@ -342,7 +343,15 @@ share and of row counts and widths up to past the area's, that the float is
 inside the area; and, for a size of its content, that it is its rows of
 text tall with no status row, below the row when that fits and else above
 it, else on the side with more room clamped to that room, and as wide as
-asked or as the area, with an example.
+asked or as the area, with an example. Beside another float
+(`Floating.besideFloat`), over the same areas, anchor floats at each of
+their corners, in their middle, across their width, the whole area, an
+empty one and one past their right and bottom edges, the two sets of row
+heights, and the same shares and contents: that the float is inside the
+area; that, for an anchor inside the area, it shares no pixel with the
+anchor whenever its size fits on a side; and that it goes right of the
+anchor when it fits there, else left, else below or above, whichever has
+more room, below on a tie, clamped to that room, with examples of each.
 
 The syntax tree interface's contract (`Editor/SyntaxTree/Contract.lean`)
 is run against its model here (`syntaxTreeFailures`), with each property's
@@ -677,6 +686,11 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   only after an incomplete answer, with its pause, its answers listed for
   any text and its hidden candidates matched against the whole text, and
   every other reask ignoring the flag;
+- `documentationChecks`: how a candidate's documentation is shown in a
+  float (`Completion.Documentation.shown?`,
+  `Editor/Completion/Candidate.lean`): markdown as the core's fenced rule
+  renders it, plain text as written with no spans and its blank lines at
+  both ends dropped, and a blank one of either format as nothing;
 - `laterChecks`, `completionJobChecks` and `laterLoopChecks`: sources that
   answer later (`Editor/Completion/Later.lean`), their orders and batches
   as arguments and their jobs on the job model, a job that hands its order
@@ -1733,6 +1747,13 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   buffer and its view, and, laid out by the display model under the scene
   published, a wrapped nested item continuing under its text and every row
   of a wrapped nested quote 32 points in;
+- `fencedChecks`: a language server's markdown as a float's text
+  (`Editor/Markdown/Fenced.lean`), the rule hover's float and a session at
+  point's documentation float share: a tilde fence and a backtick fence,
+  one of four closed only by four, an unclosed fence, up to three spaces
+  of indent, two blocks and an empty line inside a fence, their lines in
+  `text.code-block` and the fences dropped, blank lines at the ends
+  dropped, blank text empty, and markdown with no fence kept verbatim;
 - `richTextChecks`: the rich-text description (`Editor/RichText.lean`),
   pure: `shift` moving every offset of every part and no placeholder's own
   span, `append` placing the second's parts past the first's text,
@@ -2124,6 +2145,7 @@ def checks : List Check :=
     promptChecks ++
     candidateChecks ++
     reaskChecks ++
+    documentationChecks ++
     laterChecks ++
     completionJobChecks ++
     directoryChecks ++
@@ -2179,6 +2201,7 @@ def checks : List Check :=
     markdownTableViewChecks ++
     markdownAppendChecks ++
     markdownDocumentChecks ++
+    fencedChecks ++
     markdownIndentViewChecks ++
     richTextChecks ++
     viewChecks ++
