@@ -6260,7 +6260,8 @@ def decorationsWrong (driver : TestDriver) (contents needle : String) (whole : B
 
 /-- The decorations of the view `view` in the last scene `driver`
 published. -/
-def decorationsOfScene (driver : TestDriver) (view : ViewId := ⟨0⟩) : Option (Array Decoration) :=
+def decorationsOfScene {scheme : InputScheme} (driver : Loop.Driver scheme) (view : ViewId := ⟨0⟩) :
+    Option (Array Decoration) :=
   driver.model.display.scenes.back?.bind fun scene =>
     (scene.views.find? (·.id == view)).map (·.decorations)
 
@@ -7181,10 +7182,12 @@ types, as the test scheme's does; `C-b` begins a session the scheme reports
 it, and after `C-d` the view takes no text; the kit's editing keys but
 `RET`; and the keys of completion at point, each on the kit's at-point
 command a scheme's insert table binds it to (`Editor/Test/AtPoint.lean`):
-`C-SPC`, `C-n`, `C-p`, `TAB`, `S-TAB`, `RET` and `C-g`. The commands are the
-kit's at-point package's, the kit's minibuffer package's (a source that
+`C-SPC`, `C-n`, `C-p`, `TAB`, `S-TAB`, `RET` and `C-g`; and `C-s h` and
+`C-s r`, which keep `hello` and a pattern the syntax refuses as the last
+search, going forward, as `decorationKeys`'s `search` does. The commands are
+the kit's at-point package's, the kit's minibuffer package's (a source that
 answers later posts its batches through `minibuffer-candidates`), the
-kit's editing commands, and stand-ins for the
+kit's editing commands, `search`, and stand-ins for the
 three a scheme's package registers that the kit's at-point runs by name:
 `insert-newline`, `insert-tab` and `keyboard-quit`. -/
 def atPointKeys : Loop.Keys switching :=
@@ -7195,7 +7198,12 @@ def atPointKeys : Loop.Keys switching :=
     editingDispatched ++
       [("insert-newline", ran fun call => call.target.insertLineBreak),
         ("insert-tab", ran fun call => call.target.insertAtSelections "\t"),
-        ("keyboard-quit", ran fun _ => pure ())]
+        ("keyboard-quit", ran fun _ => pure ()),
+        ("search",
+          ran fun call => do
+            if let [.str pattern] := call.arguments then
+              setLastSearch { pattern, forward := true })]
+  let search (pattern : String) : Invocation := { command := "search", arguments := [.str pattern] }
   { maps := fun _ _ =>
       [Keymap.ofList
           ((editingBindings.filter (·.1 != "RET") ++
@@ -7203,8 +7211,8 @@ def atPointKeys : Loop.Keys switching :=
                   ("C-SPC", invoke Test.AtPoint.completeName),
                   ("C-n", invoke Test.AtPoint.nextName), ("C-p", invoke Test.AtPoint.previousName),
                   ("TAB", invoke Test.AtPoint.tabName), ("S-TAB", invoke Test.AtPoint.backtabName),
-                  ("RET", invoke Test.AtPoint.returnName),
-                  ("C-g", invoke Test.AtPoint.quitName)]).map
+                  ("RET", invoke Test.AtPoint.returnName), ("C-g", invoke Test.AtPoint.quitName),
+                  ("C-s h", search "hello"), ("C-s r", search "\\(")]).map
             fun (text, invocation) => (keys text, invocation))]
     command? := fun name =>
       match
@@ -7263,7 +7271,8 @@ the preview face (`Loop.atPointPreviewFace`) over the recorder's last
 scene (`previewDrawn`): drawn over a previewed region, and not with nothing
 chosen, after typing in the region, after an accept, a quit or a close,
 nor in a view of another buffer or when a marker refuses
-(`Loop.atPointPreviewOf`). -/
+(`Loop.atPointPreviewOf`); and drawn with a last search too, after a match
+on its text and with a pattern the syntax refuses (`Loop.decorationsOf`). -/
 def atPointLoopChecks : List Check :=
   [{  name := "a session at point is asked with the place of its view, which its candidates keep"
       run :=
@@ -7703,7 +7712,33 @@ def atPointLoopChecks : List Check :=
               preview state ⟨0⟩ 4 6 == some #[{ start := 4, stop := 6, face }] &&
               preview state ⟨0⟩ 9 20 == some #[] &&
               preview state ⟨1⟩ 0 20 == some #[] &&
-              preview unmarked ⟨0⟩ 0 20 == some #[] }]
+              preview unmarked ⟨0⟩ 0 20 == some #[] },
+    { name :=
+        "with a last search that matches in a previewed region, the view's decorations end with the preview over the whole region, after the match on its text"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let previewed := keysFed driver "C-s h C-b C-n C-n"
+            previewed.loop.state.lastSearch == some { pattern := "hello", forward := true } &&
+              atPointText previewed == some "say hello" &&
+              decorationsOfScene previewed ==
+                some
+                  #[{ start := 4, stop := 9, face := Loop.searchMatchFace },
+                    { start := 0, stop := 9, face := Loop.atPointPreviewFace }] },
+    { name :=
+        "with a last search whose pattern the syntax refuses, a previewed region is still drawn"
+      run :=
+        pure <|
+          match atPointDriver "say he|" #["line"] [lineAtPoint] with
+          | none => false
+          | some driver =>
+            let previewed := keysFed driver "C-s r C-b C-n C-n"
+            previewed.loop.state.lastSearch == some { pattern := "\\(", forward := true } &&
+              atPointText previewed == some "say hello" &&
+              decorationsOfScene previewed ==
+                some #[{ start := 0, stop := 9, face := Loop.atPointPreviewFace }] }]
 
 /-- The checks of what a key asks of completion at point (`Loop.atPointAsks`),
 pure: a trigger's command, the pause armed, kept or withdrawn. -/
