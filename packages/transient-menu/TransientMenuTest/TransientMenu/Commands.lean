@@ -60,7 +60,8 @@ initial values are all there for one name. The stay-open suffixes' and
 the help key's checks run on a probe written here (`stayProbe`,
 `stayAfter`), `C-t` opening its transient, whose provider titles its group
 with the origin's text and counts its refreshes, and whose stay-open
-suffixes append `a` to the origin and focus it; the help key's check where
+suffixes append `a` to the origin, focus it, and append `b` to it and ask a
+prompt, which `C-y` answers and `C-g` cancels; the help key's check where
 no drawn row has a long description runs on the gated probe, and the one
 where none has any on the contract probe. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
@@ -141,6 +142,16 @@ window. -/
 def focusName : String :=
   "transient-test-focus"
 
+/-- The name of the stay probe's command that appends `b` to the buffer of
+its call's target and then asks a prompt, answered by `askedName`. -/
+def askName : String :=
+  "transient-test-ask"
+
+/-- The name of the command that answers the stay probe's prompt: it does
+nothing. -/
+def askedName : String :=
+  "transient-test-asked"
+
 /-- How many times the stay probe's provider's refresh has run: unscoped,
 kept for the session. -/
 def stayRefreshStore : Store Nat :=
@@ -152,7 +163,8 @@ def stayRefreshStore : Store Nat :=
 /-- The stay probe's transient, as declared: the switch `- s` (`--switch`),
 with a long description, and the suffixes `i`, stay-open, with a long
 description, which appends `a` to the origin, `f`, stay-open, which focuses
-the origin, and `x`, which runs the contract probe's recorder and closes. -/
+the origin, `p`, stay-open, which appends `b` to the origin and asks a
+prompt, and `x`, which runs the contract probe's recorder and closes. -/
 def stayTransient : Transient :=
   { name := stayTestName, title := "Stay"
     groups :=
@@ -164,6 +176,7 @@ def stayTransient : Transient :=
             #[{ key := "i", description := "Append", command := appendName, stayOpen := true
                 help := some "Appends a to the origin and stays" },
               { key := "f", description := "Focus", command := focusName, stayOpen := true },
+              { key := "p", description := "Ask", command := askName, stayOpen := true },
               { key := "x", description := "Record",
                 command := TransientApiTest.recorderName }] }] }
 
@@ -192,21 +205,27 @@ def stayProvider : Provider :=
           ((← editorState).workspaces.getUnscoped stayRefreshStore + 1) }
 
 /-- The stay probe: a package that defines `stayTransient` with
-`stayProvider` and registers its append and focus commands. -/
+`stayProvider` and registers its append, focus, ask and answer
+commands. -/
 def stayProbe : Package :=
   { name := "transient-stay-probe"
     setup := do
       define stayTransient (provider := some stayProvider)
       commandWith appendName fun call => call.target.insertAtSelections "a"
-      commandWith focusName fun call => discard <| call.target.window.id.focus }
+      commandWith focusName fun call => discard <| call.target.window.id.focus
+      commandWith askName fun call => do
+          call.target.insertAtSelections "b"
+          discard <| prompt "Ask: " (invoke askedName)
+      commandWith askedName fun _ => pure () }
 
 /-- The driver of the stay probe's transient, bound to `C-t`, beside the
 contract probe (its recorder and self-insert) and the kit's minibuffer,
-`C-y` accepting a prompt, once the keys `text` are pressed, every job
-settled. -/
+`C-y` accepting a prompt and `C-g` cancelling it, once the keys `text` are
+pressed, every job settled. -/
 def stayAfter (text : String) : Option TestDriver :=
   (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, stayProbe]
-        [("C-t", invoke stayTestName), ("C-y", invoke Minibuffer.acceptName)]).map
+        [("C-t", invoke stayTestName), ("C-y", invoke Minibuffer.acceptName),
+          ("C-g", invoke Minibuffer.cancelName)]).map
     fun driver => hostedSettled (fedTo driver (presses text)).1
 
 /-- How many times the stay probe's provider's refresh has run in
@@ -964,6 +983,24 @@ def commandChecks : List Check :=
               (recordOf driver).open? == none &&
               state.frame.focused == ⟨0⟩
           | none => false },
+    { name :=
+        "a stay-open suffix whose command leaves a prompt open marks the menu stale and does not recompute it under the prompt, and runs the provider's refresh; once the prompt is answered or cancelled the menu is recomputed from the state the command left, still open and focused from the same origin with its keys captured"
+      run :=
+        pure <|
+          match stayAfter "C-t", stayAfter "C-t p", stayAfter "C-t p C-y",
+            stayAfter "C-t p C-g" with
+          | some opened, some asking, some answered, some cancelled =>
+            asking.loop.state.prompt.isSome && originText asking == some "b" &&
+              (recordOf asking).open?.map (fun opened => (opened.transient, opened.stale)) ==
+                some (stayComputed "", true) &&
+              floatText asking == floatText opened &&
+              stayRefreshes asking == 2 &&
+              [answered, cancelled].all fun driver =>
+                driver.loop.state.prompt.isNone && originText driver == some "b" &&
+                  drawnAs driver (stayComputed "b") {} &&
+                  (recordOf driver).open?.map (·.stale) == some false &&
+                  stayRefreshes driver == 2
+          | _, _, _, _ => false },
     { name :=
         "the help key draws each row's long description and the float grows to the new line count from the same origin, focused, captured; pressed again it hides them and the float is as tall as before; help stays on through a value change and a stay-open suffix's recompute; a menu opened again starts without it"
       run :=

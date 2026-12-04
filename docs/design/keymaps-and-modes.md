@@ -6696,7 +6696,9 @@ labels and placeholder never shown, hidden and inactive rows, help lines
 in either layout, and its row count), `commandChecks` (a stay-open
 suffix's menu showing the rows its provider computes from the state the
 command left, rolled back when the command fails, gone when it moves the
-focus, and its values opening next after a quit; the help key showing and
+focus, marked stale under a prompt its command left open and recomputed
+once that prompt is answered or cancelled, and its values opening next
+after a quit; the help key showing and
 hiding the long descriptions, the float re-placed or redrawn in place,
 help kept through a value change and a stay-open suffix and off at the
 next opening, and said over a transient with none; opening at the bottom edge as tall as
