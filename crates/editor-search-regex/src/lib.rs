@@ -817,6 +817,45 @@ mod tests {
         );
     }
 
+    /// A search of `pattern` in `text` from `offset`, forward or backward.
+    fn searched(pattern: &str, text: &str, forward: bool, offset: usize) -> Searched {
+        search(&mut RegexEngine, pattern, &[text], &word, forward, offset).unwrap()
+    }
+
+    /// A match the search found without wrapping.
+    fn found(start: usize, stop: usize) -> Searched {
+        Searched::Found {
+            start,
+            stop,
+            wrapped: false,
+        }
+    }
+
+    /// A match the search wrapped round the text to find.
+    fn wrapped(start: usize, stop: usize) -> Searched {
+        Searched::Found {
+            start,
+            stop,
+            wrapped: true,
+        }
+    }
+
+    #[test]
+    fn a_match_at_a_lines_end_counts_as_on_its_last_character() {
+        // Vim 9.1: forward, a match that starts at the end of a row that
+        // is not empty counts as starting on its last character, so `n`
+        // on `$` moves on from it rather than sticking there.
+        assert_eq!(searched("$", "ab\ncd", true, 0), found(2, 2));
+        assert_eq!(searched("$", "ab\ncd", true, 1), found(5, 5));
+        assert_eq!(searched(r"a\|$", "xa\nb", true, 1), found(4, 4));
+        // On the last row, the search wraps and finds that match: it
+        // counts as starting at the offset, not after it.
+        assert_eq!(searched("$", "ab", true, 1), wrapped(2, 2));
+        // Backward has no such rule.
+        assert_eq!(searched("$", "ab\ncd", false, 3), found(2, 2));
+        assert_eq!(searched("$", "ab\ncd", false, 1), wrapped(5, 5));
+    }
+
     /// A pattern, a text, and the first match in it, as a start and an end.
     type VimCase = (&'static str, &'static str, Option<(usize, usize)>);
 

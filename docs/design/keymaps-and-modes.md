@@ -2784,7 +2784,9 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   regex library's ([rust-library.md](rust-library.md), "Search, as
   built"), so `foo(` and `a|b` are literal, as in Vim.
 - **Each step starts at the head, and a match that starts there is passed
-  over**, so `/abab` in `|abababab` goes to `abab|abab`.
+  over**, so `/abab` in `|abababab` goes to `abab|abab`; a match that
+  starts at the end of a line that is not empty counts as starting on its
+  last character, so `n` moves on from it.
 - **A search that wraps says so**: `search hit BOTTOM, continuing at TOP`
   forward, `search hit TOP, continuing at BOTTOM` back, as Vim warns. With
   no match it fails where it is and says `E486: Pattern not found: {pat}`;

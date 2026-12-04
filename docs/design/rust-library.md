@@ -1980,10 +1980,13 @@ that decides them with an ASCII class of its own.
 **The rule of which match** is core logic (`search`, `matches`), Vim 9.1's
 under its default options (`cpoptions` holds `c`, `wrapscan` on):
 
-- The matches of a pattern in a text are found row by row: in a row, the
-  leftmost-first match from its start, then from where each one stopped,
-  or one character further after an empty one. No match holds a line
-  feed, so this is one walk of the whole text, begun at any row's start.
+- A search walks the text row by row: in a row, the leftmost-first match
+  from its start, then from where each one stopped, or one character
+  further after an empty one, only while that place is before the row's
+  end, so a match that reaches the row's end ends the row's walk (Vim's
+  `searchit()`: `x\|` in `ab\nc` has no search match at 2). The matches
+  in a range are one walk instead, across rows with no such stop, as
+  Vim's `hlsearch` draws them. No match holds a line feed.
 - `\<` and `\>` are checked by the engine, anywhere in a branch or a
   group, with the word class the caller hands in (the text's: an ASCII
   letter or digit, `_`, or any character from U+0080 up), which the core
@@ -1992,9 +1995,12 @@ under its default options (`cpoptions` holds `c`, `wrapscan` on):
   `xy z!` is `0..4`, and `\<x.\{-}\>` is `0..2`.
 - Top-level alternatives are asked one by one: the leftmost wins, the
   earlier on a tie, so `\<foo\>\|\<bar\>` works.
-- **Forward** from `p`: the first match that starts after `p`, walking
-  from `p`'s row start (`cpo-c`: `abab` in `abababab` from 0 answers 4),
-  or else the text's first match, wrapped. **Backward**: the last match
+- **Forward** from `p`: the first search match that starts after `p`,
+  walking from `p`'s row start (`cpo-c`: `abab` in `abababab` from 0
+  answers 4), a match at the end of a row that is not empty counting as
+  on its last character, so `n` on `$` moves on (Vim: "otherwise `/$`
+  will get stuck on end of line"), or else the text's first match,
+  wrapped. **Backward**: the last match
   that starts before `p`, walking each row from its start, from `p`'s row
   upward, or else the text's last match, wrapped. **Matches in a range**:
   those that start in it, walked from its start's row start (`aa` in

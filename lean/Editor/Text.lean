@@ -399,23 +399,28 @@ its default `magic` option (`docs/design/rust-library.md`, "Search, as
 built"). The rule of which match is answered is Vim 9.1's under its default
 options (`cpoptions` with `c`, `wrapscan`):
 
-- **The matches of a pattern in a text are found row by row.** In a row,
-  the first match is the leftmost-first match from the row's start; each
-  next one is the leftmost-first match from where the one before it
-  stopped, or one character further when that one was empty; and a row's
-  matches end when no further match starts in the row. A text's matches
-  are its rows' matches, in order. No match contains a line feed.
+- **A search walks the text row by row.** In a row, the first match is
+  the leftmost-first match from the row's start; each next one is the
+  leftmost-first match from where the one before it stopped, or one
+  character further when that one was empty, only while that place is
+  before the row's end: a match that reaches the row's end ends the row's
+  walk. A text's search matches are its rows', in order. No match contains
+  a line feed.
 - **`\<` and `\>`** hold where a word starts and where a word ends, by the
   text's word class (`wordCharacter`): the class `w` goes by.
-- **Forward from a position** (`search` with `forward`): the first match
-  whose start is after the position. A match that starts at or before it
-  is passed over, so `abab` in `abababab` from 0 answers 4, which is
-  `cpo-c`. With none, the text's first match, marked `wrapped`.
-- **Backward**: the last match whose start is before the position; with
-  none, the text's last match, wrapped.
+- **Forward from a position** (`search` with `forward`): the first search
+  match whose start is after the position. A match that starts at or
+  before it is passed over, so `abab` in `abababab` from 0 answers 4,
+  which is `cpo-c`; and a match that starts at the end of a row that is
+  not empty counts as starting on the row's last character, so `n` on `$`
+  moves on. With none, the text's first match, marked `wrapped`.
+- **Backward**: the last search match whose start is before the position;
+  with none, the text's last match, wrapped.
 - **No match anywhere**: `notFound`.
-- **Matches in a range** (`matches`): the text's matches whose start is at
-  or after `start` and before `stop`, in order. A match that starts before
+- **Matches in a range** (`matches`): the matches of one walk from the
+  start of `start`'s row, each from where the one before stopped and
+  with no stop at a row's end, whose start is at or after `start` and
+  before `stop`, in order. A match that starts before
   `stop` and ends after it is one of them.
 - **A pattern the syntax refuses is answered `invalid`**, with the sentence
   Vim gives where it has one (`E54: Unmatched \(`), and no refusal: the

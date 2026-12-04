@@ -18,14 +18,19 @@
 //! It is Vim 9.1's under its default options: `cpoptions` holds `c`,
 //! `wrapscan` is on, `magic` is on, and case is kept.
 //!
-//! - **The matches of a pattern in a text are found row by row.** In a
-//!   row, the first match is the leftmost-first match from the row's
-//!   start; each next one is the leftmost-first match from where the one
-//!   before it stopped, or one character further when that one was empty;
-//!   and a row's matches end when no further match starts in it. No match
-//!   holds a line feed (no pattern that parses matches one), so this is
-//!   one leftmost-first walk of the whole text, and it may be begun at any
-//!   row's start.
+//! - **A search walks the text row by row.** Each row is walked from its
+//!   own start: the first match is the leftmost-first match from the
+//!   row's start; each next one is the leftmost-first match from where the
+//!   one before it stopped, or one character further when that one was
+//!   empty, only while that place is before the row's end. A match that
+//!   reaches its row's end ends the row's walk, as Vim's `searchit()`
+//!   does, so `x\|` in `ab\nc` has no search match at `2`. No match holds a
+//!   line feed (no pattern that parses matches one).
+//! - **The matches in a range are one walk.** From the start of the row
+//!   that holds the range's start, each next match is the leftmost-first
+//!   one from where the one before stopped (one character further after an
+//!   empty one), across rows, with no stop at a row's end: what Vim's
+//!   `hlsearch` draws.
 //! - **`\<` and `\>` are the engine's to check**, anywhere in a branch or a
 //!   group, with the word class the caller hands in, which the walk passes
 //!   to every [`Compiled::find`]. The engine decides them inside its own
@@ -37,17 +42,21 @@
 //!   ([`Pieces::word_starts_at`], [`Pieces::word_ends_at`]).
 //! - **Top-level alternatives are asked one by one**: the leftmost match
 //!   wins, and of two that start together the earlier alternative's.
-//! - **Forward from `p`**: the first match that starts after `p`, walking
-//!   from `p`'s row start, so a match that starts at or before `p` is
-//!   passed over and the walk goes on from its end (`cpo-c`: `abab` in
-//!   `abababab` from 0 answers 4). When none starts after `p`, the text's
-//!   first match, marked wrapped.
-//! - **Backward from `p`**: the last match that starts before `p`, walking
-//!   each row from its start, from `p`'s row upward. When there is none,
-//!   the text's last match, marked wrapped.
-//! - **Matches in a range**: the text's matches that start at or after its
-//!   start and before its stop, in order, walked from its start's row
-//!   start (`aa` in `aaaa` from 1 answers only `2..4`).
+//! - **Forward from `p`**: the first search match that starts after `p`,
+//!   walking `p`'s row from its start and then the rows below, so a match
+//!   that starts at or before `p` is passed over and the walk goes on from
+//!   its end (`cpo-c`: `abab` in `abababab` from 0 answers 4). A match
+//!   that starts at the end of a row that is not empty counts as starting
+//!   on that row's last character, so `n` on `$` moves on rather than
+//!   sticking at the row's end (Vim: "otherwise `/$` will get stuck on end
+//!   of line"). When none starts after `p`, the text's first match, marked
+//!   wrapped.
+//! - **Backward from `p`**: the last search match that starts before `p`,
+//!   walking each row from its start, from `p`'s row upward. When there is
+//!   none, the text's last match, marked wrapped.
+//! - **Matches in a range**: the matches of the one walk that start at or
+//!   after its start and before its stop, in order, walked from its
+//!   start's row start (`aa` in `aaaa` from 1 answers only `2..4`).
 //!
 //! **What each engine call is asked.** Every call names a span `from..=to`
 //! that a match must start in, and an engine may stop looking at the end

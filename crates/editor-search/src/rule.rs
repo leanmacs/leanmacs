@@ -202,29 +202,75 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
         }
     }
 
-    /// The first match that starts after `offset`, walked from its row's
-    /// start, or else the text's first match, wrapped.
+    /// Where a row's search walk goes on after `found`, which starts on
+    /// the row that ends at `row_end`: [`Walk::after`] it, while that is
+    /// before the row's end; none once a match reaches the row's end or
+    /// runs past it, which ends the row's walk, as Vim's does.
+    fn goes_on(&self, found: &Range<usize>, row_end: usize) -> Option<usize> {
+        let at = self.after(found);
+        (at < row_end).then_some(at)
+    }
+
+    /// Whether a match that starts at `start` starts after `offset`, as a
+    /// forward search counts it: a match that starts at the end of a row
+    /// that is not empty counts as starting on that row's last character,
+    /// so `$` does not hold a search there.
+    fn after_offset(&self, start: usize, offset: usize) -> bool {
+        let haystack = self.haystack;
+        let at_a_rows_end = haystack.row_end(start) == start && haystack.row_start(start) < start;
+        let start = if at_a_rows_end {
+            previous(haystack, start)
+        } else {
+            start
+        };
+        start > offset
+    }
+
+    /// The first search match that starts after `offset`: `offset`'s row
+    /// walked from its start, then the first match of the rows below; or
+    /// else the text's first match, wrapped.
     fn forward(&mut self, offset: usize) -> Option<(Range<usize>, bool)> {
         let len = self.haystack.len();
+        let row_end = self.haystack.row_end(offset);
         let mut at = self.haystack.row_start(offset);
-        while at <= len {
-            let Some(found) = self.next(at, len) else {
-                break;
-            };
-            if found.start > offset {
+        while let Some(found) = self.next(at, len) {
+            // A match past the row's end is the first match of its row, as
+            // the leftmost from `at`.
+            if found.start > row_end || self.after_offset(found.start, offset) {
                 return Some((found, false));
             }
-            at = self.after(&found);
+            match self.goes_on(&found, row_end) {
+                Some(next) => at = next,
+                None => {
+                    // The row's walk has ended: the first match of the
+                    // rows below, if there are any.
+                    if row_end < len
+                        && let Some(found) = self.next(row_end + 1, len)
+                    {
+                        return Some((found, false));
+                    }
+                    break;
+                }
+            }
         }
-        // No match starts after `offset`, so the text's first match, if
-        // any, starts at or before it.
+        // No match counts as starting after `offset`, so the text's first
+        // match, if any, starts at or before it, or at the end of its row
+        // just after it.
         self.wrap_forward(offset)
     }
 
-    /// The text's first match, wrapped, which starts at or before `offset`
-    /// if there is one.
+    /// The text's first match, wrapped, which starts at or before `offset`,
+    /// or at the end of `offset`'s row when that is one character after it
+    /// (a match there counts as starting at `offset`).
     fn wrap_forward(&mut self, offset: usize) -> Option<(Range<usize>, bool)> {
-        self.next(0, offset).map(|found| (found, true))
+        let haystack = self.haystack;
+        let limit = if offset < haystack.len() && haystack.row_end(offset) == next(haystack, offset)
+        {
+            next(haystack, offset)
+        } else {
+            offset
+        };
+        self.next(0, limit).map(|found| (found, true))
     }
 
     /// The last match that starts before `offset`, walking rows upward
@@ -243,19 +289,20 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
             .map(|found| (found, true))
     }
 
-    /// The last match that starts at or before `to`, walking each row from
-    /// its start, from `to`'s row upward, and no row that starts before
-    /// `floor`.
+    /// The last search match that starts at or before `to`, walking each
+    /// row from its start, from `to`'s row upward, and no row that starts
+    /// before `floor`.
     fn last(&mut self, mut to: usize, floor: usize) -> Option<Range<usize>> {
         let mut row = self.haystack.row_start(to);
         loop {
-            let mut at = row;
+            let row_end = self.haystack.row_end(row);
+            let mut at = Some(row);
             let mut last = None;
-            while at <= to {
-                let Some(found) = self.next(at, to) else {
+            while let Some(from) = at.filter(|&from| from <= to) {
+                let Some(found) = self.next(from, to) else {
                     break;
                 };
-                at = self.after(&found);
+                at = self.goes_on(&found, row_end);
                 last = Some(found);
             }
             if last.is_some() {
@@ -271,7 +318,8 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
     }
 
     /// The matches that start in `start..stop`, walked from `start`'s row
-    /// start.
+    /// start: one walk across rows, with no stop at a row's end (the
+    /// crate docs, "The matches in a range are one walk").
     fn within(&mut self, start: usize, stop: usize) -> Vec<Range<usize>> {
         let mut found = Vec::new();
         if stop <= start {
@@ -505,7 +553,20 @@ mod tests {
         assert_eq!(forward(r"x\|", "ab", 0), found(1, 1));
         assert_eq!(forward(r"x\|", "ab", 2), wrapped(0, 0));
         assert_eq!(backward(r"x\|", "ab", 2), found(1, 1));
-        assert_eq!(backward(r"x\|", "ab\nc", 3), found(2, 2));
+    }
+
+    #[test]
+    fn a_rows_search_walk_ends_where_a_match_reaches_the_rows_end() {
+        // The search walk of a row goes on from a match only while that
+        // place is before the row's end, as Vim's does: after `1..1` it
+        // would go on from 2, the row's end, so `2..2` is no search match.
+        assert_eq!(backward(r"x\|", "ab\nc", 3), found(1, 1));
+        assert_eq!(forward(r"x\|", "ab\nc", 1), found(3, 3));
+        // The matches in a range are one walk, with no such stop.
+        assert_eq!(
+            within(r"x\|", "ab\nc", 0, 4),
+            [(0, 0), (1, 1), (2, 2), (3, 3)]
+        );
     }
 
     #[test]
