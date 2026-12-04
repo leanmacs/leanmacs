@@ -214,7 +214,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
 - **The commands**: `agent-start [root]` starts a session in one of the
   focused buffer's project's workspaces (the one whose root the text names,
   or the buffer's own), refusing a buffer with no workspace, a location
-  where commands cannot run and an agent nobody registered;
+  where commands cannot run and an agent nobody registered, and a package
+  runs it with a start request, which also names the agent and a first
+  prompt ("Starting a session from a package, as built", below);
   `agent-prompt [text]` sends a prompt, or asks for one, refusing before
   the session is open and while a prompt is on its way or a turn is in
   flight; `agent-answer <ticket> <option-id>` answers a pending permission
@@ -1087,6 +1089,62 @@ first, and to a refused load. No test drives the built editor through a
 restart: the real journal and index are the core's to test, and acp's side
 of the restart is the stepped check above.
 
+### Starting a session from a package, as built (agents-for-packages phase 2)
+
+A package asks for a session in a given root with a first prompt through
+`agents-api` alone (`packages/agents-api/AgentsApi/Start.lean`), never by
+importing `acp`.
+
+- **The start request** is data, `AgentsApi.Start`: the workspace root,
+  the agent's name (`claude-code`, `AgentsApi.defaultAgent`, unless it
+  names another) and the first prompt. The port grows by its fields, not by
+  a method per question.
+- **`AgentsApi.start target request`** runs the implementation's
+  `agent-start` (`AgentsApi.startName`) by name, as part of the calling
+  command, with the request as its arguments (`Start.toArguments`, the
+  kind's word `start` then the fields), and answers whether a command ran.
+  With no implementation registered it says `agent-start: no such
+  command`. The arguments are built and read within one command, never
+  persisted. So a start request is `agent-start` given structured
+  arguments, and a typed `agent-start [root]` is never read as one.
+- **The root is looked up in the calling buffer's project**, as a typed
+  `agent-start <root>` looks it up: the workspace of that project at the
+  root (`AgentsApi.startingWorkspace`, shared by the implementation and the
+  start fake). A root outside the project, or a worktree with no
+  workspace open, is refused.
+- **The refusals are `agent-start`'s**, as data, `AgentsApi.StartRefusal`,
+  said by one function, `describe`: a buffer with no workspace, no
+  workspace of the project at the root, a location where commands cannot
+  run, an agent nobody registered, and, for a request alone, a blank
+  first prompt. A typed `agent-start` says its refusals through the same
+  function.
+- **The first prompt is sent once the session has opened, never before,
+  and once.** In `acp`, the session job carries it in its arguments and
+  hands it to the editor thread only in its `agent-opened` post, made once
+  the service answered the open; `agent-opened` applies the opening, then
+  sends it through `sendPrompt`, the one path of `agent-prompt` and
+  `agent-send-input`, so it is shown, recorded in the agent table and
+  labelled with its turn by the reply as a typed prompt is. A refused open
+  posts no opening, so the prompt is never sent; a loaded session is sent
+  none.
+- **The start contract** (`AgentsApiTest/Linked/StartContract.lean`) holds
+  an implementation to this on the stepped host over the service's fake:
+  nothing is asked of the service before the calling command's jobs step,
+  then an open in the root and the prompt to that session after it, and
+  the prompt the only order; each refusal said in `agent-start`'s words
+  with nothing asked and no child started; and no order for a session
+  whose child cannot start. `agents-api`'s linked test runs it on the
+  start fake (`AgentsApiTest/StartFake.lean`), the model, a package that
+  registers `agent-start` for a consumer's tests, and `acp`'s on its
+  `agent-start`. That `AgentsApi.start` says `agent-start: no such
+  command` with no implementation is pinned by `agents-api`'s linked test
+  alone (`AgentsApiTest/Linked/AgentsApi/Start.lean`), on a stage with no
+  implementation: the contract's stage always holds one.
+
+An item ref and a label join the request in phase 3, as further defaulted
+fields of `Start` appended to its arguments; "Dispatch through rdm" is the
+start request plus that item.
+
 ### The agent's settings, as kept (agent-model-control phase 1)
 
 What the agent advertises about its settings is kept as `agents-api` data:
@@ -1657,6 +1715,11 @@ rdm does not run agents; its dispatch is a set of skills an agent session
 executes. "Run this phase" is therefore: start an agent session in the right
 worktree with a prompt that invokes the skill, and record the plan item in
 the agent table. See review-and-navigation.md for the rdm client.
+
+The first half is built: a package starts a session in a given root with a
+first prompt through `agents-api`'s start request ("Starting a session
+from a package, as built", above). Recording the plan item on the session
+is agents-for-packages phase 3.
 
 Status: not built by rdm:roadmap/acp-agents. Dispatching rdm phases and
 tasks from the editor is the roadmap after rdm:roadmap/acp-agents.

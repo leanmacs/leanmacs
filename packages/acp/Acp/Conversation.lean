@@ -41,7 +41,15 @@ its name, so this module imports nothing of the crate's binding
   it makes the conversation and its buffer, shows it where the display
   rules say for the opener `agent-start`, its cursor at the start of the
   input region, and starts the job `agent-session` keyed
-  `agent-session <n>`.
+  `agent-session <n>`. A package runs it with a start request
+  (`AgentsApi.start`, `agents-api`'s `AgentsApi/Start.lean`), whose
+  arguments name the root, the agent and a first prompt: the session is
+  that agent's, in the workspace of the calling buffer's project at that
+  root, and the first prompt is sent once the session has opened, through
+  `agent-prompt`'s path (`sendPrompt`), and never before. A blank first
+  prompt is refused. The workspace is resolved, and every refusal said, by
+  `agents-api` (`AgentsApi.startingWorkspace`, `StartRefusal.describe`),
+  typed or requested, so the words are one function's.
 - **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
@@ -176,7 +184,11 @@ draws them (`Settings.segment`), and the core's default listing names it.
 
 The session job (`agent-session`, registered over `AgentsApi.Agent` so its
 work sees the registered agents) opens the session, or loads it given a
-session id, posts `agent-opened` with whether it loaded, and loops on
+session id, posts `agent-opened` with whether it loaded and with the first
+prompt a start request gave it, if any, which it carries in its arguments
+and hands the editor thread only in that post, once the service answered
+the open (`agent-opened` then sends it; a refused open posts no opening,
+so no prompt goes out), and loops on
 `next`: each batch, everything the service held when it was taken,
 becomes **one** post of `agent-events`, stamped with the job clock's time
 for the stall watchdog, so one turn of the loop and one scene; after each post it waits `batchPause` on the job clock (`sleep`,
@@ -298,9 +310,10 @@ namespace Acp.Conversation
 open Editor
 open AgentsApi
 
-/-- The name of the command that starts a session. -/
+/-- The name of the command that starts a session: `agents-api`'s, which a
+start request runs by name (`AgentsApi.startName`). -/
 def startName : String :=
-  "agent-start"
+  AgentsApi.startName
 
 /-- The name of the command that sends a prompt. -/
 def promptName : String :=
@@ -522,20 +535,36 @@ def endingOf (batch : Batch) : Option Ending :=
     | .ended how => some how
     | _ => none
 
+/-- The session job's arguments: the conversation `number`, the agent's name,
+the root, the session id to load, if any, and the first prompt, if any. -/
+def sessionArguments (number : Nat) (agent root : String)
+    (sessionId? firstPrompt? : Option String) : List Argument :=
+  [.nat number, .str agent, .str root] ++ Arguments.optionalString sessionId? ++
+    Arguments.optionalString firstPrompt?
+
+/-- The session job's arguments read back (`sessionArguments`). -/
+def sessionArguments? :
+    List Argument → Option (Nat × String × String × Option String × Option String)
+  | .nat number :: .str agent :: .str root :: rest => do
+    let (sessionId?, rest) ← Arguments.optionalString? rest
+    let (firstPrompt?, rest) ← Arguments.optionalString? rest
+    if rest.isEmpty then
+      some (number, agent, root, sessionId?, firstPrompt?)
+    else
+      none
+  | _ => none
+
 /-- The session job (the module docs): opens the session of the agent named
 in its arguments among `agents`, in its root, or, given a session id, loads
-that session from the agent's own store; posts it, and posts each batch,
-waiting `batchPause` on the job clock after each. -/
+that session from the agent's own store; posts it, with its first prompt,
+if it has one, and posts each batch, waiting `batchPause` on the job clock
+after each. The first prompt goes to the editor thread only in the post of
+the opened session, so it is sent after the open and once. -/
 def sessionWork (agents : Array Agent) (arguments : List Argument) : Work := fun _ => do
-  let (number, name, root, sessionId?) ←
-    match arguments with
-    | [.nat number, .str name, .str root] =>
-      pure (number, name, root, none)
-    | [.nat number, .str name, .str root, .str sessionId] =>
-      pure (number, name, root, some sessionId)
-    | _ =>
-      throw
-          s!"{sessionJob}: its arguments are not a conversation, an agent, a root and maybe a session"
+  let some (number, name, root, sessionId?, firstPrompt?) := sessionArguments? arguments
+    |
+    throw
+        s!"{sessionJob}: its arguments are not a conversation, an agent, a root, maybe a session and maybe a first prompt"
   let some agent := Agent.choose agents name
     | return endedCommand number s!"no agent named {name}"
   let reply ←
@@ -552,7 +581,10 @@ def sessionWork (agents : Array Agent) (arguments : List Argument) : Work := fun
   | .ok opened =>
     post
         { command := openedName,
-          arguments := .nat number :: .bool sessionId?.isSome :: opened.toArguments }
+          arguments :=
+            .nat number ::
+              .bool sessionId?.isSome ::
+              (Arguments.optionalString firstPrompt? ++ opened.toArguments) }
     for _ in [0:takeLimit] do
       match ← AgentsApi.Job.next opened.session with
       | .error refusal =>
@@ -614,13 +646,6 @@ def sendWork (arguments : List Argument) : Work := fun _ => do
   let some order := Request.order? rest | throw s!"{sendJob}: its arguments hold no order"
   return sentCommand number origin sender order (← AgentsApi.Job.send session order)
 
-/-- `agent-opened`: the conversation and its opened session. -/
-def openedCommand (call : Call) : EditorM Unit := do
-  let .nat number :: .bool loaded :: rest := call.arguments | return
-  let some opened := Opened.ofArguments? rest | return
-  update number (·.opened opened loaded)
-  Acp.Table.change number #[if loaded then .resumed opened.sessionId else .opened opened.sessionId]
-
 /-- Starts `agent-send` with `order` for `conversation`'s session, given by
 `origin` and sent by the command `name`, or says under `name` that it is not
 open. Whether it started. -/
@@ -660,34 +685,18 @@ def eventsCommand (call : Call) : EditorM Unit := do
 
 /-! ## The user's commands -/
 
-/-- The workspace `agent-start` asked from `call` starts in: the one of the
-buffer's project whose root the text names, or the buffer's own; or what it
-says when there is none. -/
-def startingWorkspace (call : Call) : EditorM (Except String Workspace) := do
-  let state ← editorState
-  let some (own, project) := state.workspaceOf? call.target.window.buffer
-    | return .error s!"{startName}: {call.target.buffer.name} has no workspace"
-  let named :=
-    match call.arguments with
-    | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
-    | _ => none
-  let workspace? :=
-    match named with
-    | none => some own
-    | some root =>
-      let all : Array Workspace := state.workspaces.workspaces.map Prod.fst
-      all.find? fun (workspace : Workspace) =>
-        workspace.project.identity == project.identity &&
-          (workspace.location.root?.map System.FilePath.toString) == some root
-  match workspace?, named with
-  | some workspace, _ =>
-    if workspace.location.can.runCommands then
-      return .ok workspace
-    else
-      return .error
-          s!"{startName}: {workspace.label} is {workspace.location.describe}, where commands cannot run"
-  | none, root =>
-    return .error s!"{startName}: no workspace of {project.name} is at {root.getD ""}"
+/-- What `agent-start` was asked by `call`: a start request
+(`AgentsApi.Start`) gives its root, its agent and its first prompt; typed,
+the root the text names, if any, the default agent and no prompt. -/
+def startAsked (call : Call) : Option String × String × Option String :=
+  match Start.ofArguments? call.arguments with
+  | some request => (some request.root, request.agent, some request.prompt)
+  | none =>
+    let named :=
+      match call.arguments with
+      | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
+      | _ => none
+    (named, defaultAgent, none)
 
 /-- Displays the new conversation buffer `id` for the command `opener` acting
 on the view `asking` (`BufferId.display`), with the cursor of the view it is
@@ -701,14 +710,18 @@ def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : Editor
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
+  let (root?, name, firstPrompt?) := startAsked call
   let workspace ←
-    match ← startingWorkspace call with
+    match ← AgentsApi.startingWorkspace call.target root? with
     | .ok workspace =>
       pure workspace
-    | .error said =>
-      message said
+    | .error refusal =>
+      message refusal.describe
       return
-  let some agent ← Agent.named defaultAgent | message s!"{startName}: no agent named {defaultAgent}"
+  let some agent ← Agent.named name | message (StartRefusal.noAgent name).describe
+  if firstPrompt?.any (·.trimAscii.isEmpty) then
+    message StartRefusal.noPrompt.describe
+    return
   let state ← editorState
   let number ← Acp.Table.mint
   let started : Conversation := { number, agent := agent.name, location := workspace.location }
@@ -723,8 +736,8 @@ def startCommand (call : Call) : EditorM Unit := do
   showSettings none started
   match
     ←
-      startJob sessionJob [.nat number, .str agent.name, .str started.root] (key :=
-          some (sessionKey number)) with
+      startJob sessionJob (sessionArguments number agent.name started.root none firstPrompt?)
+          (key := some (sessionKey number)) with
   | .error refusal =>
     update number (·.noted s!"{startName}: {refusal.describe}")
   | .ok () =>
@@ -757,6 +770,22 @@ def sendPrompt (conversation : Conversation) (text : String) : EditorM Bool := d
     Acp.Table.change conversation.number #[.prompted]
     return true
   return false
+
+/-- `agent-opened`: the conversation, the first prompt the session was
+started with, if any, and its opened session. The opening is applied, and
+then a first prompt is sent through `sendPrompt`, the one path of
+`agent-prompt`: it is carried nowhere else, so it goes out once, and only
+now that the session is open. A loaded session is sent none. -/
+def openedCommand (call : Call) : EditorM Unit := do
+  let .nat number :: .bool loaded :: rest := call.arguments | return
+  let some (firstPrompt?, rest) := Arguments.optionalString? rest | return
+  let some opened := Opened.ofArguments? rest | return
+  update number (·.opened opened loaded)
+  Acp.Table.change number #[if loaded then .resumed opened.sessionId else .opened opened.sessionId]
+  if let some text := firstPrompt? then
+    unless loaded do
+      if let some conversation← conversation? number then
+        discard <| sendPrompt conversation text
 
 /-- `agent-prompt` (the module docs): the text is its first argument; an
 answer of its prompt comes back with `true` after it. -/
@@ -977,8 +1006,9 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
   Acp.Table.change record.id #[.resuming]
   match
     ←
-      startJob sessionJob [.nat record.id, .str record.agent, .str resumed.root, .str sessionId]
-          (key := some (sessionKey record.id)) with
+      startJob sessionJob
+          (sessionArguments record.id record.agent resumed.root (some sessionId) none) (key :=
+          some (sessionKey record.id)) with
   | .error refusal =>
     update record.id (·.noted s!"{visitName}: {refusal.describe}")
   | .ok () =>

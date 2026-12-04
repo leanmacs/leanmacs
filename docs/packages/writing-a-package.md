@@ -1029,3 +1029,27 @@ rev = "nightly-<build id>"
 a package's git require at a tag resolves to the tag's commit and builds
 against the user's core, and the user's own `agents-api` after the
 package wins.
+
+A command of your package starts a session in one of the calling buffer's
+project's workspaces, with a first prompt, by asking for it with a start
+request:
+
+```lean
+import AgentsApi
+
+def dispatch (call : Editor.Call) : Editor.EditorM Unit := do
+  discard <| AgentsApi.start call.target
+    { root := "/work/example", prompt := "Plan the next phase." }
+```
+
+The request names `claude-code` unless you give `agent`. The
+implementation's `agent-start` opens the session in that root and sends
+the prompt once the session has opened; it refuses, in the echo area, a
+root no workspace of the buffer's project is at, a buffer with no
+workspace, an agent nobody registered and a blank prompt, and
+`AgentsApi.start` says `agent-start: no such command` when no
+implementation is in the set ([agent-hosting.md](../design/agent-hosting.md),
+"Starting a session from a package, as built"). In your package's tests,
+register `AgentsApiTest.StartFake.package`, the start fake, in place of
+`acp`: it takes requests as `acp` does, under the same contract, and
+`AgentsApiTest.StartFake.requests` reads back the ones it took.

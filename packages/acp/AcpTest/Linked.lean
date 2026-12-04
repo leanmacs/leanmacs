@@ -42,7 +42,9 @@ pump, one pump a process, which only the wired groups use, and runs:
   (agent-chat-interface phases 1 to 3), and its turns and code blocks
   moved between and a code block copied (`navigationChecks`, phase 4),
   and its sent prompts walked from the input region (`historyChecks`,
-  phase 8), handed
+  phase 8), and a start request, `agents-api`'s start contract on acp's
+  `agent-start` among its checks (`acpStartChecks`, agents-for-packages
+  phase 2), handed
   `Acp.packages`, which only this root may import since they bring the
   library's binding;
 - the queue of a project's permission requests, the policy and the audit

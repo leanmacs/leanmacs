@@ -1,4 +1,5 @@
 import AgentsApi.Agent
+import AgentsApi.Start
 
 /-!
 # Claude Code's adapter, as the agent `acp` registers
@@ -21,9 +22,11 @@ name is chosen (`AgentsApi.Agent.named`).
 
 namespace Acp
 
-/-- The name of the agent the conversation's commands start. -/
+/-- The name of the agent the conversation's commands start: `agents-api`'s,
+the agent a start request names when it names none
+(`AgentsApi.defaultAgent`), which acp re-exports. -/
 def defaultAgent : String :=
-  "claude-code"
+  AgentsApi.defaultAgent
 
 /-- Claude Code's ACP adapter, as `acp` registers it: `claude-agent-acp` with
 no arguments, the editor's environment, and no MCP server. -/

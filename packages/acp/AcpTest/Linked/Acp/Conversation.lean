@@ -4,6 +4,8 @@ import AcpTest.Check
 import AcpTest.Linked.Support.Stage
 import AcpTest.Support.View
 import AgentsApiTest.Fake
+import AgentsApiTest.Linked.StartContract
+import BuffersApiTest.Fake
 import Editor.Markdown.Doc
 import Editor.Process.Model
 import Editor.Test.Linked.Host
@@ -195,6 +197,15 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   whole write (criterion 3), and follows the next output once back in the
   region or on the last line (criterion 4); and `agent-start` leaves the
   cursor at the region's start, so the first reply is followed.
+- **A start request** (`acpStartChecks`, agents-for-packages phase 2):
+  `agents-api`'s start contract (`AgentsApiTest/Linked/StartContract.lean`)
+  on acp's `agent-start`, on the contract's own stage handed
+  `buffers-api`'s fake and acp's packages (`startImplementation`); and,
+  from a package of the check's own that asks with `AgentsApi.start`
+  (`starterPackage`), the first prompt shown after the opening, labelled
+  with turn 1 by the reply, the agent table's record working, and a typed
+  `agent-prompt` refused while that turn is in flight, the one prompt the
+  only order sent.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -254,10 +265,11 @@ def refusalChecks (context : HostContext) (packages : Array Package) : List Chec
           let commands ← startedCommands fakes
           let store ← storeProbe session
           saw
-              (says bare "agent-start: " && says bare " has no workspace" &&
-                says nowhere "agent-start: no workspace of " &&
-                says nowhere " is at /work/nowhere" &&
-                says remote "agent-start: " &&
+              (says bare (StartRefusal.noWorkspace EditorState.scratchName).describe &&
+                says nowhere
+                  (StartRefusal.noWorkspaceAt (Workspace.Found.ofMarker root).project.name
+                      "/work/nowhere").describe &&
+                says remote s!"{Acp.Conversation.startName}: " &&
                 says remote " where commands cannot run" &&
                 requests.isEmpty &&
                 commands.isEmpty &&
@@ -276,7 +288,7 @@ def refusalChecks (context : HostContext) (packages : Array Package) : List Chec
           let requests := (← fake.log).map (·.1)
           let commands ← startedCommands fakes
           saw
-              (says said s!"agent-start: no agent named {Acp.defaultAgent}" && requests.isEmpty &&
+              (says said (StartRefusal.noAgent Acp.defaultAgent).describe && requests.isEmpty &&
                 commands.isEmpty)
               s!"said {said}; requests {repr requests}; commands {repr commands}" },
     { name := "agent-prompt refuses before the session is open, and sends nothing"
@@ -2519,6 +2531,69 @@ def autoscrollChecks (context : HostContext) (packages : Array Package) : List C
           saw (says input "head 0," && scrolls after lines && endShown after)
               s!"input {input}; after {after}; lines {lines}" }]
 
+/-- The name of the check's command that asks, with `AgentsApi.start`, for a
+session of the default agent in `root` whose first prompt is `promptText`. -/
+def startRequestName : String :=
+  "test-start-request"
+
+/-- A package of the check's own that registers `startRequestName`: a
+package asking for a session as any consumer of `agents-api` does. -/
+def starterPackage : Package :=
+  { name := "test-starter"
+    setup :=
+      commandWith startRequestName fun call =>
+        discard <| AgentsApi.start call.target { root, prompt := promptText } }
+
+/-- An agent whose prompt gives a chunk and leaves its turn in flight, with
+no permission request, so the agent works on it. -/
+def workingAgent : Fake.Script :=
+  { Fake.cancellable with onPrompt := fun _ _ => [.event Contract.chunk] }
+
+/-- What acp's `agent-start` needs beside acp's packages on the start
+contract's stage, which holds `files-api`'s fake and the attach stand-in
+itself: `buffers-api`'s fake, whose closing hook acp registers at; then
+`packages`, their services dropped, as a stepped stage's package services
+are its fakes. -/
+def startImplementation (packages : Array Package) : Array Package :=
+  #[BuffersApiTest.fake] ++ packages.map fun package => { package with services := #[] }
+
+/-- The checks of a start request (agents-for-packages phase 2): the start
+contract (`AgentsApiTest/Linked/StartContract.lean`) on acp's `agent-start`,
+and acp's own: the first prompt shown and sent through `agent-prompt`'s
+path once the session opened. -/
+def acpStartChecks (context : HostContext) (packages : Array Package) : List Check :=
+  (AgentsApiTest.Linked.startContractChecks context (startImplementation packages)).map
+      (fun check => { name := check.name, run := check.run }) ++
+    [{  name :=
+          "a start request's first prompt is shown after the opening, labelled with turn 1 by the reply, recorded in the agent table, and a second prompt is refused while that turn is in flight"
+        run :=
+          withConversation context packages workingAgent (extra := #[starterPackage])
+            fun session fake _ => do
+            session.ask [.reload]
+            session.ask [.open opened]
+            session.step
+            session.ask [.run startRequestName]
+            session.step
+            let lines ← conversationLines session
+            let probed ← probe session
+            session.ask [.run tableName]
+            let table ← session.echo
+            let second ← echoAfter session s!"{Acp.Conversation.promptName} again"
+            let orders ← ordersOf fake
+            unless ← stopped session do
+              return false
+            let startingAt := lines.findIdx? (·.startsWith "-- starting ")
+            let promptAt := lines.findIdx? (· == s!"> {promptText}")
+            let after :=
+              match startingAt, promptAt with
+              | some starting, some prompt => starting < prompt
+              | _, _ => false
+            saw
+                (after && says probed "turn (some 1)" && says table "working" &&
+                  says second "agent-prompt: a turn is in flight" &&
+                  orders == #[.prompt promptText])
+                s!"lines {lines}; probe {probed}; table {table}; second {second}; orders {repr orders}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -2703,6 +2778,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     renderedChecks context packages ++ toolCallChecks context packages ++
     navigationChecks context packages ++ followChecks context packages ++
     inputChecks context packages ++ historyChecks context packages ++
-    autoscrollChecks context packages
+    autoscrollChecks context packages ++ acpStartChecks context packages
 
 end AcpTest.Linked
