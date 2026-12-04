@@ -573,8 +573,10 @@ yanking reads (`KillRing`, `Editor/KillRing.lean`, whose module docs give
 its operations; `EditorState.Remembered.kills`, read by
 `EditorState.kills`). It is kept for the whole editor, as Emacs keeps it.
 
-- **An entry is a `Register`**, a text and whether it is whole lines, so a
-  put reads an entry as it reads a register.
+- **An entry is a `Register` and the label its pusher gave it**
+  (`KillRing.Entry`): a text and whether it is whole lines, so a put reads
+  an entry as it reads a register, and a label the core never reads,
+  which says what made the entry in the pushing package's own terms.
 - **It is newest first, and capped by its caller.** `pushKill` takes the
   cap, and a push past it drops the oldest entry. The editor API's
   `pushKill` (`Editor/Api.lean`) reads it from config's `killRingMax`, 120
@@ -4559,7 +4561,7 @@ def kills (state : EditorState) : KillRing :=
 /-- `state` with `entry` pushed on its kill ring, keeping the newest `max`
 entries (`KillRing.push`). Nothing else changes, and it is never
 refused. -/
-def pushKill (max : Nat) (entry : Register) (state : EditorState) : EditorState :=
+def pushKill (max : Nat) (entry : KillRing.Entry) (state : EditorState) : EditorState :=
   { state with remembered.kills := state.remembered.kills.push max entry }
 
 /-- `state` with `text` added to the newest entry of its kill ring, at its

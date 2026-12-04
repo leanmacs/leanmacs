@@ -384,7 +384,8 @@ The kill ring as plain data (`Editor/KillRing.lean`) is checked pure
 (`killRingChecks`): the default cap is Emacs's 120; a push past the cap
 keeps the newest, newest first; an extension joins text at the newest
 entry's end or start, keeps its line-wise flag and the ring's length, and
-starts an empty ring; and yanking reads the newest after a push or an
+starts an empty ring with the empty label; an entry keeps the label its
+pusher gave it through an extension; and yanking reads the newest after a push or an
 extension, rotation moves it older and wraps either way, and an empty
 ring rotates to itself.
 

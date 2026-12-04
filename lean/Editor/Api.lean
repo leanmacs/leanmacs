@@ -561,7 +561,9 @@ own requests have left.
 
 ## The kill ring
 
-`pushKill entry` puts an entry, a `Register`, first on the kill ring,
+`pushKill entry` puts an entry, a `KillRing.Entry` (a `Register` and the
+label its pusher gave it, which the core never reads), first on the kill
+ring,
 `extendKill text atStart` adds text to the newest entry, at its end or
 with `atStart` at its start, and `rotateKills steps` moves where yanking
 reads it, `steps` entries older (`Editor/KillRing.lean`;
@@ -1018,7 +1020,7 @@ def setRegister (name : String) (register : Register) : EditorM Unit :=
 `killRingMax` says, `KillRing.defaultMax` with none: the oldest past it is
 dropped ("The kill ring", in the module docs). It is never refused, and
 makes no request of the library. -/
-def pushKill (entry : Register) : EditorM Unit := do
+def pushKill (entry : KillRing.Entry) : EditorM Unit := do
   let max ← RegistryRequest.ask .killRingMax
   EditorState.ask (.pushKill max entry)
 

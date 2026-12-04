@@ -278,6 +278,13 @@ def apiStateChecks : List Check :=
               before > 0 &&
               after == before
           | _ => false },
+    { name := "pushKill puts the entry with its label first on the state's ring"
+      run :=
+        pure <|
+          match dispatchedOn (pushKill { text := "one", linewise := true, made := "label" }) with
+          | some (.finished (), state, _) =>
+            state.kills.entry? 0 == some { text := "one", linewise := true, made := "label" }
+          | _ => false },
     { name :=
         "a kill pushed from a command run with nothing told of config keeps the core's default cap, 120 entries"
       run :=

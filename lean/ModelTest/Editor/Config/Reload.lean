@@ -856,7 +856,7 @@ def reloadChecks : List Check :=
           pushKill { text := "a" }
           pushKill { text := "b" }
           pushKill { text := "c" }
-        let kills (state : ModelState) : Option (Array Register) :=
+        let kills (state : ModelState) : Option (Array KillRing.Entry) :=
           let program : EditorM (Guarded Unit × EditorState) := do
             pushes.dispatched state.registry.registered (← EditorState.initial ⟨640, 480⟩)
           match (program.runModel editorModel).1 with

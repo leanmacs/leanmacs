@@ -1132,7 +1132,7 @@ def stateRequestChecks : List Check :=
           match onTextModel twoBuffers with
           | none => false
           | some state =>
-            let entry : Register := { text := "word" }
+            let entry : KillRing.Entry := { text := "word" }
             let (_, pushed) := state.handle (.pushKill 3 entry)
             let (_, extended) := pushed.handle (.extendKill "s" false)
             let (_, rotated) := extended.handle (.rotateKills 1)

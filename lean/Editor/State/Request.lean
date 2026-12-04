@@ -180,7 +180,8 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   (`EditorState.register?`).
 - **The kill ring is changed by three requests**, `pushKill`, `extendKill`
   and `rotateKills` (`Editor/State.lean`, "The kill ring"), none ever
-  refused. `pushKill` carries the cap; a command reads the ring with a
+  refused. `pushKill` carries the cap and the entry, with the label its
+  pusher gave it; a command reads the ring with a
   read of the state (`EditorState.kills`).
 - **The last command is set by no request** (`Editor/State.lean`, "The
   last command"): the loop sets it once a command has run to its end, so a
@@ -482,7 +483,7 @@ inductive StateRequest where
   had. -/
   | setRegister (name : String) (register : Register)
   /-- Push `entry` on the kill ring, keeping the newest `max` entries. -/
-  | pushKill (max : Nat) (entry : Register)
+  | pushKill (max : Nat) (entry : KillRing.Entry)
   /-- Add `text` to the kill ring's newest entry, at its start when
   `atStart` and at its end otherwise. -/
   | extendKill (text : String) (atStart : Bool)

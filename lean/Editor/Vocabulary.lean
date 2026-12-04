@@ -172,8 +172,10 @@ An operator (`Operator`) is a name and what it does with what it is handed
   once for all three.
 - **An operand also carries** the head the operator was called at, where a
   cursor that is left alone is to rest (`rest`), the register the call
-  named, and the selection from before the command (`before`), which an
-  operator's edit carries so that an undo hands it back.
+  named, the selection from before the command (`before`), which an
+  operator's edit carries so that an undo hands it back, and the name of
+  the motion it was taken by (`motion`), none for a doubled operator, a
+  selection and a text object.
 - **Two flags say how the caller works the stretch out**, so that no caller
   matches on an operator's name: `replaces`, for an operator that puts an
   insert in place of what it takes, which a motion's `taken` is told; and
@@ -416,6 +418,10 @@ structure Operand where
   /-- The selection from before the command, which the operator's edit
   carries. -/
   before : Selection
+  /-- The name of the motion the operand was taken by; none for a doubled
+  operator, a selection and a text object. Plain data: what it means to an
+  operator is the operator's rule. -/
+  motion : Option String := none
   deriving DecidableEq, Repr
 
 /-- An operator: its name, by which an input scheme's binding names it, and

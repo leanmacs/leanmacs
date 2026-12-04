@@ -12,8 +12,9 @@ namespace ModelTest
 
 open Editor
 
-/-- A register of `text` that is not line-wise, as the checks write one. -/
-def killed (text : String) : Register :=
+/-- A ring entry of `text` that is not line-wise and has the empty label,
+as the checks write one. -/
+def killed (text : String) : KillRing.Entry :=
   { text }
 
 /-- A ring that had `texts` pushed in turn under the cap `max`. -/
@@ -72,6 +73,14 @@ def killRingChecks : List Check :=
         return (rotated.push 5 (killed "d")).yanked? == some (killed "d") &&
           (rotated.extend "!" false).yanked? == some (killed "c!") },
     { name := "an empty ring rotates to itself"
-      run := return KillRing.rotate 3 ({} : KillRing) == {} }]
+      run := return KillRing.rotate 3 ({} : KillRing) == {} },
+    { name := "a pushed entry keeps the label its pusher gave it, and an extension of it keeps \
+        the label"
+      run :=
+        let ring := KillRing.push 5 { text := "a", made := "label" } {}
+        return ring.entry? 0 == some { text := "a", made := "label" } &&
+          (ring.extend "b" false).entry? 0 == some { text := "ab", made := "label" } },
+    { name := "extending an empty ring starts an entry with the empty label"
+      run := return (KillRing.extend "x" false {}).entry? 0 == some { text := "x", made := "" } }]
 
 end ModelTest

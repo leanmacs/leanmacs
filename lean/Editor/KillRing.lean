@@ -14,8 +14,13 @@ below the state.
 
 ## The kill ring
 
-- **Each entry is a `Register`**: a text and whether it is whole lines, so
-  a put reads an entry the way it reads a register.
+- **Each entry is a `Register` and the label its pusher gave it**
+  (`KillRing.Entry`): a text and whether it is whole lines, so a put reads
+  an entry the way it reads a register, and a string that says what made
+  it, which the core never reads, compares or branches on, as it keeps
+  register names without knowing what they mean. Which labels exist and
+  what they mean belong to the package that pushes (evil's are
+  `Evil.Made`, `packages/evil/Evil/Registers.lean`).
 - **The entries are newest first**, and `entry?` reads the one a given
   number of steps back, 0 the newest.
 - **The cap comes from the caller** (`push`'s `max`; the editor's from
@@ -23,8 +28,9 @@ below the state.
   drops the oldest entries.
 - **An extension changes the newest entry and not the length** (`extend`):
   it adds text at the entry's start or its end, and keeps whether it is
-  line-wise. On an empty ring it starts the ring with one entry, as Emacs's
-  `kill-append` does through `kill-new`.
+  line-wise and its label. On an empty ring it starts the ring with one
+  entry, with the empty label, as Emacs's `kill-append` does through
+  `kill-new`.
 - **Yanking reads where the yank pointer is** (`yanked?`, Emacs's
   `kill-ring-yank-pointer`): a push and an extension set it back to the
   newest entry, and only `rotate` moves it, wrapping around the ring either
@@ -50,12 +56,20 @@ a text for a put sets, and that a put with no register named reads
 def Register.unnamedName : String :=
   "\""
 
+/-- An entry of the kill ring: a register and the label its pusher gave it
+("The kill ring", in the module docs). -/
+structure KillRing.Entry extends Register where
+  /-- What made the entry, as its pusher names it: plain data the core never
+  reads. The empty label is no pusher's. -/
+  made : String := ""
+  deriving DecidableEq, Repr
+
 /-- The kill ring: the texts killed, newest first, and where yanking reads
 ("The kill ring", in the module docs). -/
 structure KillRing where
   /-- The entries, newest first. Never more than the cap the last push was
   handed. -/
-  entries : Array Register := #[]
+  entries : Array KillRing.Entry := #[]
   /-- The index in `entries` that yanking reads (Emacs's
   `kill-ring-yank-pointer`): 0 after every push or extension, and moved
   only by `rotate`. Below `entries.size` whenever `entries` is not empty. -/
@@ -71,13 +85,13 @@ def defaultMax : Nat :=
 
 /-- `ring` with `entry` first and yanking reading it, keeping the newest
 `max` entries: those past the cap, the oldest, are dropped. -/
-def push (max : Nat) (entry : Register) (ring : KillRing) : KillRing :=
+def push (max : Nat) (entry : Entry) (ring : KillRing) : KillRing :=
   { entries := (#[entry] ++ ring.entries).extract 0 max, yank := 0 }
 
 /-- `ring` with `text` added to its newest entry, before that entry's text
 when `atStart` and after it otherwise, and yanking reading it. The entry
-keeps whether it is line-wise, and the ring its length. An empty ring is
-started with one entry of `text`. -/
+keeps whether it is line-wise and its label, and the ring its length. An
+empty ring is started with one entry of `text`, with the empty label. -/
 def extend (text : String) (atStart : Bool) (ring : KillRing) : KillRing :=
   match ring.entries[0]? with
   | none => { entries := #[{ text }], yank := 0 }
@@ -87,11 +101,11 @@ def extend (text : String) (atStart : Bool) (ring : KillRing) : KillRing :=
 
 /-- The entry `back` steps back from the newest, 0 the newest, if the ring
 holds one there. -/
-def entry? (back : Nat) (ring : KillRing) : Option Register :=
+def entry? (back : Nat) (ring : KillRing) : Option Entry :=
   ring.entries[back]?
 
 /-- The entry yanking reads, if the ring holds any. -/
-def yanked? (ring : KillRing) : Option Register :=
+def yanked? (ring : KillRing) : Option Entry :=
   ring.entries[ring.yank]?
 
 /-- `ring` with yanking moved `steps` entries older (newer for a negative

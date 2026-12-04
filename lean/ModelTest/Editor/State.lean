@@ -5071,8 +5071,8 @@ def killRingStateChecks : List Check :=
           match onTextModel threeWindows with
           | none => false
           | some state =>
-            let a : Register := { text := "a" }
-            let b : Register := { text := "b", linewise := true }
+            let a : KillRing.Entry := { text := "a" }
+            let b : KillRing.Entry := { text := "b", linewise := true }
             let pushed := (state.pushKill 3 a).pushKill 3 b
             let extended := pushed.extendKill "!" false
             let rotated := extended.rotateKills 1
