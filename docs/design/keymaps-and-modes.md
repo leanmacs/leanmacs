@@ -2782,7 +2782,10 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
 
 - **The user types Vim's syntax**, a subset of it under `magic`, not the
   regex library's ([rust-library.md](rust-library.md), "Search, as
-  built"), so `foo(` and `a|b` are literal, as in Vim.
+  built"), so `foo(` and `a|b` are literal, as in Vim. A pattern may cross
+  lines (`foo\nbar`, `\_s\+`): the cursor rests on the match's first
+  cell, or on its line's last character when the match starts on the line
+  break, by the rest rule of the normal state.
 - **Each step starts at the head, and a match that starts there is passed
   over**, so `/abab` in `|abababab` goes to `abab|abab`; a match that
   starts at the end of a line that is not empty counts as starting on its

@@ -6,7 +6,8 @@ import ModelTest.Check
 /-!
 # Model tests: `Editor/Text/Model.lean`
 
-The model tests of `Editor/Text/Model.lean`: `textModelStepChecks`. The root
+The model tests of `Editor/Text/Model.lean`: `textModelStepChecks` and
+`textModelSearchChecks`. The root
 module `ModelTest` runs them; its module doc says what each shows.
 -/
 
@@ -48,5 +49,20 @@ def textModelStepChecks : List Check :=
               (true, ({} : TextModel))
           held && model.texts.size == 3 &&
             !allInStep { model with logs := model.logs.map fun log => { log with past := #[] } } }]
+
+/-- The checks of how the text model reads a literal pattern
+(`TextModel.literalOf`): `\n` is a line feed; a `\_` form, and a line feed
+typed as itself, are not literal. -/
+def textModelSearchChecks : List Check :=
+  [{  name :=
+        "the text model reads `\\n` in a literal pattern as a line feed, and neither a `\\_` form nor a line feed typed as itself as a literal"
+      run :=
+        pure <|
+          (TextModel.literalOf "a\\nb").map (·.chars) == some ['a', '\n', 'b'] &&
+            (TextModel.literalOf "\\<a\\n\\>").map
+                (fun literal => (literal.wordStart, literal.chars, literal.wordEnd)) ==
+              some (true, ['a', '\n'], true) &&
+            (TextModel.literalOf "a\\_sb").isNone &&
+            (TextModel.literalOf "a\nb").isNone }]
 
 end ModelTest

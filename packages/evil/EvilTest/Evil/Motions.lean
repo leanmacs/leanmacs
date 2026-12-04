@@ -1339,6 +1339,23 @@ def searchMoveRows : List SearchRow :=
     { before := "|axb a.b", searches := [forward "a\\.b"], after := "axb |a.b" },
     { before := "|é x é", searches := [forward "é"], after := "é x |é" },
     { before := "|a\r\nfoo", searches := [forward "foo"], after := "a\r\n|foo" },
+    -- A pattern with `\n` matches across lines, as in Vim 9.1: the cursor
+    -- lands on the match's first cell, and rests on its line's last
+    -- character when the match starts on the line break; `n` never sticks
+    -- there.
+    { before := "|foo\nbar\nfoo\nbar", searches := [forward "foo\\nbar"],
+      after := "foo\nbar\n|foo\nbar" },
+    { before := "|a\n\n\nb\n\nc", searches := [forward "\\n\\n"], after := "a\n|\n\nb\n\nc" },
+    { before := "|a\n\n\nb\n\nc", searches := [forward "\\n\\n"], keys := "n",
+      after := "a\n\n\n|b\n\nc" },
+    { before := "|a\n\n\nb\n\nc", searches := [forward "\\n\\n"], keys := "n n",
+      after := "|a\n\n\nb\n\nc", echo := bottom },
+    { before := "a\n\n\n|b\n\nc", searches := [backward "\\n\\n"], after := "a\n|\n\nb\n\nc" },
+    { before := "|a\na\na", searches := [forward "a\\na"], after := "a\n|a\na" },
+    { before := "|a\na\na", searches := [forward "a\\na"], keys := "n", after := "|a\na\na",
+      echo := bottom },
+    { before := "|a\nb\nc\n", searches := [forward "\\n"], after := "a\n|b\nc\n" },
+    { before := "|a\nb\nc\n", searches := [forward "\\n"], keys := "n", after := "a\nb\n|c\n" },
     -- In a visual state a search extends the selection.
     { before := "|abcxdef", first := "v", searches := [forward "x"], keys := "d", after := "|def" },
     -- `*` on a word's start, inside it and on its last character.

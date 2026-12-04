@@ -2384,7 +2384,9 @@ layers' spans carried to the revision its snapshot shows
 (`ExcerptView.unexaminedOf`), then, when there is a last search and its
 matches are shown (`EditorState.searchMatchesShown`, with `configured` as
 config's setting), each match of its pattern there that is not empty, in
-`searchMatchFace`, in order, then the preview of a session at point in its
+`searchMatchFace`, in order, clipped to the range (a match may span rows,
+and one that starts above the range's first row is not drawn, as in Vim
+9.1's `hlsearch`), then the preview of a session at point in its
 buffer (`atPointPreviewOf`). A pattern the syntax refuses draws no match,
 and a text that refuses draws nothing. -/
 def decorationsOf (state : EditorState) (view : View) (configured : Bool := false) :
@@ -2419,9 +2421,13 @@ def decorationsOf (state : EditorState) (view : View) (configured : Bool := fals
       | some search =>
         match ← snapshot.matches search.pattern start stop with
         | .ranges all =>
+          -- A match may run past the range's stop, across rows: clipped
+          -- to it, as every other span is; an empty one is dropped.
           pure <|
-              (all.filter fun extent => extent.start < extent.stop).map fun extent =>
-                { start := extent.start, stop := extent.stop, face := searchMatchFace }
+              spansIn
+                (all.map fun extent =>
+                  { start := extent.start, stop := extent.stop, face := searchMatchFace })
+                start stop
         | .invalid _ =>
           pure #[]
     -- A session's preview last, over everything, a match on its text too.

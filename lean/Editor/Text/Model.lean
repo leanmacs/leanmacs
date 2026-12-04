@@ -769,9 +769,10 @@ def specials : List Char :=
   ['\\', '.', '*', '[', '~', '^', '$']
 
 /-- `pattern` as a literal ("Search", in the rules of the port): every
-character is literal, none of `specials` and no line feed, or a backslash
-before one of `specials`, `/` or `]`, with an optional `\<` first and `\>`
-last; `none` for any other pattern and for the empty one. -/
+character is literal, none of `specials` and no line feed typed as itself,
+or a backslash before one of `specials`, `/` or `]`, or `\n` for a line
+feed, with an optional `\<` first and `\>` last; `none` for any other
+pattern and for the empty one. -/
 def literalOf (pattern : String) : Option Literal :=
   let chars := pattern.toList
   let (wordStart, chars) :=
@@ -784,6 +785,7 @@ def literalOf (pattern : String) : Option Literal :=
     | _ => (false, chars)
   let rec unescape : List Char → Option (List Char)
     | [] => some []
+    | '\\' :: 'n' :: rest => (unescape rest).map ('\n' :: ·)
     | '\\' :: c :: rest =>
       if specials.contains c || c == '/' || c == ']' then (unescape rest).map (c :: ·) else none
     | c :: rest => if specials.contains c || c == '\n' then none else (unescape rest).map (c :: ·)
@@ -796,32 +798,101 @@ literal patterns only. -/
 def notLiteral : String :=
   "the text model matches literal patterns only"
 
-/-- Every match of `literal` in `text`, in order, as the walk of the rules
-of the port finds them: from the text's start, the next occurrence that
-meets the word assertions is a match and the walk goes on from its end; an
-occurrence that does not meet them is passed over, and the walk goes on one
-character after its start. -/
-def literalMatches (text : String) (literal : Literal) : Array Extent :=
+/-- The characters of `text`, each with the byte offset it starts pos. -/
+def charsAt (text : String) : Array (Nat × Char) :=
+  (text.toList.foldl
+      (fun (chars, walked) char => (chars.push (walked, char), walked + char.utf8Size)) (#[], 0)).1
+
+/-- The byte offset each character of `chars` starts at, and the length of
+the text they make after the last. -/
+def offsetsOf (chars : Array Char) : Array Nat :=
+  let (offsets, length) :=
+    chars.foldl (fun (acc : Array Nat × Nat) c => (acc.1.push acc.2, acc.2 + c.utf8Size)) (#[], 0)
+  offsets.push length
+
+/-- Whether `literal` occurs at the character `index` of `chars` and meets
+its word assertions there: a word starts where it starts (`\<`), and ends
+where it ends (`\>`), by the text's class. -/
+def literalAt (chars : Array Char) (literal : Literal) (index : Nat) : Bool :=
+  let word (index : Nat) : Bool := (chars[index]?.map wordCharacter).getD false
+  let width := literal.chars.length
+  index + width ≤ chars.size && (chars.extract index (index + width)).toList == literal.chars &&
+    (!literal.wordStart || word index && (index == 0 || !word (index - 1))) &&
+    (!literal.wordEnd || word (index + width - 1) && !word (index + width))
+
+/-- Every match of `literal` in `text` from the byte offset `start`, in
+order, as the one walk of the matches in a range finds them ("Search", in
+the rules of the port): from `start`, the next occurrence that meets the
+word assertions is a match and the walk goes on from its end, across rows;
+an occurrence that does not meet them is passed over, and the walk goes on
+one character after its start. -/
+def literalMatches (text : String) (literal : Literal) (start : Nat := 0) : Array Extent :=
   Id.run do
     let chars := text.toList.toArray
-    let offsets :=
-      (chars.foldl (fun (acc : Array Nat × Nat) c => (acc.1.push acc.2, acc.2 + c.utf8Size))
-          (#[], 0)).1
-    let length := text.utf8ByteSize
-    let word (index : Nat) : Bool := (chars[index]?.map wordCharacter).getD false
+    let offsets := offsetsOf chars
     let width := literal.chars.length
     let mut found := #[]
-    let mut index := 0
+    let mut index := (offsets.findIdx? (· ≥ start)).getD chars.size
     while index + width ≤ chars.size do
-      let here := (chars.extract index (index + width)).toList == literal.chars
-      let starts := !literal.wordStart || word index && (index == 0 || !word (index - 1))
-      let ends := !literal.wordEnd || word (index + width - 1) && !word (index + width)
-      if here && starts && ends then
-        found := found.push ⟨offsets[index]!, (offsets[index + width]?).getD length⟩
+      if literalAt chars literal index then
+        found := found.push ⟨offsets[index]!, offsets[index + width]!⟩
         index := index + width
       else
         index := index + 1
     return found
+
+/-- Every search match of `literal` in `text`, in order ("Search", in the
+rules of the port): each row walked from its own start, the first match the
+leftmost occurrence from there that starts on the row, each next one from
+where the one before stopped while that is before the row's end. A match
+that reaches its row's end or runs past it (the literal holds a line feed)
+ends the row's walk, so the matches of two rows may overlap. -/
+def searchMatches (text : String) (literal : Literal) : Array Extent :=
+  Id.run do
+    let chars := text.toList.toArray
+    let offsets := offsetsOf chars
+    let width := literal.chars.length
+    let leftmost (index : Nat) : Option Nat :=
+      (List.range' index (chars.size + 1 - index)).find? (literalAt chars literal ·)
+    let mut found := #[]
+    let mut rowStart := 0
+    while rowStart ≤ chars.size do
+      let rowEnd :=
+        ((List.range' rowStart (chars.size - rowStart)).find? (chars[·]? == some '\n')).getD
+          chars.size
+      let mut index := rowStart
+      let mut walking := true
+      while walking do
+        match leftmost index with
+        | some first =>
+          if first > rowEnd then
+            walking := false
+          else
+            found := found.push ⟨offsets[first]!, offsets[first + width]!⟩
+            if first + width < rowEnd then
+              index := first + width
+            else
+              walking := false
+        | none =>
+          walking := false
+      rowStart := rowEnd + 1
+    return found
+
+/-- Whether a match that starts at the byte offset `start` of `text` starts
+after `offset`, as a forward search counts it ("Search", in the rules of the
+port): one at the end of a row that is not empty counts as starting on that
+row's last character. -/
+def afterOffset (text : String) (start offset : Nat) : Bool :=
+  let chars := charsAt text
+  let atRowEnd := (chars.find? (·.1 == start)).all (·.2 == '\n')
+  match (chars.filter (·.1 < start)).back? with
+  | some (last, char) => if atRowEnd && char != '\n' then last > offset else start > offset
+  | none => start > offset
+
+/-- The byte offset of the start of the row that holds `offset` in `text`:
+just after the last line feed before it, or 0. -/
+def rowStartOf (text : String) (offset : Nat) : Nat :=
+  (((charsAt text).filter fun (place, c) => place < offset && c == '\n').back?.map (·.1 + 1)).getD 0
 
 /-- Whether `offset` is a position of `text`: a character boundary within
 it. -/
@@ -837,11 +908,11 @@ def search (text : String) (pattern : String) (forward : Bool) (offset : Nat) :
     match literalOf pattern with
     | none => .ok (.invalid notLiteral)
     | some literal =>
-      let all := literalMatches text literal
+      let all := searchMatches text literal
       let found (extent : Extent) (wrapped : Bool) : Searched :=
         .found extent.start extent.stop wrapped
       if forward then
-        match all.find? (·.start > offset), all[0]? with
+        match all.find? (afterOffset text ·.start offset), all[0]? with
         | some extent, _ => .ok (found extent false)
         | none, some first => .ok (found first true)
         | none, none => .ok .notFound
@@ -861,13 +932,8 @@ def matchesIn (text : String) (pattern : String) (start stop : Nat) : Except Tex
     | some literal =>
       .ok
         (.ranges
-          ((literalMatches text literal).filter fun extent =>
+          ((literalMatches text literal (rowStartOf text start)).filter fun extent =>
             start ≤ extent.start && extent.start < stop))
-
-/-- The characters of `text`, each with the byte offset it starts pos. -/
-def charsAt (text : String) : Array (Nat × Char) :=
-  (text.toList.foldl
-      (fun (chars, walked) char => (chars.push (walked, char), walked + char.utf8Size)) (#[], 0)).1
 
 /-- The byte at `here` of `bytes` as a number, or 0, Vim's NUL, at or past
 `stop`, where a row's content ends. -/

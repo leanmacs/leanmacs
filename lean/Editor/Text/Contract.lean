@@ -2194,7 +2194,35 @@ def searchAnswers : List (String × String × Bool × Nat × Searched) :=
     ("héllo héllo", "héllo", true, 0, .found 7 13 false),
     -- A carriage return is a character of its row.
     ("a\r\nfoo\r\n", "foo", true, 0, .found 3 6 false),
-    ("ab\r\nab", "b\r", true, 0, .found 1 3 false)]
+    ("ab\r\nab", "b\r", true, 0, .found 1 3 false),
+    -- `\n` is a line feed, and a match runs past its row (Vim 9.1).
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", true, 0, .found 8 15 false),
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", true, 8, .found 0 7 true),
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", false, 0, .found 8 15 true),
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", false, 9, .found 8 15 false),
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", false, 8, .found 0 7 false),
+    -- Each row's walk starts at its own start, so two rows' matches may
+    -- overlap.
+    ("a\na\na", "a\\na", true, 0, .found 2 5 false), ("a\na\na", "a\\na", true, 2, .found 0 3 true),
+    ("a\na\na", "a\\na", false, 4, .found 2 5 false),
+    ("a\na\na", "a\\na", false, 2, .found 0 3 false),
+    -- Forward, a match at the end of a row that is not empty counts as on
+    -- its last character.
+    ("a\n\n\nb\n\nc", "\\n\\n", true, 0, .found 2 4 false),
+    ("a\n\n\nb\n\nc", "\\n\\n", true, 2, .found 5 7 false),
+    ("a\n\n\nb\n\nc", "\\n\\n", true, 4, .found 1 3 true),
+    ("a\n\n\nb\n\nc", "\\n\\n", false, 3, .found 2 4 false),
+    ("a\n\n\nb\n\nc", "\\n\\n", false, 2, .found 1 3 false),
+    ("a\n\n\nb\n\nc", "\\n\\n", false, 0, .found 5 7 true),
+    ("a\nb\nc\n", "\\n", true, 0, .found 3 4 false),
+    ("a\nb\nc\n", "\\n", true, 2, .found 5 6 false), ("a\nb\nc\n", "\\n", true, 4, .found 1 2 true),
+    ("a\nb\nc\n", "\\n", false, 2, .found 1 2 false),
+    ("a\nb\nc\n", "\\n", false, 0, .found 5 6 true), ("ab\n", "\\n", true, 1, .found 2 3 true),
+    ("ab\nab\nab", "b\\na", true, 0, .found 1 4 false),
+    ("ab\nab\nab", "b\\na", true, 1, .found 4 7 false),
+    ("ab\nab\nab", "b\\na", true, 4, .found 1 4 true),
+    ("ab\nab\nab", "b\\na", false, 3, .found 1 4 false),
+    ("ab\nab\nab", "b\\na", false, 1, .found 4 7 true)]
 
 /-- A case of the matches in a range: the text, the pattern, the range, and
 the matches answered. -/
@@ -2205,7 +2233,14 @@ def matchesAnswers : List (String × String × Nat × Nat × Array Extent) :=
     -- A match that starts before the range's end and ends after it is one.
     ("foo bar foo", "foo", 0, 9, #[⟨0, 3⟩, ⟨8, 11⟩]), ("foo bar foo", "foo", 1, 8, #[]),
     ("foo\nfoo\nfoo", "foo", 4, 11, #[⟨4, 7⟩, ⟨8, 11⟩]), ("food foo", "\\<foo\\>", 0, 8, #[⟨5, 8⟩]),
-    ("", "x", 0, 0, #[])]
+    ("", "x", 0, 0, #[]),
+    -- Across rows the matches are one walk, with no stop at a row's end,
+    -- as Vim 9.1's `hlsearch` draws them.
+    ("a\n\n\nb\n\nc", "\\n\\n", 0, 8, #[⟨1, 3⟩, ⟨5, 7⟩]), ("a\na\na", "a\\na", 0, 5, #[⟨0, 3⟩]),
+    ("a\na\na", "a\\na", 2, 5, #[⟨2, 5⟩]), ("ab\nab\nab", "b\\na", 0, 8, #[⟨1, 4⟩, ⟨4, 7⟩]),
+    -- A match that starts above the range's row is not one of them.
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", 4, 15, #[⟨8, 15⟩]),
+    ("foo\nbar\nfoo\nbar", "foo\\nbar", 0, 2, #[⟨0, 7⟩])]
 
 /-- The properties of the two search questions ("Search", in the rules of
 the port), all of literal patterns, which both the model and the library

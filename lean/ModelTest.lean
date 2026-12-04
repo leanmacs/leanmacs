@@ -883,7 +883,8 @@ the real binding. `undoTreeChecks` are the checks of its pure operations,
 which ask nothing of a text. `textModelStepChecks` hold a premise of the
 theorems about undo (`TextModel.InStep`, `Editor/Text/Model.lean`) where
 it is not proved: after each request of a sample sequence, every live text
-of the model is in step.
+of the model is in step. `textModelSearchChecks` pin how the model reads a
+literal pattern: `\n` is a line feed.
 
 The job system is tested here with no Rust library:
 
@@ -2116,6 +2117,7 @@ def checks : List Check :=
     windowReportChecks ++
     undoTreeChecks ++
     textModelStepChecks ++
+    textModelSearchChecks ++
     fileModelChecks ++
     fileRefusalChecks ++
     sceneChecks ++

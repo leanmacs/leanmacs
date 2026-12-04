@@ -6359,6 +6359,15 @@ def wrappingText : String :=
   String.join
     ((List.range 60).map fun _ => String.join ((List.range 50).map fun _ => "foo ") ++ "\n")
 
+/-- A pattern whose one match in `longMatchText` runs over sixty rows, more
+than a view of the decoration checks shows. -/
+def longMatchPattern : String :=
+  "foo" ++ String.join ((List.range 60).map fun _ => "\\nx")
+
+/-- The text of `longMatchPattern`'s match: `foo` and sixty rows of `x`. -/
+def longMatchText : String :=
+  "foo" ++ String.join ((List.range 60).map fun _ => "\nx")
+
 /-- A state of the decoration checks with no choice of the search
 highlight: `barState` of `contents`, with the cursor at 0, in a frame of 80
 by 40, where a row of the display model is one high and a cell one wide, so
@@ -6375,13 +6384,30 @@ def decorationState (contents : String) : TextM EditorState := do
   let state ← unchosenDecorationState contents
   return { state with searchHighlight := some true }
 
+/-- `decorationState` of `contents`, with the view's scroll anchor and its
+cursor at the byte offset `offset`, so the view shows from that row. -/
+def anchoredDecorationState (contents : String) (offset : Nat) : TextM EditorState := do
+  let state ← decorationState contents
+  let some window := state.windows[0]? | throw .noSuchText
+  let some buffer := state.buffers[0]?.join | throw .noSuchText
+  let scroll ← buffer.text.mark (.anchor { offset, bias := .before })
+  let selection ←
+    buffer.text.mark (.selection { ranges := #[⟨offset, offset⟩], shape := .exclusive })
+  return { state with
+      windows :=
+        state.windows.set! 0
+          { window with
+            scroll, selection } }
+
 /-- What a step of the decoration checks is handed, under the test scheme:
 the kit's editing keys and commands (`Editor/Test/Editing.lean`), and two
 commands of the checks' own, on keys that print nothing. `search` keeps its
 argument, a text, as the last search, going forward, as a scheme's search
 command does once its pattern is typed (`setLastSearch`): `C-s f` searches
 for `foo`, `C-s w` for `foo` as a whole word (`Text.Word.wholePattern`),
-`C-s x` for `xyz` and `C-s r` for a pattern the syntax refuses. `ask`
+`C-s x` for `xyz`, `C-s r` for a pattern the syntax refuses, and `C-s m`,
+`C-s q` and `C-s l` for patterns across rows: `foo\nbar`, `bar\nbaz\nqux`
+and `longMatchPattern`. `ask`
 (`C-s a`) opens a prompt, so the next keys type in the minibuffer's
 view. `C-s h` hides the matches (`hideSearchHighlight`, as `:nohlsearch`
 does), and `C-s o` and `C-s n` choose the search highlight on and off
@@ -6393,8 +6419,9 @@ def decorationKeys (configured : Bool := false) : Loop.Keys TestScheme.scheme :=
     dispatchKeys
       (editingBindings ++
         [("C-s f", search "foo"), ("C-s w", search (Text.Word.wholePattern "foo")),
-          ("C-s x", search "xyz"), ("C-s r", search "\\("), ("C-s a", invoke "ask"),
-          ("C-s h", invoke "hide"), ("C-s o", invoke "highlightOn"),
+          ("C-s x", search "xyz"), ("C-s r", search "\\("), ("C-s m", search "foo\\nbar"),
+          ("C-s q", search "bar\\nbaz\\nqux"), ("C-s l", search (longMatchPattern)),
+          ("C-s a", invoke "ask"), ("C-s h", invoke "hide"), ("C-s o", invoke "highlightOn"),
           ("C-s n", invoke "highlightOff")])
       (editingDispatched ++
         [("search", fun call => do
@@ -6665,6 +6692,42 @@ def searchDecorationChecks : List Check :=
           match (decorationDriver decoratedText (some spanned)).map (keysFed · "C-s f C-s h") with
           | none => false
           | some driver => decorationsOfScene driver == some #[{ start := 0, stop := 3, face }] },
+    { name :=
+        "a match across rows is one decoration, from its start to its stop, line feeds and all"
+      run :=
+        pure <|
+          match fed "foo\nbar\nx" "C-s m" with
+          | none => false
+          | some driver =>
+            decorationsOfScene driver ==
+              some #[{ start := 0, stop := 7, face := Loop.searchMatchFace }] },
+    { name :=
+        "a match that runs past the rows the view shows is drawn clipped to the range the loop reads"
+      run :=
+        pure <|
+          match fed longMatchText "C-s l" with
+          | none => false
+          | some driver =>
+            match decorationsOfScene driver with
+            | some #[decoration] =>
+              decoration.start == 0 && 0 < decoration.stop &&
+                decoration.stop < longMatchText.utf8ByteSize &&
+                decoration.face == Loop.searchMatchFace
+            | _ => false },
+    { name :=
+        "a match that starts above the view's first row is not drawn, as in Vim 9.1, though its rows are shown; from its own row it is"
+      run :=
+        let contents := "foo\nbar\nbaz\nqux"
+        let anchored (offset : Nat) : Option TestDriver :=
+          (decorationDriver contents (some (anchoredDecorationState contents offset))).map
+            (keysFed · "C-s q")
+        pure <|
+          match anchored 8, anchored 4 with
+          | some below, some own =>
+            decorationsOfScene below == some #[] &&
+              decorationsOfScene own ==
+                some #[{ start := 4, stop := 15, face := Loop.searchMatchFace }]
+          | _, _ => false },
     { name :=
         "a buffer's spans within a covered range are kept, clipped to it, in order, and those outside it and those left empty are dropped"
       run :=

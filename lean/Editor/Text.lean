@@ -404,8 +404,10 @@ options (`cpoptions` with `c`, `wrapscan`):
   leftmost-first match from where the one before it stopped, or one
   character further when that one was empty, only while that place is
   before the row's end: a match that reaches the row's end ends the row's
-  walk. A text's search matches are its rows', in order. No match contains
-  a line feed.
+  walk. A match may hold a line feed (`\n` in the pattern) and run past its
+  row; it ends its row's walk too, and the next row is walked from its own
+  start, so two rows' search matches may overlap (`a\na` in `a\na\na`:
+  `0..3` and `2..5`). A text's search matches are its rows', in order.
 - **`\<` and `\>`** hold where a word starts and where a word ends, by the
   text's word class (`wordCharacter`): the class `w` goes by.
 - **Forward from a position** (`search` with `forward`): the first search
@@ -420,13 +422,14 @@ options (`cpoptions` with `c`, `wrapscan`):
 - **Matches in a range** (`matches`): the matches of one walk from the
   start of `start`'s row, each from where the one before stopped and
   with no stop at a row's end, whose start is at or after `start` and
-  before `stop`, in order. A match that starts before
+  before `stop`, in order. One that starts above `start`'s row is not
+  among them, though it may run into the range. A match that starts before
   `stop` and ends after it is one of them.
 - **A pattern the syntax refuses is answered `invalid`**, with the sentence
   Vim gives where it has one (`E54: Unmatched \(`), and no refusal: the
   question was asked of a text that is there. The empty pattern is
   invalid. The model (`Editor/Text/Model.lean`) answers literal patterns
-  only, and calls any other invalid.
+  only (`\n` among their characters), and calls any other invalid.
 - They are refused with `badPosition` for an offset that is not a position,
   and `matches` with `badRange` for a range that is not two positions in
   order.

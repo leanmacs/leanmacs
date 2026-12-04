@@ -18,7 +18,9 @@ reference (`FakeFiles.greps`, `Editor/Job/Fake.lean`).
 - **A start is refused in this order**: a root that is not absolute, or has
   a `..` component, as `notAbsolute`; a bound of 0, as `failed`; a pattern
   that is not literal, as `invalid` (the model matches literal patterns
-  only, as the text model does: `TextModel.literalOf`); an overlay whose
+  only, as the text model does: `TextModel.literalOf`); a literal that holds
+  a line feed (`\n`), as `invalid` with `crossesRows`, as the library
+  refuses a pattern that may match one; an overlay whose
   source names no snapshot, as `noSuchSnapshot`.
 - **Otherwise the whole search is worked at the start**, and its
   deliveries kept: the model's world does not change while a job waits. A
@@ -198,6 +200,11 @@ def refusal (root : System.FilePath) : Option GrepError :=
       some (.notAbsolute s!"cannot search {root}: the path has a `..` component")
     else none
 
+/-- Why a pattern that may match a line feed is refused, as the library
+says it: a project search decides a row at a time. -/
+def crossesRows : String :=
+  "a pattern that matches a line feed (\\n, \\_x) is not built in a project search"
+
 /-- The deliveries of a search, worked at once, or why it may not start. -/
 def plan (files : FileModel) (root : System.FilePath) (pattern : String)
     (overlays : Array (System.FilePath × File.Source)) (limits : Grep.Limits) (bound : Nat) :
@@ -207,6 +214,8 @@ def plan (files : FileModel) (root : System.FilePath) (pattern : String)
   if bound == 0 then
     throw (.failed s!"cannot search {root}: a bound of 0 delivers nothing")
   let some literal := TextModel.literalOf pattern | throw (.invalid TextModel.notLiteral)
+  if literal.chars.contains '\n' then
+    throw (.invalid crossesRows)
   let texts ←
     overlays.mapM fun (path, source) =>
         match files.source? source with

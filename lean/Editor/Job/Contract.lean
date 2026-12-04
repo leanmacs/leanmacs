@@ -910,6 +910,16 @@ def grepProperties : List FileProperty :=
             (fun
               | .notAbsolute _ => true
               | _ => false),
+    searchProperty
+      "a pattern that matches a line feed is refused as invalid, with the sentence that says a search decides a row at a time"
+      [("a", "foo\nbar")] fun root => do
+      let crossing ← Grep.start root "foo\\nbar" #[] wideLimits 64
+      return refusedWith crossing
+          (fun
+            | .invalid sentence =>
+              sentence ==
+                "a pattern that matches a line feed (\\n, \\_x) is not built in a project search"
+            | _ => false),
     searchProperty "a root that is not there is the first read's refusal, notFound"
       [("a", "needle")] fun root => do
       let reply ← searchedAll (root / "missing") "needle"

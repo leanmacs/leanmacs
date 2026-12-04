@@ -1676,7 +1676,15 @@ start of its scroll anchor's row through as many text rows as it has
 display rows, and one more, which covers every visible row however the rows
 wrap; the loop reads it after the follow has placed the anchor. The spans
 that meet the range are kept, clipped to it; nothing moves a buffer's own
-span on an edit, so those are for a buffer its owner alone writes.
+span on an edit, so those are for a buffer its owner alone writes. A match
+of the last search may span rows (a pattern with `\n` or `\_x`): it is one
+decoration, clipped to the range like any span. The matches are walked from
+the range's first row, so one that starts above the view's first row is not
+drawn, though its rows are shown, as in Vim 9.1's `hlsearch`. A match's
+line feeds are not painted: the frame paints a row's characters and nothing
+past them, as it does for a selection, where Vim paints the cell after a
+line's end that a match holds (a recorded departure; rdm task
+`paint-the-line-break-of-a-span`), so `\n` alone draws nothing.
 
 **Layers** (`Buffer.layers`, `lean/Editor/Layer.lean`, lsp-diagnostics-runner
 phase 6) are what several owners draw over a buffer that is edited: each
