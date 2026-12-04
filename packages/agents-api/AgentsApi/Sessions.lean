@@ -13,7 +13,10 @@ sessions of its item. Every project is searched, since an item may be
 worked on in any project the editor holds.
 
 The reference stays opaque: it is compared, never parsed. The pure rule is
-pinned by `AgentsApiTest.tableChecks`; the lookup over a running editor by
+pinned by `AgentsApiTest.tableChecks`; the search of every project, in
+order, by `AgentsApiTest.sessionsChecks`
+(`AgentsApiTest/AgentsApi/Sessions.lean`), on a state of two projects; the
+lookup over a running editor by
 the start contract's property 6 (`AgentsApiTest/Linked/StartContract.lean`),
 on the start fake and on the implementation.
 -/

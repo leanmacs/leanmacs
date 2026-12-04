@@ -1,6 +1,7 @@
 import AgentsApiTest.AgentsApi
 import AgentsApiTest.AgentsApi.Arguments
 import AgentsApiTest.AgentsApi.Policy
+import AgentsApiTest.AgentsApi.Sessions
 import AgentsApiTest.AgentsApi.Start
 import AgentsApiTest.AgentsApi.Table
 import AgentsApiTest.AgentsApi.View
@@ -44,6 +45,10 @@ imports the test modules and runs their checks:
   minted id, the display name, a record across a restart and the table's
   tree. The theorems that activity never feeds attention are built, not
   run (`AgentsApiTest/AgentsApi/Table/Theorems.lean`);
+- `sessionsChecks`: the lookup of the sessions that work on an item
+  (`AgentsApi/Sessions.lean`), run as the loop runs it on the editor's
+  models from a state of two projects: every project's matching records,
+  each project's in table order, the projects in the editor's order;
 - `fakeChecks`: the fake of the service (`AgentsApiTest/Fake.lean`) at the
   runner's port: what each request answers and when a `next` completes;
 - `contractBiteChecks`: three flawed fakes, each refused by the contract on
@@ -59,6 +64,7 @@ def AgentsApiTest.checks : List AgentsApiTest.Check :=
     AgentsApiTest.viewChecks ++
     AgentsApiTest.policyChecks ++
     AgentsApiTest.tableChecks ++
+    AgentsApiTest.sessionsChecks ++
     AgentsApiTest.fakeChecks ++
     AgentsApiTest.contractBiteChecks
 
