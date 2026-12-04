@@ -19,19 +19,21 @@ open Editor
 check of `transient-api`'s contract over it, one check each. -/
 def compiledChecks : List Check :=
   [{    name :=
-          "the package transient-menu registers its six commands, transient-open first, its one value before the scene, transient-menu-stale, and nothing at the points it reads"
+          "the package transient-menu registers its seven commands, transient-open first and transient-save last, its one value before the scene, transient-menu-stale, nothing at the points it reads, and one codec, its remembered values' store transient-menu-remembered"
         run :=
           pure <|
             let registered := Package.registered TransientMenu.package
             TransientMenu.package.name == "transient-menu" &&
               registered.commands.map (·.name) ==
                 #["transient-open", "transient-recompute", "transient-infix", "transient-option",
-                  "transient-suffix", "transient-quit"] &&
+                  "transient-suffix", "transient-quit", "transient-save"] &&
               (BeforeScene.registered fun point =>
                       (registered.extensions.filter (·.1 == point)).map (·.2)).map
                   (·.name) ==
                 #["transient-menu-stale"] &&
-              registered.extensions.size == 1 }] ++
+              registered.extensions.size == 1 &&
+              registered.codecs.map (·.name) == #[TransientMenu.rememberedStore.name] &&
+              TransientMenu.rememberedStore.name == "transient-menu-remembered" }] ++
     (TransientApiTest.contractChecks TransientMenu.package).map fun (name, held) =>
       { name := s!"the contract of transient-api: {name}", run := pure held }
 

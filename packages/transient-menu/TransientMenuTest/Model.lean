@@ -34,8 +34,12 @@ interface's probe and contract (`TransientApiTest`).
   with no candidates said, and a choice's value remembered; and
   conditional rows: a row shown and hidden as a value changes, the float
   re-placed, the key of a row that does not apply said, and a value on such
-  a row remembered but not handed on;
-- `compiledChecks`: the `Package` value, and `transient-api`'s contract over
+  a row remembered but not handed on; and the remembered values: kept per
+  project, across a restart through the codec (a round trip and a
+  simulated restart), a choice's value its provider no longer offers
+  opened unset, and the save key storing a default that opens next when
+  nothing ran since;
+- `compiledChecks`: the `Package` value, its codec included, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/
 

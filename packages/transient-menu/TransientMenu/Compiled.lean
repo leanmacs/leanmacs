@@ -7,14 +7,16 @@ import TransientMenu.Commands
 # The `transient-menu` package
 
 What a host registers so that a transient opens (`TransientMenu.package`,
-`Editor/Package.lean`): the six commands of `TransientMenu/Commands.lean`,
+`Editor/Package.lean`): the seven commands of `TransientMenu/Commands.lean`,
 in the order `transient-open` (`TransientApi.openName`) and
 `transient-recompute` (`TransientApi.recomputeName`), the names the
 interface package `transient-api` declares, `transient-infix`,
-`transient-option`, `transient-suffix` and `transient-quit`; and one value
-before the scene at `Editor.BeforeScene`, `transient-menu-stale`
-(`staleScene`), which recomputes a menu whose recompute waited on a prompt
-once the prompt has closed. It registers nothing at the points
+`transient-option`, `transient-suffix`, `transient-quit` and
+`transient-save`; one value before the scene at `Editor.BeforeScene`,
+`transient-menu-stale` (`staleScene`), which recomputes a menu whose
+recompute waited on a prompt once the prompt has closed; and one codec,
+which keeps the remembered values' store, `transient-menu-remembered`
+(`rememberedStore`), across a restart (`Store.keptAcrossRestart`). It registers nothing at the points
 `TransientApi.Transient` and `TransientApi.Provider`,
 which it reads: a transient, and its provider, are defined by the package
 that runs `TransientApi.define`.
@@ -30,8 +32,8 @@ namespace TransientMenu
 
 open Editor
 
-/-- The package `transient-menu`: the six commands and the value before the
-scene. -/
+/-- The package `transient-menu`: the seven commands, the value before the
+scene and the remembered values' codec. -/
 def package : Package :=
   { name := "transient-menu"
     setup := do
@@ -41,6 +43,8 @@ def package : Package :=
       commandWith optionName optionCommand
       commandWith suffixName suffixCommand
       commandWith quitName quitCommand
-      Extension.add staleScene }
+      commandWith saveName saveCommand
+      Extension.add staleScene
+      rememberedStore.keptAcrossRestart }
 
 end TransientMenu

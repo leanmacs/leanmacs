@@ -1,8 +1,11 @@
 import Editor.Floating
+import Editor.Restore.Value
+import Editor.Restore.Workspaces
 import Editor.State
 import Editor.Test.Driver
 import Editor.Test.Hosted
 import Editor.Test.Minibuffer
+import Editor.Test.Workspace
 import TransientApi
 import TransientApiTest.Contract
 import TransientMenu.Commands
@@ -41,7 +44,15 @@ candidate. The conditional rows' checks open the contract probe's
 `contract-conditional`, bound to `C-w`, and draw it with
 `TransientApiTest.conditionalTransient`; those of a switch or an option
 that shows or hides a row run on a probe written here (`gatedProbe`,
-`gatedAfter`), `C-t` opening its transient. The test driver's root,
+`gatedAfter`), `C-t` opening its transient. The remembered values' checks
+per project run on a probe written here (`scopeProbe`, `scopedAfter`),
+whose `C-a` and `C-b` give the origin's buffer the workspace of the project
+`/p` or `/q` (the kit's `attachAt`); the restart is simulated through the
+codecs alone (`restarted`): the table recorded, written as JSON and
+restored, then taken in by a fresh driver's `C-r`, with no file and no
+thread. The dropped choice value opens the contract probe's
+`contract-choice`, bound to `C-o`, whose `- p` offers candidates computed
+from the origin's text. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -306,6 +317,91 @@ def anchorsOf (driver : TestDriver) : Array Floating.Anchor :=
 def menuAfter (text : String) : Option TestDriver :=
   TransientApiTest.pressedOn TransientMenu.package text
 
+/-- The workspace of the project `/p`, a main checkout on `main`: one of
+the scope checks' two projects. -/
+def foundP : Workspace.Found :=
+  Workspace.Found.ofGit { toplevel := "/p", commonDir := "/p/.git", branch := .named "main" } none
+
+/-- The workspace of the project `/q`, a main checkout on `main`: the other
+of the scope checks' two projects. -/
+def foundQ : Workspace.Found :=
+  Workspace.Found.ofGit { toplevel := "/q", commonDir := "/q/.git", branch := .named "main" } none
+
+/-- The name of the scope probe's command that gives the buffer it is called
+in the workspace `foundP`. -/
+def inPName : String :=
+  "transient-test-in-p"
+
+/-- The name of the scope probe's command that gives the buffer it is called
+in the workspace `foundQ`. -/
+def inQName : String :=
+  "transient-test-in-q"
+
+/-- The scope probe: a package whose commands give the buffer they are
+called in the workspace of `/p` or of `/q` (the kit's `attachAt`, a stand-in
+for the workspace feature's attach). -/
+def scopeProbe : Package :=
+  { name := "transient-scope-probe"
+    setup := do
+      commandWith inPName fun call => attachAt foundP call.target.window.buffer "/p/file"
+      commandWith inQName fun call => attachAt foundQ call.target.window.buffer "/q/file" }
+
+/-- The keys of the scope checks: `C-t` bound to the contract probe's
+transient, `C-y` to the minibuffer's accept, `C-a` to the scope probe's
+`/p` and `C-b` to its `/q`. -/
+def scopedKeys : List (String × Invocation) :=
+  [("C-t", invoke TransientApiTest.contractName), ("C-y", invoke Minibuffer.acceptName),
+    ("C-a", invoke inPName), ("C-b", invoke inQName)]
+
+/-- The driver of the scope checks: the package beside the contract probe,
+the kit's minibuffer and the scope probe, with `scopedKeys` bound. -/
+def scopedDriver : Option TestDriver :=
+  hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, scopeProbe]
+    scopedKeys
+
+/-- The driver of the scope checks once the keys `text` are pressed, every
+job settled. -/
+def scopedAfter (text : String) : Option TestDriver :=
+  scopedDriver.map fun driver => hostedSettled (fedTo driver (presses text)).1
+
+/-- The values remembered in `driver` in the scope `scope`: the project's,
+or the unscoped store's for `none`. -/
+def rememberedIn (driver : TestDriver) : Option Project.Identity → Remembered
+  | some identity => driver.loop.state.workspaces.getOfProject rememberedStore identity
+  | none => driver.loop.state.workspaces.getUnscoped rememberedStore
+
+/-- The name of the restore probe's command, which takes in a restored
+table. -/
+def restoreName : String :=
+  "transient-test-restore"
+
+/-- The codec the package registers for the store `name`, with its owner's
+name, as the session index looks it up. -/
+def packageCodec? (name : String) : Option (String × StoreCodec) :=
+  (TransientMenu.package.registered.codecs.find? (·.name == name)).map fun codec =>
+    (TransientMenu.package.name, codec)
+
+/-- A restart of `driver`, simulated through the codecs alone: its
+workspace table recorded as the session index records it
+(`Restore.Workspaces.record`), written as JSON, rendered, parsed and read
+back, and restored (`Restore.Workspaces.restore`); then a fresh scope
+checks' driver beside a probe whose command, bound to `C-r`, takes in the
+restored table as a real restore does (`Workspace.restoreTable`). The
+restored table, and the fresh driver. -/
+def restarted (driver : TestDriver) : Option (Workspace.Table × TestDriver) := do
+  let recorded := Restore.Workspaces.record driver.loop.state.workspaces packageCodec?
+  let json ← (Json.parse (Json.render recorded.toJson).toUTF8).toOption
+  let document ← Restore.Document.Workspaces.ofJson? json
+  let (table, _, _) := Restore.Workspaces.restore document packageCodec?
+  let restoring : Package :=
+    { name := "transient-restore-probe"
+      setup := commandWith restoreName fun _ => Workspace.restoreTable table }
+  let fresh ←
+    hostedDriver
+        #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, scopeProbe, restoring]
+        (scopedKeys ++ [("C-r", invoke restoreName)])
+  return (table, fresh)
+
 /-- The record the commands keep in `driver`. -/
 def recordOf (driver : TestDriver) : Record :=
   driver.loop.state.workspaces.getUnscoped recordStore
@@ -370,9 +466,39 @@ def drawnAs (driver : TestDriver) (t : Transient) (chosen : Chosen) : Bool :=
       some (⟨0⟩, driver.loop.state.frame.focused, chosen) &&
     TransientApiTest.captureLabel driver == some t.name
 
+/-- Whether `value` written as JSON, rendered, parsed and read back is
+`value`: how the session index keeps a store's value
+(`Editor/Restore/Value.lean`), as the restore's own checks ask it
+(`RestoreValueTest.roundTrips`). -/
+def roundTrips (value : Value) : Bool :=
+  match Json.parse (Json.render value.toJson).toUTF8 with
+  | .ok json => Value.ofJson? json == some value && Value.ofJson? value.toJson == some value
+  | .error _ => false
+
+/-- Remembered values of two transients, a last run and a saved default
+each, a non-ASCII value among them: what the codec checks keep. -/
+def populatedRemembered : Remembered :=
+  { lastRun :=
+      #[(TransientApiTest.contractName, #["--switch", "--option=v"]),
+        (TransientApiTest.choiceName, #["--choice=é"])]
+    saved := #[(TransientApiTest.contractName, #["--option=w"]), ("empty", #[])] }
+
 /-- The checks of the transient's commands (the module docs). -/
 def commandChecks : List Check :=
   [{  name :=
+        "the remembered values are kept across a restart: the package's codec keeps a populated value whole, and its tree round-trips through the session index's JSON; a tree of another shape decodes to none"
+      run :=
+        pure <|
+          let codec? :=
+            (TransientMenu.package.registered.codecs.find? (·.name == rememberedStore.name))
+          [rememberedStore.initial, populatedRemembered].all
+                (fun remembered =>
+                  let tree := rememberedStore.encode remembered
+                  codec?.map (·.keep tree) == some (some tree) && roundTrips tree &&
+                    rememberedStore.decode tree == some remembered) &&
+              rememberedStore.decode (.str "x") == none &&
+            rememberedStore.decode (.record [("lastRun", .list [])]) == none },
+    { name :=
         "criterion 3: the prefix opens the menu in a transient float docked at the bottom edge, as many rows tall as the menu has lines, focused, showing the menu with nothing chosen, read-only, and its keys captured under the transient's name, the window it was pressed in its origin"
       run :=
         pure <|
@@ -456,7 +582,7 @@ def commandChecks : List Check :=
             let state := driver.loop.state
             state.echo == "recorded [--switch, --option=v] in 0" && state.frame.floats.isEmpty &&
               state.frame.focused == ⟨0⟩ &&
-              (recordOf driver).remembered ==
+              (rememberedIn driver none).lastRun ==
                 #[(TransientApiTest.contractName, #["--switch", "--option=v"])] &&
               (recordOf driver).open? == none
           | none => false },
@@ -469,7 +595,7 @@ def commandChecks : List Check :=
               let state := driver.loop.state
               !state.echo.startsWith "recorded" && state.frame.floats.isEmpty &&
                 state.frame.focused == ⟨0⟩ &&
-                (recordOf driver).remembered.isEmpty &&
+                rememberedIn driver none == {} &&
                 (recordOf driver).open? == none
           | _, _ => false },
     { name :=
@@ -496,6 +622,99 @@ def commandChecks : List Check :=
               ((showing reopened reopened.loop.state.frame.focused).map (·.id)) ==
                 (showing first first.loop.state.frame.focused).map (·.id)
           | _, _ => false },
+    { name :=
+        "a transient reopened in the same project starts with the values its last suffix ran with, and in another project with its own"
+      run :=
+        pure <|
+          let p := some foundP.project.identity
+          let q := some foundQ.project.identity
+          match scopedAfter "C-a C-t - s x C-b C-t - o v C-y x C-a C-t",
+            scopedAfter "C-a C-t - s x C-b C-t - o v C-y x C-b C-t" with
+          | some inP, some inQ =>
+            p != q && focusedText inP == some (contractMenu { arguments := #["--switch"] }) &&
+              focusedText inQ == some (contractMenu { arguments := #["--option=v"] }) &&
+              [inP, inQ].all fun driver =>
+                (rememberedIn driver p).lastRun ==
+                    #[(TransientApiTest.contractName, #["--switch"])] &&
+                  (rememberedIn driver q).lastRun ==
+                    #[(TransientApiTest.contractName, #["--option=v"])] &&
+                  rememberedIn driver none == {}
+          | _, _ => false },
+    { name :=
+        "values a suffix ran with in a project are set when the transient is reopened in that project after a restart, and the session record is not kept"
+      run :=
+        pure <|
+          match (scopedAfter "C-a C-t - s - o v C-y x").bind restarted with
+          | some (table, fresh) =>
+            let reopened := hostedSettled (fedTo fresh (presses "C-r C-a C-t")).1
+            focusedText reopened ==
+                some (contractMenu { arguments := #["--switch", "--option=v"] }) &&
+              !table.unscoped.any (·.1 == recordStore.name) &&
+              !table.projects.any (·.2.any (·.1 == recordStore.name))
+          | none => false },
+    { name :=
+        "a remembered choice value its provider no longer offers opens unset, the other values kept"
+      run :=
+        pure <|
+          let computed (text : String) : Transient :=
+            { TransientApiTest.choiceComputed TransientApiTest.choiceTransient text with
+              provider := some TransientApiTest.choiceName }
+          let both : Chosen := { arguments := #["--choice=red", "--picked=a-two"] }
+          let kept : Chosen := { arguments := #["--choice=red"] }
+          match menuAfter "a C-o - c - p a - t w o C-y x C-o",
+            menuAfter "a C-o - c - p a - t w o C-y x b C-o" with
+          | some offered, some gone =>
+            (recordOf offered).open?.map (·.chosen) == some both &&
+              floatText offered == some (render (computed "a") both (columnsOf offered)) &&
+              (recordOf gone).open?.map (·.chosen) == some kept &&
+              floatText gone == some (render (computed "ab") kept (columnsOf gone))
+          | _, _ => false },
+    { name :=
+        "restoredFor drops an argument of no declared infix and a choice's value its candidates do not offer, a choice with none included, and keeps a switch and an option's value of any text"
+      run :=
+        pure <|
+          let computed := TransientApiTest.choiceComputed TransientApiTest.choiceTransient "a"
+          restoredFor
+                {
+                  arguments :=
+                    #["--gone", "--switch", "--option=anything", "--choice=pink",
+                      "--picked=a-two"] }
+                computed ==
+              { arguments := #["--switch", "--option=anything", "--picked=a-two"] } &&
+            restoredFor { arguments := #["--choice=red", "--picked=a-two"] }
+                TransientApiTest.choiceTransient ==
+              { arguments := #["--choice=red"] } },
+    { name :=
+        "the save key stores the current values as the transient's default and keeps the menu open; they open next time when nothing ran since, and a suffix run after saving wins"
+      run :=
+        pure <|
+          match menuAfter "C-t - s", menuAfter "C-t - s C-x C-s",
+            menuAfter "C-t - s - o v C-y x C-t - s C-x C-s <Escape> C-t",
+            menuAfter "C-t - s C-x C-s <Escape> C-t - o v C-y x C-t" with
+          | some opened, some saved, some savedOpens, some ranWins =>
+            let state := saved.loop.state
+            state.echo ==
+                s!"{saveName}: saved the values of {TransientApiTest.contractName} as its default" &&
+              state.frame.floats.size == 1 &&
+              state.frame.focused == opened.loop.state.frame.focused &&
+              TransientApiTest.captureLabel saved == some TransientApiTest.contractName &&
+              focusedText saved == focusedText opened &&
+              recordOf saved == recordOf opened &&
+              rememberedIn saved none ==
+                { saved := #[(TransientApiTest.contractName, #["--switch"])] } &&
+              focusedText savedOpens == some (contractMenu { arguments := #["--option=v"] }) &&
+              focusedText ranWins ==
+                some (contractMenu { arguments := #["--switch", "--option=v"] })
+          | _, _, _, _ => false },
+    { name := "transient-save called where no menu is open says so and saves nothing"
+      run :=
+        pure <|
+          match TransientApiTest.contractDriver TransientMenu.package with
+          | some driver =>
+            let ran := hostedRan driver { command := saveName }
+            ran.loop.state.echo == s!"{saveName}: no transient is open" &&
+              rememberedIn ran none == {}
+          | none => false },
     { name :=
         "a switch toggled and then left with Escape shows, on reopening, its value from before that opening"
       run :=
@@ -527,13 +746,14 @@ def commandChecks : List Check :=
             failingAfter "C-t - s x C-t - s t" with
           | some opened, some gaveUp, some threw =>
             let float := opened.loop.state.frame.focused
-            float != ⟨0⟩ && (recordOf opened).remembered == remembered &&
+            float != ⟨0⟩ && (rememberedIn opened none).lastRun == remembered &&
               [gaveUp, threw].all fun driver =>
                 let state := driver.loop.state
                 state.frame.focused == float && state.frame.floats.map (·.view) == #[float] &&
                   (state.captureFor? float).map (·.label) == some failingName &&
                   focusedText driver == focusedText opened &&
-                  recordOf driver == recordOf opened
+                  recordOf driver == recordOf opened &&
+                  rememberedIn driver none == rememberedIn opened none
           | _, _, _ => false },
     { name :=
         "a transient with a provider opens its float on the computed rows, the initial value drawn set, as tall as the computed menu"
@@ -659,7 +879,7 @@ def commandChecks : List Check :=
         pure <|
           match menuAfter "a C-u - o z C-y x C-u" with
           | some driver =>
-            let remembered := (recordOf driver).remembered
+            let remembered := (rememberedIn driver none).lastRun
             remembered == #[(TransientApiTest.providedName, #["--option=az"])] &&
               focusedText driver ==
                 some
@@ -825,7 +1045,8 @@ def commandChecks : List Check :=
             menuAfter "C-w - w - w - b m C-y - w x C-w - w - w" with
           | some ran, some reopened =>
             ran.loop.state.echo == "recorded [] in 0" &&
-              (recordOf ran).remembered == #[(TransientApiTest.conditionalName, #["--branch=m"])] &&
+              (rememberedIn ran none).lastRun ==
+                #[(TransientApiTest.conditionalName, #["--branch=m"])] &&
               floatText reopened ==
                 some
                   (render t { arguments := #["--where=worktree", "--branch=m"] }

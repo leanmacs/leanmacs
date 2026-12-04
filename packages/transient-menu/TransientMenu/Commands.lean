@@ -11,7 +11,7 @@ import TransientMenu.Menu
 
 The implementation of `transient-api`: the commands `transient-open`
 (`TransientApi.openName`) and `transient-recompute`
-(`TransientApi.recomputeName`), the four the open menu's keys run, and a
+(`TransientApi.recomputeName`), the five the open menu's keys run, and a
 value before the scene (`staleScene`), over the editor API
 (`Editor/Api.lean`), the core's key capture (`Editor/KeyCapture.lean`) and
 the hook before each scene (`Editor/BeforeScene.lean`).
@@ -24,9 +24,20 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   its origin (`Transient.computeIn`), the window it was called in, or the
   origin of the menu it was called from; a provider not registered, or a
   malformed computed transient, is said, `transient-open: <problem>`, and
-  nothing opens. It closes a float a transient left open, takes the values
-  remembered for the name, or else the provider's initial values
-  (`Provided.initial`), or none, writes the computed menu (`Menu.render`) and its spans (`Menu.draw`) into the transient's
+  nothing opens. It closes a float a transient left open and takes the
+  values it opens with from the origin's scope ("The record"): those the
+  name's last suffix ran with there, else those saved as its default there,
+  else the provider's initial values (`Provided.initial`), which are none
+  for a transient with no provider. The first of the two remembered
+  entries the scope holds for the name wins whole, filtered by
+  `restoredFor`: the values of infixes the transient no longer declares
+  are dropped (`Chosen.keptFor`), and so is a choice's value its computed
+  candidates do not offer, a choice with none included; an option's value
+  and a switch are kept. An entry the filter empties opens with nothing
+  set, and does not fall through to the next. The filter reads the
+  candidates computed at the opening, so a provider that offers a choice's
+  candidates only once its read lands drops a remembered value of it. It
+  writes the computed menu (`Menu.render`) and its spans (`Menu.draw`) into the transient's
   own buffer, made once,
   read-only, under the first free name of `*transient: <name>*` and kept
   for the session, and opens it in a transient float docked at the bottom
@@ -45,8 +56,10 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   It then captures the
   float's keys (`ViewId.capture`, labelled with the transient's name): each
   infix's key runs `transient-infix` with its index, each suffix's
-  `transient-suffix` with its index, and the quit keys
-  (`TransientApi.quitKeys`) `transient-quit`. Any other key is said by the
+  `transient-suffix` with its index, the quit keys
+  (`TransientApi.quitKeys`) `transient-quit` and the save keys
+  (`TransientApi.saveKeys`, `C-x C-s`) `transient-save`. The menu draws
+  neither. Any other key is said by the
   core as not bound in the transient, and the menu stays. Once the menu is
   kept, it runs the provider's refresh (`Transient.refreshIn`), which may
   start a read: the menu never waits for one.
@@ -97,8 +110,9 @@ the hook before each scene (`Editor/BeforeScene.lean`).
 - **`transient-suffix`**, with a suffix's index: a suffix that does not
   apply (`Transient.suffixApplies`) says
   `transient-suffix: <description> does not apply` and changes nothing;
-  otherwise the values chosen, every one, are remembered for the
-  transient's name, the float is closed, which drops the
+  otherwise the values chosen, every one, those of rows that do not apply
+  included, are remembered as the name's last run in the origin's scope,
+  the float is closed, which drops the
   capture with its view, the origin is focused, and the suffix's command
   runs there (`runCommand`) with the values chosen of the infixes that
   apply as its call's arguments (`Chosen.handed`, `Chosen.callArguments`); a command of no registered name is said,
@@ -107,6 +121,11 @@ the hook before each scene (`Editor/BeforeScene.lean`).
 - **`transient-quit`**: the float is closed and the origin focused, nothing
   runs, and nothing is remembered: the values from before the menu opened
   stay.
+- **`transient-save`**: the values chosen, every one, are saved as the
+  name's default in the origin's scope, and the name's last run there is
+  removed, so they are what it opens with next until a suffix runs again;
+  it says `transient-save: saved the values of <name> as its default`, and
+  the menu stays open, focused and captured, as drawn.
 
 Each but `transient-open` and `transient-recompute` acts only on the menu
 open in the window it is called in, on the transient as computed, and says
@@ -114,14 +133,24 @@ open in the window it is called in, on the transient as computed, and says
 
 ## The record
 
-What the commands keep (`Record`), in an unscoped store with no codec
-(`recordStore`), so for the session alone: the values chosen when each
-transient's last suffix ran, those of rows that did not apply included
-(`remembered`), each transient's buffer (`buffers`),
-and the menu open (`open?`): its name, its origin, its float, its buffer,
-the values chosen so far, whether its groups are side by side, the
-transient as computed (`Transient.encode`) and whether a recompute waits on
-a prompt.
+What the commands keep for the session (`Record`), in an unscoped store
+with no codec (`recordStore`): each transient's buffer (`buffers`), and the
+menu open (`open?`): its name, its origin, its float, its buffer, the
+values chosen so far, whether its groups are side by side, the transient as
+computed (`Transient.encode`) and whether a recompute waits on a prompt.
+They hold buffer and view numbers, which mean nothing in a new process.
+
+The values transients open with (`Remembered`) are in a store of their own,
+`transient-menu-remembered` (`rememberedStore`): per name, the values its
+last suffix ran with (`lastRun`) and those saved as its default (`saved`).
+It is kept per project, the project of the origin's buffer's workspace
+(`scopeOf`), so every worktree of one codebase shares its values, and in
+the unscoped store for an origin outside any workspace or gone. It is kept
+across a restart: the package registers its codec
+(`Store.keptAcrossRestart`), which keeps a value whole. A tree it cannot
+decode, or one written at another version, resets the cell to nothing
+remembered under the install rule (`StoreDeclaration.meet`), said in the
+restore's report, and the transient opens with its provider's values.
 
 Pinned by `TransientMenuTest.commandChecks` on the loop's driver, and by
 the interface's contract (`TransientMenuTest.compiledChecks`).
@@ -147,6 +176,10 @@ def suffixName : String :=
 /-- The name of the command a quit key runs. -/
 def quitName : String :=
   "transient-quit"
+
+/-- The name of the command a save key runs. -/
+def saveName : String :=
+  "transient-save"
 
 /-- The most candidates a choice that leaves it to the implementation
 (`Infix.Pick.auto`) may have to cycle on its key: one with more is read with
@@ -181,8 +214,6 @@ structure Open where
 /-- What the commands keep for the session ("The record", in the module
 docs). -/
 structure Record where
-  /-- The values each transient's last suffix ran with, by name. -/
-  remembered : Array (String × Array String) := #[]
   /-- Each transient's buffer, by name. -/
   buffers : Array (String × BufferId) := #[]
   /-- The menu open, if one is. -/
@@ -206,10 +237,7 @@ def strings (texts : Array String) : Value :=
 /-- `record` as a tree. -/
 def encode (record : Record) : Value :=
   .record
-    [("remembered",
-        .list
-          (record.remembered.toList.map fun (name, chosen) => .list [.str name, strings chosen])),
-      ("buffers",
+    [("buffers",
         .list
           (record.buffers.toList.map fun (name, buffer) => .list [.str name, .nat buffer.index])),
       ("open",
@@ -223,11 +251,7 @@ def encode (record : Record) : Value :=
 
 /-- The record a tree stands for; `none` for a tree no record makes. -/
 def decode? : Value → Option Record
-  | .record [("remembered", .list remembered), ("buffers", .list buffers), ("open", opened)] => do
-    let remembered ←
-      remembered.toArray.mapM fun
-          | .list [.str name, chosen] => (stringsOf chosen).map (name, ·)
-          | _ => none
+  | .record [("buffers", .list buffers), ("open", opened)] => do
     let buffers ←
       buffers.toArray.mapM fun
           | .list [.str name, .nat buffer] => some (name, ⟨buffer⟩)
@@ -249,7 +273,7 @@ def decode? : Value → Option Record
                   chosen := { arguments }, columns, transient, stale }
       | _ =>
         none
-    return { remembered, buffers, open? }
+    return { buffers, open? }
   | _ => none
 
 end Record
@@ -257,8 +281,94 @@ end Record
 /-- The store of the record: unscoped, with no codec, so it is kept for the
 session alone. -/
 def recordStore : Store Record :=
-  { name := "transient-menu", version := 6, initial := {}, encode := Record.encode
+  { name := "transient-menu", version := 7, initial := {}, encode := Record.encode
     decode := Record.decode? }
+
+/-- The values transients open with, by name, in one scope ("The record",
+in the module docs): those each transient's last suffix ran with
+(`lastRun`) and those saved as its default (`saved`). -/
+structure Remembered where
+  /-- The values each transient's last suffix ran with, by name. -/
+  lastRun : Array (String × Array String) := #[]
+  /-- The values saved as each transient's default, by name. -/
+  saved : Array (String × Array String) := #[]
+  deriving DecidableEq, Repr
+
+namespace Remembered
+
+/-- The tree of `entries`, each a name and its arguments. -/
+def entries (entries : Array (String × Array String)) : Value :=
+  .list (entries.toList.map fun (name, arguments) => .list [.str name, Record.strings arguments])
+
+/-- The entries a tree stands for; `none` for a tree no entries make. -/
+def entriesOf : Value → Option (Array (String × Array String))
+  | .list items =>
+    items.toArray.mapM fun
+      | .list [.str name, arguments] => (Record.stringsOf arguments).map (name, ·)
+      | _ => none
+  | _ => none
+
+/-- `remembered` as a tree. -/
+def encode (remembered : Remembered) : Value :=
+  .record [("lastRun", entries remembered.lastRun), ("saved", entries remembered.saved)]
+
+/-- The remembered values a tree stands for; `none` for any other tree, so
+nothing is half-decoded. -/
+def decode? : Value → Option Remembered
+  | .record [("lastRun", lastRun), ("saved", saved)] => do
+    return { lastRun := ← entriesOf lastRun, saved := ← entriesOf saved }
+  | _ => none
+
+end Remembered
+
+/-- The store of the remembered values: kept per project, in the unscoped
+store outside any workspace, and across a restart through the codec the
+package registers ("The record", in the module docs). -/
+def rememberedStore : Store Remembered :=
+  { name := "transient-menu-remembered", version := 1, initial := {}
+    encode := Remembered.encode, decode := Remembered.decode? }
+
+/-- The scope of the buffer `buffer`'s remembered values: its project, or
+`none` outside any workspace. -/
+def scopeOf (state : EditorState) (buffer : BufferId) : Option Project.Identity :=
+  (state.workspaceOf? buffer).map (·.2.identity)
+
+/-- The remembered values of the scope `scope` in `state`: its project's,
+or the unscoped store's. -/
+def rememberedOf (state : EditorState) : Option Project.Identity → Remembered
+  | some identity => state.workspaces.getOfProject rememberedStore identity
+  | none => state.workspaces.getUnscoped rememberedStore
+
+/-- Writes `remembered` as the remembered values of the scope `scope`. A
+project's write is not refused: the scope was read from the table. -/
+def keepRemembered (scope : Option Project.Identity) (remembered : Remembered) : EditorM Unit :=
+  match scope with
+  | some identity => discard <| Project.set rememberedStore identity remembered
+  | none => Workspace.setUnscoped rememberedStore remembered
+
+/-- The scope of the origin of the menu `origin`: its buffer's, or `none`
+when the window is gone. -/
+def originScope (origin : ViewId) : EditorM (Option Project.Identity) := do
+  match ← origin.target with
+  | .ok target =>
+    return scopeOf (← editorState) target.window.buffer
+  | .error _ =>
+    return none
+
+/-- Remembered values `chosen` as `t` opens with them ("The commands", in
+the module docs): the values of infixes `t` no longer declares dropped, as
+`Chosen.keptFor` drops them, and a choice's value its candidates do not
+offer, a choice with none included; a switch and an option's value, of any
+text, kept. -/
+def restoredFor (chosen : Chosen) (t : Transient) : Chosen :=
+  Chosen.ofSlots
+    ((chosen.slots t).mapIdx fun i slot =>
+      match t.infixes[i]? with
+      | some declared =>
+        let offered (argument : String) : Bool :=
+          declared.candidates.contains (argument.drop declared.argument.length).toString
+        if declared.kind == .choice && !(slot.map offered).getD true then none else slot
+      | none => none)
 
 /-- The record as the state holds it. -/
 def record : EditorM Record :=
@@ -321,7 +431,8 @@ def layOut (t : Transient) (chosen : Chosen) (buffer : BufferId) : EditorM Bool 
 
 /-- Captures the keys of `float` for `t`, labelled with its name: each
 infix's runs `transient-infix` with its index, each suffix's
-`transient-suffix` with its index, and the quit keys `transient-quit`. -/
+`transient-suffix` with its index, the quit keys `transient-quit` and the
+save keys `transient-save`. -/
 def captureKeys (float : ViewId) (t : Transient) : EditorM (Except CaptureRefusal Unit) := do
   let named (command : String) (index : Nat) : Invocation := { command, arguments := [.nat index] }
   let infixes :=
@@ -329,7 +440,8 @@ def captureKeys (float : ViewId) (t : Transient) : EditorM (Except CaptureRefusa
   let suffixes :=
     t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named suffixName index)
   let quits := quitKeys.map fun key => (key, ({ command := quitName } : Invocation))
-  float.capture t.name (infixes ++ suffixes ++ quits)
+  let saves := saveKeys.map fun key => (key, ({ command := saveName } : Invocation))
+  float.capture t.name (infixes ++ suffixes ++ quits ++ saves)
 
 /-- Places the menu of `t`, named `name`, with `chosen` from `origin`: writes
 it into `buffer`, chooses its layout, floats the buffer at the bottom edge
@@ -386,11 +498,12 @@ def openCommand (call : Call) : EditorM Unit := do
       return
   if let some stale := record.open? then
     discard <| stale.float.close
-  let chosen : Chosen :=
-    match lookup record.remembered name with
-    | some arguments => { arguments }
-    | none => provided.initial
   let state ← editorState
+  let remembered := rememberedOf state (scopeOf state target.window.buffer)
+  let chosen : Chosen :=
+    match lookup remembered.lastRun name <|> lookup remembered.saved name with
+    | some arguments => restoredFor { arguments } provided.transient
+    | none => provided.initial
   let buffer ←
     match (lookup record.buffers name).filter fun id => (state.buffer? id).isSome with
     | some buffer =>
@@ -537,10 +650,11 @@ def suffixCommand (call : Call) : EditorM Unit := do
   unless t.suffixApplies opened.chosen index do
     message s!"{suffixName}: {suffix.description} does not apply"
     return
-  keep
-      { record with
-        remembered := kept record.remembered opened.name opened.chosen.arguments
-        open? := none }
+  let scope ← originScope opened.origin
+  let remembered := rememberedOf (← editorState) scope
+  keepRemembered scope
+      { remembered with lastRun := kept remembered.lastRun opened.name opened.chosen.arguments }
+  keep { record with open? := none }
   discard <| opened.float.close
   discard <| opened.origin.focus
   let .ok target ← opened.origin.target | return
@@ -556,5 +670,15 @@ def quitCommand (call : Call) : EditorM Unit := do
   keep { record with open? := none }
   discard <| opened.float.close
   discard <| opened.origin.focus
+
+/-- `transient-save` ("The commands", in the module docs). -/
+def saveCommand (call : Call) : EditorM Unit := do
+  let some (_, opened, _) ← openIn saveName call | return
+  let scope ← originScope opened.origin
+  let remembered := rememberedOf (← editorState) scope
+  keepRemembered scope
+      { lastRun := remembered.lastRun.filter (·.1 != opened.name)
+        saved := kept remembered.saved opened.name opened.chosen.arguments }
+  message s!"{saveName}: saved the values of {opened.name} as its default"
 
 end TransientMenu

@@ -6382,7 +6382,9 @@ with version control as its first user.
   package can build, the key capture ("A key capture (built)").
 - **Defining one.** `TransientApi.define t` refuses a malformed transient
   (an empty name, a key that is not keys, a key used twice, a key that is
-  a prefix of another, a quit key, an infix offering the empty value or a
+  a prefix of another, a quit key, the save key `C-x C-s`
+  (`TransientApi.saveKeys`), a prefix of it (`C-x`) or a key beginning
+  with it, an infix offering the empty value or a
   value twice, a row's condition on a key that is no infix's, on its own
   row, on an infix declared after it, on a switch having a value or on the
   empty value), registers `t` at the point and a
@@ -6436,11 +6438,13 @@ with version control as its first user.
     option by key, not by its place among the rows, and an answer for an
     option the recompute removed changes nothing. Of a transient that is
     not open it does nothing and says nothing.
-  - *Initial values.* A menu opens with the values remembered for its name
-    when there are any, else with the provider's initial values
-    (`Provided.initial`), else with none; this is the precedence a later
-    phase extends with saved defaults (last run, saved default, provider,
-    declaration). A recompute keeps the values chosen and does not apply
+  - *Initial values.* A menu opens with the values its last suffix ran
+    with in the origin's project, else those saved as its default there,
+    else the provider's initial values (`Provided.initial`), which are
+    none for a transient with no provider. The first remembered entry the
+    project holds for the name wins whole: filtered as "Remembered per
+    project, across a restart" says, an entry left empty opens with
+    nothing set rather than falling through. A recompute keeps the values chosen and does not apply
     the provider's initial values again; applying them after a read lands
     is left for later.
   A provider named but not registered, or a computed transient that is
@@ -6572,14 +6576,29 @@ with version control as its first user.
   float kept and the focus back on it once answered. A suffix's key remembers the values, closes the float,
   focuses the window it was opened from and runs the command there with
   the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
-  or suffix may use) close it and run nothing. Any other key is said as
+  or suffix may use) close it and run nothing. `C-x C-s`
+  (`TransientApi.saveKeys`, magit's) saves the values as the transient's
+  default and keeps the menu open; the menu draws neither, and the
+  in-menu help that lists the reserved keys is a later phase's. Any other key is said as
   `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
   are key strings: magit's `-s` is the two strokes `- s`.
-- **Remembered for the session.** The values chosen when a suffix ran,
-  every one, those of rows that did not apply included, are the values the
-  transient opens with next, in an unscoped store with no
-  codec. Closing with a quit key keeps the values from before the menu
-  opened. Values kept across a restart are left for later.
+- **Remembered per project, across a restart.** The values chosen when a
+  suffix ran, every one, those of rows that did not apply included, are
+  the values the transient opens with next from a buffer of the same
+  project: the project of the origin's workspace, so every worktree of a
+  codebase shares them, and the unscoped store for an origin outside any
+  workspace. They are in `transient-menu`'s store
+  `transient-menu-remembered`, whose codec the package registers
+  (`Store.keptAcrossRestart`), so they survive a restart; a tree the store
+  cannot decode, or one of another version, resets it to nothing
+  remembered, said in the restore's report. `C-x C-s` saves the values
+  chosen as the transient's default in that project and forgets its last
+  run there, so the default opens next until a suffix runs again. A
+  remembered value of an infix the transient no longer declares is
+  dropped, and so is a choice's value its candidates, as computed at the
+  opening, no longer offer; a provider that offers a choice's candidates
+  only once its read lands drops a remembered value of it. Closing with a
+  quit key keeps the values from before the menu opened.
 - **The first user**, `vc-dispatch`, lists the status buffer's existing
   commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
   scheme ([version-control.md](version-control.md), "The dispatch
@@ -6651,7 +6670,9 @@ labels and placeholder never shown, hidden and inactive rows, and its row
 count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
-and reopening, a provider's computed rows and initial values, a read that
+and reopening, per project and after a simulated restart through the
+codec, a remembered choice value no longer offered opening unset, the save
+key's default, a provider's computed rows and initial values, a read that
 lands redrawing and re-placing the float, a recompute held under a prompt
 and run once the prompt is answered or cancelled, an option answered after
 a recompute that moved its row, a malformed recompute leaving the menu and
@@ -6660,8 +6681,9 @@ remembered values beating the provider's, a provider's labelled
 value shown as its words in the float and its placeholder over an empty
 origin, and a conditional row shown, hidden and said on its key, the float
 re-placed when a choice cycled, a switch toggled or an option answered
-shows or hides one, on the loop's driver), `compiledChecks` (the contract over
-the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
+shows or hides one, on the loop's driver), `compiledChecks` (the
+registrations, the codec among them, and the contract over the package, a
+quit remembering nothing included), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models
 and on the real binding with the display recorder),
