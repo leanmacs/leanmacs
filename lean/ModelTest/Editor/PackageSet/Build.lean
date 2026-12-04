@@ -754,6 +754,50 @@ def packageSetBuildChecks : List Check :=
             some
               "the package set resolves agents-api to git file:///p at abc, which a package of the set requires, not your own require of it (path /w/packages/agents-api); move the [[require]] table of agents-api in /c/lakefile.toml to just above editor-core's, keeping editor-core's last, then :reload") },
     { name :=
+        "a root require's own manifest is read in its directory for a path require, normalised against the config directory, and in its clone under <config>/.lake/packages, at its subDir, for a git or Reservoir one"
+      run :=
+        pure
+          (({ name := "g", source := .git "https://h/g" (some "v1") (some "sub") } :
+                    Require).manifestPath
+                "/c" ==
+              "/c/.lake/packages/g/sub/lake-manifest.json" &&
+            ({ name := "g", source := .git "https://h/g" none none } : Require).manifestPath "/c" ==
+              "/c/.lake/packages/g/lake-manifest.json" &&
+            ({ name := "r", source := .reservoir "scope" none } : Require).manifestPath "/c" ==
+              "/c/.lake/packages/r/lake-manifest.json" &&
+            ({ name := "p", source := .path "../q/../p" } : Require).manifestPath "/w/x" ==
+              "/w/p/lake-manifest.json" &&
+            ({ name := "p", source := .path "/w/p" } : Require).manifestPath "/c" ==
+              "/w/p/lake-manifest.json") },
+    { name :=
+        "a set whose agents-api a git-installed package's require won names that package: its own manifest is read in its clone at <config>/.lake/packages/<name>/<subDir>"
+      run :=
+        let gitDispatcher : Require :=
+          { name := "dispatcher", source := .git "https://h/dispatcher" (some "v1") (some "pkg") }
+        let facts := repairedLakefileWith #[ownAgents, gitDispatcher]
+        match orderFor facts with
+        | none => pure false
+        | some order =>
+          let resolve :=
+            streaming (lakeCommand order (#["update", "--keep-toolchain"] ++ order.resolve)) #[]
+          let manifest :=
+            manifestOf
+              [pathEntry "default-set" "/w/packages", clonedAgents,
+                gitEntry "dispatcher" "https://h/dispatcher" "def" (some "v1") (some "pkg"),
+                pathEntry "editor-core" "/w/lean"]
+          let scripts :=
+            #[replied (tool order "git") 0 "git version 2.50.0", manifestRead manifest,
+              replied
+                (rootCommand "/bin/cat" #["/c/.lake/packages/dispatcher/pkg/lake-manifest.json"]) 0
+                dispatcherManifest]
+          match buildDriver (runningWith facts) scripts #[resolve] with
+          | none => pure false
+          | some driver =>
+            let done := built driver order
+            let how :=
+              lostTo "agents-api" "git file:///p at abc" "dispatcher" "path /w/packages/agents-api"
+            pure (failedWith done how && !(startedRuns done).any (·.2.contains ":editorInstall")) },
+    { name :=
         "a git require resolves to the user's own only with the same url, subDir and asked revision; a path require only to a path entry naming its directory, relative ones resolved against the config directory; a reservoir require to any git entry"
       run :=
         let gitRequire : Require :=
