@@ -600,6 +600,18 @@ def clipboardChecks : List Check :=
                 entries yanked == #[killed "cd"] &&
                 echoOf yanked == some "" },
     { name :=
+        "with a clipboard that is not available and a note not yet refused, C-y puts the entry back from the ring and says the clipboard could not be reached, noting the refusal, and a second C-y says nothing"
+      run :=
+        pure <|
+          (clipKeyed "ab|cd" { available := false } "").any fun driver =>
+            let yanked := keysFed (ran driver "t-push" [.str "k"]) "C-y"
+            let again := keysFed yanked "C-y"
+            shownOf yanked == "abk|cd" && echoOf yanked == some KillCommands.clipboardUnreachable &&
+              noteOf yanked == { refused := true } &&
+              shownOf again == "abkk|cd" &&
+              echoOf again == some "" &&
+              noteOf again == { refused := true } },
+    { name :=
         "once the clipboard answers a kill's write the refusal is no longer noted, and the next refused kill says it again"
       run :=
         pure <|
