@@ -16,9 +16,14 @@ modes when no setting offers it, none of a setting of another kind, one on
 or off, or a second of a kind, and none at all with no conversation, a
 session not open or an ended one; a current value none of the choices
 names left unset, its id the placeholder; the effort row inactive once the
-model row is changed, and not handed on; and the orders the suffix sends:
-one for each row handed a value that differs from the session's, in row
-order, a set of the setting, or of the mode for the modes' row. Each
+model row is changed, and not handed on; the mode row the setting's, sent
+as a set of it, when the session offers both a setting of kind mode and
+its own modes; what the menu opened with, each row's argument and value,
+and its tree; and the orders the suffix sends: one for each row handed a
+value that differs from the value it opened with, in row order, a set of
+the setting, or of the mode for the modes' row, none for a row the agent
+moved since the opening and the user left alone, and none for the
+session's current value. Each
 conversation is built in code from `agents-api`'s fake's settings and
 modes. The test driver's root, `AcpTest/Model.lean`, runs them.
 -/
@@ -52,6 +57,11 @@ def infixKeys (t : Transient) : Array String :=
 /-- The arguments of `chosen`. -/
 def argumentsOf (chosen : Chosen) : Array String :=
   chosen.arguments
+
+/-- What a suffix's call hands, as `Chosen.optionValue?` reads it: the
+value of each argument of `pairs`. -/
+def handed (pairs : List (String × String)) (argument : String) : Option String :=
+  pairs.lookup argument
 
 /-- The index of the infix of key `key` in `t`, 0 when it has none. -/
 def infixIndex (t : Transient) (key : String) : Nat :=
@@ -174,13 +184,16 @@ def settingsMenuChecks : List Check :=
         "the suffix sends one order a row handed a value that differs from the session's, in row order: none for the opening values, no arguments or rows unset, one set of the model for the model alone, the model then the mode for both, and a set of the mode for the session's own modes"
       run := do
         let modesOnly := menuOpened #[] Contract.modes (some "mode-auto")
+        let send (conversation : Acp.Conversation) (pairs : List (String × String)) :=
+          orders conversation (opening conversation).values (handed pairs)
         let initial :=
-          orders opened { arguments := #["--model=model-large", "--effort=high", "--mode=auto"] }
-        let none := orders opened {}
-        let modelAlone := orders opened { arguments := #["--model=model-small", "--mode=auto"] }
-        let both := orders opened { arguments := #["--model=model-small", "--mode=default"] }
-        let setMode := orders modesOnly { arguments := #["--mode=mode-ask"] }
-        let unchangedMode := orders modesOnly { arguments := #["--mode=mode-auto"] }
+          send opened
+            [(modelArgument, "model-large"), (effortArgument, "high"), (modeArgument, "auto")]
+        let none := send opened []
+        let modelAlone := send opened [(modelArgument, "model-small"), (modeArgument, "auto")]
+        let both := send opened [(modelArgument, "model-small"), (modeArgument, "default")]
+        let setMode := send modesOnly [(modeArgument, "mode-ask")]
+        let unchangedMode := send modesOnly [(modeArgument, "mode-auto")]
         saw
             (initial.isEmpty && none.isEmpty &&
               modelAlone == #[.setConfigOption "model" "model-small"] &&
@@ -188,6 +201,48 @@ def settingsMenuChecks : List Check :=
                 #[.setConfigOption "model" "model-small", .setConfigOption "mode" "default"] &&
               setMode == #[.setMode "mode-ask"] &&
               unchangedMode.isEmpty)
-            s!"initial {repr initial}; model {repr modelAlone}; both {repr both}; mode {repr setMode}" }]
+            s!"initial {repr initial}; model {repr modelAlone}; both {repr both}; mode {repr setMode}" },
+    { name :=
+        "with both a setting of kind mode and the session's own modes, the mode row is the setting's: its choices offered, and a changed mode sent as a set of the setting, never setMode"
+      run := do
+        let both := menuOpened Fake.openingSettings Contract.modes (some "mode-auto")
+        let t := (providedOf (some both)).transient
+        let mode := t.infixes.find? (·.argument == modeArgument)
+        let sent := orders both (opening both).values (handed [(modeArgument, "default")])
+        saw
+            ((mode.map (·.candidates)) == some #["default", "auto"] &&
+              sent == #[.setConfigOption "mode" "default"])
+            s!"mode {repr mode}; sent {repr sent}" },
+    { name :=
+        "the opening records each row's argument and the value it opened with, in row order, and none of a conversation with no rows; it survives its tree"
+      run := do
+        let recorded := opening opened
+        let empty := opening (menuOpened #[])
+        saw
+            (recorded.number == opened.number &&
+              recorded.values ==
+                #[(modelArgument, "model-large"), (effortArgument, "high"),
+                  (modeArgument, "auto")] &&
+              empty.values.isEmpty &&
+              Opening.decode recorded.encode == some recorded &&
+              Opening.decode (.nat 1) == none)
+            s!"{repr recorded}" },
+    { name :=
+        "the suffix compares each handed value with the value its row opened with, not the session's now: a row handed its opening value sends nothing though the agent moved it since, one handed a new value is sent, one handed the session's new value sends nothing, and with no opening recorded the session's value stands in"
+      run := do
+        let moved :=
+          opened.apply
+            (.settings
+              (Fake.openingSettings.map fun setting =>
+                if setting.id == "mode" then Fake.modeSetting "default" else setting))
+        let recorded := (opening opened).values
+        let untouched :=
+          orders moved recorded (handed [(modelArgument, "model-small"), (modeArgument, "auto")])
+        let toNow := orders moved recorded (handed [(modeArgument, "default")])
+        let unrecorded := orders moved #[] (handed [(modeArgument, "auto")])
+        saw
+            (untouched == #[.setConfigOption "model" "model-small"] && toNow.isEmpty &&
+              unrecorded == #[.setConfigOption "mode" "auto"])
+            s!"untouched {repr untouched}; to now {repr toNow}; unrecorded {repr unrecorded}" }]
 
 end AcpTest

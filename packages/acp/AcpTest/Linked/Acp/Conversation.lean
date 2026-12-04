@@ -81,8 +81,12 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   exactly one set of the model, after which the mode line shows `Small`
   and `Medium effort` (AC3); `s` with nothing changed sends nothing, says
   so and closes the menu (AC4); the modes' row cycled to `mode-ask` is
-  sent as exactly one `setMode`; and an effort the fake refuses is said
-  under `agent-settings-apply` with the fake's words.
+  sent as exactly one `setMode`; an effort the fake refuses is said
+  under `agent-settings-apply` with the fake's words; with the mode moved
+  by the agent while the menu is open and only the model changed, `s`
+  sends exactly the model; and `s` refuses, under `agent-settings-apply`
+  and sending nothing, a session not open yet, a session that offers no
+  settings and an ended conversation.
 - **The buffer written item by item** (`incrementalChecks`,
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
@@ -774,7 +778,85 @@ def settingsMenuChecks (context : HostContext) (packages : Array Package) : List
           saw
               (says said s!"{apply}: refused: {Fake.modelSwitchRefusal "effort" "max"}" &&
                 sets == #[(1, .setConfigOption "effort" "max")])
-              s!"said {said}; sets {repr sets}" }]
+              s!"said {said}; sets {repr sets}" },
+    { name :=
+        "a row left alone sends nothing though the agent changed its value while the menu was open: the mode changed under the menu and only the model changed, s sends exactly the model"
+      run :=
+        withMenu context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          pressLocal session "o"
+          -- The agent moves its own mode while the menu is open, as an
+          -- agent leaving plan mode mid-turn does.
+          fake.agentSends 1
+              [.event
+                  (.settings
+                    (Fake.openingSettings.map fun setting =>
+                      if setting.id == "mode" then Fake.modeSetting "default" else setting))]
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          pressKeys session "m"
+          unless ← answerOver session "model-small" do
+            return false
+          pressKeys session "s"
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw (orders == #[.setConfigOption "model" "model-small"]) s!"orders {repr orders}" },
+    { name :=
+        "agent-settings-apply refuses, under its name and sending nothing, a session not open yet, a session that offers no settings and an ended conversation"
+      run := do
+        let notOpen ←
+          withMenu context packages Fake.modelSwitch fun session fake _ => do
+              session.ask [.reload]
+              session.ask [.open opened]
+              session.step
+              -- agent-start's command runs, but no fake steps: its session
+              -- job waits in the fake scheduler, so the session is not open.
+              sendEx session Acp.Conversation.startName
+              unless ← session.handled do
+                return false
+              let keys :=
+                Key.expand { leader := TestScheme.leader } TestScheme.localLeader ++
+                  (Key.parse "o").toOption.getD [] ++
+                  (Key.parse "s").toOption.getD []
+              for key in keys do
+                session.press key
+              unless ← session.handled do
+                return false
+              let said ← session.echo
+              session.step
+              let orders ← ordersOf fake
+              unless ← stopped session do
+                return false
+              saw (says said s!"{apply}: the session is not open yet" && orders.isEmpty)
+                  s!"not open: said {said}; orders {repr orders}"
+        let nothing ←
+          withMenu context packages { Fake.conversation with modes := #[] } fun session fake _ => do
+              unless ← started session do
+                return false
+              pressLocal session "o"
+              pressKeys session "s"
+              let said ← session.echo
+              let orders ← ordersOf fake
+              unless ← stopped session do
+                return false
+              saw (says said s!"{apply}: the session offers no settings" && orders.isEmpty)
+                  s!"nothing offered: said {said}; orders {repr orders}"
+        let ended ←
+          withMenu context packages Fake.modelSwitch fun session fake _ => do
+              unless ← started session do
+                return false
+              fake.agentSends 1 [.exit 0]
+              session.clock.advance Acp.Conversation.batchPause
+              session.step
+              pressLocal session "o"
+              pressKeys session "s"
+              let said ← session.echo
+              let orders ← ordersOf fake
+              saw (says said s!"{apply}: the session has ended" && orders.isEmpty)
+                  s!"ended: said {said}; orders {repr orders}"
+        return notOpen && nothing && ended }]
 
 /-- The check of closing a conversation buffer (the module docs of
 `Acp/Conversation.lean`): through `buffers-api`'s fake's close, which runs

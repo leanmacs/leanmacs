@@ -139,10 +139,12 @@ its name, so this module imports nothing of the crate's binding
   one's name. The effort row is inactive while the model row differs from
   the session's model. It has no ex name.
 - **`agent-settings-apply`**, the suffix of `agent-settings` (its `s`):
-  sends one order a row whose value it is handed differs from the
-  session's current value, in row order, through `agent-send`: a set of
-  the setting, or `setMode` for a mode row of the session's own modes. A
-  row unset, or not applying, sends nothing. With no row changed it says
+  sends one order a row whose value it is handed differs from the value
+  the row opened with, which the provider keeps (`openingStore`), and from
+  the session's current value, in row order, through `agent-send`: a set
+  of the setting, or `setMode` for a mode row of the session's own modes.
+  A row unset, or not applying, sends nothing, nor does one left alone
+  while the agent changed it under the open menu. With no row changed it says
   `agent-settings-apply: nothing changed` and sends nothing; it refuses,
   in the echo area, a buffer that is no conversation's, an ended
   conversation, a session not open yet and one that offers no settings.
@@ -1086,15 +1088,19 @@ def setOptionValueCommand (call : Call) : EditorM Unit := do
 
 /-- The provider of `agent-settings` (`Acp/Conversation/SettingsMenu.lean`):
 the rows of the conversation of the origin's buffer, read from memory, so it
-has no refresh. -/
+has no refresh; it keeps what each row opens with
+(`SettingsMenu.opening`), which the suffix compares with. -/
 def settingsProvider : TransientApi.Provider :=
   { name := SettingsMenu.name
-    compute := fun call t =>
-      return SettingsMenu.provided (← ofBuffer? call.target.window.buffer) t }
+    compute := fun call t => do
+      let conversation? ← ofBuffer? call.target.window.buffer
+      if let some conversation := conversation? then
+        saveOpening (SettingsMenu.opening conversation)
+      return SettingsMenu.provided conversation? t }
 
 /-- `agent-settings-apply`, the suffix of `agent-settings` (the module
 docs): sends one order a row whose value it is handed differs from the
-session's, or says why it sends none. -/
+value it opened with, or says why it sends none. -/
 def settingsApplyCommand (call : Call) : EditorM Unit := do
   let name := SettingsMenu.applyName
   let some conversation ← ofCall? name call | return
@@ -1107,7 +1113,9 @@ def settingsApplyCommand (call : Call) : EditorM Unit := do
   if (SettingsMenu.rows conversation).isEmpty then
     message s!"{name}: the session offers no settings"
     return
-  let orders := SettingsMenu.orders conversation (TransientApi.Chosen.ofCall call)
+  let openedWith := ((← opening? conversation.number).map (·.values)).getD #[]
+  dropOpening conversation.number
+  let orders := SettingsMenu.orders conversation openedWith (TransientApi.Chosen.optionValue? call)
   if orders.isEmpty then
     message s!"{name}: nothing changed"
     return
@@ -1330,6 +1338,7 @@ def closing (id : BufferId) : EditorM Unit := do
   Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))
   dropShown conversation.number
   dropWalk conversation.number
+  dropOpening conversation.number
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
 

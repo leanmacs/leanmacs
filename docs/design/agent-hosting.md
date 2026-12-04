@@ -1261,13 +1261,27 @@ implementation draws it and takes its keys
   condition on the model row (`equals <current model>`, unmet
   `inactive`). One run never sends a model with an effort level of the
   old model's list; a model and then an effort go out in two runs.
-- **The suffix `agent-settings-apply`** (`s`) sends one order a row whose
-  value it is handed differs from the session's current value, in row
+- **What the menu opened with.** When it computes the rows the provider
+  also keeps, by the conversation's number, each row's argument and the
+  value it opens on, the session's value then
+  (`SettingsMenu.Opening`, in an unscoped store of acp's,
+  `openingStore`); the suffix reads it and drops it. The drawn menu never
+  updates while it is open, and the agent may change a setting meanwhile
+  (leaving plan mode mid-turn, say), so the session's value when the
+  suffix runs cannot tell a row the user left alone from one they changed:
+  the value the row opened with can. The provider has no refresh, so
+  nothing recomputes the menu; a `transient-recompute` run by hand would
+  record the values anew while the rows keep what was chosen.
+- **The suffix `agent-settings-apply`** (`s`) reads each row's value from
+  its call with `transient-api`'s `Chosen.optionValue?` and sends one order
+  a row whose value differs from the value the row opened with, in row
   order: `setConfigOption` of the setting, or `setMode` for a mode row of
   the session's own modes, each through its own `agent-send`. A row unset,
-  or not applying, sends nothing, and so does one handed the current
-  value. With no row changed it says `agent-settings-apply: nothing
-  changed` and sends nothing. It refuses a buffer that is no
+  or not applying, sends nothing, and so does one handed the value it
+  opened with, even when the agent moved the setting since, and one handed
+  the session's current value, which there is no need to send. With no
+  opening kept the session's current value stands in. With no row changed
+  it says `agent-settings-apply: nothing changed` and sends nothing. It refuses a buffer that is no
   conversation's, an ended conversation, a session not open yet and one
   that offers no settings. Two orders of one run are two jobs on the
   pool, so the order they reach the agent in is not fixed.
@@ -1284,10 +1298,11 @@ implementation draws it and takes its keys
   default, and only then on the provider's initial values. So in the real
   menu, once `agent-settings-apply` has run in a project, the next opening
   in any conversation of it shows those remembered values rather than the
-  session's. The suffix sends only rows that differ from the session's
-  value when it runs, so a remembered value the session already has sends
-  nothing, and one it has not is shown in its row before the user runs
-  the suffix. Letting a transient opt out of remembered values is
+  session's. The value a row opened with is the session's, which the
+  provider keeps, not the remembered one, and the suffix sends nothing for
+  the session's current value, so a remembered value the session already
+  has sends nothing, and one it has not is shown in its row before the
+  user runs the suffix, and sent then as a change. Letting a transient opt out of remembered values is
   `transient-opt-out-of-remembered-values`, a task of the transient
   runtime; the checks of this menu run over `transient-api`'s fake, which
   remembers nothing.

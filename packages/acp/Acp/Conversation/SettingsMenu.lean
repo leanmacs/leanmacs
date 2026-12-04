@@ -32,7 +32,8 @@ transient implementation draws it and takes its keys.
   order, labelled by their names, and shows the current value's name while
   it is unset (`placeholder`, `Settings.currentName`), so a row cycled back
   to unset, which leaves the setting alone, still says what the session is
-  on. Each row opens on its current value (`Provided.initial`), when that
+  on; a row's names come from its setting, one synthesized for the modes,
+  through `Settings.currentName` and `Settings.offers`. Each row opens on its current value (`Provided.initial`), when that
   value is one of its choices; one that is not leaves the row unset, its
   id the placeholder.
 - **The effort follows the model.** With both rows, and the current model
@@ -41,10 +42,17 @@ transient implementation draws it and takes its keys.
   offers the current model's effort levels, so a run that changes the
   model hands no effort, and one run never sends a model with an effort of
   the old model's list.
-- **The orders** (`orders`) the suffix sends of the arguments it is
-  handed: one a row handed a value that differs from the row's current
-  value, in row order. A row handed nothing, unset or not applying, sends
-  nothing, nor does one handed its current value.
+- **What the menu opened with** (`opening`, `Opening`): each row's
+  argument and its current value when the provider computed it, which the
+  provider keeps and the suffix compares with. The drawn menu does not
+  follow the session, so a value the agent changes while the menu is open
+  must not read as the user's change.
+- **The orders** (`orders`) the suffix sends of the values it is handed,
+  each read from its call with `Chosen.optionValue?`: one a row handed a
+  value that differs from the value the row opened with, in row order. A
+  row handed nothing, unset or not applying, sends nothing, nor does one
+  handed the value it opened with or the session's current value. With no
+  opening the session's current value stands in for it.
 
 Pinned by `AcpTest.settingsMenuChecks`.
 -/
@@ -96,35 +104,31 @@ def transient : Transient :=
 structure Row where
   /-- The argument of the infix that shows it. -/
   argument : String
-  /-- The setting's id; the mode's for the modes. -/
-  id : String
-  /-- The setting's name, `Mode` for the modes. -/
-  name : String
-  /-- The id of its current value. -/
-  current : String
-  /-- The values it offers, in the agent's order. -/
-  choices : Array SettingChoice
+  /-- The setting it shows; for the session's own modes, one of id `mode`
+  and name `Mode` whose value is the conversation's mode and whose choices
+  are the modes. -/
+  setting : Setting
   /-- Whether its value is set with `setMode`, for the session's own
   modes, rather than `setConfigOption`. -/
   bySetMode : Bool := false
   deriving DecidableEq, Repr
 
-/-- The row of the setting `setting`, shown by the infix of `argument`. -/
-def Row.ofSetting (argument : String) (setting : Setting) : Row :=
-  { argument, id := setting.id, name := setting.name, current := setting.value
-    choices := setting.choices }
+/-- The id of `row`'s current value. -/
+def Row.current (row : Row) : String :=
+  row.setting.value
 
-/-- The name of `row`'s current value: its choice's, or the value's id. -/
+/-- The name of `row`'s current value (`Settings.currentName`). -/
 def Row.currentName (row : Row) : String :=
-  ((row.choices.find? (·.id == row.current)).map (·.name)).getD row.current
+  Settings.currentName row.setting
 
-/-- Whether `row`'s current value is one of its choices. -/
+/-- Whether `row`'s current value is one of its choices
+(`Settings.offers`). -/
 def Row.currentOffered (row : Row) : Bool :=
-  row.choices.any (·.id == row.current)
+  Settings.offers row.setting row.current
 
 /-- The order that sets `row` to `value`. -/
 def Row.order (row : Row) (value : String) : Order :=
-  if row.bySetMode then .setMode value else .setConfigOption row.id value
+  if row.bySetMode then .setMode value else .setConfigOption row.setting.id value
 
 /-- The rows of `conversation` (the module docs): model, effort and mode, of
 those the session offers. -/
@@ -133,24 +137,26 @@ def rows (conversation : Conversation) : Array Row :=
   else
     let offered := Settings.offered conversation.settings
     let ofKind (kind : SettingKind) (argument : String) : Option Row :=
-      (Settings.ofKind? offered kind).map (Row.ofSetting argument)
+      (Settings.ofKind? offered kind).map fun setting => { argument, setting }
     let mode :=
       (ofKind .mode modeArgument).orElse fun _ =>
         if conversation.modes.isEmpty then none
         else
           some
-            { argument := modeArgument, id := "mode", name := "Mode"
-              current := conversation.mode.getD ""
-              choices := conversation.modes.map fun mode => { id := mode.id, name := mode.name }
+            { argument := modeArgument
+              setting :=
+                { id := "mode", name := "Mode", kind := .mode, value := conversation.mode.getD ""
+                  choices :=
+                    conversation.modes.map fun mode => { id := mode.id, name := mode.name } }
               bySetMode := true }
     #[ofKind .model modelArgument, ofKind .effort effortArgument, mode].filterMap id
 
 /-- `declared` filled in from `row` (the module docs). -/
 def fill (declared : Infix) (row : Row) : Infix :=
   { declared with
-    description := row.name
-    candidates := row.choices.map (·.id)
-    labels := row.choices.map fun choice => { value := choice.id, text := choice.name }
+    description := row.setting.name
+    candidates := row.setting.choices.map (·.id)
+    labels := row.setting.choices.map fun choice => { value := choice.id, text := choice.name }
     placeholder := if row.currentName.isEmpty then none else some row.currentName }
 
 /-- The help of the effort row while it follows the model. -/
@@ -186,17 +192,48 @@ def provided (conversation? : Option Conversation) (t : Transient) : Provided :=
         if row.currentOffered then some (declared.argument ++ row.current) else none
   { transient := shown, initial := { arguments := initial } }
 
-/-- The value `chosen` hands for `argument`, if any. -/
-def valueOf? (chosen : Chosen) (argument : String) : Option String :=
-  (chosen.arguments.find? (·.startsWith argument)).map fun given =>
-    (given.drop argument.length).toString
+/-- What a conversation's menu opened with: each row's argument and the id
+of the value it opened on, the session's then, in row order. -/
+structure Opening where
+  /-- The conversation's number. -/
+  number : Nat
+  /-- Each row's argument and the value it opened with. -/
+  values : Array (String × String) := #[]
+  deriving DecidableEq, Repr, Inhabited
 
-/-- The orders the suffix sends for `conversation` of the arguments it is
-handed, `chosen` (the module docs). -/
-def orders (conversation : Conversation) (chosen : Chosen) : Array Order :=
+/-- What `conversation`'s menu opens with now (the module docs). -/
+def opening (conversation : Conversation) : Opening :=
+  { number := conversation.number
+    values := (rows conversation).map fun row => (row.argument, row.current) }
+
+/-- An opening as a tree. -/
+def Opening.encode (opening : Opening) : Value :=
+  .list
+    [.nat opening.number,
+      .list (opening.values.toList.map fun (argument, value) => .list [.str argument, .str value])]
+
+/-- The opening a tree stands for, if any. -/
+def Opening.decode : Value → Option Opening
+  | .list [.nat number, .list values] => do
+    let values ←
+      values.toArray.mapM fun
+          | .list [.str argument, .str value] => some (argument, value)
+          | _ => none
+    some { number, values }
+  | _ => none
+
+/-- The orders the suffix sends for `conversation`, its menu having opened
+with `openedWith` (`Opening.values`), of the value `handed` reads for each
+argument, as `Chosen.optionValue?` reads the suffix's call (the module
+docs). -/
+def orders (conversation : Conversation) (openedWith : Array (String × String))
+    (handed : String → Option String) : Array Order :=
   (rows conversation).filterMap fun row =>
-    match valueOf? chosen row.argument with
-    | some value => if value.isEmpty || value == row.current then none else some (row.order value)
+    let start := ((openedWith.find? (·.1 == row.argument)).map (·.2)).getD row.current
+    match handed row.argument with
+    | some value =>
+      if value.isEmpty || value == start || value == row.current then none
+      else some (row.order value)
     | none => none
 
 end Acp.Conversation.SettingsMenu

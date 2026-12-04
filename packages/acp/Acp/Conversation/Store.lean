@@ -1,5 +1,6 @@
 import Acp.Conversation.History
 import Acp.Conversation.Redraw
+import Acp.Conversation.SettingsMenu
 import Acp.Conversation.State
 import Acp.Conversation.View
 import AgentsApi.View
@@ -32,6 +33,14 @@ the conversation's number: `walk?` reads one, `saveWalk` keeps one and
 `dropWalk` drops one. A reload keeps it, as it keeps the conversations; a
 restart drops it, as it drops the conversations' buffers. The history it
 walks is no record of its own: it is the conversation's prompt items.
+
+Beside those, in a fourth unscoped store (`openingStore`), what each
+conversation's settings menu last opened with
+(`Acp.Conversation.SettingsMenu.Opening`,
+`Acp/Conversation/SettingsMenu.lean`), by the conversation's number, which
+the menu's suffix compares the values it is handed with: `opening?` reads
+one, `saveOpening` keeps one and `dropOpening` drops one. A reload and a
+restart treat it as they treat the walk.
 -/
 
 namespace Acp.Conversation
@@ -113,6 +122,30 @@ def saveWalk (walk : History.Walk) : EditorM Unit := do
 def dropWalk (number : Nat) : EditorM Unit := do
   let all := (← editorState).workspaces.getUnscoped walkStore
   Workspace.setUnscoped walkStore (all.filter (·.number != number))
+
+/-- What each conversation's settings menu last opened with, in the
+unscoped store (the module docs). -/
+def openingStore : Store (Array SettingsMenu.Opening) :=
+  { name := "acp-conversation-settings-opening", version := 1, initial := #[]
+    encode := fun all => .list (all.toList.map SettingsMenu.Opening.encode)
+    decode := fun
+      | .list items => items.toArray.mapM SettingsMenu.Opening.decode
+      | _ => none }
+
+/-- What the settings menu of the conversation `number` last opened with,
+if it has opened since its suffix last ran. -/
+def opening? (number : Nat) : EditorM (Option SettingsMenu.Opening) := do
+  return ((← editorState).workspaces.getUnscoped openingStore).find? (·.number == number)
+
+/-- Keeps `opening` in place of the one of its conversation's number. -/
+def saveOpening (opening : SettingsMenu.Opening) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped openingStore
+  Workspace.setUnscoped openingStore (all.filter (·.number != opening.number) |>.push opening)
+
+/-- Drops the opening of the conversation `number`. -/
+def dropOpening (number : Nat) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped openingStore
+  Workspace.setUnscoped openingStore (all.filter (·.number != number))
 
 /-- The view a conversation is shown with: the one chosen at the extension
 point, or the default view when none is registered. -/

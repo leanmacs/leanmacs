@@ -62,6 +62,10 @@ id when it is none of its choices. -/
 def currentName (setting : Setting) : String :=
   ((setting.choices.find? (·.id == setting.value)).map (·.name)).getD setting.value
 
+/-- Whether `value` is the id of one of `setting`'s choices. -/
+def offers (setting : Setting) (value : String) : Bool :=
+  setting.choices.any (·.id == value)
+
 /-- The first of `settings` of `kind`. -/
 def ofKind? (settings : Array Setting) (kind : SettingKind) : Option Setting :=
   settings.find? (·.kind == kind)
@@ -141,7 +145,7 @@ def choiceCandidates (setting : Setting) : Array Completion.Candidate :=
 
 /-- The value `text` sends for `setting` (the module docs). -/
 def resolveValue (setting : Setting) (text : String) : String :=
-  if setting.choices.any (·.id == text) then text
+  if offers setting text then text
   else ((setting.choices.find? (·.name == text)).map (·.id)).getD text
 
 /-- What the echo area says of `reply` to `order`, sent by the command
