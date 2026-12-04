@@ -1,0 +1,128 @@
+import AgentsApi.Agent
+import Editor.Api
+import Editor.Command.Call
+
+/-!
+# The start request
+
+How a package asks for a session in a given root with a first prompt
+(`docs/design/agent-hosting.md`, "Starting a session from a package, as
+built"): a start request (`Start`), its workspace root, the name of the
+agent, `claude-code` unless it names another, and the first prompt; and
+`start`, which runs the implementation's `agent-start` by name
+(`startName`) with the request as its arguments, so a request is
+`agent-start` given structured arguments and refused as `agent-start` is.
+
+The implementation registers `agent-start`; it reads a request back with
+`Start.ofArguments?`, and anything else as its typed form. It resolves the
+workspace with `startingWorkspace`, which is this package's so that the
+implementation and the start fake (`AgentsApiTest/StartFake.lean`) share
+it, and says each refusal with `StartRefusal.describe`, so the words are
+one function's. It opens the session in the workspace's root and sends the
+first prompt once the session has opened, never before and once: the
+start contract (`AgentsApiTest/Linked/StartContract.lean`) holds the
+implementation and the start fake to that.
+
+A request's arguments are its kind's word, `start`, then its fields, as
+`AgentsApi/Arguments.lean` lays out a value. They are never persisted:
+`start` writes them and `agent-start` reads them within one command.
+-/
+
+namespace AgentsApi
+
+open Editor
+
+/-- The name of the command a start request runs, which the implementation
+registers. -/
+def startName : String :=
+  "agent-start"
+
+/-- The name of the agent a start request names when it names none. -/
+def defaultAgent : String :=
+  "claude-code"
+
+/-- A request for a session: in the workspace whose root is `root`, with
+the agent named `agent`, sent `prompt` once it has opened. -/
+structure Start where
+  /-- The root of the workspace the session runs in, one of the calling
+  buffer's project's workspaces. -/
+  root : String
+  /-- The first prompt, sent once the session has opened. -/
+  prompt : String
+  /-- The name of the agent, as registered at `AgentsApi.Agent`. -/
+  agent : String := defaultAgent
+  deriving DecidableEq, Repr
+
+/-- A start request as command arguments: its kind's word, `start`, then
+its root, its agent and its prompt. -/
+def Start.toArguments (request : Start) : List Argument :=
+  [.str "start", .str request.root, .str request.agent, .str request.prompt]
+
+/-- The start request `arguments` are, wholly (`Start.toArguments`): none
+for any other list, a typed `agent-start`'s among them. -/
+def Start.ofArguments? : List Argument → Option Start
+  | [.str "start", .str root, .str agent, .str prompt] => some { root, prompt, agent }
+  | _ => none
+
+/-- Why `agent-start` starts no session, typed or asked by a request. -/
+inductive StartRefusal where
+  /-- The calling buffer, named `buffer`, has no workspace. -/
+  | noWorkspace (buffer : String)
+  /-- No workspace of the project named `project` is at `root`. -/
+  | noWorkspaceAt (project root : String)
+  /-- The workspace labelled `label` is at `place`, where commands cannot
+  run. -/
+  | cannotRun (label place : String)
+  /-- No agent is registered under `name`. -/
+  | noAgent (name : String)
+  /-- The request's first prompt is blank. -/
+  | noPrompt
+  deriving DecidableEq, Repr
+
+/-- What `agent-start` says for `refusal`, under its name. -/
+def StartRefusal.describe : StartRefusal → String
+  | .noWorkspace buffer => s!"{startName}: {buffer} has no workspace"
+  | .noWorkspaceAt project root => s!"{startName}: no workspace of {project} is at {root}"
+  | .cannotRun label place => s!"{startName}: {label} is {place}, where commands cannot run"
+  | .noAgent name => s!"{startName}: no agent named {name}"
+  | .noPrompt => s!"{startName}: no prompt"
+
+/-- The workspace a session asked from `target` starts in: with `root?`, the
+workspace of the target buffer's project whose root it is; with none, the
+target buffer's own. Refused when the buffer has no workspace, when no
+workspace of its project is at the root, and when the workspace's location
+cannot run commands. -/
+def startingWorkspace (target : Target) (root? : Option String) :
+    EditorM (Except StartRefusal Workspace) := do
+  let state ← editorState
+  let some (own, project) := state.workspaceOf? target.window.buffer
+    | return .error (.noWorkspace target.buffer.name)
+  let workspace? :=
+    match root? with
+    | none => some own
+    | some root =>
+      let all : Array Workspace := state.workspaces.workspaces.map Prod.fst
+      all.find? fun (workspace : Workspace) =>
+        workspace.project.identity == project.identity &&
+          (workspace.location.root?.map System.FilePath.toString) == some root
+  match workspace? with
+  | some workspace =>
+    if workspace.location.can.runCommands then
+      return .ok workspace
+    else
+      return .error (.cannotRun workspace.label workspace.location.describe)
+  | none =>
+    return .error (.noWorkspaceAt project.name (root?.getD ""))
+
+/-- Asks for the session `request` describes, from `target`: runs the
+implementation's `agent-start` (`startName`) with the request's arguments,
+as part of this command, and answers whether an implementation ran it.
+With none registered it says `agent-start: no such command`. The
+implementation says its own refusals. -/
+def start (target : Target) (request : Start) : EditorM Bool := do
+  if ← runCommand startName { target, arguments := request.toArguments } then
+    return true
+  message s!"{startName}: no such command"
+  return false
+
+end AgentsApi

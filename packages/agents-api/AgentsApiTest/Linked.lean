@@ -1,6 +1,7 @@
 import AgentsApiTest.Check
 import AgentsApiTest.Linked.AgentsApi.Real.PublishedSet
 import AgentsApiTest.Linked.AgentsApi.Session
+import AgentsApiTest.Linked.AgentsApi.Start
 import Editor
 import Editor.RealHost
 import Editor.Test.Linked.Host
@@ -23,6 +24,11 @@ pump, which only the wired group uses, and runs:
 - a session through the headless host stepped on the check's thread, over
   the fake of the service `agents` (`AgentsApiTest.Linked.sessionChecks`,
   `AgentsApiTest/Linked/AgentsApi/Session.lean`): AC3;
+- the start request through the same stepped host
+  (`AgentsApiTest.Linked.startChecks`,
+  `AgentsApiTest/Linked/AgentsApi/Start.lean`): the start contract on the
+  start fake, the fake's record of its requests, and `AgentsApi.start` with
+  no implementation registered;
 - a user's set whose package requires `agents-api` by git from a
   repository published at a nightly tag, resolved and built with the
   toolchain's `lake` under the sysroot it is handed, through the real
@@ -31,7 +37,7 @@ pump, which only the wired group uses, and runs:
 
 and says so. Its checks are a check set (`AgentsApiTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
-set runs"): the session's in a plain group, then the published set's in
+set runs"): the session's and the start request's in a plain group, then the published set's in
 the group of its module of the wiring set, which the build's
 `linter.wiringSet` holds true and complete. With `--wiring` after the three
 arguments it runs that group alone, the stress loop's `linked-wiring`
@@ -49,13 +55,14 @@ started for the run (`Services.start`). -/
 abbrev AgentsApiTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
-/-- Every check of the linked test: its check set, the session's checks
-through the stepped host in a plain group, and the published set's in the
+/-- Every check of the linked test: its check set, the session's and the
+start request's checks through the stepped host in a plain group, and the published set's in the
 group of `AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, over the
 sysroot the context was made with. -/
 def AgentsApiTest.Linked.checks :
     List (Editor.CheckGroup AgentsApiTest.Linked.Context AgentsApiTest.Check) :=
-  [.plain fun (context, _) => AgentsApiTest.Linked.sessionChecks context,
+  [.plain fun (context, _) =>
+      AgentsApiTest.Linked.sessionChecks context ++ AgentsApiTest.Linked.startChecks context,
     .wired "AgentsApiTest.Linked.AgentsApi.Real.PublishedSet"
       wiringSet.AgentsApiTest.Linked.AgentsApi.Real.PublishedSet fun (context, services) =>
       AgentsApiTest.Linked.publishedSetChecks context.sysroot services]
@@ -80,7 +87,7 @@ private def AgentsApiTest.Linked.runSelected (sysroot oleans : String)
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake, and a user's set whose package requires agents-api by git resolves and builds, the user's own agents-api winning when required after the package"
+        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake, the start fake holds the start contract, and a user's set whose package requires agents-api by git resolves and builds, the user's own agents-api winning when required after the package"
   (← IO.getStdout).flush
   let stopped ← services.stop
   unless stopped do

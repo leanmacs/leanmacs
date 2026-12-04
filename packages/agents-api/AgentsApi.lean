@@ -1,4 +1,5 @@
 import AgentsApi.Job
+import AgentsApi.Start
 
 /-!
 # The interface package `agents-api`
@@ -25,10 +26,18 @@ with no protocol in sight (`docs/design/agent-hosting.md`, "ACP"):
   (`AgentsApi/View.lean`);
 - the permission policy, the extension point `AgentsApi.PermissionPolicy`,
   a choice by name whose type admits no answer the request did not offer,
-  and its default, which asks (`AgentsApi/Policy.lean`).
+  and its default, which asks (`AgentsApi/Policy.lean`);
+- the start request, `AgentsApi.Start`: a session in a given root with a
+  given agent, `claude-code` unless it names another, sent a first prompt
+  once it has opened; `AgentsApi.start`, which runs the implementation's
+  `agent-start` by name with it, its refusals as data
+  (`AgentsApi.StartRefusal`) and the workspace resolution `agent-start`
+  shares (`AgentsApi/Start.lean`).
 
 It imports `AgentsApi.Job`, which imports every other module of the
-library. It holds no behaviour. The package `acp` implements the service over the
+library but the start request's, and `AgentsApi.Start`. It holds no
+behaviour but the start request's workspace resolution and its run of
+`agent-start` by name. The package `acp` implements the service over the
 Agent Client Protocol's Rust SDK and registers it (`Package.services`);
 consumers import this package alone, never `acp` (owner decision). The test
 library publishes the protocol's model with its theorems, the policy's
@@ -44,5 +53,6 @@ theorem, the fake of the service and its contract.
 | A new request of the service | A case of `Request`, its encoding in `toPackage` and `ofPackage?`, a wrapper in `AgentsApi/Job.lean`, and a property of the contract (`AgentsApiTest/Contract.lean`) |
 | A new field a policy may read | A field of `PermissionRequest` (`AgentsApi/Policy.lean`), filled by the implementation |
 | A new axis or field of an agent | A field of `AgentRecord` (`AgentsApi/Table.lean`), the `Change` that sets it, and its encoding (`AgentRecord.encode`, `decode`) |
+| A new field of a start request | A field of `Start` (`AgentsApi/Start.lean`), its arguments in `toArguments` and `ofArguments?`, the implementation's `agent-start`, the start fake (`AgentsApiTest/StartFake.lean`), and a property of the start contract (`AgentsApiTest/Linked/StartContract.lean`) |
 | A new rule of the protocol | An action or a check of `AgentsApiTest/Protocol.lean`, and a theorem beside it |
 -/

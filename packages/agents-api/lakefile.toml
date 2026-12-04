@@ -7,7 +7,9 @@
 # permission policy point `AgentsApi.PermissionPolicy`, whose default asks;
 # and the agent table, a project's sessions with their attention and
 # activity, the pure reducer over their events and the project's store it
-# is kept in (`AgentsApi/Table.lean`).
+# is kept in (`AgentsApi/Table.lean`); and the start request, with which a
+# package asks for a session in a given root with a first prompt, run as
+# the implementation's `agent-start` by name (`AgentsApi/Start.lean`).
 # Its test library publishes the protocol's rules as a pure model with their
 # theorems (`AgentsApiTest/Protocol.lean`,
 # `AgentsApiTest/Protocol/Theorems.lean`), the theorem that no policy
@@ -16,8 +18,15 @@
 # (`AgentsApiTest/AgentsApi/Table/Theorems.lean`), the
 # fake of the service built on that model (`AgentsApiTest/Fake.lean`) and
 # the contract every implementation is held to
-# (`AgentsApiTest/Contract.lean`). It registers no behaviour: the package
-# `acp` (packages/acp/) implements the service.
+# (`AgentsApiTest/Contract.lean`); and the start fake, the model of the
+# start request, a package that registers `agent-start` for a consumer's
+# tests (`AgentsApiTest/StartFake.lean`, which needs only the editor API and
+# the job wrappers, so it is no linked module), and the start contract the
+# implementation and the start fake are held to
+# (`AgentsApiTest/Linked/StartContract.lean`, under the linked test since it
+# runs on the linked kit's stepped host, so only a package's linked test may
+# import it). It registers no behaviour: the package `acp` (packages/acp/)
+# implements the service and `agent-start`.
 #
 # It is an interface package: it declares the keyword `editor-interface`
 # below, so another package may import its modules, and the three-layer

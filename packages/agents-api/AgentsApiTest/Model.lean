@@ -1,6 +1,7 @@
 import AgentsApiTest.AgentsApi
 import AgentsApiTest.AgentsApi.Arguments
 import AgentsApiTest.AgentsApi.Policy
+import AgentsApiTest.AgentsApi.Start
 import AgentsApiTest.AgentsApi.Table
 import AgentsApiTest.AgentsApi.View
 import AgentsApiTest.AgentsApiTest.Contract
@@ -26,6 +27,9 @@ imports the test modules and runs their checks:
 - `argumentsChecks`: a session's values as command arguments
   (`AgentsApi/Arguments.lean`), each read back as it was written, and a
   malformed list read as none;
+- `startRequestChecks`: the start request (`AgentsApi/Start.lean`), read
+  back as it was written, a typed `agent-start`'s arguments read as no
+  request, its default agent, and its refusals' words, `agent-start`'s;
 - `viewChecks`: the extension point `ConversationView`
   (`AgentsApi/View.lean`), a choice by name, a tool call's line count of
   ten unless a view names another (`outputLines`), and the reader's row
@@ -51,6 +55,7 @@ imports the test modules and runs their checks:
 /-- Every check of the test driver, in the order they run. -/
 def AgentsApiTest.checks : List AgentsApiTest.Check :=
   AgentsApiTest.protocolChecks ++ AgentsApiTest.agentsApiChecks ++ AgentsApiTest.argumentsChecks ++
+    AgentsApiTest.startRequestChecks ++
     AgentsApiTest.viewChecks ++
     AgentsApiTest.policyChecks ++
     AgentsApiTest.tableChecks ++
