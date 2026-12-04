@@ -320,6 +320,19 @@ mod tests {
     }
 
     #[test]
+    fn an_nfa_larger_than_the_limit_is_refused_with_vims_sentence() {
+        let parsed = Pattern::parse(r"\<foo\>").unwrap();
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let refusal = WordVm::new(&hir, 16)
+            .err()
+            .map(|refusal| refusal.reason().to_owned());
+        assert_eq!(
+            refusal.as_deref(),
+            Some("E363: pattern uses more memory than 'maxmempattern'")
+        );
+    }
+
+    #[test]
     fn a_skip_that_says_none_may_start_ends_the_walk() {
         let parsed = Pattern::parse(r"\<a").unwrap();
         let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
