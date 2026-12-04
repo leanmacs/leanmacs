@@ -70,7 +70,9 @@ The `version-control` package:
   the continuation of the push's prompt, and `vc-push-transient`, its
   leader suffix `P`, each transient's command the one `TransientApi.define`
   registers for `VersionControl.fetchTransient`, `pullTransient` and
-  `pushTransient` (`VersionControl/RemoteTransient.lean`); `vc-branch-checkout`,
+  `pushTransient` (`VersionControl/RemoteTransient.lean`), each defined
+  with its provider (`fetchProvider`, `pullProvider`, `pushProvider`) at
+  the point `TransientApi.Provider`; `vc-branch-checkout`,
   `vc-branch-create-checkout`, `vc-branch-create`, `vc-branch-rename`,
   `vc-branch-delete` and `vc-branch-set-upstream`, the branch transient's
   suffixes, with `vc-branch-pick`, which no key runs, the continuation of
@@ -78,7 +80,8 @@ The `version-control` package:
   continuation of the question a delete refused as not fully merged asks,
   and `vc-branch-transient`, the status buffer's leader suffix `b`, the
   command `TransientApi.define` registers for
-  `VersionControl.branchTransient` (`VersionControl/BranchTransient.lean`);
+  `VersionControl.branchTransient` (`VersionControl/BranchTransient.lean`),
+  defined with its provider (`branchProvider`);
   `vc-stash-both`, `vc-stash-index`, `vc-stash-worktree`, `vc-stash-apply`,
   `vc-stash-pop` and `vc-stash-drop`, the stash transient's suffixes, with
   `vc-stash-message`, which no key runs, the continuation of a save's
@@ -103,7 +106,11 @@ The `version-control` package:
   status and shows it (`VersionControl.readWork`), and `vc-status-recent`,
   which reads `HEAD`'s recent commits, the remotes and, with an upstream,
   the unpulled and unpushed commits for the status buffer's commit
-  sections (`VersionControl.recentReadWork`); `vc-status-apply`,
+  sections (`VersionControl.recentReadWork`); `vc-repository-read`, which
+  reads the head, the upstream, the branches and the remotes when the
+  fetch, pull, push or branch transient opens
+  (`VersionControl.repositoryReadWork`,
+  `VersionControl/RepositoryRead.lean`); `vc-status-apply`,
   which stages, unstages or discards and then starts a read
   (`VersionControl.applyWork`); `vc-status-fetch` and `vc-status-diff`,
   which read the two sides of a file the status buffer expands and diff
@@ -237,13 +244,13 @@ def package : Package :=
       commandWith fetchElsewhereName fetchElsewhereCommand
       commandWith fetchAllName fetchAllCommand
       commandWith fetchPickName fetchPickCommand
-      TransientApi.define fetchTransient
+      TransientApi.define fetchTransient (provider := some fetchProvider)
       commandWith pullUpstreamName pullUpstreamCommand
-      TransientApi.define pullTransient
+      TransientApi.define pullTransient (provider := some pullProvider)
       commandWith pushUpstreamName pushUpstreamCommand
       commandWith pushElsewhereName pushElsewhereCommand
       commandWith pushPickName pushPickCommand
-      TransientApi.define pushTransient
+      TransientApi.define pushTransient (provider := some pushProvider)
       commandWith branchCheckoutName branchCheckoutCommand
       commandWith branchCreateCheckoutName branchCreateCheckoutCommand
       commandWith branchCreateName branchCreateCommand
@@ -252,7 +259,7 @@ def package : Package :=
       commandWith branchSetUpstreamName branchSetUpstreamCommand
       commandWith branchPickName branchPickCommand
       commandWith deleteForceName deleteForceCommand
-      TransientApi.define branchTransient
+      TransientApi.define branchTransient (provider := some branchProvider)
       commandWith stashBothName stashBothCommand
       commandWith stashIndexName stashIndexCommand
       commandWith stashWorktreeName stashWorktreeCommand
@@ -277,6 +284,7 @@ def package : Package :=
       commandWith blameVisitName blameVisitCommand
       workJob readJob readWork
       workJob recentJob recentReadWork
+      workJob repositoryReadJob repositoryReadWork
       workJob applyJob applyWork (reported := true)
       workJob statusFetchJob statusFetchWork
       workJob statusDiffJob statusDiffWork

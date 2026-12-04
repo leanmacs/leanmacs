@@ -9,7 +9,8 @@ import EvilApi
 
 A package that registers a command under every name the interface
 declares, each written over the core's API alone: `insert-newline` breaks
-the line at the selections, `insert-tab` types a tab there, and `undo` and
+the line at the selections, `insert-tab` types a tab there and says it
+typed it (`retype`), as the interface asks, and `undo` and
 `redo` take one step of the buffer's history and place the selection the
 step hands back. A consumer's tests use it in place of any implementation,
 so they import no implementation package.
@@ -33,7 +34,9 @@ def fake : Package :=
   { name := "evil-fake"
     setup := do
       commandWith EvilApi.insertNewlineName fun call => call.target.insertLineBreak
-      commandWith EvilApi.insertTabName fun call => call.target.insertAtSelections "\t"
+      commandWith EvilApi.insertTabName fun call => do
+          call.target.insertAtSelections "\t"
+          retype call.target.window.id "\t"
       commandWith EvilApi.undoName (stepped BufferId.undo)
       commandWith EvilApi.redoName (stepped BufferId.redo) }
 

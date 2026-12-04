@@ -2246,21 +2246,40 @@ layers"):
   a mode's keymap cannot refuse a key the Vim state's tables bind.
 - **`transient-api`** (`packages/transient-api/`, an interface: keyword
   `editor-interface`) declares a transient as plain data at the point
-  `TransientApi.Transient`, a choice by name, the arguments codec
-  `TransientApi.Chosen`, the name `transient-open` and the setup operation
-  `TransientApi.define`, which a defining package runs. Its test library
+  `TransientApi.Transient`, a choice by name, the point
+  `TransientApi.Provider` of what computes a transient's rows when it
+  opens, a choice by name the transient names, the arguments codec
+  `TransientApi.Chosen`, the names `transient-open` and
+  `transient-recompute` (run by `TransientApi.recompute` when a provider's
+  read lands), the keys every transient reserves (`TransientApi.quitKeys`,
+  `saveKeys` and `helpKeys`), the `Transient` codec and the setup operation
+  `TransientApi.define`, which a defining package runs, with or without a
+  provider. Its test library
   publishes `TransientApiTest.fake`, which opens a transient with no float,
   `TransientApiTest.probe` and `TransientApiTest.contractChecks`; its test
   driver, `transient-api-test`, holds the fake to the contract and the
   contract's failure cases.
 - **`transient-menu`** (`packages/transient-menu/`, an implementation)
-  registers `transient-open` and the four commands the menu's keys run;
-  its entry module is `TransientMenu.EditorPackage`. Its test driver,
+  registers `transient-open`, `transient-recompute` and the six commands
+  the menu's keys run (`transient-save`, on the reserved save key
+  `C-x C-s`, and `transient-help`, on the reserved help key `?`, among
+  them), a value before the scene
+  (`transient-menu-stale`) that recomputes a menu whose recompute waited
+  on a prompt once the prompt has closed, and the codec of its remembered
+  values' store, `transient-menu-remembered`, kept per project
+  (`Store.keptAcrossRestart`), so the values a transient last ran with, or
+  saved as its default, survive a restart; and it reads both points, the
+  providers through `Transient.computeIn` and `refreshIn`. An option's or
+  a choice's prompt completes from its candidates through the core's
+  `prompt … (sources := [.given …])` (`lean/Editor/Api.lean`), so it
+  registers no source, command or extension for them; its entry module
+  is
+  `TransientMenu.EditorPackage`. Its test driver,
   `transient-menu-test`, holds the menu's text, the commands on the loop's
   driver and the contract over the package; its headless fixture
   `tests/headless/transient` drives a transient config defines through
   the interface. The default set requires it right before
-  `version-control`, so its five commands come after the shell's and before
+  `version-control`, so its seven commands come after the shell's and before
   `vc-status` in the `commands:` lines.
 - **`version-control`** requires `transient-api` and defines six
   transients through it: `vc-dispatch` ([version-control.md](version-control.md), "The
@@ -2281,7 +2300,9 @@ layers"):
   right after its suffixes and continuations (`vc-stash-both`,
   `vc-stash-index`, `vc-stash-worktree`, `vc-stash-apply`, `vc-stash-pop`,
   `vc-stash-drop`, `vc-stash-message`, `vc-stash-drop-confirm`), which
-  follow `vc-branch-transient`. Its
+  follow `vc-branch-transient`. The fetch, pull, push and branch
+  transients are defined with providers, whose refresh starts the job
+  `vc-repository-read`. Its
   headless fixtures `tests/headless/vc-dispatch` and `tests/headless/vc-push` have setups from its fixture
   support, `VersionControlTest.FixtureSupport`, which the fixture harness's
   root imports beside `workspace`'s.
@@ -4992,9 +5013,9 @@ points it registers at and reads, and the names it declares or reaches.
 | `working-set-api` | interface | none | none | none | declares `working-set-add` and `working-set-open` |
 | `working-set` | implementation | `working-set-api`, `vc-api`, `buffers-api` | `BuffersApi.Closing`, `FilesApi.Opened`, `FilesApi.Saved` | `FilesApi.Files`, `VcApi.Backend` | registers `working-set-api`'s names |
 | `shell` | implementation | `shell-api` | none | none | registers `shell-api`'s names and keeps its history |
-| `transient-api` | interface | none | none | none | declares the point `TransientApi.Transient` and `transient-open`, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
-| `transient-menu` | implementation | `transient-api` | none | `TransientApi.Transient` | registers `transient-api`'s name, `transient-open`, and the four commands the menu's keys run |
-| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
+| `transient-api` | interface | none | none | none | declares the points `TransientApi.Transient` and `TransientApi.Provider`, the names `transient-open` and `transient-recompute` (`TransientApi.recompute`), the reserved quit, save and help keys (`TransientApi.quitKeys`, `TransientApi.saveKeys`, `TransientApi.helpKeys`), the `Transient` codec, the arguments codec `TransientApi.Chosen` and the setup operation `TransientApi.define` |
+| `transient-menu` | implementation | `transient-api` | `Editor.BeforeScene` (`transient-menu-stale`) | `TransientApi.Transient`, `TransientApi.Provider` (through `Transient.computeIn` and `refreshIn`) | registers `transient-api`'s names, `transient-open` and `transient-recompute`, the six commands the menu's keys run (`transient-save` and `transient-help`, on `?`, among them) and the codec of its remembered values' store `transient-menu-remembered` (`Store.keptAcrossRestart`), kept per project |
+| `version-control` | implementation | `project-api`, `vc-api`, `buffers-api`, `transient-api`, `evil-api` | `VcApi.Backend`, `TransientApi.Transient` (`vc-dispatch`, `vc-commit-transient`, `vc-fetch-transient`, `vc-pull-transient`, `vc-push-transient`, `vc-branch-transient` and `vc-stash-transient`, through `TransientApi.define`), `TransientApi.Provider` (the fetch, pull, push and branch providers, through `TransientApi.define … (provider := …)`) | `BuffersApi.Buffers`, `FilesApi.Files`, `ProjectApi.Workspaces` | registers the `vc-…` commands and their twelve ex names, its jobs (`vc-repository-read` among them), and the gutter's jobs under the core's names; reaches `transient-open` through `TransientApi.define`; two packages, `version-control` and `version-control-gutter` |
 | `completion-api` | interface | none | none | none | declares the path style's name, `path` |
 | `completion` | implementation | `completion-api` | none | none | registers the styles `fuzzy`, `orderless` and `path` and the display `minibuffer` |
 | `mode-line` | implementation | none | none | none | registers the mode line's segments |
@@ -5034,7 +5055,7 @@ requires all four, so the gate covers them.
 | `agents-api` | interface | none | none | none | declares the project store `agents-table` (`AgentsApi.Table.store`) with the agent table's types and pure reducer, and the points `AgentsApi.Agent`, `AgentsApi.ConversationView` and `AgentsApi.PermissionPolicy`, each a choice by name (`AgentsApi.Agent.named`, `AgentsApi.ConversationView.named`, `AgentsApi.PermissionPolicy.named`, each an `Extension.named`; the policy's type admits only an offered option or "ask", and a theorem says so), the package service `agents` (`AgentsApi.serviceName`) with its vocabulary, its replies and their argument encoding (`AgentsApi/Arguments.lean`), the protocol's model and theorems, the service's fake, its contract and its fixture support |
 | `acp` | implementation | `agents-api`, `buffers-api` | `AgentsApi.Agent` (`claude-code`), `AgentsApi.ConversationView` (`default`), `AgentsApi.PermissionPolicy` (`default`, which asks), `BuffersApi.Closing` | `AgentsApi.Agent` (the session job, an `Extension.workJob`, and `agent-start`), `AgentsApi.ConversationView`, `AgentsApi.PermissionPolicy` (`agent-events`) | brings the service `agents` (`Package.services`) over its library `acp-service`, loaded when the editor starts; registers the session commands `agent-start`, `agent-prompt`, `agent-answer`, `agent-cancel` and `agent-stop`, the conversation's `agent-send-input` (its localleader's `s`), `agent-activate` (the mode's `activate`, which sends the input region or runs `agent-follow-call`), `agent-follow-call`, `agent-show-output`, `agent-next-turn` and `agent-previous-turn` (the mode's `next-item` and `previous-item`), `agent-next-code`, `agent-previous-code` and `agent-copy-code` (its localleader's `]`, `[` and `y`), the queue's `agent-queue` and `agent-queue-answer` and the agents list's `agent-list` and `agent-visit`, with ten ex names, the jobs `agent-session`, `agent-send`, `agent-audit` and `agent-stall`, the modes `agent-conversation`, `agent-permissions` and `agent-list`, and the codec of the project store `agents-table`; no package imports it |
 | `lsp-api` | interface | none | none | none | declares the point `LspApi.Server`, a choice by language (`LspApi.Server.named`, an `Extension.named`), the package service `lsp` (`LspApi.serviceName`) with its vocabulary (`complete` and `resolve` among it), the completion mapping (`LspApi/Completion.lean`), its replies and their argument encoding (`LspApi/Arguments.lean`), the protocol's model and theorems, the service's fake, its contract and its fixture support |
-| `lsp` | implementation | `lsp-api`, `buffers-api` (its linked test's `close-buffer` alone) | `LspApi.Server` (`lean`, `lake serve`), `Editor.Reconciler` (`lsp`), `Editor.BeforeScene` (`lsp`), `FilesApi.Saved` (`lsp`), `Editor.Vocabulary.Motion` (`diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error`, `diagnostic-previous-error`) | `LspApi.Server` (the session job, an `Extension.workJob`, and the reconciler's `Extension.values`) | brings the service `lsp` (`Package.services`) over its library `lsp-service`, loaded when the editor starts; registers the jobs `lsp-session`, `lsp-send` and `lsp-root`, the session job's commands `lsp-started` and `lsp-events`, `lsp-sessions` with its ex name, `diagnostic-show`, `lsp-float-close` with `<Escape>` in normal state, the minor mode `lsp-float`, the four motions' keys `] d`, `[ d`, `] e` and `[ e` (`bindMotion`), `diagnostics-list` with its ex name `diagnostics`, `diagnostics-visit`, the major mode `diagnostics-list`, the mode-line segments `diagnostics` and `language-server`, `lsp-hover` with `K` in normal state, the at-point source `lsp` (`defineAtPoint`, triggered by `.`) with its use in the mode `code` (`useAtPointIn`), the completion source `lsp` (`defineSource`) and its job `lsp-complete` (`workJob` over `Completion.handing`); keeps the unscoped stores `lsp-sessions`, `lsp-echo`, `lsp-float`, `lsp-diagnostics-list`, `lsp-hover` and `lsp-completion`, the buffer values `lsp-session` and `lsp-diagnostics`, and each followed buffer's layer of owner `lsp`; no package imports it |
+| `lsp` | implementation | `lsp-api`, `buffers-api` (its linked test's `close-buffer` alone) | `LspApi.Server` (`lean`, `lake serve`), `Editor.Reconciler` (`lsp`), `Editor.BeforeScene` (`lsp`), `FilesApi.Saved` (`lsp`), `Editor.Vocabulary.Motion` (`diagnostic-next`, `diagnostic-previous`, `diagnostic-next-error`, `diagnostic-previous-error`) | `LspApi.Server` (the session job, an `Extension.workJob`, and the reconciler's `Extension.values`) | brings the service `lsp` (`Package.services`) over its library `lsp-service`, loaded when the editor starts; registers the jobs `lsp-session`, `lsp-send` and `lsp-root`, the session job's commands `lsp-started` and `lsp-events`, `lsp-sessions` with its ex name, `lsp-restart` with its ex name, `diagnostic-show`, `lsp-float-close` with `<Escape>` in normal state, the minor mode `lsp-float`, the four motions' keys `] d`, `[ d`, `] e` and `[ e` (`bindMotion`), `diagnostics-list` with its ex name `diagnostics`, `diagnostics-visit`, the major mode `diagnostics-list`, the mode-line segments `diagnostics` and `language-server`, `lsp-hover` with `K` in normal state, the at-point source `lsp` (`defineAtPoint`, triggered by `.`) with its use in the mode `code` (`useAtPointIn`), the completion source `lsp` (`defineSource`) and its job `lsp-complete` (`workJob` over `Completion.handing`); keeps the unscoped stores `lsp-sessions`, `lsp-echo`, `lsp-float`, `lsp-diagnostics-list`, `lsp-hover` and `lsp-completion`, the buffer values `lsp-session` and `lsp-diagnostics`, and each followed buffer's layer of owner `lsp`; no package imports it |
 
 This table and the one above are held to the tree
 ([structure.md](../../.agents/rules/structure.md), "Module map"): a change

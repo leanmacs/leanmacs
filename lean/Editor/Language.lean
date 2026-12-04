@@ -34,10 +34,17 @@ entries (`Language.forPath`); config only supplies entries.
   resolution is applied to the language's tree only.
 - **`indentUnit`** is one level of indentation: a number of spaces, or a
   tab (`Editor/Language/IndentUnit.lean`, its own module so the state
-  requests can name it). An entry that says none has four spaces
-  (`Language.IndentUnit.default`). `=` and the commands that open a line
-  read it (`Editor/Indent.lean`), through `Target.indentUnit`, which asks
-  the loop (`indentUnitOf`, `Editor/Api.lean`).
+  requests can name it). `=`, `>`/`<`, the commands that open a line and
+  `TAB` read it (`Editor/Indent.lean`).
+- **`tabWidth`** is the columns a tab character reaches to, which layout
+  draws a tab at and evil's fill and shift count it as.
+- Each is optional: an entry that leaves one out (`none`) takes config's
+  default (`defaultIndentUnit`, `defaultTabWidth`, `Editor/Setup.lean`), or
+  the shipped default, two spaces and a tab width of 2, and a buffer's own
+  setting beats the entry's (`Language.Indentation.resolve`,
+  `Editor/Language/IndentUnit.lean`). Commands read the resolved pair
+  through `Target.indentation` (`Editor/Api.lean`), which asks the loop
+  (`indentationOf`).
 
 ## The shipped table
 
@@ -45,7 +52,9 @@ entries (`Language.forPath`); config only supplies entries.
 spaces), `markdown` (`*.md`, two spaces), `toml` (`*.toml` and
 `Cargo.lock`, two spaces) and `lean` (`*.lean`, `lakefile.lean` included, two
 spaces), each parsed with the grammar of its name and that grammar's shipped
-queries. Each is a named definition, so config can write
+queries. Each states its unit, so a change to the shipped default changes
+none of them; none sets a tab width, so each takes config's default, or the
+shipped 2. Each is a named definition, so config can write
 `{ Language.rust with … }`.
 
 `toml` maps one capture: its grammar's highlights capture booleans as
@@ -107,7 +116,8 @@ called `code`, which is then the one found, as for any compiled mode.
 ## What an entry cannot mean
 
 `problems` names the patterns no file name can be meant by: an empty one,
-and one that holds `/`, which a base name never does.
+and one that holds `/`, which a base name never does; and a tab width of 0,
+which no tab can be drawn at.
 
 ## Where an addition goes
 
@@ -116,6 +126,7 @@ and one that holds `/`, which a base name never does.
 | A shipped language | A named definition here, and in `shipped` |
 | Something more a language says of how its text is parsed or drawn | A field of `Mode.SyntaxTree` (`Editor/Mode.lean`), which a language holds |
 | Something more a language says of how it is edited | A field of `Language`, read by its consumer |
+| Something more a language says of its indentation | A field of `Language.Indentation` and of its `Override` (`Editor/Language/IndentUnit.lean`), resolved by `resolve`, and an optional field here, carried by `override` |
 | Something the `code` mode does for every language | `codeMode`, reading what it needs from the buffer's language |
 | A new kind of pattern | A variant of `Language.Pattern`, its pass in `forPath`, and its case in `problems` |
 | A grammar loaded at run time | A declaration in config (`defineGrammar`, `Editor/Language/Grammar.lean`), named by an entry's `syntaxTree.grammar`; nothing here |
@@ -144,32 +155,37 @@ structure Language where
   /-- How its text is parsed and drawn: a grammar, and the same optional
   query and capture overrides a mode takes. -/
   syntaxTree : Mode.SyntaxTree
-  /-- One level of its indentation (`Editor/Language/IndentUnit.lean`). -/
-  indentUnit : Language.IndentUnit := Language.IndentUnit.default
+  /-- One level of its indentation (`Editor/Language/IndentUnit.lean`), or
+  `none` to take config's default, or the shipped one. -/
+  indentUnit : Option Language.IndentUnit := none
+  /-- The columns a tab character reaches to, or `none` to take config's
+  default, or the shipped one. -/
+  tabWidth : Option Nat := none
   deriving DecidableEq, Repr
 
 namespace Language
 
 /-- Rust: `*.rs`, the grammar `rust`, four spaces. -/
 def rust : Language :=
-  { name := "rust", patterns := [.extension "rs"], syntaxTree := { grammar := "rust" } }
+  { name := "rust", patterns := [.extension "rs"], syntaxTree := { grammar := "rust" }
+    indentUnit := some (.spaces 4) }
 
 /-- JSON: `*.json`, the grammar `json`, two spaces. -/
 def json : Language :=
   { name := "json", patterns := [.extension "json"], syntaxTree := { grammar := "json" }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- Markdown: `*.md`, the grammar `markdown`, two spaces. -/
 def markdown : Language :=
   { name := "markdown", patterns := [.extension "md"], syntaxTree := { grammar := "markdown" }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- TOML: `*.toml` and `Cargo.lock`, the grammar `toml`, two spaces; its
 booleans drawn as constants. -/
 def toml : Language :=
   { name := "toml", patterns := [.extension "toml", .name "Cargo.lock"]
     syntaxTree := { grammar := "toml", captures := [("boolean", some ⟨"syntax.constant"⟩)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
 
 /-- Lean: `*.lean` (`lakefile.lean` included), the grammar `lean`, two
 spaces; its booleans drawn as constants, its characters as strings, its
@@ -182,7 +198,12 @@ def lean : Language :=
         captures :=
           [("boolean", some ⟨"syntax.constant"⟩), ("character", some ⟨"syntax.string"⟩),
             ("namespace", some ⟨"syntax.module"⟩), ("variable", none)] }
-    indentUnit := .spaces 2 }
+    indentUnit := some (.spaces 2) }
+
+/-- What `language`'s entry says of a buffer's indentation, for
+`Language.Indentation.resolve`. -/
+def override (language : Language) : Language.Indentation.Override :=
+  { unit := language.indentUnit, tabWidth := language.tabWidth }
 
 /-- The languages that ship, in their order. -/
 def shipped : Array Language :=
@@ -241,16 +262,18 @@ def forPath (table : List Language) (path : System.FilePath) : Option Language :
   (table.find? fun language => language.patterns.any (·.namesFile base)) <|>
       table.find? fun language => language.patterns.any (·.extends base)
 
-/-- What is wrong with `language`'s patterns, each as a sentence: an empty
-one, and one that holds `/`, which no base name does. -/
+/-- What is wrong with `language`, each as a sentence: a pattern that is
+empty or holds `/`, which no base name does, and a tab width of 0. -/
 def problems (language : Language) : List String :=
-  language.patterns.filterMap fun pattern =>
-    let (kind, text) :=
-      match pattern with
-      | .name fileName => ("file name", fileName)
-      | .extension wanted => ("extension", wanted)
-    if text.isEmpty then some s!"its {kind} pattern is empty"
-    else if text.contains '/' then some s!"its {kind} pattern `{text}` holds `/`" else none
+  let width := if language.tabWidth == some 0 then ["its tab width is 0"] else []
+  (language.patterns.filterMap fun pattern =>
+      let (kind, text) :=
+        match pattern with
+        | .name fileName => ("file name", fileName)
+        | .extension wanted => ("extension", wanted)
+      if text.isEmpty then some s!"its {kind} pattern is empty"
+      else if text.contains '/' then some s!"its {kind} pattern `{text}` holds `/`" else none) ++
+    width
 
 end Language
 

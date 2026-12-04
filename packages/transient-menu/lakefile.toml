@@ -5,8 +5,10 @@
 # docs/design/keymaps-and-modes.md, "Transients (built)"). It registers
 # `transient-open`, which draws a transient's menu in a float docked across
 # the bottom of the frame, takes the float's keys through the core's key
-# capture, keeps the values chosen for the session and runs the suffixes,
-# and the four commands the menu's keys run. The gate's package steps build,
+# capture, keeps the values chosen per project, across a restart, and runs
+# the suffixes, `transient-recompute`, which redraws the menu open when its
+# provider's read lands, the six commands the menu's keys run, and a value before the
+# scene that runs a recompute held under a prompt once the prompt closes. The gate's package steps build,
 # test, lint, format-check and run it headless through the fixture set,
 # which requires the default set (tools/package-set.sh), and review holds
 # what it imports of the core to the rule in `.agents/rules/structure.md`.

@@ -287,6 +287,10 @@ structure Area where
   fold changes which rows there are (`Editor/Display.lean`, "Folds"). None
   by default. -/
   folds : Array Fold := #[]
+  /-- The columns a tab of the view's text reaches to (`View.tabWidth`):
+  asked with by every question, since it changes where rows wrap and where
+  a column is. The display's default, 8, by default. -/
+  tabWidth : Nat := 8
   deriving DecidableEq, Repr
 
 namespace Area
@@ -299,21 +303,24 @@ is the one definition that says which height a view's rows are asked with
 state's (`EditorState.bottomRow`), and so is the padding
 (`EditorState.paddingOf`). -/
 def ofRect (snapshot : SnapshotId) (rect : Rect) (bottom : Nat) (padding : Padding := {})
-    (blocks : Array Block := #[]) (folds : Array Fold := #[]) : Area :=
-  { snapshot, width := rect.width, height := rect.height - bottom, padding, blocks, folds }
+    (blocks : Array Block := #[]) (folds : Array Fold := #[]) (tabWidth : Nat := 8) : Area :=
+  { snapshot, width := rect.width, height := rect.height - bottom, padding, blocks, folds,
+    tabWidth }
 
 /-- The rows the view shows from `anchor`, its blocks counted among them. -/
 def rows (area : Area) (anchor : Nat) : DisplayM (Array Display.Row) :=
   Display.rowsShown
     { snapshot := area.snapshot, width := area.width, height := area.height, anchor
-      padding := area.padding, blocks := area.blocks, folds := area.folds }
+      padding := area.padding, blocks := area.blocks, folds := area.folds
+      tabWidth := area.tabWidth }
 
 /-- Where `position` is drawn in the view when it shows from `anchor`
 (`Display.spotOf`), its blocks counted above it. -/
 def spot (area : Area) (anchor position : Nat) : DisplayM (Option Display.Spot) :=
   Display.spotOf
     { snapshot := area.snapshot, width := area.width, height := area.height, anchor
-      padding := area.padding, position, blocks := area.blocks, folds := area.folds }
+      padding := area.padding, position, blocks := area.blocks, folds := area.folds
+      tabWidth := area.tabWidth }
 
 /-- The position at the point `(x, y)` of the view when it shows from
 `anchor` (`Display.positionAt`), its blocks and folds counted: the point in
@@ -322,7 +329,8 @@ answers one. The loop resolves a pointer press with it (`Loop.hitAt`). -/
 def positionAt (area : Area) (anchor x y : Nat) : DisplayM Nat :=
   Display.positionAt
     { snapshot := area.snapshot, width := area.width, height := area.height, anchor
-      padding := area.padding, x, y, blocks := area.blocks, folds := area.folds }
+      padding := area.padding, x, y, blocks := area.blocks, folds := area.folds
+      tabWidth := area.tabWidth }
 
 /-- Where the row that holds `position` starts; `position` itself in a view
 that shows no row. -/
@@ -340,7 +348,8 @@ def away (area : Area) (position : Nat) (lines : Int) : DisplayM Nat := do
         Display.linesFrom
             { snapshot := area.snapshot, width := area.width, across := area.padding.across,
               gutter := area.padding.gutter
-              position, lines, goal := some 0, folds := area.folds }).position
+              position, lines, goal := some 0, folds := area.folds
+              tabWidth := area.tabWidth }).position
 
 /-- A position of the row `lines` rows above the one that holds `position`,
 as an anchor; the text's first row when there are fewer above. -/
@@ -554,7 +563,7 @@ def pull (area : Area) (margin : Nat) (shown : Array Display.Row) (head : Nat) :
     Display.linesFrom
       { snapshot := area.snapshot, width := area.width, across := area.padding.across,
         gutter := area.padding.gutter
-        position, lines := 0, goal, folds := area.folds }
+        position, lines := 0, goal, folds := area.folds, tabWidth := area.tabWidth }
   let x ← move head none
   return some (← move target.start (some x.goal)).position
 

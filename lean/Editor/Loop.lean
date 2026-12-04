@@ -2234,11 +2234,12 @@ its snapshot; any other is given a new one. A view's cursor is the one the
 scheme reports of it, in the scheme's state after the last key
 (`InputScheme.report`). Its status line is the fields of `modeLine` for its
 window, read as `contextOf` reads it, and the prompt's label for the
-minibuffer's view (`statusOf`). It is not refused: a view whose buffer's
+minibuffer's view (`statusOf`). Its tab width is its buffer's indentation's
+under `registered` (`Loop.Registered.indentationOfBuffer`). It is not refused: a view whose buffer's
 text refuses, because it was released, is left out, with nothing taken for
 it, and the first such refusal is handed back. -/
-def views (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) :
-    TextM (Array View × Array Shown × Option TextError) := do
+def views (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard)
+    (registered : Loop.Registered := {}) : TextM (Array View × Array Shown × Option TextError) := do
   let state := loop.state
   let mut shown : Array Shown := #[]
   let mut views : Array View := #[]
@@ -2276,7 +2277,8 @@ def views (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) :
           { id, rect, snapshot, scroll := target.window.scroll,
             selections := #[target.window.selection]
             cursor := report.cursor, decorations := #[], status, statusFace
-            padding := state.paddingOf id, blocks, folds }
+            padding := state.paddingOf id, blocks, folds
+            tabWidth := (registered.indentationOfBuffer target.buffer).tabWidth }
   return (views, shown, refusal)
 
 /-- The face the matches of the last search are drawn in. -/
@@ -2775,7 +2777,9 @@ def follow (margin : Nat) (bottom : Nat) (view : View) : EditorM Unit := do
     return
   let text := view.scroll.text
   let .anchor anchor ← text.marker view.scroll | throw .noSuchMarker
-  let area := Scroll.Area.ofRect view.snapshot view.rect bottom view.padding view.blocks view.folds
+  let area :=
+    Scroll.Area.ofRect view.snapshot view.rect bottom view.padding view.blocks view.folds
+      view.tabWidth
   let shown ← area.rows anchor.offset
   if shown.isEmpty then
     return
@@ -2885,7 +2889,7 @@ def spotIn (state : EditorState) (views : Array View) (view : ViewId) (marker : 
         let .anchor scroll ← shown.scroll.text.marker shown.scroll | throw .noSuchMarker
         let area :=
           Scroll.Area.ofRect shown.snapshot shown.rect (state.bottomRow view) shown.padding
-            shown.blocks shown.folds
+            shown.blocks shown.folds shown.tabWidth
         area.spot scroll.offset anchor.offset
   return (answer : Except TextError (Option Display.Spot)).toOption.join
 
@@ -3221,7 +3225,7 @@ def viewedBy (state : EditorState) (views : Array View) :
       let placed ← view.snapshot.excerpts
       let area :=
         Scroll.Area.ofRect view.snapshot view.rect (state.bottomRow view.id) view.padding
-          view.blocks view.folds
+          view.blocks view.folds view.tabWidth
       return ExcerptView.shown placed (← area.rows anchor.offset)
     let .ok indices ← (observing asked : EditorM (Except TextError (Array Nat))) | continue
     let id := target.window.buffer
@@ -3264,7 +3268,7 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
     (layout : Option Layout := none) (tabBar : Option TabBar.Shown := none)
     (matching : Completion.Matching := .unregistered) (inlineMatches : Nat := Loop.inlineMatches)
     (displaying : Completion.Displaying := .unregistered) (now : Nat := 0)
-    (keyHints : Array KeyHint := #[]) (generation : Nat := 0)
+    (keyHints : Array KeyHint := #[]) (generation : Nat := 0) (registered : Loop.Registered := {})
     (atPointPlacement : Option Completion.Placement := none)
     (atPointDocumentation : Option Bool := none) : EditorM (Loop scheme) := do
   let (state, unrecorded) ← loop.state.recordHistories loop.sessions
@@ -3316,7 +3320,7 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
       tabBarShown := tabBar.getD state.tabBarShown
       atPointPlacement := atPointPlacement.getD state.atPointPlacement
       atPointDocumentation := atPointDocumentation.getD state.atPointDocumentation }
-  let (views, shown, unshown) ← ({ loop with state } : Loop scheme).views modeLine
+  let (views, shown, unshown) ← ({ loop with state } : Loop scheme).views modeLine registered
   -- Each view follows its cursor before the scene names its anchor: the
   -- snapshots the questions of layout need were taken just above. Each is
   -- asked with its height less its bottom row. The floats follow once they
@@ -4403,8 +4407,9 @@ def publishHinted (keys : Keys scheme) (loop : Loop scheme) :
   let published ←
     hinted.publish keys.modeLine keys.padding keys.layout keys.tabBar keys.matching
         keys.inlineMatches keys.displaying keys.now (keyHints := hinted.shownHints keys)
-        (generation := keys.registered.generation) (atPointPlacement := keys.atPointPlacement)
-        (atPointDocumentation := keys.atPointDocumentation)
+        (generation := keys.registered.generation) (registered := keys.registered)
+        (atPointPlacement := keys.atPointPlacement) (atPointDocumentation :=
+        keys.atPointDocumentation)
   return (published, change)
 
 /-- `stepped`, a step whose scene is not yet published, once the packages'
@@ -4607,7 +4612,8 @@ from its scroll anchor, as the follow asks. None when the state has no
 rectangle or no window for `view`, when the point is in the view's bottom
 row, its status row, when the last scene named no snapshot of its text, and
 when the anchor's marker or the display refuses. -/
-def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) : EditorM (Option Nat) := do
+def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) (registered : Loop.Registered := {}) :
+    EditorM (Option Nat) := do
   let state := loop.state
   let some (_, rect) := state.rects.find? (·.1 == view) | return none
   let some target := state.target? view | return none
@@ -4623,6 +4629,7 @@ def hitAt (loop : Loop scheme) (view : ViewId) (x y : Nat) : EditorM (Option Nat
         let folds ← state.viewFolds view
         let area :=
           Scroll.Area.ofRect shown.snapshot rect bottom (state.paddingOf view) blocks folds
+            (registered.indentationOfBuffer target.buffer).tabWidth
         area.positionAt anchor.offset (x - rect.x) (y - rect.y)
   return (answer : Except TextError Nat).toOption
 
@@ -4682,7 +4689,7 @@ def pointed (keys : Keys scheme) (loop : Loop scheme) (pointer : Pointer) :
         (loop.state.captureFor? loop.state.frame.focused).isSome then
     return ← unchanged
   let some view := loop.state.windowAt? x y | unchanged
-  let some position ← loop.hitAt view x y | unchanged
+  let some position ← loop.hitAt view x y keys.registered | unchanged
   (← loop.schemeKey keys key view (some position)).published keys
 
 /-- Handles `event` and publishes a scene of the state after it, and says

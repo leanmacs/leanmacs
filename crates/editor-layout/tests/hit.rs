@@ -98,6 +98,7 @@ fn a_point_on_the_first_row_after_a_fold_answers_the_character_drawn_there() {
     let around = Around {
         blocks: &[],
         folds: &folds,
+        ..Around::default()
     };
     let mut layout = layout_at(1.0);
     let mut at = |x, y| {
@@ -131,6 +132,7 @@ fn a_point_on_a_block_left_of_a_row_or_in_a_view_shorter_than_a_row() {
     let around = Around {
         blocks: &blocks,
         folds: &[],
+        ..Around::default()
     };
     let mut layout = layout_at(1.0);
     let padding = Padding {
@@ -207,7 +209,11 @@ fn round_trip(layout: &mut Layout<CellShaper>, text: &TextRef, rows: u32) {
             + 2.0 * layout.padding_pixels(padding.down)
             + layout.padding_pixels(padding.top);
         for blocks in [&blocks[..0], &blocks[..]] {
-            let around = Around { blocks, folds: &[] };
+            let around = Around {
+                blocks,
+                folds: &[],
+                ..Around::default()
+            };
             for anchor in [0, 4, 13] {
                 let mut shown = 0;
                 for position in (0..=size).filter(|&p| text.snapshot.is_char_boundary(p)) {

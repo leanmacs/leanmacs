@@ -50,11 +50,14 @@ side (`Lsp/Session.lean`) calls and the model tests hold
   most 3 times in a row" read with the first run counted. Why is said once,
   by the end that stops it (`Outcome.stop`): no run follows a stop, and an
   end that reaches a stopped session is ignored.
-- **A stopped session stays stopped**: it keeps its documents, sends
-  nothing, and never says its reason again. Closing its last buffer drops
-  it.
+- **A stopped session stays stopped** until `lsp-restart`: it keeps its
+  documents, sends nothing, and never says its reason again. Closing its
+  last buffer drops it.
 - **An end while `ending`**, of any kind, drops the record, or starts a
   fresh run, with a crash count of 0, for the buffers attached since.
+- **By hand**: `lsp-restart` makes a new run of any session
+  (`restartAsked`), its crash count 0, a stopped one included; the keyed
+  start ends the old run's job, and its child with it.
 
 ## Closing
 
@@ -298,6 +301,12 @@ def restarted (record : Record) : Record × Array Nat :=
           { document with
             version := 0, revision := 0, sent := #[] } },
     record.snapshots)
+
+/-- `record` as a new run asked for by `lsp-restart`, whatever its phase:
+`restarted`, its crash count 0; and the snapshots to release. -/
+def restartAsked (record : Record) : Record × Array Nat :=
+  let (fresh, released) := record.restarted
+  ({ fresh with crashes := 0 }, released)
 
 /-- What the end `ending` of the run `run` comes to (the module docs):
 `record` after it, the outcome, and the snapshots to release. -/

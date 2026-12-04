@@ -1777,9 +1777,31 @@ transient:
 | | Push to | `u` | `vc-push-upstream` | Pushes the branch to its upstream |
 | | | `e` | `vc-push-elsewhere` | Asks `Push to: `, each remote-tracking branch and the branch on each remote lacking it as candidates, and pushes to the remote and branch picked |
 
+- **Opening one reads the repository.** Each transient has a provider
+  (`fetchProvider`, `pullProvider`, `pushProvider`; `TransientApi.Provider`,
+  [keymaps-and-modes.md](keymaps-and-modes.md), "Computed when it opens"),
+  so it opens from any buffer of the repository, whether or not its status
+  buffer was ever opened. It opens at once on the record as it is, and the
+  provider's refresh starts the repository read, `vc-repository-read`
+  (`VersionControl/RepositoryRead.lean`), keyed by the workspace, which
+  asks `status` and `branches`, the requests the status read and the recent
+  read make. What it comes to: a record whose generation moved since it
+  started (a status read landed) drops it; a refusal is said as the
+  transient's, `vc-push-transient: <describe>`, and writes nothing, but one
+  whose git could not run at all says nothing, the suffix pressed then
+  saying why; otherwise it writes the local branches and the remotes, and
+  the head and the upstream only while the workspace has no kept status
+  buffer, so it never changes what a status buffer draws, and the record
+  is written with no generation moved. Then it recomputes the transient,
+  which redraws it if it is still open. `u` is described by the upstream:
+  its remote (`origin`) in Fetch, its name (`origin/main`) in Pull and
+  Push, `upstream` while there is none (`fetchProvided`, `pullProvided`,
+  `pushProvided`). A suffix pressed before the read lands acts on the
+  record as it is.
 - **Each command is gated** as `vc-status` is, and reads the workspace's
-  status record: the upstream the last status read read, the head, and the
-  remotes the last recent read read. With no upstream, the upstream
+  status record: the upstream the last status read or repository read
+  read, the head, and the remotes the last recent read or repository read
+  read. With no upstream, the upstream
   suffixes say so (`vc-push-upstream` points at push elsewhere with
   `--set-upstream`), with a local upstream `vc-fetch-upstream` says it is
   not on a remote, and with no remote the elsewhere suffixes say so; none
@@ -1818,7 +1840,8 @@ transient:
 Pinned by `VersionControlTest.remoteTransientChecks` on the status
 buffer's driver with `transient-api`'s fake, its git the job model's and
 the world after a push the model's own (`Process.Script.after`): the
-localleader `P` opening the push transient with no git run, push to
+localleader `P` opening the push transient with only the repository read
+run, push to
 upstream reading the branch and its upstream and pushing `main` to `main`
 of `origin`, said, after which the Unpushed section is gone and the head
 line reads ahead 0; `--force-with-lease` and `--set-upstream` sent when
@@ -1827,7 +1850,14 @@ remotes, and the configured remote where the upstream's name would
 mislead (origin's `team/main` beside a remote `origin/team`, and a local
 branch named `origin/topic`, which is on no remote); `F`'s pull with and without `--rebase`; the prompts and their
 candidates, the refusals with no upstream, and a second fetch replacing
-the first; by `VersionControlTest.remoteJobChecks` (a refused push's
+the first; a push transient opened from a file buffer whose status buffer
+was never opened describing `u` as `upstream`, then `origin/main` once the
+read lands, and pushing; by `VersionControlTest.repositoryReadChecks` (what
+the repository read writes with and without a kept status buffer, an older
+generation dropped, a refusal said or, when git could not run, not, and
+the push and branch transients opened from a buffer with no workspace as
+declared, with no read, no git and nothing said);
+by `VersionControlTest.remoteJobChecks` (a refused push's
 output buffer and echo, a second refusal replacing its text, none for a
 success, a pull refused after its fetch moved `origin/main` reading the
 status buffer again, a run that could not start said alone and reading
@@ -1839,7 +1869,8 @@ fixture support (pinned by `fixtureSupportChecks`), shows the same from
 the status buffer of a branch one commit ahead of its upstream, its
 `expected` made by the CLI over real git with a bare repository beside it:
 `SPC m P`, run from the binding search, opens the push transient's float,
-and `u` pushes, said, after which the head line reads ahead 0 and the
+which redraws with `u` described `origin/main` once the repository read
+lands, and `u` pushes, said, after which the head line reads ahead 0 and the
 Unpushed section is gone. The repository has commits, so its file is
 opened through a link to it: git's finder names the root with links
 resolved, the file's path is not under it, and the gutter, whose watch a
@@ -1861,10 +1892,16 @@ transient:
 | | `k` | `vc-branch-delete` | Asks `Delete branch: `, then `Delete branch <b>? (y or n) `, and deletes it |
 | Configure | `u` | `vc-branch-set-upstream` | Asks `Set upstream of <b> to: `, then sets the checked-out branch's upstream |
 
+- **Opening it reads the repository**, as the fetch, pull and push
+  transients do (`branchProvider`, the repository read): opened from a file
+  buffer whose status buffer was never opened, its prompts offer the
+  repository's branches once the read lands, and its group Configure is
+  titled `Configure <branch>` on a branch, `Configure` when detached, as
+  magit heads it (`branchProvided`).
 - **Each command is gated** as the fetch, pull and push transients' are,
   and reads the workspace's status record: the head the last status read
-  read, and the local branches and remotes the last recent read read, one
-  `branches` request. Every prompt and the first delete question continue
+  or repository read read, and the local branches and remotes the last
+  recent read or repository read read, one `branches` request. Every prompt and the first delete question continue
   with one command, `vc-branch-pick`, whose arguments after the answer name
   the step, so answers are read in one place; an empty answer says
   `<command>: nothing picked` and starts nothing.
@@ -1909,7 +1946,11 @@ transient:
 Pinned by `VersionControlTest.branchTransientChecks` on the status
 buffer's driver with `transient-api`'s fake, its git the job model's and
 the world after each write the model's own (`Process.Script.after`): the
-localleader `b` opening the transient with no git run; checkout of `topic`
+localleader `b` opening the transient with only the repository read run;
+opened from a file buffer whose status buffer was never opened, its
+Configure group naming `main` once the read lands and checkout offering
+exactly `side`, `topic` and `origin/feature`, with no status buffer made;
+checkout of `topic`
 moving the head line from `on main` to `on topic`; checkout offering
 exactly `side`, `topic` and `origin/feature`, the last narrowed to by
 typing, put in the prompt and accepted, sending `switch --track -c

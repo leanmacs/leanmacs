@@ -104,7 +104,7 @@ def evilReplaceChecks : List Check :=
           replaced "a|bc" "R x RET y <Escape>" == some ("ax\n|y", "normal") &&
             replaced "a|bc" "R x RET <Backspace>" == some ("ax|\nc", "replace") },
     { name :=
-        "the store follows the edits insert state's keys make in a replace session: <Backspace> after a RET or a TAB put in before cells the session overwrote only moves back over it, never deleting the line break or the tab, and the cells after it are given back where they moved to"
+        "the store follows the edits insert state's keys make in a replace session: <Backspace> after a RET or a TAB put in before cells the session overwrote only moves back over it, never deleting the line break or the spaces TAB put in under the kit's four-space unit, and the cells after it are given back where they moved to"
       run :=
         pure <|
           replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> RET <Backspace>" ==
@@ -115,9 +115,13 @@ def evilReplaceChecks : List Check :=
                 "R x y z <ArrowLeft> <ArrowLeft> RET <ArrowRight> <ArrowRight> <Backspace>" ==
               some ("x\ny|c", "replace") &&
             replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace>" ==
-              some ("x|\tyz", "replace") &&
-            replaced "|abc" "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace> <Backspace>" ==
-              some ("|a\tyz", "replace") },
+              some ("x  | yz", "replace") &&
+            replaced "|abc"
+                "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace> <Backspace> <Backspace>" ==
+              some ("x|   yz", "replace") &&
+            replaced "|abc"
+                "R x y z <ArrowLeft> <ArrowLeft> TAB <Backspace> <Backspace> <Backspace> <Backspace>" ==
+              some ("|a   yz", "replace") },
     { name :=
         "a cell C-w deleted in a replace session is not given back: <Backspace> over a character typed where the deleted word was deletes it"
       run :=

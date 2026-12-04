@@ -4,8 +4,10 @@
 # implements it, and every package that defines a transient, the
 # `version-control` package's `vc-dispatch` the first. It declares the
 # extension point a transient is registered at (`TransientApi.Transient`, a
-# choice by name), the arguments codec a suffix decodes its call with
-# (`TransientApi.Chosen`), the name it reaches (`transient-open`) and
+# choice by name), the point of the part computed when it opens
+# (`TransientApi.Provider`, a choice by name the transient names), the
+# arguments codec a suffix decodes its call with (`TransientApi.Chosen`),
+# the names it reaches (`transient-open`, `transient-recompute`) and
 # `TransientApi.define`, the setup operation a defining package runs, and
 # registers no behaviour.
 #

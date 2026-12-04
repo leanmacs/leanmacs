@@ -16,6 +16,7 @@ import VersionControlTest.VersionControl.Plumbing
 import VersionControlTest.VersionControl.Porcelain
 import VersionControlTest.VersionControl.Remote
 import VersionControlTest.VersionControl.RemoteTransient
+import VersionControlTest.VersionControl.RepositoryRead
 import VersionControlTest.VersionControl.Review
 import VersionControlTest.VersionControl.ReviewHunks
 import VersionControlTest.VersionControl.Show
@@ -214,7 +215,10 @@ the core's list).
 - `remoteTransientChecks`: the fetch, pull and push transients
   (`VersionControl/RemoteTransient.lean`), on that driver, its git the
   job model's and the world after a push the model's: the localleader `P`,
-  `f` and `F` opening them with no git run, push to upstream sending the
+  `f` and `F` opening them with only the repository read run, the push
+  transient opened from a file buffer describing `u` as the upstream once
+  the read lands and pushing, `u` as each provider computes it, push to
+  upstream sending the
   push and the Unpushed section gone after it, `--force-with-lease` and
   `--set-upstream` sent when toggled, fetch from upstream fetching its
   remote alone, the configured one where the upstream's name would
@@ -222,6 +226,15 @@ the core's list).
   push elsewhere's candidates and an answer naming no remote, the
   refusals with no upstream, a second fetch replacing the first, and the
   pure helpers;
+- `repositoryReadChecks`: the repository read
+  (`VersionControl/RepositoryRead.lean`), on that driver: from a file
+  buffer, the head, the upstream, the branches and the remotes written and
+  the transient recomputed, with no status buffer made; with a kept status
+  buffer, the branches and remotes alone; a read of an older generation
+  dropped; a refusal said as the transient's and writing nothing, git
+  that could not run said nothing; and from a buffer with no workspace,
+  the push and branch transients opening as declared with no read, no git
+  and nothing said;
 - `branchJobChecks`: the branch job (`VersionControl/Branch.lean`), on
   that driver, started by a command of the checks' own: its order's
   arguments for each branch write, a success said and the status read
@@ -232,7 +245,9 @@ the core's list).
 - `branchTransientChecks`: the branch transient
   (`VersionControl/BranchTransient.lean`), on that driver, its git the job
   model's and the world after each write the model's: the localleader `b`
-  opening it with no git run; checkout of a local branch moving the head
+  opening it with only the repository read run; opened from a file buffer,
+  its group Configure naming the branch once the read lands and checkout
+  offering the repository's branches, with no status buffer made; checkout of a local branch moving the head
   line, and of a remote-only branch picked through completion, narrowed
   and put in the prompt, as a new branch tracking it; create and checkout
   at the cursor's commit row, at `HEAD` from a file row, and create at
@@ -327,6 +342,7 @@ def VersionControlTest.checks : List VersionControlTest.Check :=
     VersionControlTest.commitTransientChecks ++
     VersionControlTest.remoteJobChecks ++
     VersionControlTest.remoteTransientChecks ++
+    VersionControlTest.repositoryReadChecks ++
     VersionControlTest.branchJobChecks ++
     VersionControlTest.branchTransientChecks ++
     VersionControlTest.stashJobChecks ++

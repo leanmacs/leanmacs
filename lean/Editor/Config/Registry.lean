@@ -254,7 +254,8 @@ shipped name is used in that one's place until a reload drops it, and the
 loop is told the table (`registered`).
 
 A `setup` that defines a language name twice, or a language with a pattern
-no file name can be meant by (`Language.problems`), is refused.
+no file name can be meant by or a tab width of 0 (`Language.problems`), is
+refused.
 
 A grammar declaration (`Editor/Language/Grammar.lean`) is held by owner the
 same way, in a `GrammarEntry`, replaced as a set (`replaceGrammars`); the
@@ -766,6 +767,10 @@ structure Registry where
   `Editor/Setup.lean`); `none` when it did not, which a mode's entry reads
   as its default. -/
   syntaxRefreshDelay : Option Nat := none
+  /-- The indentation config set for a buffer whose language sets none
+  (`defaultIndentUnit`, `defaultTabWidth`, `Editor/Setup.lean`): each
+  setting `none` when config did not set it. -/
+  indentation : Language.Indentation.Override := {}
   /-- The leader, as chords, as config set it (`leaderKey`,
   `Editor/Setup.lean`); `none` when it did not, which reads as the
   scheme's. -/
@@ -1484,6 +1489,7 @@ def registered (registry : Registry) : Loop.Registered :=
     workspaceListers := registry.workspaceListers
     generation := registry.generation, displayRules := registry.displayRules
     shellTimeLimit := registry.shellTimeLimit, syntaxRefreshDelay := registry.syntaxRefreshDelay
+    indentation := registry.indentation
     languages := registry.languageTable, grammars := registry.grammarTable
     sources := registry.source?, categorySources := registry.sourcesIn
     atPoint := registry.atPoint?, atPointNames := registry.atPointNames
@@ -1587,6 +1593,12 @@ accepted names at most one (`theme`). -/
   /-- The syntax refresh delays `setup` set (`syntaxRefreshDelay`), in
   order: one at most, in a `setup` that is not refused. -/
   syntaxRefreshDelays : Array Nat := #[]
+  /-- The default indent units `setup` set (`defaultIndentUnit`), in order:
+  one at most, in a `setup` that is not refused. -/
+  indentUnits : Array Language.IndentUnit := #[]
+  /-- The default tab widths `setup` set (`defaultTabWidth`), in order: one
+  at most, in a `setup` that is not refused. -/
+  tabWidths : Array Nat := #[]
   /-- The languages, in the order they were defined. -/
   languages : Array Language := #[]
   /-- The grammar declarations, in the order they were made. -/
@@ -1696,6 +1708,22 @@ def syntaxRefreshDelay (collected : Registrations) : Option Nat :=
 def syntaxRefreshDelayTwice : String :=
   "the syntax refresh delay is set twice"
 
+/-- The default indentation a `setup` set: each setting, if it set it. -/
+def indentation (collected : Registrations) : Language.Indentation.Override :=
+  { unit := collected.indentUnits[0]?, tabWidth := collected.tabWidths[0]? }
+
+/-- What a `setup` that sets the default indent unit twice is refused with. -/
+def defaultIndentUnitTwice : String :=
+  "the default indent unit is set twice"
+
+/-- What a `setup` that sets the default tab width twice is refused with. -/
+def defaultTabWidthTwice : String :=
+  "the default tab width is set twice"
+
+/-- What a `setup` that sets a default tab width of 0 is refused with. -/
+def defaultTabWidthZero : String :=
+  "the default tab width is 0"
+
 /-- The leader a `setup` set, as chords, if it set one. -/
 def leader (collected : Registrations) : Option (List Key) :=
   collected.leaders[0]?
@@ -1797,6 +1825,10 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with shellTimeLimits := collected.shellTimeLimits.push milliseconds })
   | .syntaxRefreshDelay milliseconds, collected =>
     ((), { collected with syntaxRefreshDelays := collected.syntaxRefreshDelays.push milliseconds })
+  | .defaultIndentUnit unit, collected =>
+    ((), { collected with indentUnits := collected.indentUnits.push unit })
+  | .defaultTabWidth columns, collected =>
+    ((), { collected with tabWidths := collected.tabWidths.push columns })
   | .language language, collected =>
     ((), { collected with languages := collected.languages.push language })
   | .grammar grammar, collected =>
@@ -1912,10 +1944,10 @@ theme defined twice, a theme named twice (by its first two names), a
 segment defined twice, the mode line listed twice, the frame padding set
 twice, the layout chosen twice, the tab bar chosen twice, the title bar chosen twice, the leader set twice (`leaderTwice`), the localleader set twice (`localLeaderTwice`), a key sequence bound twice (compared as written, whatever states each binding names; `problemUnder?` compares the keys as they expand), a binding of
 no keys, an ex name bound twice, the base environment chosen twice,
-auto-reload set twice, a package's setting given twice (`settingTwice`), a workspace root declared twice, the shell time limit set twice, a command over a store that is not declared, a store kept across a restart twice, a mode name defined twice, a
+auto-reload set twice, a package's setting given twice (`settingTwice`), a workspace root declared twice, the shell time limit set twice, the default indent unit or tab width set twice (`defaultIndentUnitTwice`, `defaultTabWidthTwice`), a default tab width of 0 (`defaultTabWidthZero`), a command over a store that is not declared, a store kept across a restart twice, a mode name defined twice, a
 mode with a problem under any scheme (`Mode.problems`), of which the first
 is named, a language name defined twice, a language with a pattern no
-file name can be meant by (`Language.problems`), of which the first is
+file name can be meant by or a tab width of 0 (`Language.problems`), of which the first is
 named, a grammar name declared twice (`grammarTwice`), a completion source defined twice (`sourceTwice`), a completion
 style defined twice (`styleTwice`), the style of a category, or the
 default style, chosen twice (`styleChosenTwice`), a completion display
@@ -1986,6 +2018,12 @@ def problem? (collected : Registrations) : Option String := do
     return shellTimeLimitTwice
   if collected.syntaxRefreshDelays.size > 1 then
     return syntaxRefreshDelayTwice
+  if collected.indentUnits.size > 1 then
+    return defaultIndentUnitTwice
+  if collected.tabWidths.size > 1 then
+    return defaultTabWidthTwice
+  if collected.tabWidths.contains 0 then
+    return defaultTabWidthZero
   if collected.leaders.size > 1 then
     return leaderTwice
   if collected.localLeaders.size > 1 then

@@ -1646,7 +1646,8 @@ for). Typed text is no edit, so the change alone would not hold it.
   command has run to its end the loop tells the scheme each as a committed
   text (`Loop.ranInto`), on both its states, so it is added as typed text
   is; a command that does not run to its end tells nothing. `RET` and
-  `TAB` say a line feed and a tab when they typed one, and a preview of
+  `TAB` say a line feed and what `TAB` inserted (a tab, or the spaces to
+  the next stop of the buffer's indent unit) when they typed it, and a preview of
   completion at point says backspaces for the region and the candidate's
   text, so `.` after `a h e C-n C-n RET <Escape>` inserts what that insert
   left, as Vim's redo buffer holds a completion ("Completion at point").
@@ -1865,7 +1866,12 @@ character widths are layout's, and Lean keeps no copy of layout.
 - **What the display is held to** (`lean/Editor/Display/Contract.lean`),
   on the model, the recorder and the real binding: a move of no lines that
   is given a goal goes to that x of its row; a width no machine word holds
-  wraps no line; and a tab reaches to the next multiple of eight cells.
+  wraps no line; and a tab reaches to the next multiple of the query's
+  tab width (eight cells for a query that names none, the library's
+  default; `j` and `k` ask at the buffer's, "Indentation and tab width").
+  The display is asked the buffer's tab width with every question
+  (`inLine`, `Scroll.Area.tabWidth`), so the column `j` keeps is the one
+  the view draws.
 - **What it costs.** Each `j` or `k` that asks takes a snapshot of the
   text round its questions and releases it, with the helper
   `Target.onArea` is built on (`TextId.withSnapshot`,
@@ -1900,9 +1906,10 @@ character widths are layout's, and Lean keeps no copy of layout.
 - **Set aside: a new display query by buffer line.** It states the
   question most directly, and the real binding would have to answer it.
   The existing query answers it.
-- **Set aside: the text port, with a tab stop passed in.** It needs a
-  table of widths and a tab stop in the text store and in Lean, and gives
-  layout two places that answer one question.
+- **Set aside: the text port, with a tab width passed in.** It needs a
+  table of widths and a tab width in the text store and in Lean, and gives
+  layout two places that answer one question; the display is handed the
+  buffer's tab width instead.
 - **Departures from Vim that remain**:
   - **A cursor on a tab counts at the tab's first column.** Vim counts it
     at the tab's last: `j` from the tab of `a⇥b` onto `0123456789` lands
@@ -1913,8 +1920,8 @@ character widths are layout's, and Lean keeps no copy of layout.
   - **An emoji is one cell on the display model**, and two columns in
     Vim.
   - **Over real layout**, not seen on the model: a tab after a wide
-    character stops at a multiple of 8 characters, not of 8 display
-    columns, and on a row longer than 4096 bytes the column is counted in
+    character stops at a multiple of the tab width in characters, not in
+    display columns, and on a row longer than 4096 bytes the column is counted in
     the segment.
   - Whether a cell is a grapheme cluster stays open
     ([text-and-display.md](text-and-display.md)).
@@ -2361,7 +2368,7 @@ options:
 | `<Backspace>` | `insert-delete-backward` | Deletes the character before the bar; a carriage return and line feed, or a character of several bytes, goes whole. At a line's start it joins the line to the one above, and it deletes past where the insert began: `i_<BS>` under `backspace=indent,eol,start`, Vim 9.1's default. At the text's start it deletes nothing |
 | `C-w` | `insert-delete-word-backward` | "Delete the word before the cursor" (`i_CTRL-W`): from the later of the line's start and the start of the word before the bar (`previousWordStart .word`) to the bar, so the blanks before the bar and the word before them go, as Vim's `ins_bs` with `BACKSPACE_WORD` does; a run of punctuation is a word; blanks back to the line's start go when no word is before them on the line. At a line's start it joins the line to the one above, as `<Backspace>` does there (`backspace=eol`); at the text's start it deletes nothing |
 | `RET` | `at-point-return`, which with no session runs `insert-newline` | Breaks the line at the bar with the buffer's own line ending, as `o` and `O` read it, and starts the new row at its indent level ("Indenting a new line", below): the blanks either side of the bar are replaced, so the row left keeps no trailing blanks and the rest starts at its level, and the bar goes after the indent. With no syntax tree or no indents query it inserts the line ending alone, as before indenting; a text not parsed yet gets the row's own indent. With several ranges it breaks the line at each (`Target.insertLineBreak`), with no indent |
-| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts a tab character: Vim's defaults `noexpandtab` and `softtabstop=0` |
+| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts the buffer's indent unit (`Target.indentation`, `Indent.tabInsertion`): a tab character for a tab unit, Vim's `noexpandtab`; for `.spaces n` the spaces from the bar's column to the next multiple of `n`, Vim's `expandtab` with `softtabstop` equal to `shiftwidth`, a tab before the bar counted to the next multiple of the buffer's tab width. `insert-tab` says what it inserted (`retype`); `at-point-tab` adds nothing of its own |
 | `C-SPC`, `C-n`, `C-p` | `at-point-complete`, `at-point-next`, `at-point-previous` | Ask for completion at point ("Completion at point"); with a session open, `C-n` and `C-p` move its choice down and up |
 | `S-TAB` | `at-point-backtab` | With a session open, moves its choice up; nothing otherwise |
 | `C-g` | `at-point-quit` | Closes the session, leaving the region as it is; with none, runs `keyboard-quit` as `C-g` does in normal state |
@@ -2400,7 +2407,7 @@ options:
   their bindings, `Command.typed`: the backspace character and Vim's
   `CTRL-W` character U+0017 (`Vim.wordDeleteTyped`); `RET` and `TAB` by
   what their commands say they typed, `EditorState.retyped`: a line feed
-  and a tab, only when they typed one), and `.` runs them again, so it makes the session's
+  and the tab or spaces `TAB` inserted, only when they typed them), and `.` runs them again, so it makes the session's
   result: after `i x <BS> y <Esc>` it inserts `y`, a `<Backspace>` past
   where the insert began deletes there too, `C-w` deletes the word before
   the bar, and `RET` is replayed by `RET`'s command (`Evil.newline`), so it
@@ -2804,7 +2811,7 @@ rows of the same kinds than are listed here.
 | `j`, `2 j` | `hé\|llo⏎world`, `é\|bc⏎def⏎ghi` | `héllo⏎wo\|rld`, `ébc⏎def⏎g\|hi` (a character of two bytes before the cursor is one column) |
 | `k` | `abcdef⏎éö\|x` | `ab\|cdef⏎éöx` |
 | `j k`, `j j` | `hé\|llo⏎x⏎héllo`, `hé\|llo⏎x⏎world` | `hé\|llo⏎x⏎héllo`, `héllo⏎x⏎wo\|rld` (the kept column is not in bytes either) |
-| `j`, `k` | `a⇥\|b⏎0123456789`, `0123456789⏎a⇥\|b` | `a⇥b⏎01234567\|89`, `01234567\|89⏎a⇥b` (the display column after a tab, with a tab stop of 8) |
+| `j`, `k` | `a⇥\|b⏎0123456789`, `0123456789⏎a⇥\|b` | `a⇥b⏎01234567\|89`, `01234567\|89⏎a⇥b` (the display column after a tab, with the evil checks' tab width of 8, `EvilTest.evilIndentation`) |
 | `j`, `k` | `世\|b⏎0123456789`, `0123456789⏎世\|b` | `世b⏎01\|23456789`, `01\|23456789⏎世b` (a wide character is two columns) |
 | `j` | `0123\|456789⏎a⇥b`, `01\|23456789⏎a世b` | `0123456789⏎a\|⇥b`, `0123456789⏎a\|世b` (a column inside a tab or a wide character lands on it) |
 | `j j k k` | `a⇥\|b⏎xy⏎0123456789`, `a世\|b⏎x⏎0123456789` | each as it started |
@@ -3265,8 +3272,8 @@ library's Rust grammar):
   a blank row's becomes nothing, as Vim's `=` and rustfmt leave one; a row
   whose level is none, inside a multi-line string or block comment, keeps
   its own; a row already right is not touched. The unit is the buffer's
-  language's (`Target.indentUnit`, through `indentUnitOf`, "Languages and
-  the code mode").
+  indentation's (`Target.indentUnit`, through `indentationOf`,
+  "Indentation and tab width").
 - **One edit, one undo step.** Every row's edit is one transaction that
   carries the selection from before the command
   (`Target.replaceEachCarrying`), so one `u` gives back the text and the
@@ -3282,7 +3289,7 @@ library's Rust grammar):
   changed nothing, and is not the last change: a buffer with no syntax
   tree (`indent: this buffer has no syntax tree`), a tree that keeps no
   indents query (`indent: its language has no indents query`, JSON,
-  Markdown, TOML and Lean today), or a text whose last edit's tree is not delivered yet
+  Markdown and TOML today), or a text whose last edit's tree is not delivered yet
   (`indent: the syntax tree is not parsed yet`).
 - **A recorded departure**: Vim's own `=` reads `indentexpr` or `cindent`;
   ours reads the language's indents query, so its levels are the query's.
@@ -3435,8 +3442,8 @@ commands"):
   `shift-right` and `shift-left`): each row the stretch touches, as `=`
   takes them, gets one level of the buffer's indent unit more or less
   (`Target.indentUnit`, the unit `=` reads). The leading blanks' width in
-  columns, a tab going to the next multiple of 8 (Vim's default `tabstop`
-  and the display's tab stop), is rounded to a whole level and moved one
+  columns, a tab going to the next multiple of the buffer's tab width
+  (`Target.tabWidth`, the one the view draws it at), is rounded to a whole level and moved one
   level (`Evil.shiftedIndent`, evil's `evil-shift-round`), and written in
   the unit: spaces, or tabs for a tab unit, so a mixed indent is
   rewritten. A blank row is emptied. All the rows' edits are one edit, so
@@ -4854,7 +4861,8 @@ structure Language where
   name       : String                -- how a buffer records it, and how config overrides it
   patterns   : List Language.Pattern
   syntaxTree : Mode.SyntaxTree       -- a grammar and the overrides a mode takes
-  indentUnit : Language.IndentUnit := .spaces 4  -- spaces n, or tab
+  indentUnit : Option Language.IndentUnit := none  -- spaces n, or tab; none leaves it to config
+  tabWidth   : Option Nat := none                  -- columns a tab reaches to; none leaves it to config
 ```
 
 `Language.IndentUnit` is a module of its own,
@@ -5012,13 +5020,45 @@ otherwise be a cycle).
     languages fall back as `treeOf` says. The declared queries fill only
     the language's tree and an injected language's, not a mode's own tree
     that names the grammar.
-- **The indent unit is read by `=` and by the commands that open a
-  line** (`Target.indentUnit`): the unit of the buffer's language's entry,
-  which a command asks the loop for by name (`indentUnitOf`, answered from
-  the loop's table, config's entry first), or four spaces
-  (`Language.IndentUnit.default`) for a buffer with no language or one the
-  table has no entry of, which covers a mode with its own tree and an
-  indents query.
+- **Indentation and tab width.** A buffer has two settings
+  (`Language.Indentation`, `lean/Editor/Language/IndentUnit.lean`): its
+  indent unit, one level of indentation, spaces `n` or a tab; and its tab
+  width, the columns a tab character reaches to. Each is resolved on its
+  own (`Language.Indentation.resolve`), the first that sets it winning:
+  1. the buffer's own setting (`Buffer.indentation`), set by the commands
+     `set-tab-width` and `set-indent-unit` of the default package `buffers`
+     (`packages/buffers/Buffers/Indentation.lean`; `BufferId.setIndentation`),
+     which ask with a prompt when called with nothing and change no other
+     buffer;
+  2. the buffer's language's entry (`Language.indentUnit`,
+     `Language.tabWidth`), config's entry first;
+  3. config's default (`defaultIndentUnit`, `defaultTabWidth`,
+     `lean/Editor/Setup.lean`), each config-only and set at most once;
+  4. the shipped default, two spaces and a tab width of 2
+     (`Language.Indentation.shipped`): two spaces is what most of the
+     shipped languages' own style guides indent by, and a tab width equal
+     to the unit draws a tab the width of one level.
+  A command reads the result through `Target.indentation` (`indentationOf`
+  asks the loop for a language's, `Loop.Registered.indentationOf`); the
+  loop hands each view its buffer's tab width (`View.tabWidth`,
+  `Loop.Registered.indentationOfBuffer`), so the display draws a tab and
+  answers every question at it.
+  - The shipped languages that set four spaces are `rust` in the core's
+    table, and `yaml`, `java`, `swift`, `python`, `c` and `cpp` in the
+    `languages` package's; every other shipped entry sets two. None sets a
+    tab width, so a tab is drawn at config's or the shipped width.
+  - Insert state's `TAB` inserts the unit padded to the next stop: a tab
+    for a tab unit, and for `.spaces n` the spaces from the bar's column to
+    the next multiple of `n` (`Indent.tabInsertion`).
+  - `=`, `>`, `<` and the commands that open a line write the unit;
+    evil's shift and fill count a tab at the tab width.
+  - A tab width of 0 is refused wherever it is set: by config
+    (`problems`), by the command, and by the display (a view or a query of
+    width 0 is malformed).
+  - Not built: keeping a buffer's own setting across a restore, an ex form
+    (`:set ts=4 sw=2 et`), detecting the indentation of a file's contents
+    or `.editorconfig`, and a tab in a measured run or a block's text
+    drawn at a view's width (both at the library's 8).
 - Not built: setting a language on a buffer with no file by command;
   comment tokens; a formatter; indents queries for JSON, Markdown, TOML
   and Lean, whose buffers' `=` says there is none.
@@ -6465,8 +6505,9 @@ scheme.
 ## Transients (built)
 
 magit's operations are reached through transients: a prefix key opens a
-menu whose infixes, switches (`--amend`) and options (`--author=`), are set
-before a suffix runs a command with them. The editor has them as a generic
+menu whose infixes, switches (`--amend`), options (`--author=`) and
+choices (one of a list of values), are set before a suffix runs a command
+with them. The editor has them as a generic
 facility any package can define, built in the magit porcelain's phase 3,
 with version control as its first user.
 
@@ -6474,19 +6515,158 @@ with version control as its first user.
   layers"). The interface package `transient-api` declares a transient as
   plain data (`TransientApi.Transient`: a name, a title and groups of
   infixes and suffixes, all strings) at a point that is a choice by name,
-  the arguments codec (`TransientApi.Chosen`), the name `transient-open`
-  and `TransientApi.define`, the setup operation a defining package runs.
-  The implementation package `transient-menu` registers `transient-open`,
-  draws the menu and keeps the values. The core adds the one mechanism no
+  the point of the part computed when it opens (`TransientApi.Provider`,
+  also a choice by name), the arguments codec (`TransientApi.Chosen`), the
+  names `transient-open` and `transient-recompute` and
+  `TransientApi.define`, the setup operation a defining package runs. The
+  implementation package `transient-menu` registers both names, draws the
+  menu and keeps the values. The core adds the one mechanism no
   package can build, the key capture ("A key capture (built)").
 - **Defining one.** `TransientApi.define t` refuses a malformed transient
   (an empty name, a key that is not keys, a key used twice, a key that is
-  a prefix of another, a quit key), registers `t` at the point and a
+  a prefix of another, a quit key, the save key `C-x C-s`
+  (`TransientApi.saveKeys`), a prefix of it (`C-x`) or a key beginning
+  with it, the help key `?` (`TransientApi.helpKeys`) or a key beginning
+  with it (`? a`; `- ?` is allowed), an infix offering the empty value or a
+  value twice, a row's condition on a key that is no infix's, on its own
+  row, on an infix declared after it, on a switch having a value or on the
+  empty value), registers `t` at the point and a
   command under `t.name` that runs `transient-open` with the name. The
   prefix key is an ordinary binding, or a mode's suffix, to that command.
+  `define t (provider := some p)` also registers `p` under `t.name` at the
+  point `TransientApi.Provider`, and registers `t` naming it
+  (`Transient.provider`).
+- **Computed when it opens.** A transient stays plain data, and what
+  depends on the editor's state when it opens (a row's description, a
+  group's title, the values it opens with) is computed by a provider the
+  transient names. The provider's `compute` runs in the origin window,
+  handed the declared transient, reads the state as it is and returns a
+  whole transient and the values to open with (`TransientApi.Provided`);
+  its `refresh` runs once the menu is open and starts any slow read as a
+  job. Why this model:
+  - *Data, not a function of the state.* A function cannot be compared or
+    kept in a store, config could replace it only as an opaque value, and
+    every implementation, the fake included, would thread the callback
+    through its key handling. With a provider the interface grows by data
+    (a field, a record and a name), and what it computes is an ordinary
+    `Transient` the implementation keeps, compares and draws.
+  - *Named by the transient, not found by its name.* A config that
+    registers its own transient under a package's name registers one that
+    names no provider (the default), so the package's provider no longer
+    applies: config's replacement covers the computed part too, whether it
+    used `define` or `Extension.add`. A config that wants the package's
+    provider names it (`provider := some "vc-push-transient"`).
+  - *Open at once, redraw when a read lands.* `transient-open` never waits:
+    it computes the transient over the state as it is, draws it, captures
+    its keys, keeps it, and only then runs the provider's `refresh`, whose
+    job's continuation writes what it read and runs
+    `TransientApi.recompute` with the transient's name. A command may not
+    wait in this editor, only a job may; a menu that opened only when a
+    read finished would let the prefix's next keys reach the origin buffer
+    (`C-c P u` typed quickly would run Vim's undo in the file), and a slow
+    or failing read would give no menu at all instead of the declared one.
+  - *The recompute* (`transient-recompute`) of the transient open computes
+    it again in its origin, keeps the values chosen that it still declares
+    (`Chosen.keptFor`), chooses the layout again, rewrites the menu,
+    captures the new keys, and, when the menu's number of lines changed,
+    closes the float and floats it again as tall as the new menu, focused,
+    from the same origin (the core cannot resize a float). While a prompt
+    asked from the menu is open it only marks the menu stale: the float the
+    prompt was asked from must not be closed under it. `transient-menu`
+    registers a value before the scene (`transient-menu-stale`,
+    `Editor.BeforeScene`) that recomputes a stale menu at the first publish
+    with no prompt open, so the menu is redrawn in the scene of the step
+    that closed the prompt, whether it was answered or cancelled. That is
+    before an answer's command runs, so the prompt's continuation names its
+    option by key, not by its place among the rows, and an answer for an
+    option the recompute removed changes nothing. Of a transient that is
+    not open it does nothing and says nothing.
+  - *Initial values.* A menu opens with the values its last suffix ran
+    with in the origin's project, else those saved as its default there,
+    else the provider's initial values (`Provided.initial`), which are
+    none for a transient with no provider. The first remembered entry the
+    project holds for the name wins whole: filtered as "Remembered per
+    project, across a restart" says, an entry left empty opens with
+    nothing set rather than falling through. A recompute keeps the values chosen and does not apply
+    the provider's initial values again; applying them after a read lands
+    is left for later.
+  A provider named but not registered, or a computed transient that is
+  malformed, is said (`transient-open: <problem>`) and nothing opens; a
+  recompute that computes a malformed transient is said
+  (`transient-recompute: <problem>`) and the menu stays as it was, with
+  nothing left waiting.
+- **Words for values.** An option's row can show words instead of
+  command-line text: an infix's `labels` map a value to the words shown
+  for it (`TransientApi.Label`), and its `placeholder` gives the words
+  shown while it is unset, both none by default, which draws exactly what
+  was drawn before. A provider attaches words to a value it computes by
+  returning the infix with a label for that value and setting the value in
+  `Provided.initial`. The words are keyed by value and looked up from the
+  value chosen (`Infix.label?`, the first label of that value), so what is
+  shown always matches what is handed on; nothing stores the words shown.
+  They never reach the arguments: a suffix is still handed
+  `--option=<value>`, and the option's prompt starts at the value, so the
+  user edits what will be handed on. A value typed over the words that no
+  label names shows as `--option=<typed>`, since nothing says what words
+  it would have; typed back to the labelled value, its words show again.
+  A switch's labels and placeholder are not shown.
+- **Choices and candidates.** A third kind of infix, a choice
+  (`Infix.Kind.choice`), is one value from its `candidates`, an array of
+  values; an option may name candidates too, which its prompt completes
+  from while still taking any text. A candidate is a value only, and its
+  words are the infix's labels. A choice set is handed on as an option is,
+  `--choice=<value>`, so no suffix changes. How it is set is its `pick`:
+  `cycle` on its key, `complete` through the prompt, or `auto`, which
+  `transient-menu` resolves with its threshold, `TransientMenu.cycleLimit`
+  (3): a choice of at most 3 candidates cycles, a longer one completes.
+  Cycling goes unset, the first, …, the last, unset: unset is a stop of
+  the round as in magit and as in the core's choice of a candidate, and it
+  is the only way to clear a choice that is never read through the
+  prompt. Completion asks through the core's prompt with one given source
+  of the candidates (`Infix.sources`), each candidate's words as its
+  annotation, beside the text that is matched and handed on. An answer a
+  choice does not offer is said
+  (`transient-option: <answer> is not one of <description>'s values`) and
+  changes nothing, as the core's prompt has no require-match. A choice
+  with no candidates, which a provider may compute, says so on its key and
+  changes nothing; an infix offering the empty value or a value twice is
+  malformed. A provider computes candidates as it computes words. A choice
+  is drawn as an option: `--choice=<value>`, its words, or its
+  placeholder.
+- **Rows that apply only sometimes.** An infix or a suffix may declare a
+  `condition` (`TransientApi.Condition`), none by default: it applies only
+  while the infix of a key is set (`set`), or has a value (`equals v`). A
+  launcher's branch row, for one, applies only while "where" is a new
+  worktree. Why this model:
+  - *Data, not a function.* A condition names an infix by key and a test,
+    so `Transient` keeps its equality, its codec and config's replacement
+    by name. A condition on the editor's state is the provider's, which
+    decides which rows exist.
+  - *On an earlier infix.* An infix's condition names an infix declared
+    before it, a suffix's any infix, so conditions chain but never cycle,
+    and one pass over the infixes in order evaluates them
+    (`Transient.applying`). A chain counts a row that does not apply as
+    unset. `define` refuses a condition on no infix, on its own row, on a
+    later infix, on a switch having a value, or on the empty value.
+  - *Hidden or inactive.* A row whose condition does not hold is not drawn
+    (`hide`, the default) or drawn with the text it has when it applies,
+    its key, description and argument in `transient.inactive-argument`
+    (`inactive`, magit's `:inapt-if`). A group whose rows are all hidden is
+    not drawn, title included. The widths of the keys and descriptions stay
+    those of every row declared, so a row appearing moves no other.
+  - *Its key runs nothing.* The capture still binds every row's key; the
+    key of a row that does not apply says
+    `transient-infix: <description> does not apply` (or
+    `transient-suffix: …`) and changes nothing, the menu open. A message,
+    not the core's "not bound", since an inactive row's key is on screen.
+  - *Kept but not handed.* A value on a row that does not apply stays in
+    the values chosen and shows again once its row applies, so cycling
+    "where" round loses no branch typed; a suffix is handed only the
+    arguments of the rows that apply (`Chosen.handed`), never one for a
+    setting the user cannot see.
 - **The arguments travel on the suffix's call.** A suffix's command is
-  handed the values chosen as its call's arguments, strings in the order
-  the infixes are declared: `--switch` for a switch that is on,
+  handed the values chosen of the infixes that apply as its call's
+  arguments, strings in the order the infixes are declared: `--switch` for a switch that is on,
   `--option=<value>` for an option that is set. Nothing is global state.
   A suffix decodes them with `Chosen.ofCall`, `switchOn` and
   `optionValue?`.
@@ -6500,42 +6680,88 @@ with version control as its first user.
   columns (every group's title on one line, then row `i` of every group on
   one line, each group's cell as wide as its widest line and two spaces),
   each infix's key, description and argument, `--switch`, `--option=v`
-  or `--option=`, and each suffix's key and description
+  or `--option=` (or an option's words for its value, or its placeholder
+  while unset), and each suffix's key and description
   (`TransientMenu.draw`). The window the prefix was pressed in is its
   origin. As magit does, the menu tells whether an argument is passed by
   its face, not by its text, and sets its faces as the buffer's spans on
   every write: each key is in `transient.key`, an argument that is passed
   (a switch that is on, a set option's `--option=`) in
-  `transient.argument`, one that is not in `transient.inactive-argument`,
-  and a set option's value in `transient.value`, four faces of the core's
-  vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every shipped theme
-  defines, the two argument faces apart. A config theme that gives the two
-  argument faces one colour draws a switch the same on and off.
-- **Columns when they fit, stacked otherwise, chosen at the opening.** The
+  `transient.argument`, one that is not in `transient.inactive-argument`
+  (so is an unset option's placeholder), and a set option's value in
+  `transient.value` (so are the words for a labelled value), four faces of
+  the core's vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every
+  shipped theme defines, the two argument faces apart. A config theme that
+  gives the two argument faces one colour draws a switch the same on and
+  off. A row drawn inactive has its key, description and argument in
+  `transient.inactive-argument`, which says "not passed", as its value is
+  not.
+- **Columns when they fit, stacked otherwise, chosen at the opening and at
+  each recompute.** The
   core knows no column width, so `transient-open` writes the columns and
   asks the display whether it lays each line on one row at the float's
   width (`BufferId.fitsAtBottom`); if not, it writes the groups stacked,
   each group's title above its rows. The layout and the float's height
-  are kept across redraws: the number of lines depends on the groups
-  alone, never on the values. An option set to a value wider than the
+  are kept across redraws for a value while the same rows are drawn: the
+  number of lines depends on the groups and the rows drawn, which only a
+  row's condition changes. A value that shows or hides a row, like a
+  recompute, whose rows may differ, chooses the layout again and, when the
+  number of lines changed, places the float again at the new height. An option set to a value wider than the
   frame can make its row wrap and hide the menu's last row until the menu
   is opened again. The float's size share is unused, so `C-w <`, `>`, `+`
   and `-` change nothing it shows. While a prompt asked from it is open,
   the minibuffer's strip shrinks the tiled area and the float is placed
   above the strip by the same rule.
 - **Its keys are a key capture of the float.** An infix's key changes the
-  values and redraws; an option's asks for its value through the prompt,
-  labelled with its description, the float kept and the focus back on it
-  once answered. A suffix's key remembers the values, closes the float,
+  values and redraws; a short choice's moves it to its next candidate; an
+  option's, or a long choice's, asks for its value through the prompt,
+  labelled with its description and completing from its candidates, the
+  float kept and the focus back on it once answered. A suffix's key remembers the values, closes the float,
   focuses the window it was opened from and runs the command there with
-  the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
-  or suffix may use) close it and run nothing. Any other key is said as
+  the values. A stay-open suffix (`Suffix.stayOpen`, off by default, so
+  every existing transient closes as before) remembers the values too, but
+  runs its command in the origin by its call's target and keeps the menu
+  open and focused: the core's focus rule closes a transient float the
+  focus leaves, so the menu cannot hand the focus to the origin and keep
+  its float. Once the command has run, the menu is computed again in its
+  origin and redrawn with the values kept, the float re-placed if its
+  height changed, and the provider's refresh runs again, so the rows show
+  what the command did, at once or once the read lands. A command that
+  moves the focus closes the float by that rule, and the menu is gone; one
+  that opens another transient replaces the menu with it, whose quit gives
+  the focus back to the first menu's origin; one that fails rolls the key
+  back, the menu as it was. A stay-open command that reads the focused
+  window, or asks a prompt, sees the menu, so such a suffix should close.
+  `<Escape>` and `q` close the menu and run nothing. `C-x C-s` saves the
+  values as the transient's default and keeps the menu open. `?` (magit's)
+  turns the help mode on and off: each drawn row with a long description
+  (`Infix.help`, `Suffix.help`) is followed by a line of it, indented under
+  the descriptions and unfaced, and the float is re-placed at the new
+  height; help stays on through a value changed, a recompute and a
+  stay-open suffix, and every opening starts with it off. The reserved
+  keys are `<Escape>` and `q` (`TransientApi.quitKeys`), `C-x C-s`
+  (`TransientApi.saveKeys`) and `?` (`TransientApi.helpKeys`); no row may
+  use one, and the menu draws none of them: the help mode shows the rows'
+  long descriptions, not the reserved keys. Any other key is said as
   `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
   are key strings: magit's `-s` is the two strokes `- s`.
-- **Remembered for the session.** The values a suffix ran with are the
-  values the transient opens with next, in an unscoped store with no
-  codec. Closing with a quit key keeps the values from before the menu
-  opened. Values kept across a restart are left for later.
+- **Remembered per project, across a restart.** The values chosen when a
+  suffix ran, every one, those of rows that did not apply included, are
+  the values the transient opens with next from a buffer of the same
+  project: the project of the origin's workspace, so every worktree of a
+  codebase shares them, and the unscoped store for an origin outside any
+  workspace. They are in `transient-menu`'s store
+  `transient-menu-remembered`, whose codec the package registers
+  (`Store.keptAcrossRestart`), so they survive a restart; a tree the store
+  cannot decode, or one of another version, resets it to nothing
+  remembered, said in the restore's report. `C-x C-s` saves the values
+  chosen as the transient's default in that project and forgets its last
+  run there, so the default opens next until a suffix runs again. A
+  remembered value of an infix the transient no longer declares is
+  dropped, and so is a choice's value its candidates, as computed at the
+  opening, no longer offer; a provider that offers a choice's candidates
+  only once its read lands drops a remembered value of it. Closing with a
+  quit key keeps the values from before the menu opened.
 - **The first user**, `vc-dispatch`, lists the status buffer's existing
   commands, on the mode's localleader suffix `?`, `SPC m ?` under the Vim
   scheme ([version-control.md](version-control.md), "The dispatch
@@ -6553,16 +6779,25 @@ with version control as its first user.
   group Remote: the pull's switch `--rebase` and the push's
   `--force-with-lease` and `--set-upstream` are fields of the interface's
   specs, handed to the suffixes as arguments, and the suffixes that pick a
-  remote or a branch ask through the prompt with the remotes the status
-  buffer last read as candidates ([version-control.md](version-control.md),
-  "Fetch, pull and push").
+  remote or a branch ask through the prompt with the remotes last read as
+  candidates. Each has a provider: opened from any buffer of a repository,
+  whether or not its status buffer was ever opened, it starts the
+  repository read (`vc-repository-read`), which reads the head, the
+  upstream, the branches and the remotes into the workspace's record, and
+  `u` is then described by the upstream: its remote (`origin`) in the
+  fetch transient, its name (`origin/main`) in the pull and push
+  transients, `upstream` while there is none
+  ([version-control.md](version-control.md), "Fetch, pull and push").
 - **The sixth user**, `vc-branch-transient`, is magit's branch transient on
   the status buffer's localleader `b`, `SPC m b` under the Vim scheme, and
   on `vc-dispatch`'s group Branch: it
   has no infixes; its suffixes check out, create, rename and delete a
   branch and set its upstream, each picking a branch through the prompt
-  with the branches and remotes the status buffer last read as candidates,
-  and one continuation command serves every prompt and question
+  with the branches and remotes last read as candidates, and one
+  continuation command serves every prompt and question. Its provider
+  starts the repository read too, so opened from a file buffer it offers
+  the repository's branches, and titles the group Configure `Configure
+  <branch>` on a branch, as magit heads it
   ([version-control.md](version-control.md), "Branches").
 - **The seventh user**, `vc-stash-transient`, is magit's stash transient
   on the status buffer's localleader `z`, `SPC m z` under the Vim scheme,
@@ -6577,13 +6812,56 @@ with version control as its first user.
   (`- s`, not `-s`); the values are text, with no faces of their own.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
-`define`, and the contract holding of the fake and failing where it must),
+its labels, placeholders and conditions included, which rows apply and are
+shown and what is handed on, the lookup of an option's words,
+`define` with and without a provider, computing a transient, config's
+replacement dropping the package's provider, the contract holding of
+the fake and failing where it must, a package whose stay-open suffixes
+close among them, the reserved help key refused, and the fake's key of a
+row that does not apply saying so and changing nothing),
+`TransientApiTest.contractChecks` (a stay-open suffix run in the origin
+with the menu kept open and its values kept, a suffix, closing or
+stay-open, that opens another transient leaving only that one open and its
+quit focusing the first one's origin, a
+transient with a provider opening on its computed rows and initial values,
+the key of a row that does not apply running nothing and a suffix handed
+only the arguments of the rows that apply,
+one without opening as declared, a read that lands recomputing it, under
+a prompt once the prompt is cancelled, one that lands after it closed
+doing nothing and saying nothing, a malformed recompute said with the
+transient kept, and a provider nobody registered said at opening, and a labelled value handed
+on and asked for as its value, over the
+fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
-and its row count), `commandChecks` (opening at the bottom edge as tall as
+a labelled value's words and an unset option's placeholder, a switch's
+labels and placeholder never shown, hidden and inactive rows, help lines
+in either layout, and its row count), `commandChecks` (a stay-open
+suffix's menu showing the rows its provider computes from the state the
+command left and its float re-placed when their number of lines changed,
+said and kept open when its command is registered by no package, rolled
+back when the command fails, gone when it moves the focus, marked stale under a prompt its command left open and recomputed
+once that prompt is answered or cancelled, and its values opening next
+after a quit; the help key showing and
+hiding the long descriptions, the float re-placed or redrawn in place,
+help kept through a value change and a stay-open suffix and off at the
+next opening, and said over a transient with none; opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
-and reopening, on the loop's driver), `compiledChecks` (the contract over
-the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
+and reopening, per project and after a simulated restart through the
+codec, a remembered choice value no longer offered opening unset, a last
+run left empty by that filter opening with nothing set rather than the
+saved default or the initial values, the save key's default, a provider's computed rows and initial values, a read that
+lands redrawing and re-placing the float, a recompute held under a prompt
+and run once the prompt is answered or cancelled, an option answered after
+a recompute that moved its row, a malformed recompute leaving the menu and
+its record as they were,
+remembered values beating the provider's, a provider's labelled
+value shown as its words in the float and its placeholder over an empty
+origin, and a conditional row shown, hidden and said on its key, the float
+re-placed when a choice cycled, a switch toggled or an option answered
+shows or hides one, on the loop's driver), `compiledChecks` (the
+registrations, the codec among them, and the contract over the package, a
+quit remembering nothing included), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models
 and on the real binding with the display recorder),
@@ -6593,7 +6871,10 @@ a transient config defines through the interface, driven by its keys on
 the default set's editor; `vc-dispatch` by `VersionControlTest.dispatchChecks`
 and the fixture `packages/version-control/tests/headless/vc-dispatch`;
 `vc-commit-transient` by `VersionControlTest.commitTransientChecks`; the
-fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`.
+fetch, pull and push transients by `VersionControlTest.remoteTransientChecks`,
+the branch transient by `VersionControlTest.branchTransientChecks`, each
+opened from a file buffer too, and the repository read by
+`VersionControlTest.repositoryReadChecks`.
 
 ## The ex command line
 

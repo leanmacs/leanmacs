@@ -41,7 +41,9 @@ join
 scene
 
 # `SPC m P`, the status buffer's leader suffix `P`, run from the binding
-# search as its keys would run, opens the push transient's float.
+# search as its keys would run, opens the push transient's float; the
+# repository read its opening starts (`vc-repository-read`) is waited for,
+# and the menu redraws with `u` described as the upstream, `origin/main`.
 run search-bindings
 commit SPC m P  vc-push-transient
 key <Enter> Enter -

@@ -295,9 +295,9 @@ blanks, spaces and tabs, become:
   of blanks only is emptied, evil's rule without `preserve-empty`; Vim
   shifts a row of blanks, a recorded departure.
 - **On any other row, `shiftedIndent`**: the blanks' width in columns
-  (`indentColumns`, a tab going to the next multiple of `tabWidth`, 8,
-  Vim's default `tabstop` and the display's tab stop) rounded to a whole
-  level of the buffer's indent unit (`Target.indentUnit`, the one `=`
+  (the core's `Indent.columnsOf`, a tab going to the next multiple of the
+  buffer's tab width, `Target.tabWidth`, the one the display draws it at) rounded to a
+  whole level of the buffer's indent unit (`Target.indentUnit`, the one `=`
   reads) and moved one level, written in the unit: spaces for a unit of
   spaces, tabs for a tab. Rounding is evil's `evil-shift-round`, on by
   default: `>` on two spaces with a unit of four gives four and `<` on two
@@ -710,7 +710,7 @@ def invertCaseOperator : Vocabulary.Operator :=
 
 /-- The columns one level of `unit` takes: its spaces, or a tab's
 `tabWidth`. -/
-def unitColumns : Language.IndentUnit → Nat
+def unitColumns (tabWidth : Nat) : Language.IndentUnit → Nat
   | .spaces count => count
   | .tab => tabWidth
 
@@ -719,10 +719,11 @@ def unitColumns : Language.IndentUnit → Nat
 false, by evil's rule with `evil-shift-round` ("Shifting lines", in the
 module docs): the indent's width rounded down to a whole level and moved
 one level right, or rounded up and moved one level left, never below none,
-written in the unit (`Indent.whitespace`). -/
-def shiftedIndent (unit : Language.IndentUnit) (leading : String) (right : Bool) : String :=
-  let width := max 1 (unitColumns unit)
-  let columns := indentColumns leading
+written in the unit (`Indent.whitespace`). A tab is `tabWidth` columns. -/
+def shiftedIndent (unit : Language.IndentUnit) (tabWidth : Nat) (leading : String) (right : Bool) :
+    String :=
+  let width := max 1 (unitColumns tabWidth unit)
+  let columns := Indent.columnsOf tabWidth leading
   let levels := if right then columns / width + 1 else (columns + width - 1) / width - 1
   Indent.whitespace unit levels
 
@@ -737,13 +738,15 @@ def shifting (name : String) (right : Bool) : Vocabulary.Operator :=
     act := fun call operand => do
       let text := call.target.buffer.text
       let (first, last) ← rowsOf text operand.stretch
-      let unit ← call.target.indentUnit
+      let indentation ← call.target.indentation
       let mut edits : Array (Extent × String) := #[]
       for row in [first:last + 1] do
         let start ← text.offsetOf ⟨row, 0⟩
         let content ← text.slice start (← text.motion .lineEnd start)
         let leading := (content.takeWhile fun char => char == ' ' || char == '\t').toString
-        let wanted := if blanksOnly content then "" else shiftedIndent unit leading right
+        let wanted :=
+          if blanksOnly content then ""
+          else shiftedIndent indentation.unit indentation.tabWidth leading right
         if wanted != leading then
           edits := edits.push (⟨start, start + leading.utf8ByteSize⟩, wanted)
       let cursor ← firstNonBlankAfter text first edits
@@ -878,7 +881,7 @@ def formatting (name : String) (keep : Bool) : Vocabulary.Operator :=
       let ending := call.target.buffer.lineEnding.text
       let old ← text.slice lines.start lines.content
       let rows := (textRows old).map (·.2)
-      let filled := fill (← Fill.width) rows
+      let filled := fill (← call.target.tabWidth) (← Fill.width) rows
       let new := if filled == rows then old else ending.intercalate filled
       let cursor :=
         if keep then keptHead operand.head lines.start old new

@@ -50,7 +50,7 @@ use crate::query::Beside;
 use crate::query::{Shown, Walker};
 use crate::scene::{Block, Decoration, Fold, GutterMark};
 use crate::shaper::{FontId, Shaper, VisualLine};
-use crate::tabs::boundary_at_or_before;
+use crate::tabs::{DEFAULT_TAB_WIDTH, boundary_at_or_before};
 use crate::wrap::Outcome;
 
 /// Which block: a hash of its text and its decorations.
@@ -109,8 +109,6 @@ pub(crate) struct BlockLayout<'a, S: Shaper> {
     pub styles: &'a Styles,
     /// The base font.
     pub base: FontId,
-    /// The tab width, in columns.
-    pub tab_width: usize,
     /// The width it wraps at: the view's text width.
     pub width: f32,
     /// The work done.
@@ -133,11 +131,10 @@ impl<S: Shaper> BlockLayout<'_, S> {
         spans: &[(Range<usize>, FaceId)],
         width: Option<f32>,
     ) -> Vec<BlockLine> {
-        let tab_width = self.tab_width;
         let key = BlockKey::tagged(block, width.is_none());
         let state = self.store.entry(key).or_insert_with(|| {
             let snapshot = Text::from(block.text.as_str()).snapshot();
-            TextState::fresh(&snapshot, tab_width, width)
+            TextState::fresh(&snapshot, DEFAULT_TAB_WIDTH, width)
         });
         state.wrap.set_width(width);
         let none = FoldSnapshot::none(state.wrap.tabs().buffer());

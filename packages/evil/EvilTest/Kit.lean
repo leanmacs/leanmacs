@@ -47,6 +47,15 @@ abbrev EvilLoop :=
 abbrev EvilDriver :=
   Loop.Driver Vim.Default.scheme
 
+/-- The indentation the evil checks' config sets for a buffer whose language
+sets none: four spaces, and a tab eight columns wide. The checks set it
+themselves, as config's `defaultIndentUnit` and `defaultTabWidth` would, so
+that no check of evil's follows the core's shipped default, which is the
+core's to pin (`AGENTS.md`, "Crate coupling"). A check that needs other
+settings sets its buffer's language's, or its buffer's own. -/
+def evilIndentation : Language.Indentation.Override :=
+  { unit := some (.spaces 4), tabWidth := some 8 }
+
 /-- What a step of the evil checks is handed: no active keymaps, so that a
 key is looked up in the keymaps of its view's Vim state alone, and the
 commands compiled code registers for evil (`Evil.package.registered.commands`), and the
@@ -57,10 +66,11 @@ that insert state's `RET`, `TAB` and `C-g` type and quit as the package that
 ships has them do, and those of `more`, each under the
 name it is registered under, then `commands`. A
 command of `more` runs in place of one of evil's of the same name, as the
-registry's latest entry of a name does. -/
+registry's latest entry of a name does. Config's default indentation is
+`evilIndentation`. -/
 def evilHanded (more : Array Config.Registration := #[])
     (commands : List (String × Dispatched) := []) : Loop.Keys Vim.Default.scheme :=
-  {
+  { registered := { indentation := evilIndentation }
     command? := fun name =>
       match
         (Evil.package.registered.commands ++ Test.Minibuffer.package.registered.commands ++

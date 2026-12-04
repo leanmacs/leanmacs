@@ -456,9 +456,14 @@ has a case on the real binding. They are pinned once, on the models
 - `BufferId.setLanguage id name` records a buffer's language by name, and
   `languageOf path` is the name of the language the registry's table
   chooses for a path (`Editor/Language.lean`), which the loop answers.
-  `indentUnitOf name` is the indent unit of the table's entry of a name,
-  which the loop answers too, and `Target.indentUnit` the unit of a
-  target's buffer's language, four spaces when it has none.
+  `indentationOf language` is the indentation of a buffer of a language,
+  or of none, with no setting of its own (its entry's over config's
+  default over the shipped one), which the loop answers too.
+  `BufferId.setIndentation id override` sets a buffer's own indentation
+  setting, and `Target.indentation` is a target's buffer's resolved
+  indentation: its own setting over the loop's answer for its language
+  (`Editor/Language/IndentUnit.lean`). `Target.indentUnit` and
+  `Target.tabWidth` are its two halves.
 - `setGrammarAnswers answers` records what the registration of config's
   declared grammars answered, and `rehighlightGrammars names` has each
   buffer whose language names one of those grammars highlighted again, as
@@ -1137,6 +1142,16 @@ def BufferId.setLanguage (id : BufferId) (name : Option String) :
     EditorM (Except BufferRefusal Unit) :=
   EditorState.ask (.setLanguage id name)
 
+/-- Replaces the buffer `id`'s own indentation setting with `override`: its
+indent unit and tab width, each `none` to take its language's entry's, or
+config's default (`Editor/Language/IndentUnit.lean`). It holds for that
+buffer alone, from its next command and its next frame. Refused with
+`zeroTabWidth` for a tab width of 0, which no view is drawn at, and with
+`noSuchBuffer` for a buffer there is none of. -/
+def BufferId.setIndentation (id : BufferId) (override : Language.Indentation.Override) :
+    EditorM (Except BufferRefusal Unit) :=
+  EditorState.ask (.setIndentation id override)
+
 /-- Records `answers`, what the registration of config's declared grammars
 answered (`Editor/Language/Grammar/Answer.lean`), in place of the answers
 recorded before. The loop reads them when a buffer's major mode is set.
@@ -1158,11 +1173,13 @@ command. -/
 def languageOf (path : System.FilePath) : EditorM (Option String) :=
   RegistryRequest.ask (.languageOf path)
 
-/-- The indent unit of the language called `name`: the unit of the
-registry's first entry of that name, or none when the table has none. `none`
-where no loop runs the command. -/
-def indentUnitOf (name : String) : EditorM (Option Language.IndentUnit) :=
-  RegistryRequest.ask (.indentUnitOf name)
+/-- The indentation of a buffer of the language called `language`, or of
+no language, with no setting of its own: each setting of the registry's
+first entry of that name, else config's default, else the shipped default
+(`Language.Indentation.resolve`). The shipped default where no loop runs the
+command. -/
+def indentationOf (language : Option String) : EditorM Language.Indentation :=
+  RegistryRequest.ask (.indentationOf language)
 
 /-- The codec the store called `name` is kept across a restart with, and its
 owner's name (`Editor/Store/Codec.lean`); `none` for a store no codec is
@@ -1170,12 +1187,35 @@ registered for, and where no loop runs the command. -/
 def storeCodec? (name : String) : EditorM (Option (String × StoreCodec)) :=
   RegistryRequest.ask (.storeCodec name)
 
-/-- One level of indentation in `target`'s buffer: the unit of its
-language's entry, or four spaces (`Language.IndentUnit.default`) for a
-buffer with no language or one the table has no entry of. -/
-def Target.indentUnit (target : Target) : EditorM Language.IndentUnit := do
-  let some language := target.buffer.language | return Language.IndentUnit.default
-  return (← indentUnitOf language).getD Language.IndentUnit.default
+/-- The indentation of `buffer`: each setting of its own
+(`Buffer.indentation`), else its language's entry's, else config's default,
+else the shipped default: its own over its language's
+(`Language.Indentation.Override.over`). -/
+def Buffer.resolvedIndentation (buffer : Buffer) : EditorM Language.Indentation :=
+  return buffer.indentation.over (← indentationOf buffer.language)
+
+/-- The indentation of `target`'s buffer (`Buffer.resolvedIndentation`). -/
+def Target.indentation (target : Target) : EditorM Language.Indentation :=
+  target.buffer.resolvedIndentation
+
+/-- The indentation of the buffer `id` (`Buffer.resolvedIndentation`); for a
+buffer there is none of, that of a buffer of no language with no setting of
+its own. -/
+def BufferId.indentation (id : BufferId) : EditorM Language.Indentation := do
+  match (← editorState).buffer? id with
+  | some buffer =>
+    buffer.resolvedIndentation
+  | none =>
+    indentationOf none
+
+/-- One level of indentation in `target`'s buffer (`Target.indentation`). -/
+def Target.indentUnit (target : Target) : EditorM Language.IndentUnit :=
+  return (← target.indentation).unit
+
+/-- The columns a tab character reaches to in `target`'s buffer
+(`Target.indentation`). -/
+def Target.tabWidth (target : Target) : EditorM Nat :=
+  return (← target.indentation).tabWidth
 
 /-- Sets the spans of the buffer `id`, byte ranges of its text each with a
 face, which every view of it draws under the last search's matches
@@ -2297,7 +2337,9 @@ def onArea {α : Type} (target : Target) (run : Scroll.Area → EditorM α) : Ed
   some <$>
       target.buffer.text.withSnapshot fun snapshot => do
         let blocks ← ExcerptView.blocksOf target.buffer snapshot
-        run (.ofRect snapshot rect bottom padding blocks (← state.viewFolds target.window.id))
+        run
+            (.ofRect snapshot rect bottom padding blocks (← state.viewFolds target.window.id)
+              (← target.tabWidth))
 
 end Target
 

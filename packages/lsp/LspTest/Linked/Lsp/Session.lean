@@ -47,6 +47,10 @@ session job's pause (`settled`).
   no server is registered for starts nothing.
 - **A refused patch**: an edit whose patch the edit log refuses, or whose
   last version's snapshot is gone, is sent as one whole text.
+- **lsp-restart**: a stopped session restarts with its documents reopened
+  and its count at 0; a running one's run and child are ended and a new
+  run started; a starting one's old run, whose start the service took
+  before the restart, is ignored and its child ended; no session is said.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -117,6 +121,28 @@ def editArrowsOnce (session : Session) (fake : Fake) (before : IO Unit) (line : 
     return none
   settled session
   return some (← changesSent fake arrowsFile)
+
+/-- Whether `request` is an open of `path` at version 1 in the fake's
+session `number`. -/
+def opensIn (number : Nat) (path : String) : Request → Bool
+  | .send of (Notice.open opened 1 _) => of == number && opened == path
+  | _ => false
+
+/-- Steps the stage piece by piece, the host's queue drained before each,
+until the fake has been handed `count` starts: so what the job that asked
+the last start posts once its start completes is not yet taken. Whether it
+got there before nothing could move. -/
+def stepToStarts (session : Session) (fake : Fake) (fakes : Stage.Fakes) (count : Nat) : IO Bool :=
+  do
+  for _ in [0:100000] do
+    if (← startsOf fake).size ≥ count then
+      return true
+    unless ← session.handled do
+      return false
+    unless ← fakes.stepWork do
+      if (← fakes.memory.size) == 0 then
+        return false
+  return false
 
 /-- The checks of the language sessions through the stepped host, over
 `packages`, the packages the root hands in (`Lsp.packages`). -/
@@ -431,6 +457,111 @@ def sessionChecks (context : HostContext) (packages : Array Package) : List Chec
                 s!"{insertName} 0 0 x" | return false
           let replayed ← replays fake
           saw (changes == #[(2, #[.whole "xa → b × c · d\n"])] && replayed)
-              s!"changes {repr changes}; replayed {replayed}" }]
+              s!"changes {repr changes}; replayed {replayed}" },
+    { name :=
+        "lsp-restart: a stopped session restarts, its documents reopened at version 1, and its crash count starts at 0"
+      run :=
+        withSessions context packages unchecked fun session fake _ => do
+          session.ask [.reload]
+          opened session mainFile
+          opened session otherFile
+          crash session fake 1
+          crash session fake 2
+          fake.serverSends 3 [.exit 1]
+          settled session
+          let stopped ← probe session
+          unless ← exStepped session Lsp.Session.restartName do
+            return false
+          settled session
+          let starts ← startsOf fake
+          let requests ← requestsOf fake
+          let reopened := [mainFile, otherFile].all fun path => requests.any (opensIn 4 path)
+          let probed ← probe session
+          crash session fake 4
+          crash session fake 5
+          let crashed ← probe session
+          let startsCrashed ← startsOf fake
+          fake.serverSends 6 [.exit 1]
+          settled session
+          let said ← session.echo
+          let startsAfter ← startsOf fake
+          saw
+              (says stopped s!"session lean {root} stopped" && starts.size == 4 &&
+                starts.all (startsIn root "lean") &&
+                reopened &&
+                says probed s!"session lean {root} checking -" &&
+                startsCrashed.size == 6 &&
+                !says crashed "stopped" &&
+                says said
+                  s!"lsp: the lean server for {root} stopped: the language server exited 1" &&
+                startsAfter.size == 6)
+              s!"stopped {stopped}; starts {repr starts}; reopened {reopened}; probe {probed}; crashed {crashed}; starts crashed {startsCrashed.size}; said {said}; starts after {startsAfter.size}" },
+    { name :=
+        "lsp-restart: a running session's run is ended, its child with it, and a new run started that reopens its document"
+      run :=
+        withSessions context packages Fake.canonical fun session fake fakes => do
+          session.ask [.reload]
+          opened session mainFile
+          let toFirst (requests : Array Request) : Nat :=
+            (requests.filter fun request => request matches .send 1 _ | .end 1).size
+          let sentFirst := toFirst (← requestsOf fake)
+          unless ← exStepped session Lsp.Session.restartName do
+            return false
+          let said ← session.echo
+          settled session
+          let starts ← startsOf fake
+          let requests ← requestsOf fake
+          let streamed ← streamedCommands fakes
+          let model ← fakes.services.processes.model
+          let probed ← probe session
+          saw
+              (starts.size == 2 && starts.all (startsIn root "lean") &&
+                streamed == #[leanChild.command, leanChild.command] &&
+                model.killed == #[leanChild.command] &&
+                model.children.size == 1 &&
+                requests.any (opensIn 2 mainFile) &&
+                toFirst requests == sentFirst &&
+                says probed s!"session lean {root} checked -" &&
+                says said s!"lsp-restart: restarting the lean server for {root}")
+              s!"starts {repr starts}; requests {repr requests}; streamed {repr streamed}; killed {repr model.killed}; probe {probed}; said {said}" },
+    { name :=
+        "lsp-restart: a starting session, whose start the service took, is ended and a new run started, the old run's start ignored"
+      run :=
+        withSessions context packages Fake.canonical fun session fake fakes => do
+          session.ask [.reload, .open mainFile]
+          unless ← stepToStarts session fake fakes 1 do
+            return false
+          sendEx session Lsp.Session.restartName
+          unless ← session.handled do
+            return false
+          session.step
+          settled session
+          let starts ← startsOf fake
+          let requests ← requestsOf fake
+          let streamed ← streamedCommands fakes
+          let model ← fakes.services.processes.model
+          let probed ← probe session
+          saw
+              (starts.size == 2 && starts.all (startsIn root "lean") &&
+                (requests.filter (opensIn 2 mainFile)).size == 1 &&
+                !requests.any (opensIn 1 mainFile) &&
+                streamed == #[leanChild.command, leanChild.command] &&
+                model.killed == #[leanChild.command] &&
+                says probed s!"session lean {root} checked -")
+              s!"starts {repr starts}; requests {repr requests}; streamed {repr streamed}; killed {repr model.killed}; probe {probed}" },
+    { name := "lsp-restart: a buffer with no session says so, and starts nothing"
+      run :=
+        withSessions context packages Fake.canonical fun session fake fakes => do
+          session.ask [.reload]
+          opened session looseFile
+          unless ← exStepped session Lsp.Session.restartName do
+            return false
+          let said ← session.echo
+          let starts ← startsOf fake
+          let streamed ← streamedCommands fakes
+          saw
+              (says said "lsp-restart: no language server for this buffer" && starts.isEmpty &&
+                streamed.isEmpty)
+              s!"said {said}; starts {repr starts}; streamed {repr streamed}" }]
 
 end LspTest.Linked

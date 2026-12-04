@@ -18,6 +18,9 @@ The set's base imports this module, through the package's entry module
 registrations, which name the registry, are in `Buffers/Compiled.lean`. Each message is a function here, and the
 checks compare the echo area with that function, never with a sentence.
 
+The commands that set a buffer's own tab width and indent unit,
+`set-tab-width` and `set-indent-unit`, are in `Buffers/Indentation.lean`.
+
 ## Switch
 
 - **With a string first argument** (`switchCommand`) the command shows the

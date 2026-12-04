@@ -1,4 +1,5 @@
 import Editor.Extension
+import Editor.Indent
 import EvilApi
 
 /-!
@@ -19,8 +20,10 @@ line breaks, and gives back the lines they are filled into.
 - **Words are the paragraph's runs of characters that are not blank**,
   split at spaces, tabs and the line breaks between its lines. They are
   packed greedily, one space between two, so that no line is wider than the
-  width: a line's width is its indent's columns (`indentColumns`, a tab to
-  the next multiple of `tabWidth`) and then one column for each character.
+  width: a line's width is its indent's columns (the core's
+  `Indent.columnsOf`, `Editor/Indent.lean`: a tab to the next multiple of
+  the buffer's tab width, `Target.tabWidth`) and then one column for each
+  character.
   A wide character is not measured as two, a recorded departure. A word
   that does not fit even at a line's start goes on a line of its own and is
   never broken.
@@ -51,20 +54,6 @@ are the two characters Vim's rule for a deletion over lines names. -/
 def blanksOnly (text : String) : Bool :=
   text.all isBlankChar
 
-/-- The columns between tab stops a shift and a fill measure a tab by:
-Vim's default `tabstop`, and the display's tab stop
-(`Editor/Display/Model.lean`, `tabStop`). -/
-def tabWidth : Nat :=
-  8
-
-/-- The width of the leading blanks `leading` in columns: a space is one,
-and a tab goes to the next multiple of `tabWidth`. -/
-def indentColumns (leading : String) : Nat :=
-  leading.foldl
-    (fun column char =>
-      if char == '\t' then column + (tabWidth - column % tabWidth) else column + 1)
-    0
-
 /-- The words of `line`: its runs of characters that are not blank, in
 order. -/
 def wordsOf (line : String) : List String :=
@@ -77,11 +66,12 @@ def wordsOf (line : String) : List String :=
   (if current.isEmpty then words else words.push current).toList
 
 /-- The lines one paragraph, the lines `paragraph`, none of them blank, is
-filled into at `width` (the module docs): its first line's indent, then its
-words packed greedily, one space between two. -/
-def fillParagraph (width : Nat) (paragraph : List String) : List String :=
+filled into at `width` (the module docs), its tabs `tabWidth` columns apart:
+its first line's indent, then its words packed greedily, one space between
+two. -/
+def fillParagraph (tabWidth width : Nat) (paragraph : List String) : List String :=
   let indent := String.ofList ((paragraph.headD "").toList.takeWhile isBlankChar)
-  let start := indentColumns indent
+  let start := Indent.columnsOf tabWidth indent
   let (lines, current, _) :=
     (paragraph.flatMap wordsOf).foldl
       (fun (lines, current, column) word =>
@@ -97,12 +87,13 @@ def fillParagraph (width : Nat) (paragraph : List String) : List String :=
     | none => lines).toList
 
 /-- The lines `lines`, given without their line breaks, refilled at
-`width` (the module docs): each run of lines that are not blank is filled
-as one paragraph (`fillParagraph`), and each blank line is kept as it
-is. -/
-def fill (width : Nat) (lines : List String) : List String :=
+`width` with tabs `tabWidth` columns apart (the module docs): each run of
+lines that are not blank is filled as one paragraph (`fillParagraph`), and
+each blank line is kept as it is. -/
+def fill (tabWidth width : Nat) (lines : List String) : List String :=
   let flush (out : Array String) (paragraph : Array String) : Array String :=
-    if paragraph.isEmpty then out else out ++ (fillParagraph width paragraph.toList).toArray
+    if paragraph.isEmpty then out
+    else out ++ (fillParagraph tabWidth width paragraph.toList).toArray
   let (out, paragraph) :=
     lines.foldl
       (fun (out, paragraph) line =>

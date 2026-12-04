@@ -48,7 +48,7 @@ const QUERIES: [(&str, &[&str]); 6] = [
         &["highlights.scm", "injections.scm", "rendered.scm"],
     ),
     ("toml", &["highlights.scm"]),
-    ("lean", &["highlights.scm"]),
+    ("lean", &["highlights.scm", "indents.scm"]),
 ];
 
 fn main() {

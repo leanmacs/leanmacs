@@ -552,7 +552,8 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
         shellTimeLimit := built.registrations.shellTimeLimit
         leader := built.registrations.leader
         localLeader := built.registrations.localLeader
-        syntaxRefreshDelay := built.registrations.syntaxRefreshDelay }
+        syntaxRefreshDelay := built.registrations.syntaxRefreshDelay
+        indentation := built.registrations.indentation }
     -- A base no source answers to refuses the config, and the one loaded stays.
     match (EnvironmentApi.ofRegistry registry.extensionsAt registry.baseName).2 with
     | some message =>

@@ -8,7 +8,7 @@
 //! | Part | Words |
 //! |---|---|
 //! | The scene | its width and height; the focus's presence and view id; the echo's length; the echo's padding in whole points; the pending prefix's length; the preedit's presence and length; the title's length; the menu bar's presence (0 or 1), and when present its layout (`crate::menu`: the count of menus, each menu's title's length, role and items); the count of views; each view |
-//! | A view | its id; its rectangle's x, y, width and height; its snapshot's presence and index in the list of handles; its scroll marker's presence and number; the count of its selection markers and each one's number; its cursor's shape (0 block, 1 bar, 2 underline, 3 hollow) and its face's length; the count of its decorations and each one's start, stop and face's length; the count of its status fields and each one's text's length, face's length, side (0 left, 1 right) and padding in whole points; its status face's presence and length; its padding across, down and top and its gutter's width, in whole points; the count of its blocks and each block; the count of its gutter marks and each mark; the count of its align-to stops and each one's offset of the view's snapshot and x in whole points; the count of its folds and each fold; the count of its wrap indents and each indent |
+//! | A view | its id; its rectangle's x, y, width and height; its snapshot's presence and index in the list of handles; its scroll marker's presence and number; the count of its selection markers and each one's number; its cursor's shape (0 block, 1 bar, 2 underline, 3 hollow) and its face's length; the count of its decorations and each one's start, stop and face's length; the count of its status fields and each one's text's length, face's length, side (0 left, 1 right) and padding in whole points; its status face's presence and length; its padding across, down and top and its gutter's width, in whole points; its tab width, in columns, never 0; the count of its blocks and each block; the count of its gutter marks and each mark; the count of its align-to stops and each one's offset of the view's snapshot and x in whole points; the count of its folds and each fold; the count of its wrap indents and each indent |
 //! | A block | the offset of the view's snapshot it is drawn before; its text's length; the count of its decorations and each one's start, stop and face's length, the offsets bytes of its text |
 //! | A fold | the start and the stop of its range, offsets of the view's snapshot; its placeholder's text's length; the count of its decorations and each one's start, stop and face's length, the offsets bytes of its text, as a block's |
 //! | A gutter mark | the start and the stop of its range, offsets of the view's snapshot; its text's length; its face's length |
@@ -17,7 +17,7 @@
 //! | The faces, after the last view | their presence (0: as last published); when present, the count of definitions and each definition |
 //! | A definition | its name's length; then, for each attribute in this order, a presence and its value, an absent value written as 0: the family's length; the size in 64ths of a point; the weight (1 to 1000); the slant (0 upright, 1 italic, 2 oblique); the foreground as `0xRRGGBBAA`; the background; the underline's style (0 none, 1 single, 2 double, 3 curly, 4 dotted, 5 dashed) followed by its colour's presence and colour; strike-through (0 or 1); the line height's kind (0 a multiple of the font's own in 64ths, 1 a length in 64ths of a point) followed by its value; the vertical padding in 64ths of a point |
 //!
-//! A view is at least 25 words, a block 3, a gutter mark 4, a stop 2, a
+//! A view is at least 26 words, a block 3, a gutter mark 4, a stop 2, a
 //! fold 4, a wrap indent 5, a divider 5, and a definition 24.
 //!
 //! A point is a logical one: a physical pixel at scale 1. A face's three
@@ -101,6 +101,7 @@ use editor_layout::scene::{
     Padding, Rect, Scene, Side, Size, StatusField, View, ViewId, WrapIndent,
 };
 use editor_layout::shaper::{Length, LineHeight, Slant, Weight};
+use editor_layout::tabs::TabWidth;
 use editor_platform::Menu;
 use editor_text::Marker;
 
@@ -134,6 +135,8 @@ pub struct WireView {
     /// Its padding across, down and top and its gutter's width, in whole
     /// points.
     pub padding: Padding,
+    /// The columns a tab of its text reaches to.
+    pub tab_width: TabWidth,
     /// Its blocks.
     pub blocks: Vec<WireBlock>,
     /// Its gutter marks.
@@ -627,6 +630,8 @@ fn view(words: &mut Reader<'_>, texts: &mut Texts<'_>) -> Option<WireView> {
         gutter: narrow(words.word()?)?,
         ..Padding::new(across, down, top)
     };
+    // A tab width of 0 spells no view.
+    let tab_width = TabWidth::new(crate::words::size(words.word()?))?;
     let blocks = read_blocks(words, texts)?;
     // A mark is four words.
     let count = words.count(4)?;
@@ -679,6 +684,7 @@ fn view(words: &mut Reader<'_>, texts: &mut Texts<'_>) -> Option<WireView> {
         status,
         status_face,
         padding,
+        tab_width,
         blocks,
         marks,
         stops,
@@ -881,8 +887,8 @@ impl WireScene {
         } else {
             None
         };
-        // A view is at least twenty-five words.
-        let count = words.count(25)?;
+        // A view is at least twenty-six words.
+        let count = words.count(26)?;
         let views = (0..count)
             .map(|_| view(&mut words, &mut texts))
             .collect::<Option<_>>()?;
@@ -917,7 +923,7 @@ impl WireScene {
 
     /// The words and the string that spell this scene.
     pub fn encode(&self) -> (Vec<u8>, String) {
-        let mut words = Writer::with_capacity(12 + 25 * self.views.len());
+        let mut words = Writer::with_capacity(12 + 26 * self.views.len());
         let mut strings = String::new();
         /// Writes `text`'s length and adds it to the string.
         fn text(words: &mut Writer, strings: &mut String, text: &str) {
@@ -986,6 +992,7 @@ impl WireScene {
             words.word(u64::from(view.padding.down));
             words.word(u64::from(view.padding.top));
             words.word(u64::from(view.padding.gutter));
+            words.size(view.tab_width.get());
             write_blocks(&mut words, &mut strings, &view.blocks);
             words.size(view.marks.len());
             for mark in &view.marks {
@@ -1116,6 +1123,7 @@ impl WireScene {
                         })
                         .collect(),
                     folds: layout_folds(&view.folds),
+                    tab_width: view.tab_width,
                     indents: view
                         .indents
                         .iter()
@@ -1173,6 +1181,7 @@ mod tests {
     use editor_layout::face::{Color, Face, Underline, UnderlineStyle};
     use editor_layout::scene::{CursorShape, Divider, Padding, Rect, Side, StatusField};
     use editor_layout::shaper::{Length, LineHeight, Slant, Weight};
+    use editor_layout::tabs::TabWidth;
     use editor_text::{Anchor, Bias, Marker, Selection, SelectionRange};
 
     use editor_platform::menu::{Action, Item, KeyEquivalent, Role, Submenu, System};
@@ -1222,6 +1231,7 @@ mod tests {
                     gutter: 12,
                     ..Padding::new(8, 4, 28)
                 },
+                tab_width: TabWidth::new(4).unwrap(),
                 blocks: vec![],
                 marks: vec![WireMark {
                     start: 2,
@@ -1263,6 +1273,7 @@ mod tests {
                 1, 6, 4, 1, 8, // its status field: right, padded 8
                 1, 3, // its status face
                 8, 4, 28, 12, // its padding across, down and top, and its gutter
+                4,  // its tab width
                 0,  // no blocks
                 1, 2, 5, 1, 10, // one mark: its start, stop, text's and face's lengths
                 1, 3, 60, // one stop: its offset and its x in points
@@ -1277,6 +1288,20 @@ mod tests {
             "fixturegénotes.txtcursor.normalkeywordNORMALmodedim+diff.added▸foldrule"
         );
         assert_eq!(WireScene::decode(&words, &strings), Some(full()));
+    }
+
+    #[test]
+    fn a_views_tab_width_crosses_after_its_padding_and_a_width_of_0_spells_no_scene() {
+        let (mut words, strings) = full().encode();
+        // The scene's twelve words, the view's fourteen before its
+        // decorations, its decoration's four, its status field's five, its
+        // status face's two and its padding's four: then its tab width.
+        let at = (12 + 14 + 4 + 5 + 2 + 4) * 8;
+        assert_eq!(words[at..at + 8], 4u64.to_le_bytes());
+        let scene = WireScene::decode(&words, &strings).unwrap();
+        assert_eq!(scene.views[0].tab_width.get(), 4);
+        words[at..at + 8].copy_from_slice(&0u64.to_le_bytes());
+        assert_eq!(WireScene::decode(&words, &strings), None);
     }
 
     #[test]
@@ -1436,7 +1461,7 @@ mod tests {
         let (words, strings) = empty.encode();
         assert_eq!(words, buffer(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
         assert_eq!(WireScene::decode(&words, &strings), Some(empty));
-        // A view with nothing in it is its twenty-five words, its counts
+        // A view with nothing in it is its twenty-six words, its counts
         // of blocks, of marks, of stops, of folds and of indents the last,
         // between the scene's twelve and the dividers' count and the
         // faces' presence.
@@ -1445,7 +1470,7 @@ mod tests {
             ..WireScene::default()
         };
         let (words, strings) = bare.encode();
-        assert_eq!(words.len(), (12 + 25 + 2) * 8);
+        assert_eq!(words.len(), (12 + 26 + 2) * 8);
         assert_eq!(WireScene::decode(&words, &strings), Some(bare));
     }
 
@@ -1958,13 +1983,16 @@ mod tests {
         };
         let (words, strings) = scene.encode();
         let words = crate::words::tests::words_of(&words);
-        // The view's padding, then its blocks: the count, then each one's
+        // The view's padding and its tab width, the default 8, then its
+        // blocks: the count, then each one's
         // offset, text's length and count of decorations, then each
         // decoration's start, stop and face's length.
         let view = &words[11..];
         assert_eq!(
             &view[17..],
-            [0, 0, 0, 0, 2, 0, 7, 1, 0, 7, 12, 5, 2, 0, 0, 0, 0, 0, 0, 0]
+            [
+                0, 0, 0, 0, 8, 2, 0, 7, 1, 0, 7, 12, 5, 2, 0, 0, 0, 0, 0, 0, 0
+            ]
         );
         // In the string, after the status face: each block's text, then
         // its decorations' faces.
@@ -2006,7 +2034,7 @@ mod tests {
         // stop, text's length and face's length.
         let view = &words[11..];
         assert_eq!(&view[17..21], [0, 0, 0, 12]);
-        assert_eq!(&view[31..], [2, 0, 2, 1, 10, 4, 4, 1, 12, 0, 0, 0, 0, 0]);
+        assert_eq!(&view[32..], [2, 0, 2, 1, 10, 4, 4, 1, 12, 0, 0, 0, 0, 0]);
         // In the string, after the blocks' texts: each mark's text, then
         // its face.
         assert!(strings.ends_with("é+diff.added-diff.removed"));
@@ -2052,7 +2080,7 @@ mod tests {
         // offset and x; then the folds' count, the indents' count, the
         // dividers' count and the faces' presence.
         let view = &words[11..];
-        assert_eq!(&view[23..], [2, 4, 60, 9, u64::from(u32::MAX), 0, 0, 0, 0]);
+        assert_eq!(&view[24..], [2, 4, 60, 9, u64::from(u32::MAX), 0, 0, 0, 0]);
         assert_eq!(WireScene::decode(&bytes, &strings), Some(scene.clone()));
         assert_eq!(
             scene.resolve(&[]).views[0].stops,
@@ -2066,10 +2094,10 @@ mod tests {
         );
         // An x no u32 holds is refused, not cut down.
         let mut past = words.clone();
-        past[11 + 27] = u64::from(u32::MAX) + 1;
+        past[11 + 28] = u64::from(u32::MAX) + 1;
         assert_eq!(WireScene::decode(&buffer(&past), &strings), None);
         // A stop short of its x spells no scene.
-        let short = &words[..11 + 27];
+        let short = &words[..11 + 28];
         assert_eq!(WireScene::decode(&buffer(short), &strings), None);
     }
 
@@ -2115,7 +2143,7 @@ mod tests {
         // decoration's start, stop and face's length; then the indents'
         // count, the dividers' count and the faces' presence.
         let view = &words[11..];
-        assert_eq!(&view[30..], [2, 0, 7, 7, 1, 0, 7, 12, 9, 9, 2, 0, 0, 0, 0]);
+        assert_eq!(&view[31..], [2, 0, 7, 7, 1, 0, 7, 12, 9, 9, 2, 0, 0, 0, 0]);
         // In the string, after the marks': each fold's text, then its
         // decorations' faces.
         assert!(strings.ends_with("+diff.addedone.txtfold-summaryé"));
@@ -2180,7 +2208,7 @@ mod tests {
         let view = &words[11..];
         let largest = u64::from(u32::MAX);
         assert_eq!(
-            &view[29..],
+            &view[30..],
             [2, 0, 9, 16, 0, largest, 4, 4, largest, 1, 3, 0, 0]
         );
         assert_eq!(WireScene::decode(&bytes, &strings), Some(scene.clone()));
@@ -2203,7 +2231,7 @@ mod tests {
         );
         // A first-line indent or a points continuation no u32 holds is
         // refused, not cut down; so is a kind that is neither 0 nor 1.
-        for (at, word) in [(32, largest + 1), (34, largest + 1), (33, 2)] {
+        for (at, word) in [(33, largest + 1), (35, largest + 1), (34, 2)] {
             let mut wrong = words.clone();
             wrong[11 + at] = word;
             assert_eq!(
@@ -2213,7 +2241,7 @@ mod tests {
             );
         }
         // An indent short of its value spells no scene.
-        let short = &words[..11 + 39];
+        let short = &words[..11 + 40];
         assert_eq!(WireScene::decode(&buffer(short), &strings), None);
     }
 

@@ -3695,8 +3695,10 @@ editor with a window asks the real binding every time.
 **The model's layout rule and what the contract says of a column** (the
 command loop's phase 16, for evil's `j` and `k`).
 
-- **The model**: a tab takes the cells up to the next multiple of 8,
-  counted from its line's start, and a wide character takes two cells.
+- **The model**: a tab takes the cells up to the next multiple of the
+  query's tab width (the view's, `View.tabWidth`, the buffer's resolved
+  width the loop hands it; 8, the library's default, for a query that
+  names none), counted from its line's start, and a wide character takes two cells.
   Which characters are wide is the model's own list of East Asian blocks,
   not Unicode's table; an emoji is not in it and is one cell. A character
   is of the row its first cell is in. Until phase 16 every character was
@@ -3711,16 +3713,24 @@ command loop's phase 16, for evil's `j` and `k`).
     answers "the position at this x of this row";
   - a width wider than any machine word holds wraps no line, so a row is a
     line of the text and a move goes from line to line;
-  - a tab reaches to the next multiple of eight cells: the character after
-    it is eight cells in, and a move that aims inside the tab lands on the
-    tab.
+  - a tab reaches to the next multiple of eight cells for a query that
+    names no tab width: the character after it is eight cells in, and a
+    move that aims inside the tab lands on the tab; two more properties
+    say the same at a tab width of 2 and of 4.
 - **No property has a wide character.** How wide a character is drawn is
   the shaper's, and the fake shaper the contract runs over makes every
   glyph one cell. The model's wide characters are pinned on the model
   alone (`ModelTest.displayChecks`), and so is what a tab or a wide
   character does at a wrap.
-- **The property of the tab names a tab stop of 8.** When a view has a
-  setting for its tab width, the property names the default.
+- **A tab width is the view's.** Every view of a scene and every query
+  carries one (`View.tabWidth`, `RowsQuery.tabWidth` and the others; a
+  word after the view's padding on the wire, and an argument of each C
+  query), never 0: the library refuses a view or a query of width 0
+  (`editor_layout::tabs::TabWidth`), and Lean sends at least 1. The
+  library lays a text out again when it is asked at another width than
+  it was kept at (`editor_layout::cache`). A measured run
+  (`Display.measure`) and a block's text are laid out at the library's
+  default, 8, whatever the view's.
 - **The spot query is held to the other two.** It was added because they
   are not enough to place a float: the rows a view shows start
   `first_row(padding)` pixels below its top and `padding_pixels(across)`
@@ -5368,7 +5378,7 @@ frame journal and the renderer's counters.
   and restate no class, so a fix to the table breaks none of them.
 - **A block's columns by display width, and a block to every line's end.**
   A block's columns are counted in cells. Vim counts them in display
-  columns, which needs tab stops (a view's setting) and character widths
+  columns, which needs the buffer's tab width (built, `View.tabWidth`) and character widths
   (`unicode-width`, 0.2.3, not added), neither of which exists before the
   display pipeline; and `$` in block-wise visual runs every row to its end.
   Both are additions: a unit for the block's columns, as a point's column

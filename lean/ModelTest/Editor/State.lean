@@ -2992,7 +2992,38 @@ def stateChecks : List Check :=
                       laid.all fun (id, rect) => state.rect? id == some rect
                   agrees state && agrees asking && asking.views.size == state.views.size + 1 &&
                     state.rect? ⟨9⟩ == none &&
-                    asking.minibufferView?.map state.rect? == some none }] ++
+                    asking.minibufferView?.map state.rect? == some none },
+          { name :=
+              "setIndentation replaces one buffer's own indentation setting and leaves the other's; it is refused with noSuchBuffer, the state unchanged, for a buffer there is none of"
+            run :=
+              pure <|
+                match onTextModel twoBuffers with
+                | none => false
+                | some state =>
+                  let override : Language.Indentation.Override := { unit := some (.spaces 4) }
+                  let (set, after) := state.setIndentation ⟨1⟩ override
+                  let (absent, afterAbsent) := state.setIndentation ⟨9⟩ override
+                  let own (state : EditorState) (id : Nat) :=
+                    (state.buffer? ⟨id⟩).map (·.indentation)
+                  set matches .ok () && own after 1 == some override && own after 0 == some {} &&
+                    own state 1 == some {} &&
+                    absent matches .error (.noSuchBuffer ⟨9⟩) &&
+                    afterAbsent.buffers == state.buffers },
+          { name :=
+              "setIndentation refuses a tab width of 0 with zeroTabWidth, the buffer's own setting unchanged, so no view is drawn with tabs 0 columns wide; a tab width of 1 is taken"
+            run :=
+              pure <|
+                match onTextModel twoBuffers with
+                | none => false
+                | some state =>
+                  let (own, owned) := state.setIndentation ⟨1⟩ { unit := some (.spaces 4) }
+                  let (zero, afterZero) :=
+                    owned.setIndentation ⟨1⟩ { unit := some .tab, tabWidth := some 0 }
+                  let (one, afterOne) := owned.setIndentation ⟨1⟩ { tabWidth := some 1 }
+                  own matches .ok () && zero matches .error .zeroTabWidth &&
+                    afterZero.buffers == owned.buffers &&
+                    one matches .ok () &&
+                    (afterOne.buffer? ⟨1⟩).map (·.indentation) == some { tabWidth := some 1 } }] ++
         placeChecks ++ windowOperationChecks ++ floatingWindowChecks
 
 /-- A record of two tabs over the views 0, 5 and 6 of `twoBuffers`' kind: the

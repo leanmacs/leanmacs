@@ -118,8 +118,9 @@ private def rowsOf? (raw : RawWords) : IO (Option (Array DisplayRow)) := do
 and the answer as words, and its status. -/
 @[extern "editor_glue_display_rows"]
 private opaque Display.rowsRaw (display : @& Display) (snapshot : @& Snapshot)
-    (width height across down top gutter : UInt64) (anchor : USize) (blockWords : @& ByteArray)
-    (blockText : @& String) (foldWords : @& ByteArray) (foldText : @& String) : IO RawWords
+    (width height across down top gutter tabWidth : UInt64) (anchor : USize)
+    (blockWords : @& ByteArray) (blockText : @& String) (foldWords : @& ByteArray)
+    (foldText : @& String) : IO RawWords
 
 /-- The rows a view `width` pixels wide and `height` tall, its content inset
 `across` and `down` points from its edges and its rows a further `top`
@@ -136,14 +137,16 @@ the view's gutter column, in points, a further inset of its text from its
 left; none by default. `foldWords` and `foldText` are the view's folds, in
 the layout a view's folds take in a scene after its stops: each is one row.
 Words that spell no folds are answered as a bad anchor is. None by
-default. -/
+default. `tabWidth` is the columns a tab reaches to, the view's; the
+library's default, 8, by default, and a width of 0 is answered as a bad
+anchor is. -/
 def Display.rows (display : Display) (snapshot : Snapshot) (width height : UInt64) (anchor : USize)
     (across down top : UInt64 := 0) (blockWords : Array UInt64 := #[0]) (blockText : String := "")
-    (gutter : UInt64 := 0) (foldWords : Array UInt64 := #[0]) (foldText : String := "") :
-    IO (Option (Array DisplayRow)) := do
+    (gutter : UInt64 := 0) (foldWords : Array UInt64 := #[0]) (foldText : String := "")
+    (tabWidth : UInt64 := 8) : IO (Option (Array DisplayRow)) := do
   rowsOf?
       (←
-        display.rowsRaw snapshot width height across down top gutter anchor
+        display.rowsRaw snapshot width height across down top gutter tabWidth anchor
             (blockWords.foldl pushWord ByteArray.empty) blockText
             (foldWords.foldl pushWord ByteArray.empty) foldText)
 
@@ -151,7 +154,7 @@ def Display.rows (display : Display) (snapshot : Snapshot) (width height : UInt6
 number, the goal as a presence flag and a value, and the answer as words. -/
 @[extern "editor_glue_display_move"]
 private opaque Display.moveRaw (display : @& Display) (snapshot : @& Snapshot)
-    (width across gutter : UInt64) (position : USize) (lines : UInt64) (goalPresent : Bool)
+    (width across gutter tabWidth : UInt64) (position : USize) (lines : UInt64) (goalPresent : Bool)
     (goal : UInt64) (foldWords : @& ByteArray) (foldText : @& String) : IO RawWords
 
 /-- The position of `snapshot` `lines` visual rows below `position` (above
@@ -161,15 +164,17 @@ is none; and the goal to pass on. A count of lines past what 64 bits hold
 is cut to the largest, which is past every text's first and last row
 anyway. `none` when `position` is not a position of the text. `gutter` is the
 width of the view's gutter column, in points, taken off the width once. The
-folds are as for `Display.rows`: each is one row to the move. -/
+folds and the tab width are as for `Display.rows`: each fold is one row to
+the move. -/
 def Display.move (display : Display) (snapshot : Snapshot) (width : UInt64) (position : USize)
     (lines : Int) (goal : Option UInt64) (across : UInt64 := 0) (gutter : UInt64 := 0)
-    (foldWords : Array UInt64 := #[0]) (foldText : String := "") : IO (Option DisplayMoved) := do
+    (foldWords : Array UInt64 := #[0]) (foldText : String := "") (tabWidth : UInt64 := 8) :
+    IO (Option DisplayMoved) := do
   let bound : Int := 2 ^ 63
   let clamped := max (-bound) (min lines (bound - 1))
   let word := if clamped < 0 then (2 ^ 64 + clamped).toNat.toUInt64 else clamped.toNat.toUInt64
   let raw ←
-    display.moveRaw snapshot width across gutter position word goal.isSome (goal.getD 0)
+    display.moveRaw snapshot width across gutter tabWidth position word goal.isSome (goal.getD 0)
         (foldWords.foldl pushWord ByteArray.empty) foldText
   if raw.status != 0 then
     return none
@@ -197,7 +202,7 @@ structure DisplaySpot where
 and the answer as words, and its status. -/
 @[extern "editor_glue_display_spot"]
 private opaque Display.spotRaw (display : @& Display) (snapshot : @& Snapshot)
-    (width height across down top gutter : UInt64) (anchor position : USize)
+    (width height across down top gutter tabWidth : UInt64) (anchor position : USize)
     (blockWords : @& ByteArray) (blockText : @& String) (foldWords : @& ByteArray)
     (foldText : @& String) : IO RawWords
 
@@ -207,13 +212,14 @@ row that holds `anchor`: `some none` when the view does not show it, and
 `none` when `anchor` or `position` is not a position of the text. Words
 that do not spell a spot are an error. The blocks and the folds are as for
 `Display.rows`: a position below a block is lower by the block's rows, and
-one a fold covers is at its placeholder's start. -/
+one a fold covers is at its placeholder's start. The tab width is as for
+`Display.rows`. -/
 def Display.spot (display : Display) (snapshot : Snapshot) (width height : UInt64)
     (anchor position : USize) (across down top : UInt64 := 0) (blockWords : Array UInt64 := #[0])
     (blockText : String := "") (gutter : UInt64 := 0) (foldWords : Array UInt64 := #[0])
-    (foldText : String := "") : IO (Option (Option DisplaySpot)) := do
+    (foldText : String := "") (tabWidth : UInt64 := 8) : IO (Option (Option DisplaySpot)) := do
   let raw ←
-    display.spotRaw snapshot width height across down top gutter anchor position
+    display.spotRaw snapshot width height across down top gutter tabWidth anchor position
         (blockWords.foldl pushWord ByteArray.empty) blockText
         (foldWords.foldl pushWord ByteArray.empty) foldText
   if raw.status != 0 then
@@ -230,7 +236,7 @@ def Display.spot (display : Display) (snapshot : Snapshot) (width height : UInt6
 string each, and the answer as words, and its status. -/
 @[extern "editor_glue_display_hit"]
 private opaque Display.hitRaw (display : @& Display) (snapshot : @& Snapshot)
-    (width height across down top gutter : UInt64) (anchor : USize) (x y : UInt64)
+    (width height across down top gutter tabWidth : UInt64) (anchor : USize) (x y : UInt64)
     (blockWords : @& ByteArray) (blockText : @& String) (foldWords : @& ByteArray)
     (foldText : @& String) : IO RawWords
 
@@ -242,13 +248,14 @@ centre (`Display.positionAt`). `none` when `anchor` is
 not a position of the text, or the blocks' or the folds' words spell none.
 Words that do not spell one position are an error. The blocks and the folds
 are as for `Display.spot`: a point on a block's row answers on the text row
-below it, and one on a placeholder the fold's start. -/
+below it, and one on a placeholder the fold's start. The tab width is as
+for `Display.rows`. -/
 def Display.hit (display : Display) (snapshot : Snapshot) (width height : UInt64) (anchor : USize)
     (x y : UInt64) (across down top : UInt64 := 0) (blockWords : Array UInt64 := #[0])
     (blockText : String := "") (gutter : UInt64 := 0) (foldWords : Array UInt64 := #[0])
-    (foldText : String := "") : IO (Option USize) := do
+    (foldText : String := "") (tabWidth : UInt64 := 8) : IO (Option USize) := do
   let raw ←
-    display.hitRaw snapshot width height across down top gutter anchor x y
+    display.hitRaw snapshot width height across down top gutter tabWidth anchor x y
         (blockWords.foldl pushWord ByteArray.empty) blockText
         (foldWords.foldl pushWord ByteArray.empty) foldText
   if raw.status != 0 then

@@ -80,7 +80,11 @@ remotes (`Remote.encode`), the local branches with their upstreams
 (`LocalBranch.encode`) and the stashes (`Stash.encode`), as the recent read
 last read them, the remotes for the fetch and push transients' prompts,
 the branches and remotes for the branch transient's, and the stashes for
-the Stashes section and the stash transient. The buffer's
+the Stashes section and the stash transient. The repository read a fetch,
+pull, push or branch transient starts when it opens
+(`VersionControl/RepositoryRead.lean`) writes the local branches and the
+remotes too, and the head and the upstream while no status buffer is kept,
+with no generation moved. The buffer's
 text is always the tree's render of the record (`StatusRecord.input`,
 `redraw`): every write of the record redraws it, each view keeping its
 cursor's row, and sets its spans. The store's version is 7 since the record
@@ -1496,28 +1500,38 @@ def applyWork (arguments : List Argument) : Work := fun _ => do
 def gitProgram : EditorM String := do
   return (← RegistryRequest.ask .workspaceSettings).1.git
 
+/-- The read `call` asks of its buffer's workspace, shown, or why there is
+none, unsaid: the buffer has no workspace, or its location cannot run
+commands. The gate of `readOrder`, for a caller that says nothing, such as
+the repository read a transient's opening starts
+(`VersionControl/RepositoryRead.lean`). -/
+def readOrder? (call : Call) : EditorM (Except String ReadOrder) := do
+  match (← editorState).workspaceOf? call.target.window.buffer with
+  | none =>
+    return .error s!"{call.target.buffer.name} has no workspace"
+  | some (workspace, _) =>
+    match workspace.location with
+    | .local root =>
+      if workspace.location.can.runCommands then
+        return .ok
+            { root, git := ← gitProgram, label := workspace.label, view := call.target.window.id
+              shows := true }
+      else
+        return .error s!"{workspace.label} cannot run commands"
+    | _ =>
+      return .error s!"{workspace.label} cannot run commands"
+
 /-- The read the command `name` asks of the focused buffer's workspace, shown:
 `none`, said, when the buffer has no workspace or its location cannot run
 commands ("The commands", in the module docs). `vc-status`'s gate, which
 `vc-worktrees` shares. -/
 def readOrder (name : String) (call : Call) : EditorM (Option ReadOrder) := do
-  match (← editorState).workspaceOf? call.target.window.buffer with
-  | none =>
-    message s!"{name}: {call.target.buffer.name} has no workspace"
+  match ← readOrder? call with
+  | .ok order =>
+    return some order
+  | .error problem =>
+    message s!"{name}: {problem}"
     return none
-  | some (workspace, _) =>
-    match workspace.location with
-    | .local root =>
-      if workspace.location.can.runCommands then
-        return some
-            { root, git := ← gitProgram, label := workspace.label, view := call.target.window.id
-              shows := true }
-      else
-        message s!"{name}: {workspace.label} cannot run commands"
-        return none
-    | _ =>
-      message s!"{name}: {workspace.label} cannot run commands"
-      return none
 
 /-- `vc-status` ("The commands", in the module docs). Its arguments are
 ignored. -/

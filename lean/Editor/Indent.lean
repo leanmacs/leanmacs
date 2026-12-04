@@ -123,6 +123,16 @@ with whitespace, the blanks either side of the bar on its row and the line
 ending go, replaced by the line ending and the whitespace, as Vim's
 `open_line` truncates the spaces left at the split under `autoindent`.
 
+## `TAB` (`Indent.tabInsertion`)
+
+What insert state's `TAB` inserts follows the buffer's indent unit: a tab
+character for `.tab`, and for `.spaces n` the spaces from the bar's column
+up to the next multiple of `n` (Vim's `expandtab` with `softtabstop` equal
+to `shiftwidth`, Emacs's `tab-to-tab-stop` with `indent-tabs-mode` nil).
+The bar's column counts each character before it on its line as one
+column and a tab up to the next multiple of the buffer's tab width
+(`columnsOf`).
+
 ## Known limits
 
 - An `ERROR` that holds a bare `{` and its bare `}` counts the `{` for the
@@ -135,15 +145,44 @@ ending go, replaced by the line ending and the whitespace, as Vim's
 - A continuation in an error state (`let x =` with nothing after) is one
   level in where rustfmt would give two.
 - Indentation inside an injected layer is not asked.
+- Lean (`packages/languages/grammars/queries/lean/indents.scm`): a
+  continued bracket's next row is one level in, not under its first
+  argument, since the rule counts levels and has no `indent.align`. A line
+  opened at the text's end inside a body the end closed
+  (`def f : Nat :=` then `  g (`; `fun x =>` or `else` as a body's last
+  row) is a level short: Lean's nodes end at their last token, and the
+  opening rule counts a begin node only when `start < at < stop`
+  (`task/indent-opening-at-text-end`). A bracket left open mid-text
+  (`def a : Nat := (1 +` above another `def`) recovers as an `ERROR` that
+  swallows the next declaration, so its rows count the bracket until `=`
+  runs on code that parses. The forms the vendored grammar parses wrongly
+  (`for x in xs do`, reassignment in `do`, a nested `have ... := by`, a
+  term-mode `let` whose body is on its next row, an application or a `·`
+  bullet continued over rows) give their rows the misparse's levels.
+  A do block's `if ... then` without `else`, valid Lean, is one the
+  grammar cannot parse: it recovers the text from the declaration on as
+  one `ERROR`, whose bare `:=`, `do` and `then` count on every later row
+  it holds though their bodies are complete. The statement after the `if`'s
+  body is a level too deep and a later declaration two (and its body's
+  rows), and a line opened in them as deep (`IO.println (` after the `if`,
+  at the text's end, opens at 3 where 2 is right). The query cannot tell a
+  complete body from one being typed: a body token counted only when
+  nothing follows it in its `ERROR` counts none of these, and puts a line
+  opened in code being typed in a do block a level short.
 
 Pinned by `ModelTest.indentRuleChecks` (the rule, pure),
 `ModelTest.indentOpeningChecks` (the opening rule and the widening, pure),
-`ModelTest.indentEditChecks` (whitespace, re-indent, new line and break,
-pure), `ModelTest.indentLevelChecks` (the primitives, on the editor's
+`ModelTest.indentEditChecks` (whitespace, re-indent, new line, break and
+`TAB`'s insertion, pure), `ModelTest.indentLevelChecks` (the primitives, on the editor's
 models) and, real-only, by `ContractTest`'s checks of the Rust fixture
 `tests/syntax/rust/indent.rs`, whose levels are its own indentation, of
 the levels of Rust texts with unclosed brackets, mid-function and at the
-text's end, and of the opening level of Rust texts at unclosed brackets.
+text's end, and of the opening level of Rust texts at unclosed brackets;
+and of the Lean fixture `tests/syntax/lean/Indent.lean`, whose levels are
+its own indentation and which re-indenting gives back from a mangled
+copy, of the opening level of Lean texts at unclosed brackets and
+untyped bodies, and of the levels of a do block's `if ... then` without
+`else` (the known limit above).
 -/
 
 namespace Editor.Indent
@@ -268,6 +307,25 @@ def whitespace (unit : Language.IndentUnit) (level : Nat) : String :=
   match unit with
   | .spaces count => String.ofList (List.replicate (level * count) ' ')
   | .tab => String.ofList (List.replicate level '\t')
+
+/-- The columns `before`, the text of a line before a position, reaches to:
+each character one column, and a tab up to the next multiple of
+`tabWidth` (taken as at least 1). -/
+def columnsOf (tabWidth : Nat) (before : String) : Nat :=
+  let width := max 1 tabWidth
+  before.foldl
+    (fun column char => if char == '\t' then column + (width - column % width) else column + 1) 0
+
+/-- What `TAB` inserts at a position whose line's text before it is `before`
+("`TAB`", in the module docs): with a tab unit, one tab; with `.spaces n`
+(`n` taken as at least 1), the spaces from the position's column
+(`columnsOf`) up to the next multiple of `n`. -/
+def tabInsertion (unit : Language.IndentUnit) (tabWidth : Nat) (before : String) : String :=
+  match unit with
+  | .tab => "\t"
+  | .spaces count =>
+    let count := max 1 count
+    String.ofList (List.replicate (count - columnsOf tabWidth before % count) ' ')
 
 /-- A row as the re-indent reads it: where it starts, where its first
 non-blank is (where its content ends on a blank row), where its content

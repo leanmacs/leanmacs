@@ -954,6 +954,20 @@ def reloadChecks : List Check :=
           (told (reduce []).1 == none && told loaded == some 250 && told kept == some 250 &&
             told bare == none) },
     { name :=
+        "an installed reload puts config's default indentation in the registry, which tells the loop of it; a rejected reload leaves it, and a config that sets none goes back to none"
+      run :=
+        let setup : SetupM Unit := do
+          defaultIndentUnit .tab
+          defaultTabWidth 8
+        let (loaded, _) := reduce [.requested, .finished (accepted ["a"] setup)]
+        let (kept, _) := reduceFrom loaded [.requested, .finished (rejected "a")]
+        let (bare, _) := reduceFrom kept [.requested, .finished (accepted ["a"] (greets "1"))]
+        let told (state : ModelState) : Language.Indentation.Override :=
+          state.registry.registered.indentation
+        let set : Language.Indentation.Override := { unit := some .tab, tabWidth := some 8 }
+        pure
+          (told (reduce []).1 == {} && told loaded == set && told kept == set && told bare == {}) },
+    { name :=
         "an installed reload puts config's values at an extension point in the registry after a package's, and the registry tells the loop of them and of config's apart; a rejected reload leaves them, and a config that registers none leaves the package's alone"
       run :=
         let key := TypeName.typeName ReloadValue

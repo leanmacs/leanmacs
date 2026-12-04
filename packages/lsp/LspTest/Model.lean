@@ -38,7 +38,7 @@ test modules and runs their checks:
   (`Lsp/Lean.lean`);
 - `sessionStateChecks`: a session's record, pure (`Lsp/Session/State.lean`):
   the fold, the crash count and its reset, the stop said once, the ends,
-  the closes, the outbox and its sender, a report's version, and the bound;
+  the restart asked for, the closes, the outbox and its sender, a report's version, and the bound;
 - `followChecks`: the plan of a publish (`Lsp/Session/Follow.lean`): finds,
   closes and changes;
 - `syncChecks`: a document's changes from the edit log, on the text model

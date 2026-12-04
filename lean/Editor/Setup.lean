@@ -493,10 +493,28 @@ reparse, and the whole parse once the text is quiet makes it exact. Setting
 it twice is refused, and a reload changes it from the next buffer whose mode
 is entered.
 
+Config sets the default indentation of every buffer whose language does not
+set its own with `defaultIndentUnit` (one level of indentation, and what
+`TAB` inserts) and `defaultTabWidth` (the columns a tab character reaches
+to), each on its own:
+
+```lean
+def setup : SetupM Unit := do
+  defaultIndentUnit (.spaces 4)
+  defaultTabWidth 8
+```
+
+With neither a buffer is indented by two spaces and draws a tab two columns
+wide (`Language.Indentation.shipped`, `Editor/Language/IndentUnit.lean`).
+Setting either twice, or a tab width of 0, is refused, and a reload changes
+them for every buffer from its next frame and its next command.
+
 Config defines a language with `defineLanguage` (`Editor/Language.lean`):
 the file names it is chosen for, its grammar with any query overrides, and
-its indent unit. One of a shipped language's name replaces it whole, so
-config overrides the shipped Rust entry's highlights query with
+its indentation: its indent unit (`indentUnit`) and its tab width
+(`tabWidth`), each `none` to leave it to config's default. One of a shipped
+language's name replaces it whole, so config overrides the shipped Rust
+entry's highlights query with
 
 ```lean
 def setup : SetupM Unit := do
@@ -504,6 +522,21 @@ def setup : SetupM Unit := do
     { Language.rust with
       syntaxTree := { Language.rust.syntaxTree with highlights := some "(identifier) @variable" } }
 ```
+
+and indents Go by tabs drawn four columns wide with
+
+```lean
+def setup : SetupM Unit := do
+  defineLanguage
+    { name := "go", patterns := [.extension "go"], syntaxTree := { grammar := "go" }
+      indentUnit := some .tab, tabWidth := some 4 }
+```
+
+Each setting of a buffer's indentation is the first of these that sets it:
+the buffer's own, set by a command (`set-tab-width`, `set-indent-unit`),
+over its language's entry, over config's default (`defaultIndentUnit`,
+`defaultTabWidth`), over the shipped default, two spaces and a tab width of
+2 (`Language.Indentation.resolve`, `Editor/Language/IndentUnit.lean`).
 
 Config's entries are matched before the shipped ones. Defining a language
 name twice, or a pattern that is empty or holds `/`, is refused; a reload's
@@ -516,7 +549,9 @@ as it names a package's:
 ```lean
 def setup : SetupM Unit := do
   defineGrammar "python" "/opt/grammars/libtree-sitter-python.dylib"
-  defineLanguage { name := "python", patterns := [.extension "py"], syntaxTree := { grammar := "python" } }
+  defineLanguage
+    { name := "python", patterns := [.extension "py"], syntaxTree := { grammar := "python" }
+      indentUnit := some (.spaces 4), tabWidth := some 8 }
 ```
 
 The symbol defaults to `tree_sitter_<name>` and the query directory to
@@ -611,7 +646,8 @@ for the same reasons. Two things differ, both said in
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
   `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
-  `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
+  `syntaxRefreshDelay`, `defaultIndentUnit`, `defaultTabWidth`,
+  `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. A package that calls one is
   refused whole, with a message that names it and the setting.
 - **A package's `useStyleFor` is a default**, not a choice: the style of
@@ -754,6 +790,12 @@ inductive SetupRequest where
   /-- Set how long a text goes unchanged after an edit, in milliseconds,
   before it is parsed whole again (`Editor/Highlight.lean`). -/
   | syntaxRefreshDelay (milliseconds : Nat)
+  /-- Set the indent unit of a buffer whose language sets none
+  (`Editor/Language/IndentUnit.lean`). -/
+  | defaultIndentUnit (unit : Language.IndentUnit)
+  /-- Set the tab width of a buffer whose language sets none
+  (`Editor/Language/IndentUnit.lean`). -/
+  | defaultTabWidth (columns : Nat)
   /-- Define the language `language`: a name, the file names it is chosen
   for, how its text is parsed and drawn, and its indent unit
   (`Editor/Language.lean`). -/
@@ -842,6 +884,8 @@ def SetupRequest.Reply : SetupRequest → Type
   | .displayRule _ => Unit
   | .shellTimeLimit _ => Unit
   | .syntaxRefreshDelay _ => Unit
+  | .defaultIndentUnit _ => Unit
+  | .defaultTabWidth _ => Unit
   | .language _ => Unit
   | .grammar _ => Unit
   | .source _ => Unit
@@ -1449,6 +1493,22 @@ as a second shell time limit is. -/
 def syntaxRefreshDelay (milliseconds : Nat) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.syntaxRefreshDelay milliseconds))
 
+/-- Sets one level of indentation, and what `TAB` inserts, for every
+buffer whose language's entry sets none: two spaces when config says
+nothing (`Language.Indentation.shipped`, `Editor/Language/IndentUnit.lean`).
+A buffer's own setting beats it. A reload changes it for every buffer. A
+second call in one `setup` is refused. -/
+def defaultIndentUnit (unit : Language.IndentUnit) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.defaultIndentUnit unit))
+
+/-- Sets the columns a tab character reaches to, drawn and counted, for
+every buffer whose language's entry sets none: 2 when config says nothing
+(`Language.Indentation.shipped`, `Editor/Language/IndentUnit.lean`). A
+buffer's own setting beats it. A reload changes it for every buffer. A
+second call in one `setup`, or a width of 0, is refused. -/
+def defaultTabWidth (columns : Nat) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.defaultTabWidth columns))
+
 /-- Defines the language `language` (`Editor/Language.lean`): a buffer
 opened from a file whose name it matches records it and is put in the
 `code` mode, whose text is parsed and drawn as the language says. A
@@ -1456,7 +1516,8 @@ language of a shipped language's name (`Language.shipped`) replaces that
 one whole; config's entries are matched before the shipped ones, in the
 order config defines them. A reload's languages hold from the next file
 opened. The editor refuses the `setup` for a language name defined twice,
-and for a pattern no file name can be meant by (`Language.problems`). -/
+and for a pattern no file name can be meant by or a tab width of 0
+(`Language.problems`). -/
 def defineLanguage (language : Language) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.language language))
 

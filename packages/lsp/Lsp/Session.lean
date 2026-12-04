@@ -59,7 +59,7 @@ one version each.
   takes in how the run ended (`endedCommand`): the batch's `ended`, a
   refusal of the start, or a refusal of `next`, read as `failed`. Its end
   ends its child. A restart is a new job of the same key, which the ended
-  command starts.
+  command starts, or `lsp-restart`.
 - **`lsp-send`** (`sendJob`), not keyed, since a key would cancel a send in
   flight: hands the session the orders it was given, in order, and ends
   with the command that drops what it sent, starts the next send and hands
@@ -85,6 +85,11 @@ one version each.
 - **`lsp-sessions`** (an ex name too): says every session in the echo area,
   `lsp-sessions: <language> <root> <state> (<n> buffer[s])`, joined by
   `; `, or `lsp-sessions: none`.
+- **`lsp-restart`** (an ex name too): restarts the focused buffer's
+  session, in any phase, its crash count 0, by a new run of the same key,
+  which cancels the old one and ends its child; every document is opened
+  again when the new run starts. With no session following the buffer, it
+  says `lsp-restart: no language server for this buffer`.
 - **`lsp-hover`** (`K` in normal state): the hover at the cursor ("Hover"
   below).
 
@@ -202,6 +207,10 @@ def eventsName : String :=
 /-- The name of the command that says every session. -/
 def sessionsName : String :=
   "lsp-sessions"
+
+/-- The name of the command that restarts the focused buffer's session. -/
+def restartName : String :=
+  "lsp-restart"
 
 /-- The name of the package's reconciler and of its `Saved` value. -/
 def valueName : String :=
@@ -828,6 +837,22 @@ def sessionsCommand (_ : Call) : EditorM Unit := do
   else
     message s!"{sessionsName}: {"; ".intercalate (all.toList.map sessionLine)}"
 
+/-- `lsp-restart` (the module docs): a new run of the focused buffer's
+session, whatever its phase, its crash count 0 (`Record.restartAsked`),
+started under the session's key, which cancels the run in progress and
+ends its child; or, with no session following the buffer, says so. -/
+def restartCommand (call : Call) : EditorM Unit := do
+  let buffer := call.target.window.buffer.index
+  let was ← followed
+  let some record := was.sessions.find? (·.documents.any (·.buffer == buffer))
+    | message s!"{restartName}: no language server for this buffer"
+  let (fresh, released) := record.restartAsked
+  releaseAll released
+  keep was (was.put fresh)
+  startSession fresh
+  publishStatus fresh
+  message s!"{restartName}: restarting the {record.key.language} server for {record.key.root}"
+
 end Lsp.Session
 
 namespace Lsp
@@ -839,6 +864,7 @@ open Lsp.Session
 `LspApi.Server`, the reconciler at `Editor.Reconciler`, the value before the
 scene at `Editor.BeforeScene`, the save hook at `FilesApi.Saved`, the three
 jobs, the session job's two commands, `lsp-sessions` with its ex name,
+`lsp-restart` with its ex name,
 `diagnostic-show`, the float's mode and `lsp-float-close`, with
 `<Escape>` in normal state; the four motions to a diagnostic at
 `Editor.Vocabulary.Motion`, with `] d`, `[ d`, `] e` and `[ e` bound to
@@ -859,6 +885,8 @@ def setup : SetupM Unit := do
   commandWith eventsName eventsCommand
   commandWith sessionsName sessionsCommand
   exCommand sessionsName sessionsName
+  commandWith Session.restartName Session.restartCommand
+  exCommand Session.restartName Session.restartName
   commandWith Diagnostics.Shown.showName Diagnostics.Shown.showCommand
   commandWith Float.closeName Float.closeCommand
   defineMode Float.floatMode

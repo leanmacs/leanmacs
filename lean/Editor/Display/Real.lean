@@ -219,7 +219,7 @@ def rows (real : RealDisplay) (query : Display.RowsQuery) :
     real.display.rows snapshot (RealTexts.word query.width) (RealTexts.word query.height)
         (offset query.anchor) (paddingWord query.padding.across) (paddingWord query.padding.down)
         (paddingWord query.padding.top) words strings (paddingWord query.padding.gutter) folded
-        foldText
+        foldText (RealTexts.word query.tabWidth)
   match answer with
   | some rows =>
     return .ok (rows.map fun row => { start := row.start.toNat, stop := row.stop.toNat })
@@ -234,7 +234,7 @@ def move (real : RealDisplay) (query : Display.MoveQuery) :
   let answer ←
     real.display.move snapshot (RealTexts.word query.width) (offset query.position) query.lines
         (query.goal.map RealTexts.word) (paddingWord query.across) (paddingWord query.gutter) folded
-        foldText
+        foldText (RealTexts.word query.tabWidth)
   match answer with
   | some moved =>
     return .ok { position := moved.position.toNat, goal := moved.goal.toNat }
@@ -251,7 +251,7 @@ def spot (real : RealDisplay) (query : Display.SpotQuery) :
     real.display.spot snapshot (RealTexts.word query.width) (RealTexts.word query.height)
         (offset query.anchor) (offset query.position) (paddingWord query.padding.across)
         (paddingWord query.padding.down) (paddingWord query.padding.top) words strings
-        (paddingWord query.padding.gutter) folded foldText
+        (paddingWord query.padding.gutter) folded foldText (RealTexts.word query.tabWidth)
   match answer with
   | some spot =>
     return .ok
@@ -269,7 +269,7 @@ def hit (real : RealDisplay) (query : Display.HitQuery) : IO (Except DisplayErro
         (offset query.anchor) (RealTexts.word query.x) (RealTexts.word query.y)
         (paddingWord query.padding.across) (paddingWord query.padding.down)
         (paddingWord query.padding.top) words strings (paddingWord query.padding.gutter) folded
-        foldText
+        foldText (RealTexts.word query.tabWidth)
   match answer with
   | some position =>
     return .ok position.toNat
@@ -368,7 +368,7 @@ def encodeView (real : RealDisplay) (encoded : Encoded) (view : View) : IO Encod
       ((view.statusFace.map (·.name)).getD "")
   let padding :=
     #[paddingWord view.padding.across, paddingWord view.padding.down, paddingWord view.padding.top,
-      paddingWord view.padding.gutter]
+      paddingWord view.padding.gutter, RealTexts.word (max 1 view.tabWidth)]
   let (blocks, blockText) := blockWords view.blocks
   let (marks, markText) := markWords view.marks
   let (folds, foldText) := foldWords view.folds

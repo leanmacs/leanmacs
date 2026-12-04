@@ -130,7 +130,7 @@ def remoteJobChecks : List Check :=
                     .error (.invalid "dashed")].any
                 VersionControl.ranGit },
     { name :=
-        "a fetch git could not run is said alone, makes no output buffer and reads nothing again"
+        "a fetch git could not run is said alone, makes no output buffer and reads nothing again: the git commands started are the repository read's, which the fetch transient's opening starts, alone"
       run :=
         match remoteDriverOf remoteRepository with
         | none => pure false
@@ -140,7 +140,7 @@ def remoteJobChecks : List Check :=
           saw
             ((echoOf fetched).any (·.startsWith "vc-fetch: could not run: ") &&
               buffers fetched "*vc-remote-output" == 0 &&
-              gitStarted fetched == gitStarted start)
+              (gitStarted fetched).extract (gitStarted start).size == repositoryReadRuns)
             s!"{echoOf fetched}" },
     { name :=
         "a remote order round-trips through its job arguments for a fetch of one remote and of all, a pull with and without --rebase, and a push to the upstream and elsewhere with each switch; its key names the job, the operation and the workspace, and another request has no remote arguments"

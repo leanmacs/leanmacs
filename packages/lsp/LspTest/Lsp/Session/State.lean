@@ -10,7 +10,9 @@ run's events; a crash count of 1, then 2, each starting a new run; the third
 in a row stopping the session and saying why once; `checked` resetting the
 count; a refusal of the child stopping at once and one of the service
 counted; an end while `ending` dropping the record, or starting a fresh run
-for a buffer attached since; the last close of a started session queuing
+for a buffer attached since; `lsp-restart`'s new run of a stopped,
+starting, started or ending session, its crash count 0, an end of the old
+run coming to nothing; the last close of a started session queuing
 the close and then the end, of one not started cancelling its job, and of a
 stopped one dropping it; the outbox in order with its sender's flag; a
 report read against its version, the older ones released; and the bound on
@@ -112,6 +114,61 @@ def sessionStateChecks : List Check :=
           let (fresh, outcome, _) := waiting.ended 1 (.stop .shutDown)
           !now && outcome == .restart && fresh.crashes == 0 && fresh.run == 2 &&
             fresh.documents.map (·.buffer) == #[2] },
+    { name :=
+        "lsp-restart of a stopped session starts a new run, its crash count 0, its documents to be opened again"
+      run :=
+        pure <|
+          let (stopped, _) := endedIn startedRecord [exited, exited, exited]
+          let (fresh, released) := stopped.restartAsked
+          let (_, again) := endedIn fresh [exited, exited, exited]
+          fresh.run == stopped.run + 1 && fresh.phase == .starting && fresh.progress == .initial &&
+            fresh.crashes == 0 &&
+            fresh.documents.all (!·.opened) &&
+            fresh.documents.size == stopped.documents.size &&
+            fresh.words? == none &&
+            released.isEmpty &&
+            again == #[.restart, .restart, .stop "the language server exited 1"] },
+    { name :=
+        "lsp-restart of a starting session starts a new run, its crash count 0, and an end of the old run comes to nothing"
+      run :=
+        pure <|
+          let starting : Record :=
+            { key := leanKey, crashes := 1, documents := #[{ buffer := 1, path := mainPath }] }
+          let (fresh, released) := starting.restartAsked
+          let (after, outcome, _) := fresh.ended 1 exited
+          fresh.run == 2 && fresh.phase == .starting && fresh.crashes == 0 &&
+            fresh.documents.map (·.buffer) == #[1] &&
+            released.isEmpty &&
+            outcome == .nothing &&
+            after == fresh },
+    { name :=
+        "lsp-restart of a started session starts a new run, its outbox and snapshots dropped, and an end of the old run comes to nothing"
+      run :=
+        pure <|
+          let queued := { startedRecord with crashes := 2 }.queue (.notice (.save mainPath))
+          let (fresh, released) := { queued with sending := true }.restartAsked
+          let (after, outcome, _) := fresh.ended 1 exited
+          fresh.run == 2 && fresh.phase == .starting && fresh.crashes == 0 &&
+            fresh.outbox.isEmpty &&
+            !fresh.sending &&
+            fresh.documents.all (!·.opened) &&
+            released == #[7] &&
+            outcome == .nothing &&
+            after == fresh },
+    { name :=
+        "lsp-restart of an ending session with a buffer attached since starts a new run for it"
+      run :=
+        pure <|
+          let (ending, _, _) := startedRecord.close 1
+          let (ending, _) := ending.attach 2 otherPath
+          let (fresh, _) := ending.restartAsked
+          let (after, outcome, _) := fresh.ended 1 (.stop .shutDown)
+          fresh.run == 2 && fresh.phase == .starting && fresh.crashes == 0 &&
+            fresh.documents.map (fun document => (document.buffer, document.opened)) ==
+              #[(2, false)] &&
+            fresh.outbox.isEmpty &&
+            outcome == .nothing &&
+            after == fresh },
     { name :=
         "the last close before the session started cancels its job, and a stopped session's last close drops it, queuing nothing"
       run :=

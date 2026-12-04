@@ -70,8 +70,11 @@ request of the editor's port (`EditorRequest.registry`,
 - `shellTimeLimit` and `syntaxRefreshDelay` are answered config's shell
   time limit and its syntax refresh delay.
 - `languageOf` is answered the name of the language the table chooses for
-  a path (`Language.forPath`), and `indentUnitOf` the unit of the table's
-  first entry of a name.
+  a path (`Language.forPath`), and `indentationOf` the indentation of a
+  buffer of a language, or of none, with no setting of its own: each
+  setting the table's first entry of the name sets, else config's default
+  (`defaultIndentUnit`, `defaultTabWidth`), else the shipped default
+  (`Language.Indentation.resolve`). Bare, it is the shipped default.
 - `languageTrees` is answered the tree of each grammar the table's
   entries name, config's entries over the shipped ones, then of each
   grammar config declares, once each, resolved as an injected language's
@@ -155,9 +158,10 @@ inductive RegistryRequest where
   | syntaxRefreshDelay
   /-- The name of the language the registry's table chooses for `path`. -/
   | languageOf (path : System.FilePath)
-  /-- The indent unit of the language called `language`, from the
-  registry's table. -/
-  | indentUnitOf (language : String)
+  /-- The indentation of a buffer of the language called `language`, or of
+  no language, with no setting of its own: its entry's in the registry's
+  table over config's default over the shipped default. -/
+  | indentationOf (language : Option String)
   /-- The tree of each grammar the registry's table names, then of each
   grammar config declares, once each, resolved as an injected language's. -/
   | languageTrees
@@ -205,7 +209,7 @@ abbrev RegistryRequest.Reply : RegistryRequest → Type
   | .shellTimeLimit => Option Nat
   | .syntaxRefreshDelay => Option Nat
   | .languageOf _ => Option String
-  | .indentUnitOf _ => Option Language.IndentUnit
+  | .indentationOf _ => Language.Indentation
   | .languageTrees => Option (List Mode.SyntaxTree)
   | .hasJob _ => Bool
   | .categorySources _ => Array String
@@ -231,7 +235,7 @@ def RegistryRequest.bare : (request : RegistryRequest) → request.Reply
   | .shellTimeLimit => none
   | .syntaxRefreshDelay => none
   | .languageOf _ => none
-  | .indentUnitOf _ => none
+  | .indentationOf _ => Language.Indentation.shipped
   | .languageTrees => none
   | .hasJob _ => true
   | .categorySources _ => #[]

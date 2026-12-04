@@ -2,6 +2,7 @@ import Editor.Api
 import Editor.Command.Call
 import TransientApi
 import VersionControl.Remote
+import VersionControl.RepositoryRead
 import VersionControl.Status
 
 /-!
@@ -38,13 +39,30 @@ magit's, each inside its transient:
 Each suffix is handed the switches chosen as its arguments
 (`TransientApi.Chosen.switchOn`).
 
+## Computed when it opens
+
+Each transient has a provider (`fetchProvider`, `pullProvider`,
+`pushProvider`; `TransientApi.Provider`), which the package defines it with.
+Its `compute` reads the workspace's status record through the silent gate
+(`readOrder?`; a buffer with no workspace opens the transient as declared)
+and describes `u` by the upstream: its remote (`Upstream.remote`, e.g.
+`origin`) in Fetch (`fetchProvided`), its name (`origin/main`) in Pull and
+Push (`pullProvided`, `pushProvided`), and keeps the declared `upstream`
+while there is none. Its `refresh` starts the repository read
+(`startRepositoryRead`, `VersionControl/RepositoryRead.lean`), so a
+transient opened from a file buffer of a repository whose status buffer was
+never opened reads the head, the upstream, the branches and the remotes,
+and redraws when the read lands. A suffix pressed before then acts on the
+record as it is. No row's key changes and no initial value is computed.
+
 ## The commands
 
 Each is gated as `vc-status` is (`readOrder`): a buffer with no workspace,
 or a workspace that cannot run commands, says so and starts nothing. Each
 reads the workspace's status record: its upstream, with its remote and
-branch as configured, as the last status read read it, its head, and its
-remotes, as the last recent read read them.
+branch as configured, and its head, as the last status read or repository
+read read them, and its remotes, as the last recent read or repository read
+read them.
 
 - **`vc-fetch-upstream`**: with no upstream it says `vc-fetch-upstream:
   <label> has no upstream`, and with a local one `vc-fetch-upstream: <name>
@@ -75,8 +93,9 @@ Each request goes to the remote job, `vc-remote-run`, with what speaks and
 what success says (`RemoteOrder`).
 
 Pinned by `VersionControlTest.remoteTransientChecks` on the models, the
-status buffer's driver with `transient-api`'s fake; what git does of each
-request is the version-control contract's over real git.
+status buffer's driver with `transient-api`'s fake, a file buffer's too for
+what the providers compute; what git does of each request is the
+version-control contract's over real git.
 -/
 
 namespace Editor.VersionControl
@@ -202,6 +221,74 @@ def branchOf (record : StatusRecord) : Option String :=
   match record.head with
   | .branch name => some name
   | .detached => none
+
+/-! ## The providers -/
+
+/-- `t` with the suffix of the key `key` described as `description`. -/
+def describedAs (t : Transient) (key description : String) : Transient :=
+  { t with
+    groups :=
+      t.groups.map fun group =>
+        { group with
+          suffixes :=
+            group.suffixes.map fun suffix =>
+              if suffix.key == key then { suffix with description } else suffix } }
+
+/-- The fetch transient `t` computed from `record` ("Computed when it opens",
+in the module docs): `u` described as the upstream's remote, when it is on
+one. -/
+def fetchProvided (record : StatusRecord) (t : Transient := fetchTransient) : Transient :=
+  match record.upstream.bind (·.remote) with
+  | some remote => describedAs t "u" remote
+  | none => t
+
+/-- The pull transient `t` computed from `record`: `u` described as the
+upstream's name, when there is one. -/
+def pullProvided (record : StatusRecord) (t : Transient := pullTransient) : Transient :=
+  match record.upstream with
+  | some upstream => describedAs t "u" upstream.name
+  | none => t
+
+/-- The push transient `t` computed from `record`: `u` described as the
+upstream's name, when there is one. -/
+def pushProvided (record : StatusRecord) (t : Transient := pushTransient) : Transient :=
+  match record.upstream with
+  | some upstream => describedAs t "u" upstream.name
+  | none => t
+
+/-- The status record of the workspace of the buffer `call` is in, through
+the silent gate (`readOrder?`); none for a buffer with no workspace, or one
+whose location cannot run commands. -/
+def recordFor? (call : Call) : EditorM (Option StatusRecord) := do
+  let .ok order ← readOrder? call | return none
+  return some ((← editorState).workspaces.get statusStore (.local order.root))
+
+/-- The provider of the transient `name` whose computed transient is
+`provided` of the status record and the declared transient: the declared
+transient for a buffer with no workspace; its refresh starts the repository
+read for `name`. -/
+def recordProvider (name : String) (provided : StatusRecord → Transient → Transient) : Provider :=
+  { name
+    compute := fun call t => do
+      match ← recordFor? call with
+      | some record =>
+        return { transient := provided record t }
+      | none =>
+        return { transient := t }
+    refresh := startRepositoryRead name }
+
+/-- The fetch transient's provider ("Computed when it opens", in the module
+docs). -/
+def fetchProvider : Provider :=
+  recordProvider fetchTransientName fun record t => fetchProvided record t
+
+/-- The pull transient's provider. -/
+def pullProvider : Provider :=
+  recordProvider pullTransientName fun record t => pullProvided record t
+
+/-- The push transient's provider. -/
+def pushProvider : Provider :=
+  recordProvider pushTransientName fun record t => pushProvided record t
 
 /-- `vc-fetch-upstream` ("The commands", in the module docs). -/
 def fetchUpstreamCommand (call : Call) : EditorM Unit := do

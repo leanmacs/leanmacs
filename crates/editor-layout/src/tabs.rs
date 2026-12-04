@@ -24,19 +24,54 @@
 //! carriage return before that line feed. A carriage return alone is a
 //! character like any other.
 //!
+//! **The tab width is the view's** ([`View::tab_width`](crate::scene::View),
+//! [`Around::tab_width`](crate::query::Around)): Lean resolves each
+//! buffer's width and hands it with every view and every query, so a text
+//! is laid out at the width it is asked at, and what is kept of a text laid
+//! out at another width is laid out again
+//! ([`cache`](crate::cache)). A [`TabWidth`] is never 0. A caller that
+//! names none gets [`DEFAULT_TAB_WIDTH`]; a measured run
+//! ([`Layout::measure`](crate::Layout::measure)) and a block's text are
+//! always laid out at it.
+//!
 //! A point of this layer is a [`TabPoint`]: a row, a segment of it and a
 //! byte column in that segment's expanded text. A position between a
 //! carriage return and its line feed is the row's end: it converts to the
 //! point of the content's end, which converts back to the content's end.
 
+use std::num::NonZeroUsize;
 use std::ops::Range;
 
 use editor_text::Snapshot;
 
 use crate::layer::{Bias, Layer, LayerEdit};
 
-/// The tab width a layout starts with, in columns.
+/// The tab width of a view or a query that names none, and of a measured
+/// run and a block's text, in columns.
 pub const DEFAULT_TAB_WIDTH: usize = 8;
+
+/// A tab width, in columns: never 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TabWidth(NonZeroUsize);
+
+impl TabWidth {
+    /// `columns` as a tab width; `None` for 0.
+    pub fn new(columns: usize) -> Option<Self> {
+        NonZeroUsize::new(columns).map(Self)
+    }
+
+    /// The columns.
+    pub fn get(self) -> usize {
+        self.0.get()
+    }
+}
+
+impl Default for TabWidth {
+    /// [`DEFAULT_TAB_WIDTH`].
+    fn default() -> Self {
+        Self(NonZeroUsize::MIN.saturating_add(DEFAULT_TAB_WIDTH - 1))
+    }
+}
 
 /// The longest a segment of a row is, in bytes.
 pub const SEGMENT_BYTES: usize = 4096;
