@@ -14,6 +14,17 @@ scrubbed). The two shapes that recording lacks, a cancel and
 `current_mode_update`, and `load.jsonl`'s `session/load` and
 `user_message_chunk`, follow schema 1.21.2 under SDK 5.5.1.
 
+The three files of the agent's settings, `settings.jsonl`,
+`settings-load.jsonl` and `no-effort.jsonl`, reproduce the shapes of
+`claude-agent-acp` 0.114.0 as seen in a local recording made on
+2026-12-04, kept out of the repository under the same decision: its
+options' ids, categories and types, their order, and the effort levels'
+ids as the adapter lists them. A `config_option_update` after a model
+switch the agent makes itself, such as a `/model` in a prompt, is read in
+the adapter's source; the recording switched models by
+`session/set_config_option`, which the adapter answers in its response
+instead.
+
 Every value is a placeholder written for these files: the session id
 `sess-0001`, the working directory `/work/example` and its file
 `/work/example/notes.txt`, the tool-call ids `call-read-1` and
@@ -21,7 +32,11 @@ Every value is a placeholder written for these files: the session id
 and `mode-auto`, one command `example-command`, one configuration option
 `example-option`, the auth values `user@example.invalid`, `Example Org` and
 `Example Plan`, the title `Example title`, the cost `0.0123` `USD`, and the
-prompt, reply and file text.
+prompt, reply and file text. In the settings files: the models
+`model-large` and `model-small`, each with effort at its own levels, and
+`model-plain`, with none, named `Large`, `Small` and `Plain`; the modes and
+the mode option's values `mode-ask` and `mode-auto`; the agent persona
+`example-agent`; and every model's, mode's and persona's description.
 
 ## The format
 
@@ -49,21 +64,25 @@ output after the last line as an exit 0, so each file ends with
 - `plain.jsonl`: `initialize`, the client offering no `fs` and no
   `terminal`, and a result with `_meta`, capability fields outside the
   schema (`auth`, `providers`, `sessionCapabilities`) and `authMethods: []`;
-  `session/new` and its result with two modes and a configuration option;
-  both auth notifications (twice), the commands list and the configuration
-  options, all dropped; a prompt turn with `session_info_update`,
-  `usage_update` without and then with `cost`, a `read` tool call that
+  `session/new` and its result with two modes and a configuration option
+  (category `mode`), kept on `opened` as a setting of kind `mode`; both
+  auth notifications (twice) and the commands list, dropped; the
+  configuration options' update, kept as a `settings` line; a prompt
+  turn with `session_info_update`, `usage_update` without and then with
+  `cost`, a `read` tool call that
   starts empty (with `name` and `_meta`), gains its raw input, title and
   location, and completes with text content, a `current_mode_update` the
   agent sends unasked, two chunks of one message, and the response
   `end_turn` with `usage` and `_meta`.
-- `permission.jsonl`: an `edit` tool call whose raw input grows over two
-  updates; an update adding a diff of the edit's strings;
+- `permission.jsonl`: the opening of `plain.jsonl`, its configuration
+  option kept as `plain`'s is; an `edit` tool call whose raw input grows
+  over two updates; an update adding a diff of the edit's strings;
   `session/request_permission` (id `0`) with the merged call and three
   options; the client's `selected` `allow-once`; an update whose whole-file
   diff and location with a line replace the earlier ones; the completed
   update with `rawOutput`; chunks, usage with cost, and `end_turn`.
-- `cancel.jsonl`: a prompt turn with a tool call and
+- `cancel.jsonl`: the opening of `plain.jsonl`, its configuration option
+  kept as `plain`'s is; a prompt turn with a tool call and
   `session/request_permission` (id `0`) parked; the client's `cancelled`
   answer to it before `session/cancel`; a late `session/request_permission`
   (id `1`) of the same turn, answered `cancelled` at once; and the prompt's
@@ -76,8 +95,26 @@ output after the last line as an exit 0, so each file ends with
   `call-edit-1` announced whole with its raw input, location and a
   whole-file diff of `/work/example/notes.txt`, and a `session_info_update`
   titled `Example title`; then the load's result with the modes `mode-ask`
-  and `mode-auto` and a configuration option. Its `.events` holds the
-  history before `opened`, whose `sessionId` is the loaded one.
+  and `mode-auto` and a configuration option, kept on `opened`. Its
+  `.events` holds the history before `opened`, whose `sessionId` is the
+  loaded one.
+- `settings.jsonl`: `session/new` answered with the adapter's whole
+  ordered `configOptions` on `model-large`: the model (category `model`),
+  effort (`thought_level`, from `default` up to `max`), Fast mode (`fast`,
+  `speed`), ultracode (`model_config`), the mode (`mode`) and the agent
+  persona (no category), each a select with descriptions; then a prompt
+  `/model model-small`, during which the agent sends the
+  `config_option_update` of the switch, the whole list again with the
+  model `model-small`, its effort rebuilt with that model's levels and Fast
+  mode gone, and `end_turn`. Its `.events` holds `opened` with every
+  setting in the agent's order, the three of other categories kept as
+  `other`, and a `settings` line with the whole new list.
+- `settings-load.jsonl`: the same opening as a `session/load` of
+  `sess-0001`, whose `.events` holds the `opened` with the same settings.
+- `no-effort.jsonl`: `session/new` on `model-plain`, whose list holds the
+  model, the mode and the agent persona and no effort option, as the
+  adapter sends it for a model without effort support. Its `.events` holds
+  an `opened` with no setting of kind `effort`.
 
 ## Editing one
 

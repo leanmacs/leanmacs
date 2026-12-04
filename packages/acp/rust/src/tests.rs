@@ -207,6 +207,7 @@ fn an_open_completes_once_the_agent_has_a_session_with_the_service_s_number_for_
             session_id: "sess-0001".into(),
             mode: None,
             modes: Vec::new(),
+            settings: Vec::new(),
         }))
     );
     assert_eq!(rig.acp.take(1), None, "taken once");

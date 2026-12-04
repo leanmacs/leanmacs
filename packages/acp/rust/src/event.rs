@@ -12,7 +12,12 @@
 //! one), `content.text=` or `diff.path=` (then `diff.old=` when the file
 //! existed, and `diff.new=`), `option.id=` (then `option.name=` and
 //! `option.kind=`), `mode.id=` (then `mode.name=`, and `mode.description=`
-//! when there is one). An optional field is left out when absent.
+//! when there is one), `setting.id=` (then `setting.name=`, `setting.kind=`,
+//! the word `model`, `effort`, `mode` or `other`, `setting.value=`, and the
+//! setting's own list of choices), `choice.id=` (then `choice.name=`). An
+//! optional field is left out when absent. The settings event's line is the
+//! word `settings` and its list; `opened` carries the same list after its
+//! modes.
 //!
 //! The same golden lines are held as literals in this module's tests and in
 //! `AcpTest/Acp/Codec.lean`, so the two sides cannot drift; and the replay
@@ -84,6 +89,56 @@ pub struct PermissionOption {
     pub name: String,
     /// Its kind, as the protocol names it.
     pub kind: String,
+}
+
+/// What a setting of the agent's is for, from the protocol's category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingKind {
+    /// The model the agent runs (category `model`).
+    Model,
+    /// How hard the model thinks (category `thought_level`).
+    Effort,
+    /// The session's mode (category `mode`).
+    Mode,
+    /// Any other category, or none.
+    Other,
+}
+
+impl SettingKind {
+    /// The kind's word on a line.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Effort => "effort",
+            Self::Mode => "mode",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// One value a setting offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// The id a choice of it names.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+}
+
+/// A setting of the agent's for the session, as the agent advertises it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    /// The agent's id for it.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// What it is for.
+    pub kind: SettingKind,
+    /// The id of its current value: one of `choices`, or `true` or `false`
+    /// for a setting that is on or off, which offers none.
+    pub value: String,
+    /// The values it offers, in the agent's order.
+    pub choices: Vec<Choice>,
 }
 
 /// How a session ended by itself.
@@ -159,6 +214,8 @@ pub enum Event {
     },
     /// The session ended by itself: its last event.
     Ended(Ending),
+    /// The agent's settings changed: the whole new list, in its order.
+    Settings(Vec<Setting>),
 }
 
 /// A mode a session can be in, as `session/new` reported it.
@@ -183,6 +240,8 @@ pub struct Opened {
     pub mode: Option<String>,
     /// The modes.
     pub modes: Vec<Mode>,
+    /// The agent's settings, in its order.
+    pub settings: Vec<Setting>,
 }
 
 /// A request's reply, as it crosses the C boundary.
@@ -296,6 +355,21 @@ impl Line {
         self.field("rawInput", &call.raw_input)
     }
 
+    /// Adds a list of settings' fields.
+    fn settings(&mut self, settings: &[Setting]) -> &mut Self {
+        for setting in settings {
+            self.field("setting.id", &setting.id)
+                .field("setting.name", &setting.name)
+                .field("setting.kind", setting.kind.word())
+                .field("setting.value", &setting.value);
+            for choice in &setting.choices {
+                self.field("choice.id", &choice.id)
+                    .field("choice.name", &choice.name);
+            }
+        }
+        self
+    }
+
     /// The line.
     fn done(&mut self) -> String {
         std::mem::take(&mut self.0)
@@ -363,6 +437,7 @@ impl Event {
                 };
                 line.done()
             }
+            Self::Settings(settings) => Line::of("settings").settings(settings).done(),
         }
     }
 }
@@ -382,7 +457,7 @@ impl Reply {
                         .field("mode.name", &mode.name)
                         .optional("mode.description", mode.description.as_ref());
                 }
-                line.done()
+                line.settings(&opened.settings).done()
             }
             Self::Batch(events) => events
                 .iter()
@@ -425,6 +500,48 @@ mod tests {
             ],
             raw_input: r#"{"path":"/work/example/notes.txt"}"#.into(),
         }
+    }
+
+    /// A list of settings of every kind: a model and an effort with their
+    /// choices, a mode, and a boolean of another kind with no choices.
+    fn settings() -> Vec<Setting> {
+        let choice = |id: &str, name: &str| Choice {
+            id: id.into(),
+            name: name.into(),
+        };
+        vec![
+            Setting {
+                id: "model".into(),
+                name: "Model".into(),
+                kind: SettingKind::Model,
+                value: "model-large".into(),
+                choices: vec![
+                    choice("model-large", "Large"),
+                    choice("model-small", "Small"),
+                ],
+            },
+            Setting {
+                id: "effort".into(),
+                name: "Effort".into(),
+                kind: SettingKind::Effort,
+                value: "high".into(),
+                choices: vec![choice("low", "Low"), choice("high", "High")],
+            },
+            Setting {
+                id: "mode".into(),
+                name: "Mode".into(),
+                kind: SettingKind::Mode,
+                value: "auto".into(),
+                choices: vec![choice("auto", "Auto")],
+            },
+            Setting {
+                id: "fast".into(),
+                name: "Fast mode".into(),
+                kind: SettingKind::Other,
+                value: "false".into(),
+                choices: vec![],
+            },
+        ]
     }
 
     // The golden lines: the same literals are in `AcpTest/Acp/Codec.lean`.
@@ -520,6 +637,11 @@ mod tests {
                 Event::Ended(Ending::ProtocolError("bad".into())),
                 "ended\thow=protocolError\twords=bad",
             ),
+            (Event::Settings(vec![]), "settings"),
+            (
+                Event::Settings(settings()),
+                "settings\tsetting.id=model\tsetting.name=Model\tsetting.kind=model\tsetting.value=model-large\tchoice.id=model-large\tchoice.name=Large\tchoice.id=model-small\tchoice.name=Small\tsetting.id=effort\tsetting.name=Effort\tsetting.kind=effort\tsetting.value=high\tchoice.id=low\tchoice.name=Low\tchoice.id=high\tchoice.name=High\tsetting.id=mode\tsetting.name=Mode\tsetting.kind=mode\tsetting.value=auto\tchoice.id=auto\tchoice.name=Auto\tsetting.id=fast\tsetting.name=Fast mode\tsetting.kind=other\tsetting.value=false",
+            ),
         ];
         for (event, line) in cases {
             assert_eq!(event.encode(), line, "{event:?}");
@@ -544,10 +666,26 @@ mod tests {
                     description: None,
                 },
             ],
+            settings: vec![],
         });
         assert_eq!(
             opened.encode(),
             "opened\tsession=1\tsessionId=sess-0001\tmode=mode-ask\tmode.id=mode-ask\tmode.name=Ask\tmode.description=Asks first\tmode.id=mode-auto\tmode.name=Auto"
+        );
+        let with_settings = Reply::Opened(Opened {
+            session: 2,
+            session_id: "sess-0002".into(),
+            mode: Some("mode-ask".into()),
+            modes: vec![Mode {
+                id: "mode-ask".into(),
+                name: "Ask".into(),
+                description: None,
+            }],
+            settings: settings()[..2].to_vec(),
+        });
+        assert_eq!(
+            with_settings.encode(),
+            "opened\tsession=2\tsessionId=sess-0002\tmode=mode-ask\tmode.id=mode-ask\tmode.name=Ask\tsetting.id=model\tsetting.name=Model\tsetting.kind=model\tsetting.value=model-large\tchoice.id=model-large\tchoice.name=Large\tchoice.id=model-small\tchoice.name=Small\tsetting.id=effort\tsetting.name=Effort\tsetting.kind=effort\tsetting.value=high\tchoice.id=low\tchoice.name=Low\tchoice.id=high\tchoice.name=High"
         );
         assert_eq!(Reply::Sent(Some(2)).encode(), "sent\tturn=2");
         assert_eq!(Reply::Sent(None).encode(), "sent");

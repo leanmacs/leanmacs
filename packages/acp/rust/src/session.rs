@@ -318,6 +318,7 @@ fn opened_of(session_id: &SessionId, modes: Option<&SessionModeState>) -> Opened
         session_id: session_id.0.to_string(),
         mode,
         modes,
+        settings: Vec::new(),
     }
 }
 

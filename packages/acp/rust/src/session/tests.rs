@@ -250,6 +250,7 @@ fn the_session_initializes_offering_no_fs_and_no_terminal_then_opens_with_its_di
                     description: Some("Acts alone".into())
                 },
             ],
+            settings: vec![],
         })]
     );
     assert!(
@@ -512,6 +513,7 @@ fn opened_loaded() -> Output {
                 description: Some("Acts alone".into()),
             },
         ],
+        settings: vec![],
     })
 }
 
