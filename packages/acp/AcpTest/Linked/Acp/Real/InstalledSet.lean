@@ -31,8 +31,9 @@ directory of its own, with no `cargo` on the child's `PATH`
    `Cargo.toml` and only the workspace's root, the config outside it, makes
    the set a user's. It puts the library this linked test loaded
    (`Editor.PackageLibrary.staged "acp" "acp"`) at the copy's
-   `lib/libacp_service.<ext>`, and points the copy's three requires
-   (`agents-api`, `buffers-api`, `editor-core`) at the checkout's
+   `lib/libacp_service.<ext>`, and points the copy's four requires
+   (`agents-api`, `buffers-api`, `transient-api`, `editor-core`) at the
+   checkout's
    (`Editor.Test.Linked.repointRequires`).
 3. It writes `<tmp>/config/lakefile.toml` as the install leaves a config
    that had none: the editor's generated lakefile with `agents-api` and the
@@ -114,6 +115,8 @@ def copyAcp (checkout repo : System.FilePath) (library : String) : IO System.Fil
          directory := repo / "packages" / "agents-api" },
         { line := "require «buffers-api» from \"..\" / \"buffers-api\"",
           relative := "../buffers-api", directory := repo / "packages" / "buffers-api" },
+        { line := "require «transient-api» from \"..\" / \"transient-api\""
+          relative := "../transient-api", directory := repo / "packages" / "transient-api" },
         { line := "require «editor-core» from \"..\" / \"..\" / \"lean\"", relative := "../../lean",
           directory := repo / "lean" }]
   IO.FS.createDirAll (copy / "lib")

@@ -10,6 +10,7 @@ import AcpTest.Acp.Conversation.References
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.Settings
+import AcpTest.Acp.Conversation.SettingsMenu
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Generated.Follow
@@ -40,8 +41,12 @@ test modules and runs their checks:
 - `agentSettingsChecks`: a conversation's model and effort, by name, the
   mode-line segment `agent-settings` drawing them from the buffer's value
   and none without one, the readout's tree, and the settings, choices and
-  values `agent-set-option` offers and sends
-  (`Acp/Conversation/Settings.lean`);
+  values `agent-set-option` offers and sends, and a refused set said under
+  the command that sent it (`Acp/Conversation/Settings.lean`);
+- `settingsMenuChecks`: the transient `agent-settings` as declared, the
+  rows its provider computes of a conversation's settings and modes, the
+  effort row tied to the session's model, and the orders its suffix sends
+  (`Acp/Conversation/SettingsMenu.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
@@ -129,6 +134,7 @@ linked test's (`AcpTest/Linked.lean`).
 def AcpTest.checks : List AcpTest.Check :=
   AcpTest.codecChecks ++ AcpTest.serviceChecks ++ AcpTest.diffChecks ++ AcpTest.stateChecks ++
     AcpTest.agentSettingsChecks ++
+    AcpTest.settingsMenuChecks ++
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++

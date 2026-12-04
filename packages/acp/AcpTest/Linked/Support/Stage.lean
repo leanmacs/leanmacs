@@ -24,6 +24,7 @@ import Editor.Test.Markdown
 import Editor.Test.Minibuffer
 import Editor.Test.Workspace
 import FilesApiTest.Fake
+import TransientApiTest.Fake
 
 /-!
 # Linked tests' support: the stepped stage of a conversation
@@ -314,6 +315,31 @@ prompt's label and its candidates, each `text=label`:
 def candidatesProbe : String :=
   "test-probe-candidates"
 
+/-- The name of the check's command that says, in the echo area, the
+transient open under `transient-api`'s fake (`transientLine`). -/
+def transientProbe : String :=
+  "test-probe-transient"
+
+/-- The transient `opened` as `test-probe-transient` says it:
+`transient: <name> [<key> <description>=<shown>, …]`, `<shown>` the words
+of the row's value (`Infix.label?`), the value itself when none names it,
+or the row's placeholder while it is unset, and ` (inactive)` after a row
+that does not apply (`Transient.infixApplies`); `transient: none` when none
+is open. -/
+def transientLine : Option TransientApiTest.Opened → String
+  | none => "transient: none"
+  | some opened =>
+    let t := opened.transient
+    let rows :=
+      t.infixes.toList.zipIdx.map fun (declared, index) =>
+        let shown :=
+          match opened.chosen.value? t index with
+          | some value => (declared.label? value).getD value
+          | none => declared.placeholder.getD ""
+        let inactive := if t.infixApplies opened.chosen index then "" else " (inactive)"
+        s!"{declared.key} {declared.description}={shown}{inactive}"
+    s!"transient: {opened.name} [{", ".intercalate rows}]"
+
 /-- The path of the file a conversation's references name besides `notes`,
 in the file fake's model. -/
 def sourcePath : String :=
@@ -475,7 +501,10 @@ scheme binds no jump key; `test-probe-prompt`, which says the open
 prompt's label; `test-probe-candidates`, which says the open prompt's label
 and its candidates, each `text=label`; `test-probe-mode-line`, which says
 the texts of the fields `acp`'s segment `agent-settings` gives for the
-focused buffer; `test-probe-input`, which says the focused buffer's input
+focused buffer; `test-probe-transient`, which says the transient open
+under `transient-api`'s fake, each row's key, description and what it
+shows, an inactive row marked (`transientLine`); `test-probe-input`, which
+says the focused buffer's input
 region, where the cursor's head is against it and how many parts reach
 into it; `test-edit <start> <stop> <text>`, which replaces a range of the
 focused buffer's text as a command's edit, so the core's read-only guard
@@ -730,6 +759,9 @@ def probePackage : Package :=
             asked.candidates.all.toList.map fun candidate =>
               s!"{candidate.text}={candidate.label.getD candidate.text}"
           message s!"candidates: {asked.label} [{", ".intercalate shown}]"
+      commandWith transientProbe fun _ => do
+          message
+              (transientLine ((← editorState).workspaces.getUnscoped TransientApiTest.fakeStore))
       commandWith modeLineProbe fun call => do
           let fields := Acp.Conversation.Settings.segment.fields { buffer := call.target.buffer }
           message s!"mode-line: [{", ".intercalate (fields.toList.map (·.text))}]" }

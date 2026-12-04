@@ -34,6 +34,12 @@ built"), pure:
   choice's name as that choice's id, and any other text as typed, since the
   agent may take aliases its list does not name; the agent decides, and the
   readout follows its answer.
+- **What a refused set says** (`refused?`): a set of a setting
+  (`setConfigOption`) or of the mode (`setMode`) the agent refused is said
+  in the echo area under the name of the command that sent it,
+  `<command>: <the refusal>`: `agent-set-option`'s or
+  `agent-settings-apply`'s. An order answered, or of another kind, is not
+  said here.
 
 Pinned by `AcpTest.agentSettingsChecks`.
 -/
@@ -137,5 +143,14 @@ def choiceCandidates (setting : Setting) : Array Completion.Candidate :=
 def resolveValue (setting : Setting) (text : String) : String :=
   if setting.choices.any (·.id == text) then text
   else ((setting.choices.find? (·.name == text)).map (·.id)).getD text
+
+/-- What the echo area says of `reply` to `order`, sent by the command
+`sender` (the module docs): the refusal under `sender`'s name for a set of a
+setting or of the mode, and none otherwise. -/
+def refused? (sender : String) (order : Order) (reply : Except Refusal Sent) : Option String :=
+  match order, reply with
+  | .setConfigOption .., .error refusal => some s!"{sender}: {refusal.describe}"
+  | .setMode _, .error refusal => some s!"{sender}: {refusal.describe}"
+  | _, _ => none
 
 end Acp.Conversation.Settings

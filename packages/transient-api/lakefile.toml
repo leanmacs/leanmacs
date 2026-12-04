@@ -2,7 +2,8 @@
 # "Three layers"; docs/design/keymaps-and-modes.md, "Transients (built)"):
 # the contract between the default package `transient-menu`, which
 # implements it, and every package that defines a transient, the
-# `version-control` package's `vc-dispatch` the first. It declares the
+# `version-control` package's `vc-dispatch` the first, and the opt-in
+# `acp` package's `agent-settings`. It declares the
 # extension point a transient is registered at (`TransientApi.Transient`, a
 # choice by name), the point of the part computed when it opens
 # (`TransientApi.Provider`, a choice by name the transient names), the
@@ -36,8 +37,8 @@
 # After changing a `require`, run in lean/:
 #   lake -d ../packages/transient-api update --keep-toolchain
 # then the same for every package and set that reaches this package
-# (packages/transient-menu, packages/version-control, packages/,
-# tests/packages), and commit each lake-manifest.json.
+# (packages/transient-menu, packages/version-control, packages/acp,
+# packages/, tests/packages), and commit each lake-manifest.json.
 name = "transient-api"
 keywords = ["editor-interface"]
 testDriver = "«transient-api-test»"

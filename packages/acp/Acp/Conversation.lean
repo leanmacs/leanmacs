@@ -6,6 +6,7 @@ import Acp.Conversation.OpenUrl
 import Acp.Conversation.Redraw
 import Acp.Conversation.Rendered
 import Acp.Conversation.Settings
+import Acp.Conversation.SettingsMenu
 import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
@@ -18,6 +19,7 @@ import Editor.Api
 import Editor.Command.Call
 import Editor.Links
 import Editor.Mode
+import TransientApi
 
 /-!
 # Sessions and the conversation buffer
@@ -127,15 +129,37 @@ its name, so this module imports nothing of the crate's binding
   the agent has: its new list comes first, as the settings event, which
   the readout follows, and a refusal is said in the echo area,
   `agent-set-option: refused: <the agent's words>`, the session going on.
+- **`agent-settings`** (localleader `o`, agent-model-control phase 3;
+  `Acp/Conversation/SettingsMenu.lean`), in a conversation buffer: opens
+  the transient `agent-settings`, defined with `TransientApi.define` and
+  drawn by the transient implementation, whose provider
+  (`settingsProvider`) computes its rows from the conversation when it
+  opens: the model, the effort and the mode, in that order, of those the
+  session offers, each a choice of the agent's values showing the current
+  one's name. The effort row is inactive while the model row differs from
+  the session's model. It has no ex name.
+- **`agent-settings-apply`**, the suffix of `agent-settings` (its `s`):
+  sends one order a row whose value it is handed differs from the
+  session's current value, in row order, through `agent-send`: a set of
+  the setting, or `setMode` for a mode row of the session's own modes. A
+  row unset, or not applying, sends nothing. With no row changed it says
+  `agent-settings-apply: nothing changed` and sends nothing; it refuses,
+  in the echo area, a buffer that is no conversation's, an ended
+  conversation, a session not open yet and one that offers no settings.
+  The replies come back as `agent-set-option`'s do, a refusal said
+  `agent-settings-apply: <the refusal>`. It has no ex name.
 
 A tool call is folded and unfolded by the core's folds mode
 (`fold-toggle`, the `toggle` role), over the fold the view declares: that
 changes no text and writes nothing.
 
-No command, job or handler sends a mode, and only `agent-set-option`, on
-the user's order, sends a configuration option: the session keeps the mode
-and the settings the user's Claude settings give it until the user sets
-one, and the buffer shows the mode the session reports.
+Only `agent-set-option` and `agent-settings-apply` send a configuration
+option, and only `agent-settings-apply` sends a mode, each on the user's
+order: the session keeps the mode and the settings the user's Claude
+settings give it until the user sets one, and the buffer shows the mode the
+session reports. Each order's `agent-send` carries the name of the command
+that sent it, under which a refused set of a setting or of the mode is said
+(`Settings.refused?`).
 
 ## The mode line
 
@@ -470,10 +494,11 @@ def closeTickets (conversation : Conversation) (reason : String) : EditorM Unit 
 /-! ## The jobs and the commands they hand the loop -/
 
 /-- The arguments `agent-send` is started with: the conversation, the
-session, who gives the order, and the order. -/
-def sendArguments (number session : Nat) (origin : Permissions.Origin) (order : Order) :
-    List Argument :=
-  [.nat number, .nat session, .str origin.word] ++ Request.orderArguments order
+session, who gives the order, the name of the command that sent it, and the
+order. -/
+def sendArguments (number session : Nat) (origin : Permissions.Origin) (sender : String)
+    (order : Order) : List Argument :=
+  [.nat number, .nat session, .str origin.word, .str sender] ++ Request.orderArguments order
 
 /-- The command a finished session job hands the loop: how the session
 ended is kept and noted, and its pending tickets audited closed unless the
@@ -539,12 +564,14 @@ def sessionWork (agents : Array Agent) (arguments : List Argument) : Work := fun
     return endedCommand number s!"no end after {takeLimit} batches"
 
 /-- The command a finished `agent-send` hands the loop: the reply to `order`,
-given by `origin`, applied to the conversation `number`, an answer's reply
-audited, and a set of a setting the agent refused said in the echo area. -/
-def sentCommand (number : Nat) (origin : Permissions.Origin) (order : Order)
+given by `origin` and sent by the command `sender`, applied to the
+conversation `number`, an answer's reply audited, and a set of a setting or
+of the mode the agent refused said in the echo area under `sender`'s name
+(`Settings.refused?`). -/
+def sentCommand (number : Nat) (origin : Permissions.Origin) (sender : String) (order : Order)
     (reply : Except Refusal Sent) : EditorM Unit := do
-  if let (.setConfigOption .., .error refusal) := (order, reply) then
-    message s!"{setOptionName}: {refusal.describe}"
+  if let some said := Settings.refused? sender order reply then
+    message said
   match order, reply with
   | .answer ticket optionId, .ok _ =>
     Permissions.audit #[.answered number ticket optionId origin]
@@ -576,12 +603,14 @@ def sentCommand (number : Nat) (origin : Permissions.Origin) (order : Order)
 
 /-- `agent-send`: hands its session its order and finishes with the reply. -/
 def sendWork (arguments : List Argument) : Work := fun _ => do
-  let .nat number :: .nat session :: .str word :: rest := arguments
-    | throw s!"{sendJob}: its arguments are not a conversation, a session, an origin and an order"
+  let .nat number :: .nat session :: .str word :: .str sender :: rest := arguments
+    |
+    throw
+        s!"{sendJob}: its arguments are not a conversation, a session, an origin, a sender and an order"
   let some origin := Permissions.Origin.ofWord? word
     | throw s!"{sendJob}: {word} is no origin"
   let some order := Request.order? rest | throw s!"{sendJob}: its arguments hold no order"
-  return sentCommand number origin order (← AgentsApi.Job.send session order)
+  return sentCommand number origin sender order (← AgentsApi.Job.send session order)
 
 /-- `agent-opened`: the conversation and its opened session. -/
 def openedCommand (call : Call) : EditorM Unit := do
@@ -591,14 +620,15 @@ def openedCommand (call : Call) : EditorM Unit := do
   Acp.Table.change number #[if loaded then .resumed opened.sessionId else .opened opened.sessionId]
 
 /-- Starts `agent-send` with `order` for `conversation`'s session, given by
-`origin`, or says under `name` that it is not open. Whether it started. -/
+`origin` and sent by the command `name`, or says under `name` that it is not
+open. Whether it started. -/
 def sendOrder (name : String) (conversation : Conversation) (order : Order)
     (origin : Permissions.Origin := .user) : EditorM Bool := do
   let some session := conversation.session |
     do
       message s!"{name}: the session is not open yet"
       return false
-  match ← startJob sendJob (sendArguments conversation.number session origin order) with
+  match ← startJob sendJob (sendArguments conversation.number session origin name order) with
   | .error refusal =>
     message s!"{name}: {refusal.describe}"
     return false
@@ -1054,6 +1084,36 @@ def setOptionValueCommand (call : Call) : EditorM Unit := do
   let some setting ← offeredSetting? conversation id | return
   setSetting conversation setting text
 
+/-- The provider of `agent-settings` (`Acp/Conversation/SettingsMenu.lean`):
+the rows of the conversation of the origin's buffer, read from memory, so it
+has no refresh. -/
+def settingsProvider : TransientApi.Provider :=
+  { name := SettingsMenu.name
+    compute := fun call t =>
+      return SettingsMenu.provided (← ofBuffer? call.target.window.buffer) t }
+
+/-- `agent-settings-apply`, the suffix of `agent-settings` (the module
+docs): sends one order a row whose value it is handed differs from the
+session's, or says why it sends none. -/
+def settingsApplyCommand (call : Call) : EditorM Unit := do
+  let name := SettingsMenu.applyName
+  let some conversation ← ofCall? name call | return
+  if conversation.ended.isSome then
+    message s!"{name}: the session has ended"
+    return
+  if conversation.session.isNone then
+    message s!"{name}: the session is not open yet"
+    return
+  if (SettingsMenu.rows conversation).isEmpty then
+    message s!"{name}: the session offers no settings"
+    return
+  let orders := SettingsMenu.orders conversation (TransientApi.Chosen.ofCall call)
+  if orders.isEmpty then
+    message s!"{name}: nothing changed"
+    return
+  for order in orders do
+    discard <| sendOrder name conversation order
+
 /-- `agent-cancel` (the module docs). -/
 def cancelCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? cancelName call | return
@@ -1278,8 +1338,9 @@ in the input area and elsewhere follows the location of the tool call on
 the cursor's row (`agent-activate`), `nextItem` and `previousItem` move to
 the next and previous turn, the localleader's `p`, `s`, `c` and `k`
 prompt, send the input region, cancel and stop, its `P` and `N` walk the
-input region back and forward through the sent prompts, and its `]`, `[` and `y`
-move to the next and previous code block and copy the one at the cursor.
+input region back and forward through the sent prompts, its `]`, `[` and `y`
+move to the next and previous code block and copy the one at the cursor, and
+its `o` opens the transient `agent-settings`.
 Its tool calls are folded and unfolded by the core's folds mode, whose
 `toggle` goes before this mode's keymaps in a buffer with foldable
 ranges. -/
@@ -1291,14 +1352,15 @@ def conversationMode : Editor.Mode :=
     locals :=
       [("p", promptName), ("s", sendInputName), ("P", previousPromptName), ("N", nextPromptName),
         ("c", cancelName), ("k", stopName), ("]", nextCodeName), ("[", previousCodeName),
-        ("y", copyCodeName)]
+        ("y", copyCodeName), ("o", SettingsMenu.name)]
     roleDescs :=
       [(Role.activate, "send the input region, or follow the tool call's location"),
         (Role.nextItem, "next turn"), (Role.previousItem, "previous turn")]
     localDescs :=
       [("p", "prompt the agent"), ("s", "send the input region"), ("P", "previous sent prompt"),
         ("N", "next sent prompt"), ("c", "cancel the turn"), ("k", "stop the session"),
-        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block")] }
+        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block"),
+        ("o", "agent settings")] }
 
 /-- The agents list's major mode: the localleader's `o` visits the agent on
 the cursor's row. -/
@@ -1322,7 +1384,8 @@ open Acp.Conversation
 /-- What the package `acp` registers (the module docs): Claude Code's adapter
 at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
-the jobs, the modes, the mode-line segment `agent-settings`, the closing
+the jobs, the modes, the mode-line segment `agent-settings`, the transient
+`agent-settings` with its provider (`TransientApi.define`), the closing
 hook and the ex names. -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
@@ -1354,6 +1417,8 @@ def setup : SetupM Unit := do
   commandWith References.confirmUrlName OpenUrl.confirmUrlCommand
   commandWith setOptionName setOptionCommand
   commandWith setOptionValueName setOptionValueCommand
+  TransientApi.define SettingsMenu.transient (provider := some settingsProvider)
+  commandWith SettingsMenu.applyName settingsApplyCommand
   Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork

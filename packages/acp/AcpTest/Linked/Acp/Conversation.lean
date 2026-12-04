@@ -8,6 +8,8 @@ import Editor.Markdown.Doc
 import Editor.Process.Model
 import Editor.Test.Linked.Host
 import Editor.Test.Markdown
+import Editor.Test.Minibuffer
+import TransientApiTest.Fake
 
 /-!
 # Linked tests: `Acp/Conversation.lean`
@@ -67,6 +69,20 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   blank answer at a setting's prompt of values is refused as no value, and
   an empty answer at `Setting: ` as no setting with no prompt opened
   again, each with nothing sent.
+- **The settings transient** (`settingsMenuChecks`, agent-model-control
+  phase 3), each on a stage that also holds `transient-api`'s fake
+  (`withMenu`), read with `test-probe-transient`: the localleader `o`
+  opens `agent-settings` in the conversation with its model, effort and
+  mode rows showing `Large`, `High` and `Auto`, and nothing on
+  `lakefile.lean` (AC1, AC5); after a switch to `model-plain` it shows the
+  model and the mode alone, and over `Fake.conversation`, with no
+  settings, the mode alone from the session's modes (AC2); the model
+  answered `model-small` leaves the effort row inactive, and `s` sends
+  exactly one set of the model, after which the mode line shows `Small`
+  and `Medium effort` (AC3); `s` with nothing changed sends nothing, says
+  so and closes the menu (AC4); the modes' row cycled to `mode-ask` is
+  sent as exactly one `setMode`; and an effort the fake refuses is said
+  under `agent-settings-apply` with the fake's words.
 - **The buffer written item by item** (`incrementalChecks`,
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
@@ -582,6 +598,183 @@ def setOptionChecks (context : HostContext) (packages : Array Package) : List Ch
               saw (says said s!"{setOption}: the session offers no settings" && sets.isEmpty)
                   s!"said {said}; sets {repr sets}"
         return early && none }]
+
+/-- The echo area's text after `test-probe-transient`. -/
+def transientOf (session : Session) : IO String := do
+  session.ask [.run transientProbe]
+  session.echo
+
+/-- Presses the keys `keys` names, with no leader, and steps the session to
+rest: a transient's keys, once it is open. -/
+def pressKeys (session : Session) (keys : String) : IO Unit := do
+  for key in (Key.parse keys).toOption.getD [] do
+    session.press key
+  discard <| session.handled
+  session.step
+
+/-- Empties the open prompt, which a transient's option or choice asks
+starting at its value (the kit's `minibuffer-delete-to-start`), then
+commits `text` into it, presses the accept key, and steps the session to
+rest. -/
+def answerOver (session : Session) (text : String) : IO Bool := do
+  session.ask [.run Editor.Test.Minibuffer.deleteToStartName]
+  acceptAnswer session text
+
+/-- Closes the transient open with its first quit key
+(`TransientApi.quitKeys`), and steps the session to rest. -/
+def quitTransient (session : Session) : IO Unit :=
+  pressKeys session (TransientApi.quitKeys.headD "")
+
+/-- Runs `check` over a conversation of `script` whose stage also holds
+`transient-api`'s fake, so `agent-settings` opens there. -/
+def withMenu (context : HostContext) (packages : Array Package) (script : Fake.Script)
+    (check : Session → Fake → Stage.Fakes → IO Bool) : IO Bool :=
+  withConversation context packages script check (extra := #[TransientApiTest.fake])
+
+/-- The checks of the transient `agent-settings` (the module docs), over
+`transient-api`'s fake. -/
+def settingsMenuChecks (context : HostContext) (packages : Array Package) : List Check :=
+  let apply := Acp.Conversation.SettingsMenu.applyName
+  [{  name :=
+        "AC1 and AC5: the conversation mode's localleader o opens agent-settings with its model, effort and mode rows, each showing the session's current value by name; on lakefile.lean it opens nothing"
+      run :=
+        withMenu context packages Fake.modelSwitch fun session _ _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          pressLocal session "o"
+          let elsewhere ← transientOf session
+          unless ← exStepped session Acp.Conversation.startName do
+            return false
+          pressLocal session "o"
+          let shown ← transientOf session
+          quitTransient session
+          unless ← stopped session do
+            return false
+          saw
+              (says elsewhere "transient: none" &&
+                says shown "transient: agent-settings [m Model=Large, e Effort=High, M Mode=Auto]")
+              s!"elsewhere {elsewhere}; shown {shown}" },
+    { name :=
+        "AC2: agent-settings shows only the rows of the kinds the session offers: no effort once the agent's list has none, and the mode alone, from the session's own modes, with no settings"
+      run := do
+        let plain ←
+          withMenu context packages Fake.modelSwitch fun session _ _ => do
+              unless ← started session do
+                return false
+              unless ← exStepped session s!"{Acp.Conversation.setOptionName} model model-plain" do
+                return false
+              session.clock.advance Acp.Conversation.batchPause
+              session.step
+              pressLocal session "o"
+              let shown ← transientOf session
+              quitTransient session
+              unless ← stopped session do
+                return false
+              saw (says shown "transient: agent-settings [m Model=Plain, M Mode=Auto]")
+                  s!"plain {shown}"
+        let modes ←
+          withMenu context packages Fake.conversation fun session _ _ => do
+              unless ← started session do
+                return false
+              pressLocal session "o"
+              let shown ← transientOf session
+              quitTransient session
+              unless ← stopped session do
+                return false
+              saw (says shown "transient: agent-settings [M Mode=Auto]") s!"modes {shown}"
+        return plain && modes },
+    { name :=
+        "AC3: changing only the model and running s sends exactly one order, a set of the model, the effort row inactive meanwhile, and the mode line follows the agent's reply"
+      run :=
+        withMenu context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          pressLocal session "o"
+          pressKeys session "m"
+          unless ← answerOver session "model-small" do
+            return false
+          let changed ← transientOf session
+          pressKeys session "s"
+          let sets ← setsOf fake
+          let orders ← ordersOf fake
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let shown ← modeLineOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says changed
+                  "transient: agent-settings [m Model=Small, e Effort=High (inactive), M Mode=Auto]" &&
+                sets == #[(1, .setConfigOption "model" "model-small")] &&
+                orders == #[.setConfigOption "model" "model-small"] &&
+                says shown "mode-line: [Small, Medium effort]")
+              s!"changed {changed}; orders {repr orders}; shown {shown}" },
+    { name := "AC4: running s with nothing changed sends no order, says so and closes the menu"
+      run :=
+        withMenu context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          pressLocal session "o"
+          pressKeys session "s"
+          let said ← session.echo
+          let closed ← transientOf session
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says said s!"{apply}: nothing changed" && says closed "transient: none" &&
+                orders.isEmpty)
+              s!"said {said}; closed {closed}; orders {repr orders}" },
+    { name :=
+        "the mode row of the session's own modes is sent with setMode: cycled to mode-ask and run, the fake is handed exactly that order"
+      run :=
+        withMenu context packages Fake.conversation fun session fake _ => do
+          unless ← started session do
+            return false
+          pressLocal session "o"
+          pressKeys session "M"
+          pressKeys session "M"
+          let chosen ← transientOf session
+          pressKeys session "s"
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says chosen "transient: agent-settings [M Mode=Ask]" &&
+                orders == #[.setMode "mode-ask"])
+              s!"chosen {chosen}; orders {repr orders}" },
+    { name :=
+        "a set the agent refuses from the menu is said under agent-settings-apply, with the agent's words"
+      run :=
+        withMenu context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          pressLocal session "o"
+          -- The effort is cycled or asked for as the fake's threshold says;
+          -- either way it lands on `max`, the level after `high`.
+          let levels :=
+            ((Fake.openingSettings.find? (·.kind == .effort)).map fun setting =>
+                  setting.choices.map (·.id)).getD
+              #[]
+          let cycles :=
+            (Acp.Conversation.SettingsMenu.transient.infixes.find?
+                  (·.argument == Acp.Conversation.SettingsMenu.effortArgument)).any
+              fun declared =>
+              { declared with candidates := levels }.cycles TransientApiTest.fakeCycleLimit
+          pressKeys session "e"
+          unless cycles do
+            unless ← answerOver session "max" do
+              return false
+          pressKeys session "s"
+          let said ← session.echo
+          let sets ← setsOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says said s!"{apply}: refused: {Fake.modelSwitchRefusal "effort" "max"}" &&
+                sets == #[(1, .setConfigOption "effort" "max")])
+              s!"said {said}; sets {repr sets}" }]
 
 /-- The check of closing a conversation buffer (the module docs of
 `Acp/Conversation.lean`): through `buffers-api`'s fake's close, which runs
@@ -2423,10 +2616,11 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ settingsChecks context packages ++
-    setOptionChecks context packages ++ [closingCheck context packages] ++
-    incrementalChecks context packages ++ renderedChecks context packages ++
-    toolCallChecks context packages ++ navigationChecks context packages ++
-    followChecks context packages ++ inputChecks context packages ++
-    historyChecks context packages ++ autoscrollChecks context packages
+    setOptionChecks context packages ++ settingsMenuChecks context packages ++
+    [closingCheck context packages] ++ incrementalChecks context packages ++
+    renderedChecks context packages ++ toolCallChecks context packages ++
+    navigationChecks context packages ++ followChecks context packages ++
+    inputChecks context packages ++ historyChecks context packages ++
+    autoscrollChecks context packages
 
 end AcpTest.Linked

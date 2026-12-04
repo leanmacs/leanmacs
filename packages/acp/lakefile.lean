@@ -45,7 +45,8 @@ that builds the library.
   watchdog and resume (`Acp.Table` and the modules under it), its list of
   packages and its entry module. It requires `buffers-api` for the hook
   `BuffersApi.Closing`, at which a closed conversation buffer stops its
-  session. `AcpReal` is the Rust-backed binding alone,
+  session, and `transient-api` for the transient `agent-settings`, the
+  conversation's settings menu. `AcpReal` is the Rust-backed binding alone,
   whose `moreLinkObjs` is the glue, so the glue is linked into exactly the
   executables that import `Acp.Real`: the set's editor, through the entry
   module, and the linked test.
@@ -78,6 +79,11 @@ require «agents-api» from ".." / "agents-api"
 /-- The interface package of the buffer commands: the hook `BuffersApi.Closing`,
 at which closing a conversation buffer stops its session. -/
 require «buffers-api» from ".." / "buffers-api"
+
+/-- The interface package of transients: the point the transient
+`agent-settings` and its provider are registered at, and `define`, through
+which the conversation's settings menu is defined. -/
+require «transient-api» from ".." / "transient-api"
 
 require «editor-core» from ".." / ".." / "lean"
 

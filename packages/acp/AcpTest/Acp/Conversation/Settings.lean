@@ -13,7 +13,9 @@ buffer's value: after the opening, after a settings event, after one with
 no effort, a value none of a setting's choices names, and none for a
 buffer with no value, a conversation that has ended or has no session; the
 readout's tree read back; and the candidates `agent-set-option` offers, a
-setting's choices and how a typed value is resolved. The test driver's
+setting's choices and how a typed value is resolved; and a refused set of
+a setting or of the mode said under the command that sent it. The test
+driver's
 root, `AcpTest/Model.lean`, runs them.
 -/
 
@@ -129,6 +131,24 @@ def agentSettingsChecks : List Check :=
         let some model := Fake.openingSettings.find? (·.id == "model")
           | saw false "no model setting"
         let resolved := ["model-small", "Small", "opus"].map (resolveValue model)
-        saw (resolved == ["model-small", "model-small", "opus"]) s!"{resolved}" }]
+        saw (resolved == ["model-small", "model-small", "opus"]) s!"{resolved}" },
+    { name :=
+        "a refused set of a setting is said under the command that sent it, a refused set of the mode too, and an order answered, or a refused order of another kind, is not said here"
+      run := do
+        let refusal : Refusal := .service (.refused "no such value")
+        let sender := "agent-settings-apply"
+        let option := refused? sender (.setConfigOption "model" "model-none") (.error refusal)
+        let mode := refused? sender (.setMode "mode-none") (.error refusal)
+        let other :=
+          refused? "agent-set-option" (.setConfigOption "model" "model-none") (.error refusal)
+        let answered := refused? sender (.setMode "mode-ask") (.ok {})
+        let prompt := refused? sender (.prompt "hello") (.error refusal)
+        saw
+            (option == some "agent-settings-apply: refused: no such value" &&
+              mode == some "agent-settings-apply: refused: no such value" &&
+              other == some "agent-set-option: refused: no such value" &&
+              answered.isNone &&
+              prompt.isNone)
+            s!"option {option}; mode {mode}; other {other}; answered {answered}; prompt {prompt}" }]
 
 end AcpTest
