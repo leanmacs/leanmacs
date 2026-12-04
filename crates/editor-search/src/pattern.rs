@@ -3,12 +3,12 @@
 //!
 //! [`Pattern::parse`] reads what the user typed. Its answer is a
 //! [`Pattern`]: the top-level alternatives, each a [`Branch`]. A branch
-//! says whether a word starts at its start (`\<`) and ends at its end
-//! (`\>`), which the core checks (the crate docs, "The rule of which
-//! match"), and holds a [`Sequence`], which is what an engine compiles: an
-//! optional `^` and `$`, and the items between, each an [`Atom`] with its
-//! [`Repeat`]. A group (`\(…\)`) is an atom that holds sequences of its
-//! own, one for each of its alternatives.
+//! holds a [`Sequence`], which is what an engine compiles: an optional `^`
+//! and `$`, and the items between, each an [`Atom`] with its [`Repeat`]. A
+//! group (`\(…\)`) is an atom that holds sequences of its own, one for each
+//! of its alternatives. `\<` and `\>` are zero-width atoms, which an engine
+//! decides with the word class it is handed (the crate docs, "The rule of
+//! which match").
 //!
 //! # What is built
 //!
@@ -21,7 +21,7 @@
 //! | `^` at the start of a sequence, `$` at its end | The start and the end of a row. Elsewhere each is literal |
 //! | `\(…\)`, `\|` | A group, and alternatives (leftmost-first) |
 //! | `\s \S \d \D \w \W \t` | A space or a tab; not one; `[0-9]`; not; `[0-9A-Za-z_]`; not; a tab. A negated class never matches a line feed |
-//! | `\<` at the start of a branch, `\>` at its end | A word starts there; a word ends there |
+//! | `\<`, `\>`, anywhere in a branch or a group | A word starts there; a word ends there. Each is zero-width, and the word class is the one the engine is handed |
 //!
 //! A sequence is a top-level branch or one alternative of a group: `^`
 //! after `\(` or `\|` is an anchor, as in Vim, and so is `$` before `\|`
@@ -32,15 +32,15 @@
 //! Each refusal carries the sentence Vim gives where it has one:
 //! `E54: Unmatched \(`, `E55: Unmatched \)`, `E51: Too many \(` (Vim
 //! allows nine groups), `E64: \+ follows nothing` (and the same for `\=`,
-//! `\?`, `\{`, and `*` after `\<`), `E61: Nested *` and `E62: Nested \+`
+//! `\?`, `\{`, and any multi after `\<` or `\>`, where Vim would repeat
+//! the zero-width assertion), `E61: Nested *` and `E62: Nested \+`
 //! (a multi after a multi), `E554: Syntax error in \{...}`,
 //! `E944: Reverse range in character class`, and, for `~`,
 //! `E33: No previous substitute regular expression`. The empty pattern is
 //! refused. The rest are refused as `<atom> is not built in a pattern`: a
 //! line feed, `\n` and `\_x` (a match across rows); `\%`, `\@`, `\z` and
 //! the back-references `\1` to `\9`; `\c`, `\C`, `\v`, `\m`, `\M` and
-//! `\V`; `[:alpha:]`-style classes; `\<` or `\>` away from a branch's
-//! end; and every other escape.
+//! `\V`; `[:alpha:]`-style classes; and every other escape.
 //!
 //! So no pattern that parses matches a line feed, which the rule of which
 //! match rests on.
@@ -57,10 +57,6 @@ pub struct Pattern {
 /// One top-level alternative of a pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branch {
-    /// Whether a word starts where a match starts (`\<` first).
-    word_start: bool,
-    /// Whether a word ends where a match ends (`\>` last).
-    word_end: bool,
     /// What an engine is asked to match.
     sequence: Sequence,
 }
@@ -103,6 +99,12 @@ pub enum Atom {
     Collection(Collection),
     /// A group (`\(…\)`): its alternatives, leftmost-first. Never empty.
     Group(Vec<Sequence>),
+    /// `\<`: zero-width, where a word starts by the word class an engine
+    /// is handed. Always once: no multi follows it.
+    WordStart,
+    /// `\>`: zero-width, where a word ends by the word class an engine is
+    /// handed. Always once: no multi follows it.
+    WordEnd,
 }
 
 /// A backslash class. None matches a line feed.
@@ -159,12 +161,8 @@ impl Pattern {
         };
         let mut branches = Vec::new();
         loop {
-            let (sequence, word_start, word_end) = parser.sequence(true)?;
-            branches.push(Branch {
-                word_start,
-                word_end,
-                sequence,
-            });
+            let sequence = parser.sequence()?;
+            branches.push(Branch { sequence });
             if parser.eat_escaped('|') {
                 continue;
             }
@@ -196,10 +194,6 @@ const NO_SUBSTITUTE: &str = "E33: No previous substitute regular expression";
 const BRACES: &str = r"E554: Syntax error in \{...}";
 /// A collection's range from a character to one before it.
 const REVERSE_RANGE: &str = "E944: Reverse range in character class";
-/// `\<` anywhere but the start of a top-level branch.
-const WORD_START_AWAY: &str = r"\< away from the start of a branch is not built in a pattern";
-/// `\>` anywhere but the end of a top-level branch.
-const WORD_END_AWAY: &str = r"\> away from the end of a branch is not built in a pattern";
 
 /// The refusal of `atom`, as typed, which the subset does not build.
 fn not_built(atom: &str) -> Refusal {
@@ -267,17 +261,14 @@ impl Parser {
     }
 
     /// Reads a sequence up to its end, which it leaves unread: a top-level
-    /// branch when `top`, and then whether it starts with `\<` and ends
-    /// with `\>`, or an alternative of a group.
-    fn sequence(&mut self, top: bool) -> Result<(Sequence, bool, bool), Refusal> {
+    /// branch, or an alternative of a group.
+    fn sequence(&mut self) -> Result<Sequence, Refusal> {
         let row_start = self.eat('^');
-        let word_start = top && self.eat_escaped('<');
         let mut sequence = Sequence {
             row_start,
             row_end: false,
             items: Vec::new(),
         };
-        let mut word_end = false;
         // Whether the last thing read was a multi, which no multi follows.
         let mut after_multi = false;
         while !self.ends(0) {
@@ -286,15 +277,7 @@ impl Parser {
                     self.at += 1;
                     sequence.row_end = true;
                 }
-                (Some('\\'), Some('>')) => {
-                    let last = self.ends(2) || (self.peek(2) == Some('$') && self.ends(3));
-                    if !top || !last {
-                        return Err(Refusal::new(WORD_END_AWAY));
-                    }
-                    self.at += 2;
-                    word_end = true;
-                }
-                (Some('*'), _) if sequence.items.is_empty() && !word_start => {
+                (Some('*'), _) if sequence.items.is_empty() => {
                     // At a sequence's start, after `^` too, a star is itself.
                     self.at += 1;
                     sequence.items.push(Item {
@@ -310,7 +293,7 @@ impl Parser {
                         max: None,
                         greedy: true,
                     };
-                    let Some(last) = sequence.items.last_mut() else {
+                    let Some(last) = sequence.items.last_mut().filter(|last| last.repeats()) else {
                         return Err(Refusal::new("E64: * follows nothing"));
                     };
                     if after_multi {
@@ -321,7 +304,7 @@ impl Parser {
                 }
                 (Some('\\'), Some(multi @ ('+' | '=' | '?' | '{'))) => {
                     self.at += 2;
-                    let Some(last) = sequence.items.last_mut() else {
+                    let Some(last) = sequence.items.last_mut().filter(|last| last.repeats()) else {
                         return Err(Refusal::new(format!(r"E64: \{multi} follows nothing")));
                     };
                     if after_multi {
@@ -352,7 +335,7 @@ impl Parser {
                 }
             }
         }
-        Ok((sequence, word_start, word_end))
+        Ok(sequence)
     }
 
     /// Reads one atom.
@@ -394,7 +377,8 @@ impl Parser {
             'w' => Ok(Atom::Class(Class::Word)),
             'W' => Ok(Atom::Class(Class::NotWord)),
             '(' => self.group(),
-            '<' => Err(Refusal::new(WORD_START_AWAY)),
+            '<' => Ok(Atom::WordStart),
+            '>' => Ok(Atom::WordEnd),
             '_' | '%' | 'z' => {
                 // The atom is named with the character that says which.
                 let mut atom = format!("\\{c}");
@@ -427,7 +411,7 @@ impl Parser {
         }
         let mut alternatives = Vec::new();
         loop {
-            let (sequence, _, _) = self.sequence(false)?;
+            let sequence = self.sequence()?;
             alternatives.push(sequence);
             if self.eat_escaped('|') {
                 continue;
@@ -579,18 +563,8 @@ fn push_without_line_feed(ranges: &mut Vec<(char, char)>, low: char, high: char)
 }
 
 impl Branch {
-    /// Whether a word must start where a match starts (`\<`).
-    pub fn word_start(&self) -> bool {
-        self.word_start
-    }
-
-    /// Whether a word must end where a match ends (`\>`).
-    pub fn word_end(&self) -> bool {
-        self.word_end
-    }
-
-    /// What an engine is asked to match: the branch without `\<` and
-    /// `\>`.
+    /// What an engine is asked to match: the whole branch, its word
+    /// boundaries among its items.
     pub fn sequence(&self) -> &Sequence {
         &self.sequence
     }
@@ -638,6 +612,12 @@ impl Item {
     /// How often.
     pub fn repeat(&self) -> Repeat {
         self.repeat
+    }
+
+    /// Whether a multi may follow it: a word boundary is zero-width, and a
+    /// multi after one follows nothing (`E64`).
+    fn repeats(&self) -> bool {
+        !matches!(self.atom, Atom::WordStart | Atom::WordEnd)
     }
 }
 
@@ -700,11 +680,9 @@ mod tests {
         pattern.branches()[0].clone()
     }
 
-    /// The items of the one branch `text` parses to, with no anchor and no
-    /// word check.
+    /// The items of the one branch `text` parses to, with no anchor.
     fn items(text: &str) -> Vec<Item> {
         let branch = one(text);
-        assert!(!branch.word_start() && !branch.word_end(), "{text:?}");
         let sequence = branch.sequence();
         assert!(!sequence.row_start() && !sequence.row_end(), "{text:?}");
         sequence.items().to_vec()
@@ -876,7 +854,7 @@ mod tests {
                     .any(|&(low, high)| (low..=high).contains(&'\n')),
                 Atom::Group(alternatives) => alternatives.iter().any(holds_a_line_feed),
                 Atom::Char(c) => *c == '\n',
-                Atom::Any | Atom::Class(_) => false,
+                Atom::Any | Atom::Class(_) | Atom::WordStart | Atom::WordEnd => false,
             })
         }
         let edges = [
@@ -1028,29 +1006,79 @@ mod tests {
 
     #[test]
     fn word_boundaries_at_a_branchs_ends() {
-        let branch = one(r"\<foo\>");
-        assert!(branch.word_start() && branch.word_end());
-        assert_eq!(branch.sequence(), &sequence(false, false, chars("foo")));
-        let branch = one(r"\<foo");
-        assert!(branch.word_start() && !branch.word_end());
-        let branch = one(r"foo\>");
-        assert!(!branch.word_start() && branch.word_end());
+        let start = || once(Atom::WordStart);
+        let end = || once(Atom::WordEnd);
+        let mut whole = vec![start()];
+        whole.extend(chars("foo"));
+        whole.push(end());
+        assert_eq!(items(r"\<foo\>"), whole);
+        assert_eq!(items(r"\<foo")[0], start());
+        assert_eq!(items(r"foo\>").last(), Some(&end()));
         // With the row's anchors outside them.
-        let branch = one(r"^\<foo\>$");
-        assert!(branch.word_start() && branch.word_end());
-        assert_eq!(branch.sequence(), &sequence(true, true, chars("foo")));
+        assert_eq!(
+            one(r"^\<foo\>$").sequence(),
+            &sequence(true, true, whole.clone())
+        );
         // On each branch.
         let pattern = Pattern::parse(r"\<foo\>\|\<bar\>").unwrap();
         assert_eq!(pattern.branches().len(), 2);
-        for branch in pattern.branches() {
-            assert!(branch.word_start() && branch.word_end());
-        }
+        assert_eq!(pattern.branches()[0].sequence().items(), whole);
+    }
+
+    #[test]
+    fn word_boundaries_anywhere_are_zero_width_atoms() {
+        let start = || once(Atom::WordStart);
+        let end = || once(Atom::WordEnd);
+        let a = || once(Atom::Char('a'));
+        let b = || once(Atom::Char('b'));
+        assert_eq!(items(r"a\<b"), [a(), start(), b()]);
+        assert_eq!(items(r"a\>b"), [a(), end(), b()]);
+        assert_eq!(items(r"\<\<a"), [start(), start(), a()]);
+        assert_eq!(items(r"a\>\>"), [a(), end(), end()]);
+        assert_eq!(
+            items(r"\(\<a\)"),
+            [once(Atom::Group(vec![sequence(
+                false,
+                false,
+                vec![start(), a()]
+            )]))]
+        );
+        assert_eq!(
+            items(r"\(a\>\)"),
+            [once(Atom::Group(vec![sequence(
+                false,
+                false,
+                vec![a(), end()]
+            )]))]
+        );
+        let mut first = chars("ab");
+        first.push(once(Atom::Group(vec![
+            sequence(false, false, vec![end()]),
+            sequence(false, false, chars("c")),
+        ])));
+        assert_eq!(items(r"ab\(\>\|c\)"), first);
+        // `^` after `\<` is a character, and `$` before `\>`.
+        let mut kept = vec![start()];
+        kept.extend(chars("^a$"));
+        kept.push(end());
+        assert_eq!(items(r"\<^a$\>"), kept);
+    }
+
+    #[test]
+    fn a_multi_after_a_word_boundary_follows_nothing() {
+        assert_eq!(refused(r"\<*"), r"E64: * follows nothing");
+        assert_eq!(refused(r"a\<*"), r"E64: * follows nothing");
+        assert_eq!(refused(r"a\>\+"), r"E64: \+ follows nothing");
+        assert_eq!(refused(r"\(\<\=\)"), r"E64: \= follows nothing");
+        assert_eq!(refused(r"a\>\{2}"), r"E64: \{ follows nothing");
     }
 
     #[test]
     fn a_literal_sequence_answers_its_characters() {
         assert_eq!(one(r"a\.b").sequence().literal().as_deref(), Some("a.b"));
-        assert_eq!(one(r"\<foo\>").sequence().literal().as_deref(), Some("foo"));
+        // A word boundary is no character, so a sequence that holds one is
+        // not a literal run.
+        assert_eq!(one(r"\<foo\>").sequence().literal(), None);
         assert_eq!(one("a.b").sequence().literal(), None);
         assert_eq!(one("^ab").sequence().literal(), None);
         assert_eq!(one("ab$").sequence().literal(), None);
@@ -1071,7 +1099,6 @@ mod tests {
         assert_eq!(refused(r"a\|\+"), r"E64: \+ follows nothing");
         assert_eq!(refused(r"\(\+\)"), r"E64: \+ follows nothing");
         assert_eq!(refused(r"^\+"), r"E64: \+ follows nothing");
-        assert_eq!(refused(r"\<*"), r"E64: * follows nothing");
         assert_eq!(
             refused("~"),
             "E33: No previous substitute regular expression"
@@ -1151,22 +1178,6 @@ mod tests {
                 "{text:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_word_boundary_away_from_a_branchs_end_is_refused() {
-        let start = r"\< away from the start of a branch is not built in a pattern";
-        let end = r"\> away from the end of a branch is not built in a pattern";
-        assert_eq!(refused(r"a\<b"), start);
-        assert_eq!(refused(r"\(\<a\)"), start);
-        assert_eq!(refused(r"\<\<a"), start);
-        assert_eq!(refused(r"a\>b"), end);
-        assert_eq!(refused(r"\(a\>\)"), end);
-        assert_eq!(refused(r"a\>\>"), end);
-        // `^` after `\<` is a character, and `$` before `\>`.
-        let branch = one(r"\<^a$\>");
-        assert!(branch.word_start() && branch.word_end());
-        assert_eq!(branch.sequence(), &sequence(false, false, chars("^a$")));
     }
 
     #[test]

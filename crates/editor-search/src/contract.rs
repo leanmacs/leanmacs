@@ -2,12 +2,17 @@
 //! check that runs one.
 //!
 //! [`check`] asks the engine it is given and returns the names of the
-//! properties that fail. Every case is a literal, parsed from its escaped
-//! spelling, since the port's fake answers nothing else: the rule is that
-//! a literal is found where it first occurs in `from..=to`, across the
-//! pieces' boundaries, with case kept and each scalar value itself alone.
-//! [`SWEEP`] asks the rule of generated texts cut into generated pieces.
-//! What only a regex shows (`.`, collections, anchors, repetition) is
+//! properties that fail. Every case is a literal, since the port's fake
+//! answers nothing else: the rule is that a literal is found where it
+//! first occurs in `from..=to`, across the pieces' boundaries, with case
+//! kept and each scalar value itself alone. [`SWEEP`] asks the rule of
+//! generated texts cut into generated pieces. Those cases are parsed from
+//! their escaped spelling. The word properties ([`WORD_START`] to
+//! [`WORD_ACROSS`]) ask literals with `\<` and `\>` among their
+//! characters, parsed as written, with the word class each case hands in:
+//! the boundaries hold where [`Pieces::word_starts_at`] and
+//! [`Pieces::word_ends_at`] say, by that class. What only a regex shows
+//! (`.`, collections, anchors, repetition, a boundary past a repetition) is
 //! pinned by the adapter's own tests.
 
 use std::ops::Range;
@@ -38,8 +43,19 @@ pub const NO_LINE_FEED: &str = "no match holds a line feed";
 /// seed, over four small alphabets: each answer is a naive scan's.
 pub const SWEEP: &str = "generated literals are found where a naive scan finds them";
 
+/// `\<` holds where a word starts, beside a line feed too.
+pub const WORD_START: &str = r"\< holds where a word starts";
+/// `\>` holds where a word ends.
+pub const WORD_END: &str = r"\> holds where a word ends";
+/// `\<` and `\>` hold in the middle of a pattern as at its ends.
+pub const WORD_MID: &str = r"\< and \> hold in the middle of a pattern";
+/// The word class handed in is the one a boundary is decided by.
+pub const WORD_CLASS: &str = "a word boundary is decided by the class handed in";
+/// A boundary sees the character before it in the previous piece.
+pub const WORD_ACROSS: &str = "a word boundary sees across the pieces' boundaries";
+
 /// Every property, by name.
-pub const PROPERTIES: [&str; 9] = [
+pub const PROPERTIES: [&str; 14] = [
     LEFTMOST,
     ACROSS,
     ABSENT,
@@ -49,6 +65,11 @@ pub const PROPERTIES: [&str; 9] = [
     SPAN,
     NO_LINE_FEED,
     SWEEP,
+    WORD_START,
+    WORD_END,
+    WORD_MID,
+    WORD_CLASS,
+    WORD_ACROSS,
 ];
 
 /// Holds `engine` to the contract, and returns the names of the properties
@@ -64,11 +85,94 @@ pub fn check(engine: &mut impl Engine) -> Vec<&'static str> {
         (SPAN, holds(engine, SPAN_CASES)),
         (NO_LINE_FEED, holds(engine, NO_LINE_FEED_CASES)),
         (SWEEP, sweep_holds(engine)),
+        (WORD_START, words_hold(engine, WORD_START_CASES)),
+        (WORD_END, words_hold(engine, WORD_END_CASES)),
+        (WORD_MID, words_hold(engine, WORD_MID_CASES)),
+        (WORD_CLASS, words_hold(engine, WORD_CLASS_CASES)),
+        (WORD_ACROSS, words_hold(engine, WORD_ACROSS_CASES)),
     ]
     .into_iter()
     .filter_map(|(name, holds)| (!holds).then_some(name))
     .collect()
 }
+
+/// The text's word class, as the editor hands it in: an ASCII letter or
+/// digit, `_`, or any character from U+0080 up.
+fn text_words(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || u32::from(c) >= 0x80
+}
+
+/// A word class of the case's own, which holds `-` beside the text's.
+fn dash_words(c: char) -> bool {
+    c == '-' || text_words(c)
+}
+
+/// The pieces of a text, a pattern of literal characters and word
+/// boundaries as written, the word class to hand in, `from` and `to`, and
+/// the match the pattern answers there, as a start and an end, or none.
+type WordCase = (
+    &'static [&'static str],
+    &'static str,
+    fn(char) -> bool,
+    usize,
+    usize,
+    Option<(usize, usize)>,
+);
+
+/// Whether `engine` answers each word case's match.
+fn words_hold(engine: &mut impl Engine, cases: &[WordCase]) -> bool {
+    cases
+        .iter()
+        .all(|&(pieces, pattern, word, from, to, expected)| {
+            let haystack = Pieces::new(pieces);
+            let expected = expected.map(|(start, end)| start..end);
+            compiled(engine, pattern)
+                .is_some_and(|mut run| run.find(&haystack, &word, from, to) == expected)
+        })
+}
+
+/// [`WORD_START`]: past a word that holds the literal, and after a line
+/// feed.
+const WORD_START_CASES: &[WordCase] = &[
+    (&["afoo foo"], r"\<foo", text_words, 0, 8, Some((5, 8))),
+    (&["a\nfoo"], r"\<foo", text_words, 0, 5, Some((2, 5))),
+    (&["foo"], r"\<foo", text_words, 0, 3, Some((0, 3))),
+];
+
+/// [`WORD_END`]: past a word that holds the literal, and at punctuation.
+const WORD_END_CASES: &[WordCase] = &[
+    (&["foob foo."], r"foo\>", text_words, 0, 9, Some((5, 8))),
+    (&["xfoo"], r"foo\>", text_words, 0, 4, Some((1, 4))),
+];
+
+/// [`WORD_MID`]: a boundary between two characters of the literal.
+const WORD_MID_CASES: &[WordCase] = &[
+    (&["ab a b"], r"a\<b", text_words, 0, 6, None),
+    (&["ab a b"], r"a\> \<b", text_words, 0, 6, Some((3, 6))),
+    (
+        &["foob-bar foo-bar"],
+        r"foo\>-bar",
+        text_words,
+        0,
+        16,
+        Some((9, 16)),
+    ),
+];
+
+/// [`WORD_CLASS`]: a character beyond ASCII by the text's class, and `-`
+/// by a class that holds it and by one that does not.
+const WORD_CLASS_CASES: &[WordCase] = &[
+    (&["aé é"], r"\<é", text_words, 0, 6, Some((4, 6))),
+    (&["-a a"], r"\<a", dash_words, 0, 4, Some((3, 4))),
+    (&["-a a"], r"\<a", text_words, 0, 4, Some((1, 2))),
+];
+
+/// [`WORD_ACROSS`]: the character before the boundary in the piece before.
+const WORD_ACROSS_CASES: &[WordCase] = &[
+    (&["a", "foo foo"], r"\<foo", text_words, 0, 8, Some((5, 8))),
+    (&["x ", "foo"], r"\<foo", text_words, 0, 5, Some((2, 5))),
+    (&["foo", "x foo"], r"foo\>", text_words, 0, 8, Some((5, 8))),
+];
 
 /// The pieces of a text, a literal, `from` and `to`, and the match the
 /// literal answers there, as a start and an end, or none.
@@ -98,12 +202,18 @@ fn found(
     from: usize,
     to: usize,
 ) -> Option<Option<Range<usize>>> {
-    let pattern = Pattern::parse(&escaped(literal)).ok()?;
+    let mut compiled = compiled(engine, &escaped(literal))?;
+    Some(compiled.find(haystack, &text_words, from, to))
+}
+
+/// `pattern`, one branch, parsed as written and compiled by `engine`; none
+/// when it does not parse or the engine refuses it.
+fn compiled<E: Engine>(engine: &mut E, pattern: &str) -> Option<E::Compiled> {
+    let pattern = Pattern::parse(pattern).ok()?;
     let [branch] = pattern.branches() else {
         return None;
     };
-    let mut compiled = engine.compile(branch.sequence()).ok()?;
-    Some(compiled.find(haystack, from, to))
+    engine.compile(branch.sequence()).ok()
 }
 
 /// `literal` spelt as a pattern that matches it: each character the
@@ -311,9 +421,11 @@ mod tests {
     use std::ops::Range;
 
     use super::{
-        ACROSS, CASE, LEFTMOST, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS, SPAN, SWEEP, check,
+        ACROSS, CASE, LEFTMOST, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS, SPAN, SWEEP,
+        WORD_ACROSS, WORD_CLASS, WORD_END, WORD_MID, WORD_START, check,
     };
-    use crate::{Compiled, Engine, Literal, Pieces, Refusal, Sequence};
+    use crate::pattern::Atom;
+    use crate::{Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
 
     #[test]
     fn the_fake_keeps_the_contract() {
@@ -321,11 +433,11 @@ mod tests {
     }
 
     #[test]
-    fn the_properties_are_nine_and_each_is_named_once() {
+    fn the_properties_are_fourteen_and_each_is_named_once() {
         let mut names = PROPERTIES.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 14);
     }
 
     /// The rule of a finder: the text as one string, the literal, `from`
@@ -333,25 +445,46 @@ mod tests {
     type Finder = fn(&str, &str, usize, usize) -> Option<Range<usize>>;
 
     /// An engine that compiles a literal run and answers what its finder
-    /// says, over the text made one string.
+    /// says, over the text made one string. A run with a word boundary in
+    /// it is the fake's to compile and answer, so each finder bends the
+    /// literal rule alone and the word properties hold.
     struct By(Finder);
 
-    /// A literal compiled by [`By`].
-    struct ByRun(Finder, String);
+    /// A sequence compiled by [`By`]: a literal and its finder, or the
+    /// fake's run of literal characters and word boundaries.
+    enum ByRun {
+        /// A literal run, answered by the finder.
+        Finder(Finder, String),
+        /// A run with a word boundary, answered by the fake.
+        Words(LiteralRun),
+    }
 
     impl Engine for By {
         type Compiled = ByRun;
 
         fn compile(&mut self, sequence: &Sequence) -> Result<ByRun, Refusal> {
-            let literal = sequence.literal().ok_or(Refusal::new("not literal"))?;
-            Ok(ByRun(self.0, literal))
+            match sequence.literal() {
+                Some(literal) => Ok(ByRun::Finder(self.0, literal)),
+                None => Ok(ByRun::Words(Literal.compile(sequence)?)),
+            }
         }
     }
 
     impl Compiled for ByRun {
-        fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>> {
-            let text: String = haystack.pieces().concat();
-            (self.0)(&text, &self.1, from, to)
+        fn find(
+            &mut self,
+            haystack: &Pieces<'_>,
+            word: &dyn Fn(char) -> bool,
+            from: usize,
+            to: usize,
+        ) -> Option<Range<usize>> {
+            match self {
+                ByRun::Finder(finder, literal) => {
+                    let text: String = haystack.pieces().concat();
+                    finder(&text, literal, from, to)
+                }
+                ByRun::Words(run) => run.find(haystack, word, from, to),
+            }
         }
     }
 
@@ -397,28 +530,110 @@ mod tests {
         assert_eq!(check(&mut By(rightmost)), [LEFTMOST, NO_SYNTAX, SWEEP]);
     }
 
-    /// An engine that looks in the piece that holds `from` alone.
+    /// An engine that looks for a literal in the piece that holds `from`
+    /// alone. A run with a word boundary is the fake's, as for [`By`].
     struct OnePiece;
 
     impl Engine for OnePiece {
         type Compiled = OnePieceRun;
 
         fn compile(&mut self, sequence: &Sequence) -> Result<OnePieceRun, Refusal> {
-            Ok(OnePieceRun(sequence.literal().ok_or(Refusal::new("x"))?))
+            match sequence.literal() {
+                Some(literal) => Ok(OnePieceRun::Literal(literal)),
+                None => Ok(OnePieceRun::Words(Literal.compile(sequence)?)),
+            }
         }
     }
 
-    /// A literal compiled by [`OnePiece`].
-    struct OnePieceRun(String);
+    /// A sequence compiled by [`OnePiece`].
+    enum OnePieceRun {
+        /// A literal run, looked for in one piece.
+        Literal(String),
+        /// A run with a word boundary, answered by the fake.
+        Words(LiteralRun),
+    }
 
     impl Compiled for OnePieceRun {
-        fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>> {
+        fn find(
+            &mut self,
+            haystack: &Pieces<'_>,
+            word: &dyn Fn(char) -> bool,
+            from: usize,
+            to: usize,
+        ) -> Option<Range<usize>> {
+            let literal = match self {
+                OnePieceRun::Literal(literal) => literal,
+                OnePieceRun::Words(run) => return run.find(haystack, word, from, to),
+            };
             let index = haystack.piece_holding(from);
             let piece = haystack.pieces().get(index)?;
             let start = haystack.start_of(index);
-            let found = first(piece, &self.0, from - start, (to - start).min(piece.len()))?;
+            let found = first(piece, literal, from - start, (to - start).min(piece.len()))?;
             Some(found.start + start..found.end + start)
         }
+    }
+
+    /// An engine that compiles the characters of a run of literal
+    /// characters and word boundaries, and drops the boundaries.
+    struct IgnoresWords;
+
+    impl Engine for IgnoresWords {
+        type Compiled = ByRun;
+
+        fn compile(&mut self, sequence: &Sequence) -> Result<ByRun, Refusal> {
+            let literal = sequence
+                .items()
+                .iter()
+                .filter_map(|item| match item.atom() {
+                    Atom::Char(c) => Some(Some(*c)),
+                    Atom::WordStart | Atom::WordEnd => None,
+                    _ => Some(None),
+                })
+                .collect::<Option<String>>()
+                .ok_or(Refusal::new("not literal"))?;
+            Ok(ByRun::Finder(first, literal))
+        }
+    }
+
+    #[test]
+    fn an_engine_that_ignores_word_boundaries_is_reported() {
+        assert_eq!(
+            check(&mut IgnoresWords),
+            [WORD_START, WORD_END, WORD_MID, WORD_CLASS, WORD_ACROSS]
+        );
+    }
+
+    /// The fake, deciding word boundaries with an ASCII class of its own
+    /// in place of the one it is handed.
+    struct AsciiWords;
+
+    /// A run compiled by [`AsciiWords`].
+    struct AsciiWordsRun(LiteralRun);
+
+    impl Engine for AsciiWords {
+        type Compiled = AsciiWordsRun;
+
+        fn compile(&mut self, sequence: &Sequence) -> Result<AsciiWordsRun, Refusal> {
+            Ok(AsciiWordsRun(Literal.compile(sequence)?))
+        }
+    }
+
+    impl Compiled for AsciiWordsRun {
+        fn find(
+            &mut self,
+            haystack: &Pieces<'_>,
+            _word: &dyn Fn(char) -> bool,
+            from: usize,
+            to: usize,
+        ) -> Option<Range<usize>> {
+            let ascii = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            self.0.find(haystack, &ascii, from, to)
+        }
+    }
+
+    #[test]
+    fn an_engine_that_decides_words_by_a_class_of_its_own_is_reported() {
+        assert_eq!(check(&mut AsciiWords), [WORD_CLASS]);
     }
 
     #[test]

@@ -277,6 +277,16 @@
 # of `editor-search`'s entry: with the wrapper not yet there, it fails on
 # that edge ("crate 'editor-search = 0.1.0' is explicitly banned").
 #
+# For `\<` and `\>` anywhere in a search pattern (2026-12-04, vim-search
+# phase 3), `editor-search-regex` came to depend on `regex-automata`
+# itself, for the Thompson NFA it walks to decide a word boundary with the
+# text's word class (the adapter's Cargo.toml says why), and joined that
+# entry's wrappers: with the dependency added and the wrapper not yet
+# there, it fails on that edge ("crate 'regex-automata = 0.4.18' is
+# explicitly banned"); with the wrapper there, it passes. The entry's
+# reason now names the adapter as the one crate of the workspace that may
+# name it.
+#
 # For project search (2026-11-19, navigation-and-windows phase 4). The
 # port's crate, `editor-grep`, had no entry while nothing depended on it:
 # an entry with no wrappers bans the crate itself ("crate 'editor-grep =
@@ -778,7 +788,7 @@ deny = [
   { crate = "wasmtime", reason = "the editor never finds, fetches or compiles a grammar at run time, and loads native ones through `libloading` (crates/editor-syntax-treesitter, \"How grammars are loaded\"); WebAssembly grammars, tree-sitter's `wasm` feature, are set aside" },
   { crate = "tree-sitter-loader", reason = "the editor never finds, fetches or compiles a grammar at run time, and loads native ones through `libloading` (crates/editor-syntax-treesitter, \"How grammars are loaded\"); a set's build compiles a package's pinned grammar sources with `editor-grammar-build`, through Cargo: nothing finds or fetches a grammar" },
   { crate = "regex-cursor", wrappers = ["editor-search-regex"], reason = "the regex library stays behind the search engine port: only its adapter crate may name its types" },
-  { crate = "regex-automata", wrappers = ["regex-cursor", "regex", "globset", "ignore"], reason = "regex-cursor's engines are built on it, and so are regex's, tree-sitter's for a query's `#match?` predicates, and ignore's and globset's, which compile an ignore file's globs to regexes inside the library; it stays behind the search engine port, the Syntax port and the files port with them: no crate of the workspace may name it" },
+  { crate = "regex-automata", wrappers = ["editor-search-regex", "regex-cursor", "regex", "globset", "ignore"], reason = "regex-cursor's engines are built on it, and so are regex's, tree-sitter's for a query's `#match?` predicates, and ignore's and globset's, which compile an ignore file's globs to regexes inside the library; it stays behind the search engine port, the Syntax port and the files port with them: the search engine port's adapter is the one crate of the workspace that may name it, for the Thompson NFA it walks to decide `\\<` and `\\>` with the text's word class" },
   { crate = "regex-syntax", wrappers = ["editor-search-regex", "regex-cursor", "regex-automata", "regex", "proptest", "globset"], reason = "the regex syntax's tree is built by the search engine port's adapter alone, from the pattern tree of editor-search, so no pattern string in the library's syntax is ever made by a crate of the workspace; the other wrappers are the third-party crates that depend on it: regex-cursor and regex-automata, regex, tree-sitter's, proptest, for its generated strings, and globset, ignore's, which compiles an ignore file's globs to regexes inside the library" },
   { crate = "editor-search", wrappers = ["editor-search-regex", "editor-ffi", "editor-grep", "editor-grep-ripgrep"], reason = "the search engine port, the pattern syntax and the rule of which match have three users: the port's adapter, which implements it and runs its contract; the crate that wires the library together, whose two C functions ask the rule over the adapter; and project search's core, which compiles a pattern once and asks it of every row and open buffer under a root, so a match on disk is one `/` finds in the buffer; the files port's adapter takes the engine's fake, `Literal`, for its tests alone, by a dev-dependency; another is a decision, so it is made here" },
   { crate = "editor-search-regex", wrappers = ["editor-ffi"], reason = "the search engine's real adapter is linked only by the crate that wires the library together; everything else reaches an engine through the port, and its tests through the port's fake" },

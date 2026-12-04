@@ -30,7 +30,8 @@ const NOT_A_RANGE: &str = "the range is not two positions in order";
 
 /// The match of `pattern` that a search from `offset` answers in the text
 /// made of `pieces`, forward or backward: the crate docs' rule, with
-/// `word` the text's word class for `\<` and `\>`.
+/// `word` the text's word class, which the engine is handed for `\<` and
+/// `\>`.
 ///
 /// Refused when the pattern does not parse, when `engine` refuses one of
 /// its branches, or when `offset` is not a position of the text (past its
@@ -66,7 +67,8 @@ pub fn search(
 
 /// The matches of `pattern` in the text made of `pieces` that start at or
 /// after `start` and before `stop`, in order: the crate docs' rule, with
-/// `word` the text's word class for `\<` and `\>`.
+/// `word` the text's word class, which the engine is handed for `\<` and
+/// `\>`.
 ///
 /// Refused when the pattern does not parse, when `engine` refuses one of
 /// its branches, or when `start` and `stop` are not two positions of the
@@ -101,8 +103,6 @@ impl<C: Compiled> CompiledPattern<C> {
             .iter()
             .map(|branch| {
                 Ok(Branch {
-                    word_start: branch.word_start(),
-                    word_end: branch.word_end(),
                     compiled: engine.compile(branch.sequence())?,
                 })
             })
@@ -131,13 +131,9 @@ impl<C: Compiled> CompiledPattern<C> {
     }
 }
 
-/// A top-level branch, compiled, with the word checks the core makes.
+/// A top-level branch, compiled.
 struct Branch<C> {
-    /// Whether a word must start where a match starts.
-    word_start: bool,
-    /// Whether a word must end where a match ends.
-    word_end: bool,
-    /// The branch without them, as the engine compiled it.
+    /// The branch, as the engine compiled it.
     compiled: C,
 }
 
@@ -167,8 +163,8 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
 
     /// The next match of the walk from `at` whose start is at most `to`:
     /// the leftmost of the branches' answers, the earlier branch's on a
-    /// tie, each branch's answer being its leftmost candidate that passes
-    /// the word checks.
+    /// tie, each branch's answer being the engine's, which has decided its
+    /// word boundaries with the walk's word class.
     fn next(&mut self, at: usize, to: usize) -> Option<Range<usize>> {
         let haystack = self.haystack;
         let word = self.word;
@@ -180,25 +176,17 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
                 Some(found) => previous(haystack, found.start),
                 None => to,
             };
-            let mut from = at;
-            while from <= limit {
-                let Some(candidate) = branch.compiled.find(haystack, from, limit) else {
-                    break;
-                };
-                // An answer outside what was asked is taken for none, so
-                // the walk always moves on.
-                let sound = from <= candidate.start
-                    && candidate.start <= limit
-                    && candidate.start <= candidate.end
-                    && candidate.end <= haystack.len();
-                if !sound {
-                    break;
-                }
-                if passes(haystack, word, branch, &candidate) {
-                    best = Some(candidate);
-                    break;
-                }
-                from = next(haystack, candidate.start);
+            let Some(candidate) = branch.compiled.find(haystack, word, at, limit) else {
+                continue;
+            };
+            // An answer outside what was asked is taken for none, so the
+            // walk always moves on.
+            let sound = at <= candidate.start
+                && candidate.start <= limit
+                && candidate.start <= candidate.end
+                && candidate.end <= haystack.len();
+            if sound {
+                best = Some(candidate);
             }
         }
         best
@@ -302,25 +290,6 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
         }
         found
     }
-}
-
-/// Whether `candidate` passes `branch`'s word checks in `haystack`, with
-/// `word` the word class.
-fn passes<C>(
-    haystack: &Pieces<'_>,
-    word: &dyn Fn(char) -> bool,
-    branch: &Branch<C>,
-    candidate: &Range<usize>,
-) -> bool {
-    let is_word = |c: Option<char>| c.is_some_and(word);
-    let starts = || {
-        is_word(haystack.char_at(candidate.start))
-            && !is_word(haystack.char_before(candidate.start))
-    };
-    let ends = || {
-        is_word(haystack.char_before(candidate.end)) && !is_word(haystack.char_at(candidate.end))
-    };
-    (!branch.word_start || starts()) && (!branch.word_end || ends())
 }
 
 /// The position one character after `at`; one past the text's end at its
@@ -500,9 +469,16 @@ mod tests {
     }
 
     #[test]
-    fn a_candidate_that_fails_the_word_check_is_retried_one_character_after_its_start() {
-        // `aa` at 0 ends inside a word; the walk tries again from 1, not
-        // from 2, and finds `aa` at 1, which ends at the word's end.
+    fn a_word_boundary_mid_pattern_is_the_engines_to_check() {
+        assert_eq!(forward(r"a\> \<b", "ab a b", 0), found(3, 6));
+        assert_eq!(within(r"x\>\|y", "xa y x", 0, 6), [(3, 4), (5, 6)]);
+        assert_eq!(forward(r"a\<b", "ab a b", 0), Searched::NotFound);
+    }
+
+    #[test]
+    fn a_start_whose_word_check_fails_is_passed_for_the_next_character() {
+        // `aa` at 0 ends inside a word; the engine tries 1, not 2, and
+        // finds `aa` at 1, which ends at the word's end.
         assert_eq!(within(r"aa\>", "aaa", 0, 3), [(1, 3)]);
         assert_eq!(within(r"\<aa", "aaa aa", 0, 6), [(0, 2), (4, 6)]);
         // One character is a whole character.
@@ -629,9 +605,15 @@ mod tests {
     }
 
     impl Compiled for RecordingRun {
-        fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>> {
+        fn find(
+            &mut self,
+            haystack: &Pieces<'_>,
+            word: &dyn Fn(char) -> bool,
+            from: usize,
+            to: usize,
+        ) -> Option<Range<usize>> {
             self.1.borrow_mut().push((from, to));
-            self.0.find(haystack, from, to)
+            self.0.find(haystack, word, from, to)
         }
     }
 

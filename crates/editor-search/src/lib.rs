@@ -26,14 +26,15 @@
 //!   holds a line feed (no pattern that parses matches one), so this is
 //!   one leftmost-first walk of the whole text, and it may be begun at any
 //!   row's start.
-//! - **`\<` and `\>` are checked here**, with the word class the caller
-//!   hands in, and an engine is asked for the branch without them. A
-//!   candidate whose start is not a word start, or whose end is not a word
-//!   end, is passed over, and the walk tries again one character after the
-//!   candidate's start. A word starts at a place when the character there
-//!   is a word character and the one before is not, or there is none; a
-//!   word ends there when the character before is one and the one there is
-//!   not, or there is none.
+//! - **`\<` and `\>` are the engine's to check**, anywhere in a branch or a
+//!   group, with the word class the caller hands in, which the walk passes
+//!   to every [`Compiled::find`]. The engine decides them inside its own
+//!   search, so a branch whose end could match fewer characters backtracks
+//!   to a word's end as Vim's does (`\<x.*\>` on `xy z!` is `0..4`). A word
+//!   starts at a place when the character there is a word character and
+//!   the one before is not, or there is none; a word ends there when the
+//!   character before is one and the one there is not, or there is none
+//!   ([`Pieces::word_starts_at`], [`Pieces::word_ends_at`]).
 //! - **Top-level alternatives are asked one by one**: the leftmost match
 //!   wins, and of two that start together the earlier alternative's.
 //! - **Forward from `p`**: the first match that starts after `p`, walking
@@ -48,11 +49,6 @@
 //!   start and before its stop, in order, walked from its start's row
 //!   start (`aa` in `aaaa` from 1 answers only `2..4`).
 //!
-//! **A recorded limit**: `\>` is checked against the match the engine
-//! answers, so a branch whose end could match fewer characters (`\<x.*\>`
-//! on `xy z!`) can miss a match Vim finds by backtracking. For a literal
-//! branch it is exact.
-//!
 //! **What each engine call is asked.** Every call names a span `from..=to`
 //! that a match must start in, and an engine may stop looking at the end
 //! of the row that holds `to`. A backward search and the walk of a row ask
@@ -66,15 +62,17 @@
 //! | A piece of syntax | [`pattern`]: the parser and the tree, an [`pattern::Atom`] variant for a new kind of atom | The parser's tests, on the module docs' table; the adapter's own tests for what it matches |
 //! | A rule of which match a search answers | [`search`], [`matches()`] | The tests here, on [`Literal`] and on engines written in them |
 //! | A question asked of many texts with one pattern | A method of [`CompiledPattern`], which compiles each branch once | The tests here, on an engine that counts what it compiles |
-//! | A rule every engine keeps about what a literal matches | A property of [`contract`] | Its own tests, on the fake and on engines written to break it |
+//! | A rule every engine keeps about what a literal matches, or about what a word boundary (`\<`, `\>`) matches | A property of [`contract`] | Its own tests, on the fake and on engines written to break it |
 //!
 //! # The fake and the contract
 //!
 //! [`Literal`] is the port's fake, and everything above the port is tested
 //! on it: it compiles a branch that is a run of literal characters and
-//! refuses any other. [`contract::check`] is what a real adapter is held
-//! to: it passes on the fake in this crate's tests, and each real adapter
-//! runs it in its own. Its cases are literal, since the fake answers no
+//! word boundaries, deciding each boundary with the class it is handed,
+//! and refuses any other. [`contract::check`] is what a real adapter is
+//! held to: it passes on the fake in this crate's tests, and each real
+//! adapter runs it in its own. Its cases are literal, with word boundaries
+//! among the characters in its word properties, since the fake answers no
 //! other; what only a regex shows is pinned by the adapter's own tests.
 
 pub mod contract;
@@ -94,8 +92,8 @@ pub trait Engine {
     /// A compiled sequence.
     type Compiled: Compiled;
 
-    /// Compiles `sequence`, a top-level branch without its `\<` and `\>`,
-    /// or refuses it with a sentence for the user.
+    /// Compiles `sequence`, a whole top-level branch, its `\<` and `\>`
+    /// among its items, or refuses it with a sentence for the user.
     fn compile(&mut self, sequence: &Sequence) -> Result<Self::Compiled, Refusal>;
 }
 
@@ -108,13 +106,26 @@ pub trait Compiled {
     /// `to`. `^` and `$` see the text outside the span: `^` at `from` holds
     /// only at a row's start. No match holds a line feed, so an engine may
     /// stop looking at the end of the row that holds `to`.
-    fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>>;
+    ///
+    /// `word` is the text's word class. The engine decides
+    /// [`pattern::Atom::WordStart`] and [`pattern::Atom::WordEnd`] with it,
+    /// wherever they sit, inside its own search, as
+    /// [`Pieces::word_starts_at`] and [`Pieces::word_ends_at`] state them;
+    /// they too see the text outside the span.
+    fn find(
+        &mut self,
+        haystack: &Pieces<'_>,
+        word: &dyn Fn(char) -> bool,
+        from: usize,
+        to: usize,
+    ) -> Option<Range<usize>>;
 }
 
 /// The fake engine: it compiles a sequence that is a run of literal
-/// characters, each once and with no anchor, and refuses any other with
-/// [`Literal::REFUSAL`]. What it compiles finds the run where it occurs,
-/// across the pieces' boundaries.
+/// characters and word boundaries (`\<`, `\>`), each once and with no
+/// anchor, and refuses any other with [`Literal::REFUSAL`]. What it
+/// compiles finds the run where it occurs and every boundary holds, across
+/// the pieces' boundaries.
 ///
 /// It is public, not `cfg(test)`, so the tests of any crate above the port
 /// run on it.
@@ -126,31 +137,54 @@ impl Literal {
     pub const REFUSAL: &str = "the literal engine compiles a run of literal characters only";
 }
 
-/// A run of literal characters, compiled by [`Literal`].
+/// A run of literal characters and word boundaries, compiled by
+/// [`Literal`].
 #[derive(Debug, Clone)]
 pub struct LiteralRun {
     /// The characters.
     text: String,
+    /// Each word boundary: the byte offset in `text` it sits at, and
+    /// whether it is a start (`\<`) or an end (`\>`).
+    words: Vec<(usize, bool)>,
 }
 
 impl Engine for Literal {
     type Compiled = LiteralRun;
 
     fn compile(&mut self, sequence: &Sequence) -> Result<LiteralRun, Refusal> {
-        match sequence.literal() {
-            Some(text) => Ok(LiteralRun { text }),
-            None => Err(Refusal::new(Self::REFUSAL)),
+        let refused = || Refusal::new(Self::REFUSAL);
+        if sequence.row_start() || sequence.row_end() {
+            return Err(refused());
         }
+        let mut run = LiteralRun {
+            text: String::new(),
+            words: Vec::new(),
+        };
+        for item in sequence.items() {
+            if item.repeat() != pattern::Repeat::ONCE {
+                return Err(refused());
+            }
+            match item.atom() {
+                pattern::Atom::Char(c) => run.text.push(*c),
+                pattern::Atom::WordStart => run.words.push((run.text.len(), true)),
+                pattern::Atom::WordEnd => run.words.push((run.text.len(), false)),
+                _ => return Err(refused()),
+            }
+        }
+        Ok(run)
     }
 }
 
 impl Compiled for LiteralRun {
-    fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>> {
+    fn find(
+        &mut self,
+        haystack: &Pieces<'_>,
+        word: &dyn Fn(char) -> bool,
+        from: usize,
+        to: usize,
+    ) -> Option<Range<usize>> {
         if from > to || to > haystack.len() {
             return None;
-        }
-        if self.text.is_empty() {
-            return Some(from..from);
         }
         // The characters from `from` to the end of the row that holds
         // `to`: a run holds no line feed, so no occurrence that starts by
@@ -161,16 +195,27 @@ impl Compiled for LiteralRun {
             .take_while(|&(at, _)| at < end)
             .collect();
         let wanted: Vec<char> = self.text.chars().collect();
-        (0..window.len())
-            .take_while(|&index| window[index].0 <= to)
-            .find(|&index| {
-                window[index..]
+        // Each place a match may start: every character's, and the row's
+        // end, where an empty run may match.
+        let starts = window.iter().map(|&(at, _)| at).chain([end]);
+        starts
+            .enumerate()
+            .take_while(|&(_, at)| at <= to)
+            .find(|&(index, at)| {
+                window[index.min(window.len())..]
                     .iter()
                     .map(|&(_, c)| c)
                     .take(wanted.len())
                     .eq(wanted.iter().copied())
+                    && self.words.iter().all(|&(offset, start)| {
+                        if start {
+                            haystack.word_starts_at(word, at + offset)
+                        } else {
+                            haystack.word_ends_at(word, at + offset)
+                        }
+                    })
             })
-            .map(|index| window[index].0..window[index].0 + self.text.len())
+            .map(|(_, at)| at..at + self.text.len())
     }
 }
 

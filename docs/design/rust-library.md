@@ -1920,8 +1920,8 @@ syntax with its default `magic` option, not the regex library's:
   its `\b{start}` uses Unicode's word class, not the text's.
 - A Vim user types Vim's syntax without thinking.
 
-The parse answers a tree of the crate's own (top-level branches, each with
-its `\<` and `\>`, holding a sequence of atoms with their repetition), so
+The parse answers a tree of the crate's own (top-level branches, each a
+sequence of atoms with their repetition, `\<` and `\>` among them), so
 no pattern string in the library's syntax is ever made. The subset built,
 with case kept (`ignorecase` is off):
 
@@ -1934,40 +1934,48 @@ with case kept (`ignorecase` is off):
 | `^` at the start of a branch, `$` at its end | The start and the end of a row (before its line feed, or the text's end). Elsewhere each is literal, as in Vim; a group's alternatives have them too |
 | `\(…\)`, `\|` | A group, and alternatives (leftmost-first) |
 | `\s \S \d \D \w \W \t` | A space or a tab; not one; `[0-9]`; not; `[0-9A-Za-z_]`; not; a tab. A negated class never matches a line feed |
-| `\<` at the start of a branch, `\>` at its end | A word starts there; a word ends there. The word class is the text's |
+| `\<`, `\>`, anywhere in a branch or a group | A word starts there; a word ends there. Each is zero-width, and the word class is the text's |
 
 **What is refused**, each with the sentence Vim gives where it has one:
 `E54: Unmatched \(`, `E55: Unmatched \)`, `E51: Too many \(` (nine groups
 at most, as in Vim), `E64: \+ follows nothing` (and the same for `\=`,
-`\?`, `\{`, and `*` after `\<`), `E61: Nested *` and `E62: Nested \+`, `E554:
+`\?`, `\{`, and any multi after `\<` or `\>`, where Vim would repeat the
+zero-width assertion), `E61: Nested *` and `E62: Nested \+`, `E554:
 Syntax error in \{...}`, `E944: Reverse range in character class`, and
 for `~`, Vim's answer while no `:s` has run, `E33: No previous substitute
 regular expression`. The empty pattern is refused (the editor never sends
 one). The rest are refused as `<atom> is not built in a pattern`: a line
 feed, `\n` and `\_x` (a match across rows); `\%…`, `\@…`, `\z…` and the
 back-references `\1` to `\9`; `\c \C \v \m \M \V`; `[:alpha:]`-style
-classes; `\<` or `\>` away from a branch's end; and every other escape.
+classes; and every other escape.
 **No pattern that parses matches a line feed**, and the
 rule of which match rests on that.
 
 **The port is an engine** (`Engine::compile`, `Compiled::find`). The
-engine is asked to compile a branch's sequence, without its `\<` and
-`\>`, which the core checks. What it compiles answers
-`find(haystack, from, to)`: the leftmost-first match that starts in
-`from..=to`, where `^` and `$` see the text outside the span, and it may
-stop looking at the end of the row that holds `to`. The haystack is
-`Pieces`, a text as the pieces it is held in, borrowed: a snapshot's
-chunks.
+engine is asked to compile a branch's whole sequence, its `\<` and `\>`
+included. What it compiles answers `find(haystack, word, from, to)`: the
+leftmost-first match that starts in `from..=to`, where `^`, `$`, `\<` and
+`\>` see the text outside the span, and it may stop looking at the end of
+the row that holds `to`. `word` is the word class the engine decides `\<`
+and `\>` with, inside its own search (`Pieces::word_starts_at` and
+`word_ends_at` state the rule). The haystack is `Pieces`, a text as the
+pieces it is held in, borrowed: a snapshot's chunks.
 
 **The fake and the contract.** `Literal` is the port's fake: it compiles
-a run of literal characters and refuses any other sequence with a
+a run of literal characters and word boundaries, deciding each boundary
+with the class it is handed, and refuses any other sequence with a
 refusal named for it. `contract::check` names each property an engine
 breaks, all on literal cases: found at its leftmost occurrence; across the
 pieces' boundaries; not found when absent; case kept; a scalar value is
 itself alone; an escaped special is a character; a match starts in
-`from..=to` and may end after `to`; no match holds a line feed; and a sweep
+`from..=to` and may end after `to`; no match holds a line feed; a sweep
 of generated texts cut into generated pieces, from a fixed seed, against a
-naive scan. It is seen to bite on engines written in its tests.
+naive scan; and five word properties, on literals with `\<` and `\>`
+among their characters: a word's start, a word's end, a boundary in the
+middle of a pattern, the class handed in being the one used, and a
+boundary that sees the previous piece. It is seen to bite on engines
+written in its tests, among them one that drops the boundaries and one
+that decides them with an ASCII class of its own.
 
 **The rule of which match** is core logic (`search`, `matches`), Vim 9.1's
 under its default options (`cpoptions` holds `c`, `wrapscan` on):
@@ -1976,10 +1984,12 @@ under its default options (`cpoptions` holds `c`, `wrapscan` on):
   leftmost-first match from its start, then from where each one stopped,
   or one character further after an empty one. No match holds a line
   feed, so this is one walk of the whole text, begun at any row's start.
-- `\<` and `\>` are checked by the core with the word class the caller
-  hands in (the text's: an ASCII letter or digit, `_`, or any character
-  from U+0080 up). A candidate that fails is passed over and the walk
-  tries again one character after its start.
+- `\<` and `\>` are checked by the engine, anywhere in a branch or a
+  group, with the word class the caller hands in (the text's: an ASCII
+  letter or digit, `_`, or any character from U+0080 up), which the core
+  passes to every `find`. The engine decides them inside its search, so a
+  branch's end backtracks to a word's end as Vim's does: `\<x.*\>` on
+  `xy z!` is `0..4`, and `\<x.\{-}\>` is `0..2`.
 - Top-level alternatives are asked one by one: the leftmost wins, the
   earlier on a tie, so `\<foo\>\|\<bar\>` works.
 - **Forward** from `p`: the first match that starts after `p`, walking
@@ -2000,8 +2010,10 @@ under its default options (`cpoptions` holds `c`, `wrapscan` on):
 a `Cursor`, which Helix uses over its rope. Its `ropey` feature is off (it
 brings ropey 1.x, which only `editor-text` may name); the adapter has its
 own cursor over the pieces. `regex-syntax`, pinned `=0.8.11`, builds the
-library's `Hir` from our tree. No type of either is public, and
-`deny.toml` lets no other crate depend on them, nor on `regex-automata`.
+library's `Hir` from our tree. `regex-automata`, pinned `=0.4.18`, the
+version regex-cursor already brings, builds the Thompson NFA of a
+sequence that holds a word boundary. No type of any is public, and
+`deny.toml` lets no other crate depend on them.
 
 - `.`, a negated collection and `\S \D \W` are classes of every character
   but theirs and a line feed; `\s` is a space or a tab. A collection's
@@ -2010,6 +2022,21 @@ library's `Hir` from our tree. No type of either is public, and
 - `^` and `$` are the library's `StartLF` and `EndLF`. A carriage return is
   a character of its row, so in CRLF rows `$` holds after the `\r`:
   `a$` does not match `a\r\n`.
+- **`\<` and `\>` are walked by the adapter.** The library's word looks
+  use a class it fixes, ASCII or Unicode `\w` (`LookMatcher`, with no hook
+  but the line terminator), and the text's class is neither, so the
+  library cannot decide them. For a sequence that holds one, the library
+  compiles its Thompson NFA, with the boundaries as its `WordStartAscii`
+  and `WordEndAscii` looks, which it never evaluates, and the adapter
+  walks that NFA with a Pike VM of its own (`src/words.rs`): every thread
+  steps a byte at a time in priority order, so the answer is the
+  leftmost-first one a backtracking search gives, in time linear in the
+  bytes walked times the NFA's states, and the VM decides each boundary
+  with the class handed in. While no thread is live, the walk jumps to
+  the next match of the library's meta regex for the sequence with its
+  boundaries made empty, which starts wherever a match of the sequence
+  may, so `*` and `#` (`\<word\>`) stay fast on a long row. A sequence
+  with no boundary is searched by the meta regex alone, as before.
 - A pattern too large for the library's limits is refused with
   `E363: pattern uses more memory than 'maxmempattern'`.
 - **The library's bug** (0.1.5, seen 2026-11-16): a search whose span
@@ -2019,27 +2046,33 @@ library's `Hir` from our tree. No type of either is public, and
 - **Set aside**: `regex` 1.13 and `regex-automata` alone, which search
   one contiguous `&str`, so a search would copy the rope; `fancy-regex`,
   whose look-around could state `\<` and `\>` anywhere but which needs a
-  contiguous haystack and has no linear-time bound; `pcre2` and `onig`, C
-  libraries; and an engine of our own.
+  contiguous haystack and has no linear-time bound (looked at again for
+  `\<` and `\>` anywhere, and set aside again: the adapter walks the
+  library's own NFA); `pcre2` and `onig`, C libraries; and an engine of
+  our own beyond that walk.
 
 **The limits**:
 
-- `\>` is checked against the match the engine answers, so a branch whose
-  end could match fewer characters (`\<x.*\>` on `xy z!`) can miss a match
-  Vim finds by backtracking. For `*`, `#` and literal patterns it is
-  exact.
-- `\<` and `\>` only at a branch's ends.
+- The word class is the text's, one boolean class. Vim also puts a word
+  boundary where the class changes between two word characters of
+  different scripts or kinds: `\<中` matches in `a中`, and `\<a` matches
+  after `—`, which is punctuation to Vim but a word character here.
+- A multi after `\<` or `\>` is refused with `E64`, where Vim repeats the
+  zero-width assertion (`x\<*` on `x*` matches `x`).
 - No multi-line patterns (`\n`, `\_x`).
 - No compile cache: a search compiles its pattern for the call.
 
-Tests: the parser on the table and every refusal, the haystack, the rule
-of which match on `Literal` (forward, backward, `cpo-c`, wrap, the word
-checks with a class beyond ASCII, rows and CRLF, ranges, empty matches,
-and how many questions a long backward search asks), and the contract on
-the fake and on engines that break it, in `editor-search`; what only a
-regex shows, a sweep that how a text is cut changes no answer, the
-library's bug, and the port's contract on the adapter, in
-`editor-search-regex`.
+Tests: the parser on the table and every refusal, `\<` and `\>` as atoms
+anywhere, the haystack and its word rule, the rule of which match on
+`Literal` (forward, backward, `cpo-c`, wrap, the word checks with a class
+beyond ASCII and in the middle of a pattern, rows and CRLF, ranges, empty
+matches, and how many questions a long backward search asks), and the
+contract on the fake and on engines that break it, in `editor-search`;
+what only a regex shows, a sweep that how a text is cut changes no
+answer, for patterns with word boundaries too, `\<` and `\>` anywhere
+matching as in Vim 9.1 on patterns probed in Vim, the walk's own rules,
+that the jump between candidates loses no match, the library's bug, and
+the port's contract on the adapter, in `editor-search-regex`.
 
 ### Project search, as built
 

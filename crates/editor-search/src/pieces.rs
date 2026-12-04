@@ -147,6 +147,20 @@ impl<'a> Pieces<'a> {
         0
     }
 
+    /// Whether a word starts at `at`, by the word class `word`: the
+    /// character there is a word character, and the one before is not, or
+    /// there is none. What `\<` matches.
+    pub fn word_starts_at(&self, word: &dyn Fn(char) -> bool, at: usize) -> bool {
+        self.char_at(at).is_some_and(word) && !self.char_before(at).is_some_and(word)
+    }
+
+    /// Whether a word ends at `at`, by the word class `word`: the character
+    /// before is a word character, and the one there is not, or there is
+    /// none. What `\>` matches.
+    pub fn word_ends_at(&self, word: &dyn Fn(char) -> bool, at: usize) -> bool {
+        self.char_before(at).is_some_and(word) && !self.char_at(at).is_some_and(word)
+    }
+
     /// The end of the row that holds `offset`: the first line feed at or
     /// after it, or the text's end.
     pub fn row_end(&self, offset: usize) -> usize {
@@ -229,5 +243,47 @@ mod tests {
         assert_eq!(ends, [3, 3, 3, 3, 6, 6, 6, 7, 10, 10, 10]);
         let empty = Pieces::new(&[]);
         assert_eq!((empty.row_start(0), empty.row_end(0)), (0, 0));
+    }
+
+    /// A word class that holds ASCII letters and anything from U+0080 up.
+    fn word(c: char) -> bool {
+        c.is_ascii_alphabetic() || u32::from(c) >= 0x80
+    }
+
+    #[test]
+    fn a_word_starts_and_ends_at_the_texts_ends() {
+        let pieces = Pieces::new(&["ab"]);
+        let starts: Vec<bool> = (0..=2).map(|at| pieces.word_starts_at(&word, at)).collect();
+        let ends: Vec<bool> = (0..=2).map(|at| pieces.word_ends_at(&word, at)).collect();
+        assert_eq!(starts, [true, false, false]);
+        assert_eq!(ends, [false, false, true]);
+        let empty = Pieces::new(&[]);
+        assert!(!empty.word_starts_at(&word, 0) && !empty.word_ends_at(&word, 0));
+    }
+
+    #[test]
+    fn a_word_starts_and_ends_beside_a_line_feed_and_across_pieces() {
+        // "a\nb c": a word ends at 1 and 5 and starts at 0, 2 and 4.
+        let pieces = Pieces::new(&["a", "\nb", " ", "c"]);
+        let starts: Vec<usize> = (0..=5)
+            .filter(|&at| pieces.word_starts_at(&word, at))
+            .collect();
+        let ends: Vec<usize> = (0..=5)
+            .filter(|&at| pieces.word_ends_at(&word, at))
+            .collect();
+        assert_eq!(starts, [0, 2, 4]);
+        assert_eq!(ends, [1, 3, 5]);
+    }
+
+    #[test]
+    fn the_class_handed_in_decides_beyond_ascii() {
+        // "-é é": é is a word character by the class, `-` is not.
+        let pieces = Pieces::new(&["-é", " é"]);
+        assert!(pieces.word_starts_at(&word, 1));
+        assert!(pieces.word_ends_at(&word, 3));
+        assert!(pieces.word_starts_at(&word, 4));
+        let dash = |c: char| c == '-';
+        assert!(pieces.word_starts_at(&dash, 0) && pieces.word_ends_at(&dash, 1));
+        assert!(!pieces.word_starts_at(&dash, 1));
     }
 }

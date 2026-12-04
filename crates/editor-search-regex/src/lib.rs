@@ -28,6 +28,19 @@
 //!   repetition is greedy unless the tree says lazy (`\{-…}`).
 //! - **Case is kept**: no class is folded, and a character is its UTF-8
 //!   bytes.
+//! - **`\<` and `\>` are decided with the class the port hands in**,
+//!   anywhere in a sequence. The library's own word looks use a class it
+//!   fixes (ASCII, or Unicode `\w`), which is not the text's, so a sequence
+//!   that holds a boundary is searched another way: the library compiles
+//!   its Thompson NFA, with the boundaries as looks it never evaluates, and
+//!   the adapter walks it with a Pike VM of its own (`src/words.rs`) that
+//!   decides them, keeping leftmost-first priority, so a branch's end
+//!   backtracks to a word's end as Vim's does. The walk is linear in the
+//!   bytes walked times the NFA's states. While no thread of it is live,
+//!   it jumps to the next match of the library's meta regex for the
+//!   sequence with its boundaries made empty, which starts wherever a
+//!   match of the sequence may: so `\<word\>` stays fast on a long row. A
+//!   sequence with no boundary is searched by the meta regex alone.
 //! - **A pattern too large for the library's limits** (its compiled size)
 //!   is refused with Vim's sentence for one too large,
 //!   `E363: pattern uses more memory than 'maxmempattern'`.
@@ -51,19 +64,29 @@
 //! the reasoning above.
 //!
 //! The regex and its scratch memory (the library's `Cache`) are made once
-//! for a compiled sequence and reused for each search with it.
+//! for a compiled sequence and reused for each search with it; so are a
+//! word boundary's NFA and its walk's thread lists. The walk reads the
+//! same span, from `from` to the end of the row that holds `to`, and its
+//! looks see the text outside it.
 //!
 //! # Tests
 //!
 //! What only a regex shows, by name: `.`, the collections, a range that
 //! spans a line feed among them, and the negated classes never match a
-//! line feed, and `search` and `matches` agree on such a range; `\s` is a space or a tab; `^` and `$`
-//! hold per row, see the text outside the span, and treat a carriage
-//! return as a character; alternation is leftmost-first; `*` is greedy
-//! and `\{-}` lazy; a regex is matched across pieces, and how a text is
-//! cut changes no answer (a sweep from a fixed seed); a pattern too large
-//! is refused; and the core's rule over this engine, with its recorded
-//! `\>` limit. The port's contract runs in `tests/contract.rs`.
+//! line feed, and `search` and `matches` agree on such a range; `\s` is a
+//! space or a tab; `^` and `$` hold per row, see the text outside the
+//! span, and treat a carriage return as a character; alternation is
+//! leftmost-first; `*` is greedy and `\{-}` lazy; a regex is matched
+//! across pieces, and how a text is cut changes no answer (a sweep from a
+//! fixed seed, for patterns with word boundaries too); a pattern too large
+//! is refused; the core's rule over this engine; and `\<` and `\>`
+//! anywhere in a pattern match as in Vim 9.1, on patterns probed in Vim,
+//! including a branch whose end backtracks to a word's end, and the jump
+//! between candidates loses no match. The walk's own rules (priority,
+//! greedy and lazy, the span, the text outside it, pieces) are pinned in
+//! `src/words.rs`. The port's contract runs in `tests/contract.rs`.
+
+mod words;
 
 use std::ops::Range;
 
@@ -88,13 +111,24 @@ impl RegexEngine {
     }
 }
 
+/// The most bytes the library may spend on a compiled sequence's NFA: its
+/// meta regex's default, and the limit of the NFA a sequence with a word
+/// boundary is walked over too.
+const NFA_LIMIT: usize = 10 << 20;
+
 /// A sequence compiled by [`RegexEngine`]: the library's regex and the
-/// scratch memory its searches reuse.
+/// scratch memory its searches reuse, and, for a sequence that holds a
+/// word boundary, the NFA walked to decide it.
 pub struct RegexMatcher {
-    /// The regex.
+    /// The regex: the sequence's, or, with a word boundary in it, the
+    /// sequence's with each boundary made empty, which finds where a match
+    /// may start.
     regex: Regex,
     /// Its searches' scratch memory, made once and reused.
     cache: Cache,
+    /// The walk of the sequence with its word boundaries, when it holds
+    /// one.
+    words: Option<words::WordVm>,
 }
 
 impl std::fmt::Debug for RegexMatcher {
@@ -107,40 +141,106 @@ impl Engine for RegexEngine {
     type Compiled = RegexMatcher;
 
     fn compile(&mut self, sequence: &Sequence) -> Result<RegexMatcher, Refusal> {
+        let too_large = |_| Refusal::new(TOO_LARGE);
         let regex = Regex::builder()
-            .build_from_hir::<PiecesCursor<'_>>(&of_sequence(sequence))
-            .map_err(|_| Refusal::new(TOO_LARGE))?;
+            .configure(Regex::config().nfa_size_limit(Some(NFA_LIMIT)))
+            .build_from_hir::<PiecesCursor<'_>>(&of_sequence(sequence, Boundaries::Empty))
+            .map_err(too_large)?;
+        let words = if holds_a_boundary(sequence) {
+            let hir = of_sequence(sequence, Boundaries::Looks);
+            Some(words::WordVm::new(&hir, NFA_LIMIT)?)
+        } else {
+            None
+        };
         let cache = regex.create_cache();
-        Ok(RegexMatcher { regex, cache })
+        Ok(RegexMatcher {
+            regex,
+            cache,
+            words,
+        })
     }
 }
 
 impl Compiled for RegexMatcher {
-    fn find(&mut self, haystack: &Pieces<'_>, from: usize, to: usize) -> Option<Range<usize>> {
+    fn find(
+        &mut self,
+        haystack: &Pieces<'_>,
+        word: &dyn Fn(char) -> bool,
+        from: usize,
+        to: usize,
+    ) -> Option<Range<usize>> {
         if from > to || to > haystack.len() {
             return None;
         }
-        // The search ends at the end of the row that holds `to`: no match
-        // holds a line feed, so none that starts by `to` goes further, and
-        // `$` holds there whatever follows. The cursor shows the library
-        // the text up to there and no further (the crate docs, "The
-        // library's bug").
-        let end = haystack.row_end(to);
-        let mut input = Input::new(PiecesCursor::new(haystack, from, end));
-        input.set_span(from..end);
-        let found = self.regex.search_with(&mut self.cache, &mut input)?;
-        (found.start() <= to).then(|| found.range())
+        let RegexMatcher {
+            regex,
+            cache,
+            words,
+        } = self;
+        match words {
+            None => search(regex, cache, haystack, from, to),
+            // The regex finds where a match may start: the sequence's
+            // matches start where its matches do, and maybe elsewhere too.
+            Some(words) => words.find(haystack, word, from, to, &mut |at| {
+                search(regex, cache, haystack, at, to).map(|found| found.start)
+            }),
+        }
     }
 }
 
+/// The leftmost-first match of `regex` in `haystack` that starts in
+/// `from..=to`, with `cache` its scratch memory.
+fn search(
+    regex: &Regex,
+    cache: &mut Cache,
+    haystack: &Pieces<'_>,
+    from: usize,
+    to: usize,
+) -> Option<Range<usize>> {
+    // The search ends at the end of the row that holds `to`: no match
+    // holds a line feed, so none that starts by `to` goes further, and
+    // `$` holds there whatever follows. The cursor shows the library
+    // the text up to there and no further (the crate docs, "The
+    // library's bug").
+    let end = haystack.row_end(to);
+    let mut input = Input::new(PiecesCursor::new(haystack, from, end));
+    input.set_span(from..end);
+    let found = regex.search_with(cache, &mut input)?;
+    (found.start() <= to).then(|| found.range())
+}
+
+/// What `\<` and `\>` become in the library's tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Boundaries {
+    /// The looks `WordStartAscii` and `WordEndAscii`, which the library
+    /// never evaluates: [`words::WordVm`] decides them.
+    Looks,
+    /// The empty string, for the regex that finds where a match may start.
+    Empty,
+}
+
+/// Whether `sequence` holds a word boundary, in a group too.
+fn holds_a_boundary(sequence: &Sequence) -> bool {
+    sequence.items().iter().any(|item| match item.atom() {
+        Atom::WordStart | Atom::WordEnd => true,
+        Atom::Group(alternatives) => alternatives.iter().any(holds_a_boundary),
+        _ => false,
+    })
+}
+
 /// The library's tree for `sequence`: its items in order, between the
-/// row's anchors it holds.
-fn of_sequence(sequence: &Sequence) -> Hir {
+/// row's anchors it holds, with its word boundaries as `boundaries` says.
+fn of_sequence(sequence: &Sequence, boundaries: Boundaries) -> Hir {
     let mut parts = Vec::with_capacity(sequence.items().len() + 2);
     if sequence.row_start() {
         parts.push(Hir::look(Look::StartLF));
     }
-    parts.extend(sequence.items().iter().map(of_item));
+    parts.extend(
+        sequence
+            .items()
+            .iter()
+            .map(|item| of_item(item, boundaries)),
+    );
     if sequence.row_end() {
         parts.push(Hir::look(Look::EndLF));
     }
@@ -148,8 +248,8 @@ fn of_sequence(sequence: &Sequence) -> Hir {
 }
 
 /// The library's tree for `item`: its atom, repeated as it says.
-fn of_item(item: &Item) -> Hir {
-    let atom = of_atom(item.atom());
+fn of_item(item: &Item, boundaries: Boundaries) -> Hir {
+    let atom = of_atom(item.atom(), boundaries);
     let repeat = item.repeat();
     if repeat == Repeat::ONCE {
         return atom;
@@ -166,7 +266,7 @@ fn of_item(item: &Item) -> Hir {
 ///
 /// The match is exhaustive: every kind of atom is something this engine
 /// must compile, and a new kind is a new thing to compile here.
-fn of_atom(atom: &Atom) -> Hir {
+fn of_atom(atom: &Atom, boundaries: Boundaries) -> Hir {
     match atom {
         Atom::Char(c) => Hir::literal(c.encode_utf8(&mut [0; 4]).as_bytes()),
         Atom::Any => all_but(&[]),
@@ -180,9 +280,15 @@ fn of_atom(atom: &Atom) -> Hir {
         },
         Atom::Collection(collection) if collection.negated() => all_but(collection.ranges()),
         Atom::Collection(collection) => one_of(collection.ranges()),
-        Atom::Group(alternatives) => {
-            Hir::alternation(alternatives.iter().map(of_sequence).collect())
-        }
+        Atom::Group(alternatives) => Hir::alternation(
+            alternatives
+                .iter()
+                .map(|alternative| of_sequence(alternative, boundaries))
+                .collect(),
+        ),
+        Atom::WordStart | Atom::WordEnd if boundaries == Boundaries::Empty => Hir::empty(),
+        Atom::WordStart => Hir::look(Look::WordStartAscii),
+        Atom::WordEnd => Hir::look(Look::WordEndAscii),
     }
 }
 
@@ -321,7 +427,7 @@ mod tests {
         let mut compiled = RegexEngine
             .compile(branch.sequence())
             .unwrap_or_else(|refusal| panic!("{pattern:?}: {}", refusal.reason()));
-        compiled.find(&Pieces::new(pieces), from, to)
+        compiled.find(&Pieces::new(pieces), &word, from, to)
     }
 
     /// Where `pattern` first matches in `text`, from its start.
@@ -562,8 +668,8 @@ mod tests {
                 for &from in &positions {
                     for &to in positions.iter().filter(|&&to| to >= from) {
                         assert_eq!(
-                            compiled.find(&cut, from, to),
-                            compiled.find(&whole, from, to),
+                            compiled.find(&cut, &word, from, to),
+                            compiled.find(&whole, &word, from, to),
                             "{pattern:?} in {pieces:?} from {from} to {to}"
                         );
                     }
@@ -626,13 +732,171 @@ mod tests {
         );
     }
 
+    /// A pattern, a text, and the first match in it, as a start and an end.
+    type VimCase = (&'static str, &'static str, Option<(usize, usize)>);
+
+    /// Each pattern with a word boundary, a text, and Vim 9.1's first match
+    /// in it (`matchstrpos`, probed with `vim -Nu NONE`, default
+    /// `iskeyword`). Every text is ASCII or Latin-1, where Vim's word
+    /// classes and the text's agree.
+    const AS_IN_VIM: &[VimCase] = &[
+        (r"\<x.*\>", "xy z!", Some((0, 4))),
+        (r"\<x.\{-}\>", "xy z!", Some((0, 2))),
+        (r"foo\>.bar", "foobar foo.bar", Some((7, 14))),
+        (r"a\<b", "ab a b", None),
+        (r"\(\<x\)y", "axy xy", Some((4, 6))),
+        (r"\(a\|\<b\)c", "abc bc", Some((4, 6))),
+        (r"ab\(\>\|c\)", "abc ab", Some((0, 3))),
+        (r"ab\(c\|\>\)", "abd ab", Some((4, 6))),
+        (r"a\> \<b", "ab a b", Some((3, 6))),
+        (r"\<é", "aé é", Some((4, 6))),
+        (r"x\>\|y", "xa y x", Some((3, 4))),
+        (r"\<\<a", "ba a", Some((3, 4))),
+        (r"a\>\>", "ab a", Some((3, 4))),
+        (r"\(foo\|foobar\)\>", "foobar", Some((0, 6))),
+        (r"\w\+\>-", "ab-cd", Some((0, 3))),
+        (r".\<.", "a b", Some((1, 3))),
+        (r"[a-z ]*\>", "ab cd!", Some((0, 5))),
+        (r"\<x\(y\|.*\)\>", "xyz w", Some((0, 5))),
+        (r"\(\<\)a", "ba a", Some((3, 4))),
+        (r"a\(\>\)", "ab a", Some((3, 4))),
+        (r"\<", "ab cd", Some((0, 0))),
+        (r"\>", "ab cd", Some((2, 2))),
+        (r"\(\<a\|b\)\>", "ab b", Some((1, 2))),
+        (r"\(a\|ab\)\>", "ab", Some((0, 2))),
+        (r"\<x\S*\>", "xy z!", Some((0, 2))),
+    ];
+
     #[test]
-    fn a_word_end_checked_against_the_engines_match_can_miss_a_shorter_one() {
-        // The recorded limit: Vim backtracks `.*` to end at `z`; the
-        // engine answers the longest match, `xy z!`, whose end is no word
-        // end, and the walk moves on.
-        assert_eq!(all(r"\<x.*\>", "xy z!"), []);
-        // A branch whose longest match ends at the word's end is found.
-        assert_eq!(all(r"\<x\S*\>", "xy z!"), [(0, 2)]);
+    fn word_boundaries_match_as_in_vim() {
+        for &(pattern, text, expected) in AS_IN_VIM {
+            // One piece a character, so every boundary is a piece's.
+            let pieces: Vec<&str> = text
+                .char_indices()
+                .map(|(at, c)| &text[at..at + c.len_utf8()])
+                .collect();
+            let first_match = all(pattern, text).first().copied();
+            assert_eq!(first_match, expected, "{pattern:?} in {text:?}, matches");
+            if Pattern::parse(pattern).unwrap().branches().len() == 1 {
+                let found =
+                    find(pattern, &pieces, 0, text.len()).map(|found| (found.start, found.end));
+                assert_eq!(found, expected, "{pattern:?} in {text:?}, find");
+            }
+            // Forward from the text's end, nothing starts after it: the
+            // search wraps to the text's first match.
+            let wrapped = search(&mut RegexEngine, pattern, &pieces, &word, true, text.len());
+            let answer = match expected {
+                Some((start, stop)) => Searched::Found {
+                    start,
+                    stop,
+                    wrapped: true,
+                },
+                None => Searched::NotFound,
+            };
+            assert_eq!(wrapped, Ok(answer), "{pattern:?} in {text:?}, search");
+            // Forward from 0, a first match after 0 is found unwrapped.
+            if let Some((start, stop)) = expected.filter(|&(start, _)| start > 0) {
+                assert_eq!(
+                    search(&mut RegexEngine, pattern, &pieces, &word, true, 0),
+                    Ok(Searched::Found {
+                        start,
+                        stop,
+                        wrapped: false
+                    }),
+                    "{pattern:?} in {text:?}, search from 0"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn word_boundaries_see_the_text_outside_the_span_and_across_pieces() {
+        // From 1, the `a` before decides that no word starts at 1.
+        assert_eq!(find(r"\<b", &["ab b"], 1, 4), Some(3..4));
+        assert_eq!(find(r"\<b", &["a", "b b"], 1, 4), Some(3..4));
+        // A word end past `to` sees what follows it.
+        assert_eq!(find(r"a\>", &["a", "b a"], 0, 0), None);
+        assert_eq!(find(r"a.*\>", &["ab", " c\nd"], 0, 0), Some(0..4));
+    }
+
+    #[test]
+    fn how_a_text_is_cut_into_pieces_changes_no_word_boundarys_answer() {
+        let mut patterns: Vec<_> = [r"\<a.*\>", r"\<a.\{-}\>", r"a\>.\<b", r"\(\<a\|b\)\>"]
+            .into_iter()
+            .map(|pattern| {
+                let parsed = Pattern::parse(pattern).unwrap();
+                let compiled = RegexEngine
+                    .compile(parsed.branches()[0].sequence())
+                    .unwrap();
+                (pattern, compiled)
+            })
+            .collect();
+        let alphabet = ['a', 'b', ' ', '\n', 'é', '-'];
+        let mut seed: u64 = 11;
+        let mut below = |bound: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(seed >> 33).unwrap_or(0) % bound
+        };
+        for _ in 0..200 {
+            let len = below(10);
+            let text: String = (0..len).map(|_| alphabet[below(alphabet.len())]).collect();
+            let positions: Vec<usize> = text
+                .char_indices()
+                .map(|(at, _)| at)
+                .chain([text.len()])
+                .collect();
+            let mut cuts: Vec<usize> = (0..below(4))
+                .map(|_| positions[below(positions.len())])
+                .collect();
+            cuts.sort_unstable();
+            let mut pieces = Vec::new();
+            let mut start = 0;
+            for cut in cuts {
+                pieces.push(&text[start..cut]);
+                start = cut;
+            }
+            pieces.push(&text[start..]);
+            let cut = Pieces::new(&pieces);
+            let whole = Pieces::new(&[&text]);
+            for (pattern, compiled) in &mut patterns {
+                for &from in &positions {
+                    for &to in positions.iter().filter(|&&to| to >= from) {
+                        assert_eq!(
+                            compiled.find(&cut, &word, from, to),
+                            compiled.find(&whole, &word, from, to),
+                            "{pattern:?} in {pieces:?} from {from} to {to}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_skip_to_a_candidate_never_loses_a_match() {
+        // Every `foo` but the last ends inside a word: the walk skips from
+        // candidate to candidate and finds the last.
+        let text = format!("{}foo", "foob ".repeat(10_000));
+        let start = text.len() - 3;
+        assert_eq!(
+            find(r"\<foo\>", &[&text], 0, text.len()),
+            Some(start..text.len())
+        );
+        assert_eq!(all(r"\<foo\>", &text), [(start, text.len())]);
+    }
+
+    #[test]
+    fn a_pattern_with_a_word_boundary_too_large_to_compile_is_refused() {
+        let parsed = Pattern::parse(r"\<\(\(.\{1000}\)\{1000}\)\{1000}\>").unwrap();
+        let refusal = RegexEngine
+            .compile(parsed.branches()[0].sequence())
+            .err()
+            .map(|refusal| refusal.reason().to_owned());
+        assert_eq!(
+            refusal.as_deref(),
+            Some("E363: pattern uses more memory than 'maxmempattern'")
+        );
     }
 }

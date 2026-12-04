@@ -955,6 +955,7 @@ name = "editor-search-regex"
 version = "0.1.0"
 dependencies = [
  "editor-search",
+ "regex-automata",
  "regex-cursor",
  "regex-syntax",
 ]

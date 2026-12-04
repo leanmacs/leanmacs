@@ -43,7 +43,9 @@ editor-search = { path = "../editor-search" }
 # - `fancy-regex`: backtracking and look-around, which could state `\<`
 #   and `\>` with the text's own word class anywhere in a pattern; but it
 #   searches a contiguous haystack too, and its backtracking has no
-#   linear-time bound.
+#   linear-time bound. Looked at again on 2026-12-04 for `\<` and `\>`
+#   anywhere in a pattern, and set aside again for the same reasons: the
+#   adapter walks the library's own NFA instead (`regex-automata`, below).
 # - `pcre2` and `onig`: C libraries, which add a C build.
 # - Our own engine: an engine is what the library is for.
 #
@@ -62,6 +64,24 @@ regex-cursor = { version = "=0.1.5", default-features = false, features = ["perf
 # for fewer here would change nothing in the build. The adapter uses none
 # of them: it builds classes from ranges and parses nothing.
 regex-syntax = "=0.8.11"
+# The Thompson NFA of a sequence that holds a word boundary (`\<`, `\>`),
+# which the adapter walks with a Pike VM of its own (`src/words.rs`). The
+# library's engines decide their word looks with a class they fix, ASCII
+# or Unicode `\w` (`util::look::LookMatcher`, with no hook but the line
+# terminator), and the text's class is neither: it holds every character
+# from U+0080 up. So the library compiles the NFA, with `\<` and `\>` as
+# its looks `WordStartAscii` and `WordEndAscii`, which it never evaluates,
+# and the adapter decides them with the class the port hands in. The
+# version the lock resolves, the one regex-cursor's engines already
+# bring, so no crate enters the graph; pinned exactly, 0.4.18 on
+# 2026-12-04. MIT OR Apache-2.0. A direct dependency rather than
+# regex-cursor's re-export (`regex_cursor::regex_automata`), so the
+# version the walk is written against is pinned here and the features it
+# needs are named: `syntax` to build an NFA from a `Hir`, and
+# `nfa-thompson`. regex-cursor turns its default features on, so asking
+# for fewer here changes nothing in the build. `deny.toml` lets only this
+# crate of the workspace name it.
+regex-automata = { version = "=0.4.18", default-features = false, features = ["std", "syntax", "nfa-thompson"] }
 
 [lints]
 workspace = true
