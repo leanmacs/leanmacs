@@ -81,6 +81,16 @@ def killDriver (fixture : String) (report : Option InputScheme.Report := none) :
       (KillRingApi.killRingSaveName, called KillCommands.killRingSave report),
       ("t-over", over report)]
 
+/-- `driver` with its buffers' line ending a carriage return and line feed
+(`Buffer.lineEnding`). -/
+def crlf (driver : TestDriver) : TestDriver :=
+  let state := driver.loop.state
+  { driver with
+    loop :=
+      { driver.loop with
+        state :=
+          { state with buffers := state.buffers.map (·.map ({ · with lineEnding := .crlf })) } } }
+
 /-- `driver` once `name` has run by name with `arguments`, as a step of its
 own. -/
 def ran (driver : TestDriver) (name : String) (arguments : List Argument := []) : TestDriver :=
@@ -204,6 +214,13 @@ def killRingChecks : List Check :=
             (killDriver "ab\nc|d" (visual .line)).any fun driver =>
               let after := ran driver KillRingApi.killRegionName
               shownOf after == "ab|" && entries after == #[killed "cd\n" (linewise := true)] },
+    { name :=
+        "kill-region over a line-shaped selection of a last line with no line break, in a CRLF buffer, deletes the whole CRLF before it and pushes the line ending in a CRLF, as evil's V d does"
+      run :=
+        pure <|
+          (killDriver "ab\r\nc|d" (visual .line)).any fun driver =>
+            let after := ran (crlf driver) KillRingApi.killRegionName
+            shownOf after == "ab|" && entries after == #[killed "cd\r\n" (linewise := true)] },
     { name :=
         "kill-region over a block-shaped selection pushes the rows' pieces joined with line feeds and deletes each"
       run :=

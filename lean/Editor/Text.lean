@@ -489,6 +489,29 @@ a motion does, and answers `none` where there is nothing to find.
 - Both are refused with `badPosition` for an offset that is not a
   position.
 
+### Whole lines
+
+What deleting whole lines takes, and the text a line-wise entry of them
+holds, is one rule of any scheme (`TextId.wholeLines`), asked of the rows,
+the motions and a slice, not a query of its own. Evil's line-wise
+operators and the kill commands' line-shaped region both read it.
+
+- **The lines go from the first line's start through the last line's line
+  break** (`WholeLines.start`, `WholeLines.stop`).
+- **A deletion leaves the text ending the way it ended.** When the last of
+  the lines has no line break (it is the text's last) and a line is before
+  the first, the line break before the first goes instead
+  (`WholeLines.cut`), a carriage return and line feed whole: deleting the
+  last line of `a⏎b` leaves `a`, and of `a⏎b⏎` leaves `a⏎`.
+- **Their text is a line-wise entry's**: from the first line's start
+  through the last's line break, and then the line ending the caller
+  gives, its buffer's (`Buffer.lineEnding`), when the last has none
+  (`WholeLines.taken`). So the lines of a CRLF buffer always end in a
+  CRLF, and the empty text's one line holds a line ending alone.
+- It is refused with `badPosition` for a row the text does not have.
+
+Pinned by `ModelTest.wholeLinesChecks`.
+
 The library keeps a byte of a file that is not valid UTF-8 as one character
 in `U+10DC80..U+10DCFF` (`crates/editor-text`). To this port it is a
 character like any other: four bytes long, and two UTF-16 code units.
@@ -1594,6 +1617,52 @@ of the text. Refused with `badPosition` unless `offset` is a position,
 whichever motion it is. -/
 def TextId.motion (text : TextId) (motion : Motion) (offset : Nat) : TextM Nat :=
   (TextSource.text text).ask (.motion motion offset)
+
+/-- Whole lines of a text, as offsets, and the text they hold
+(`TextId.wholeLines`; "Whole lines", in the module docs). -/
+structure WholeLines where
+  /-- Where the first line starts. -/
+  start : Nat
+  /-- Where the last line's content ends. -/
+  content : Nat
+  /-- Where the line after the last starts, past the last line's line break,
+  or the text's end. -/
+  stop : Nat
+  /-- Where a deletion of the lines starts, so that the text ends the way it
+  ended: `start`, or, when the last of them has no line break and a line
+  is before the first, where that line's content ends, so its line break
+  goes instead. -/
+  cut : Nat
+  /-- Whether the lines run to the text's end: no line follows them. -/
+  final : Bool
+  /-- The lines' text as a line-wise entry holds it: from `start` up to
+  `stop`, and then the line ending given when the last line has no line
+  break. -/
+  taken : String
+  deriving Repr
+
+/-- The whole lines of `text` from the row `first` through the row `last`,
+`ending` being the line ending its buffer writes ("Whole lines", in the
+module docs). Refused with `badPosition` for a row the text does not
+have. -/
+def TextId.wholeLines (text : TextId) (first last : Nat) (ending : String) : TextM WholeLines := do
+  let length ← text.byteLength
+  let start ← text.offsetOf ⟨first, 0⟩
+  let content ← text.motion .lineEnd (← text.offsetOf ⟨last, 0⟩)
+  let stop ←
+    if last + 1 < (← text.rowCount) then
+      text.offsetOf ⟨last + 1, 0⟩
+    else
+      pure length
+  let bare := stop == content
+  let cut ←
+    if bare && first > 0 then
+      text.motion .lineEnd (← text.offsetOf ⟨first - 1, 0⟩)
+    else
+      pure start
+  return {
+      start, content, stop, cut, final := stop == length
+      taken := (← text.slice start stop) ++ if bare then ending else "" }
 
 /-- The match of `pattern` in `text` a search from `offset` answers, forward
 when `forward` and back otherwise ("Search", in the rules of the port).

@@ -60,10 +60,13 @@ text store covers that shape (`TextId.extents`).
   (`noRegion`) and change nothing.
 - **A block's rows are one text**, joined with line feeds, as Emacs's
   rectangle kill joins them, and deleted in one transaction.
-- **A line-shaped region is a line-wise entry** whose text ends in a line
-  feed. When its rows run to the end of a text with no final line break,
-  `kill-region` deletes the line break before its first row too, so no
-  empty row is left, as Vim's `Vd` on the last line does.
+- **A line-shaped region is whole lines, by the core's rule**
+  (`TextId.wholeLines`; `Editor/Text.lean`, "Whole lines"), which evil's
+  line-wise operators read too: a line-wise entry whose text ends in the
+  buffer's line ending (`Buffer.lineEnding`). When its rows run to the end
+  of a text with no final line break, `kill-region` deletes the line break
+  before its first row instead, so no empty row is left, as Vim's `Vd` on
+  the last line does. The empty text has no line to kill.
 - **`kill-region` deletes in one transaction** and leaves a cursor at the
   region's start. **`kill-ring-save` changes neither the text nor the
   selection.**
@@ -176,28 +179,22 @@ def regionOf (call : Call) : EditorM Region := do
   unless report.selecting || (report.shape == .exclusive && range.anchor != range.head) do
     giveUp noRegion
   let text := call.target.buffer.text
+  let backward := range.head < range.anchor
+  if report.shape == .line then
+    -- Whole lines, by the core's rule (`TextId.wholeLines`).
+    let first := (← text.pointOf (min range.anchor range.head)).row
+    let last := (← text.pointOf (max range.anchor range.head)).row
+    let lines ← text.wholeLines first last call.target.buffer.lineEnding.text
+    if lines.start == lines.stop then
+      giveUp noRegion
+    return { extents := #[⟨lines.cut, lines.stop⟩], text := lines.taken, linewise := true,
+             backward }
   let extents ← text.extents { ranges := #[range], primary := 0, shape := report.shape }
   let pieces ← extents.mapM fun extent => text.slice extent.start extent.stop
   let joined := "\n".intercalate pieces.toList
   if joined.isEmpty then
     giveUp noRegion
-  let backward := range.head < range.anchor
-  match report.shape, extents[0]?, extents.back? with
-  | .line, some first, some last =>
-    if joined.endsWith "\n" then
-      return { extents, text := joined, linewise := true, backward }
-    else
-      -- The rows run to the end of a text with no final line break: the
-      -- line break before the first row goes too.
-      let start ←
-        if first.start == 0 then
-          pure 0
-        else
-          text.motion .previousCell first.start
-      return { extents := #[⟨start, last.stop⟩], text := joined ++ "\n", linewise := true,
-               backward }
-  | _, _, _ =>
-    return { extents, text := joined, linewise := false, backward }
+  return { extents, text := joined, linewise := false, backward }
 
 /-- `kill-region`: deletes the view's region and kills its text, leaving a
 cursor at its start ("`kill-region` and `kill-ring-save`", in the module

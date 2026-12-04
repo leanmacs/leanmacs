@@ -1593,6 +1593,12 @@ names a scheme's key:
   indents source answers 0 for every row, a question is widened to an
   incomplete node's start, a line opened at a position gets its level, and
   the re-indent's edits are read from the text;
+- `wholeLinesChecks`: a text's whole lines (`TextId.wholeLines`,
+  `Editor/Text.lean`), on the text model: lines followed by others go
+  through their last line break; a bare last line takes the line break
+  before the first instead, a CRLF whole; and the text they hold ends in
+  the buffer's line ending where the last has no line break, the empty
+  text's one line included;
 - `wordChecks`: the word under the cursor, the core's (`Editor/Text/Word.lean`),
   on the text model: a line's cells and their offsets, which cells are
   blanks and word characters, the word under the cursor by each of its
@@ -2108,6 +2114,7 @@ def checks : List Check :=
     scrollChecks ++
     blockedScrollChecks ++
     originChecks ++
+    wholeLinesChecks ++
     wordChecks ++
     textColumnsChecks ++
     heightChecks ++

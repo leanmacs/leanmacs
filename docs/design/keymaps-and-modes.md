@@ -1303,7 +1303,11 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     `kill-ring-api` declares. A kill pushes an entry labelled
     `kill-ring.kill`, which none of evil's registers reads, character-wise
     unless it killed whole lines (a line-shaped region, whose text then
-    ends in a line feed). A kill that directly follows a kill, the last
+    ends in the buffer's line ending). A line-shaped region is whole lines
+    by the core's rule (`TextId.wholeLines`, `lean/Editor/Text.lean`,
+    "Whole lines"), the one evil's line-wise operators read, so
+    `kill-region` and `Vd` delete and take the same bytes, a CRLF buffer's
+    last line included. A kill that directly follows a kill, the last
     command being one of `KillRingApi.kills`, adds to the newest entry
     instead, as Emacs's `kill-append` does: at its end when it deleted
     forward (`kill-line`, a region whose head is after its anchor), at its
@@ -3401,7 +3405,11 @@ library's Rust grammar):
   not before the anchor, and the head otherwise.
 - **A line-wise register's text** is the lines from the first line's start
   through the last line's line break, and the buffer's line ending is
-  added when the last line has none.
+  added when the last line has none. This and the line-wise deletion's
+  rule below are the core's, of any scheme (`TextId.wholeLines`,
+  `lean/Editor/Text.lean`, "Whole lines"), and pinned there
+  (`ModelTest.wholeLinesChecks`); evil and the kill commands both read
+  them.
 - **The window keeps no wanted column after an operator.**
 - **`c` begins an insert only when a key that enters insert state runs
   it.** It leaves one range of the shape its call's report says. Run by

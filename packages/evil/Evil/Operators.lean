@@ -215,13 +215,17 @@ order:
 - **In the empty text `delete` and `change` do nothing to the text or the
   register**, and `change` still leaves its bar; `yank` follows the table,
   so `yy` there yanks one line break, line-wise.
+- **Both rules below are the core's** (`TextId.wholeLines`;
+  `Editor/Text.lean`, "Whole lines"), which `linesOf` reads with the
+  buffer's line ending, and which the kill commands' `kill-region` reads
+  too. The checks here pin what evil's keys do with them.
 - **A line-wise register's text** is the lines from the first line's start
-  through the last line's line break (`linesOf`), and the buffer's line
-  ending (`Buffer.lineEnding`) is added when the last line has none.
+  through the last line's line break (`WholeLines.taken`), and the buffer's
+  line ending (`Buffer.lineEnding`) is added when the last line has none.
 - **A line-wise deletion leaves the text ending the way it ended.** The
   lines go from the first line's start through the last line's line break.
   When the last of them is the text's last line and has no line break, the
-  line break before the first goes instead (`Lines.cut`), so deleting the
+  line break before the first goes instead (`WholeLines.cut`), so deleting the
   last line of `a⏎b` leaves `a`, and of `a⏎b⏎` leaves `a⏎`. The cursor
   then goes to the first non-blank of the line before, there being none
   after.
@@ -449,48 +453,11 @@ def stretch (operator : Vocabulary.Operator) (text : TextId) (head : Nat)
       return .lines first last
   return .cells ⟨start, stop⟩ taken.reach
 
-/-- Whole lines of a text, as offsets. -/
-structure Lines where
-  /-- Where the first line starts. -/
-  start : Nat
-  /-- Where the last line's content ends. -/
-  content : Nat
-  /-- Where the line after the last starts, past the last line's line break,
-  or the text's end. -/
-  stop : Nat
-  /-- Where a deletion of the lines starts, so that the text ends the way it
-  ended: `start`, or, when the last of them has no line break and a line
-  is before the first, where that line's content ends, so its line break
-  goes instead. -/
-  cut : Nat
-  /-- Whether the lines run to the text's end: no line follows them. -/
-  final : Bool
-  /-- The lines' text as a line-wise register holds it: from `start` up to
-  `stop`, and then the buffer's line ending when the last line has no line
-  break. -/
-  taken : String
-
 /-- The lines of `target`'s text from the row `first` through the row
-`last`. -/
-def linesOf (target : Target) (first last : Nat) : TextM Lines := do
-  let text := target.buffer.text
-  let length ← text.byteLength
-  let start ← text.offsetOf ⟨first, 0⟩
-  let content ← text.motion .lineEnd (← text.offsetOf ⟨last, 0⟩)
-  let stop ←
-    if last + 1 < (← text.rowCount) then
-      text.offsetOf ⟨last + 1, 0⟩
-    else
-      pure length
-  let bare := stop == content
-  let cut ←
-    if bare && first > 0 then
-      text.motion .lineEnd (← text.offsetOf ⟨first - 1, 0⟩)
-    else
-      pure start
-  return {
-      start, content, stop, cut, final := stop == length
-      taken := (← text.slice start stop) ++ if bare then target.buffer.lineEnding.text else "" }
+`last`, by the core's rule (`TextId.wholeLines`), with the buffer's line
+ending (`Buffer.lineEnding`). -/
+def linesOf (target : Target) (first last : Nat) : TextM WholeLines :=
+  target.buffer.text.wholeLines first last target.buffer.lineEnding.text
 
 /-- The operator that deletes what it is handed into the register and onto
 the kill ring, numbered or small by Vim's rule (`deletionMade`) ("What an
