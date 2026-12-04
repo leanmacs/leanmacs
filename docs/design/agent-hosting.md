@@ -117,8 +117,14 @@ no Cargo; after updating the checkout, run it again. The fixture set
   standard error, and `auth/status_update` and `_auth/status_update`,
   which the session registers no handler for, so the SDK ignores them and
   nothing formats them; the crate installs no logger.
-- **The orders** (`AgentsApi/Order.lean`): `prompt`, `cancel`, `setMode`
-  and `answer ticket optionId`. A cancel answers every parked request of
+- **The orders** (`AgentsApi/Order.lean`): `prompt`, `cancel`, `setMode`,
+  `setConfigOption id value` (agent-model-control phase 2, "Setting one,
+  and the mode line, as built") and `answer ticket optionId`. A set of a
+  setting is answered once the agent has answered it: the agent's whole
+  new list first, as the settings event, then the reply; an error the
+  agent answers refuses the order with the agent's words, and the session
+  goes on; and one still unanswered when the session ends is refused, `the
+  session ended`. A cancel answers every parked request of
   the current turn `cancelled` (posting `withdrawn`), marks the turn
   cancelled, so a later request of it is answered `cancelled` at once and
   posted withdrawn, and then sends `session/cancel`. An answer goes
@@ -133,8 +139,9 @@ no Cargo; after updating the checkout, run it again. The fixture set
   config. The editor sends no setting of its own: a setting goes out only
   when a caller orders it, as `setMode` does, which exists because the
   protocol has it (`docs/design/README.md`, "The user's Claude settings",
-  amended 2026-12-03). The order that sets a config option is
-  agent-model-control's phase 2; until then nothing sends one.
+  amended 2026-12-03). The order that sets a config option,
+  `setConfigOption`, is the other; only `agent-set-option`, on the user's
+  order, sends one.
 - **Across the C boundary** the crate's replies are text that `acp` alone
   defines (`rust/src/event.rs`; one event a line, a kind word and
   tab-separated escaped `name=value` fields), which `Acp/Codec.lean` reads
@@ -227,15 +234,18 @@ service alone: its setup (`Acp.setup`) registers what follows.
   `agent-next-turn`, `agent-previous-turn`, `agent-next-code`,
   `agent-previous-code` and `agent-copy-code` move around the
   conversation and copy a code block ("Moving around a conversation",
-  below). Each but `agent-activate`, `agent-follow-call`,
-  `agent-show-output` and those five has an ex name. **No command, job or handler sends
-  `session/set_mode` or a configuration option by itself**: the session
-  keeps the mode the user's Claude settings give it, and the buffer shows
-  the mode the session reports, from `session/new` and each
-  `current_mode_update`. The conversation keeps the agent's latest list of
-  settings (`Conversation.settings`), from the open and each settings
-  event, replaced whole; nothing shows it yet, and nothing sends a setting
-  unless the user orders it.
+  below); and `agent-set-option [setting [value]]`, with its continuation
+  `agent-set-option-value`, sets one of the session's settings ("Setting
+  one, and the mode line, as built", below). Each but `agent-activate`,
+  `agent-follow-call`, `agent-show-output`, `agent-set-option-value` and
+  those five has an ex name. **No command, job or handler sends
+  `session/set_mode`, and only `agent-set-option`, on the user's order,
+  sends a configuration option**: the session keeps the mode the user's
+  Claude settings give it, and the buffer shows the mode the session
+  reports, from `session/new` and each `current_mode_update`. The
+  conversation keeps the agent's latest list of settings
+  (`Conversation.settings`), from the open and each settings event,
+  replaced whole, and the mode line shows its model and effort.
 - **One post a batch.** The session job (`agent-session`, registered over
   `AgentsApi.Agent`) opens the session, posts it, and loops on `next`:
   each batch, everything the service held when it was taken, is **one**
@@ -1086,9 +1096,9 @@ crate's own). `Opened` carries the list from `session/new` or
 event (`Event.settings`) with the whole new list, which replaces the held
 one: a change of model can add, remove or rebuild an option, so an update
 is never merged. The conversation keeps the latest list
-(`Conversation.settings`, in its store). Nothing sends a setting and
-nothing shows one yet: phase 2 adds the order that sets one and the mode
-line that shows them.
+(`Conversation.settings`, in its store). Phase 2 adds the order that sets
+one and the mode line that shows them ("Setting one, and the mode line, as
+built", below).
 
 - **The kind** comes from the protocol's category: `model` from `model`,
   `effort` from `thought_level`, `mode` from `mode` (the category, not
@@ -1148,6 +1158,72 @@ installed package's source, `session-config-options.js`):
   not observed: a change of Fast mode's state and the mode a plan's
   approval sets.
 
+### Setting one, and the mode line, as built (agent-model-control phase 2)
+
+The user sets one of the session's settings with `agent-set-option`, and
+the conversation buffer's mode line shows the session's model and effort.
+Nothing is sent unless the user orders it; there is no transient yet
+(phase 3), no launcher row (phase 4) and no remembered default.
+
+- **The order's path.** `agents-api`'s `Order.setConfigOption id value`,
+  written `setConfigOption`, the id and the value
+  (`Request.orderArguments`, `Request.order?`), goes through
+  `Acp/Service.lean` to the binding's `setConfigOption`, the FFI table's
+  `set_config_option` and the glue's `acp_glue_set_config_option`, to the
+  crate's `Order::SetConfigOption`, which sends `session/set_config_option`
+  with the session, the option's id and the value as a value id
+  (`rust/src/session.rs`). The client offers no
+  `session.configOptions.boolean`, so the adapter sends every option as a
+  select ("The agent's settings, as kept"), and a setting with no choices
+  is not offered.
+- **Its reply waits for the agent.** Unlike the other orders, which are
+  answered once they are on their way, a set is answered once the agent
+  has answered it: the crate posts the response's whole list as the
+  settings event, then the order's reply, so the readout follows what the
+  agent says, not what was asked (a model switch can clamp or drop
+  effort). A JSON-RPC error refuses the order with its message, the
+  adapter's `Invalid params: …`, which the conversation says in the echo
+  area, `agent-set-option: refused: <words>`, and the session goes on. A
+  flush of the service waits behind a pending set, as behind an `open`.
+  When a session's last event is queued, the service refuses every order
+  of it still unanswered, `the session ended`: a set the agent never
+  answered, or an order the session never read before it ended. The
+  contract holds the fake and the crate to it (`AgentsApiTest/Contract.lean`).
+- **The completion.** `agent-set-option` (ex name the same, its text split
+  at spaces) with no words asks `Setting: ` over the settings that offer
+  choices, in the agent's order, each by its id, labelled by its name and
+  annotated with its current value's name; with one word, `<setting
+  name>: ` over its choices, the current one annotated `current`, whose
+  answer goes to `agent-set-option-value <value> <setting>`, with no ex
+  name; with two words it sends at once. A choice's id is sent as is, a
+  choice's name as its id, and any other text as typed, since the adapter
+  takes aliases (`opus`, `sonnet`) its list does not name. It refuses a
+  session not yet open, one that offers no settings, a setting not
+  offered, more than two words and a blank value; a turn in flight is not
+  refused, and the agent decides whether to take a change mid-turn
+  (`Acp/Conversation.lean`, `Acp/Conversation/Settings.lean`).
+- **The readout** (`Settings.readout`) is the current choice's name of
+  the first setting of kind `model`, and of kind `effort`, each the value's
+  id when the value is none of the choices; a part is none when the
+  session does not offer that kind, and both are once the conversation has
+  ended or has no session.
+- **The buffer value.** `acp` writes the readout on the conversation's
+  buffer as the value `agent-settings` whenever it changes, and `.null`
+  when it is empty, so a resumed buffer before its load and an ended
+  session show nothing, as `lsp` writes `lsp-session`.
+- **The segment `agent-settings`**, registered by `acp` as data
+  (`defineSegment`), reads that value: the model's name, then `<effort>
+  effort`, each in `mode-line.secondary` (`Large`, `High effort`), so a
+  bare level is not ambiguous on the row; a missing part gives no field.
+  The core's default listing names it on the right, after
+  `language-server` and before `major-mode` (`ModeLine.Order.standard`); a
+  set without `acp` resolves the listing without it and says nothing, as
+  for `lsp`'s segments.
+- **The interface bump.** The FFI table changed shape, so acp's interface
+  is 2, in `package! { interface 2; … }` and the glue's `ACP_INTERFACE`
+  together: an installed older library is refused with the core's words,
+  and `mise run install` again fixes it.
+
 ### Upgrading the SDK
 
 The SDK is pinned exactly (`agent-client-protocol = "=5.5.1"`, which pins
@@ -1185,6 +1261,13 @@ of the schema for what that recording lacks (a cancel,
   effort kept and Fast mode gone; the same opening as a
   `session/load`; and an opening on a model without effort, whose list has
   no effort option ("The agent's settings, as kept").
+- **`set-option.jsonl`** (agent-model-control phase 2) holds a client's
+  own `session/set_config_option` answered with the whole new list, in the
+  shape phase 1 observed, and one answered with the JSON-RPC error
+  `-32602`, whose shape is read in the adapter's source
+  (`selectSessionConfigOption`) and in JSON-RPC, not observed: the
+  settings event and the order's refusal ("Setting one, and the mode line,
+  as built").
 - **What they do not catch**: a change in what the adapter sends. They are
   frozen at the adapter's shapes of 0.110.0 and, being hand-written, can be
   wrong where their author misread a shape. A new update kind, a renamed
