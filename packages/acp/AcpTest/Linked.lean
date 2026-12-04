@@ -35,8 +35,9 @@ pump, one pump a process, which only the wired groups use, and runs:
 - the conversation through a host stepped on the check's thread over
   `agents-api`'s fake (`AcpTest.Linked.conversationChecks`,
   `AcpTest/Linked/Acp/Conversation.lean`): AC1 to AC4 of the
-  sessions-and-conversation phase, the commands' refusals, the close of
-  a conversation buffer, the buffer written item by item, its messages
+  sessions-and-conversation phase, the commands' refusals, the agent's
+  settings kept (`settingsChecks`, agent-model-control phase 1), the close
+  of a conversation buffer, the buffer written item by item, its messages
   rendered as Markdown and its tool calls folded, cut, drawn and followed
   (agent-chat-interface phases 1 to 3), and its turns and code blocks
   moved between and a code block copied (`navigationChecks`, phase 4),

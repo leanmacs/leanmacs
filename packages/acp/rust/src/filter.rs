@@ -5,11 +5,20 @@
 //! only; a loaded session's history replays the user's prompts as the
 //! latter, and the conversation decides when to show them), a tool call and
 //! its updates, the context window's usage and cost, the session's title,
-//! and its current mode. Dropped, as no event the editor shows: the agent's
-//! list of commands (`available_commands_update`), its configuration
-//! options (`config_option_update`), the agent's thought chunks, plans, and
+//! its current mode, and the agent's configuration options
+//! (`config_option_update`), the whole new list as the settings event.
+//! Dropped, as no event the editor shows: the agent's list of commands
+//! (`available_commands_update`), the agent's thought chunks, plans, and
 //! every kind the SDK adds; every `_meta`; any content of a chunk that is
 //! not text; and any content of a call that is neither text nor a diff.
+//!
+//! The configuration options, from an update or from the opening's
+//! response, are made plain here alone ([`settings_of`]): each option's
+//! kind from its category (`model`, `thought_level` as effort, `mode`, and
+//! every other category or none as other), a select's current value and
+//! its values in the agent's order, a grouped one flattened, a boolean's
+//! value as `true` or `false` with no choices; an option of any other type
+//! is dropped, as are descriptions and `_meta`.
 //!
 //! The agent's non-standard notifications, `auth/status_update` and
 //! `_auth/status_update`, never reach here: the session registers no
@@ -19,18 +28,20 @@
 //! of the session hold their text.
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, SessionUpdate, ToolCall, ToolCallContent, ToolCallLocation, ToolCallUpdateFields,
+    ContentBlock, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+    SessionConfigSelectOption, SessionConfigSelectOptions, SessionUpdate, ToolCall,
+    ToolCallContent, ToolCallLocation, ToolCallUpdateFields,
 };
 use serde::Serialize;
 
-use crate::event::{Call, Content, Event};
+use crate::event::{Call, Choice, Content, Event, Setting, SettingKind};
 use crate::merge::Update;
 
 /// What the session keeps of one update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Note {
     /// An event that stands on its own: a chunk of either side's message,
-    /// usage, a title, a mode.
+    /// usage, a title, a mode, the agent's settings.
     Event(Event),
     /// A tool call announced, whole.
     Announced(Call),
@@ -109,6 +120,60 @@ pub fn update_of(fields: &ToolCallUpdateFields) -> Update {
     }
 }
 
+/// The kind of a setting of the category `category`: the enum is not
+/// exhaustive, so every category this does not name is other.
+fn kind_of(category: Option<&SessionConfigOptionCategory>) -> SettingKind {
+    match category {
+        Some(SessionConfigOptionCategory::Model) => SettingKind::Model,
+        Some(SessionConfigOptionCategory::ThoughtLevel) => SettingKind::Effort,
+        Some(SessionConfigOptionCategory::Mode) => SettingKind::Mode,
+        _ => SettingKind::Other,
+    }
+}
+
+/// A select's values, in the agent's order, a grouped one flattened.
+fn choices_of(options: &SessionConfigSelectOptions) -> Vec<Choice> {
+    let choice = |option: &SessionConfigSelectOption| Choice {
+        id: option.value.0.to_string(),
+        name: option.name.clone(),
+    };
+    match options {
+        SessionConfigSelectOptions::Ungrouped(options) => options.iter().map(choice).collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| group.options.iter().map(choice))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The agent's configuration options made plain, in its order: an option
+/// of a type this does not read is dropped (the module docs).
+pub fn settings_of(options: &[SessionConfigOption]) -> Vec<Setting> {
+    options
+        .iter()
+        .filter_map(|option| {
+            let (value, choices) = match &option.kind {
+                SessionConfigKind::Select(select) => (
+                    select.current_value.0.to_string(),
+                    choices_of(&select.options),
+                ),
+                SessionConfigKind::Boolean(boolean) => {
+                    (boolean.current_value.to_string(), Vec::new())
+                }
+                _ => return None,
+            };
+            Some(Setting {
+                id: option.id.0.to_string(),
+                name: option.name.clone(),
+                kind: kind_of(option.category.as_ref()),
+                value,
+                choices,
+            })
+        })
+        .collect()
+}
+
 /// What the session keeps of `update`: `None` for a kind it drops.
 pub fn note(update: &SessionUpdate) -> Option<Note> {
     match update {
@@ -149,6 +214,9 @@ pub fn note(update: &SessionUpdate) -> Option<Note> {
         SessionUpdate::CurrentModeUpdate(mode) => {
             Some(Note::Event(Event::Mode(mode.current_mode_id.0.to_string())))
         }
+        SessionUpdate::ConfigOptionUpdate(update) => Some(Note::Event(Event::Settings(
+            settings_of(&update.config_options),
+        ))),
         _ => None,
     }
 }
@@ -163,15 +231,98 @@ mod tests {
     }
 
     #[test]
-    fn the_commands_list_the_config_options_and_thought_chunks_are_dropped() {
+    fn the_commands_list_and_thought_chunks_are_dropped() {
         for dropped in [
             r#"{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"example-command","description":"An example command.","input":null}]}"#,
-            r#"{"sessionUpdate":"config_option_update","configOptions":[]}"#,
             r#"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"thinking"}}"#,
             r#"{"sessionUpdate":"user_message_chunk","content":{"type":"image","data":"AA==","mimeType":"image/png"}}"#,
         ] {
             assert_eq!(note(&update(dropped)), None, "{dropped}");
         }
+    }
+
+    /// A setting of `kind` made plain, with `choices` as id and name.
+    fn setting(
+        id: &str,
+        name: &str,
+        kind: SettingKind,
+        value: &str,
+        choices: &[(&str, &str)],
+    ) -> Setting {
+        Setting {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            value: value.into(),
+            choices: choices
+                .iter()
+                .map(|(id, name)| Choice {
+                    id: (*id).into(),
+                    name: (*name).into(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_config_option_update_is_kept_as_the_settings_event_with_the_whole_list_in_the_agent_s_order()
+     {
+        let kept = note(&update(
+            r#"{"sessionUpdate":"config_option_update","configOptions":[
+                {"id":"model","name":"Model","description":"AI model to use","category":"model","type":"select","currentValue":"model-small","options":[{"value":"model-large","name":"Large","description":"An example model."},{"value":"model-small","name":"Small"}],"_meta":{"example":1}},
+                {"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"low","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"}]},
+                {"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"mode-ask","options":[{"value":"mode-ask","name":"Ask"},{"value":"mode-auto","name":"Auto"}]},
+                {"id":"ultracode","name":"Ultracode","category":"model_config","type":"boolean","currentValue":true},
+                {"id":"fast","name":"Fast mode","category":"speed","type":"boolean","currentValue":false},
+                {"id":"agent","name":"Agent","type":"select","currentValue":"default","options":[{"group":"built-in","name":"Built in","options":[{"value":"default","name":"Default"}]},{"group":"mine","name":"Mine","options":[{"value":"example-agent","name":"example-agent"},{"value":"other-agent","name":"other-agent"}]}]}
+            ]}"#,
+        ));
+        assert_eq!(
+            kept,
+            Some(Note::Event(Event::Settings(vec![
+                setting(
+                    "model",
+                    "Model",
+                    SettingKind::Model,
+                    "model-small",
+                    &[("model-large", "Large"), ("model-small", "Small")]
+                ),
+                setting(
+                    "effort",
+                    "Effort",
+                    SettingKind::Effort,
+                    "low",
+                    &[("default", "Default"), ("low", "Low")]
+                ),
+                setting(
+                    "mode",
+                    "Mode",
+                    SettingKind::Mode,
+                    "mode-ask",
+                    &[("mode-ask", "Ask"), ("mode-auto", "Auto")]
+                ),
+                setting("ultracode", "Ultracode", SettingKind::Other, "true", &[]),
+                setting("fast", "Fast mode", SettingKind::Other, "false", &[]),
+                setting(
+                    "agent",
+                    "Agent",
+                    SettingKind::Other,
+                    "default",
+                    &[
+                        ("default", "Default"),
+                        ("example-agent", "example-agent"),
+                        ("other-agent", "other-agent")
+                    ]
+                ),
+            ])))
+        );
+        assert_eq!(
+            note(&update(
+                r#"{"sessionUpdate":"config_option_update","configOptions":[]}"#
+            )),
+            Some(Note::Event(Event::Settings(vec![]))),
+            "an empty list replaces the held one too"
+        );
     }
 
     #[test]

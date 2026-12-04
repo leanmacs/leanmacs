@@ -14,15 +14,19 @@
 //! - **It opens.** `initialize`, offering no `fs` and no `terminal` (the
 //!   SDK's defaults: Claude Code's adapter edits files itself), then
 //!   `session/new` with the working directory and the MCP servers, and posts
-//!   [`Output::Opened`]. It sends no `session/set_mode`, no
-//!   `session/set_config_option` and no config of its own: the host's Claude
-//!   settings are used as they are (roadmap Decisions). A mode is set only
-//!   when a caller orders it ([`Order::SetMode`]).
+//!   [`Output::Opened`], with the modes and the agent's configuration
+//!   options the response carries, made plain ([`crate::filter::settings_of`]).
+//!   It sends no `session/set_mode`, no `session/set_config_option` and no
+//!   config of its own: the editor sends no setting of its own, and one goes
+//!   out only when a caller orders it (`docs/design/README.md`, "The user's
+//!   Claude settings"). A mode is set only when a caller orders it
+//!   ([`Order::SetMode`]); the order that sets a configuration option is
+//!   agent-model-control's phase 2.
 //! - **It loads**, when its [`Setup`] names a session ([`Setup::load`]):
 //!   `initialize` as above, then `session/load` of that id with the working
 //!   directory and the MCP servers in place of `session/new`, and posts
-//!   [`Output::Opened`] with the loaded id and the modes the response
-//!   carries. The agent replays the session's history, from its own store,
+//!   [`Output::Opened`] with the loaded id and the modes and configuration
+//!   options the response carries. The agent replays the session's history, from its own store,
 //!   as `session/update` notifications before it answers; they go through
 //!   the handler below like any other, so they are posted, merged, before
 //!   `Opened`. An agent whose `initialize` does not offer `loadSession` is
@@ -71,8 +75,8 @@ use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, EnvVariable, InitializeRequest, LoadSessionRequest,
     McpServer as SdkServer, McpServerStdio, NewSessionRequest, PromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionId, SessionModeState, SessionNotification, SessionUpdate,
-    SetSessionModeRequest, TextContent,
+    SelectedPermissionOutcome, SessionConfigOption, SessionId, SessionModeState,
+    SessionNotification, SessionUpdate, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Agent, Client, Lines};
@@ -296,9 +300,14 @@ impl Link {
     }
 }
 
-/// The session `session_id` opened, in the modes `modes` that
-/// `session/new` or `session/load` answered, made plain.
-fn opened_of(session_id: &SessionId, modes: Option<&SessionModeState>) -> Opened {
+/// The session `session_id` opened, in the modes `modes` and with the
+/// configuration options `config_options` that `session/new` or
+/// `session/load` answered, made plain.
+fn opened_of(
+    session_id: &SessionId,
+    modes: Option<&SessionModeState>,
+    config_options: Option<&[SessionConfigOption]>,
+) -> Opened {
     let (mode, modes) = modes.map_or((None, Vec::new()), |modes| {
         (
             Some(modes.current_mode_id.0.to_string()),
@@ -318,7 +327,7 @@ fn opened_of(session_id: &SessionId, modes: Option<&SessionModeState>) -> Opened
         session_id: session_id.0.to_string(),
         mode,
         modes,
-        settings: Vec::new(),
+        settings: config_options.map(filter::settings_of).unwrap_or_default(),
     }
 }
 
@@ -380,7 +389,11 @@ async fn opening(
                 )
                 .block_task()
                 .await?;
-            let opened = opened_of(&session_id, loaded.modes.as_ref());
+            let opened = opened_of(
+                &session_id,
+                loaded.modes.as_ref(),
+                loaded.config_options.as_deref(),
+            );
             Ok((session_id, opened))
         }
         None => {
@@ -388,7 +401,11 @@ async fn opening(
                 .send_request(NewSessionRequest::new(setup.cwd).mcp_servers(servers))
                 .block_task()
                 .await?;
-            let opened = opened_of(&new.session_id, new.modes.as_ref());
+            let opened = opened_of(
+                &new.session_id,
+                new.modes.as_ref(),
+                new.config_options.as_deref(),
+            );
             Ok((new.session_id, opened))
         }
     }

@@ -44,6 +44,11 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
 - **Closing the buffer** (`closingCheck`): `buffers-api`'s fake's close
   cancels the session's job, which kills the agent's child and leaves the
   fake holding no request, and drops the conversation from the store.
+- **The agent's settings** (`settingsChecks`, agent-model-control phase
+  1): over `Fake.modelSwitch`, the conversation keeps the settings the
+  session opened with, then the whole list of the agent's settings event,
+  in order, and the fake is handed no request but the open, the takes and
+  the prompt, so no setting went out (`test-probe-settings`).
 - **The buffer written item by item** (`incrementalChecks`,
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
@@ -314,6 +319,40 @@ def refusalChecks (context : HostContext) (packages : Array Package) : List Chec
                 says twice "agent-answer: no permission request 1 is pending" &&
                 (orders.filter (· matches .answer ..)) == #[.answer 1 Contract.allow])
               s!"no option {noOption}; not pending {notPending}; alone {alone}; no ticket {noTicket}; first {first}; twice {twice}; orders {repr orders}" }]
+
+/-- The checks of the agent's settings (the module docs). -/
+def settingsChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "the conversation keeps the settings its session opened with, then the whole new list of the agent's settings event in order, and sends no setting"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          let opening ← echoAfter session s!"{settingsProbe} 1"
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let switched ← echoAfter session s!"{settingsProbe} 1"
+          let requests := (← fake.log).map (·.1)
+          let allowed :=
+            requests.all fun request =>
+              match request with
+              | .open .. => true
+              | .next _ => true
+              | .send _ (.prompt _) => true
+              | _ => false
+          unless ← stopped session do
+            return false
+          saw
+              (says opening
+                  "settings: model=model-large[model] effort=high[effort] mode=auto[mode] fast=false[other]" &&
+                says switched
+                  "settings: model=model-small[model] effort=medium[effort] mode=auto[mode] fast=false[other]" &&
+                says opening (settingsLine Fake.openingSettings) &&
+                says switched (settingsLine Fake.switchedSettings) &&
+                allowed)
+              s!"opening {opening}; switched {switched}; requests {repr requests}" }]
 
 /-- The check of closing a conversation buffer (the module docs of
 `Acp/Conversation.lean`): through `buffers-api`'s fake's close, which runs
@@ -2154,10 +2193,11 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   later &&
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
-    refusalChecks context packages ++ [closingCheck context packages] ++
-    incrementalChecks context packages ++ renderedChecks context packages ++
-    toolCallChecks context packages ++ navigationChecks context packages ++
-    followChecks context packages ++ inputChecks context packages ++
-    historyChecks context packages ++ autoscrollChecks context packages
+    refusalChecks context packages ++ settingsChecks context packages ++
+    [closingCheck context packages] ++ incrementalChecks context packages ++
+    renderedChecks context packages ++ toolCallChecks context packages ++
+    navigationChecks context packages ++ followChecks context packages ++
+    inputChecks context packages ++ historyChecks context packages ++
+    autoscrollChecks context packages
 
 end AcpTest.Linked

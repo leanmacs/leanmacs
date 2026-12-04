@@ -36,7 +36,7 @@
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use acp_service::event::{Ending, Reply};
+use acp_service::event::{Ending, Reply, fields};
 use acp_service::session::{Link, Order, Outbox, Output, Setup, Transport, session};
 use acp_service::stream::EndingCell;
 use futures::SinkExt;
@@ -292,6 +292,52 @@ fn the_load_fixture_replays_its_history_before_the_opened_reply() {
         include_str!("fixtures/load.jsonl"),
         include_str!("fixtures/load.events"),
     );
+}
+
+/// The kinds of the settings on the `opened` line of `produced`, in order.
+fn opened_kinds(produced: &str) -> Vec<String> {
+    let opened = produced
+        .lines()
+        .find(|line| line.starts_with("opened\t"))
+        .expect("an opened line");
+    let (_, fields) = fields(opened).expect("the opened line reads");
+    fields
+        .into_iter()
+        .filter(|(name, _)| name == "setting.kind")
+        .map(|(_, kind)| kind)
+        .collect()
+}
+
+#[test]
+fn the_settings_fixture_replays_to_its_checked_in_events() {
+    let expected = include_str!("fixtures/settings.events");
+    replays_to(include_str!("fixtures/settings.jsonl"), expected);
+    assert_eq!(
+        opened_kinds(expected),
+        ["model", "effort", "other", "other", "mode", "other"],
+        "the opening's settings in the agent's order, by kind"
+    );
+    assert!(
+        expected.lines().any(|line| line.starts_with("settings\t")),
+        "the update is posted as the settings event"
+    );
+}
+
+#[test]
+fn the_settings_load_fixture_replays_its_settings_in_the_opened_reply() {
+    let expected = include_str!("fixtures/settings-load.events");
+    replays_to(include_str!("fixtures/settings-load.jsonl"), expected);
+    assert_eq!(
+        opened_kinds(expected),
+        ["model", "effort", "other", "other", "mode", "other"]
+    );
+}
+
+#[test]
+fn the_no_effort_fixture_replays_to_an_opening_with_no_effort_setting() {
+    let expected = include_str!("fixtures/no-effort.events");
+    replays_to(include_str!("fixtures/no-effort.jsonl"), expected);
+    assert_eq!(opened_kinds(expected), ["model", "mode", "other"]);
 }
 
 #[test]

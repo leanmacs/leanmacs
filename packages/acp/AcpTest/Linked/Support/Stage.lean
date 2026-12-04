@@ -144,6 +144,26 @@ shows it: each row, ` | ` between two. -/
 def conversationProbe : String :=
   "test-probe-conversation"
 
+/-- The name of the check's command that says, in the echo area, the
+agent's settings the conversation its words name keeps, in order
+(`settingsLine`). -/
+def settingsProbe : String :=
+  "test-probe-settings"
+
+/-- A setting's kind as a word. -/
+def kindWord : AgentsApi.SettingKind → String
+  | .model => "model"
+  | .effort => "effort"
+  | .mode => "mode"
+  | .other => "other"
+
+/-- The settings a conversation keeps, as `test-probe-settings` says them:
+`settings:`, then each setting as `id=value[kind]`, a space between two. -/
+def settingsLine (settings : Array AgentsApi.Setting) : String :=
+  " ".intercalate
+    ("settings:" ::
+      settings.toList.map fun setting => s!"{setting.id}={setting.value}[{kindWord setting.kind}]")
+
 /-- The name of the check's command that says, in the echo area, whether
 the focused buffer is read-only. -/
 def readOnlyProbe : String :=
@@ -427,7 +447,8 @@ acp's `agent-show-output`, which acp gives none since a span runs it, so a
 check types it with any id or none; `test-probe-conversation <n>`, which says
 the text of the conversation `n` as acp's store holds it, so a check reads a
 conversation that no view shows and tells two conversations of one header
-apart; `test-show-conversation <n>`, which shows the buffer of the conversation
+apart; `test-probe-settings <n>`, which says the agent's settings the
+conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which shows the buffer of the conversation
 `n` in the focused view; `test-read-only`, which says whether the focused
 buffer is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
@@ -466,6 +487,11 @@ def probePackage : Package :=
                   conversation).1
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
+      commandWith settingsProbe fun call => do
+          let some [number] := (wordsOf call).mapM String.toNat? | message "settings: none"
+          let some conversation ← Acp.Conversation.conversation? number | message "settings: none"
+          message (settingsLine conversation.settings)
+      exCommand settingsProbe settingsProbe (takes := .text)
       commandWith showConversation fun call => do
           let some [number] := (wordsOf call).mapM String.toNat? | return
           let some conversation ← Acp.Conversation.conversation? number | return

@@ -1,4 +1,5 @@
-opened	session=0	sessionId=sess-0001	mode=mode-ask	mode.id=mode-ask	mode.name=Ask	mode.description=Asks before it acts.	mode.id=mode-auto	mode.name=Auto	mode.description=Acts on its own.
+opened	session=0	sessionId=sess-0001	mode=mode-ask	mode.id=mode-ask	mode.name=Ask	mode.description=Asks before it acts.	mode.id=mode-auto	mode.name=Auto	mode.description=Acts on its own.	setting.id=example-option	setting.name=Example option	setting.kind=mode	setting.value=mode-ask	choice.id=mode-ask	choice.name=Ask	choice.id=mode-auto	choice.name=Auto
+settings	setting.id=example-option	setting.name=Example option	setting.kind=mode	setting.value=mode-ask	choice.id=mode-ask	choice.name=Ask	choice.id=mode-auto	choice.name=Auto
 title	text=Example title
 usage	used=1100	size=200000
 toolCall	id=call-read-1	title=Read	kind=read	status=pending	rawInput={}

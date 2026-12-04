@@ -14,7 +14,7 @@ use futures::task::LocalSpawnExt;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::event::Call;
+use crate::event::{Call, SettingKind};
 
 /// A session on a pool, and the agent's side of its transport.
 struct Rig {
@@ -408,7 +408,10 @@ fn the_agent_s_auth_notifications_are_dropped_and_no_event_or_word_of_the_sessio
     let posted = rig.posted();
     assert_eq!(
         posted,
-        vec![Output::Event(Event::Title("Example title".into()))]
+        vec![
+            Output::Event(Event::Settings(vec![])),
+            Output::Event(Event::Title("Example title".into()))
+        ]
     );
     assert!(rig.lines().is_empty(), "a notification is never answered");
     rig.end(Ending::Exited(0));
@@ -617,4 +620,96 @@ fn a_user_chunk_outside_a_load_is_posted_too() {
             text: "Again.".into()
         })]
     );
+}
+
+/// A `configOptions` list as an agent answers an opening with: a model and
+/// an effort, Fast mode of an unknown category, and a mode.
+fn config_options() -> Value {
+    json!([
+        {"id": "model", "name": "Model", "description": "AI model to use", "category": "model",
+            "type": "select", "currentValue": "model-large",
+            "options": [{"value": "model-large", "name": "Large"},
+                {"value": "model-small", "name": "Small"}]},
+        {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+            "currentValue": "high",
+            "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+        {"id": "fast", "name": "Fast mode", "category": "speed", "type": "select",
+            "currentValue": "off",
+            "options": [{"value": "off", "name": "Off"}, {"value": "on", "name": "On"}]},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+            "currentValue": "mode-ask",
+            "options": [{"value": "mode-ask", "name": "Ask"}, {"value": "mode-auto", "name": "Auto"}]}
+    ])
+}
+
+/// The ids and kinds of [`config_options`]' settings, in its order, with
+/// their current values.
+fn kept_settings() -> Vec<(String, SettingKind, String)> {
+    [
+        ("model", SettingKind::Model, "model-large"),
+        ("effort", SettingKind::Effort, "high"),
+        ("fast", SettingKind::Other, "off"),
+        ("mode", SettingKind::Mode, "mode-ask"),
+    ]
+    .into_iter()
+    .map(|(id, kind, value)| (id.to_owned(), kind, value.to_owned()))
+    .collect()
+}
+
+/// The settings of the one `Opened` that `posted` holds, as ids, kinds and
+/// values.
+fn settings_opened(posted: &[Output]) -> Vec<(String, SettingKind, String)> {
+    let [Output::Opened(opened)] = posted else {
+        panic!("one Opened: {posted:?}");
+    };
+    opened
+        .settings
+        .iter()
+        .map(|setting| (setting.id.clone(), setting.kind, setting.value.clone()))
+        .collect()
+}
+
+#[test]
+fn a_new_session_s_opened_carries_the_agent_s_settings_in_its_order_with_their_kinds() {
+    let mut rig = Rig::new();
+    let initialize = rig.lines().remove(0);
+    rig.answer(
+        &initialize,
+        json!({"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}),
+    );
+    let new = rig.lines().remove(0);
+    let mut result = two_modes();
+    result["sessionId"] = json!("sess-0001");
+    result["configOptions"] = config_options();
+    rig.answer(&new, result);
+    assert_eq!(settings_opened(&rig.posted()), kept_settings());
+    assert!(
+        rig.lines().is_empty(),
+        "no session/set_config_option and no set_mode"
+    );
+}
+
+#[test]
+fn a_load_s_opened_carries_the_settings_the_load_answered() {
+    let mut rig = Rig::with(loading());
+    let initialize = rig.lines().remove(0);
+    rig.answer(&initialize, offers_load());
+    let load = rig.lines().remove(0);
+    assert_eq!(load["method"], "session/load");
+    let mut result = two_modes();
+    result["configOptions"] = config_options();
+    rig.answer(&load, result);
+    assert_eq!(settings_opened(&rig.posted()), kept_settings());
+    assert!(
+        rig.lines().is_empty(),
+        "no session/set_config_option and no set_mode"
+    );
+}
+
+#[test]
+fn an_opening_with_no_config_options_carries_no_settings() {
+    let mut rig = Rig::new();
+    let (_, _, posted) = rig.open();
+    assert_eq!(settings_opened(&posted), vec![]);
+    assert!(rig.lines().is_empty(), "no session/set_config_option");
 }
