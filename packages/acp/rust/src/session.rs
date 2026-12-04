@@ -20,8 +20,8 @@
 //!   config of its own: the editor sends no setting of its own, and one goes
 //!   out only when a caller orders it (`docs/design/README.md`, "The user's
 //!   Claude settings"). A mode is set only when a caller orders it
-//!   ([`Order::SetMode`]); the order that sets a configuration option is
-//!   agent-model-control's phase 2.
+//!   ([`Order::SetMode`]), and a configuration option only when a caller
+//!   orders it ([`Order::SetConfigOption`]).
 //! - **It loads**, when its [`Setup`] names a session ([`Setup::load`]):
 //!   `initialize` as above, then `session/load` of that id with the working
 //!   directory and the MCP servers in place of `session/new`, and posts
@@ -45,6 +45,14 @@
 //!   ([`Order::Prompt`]) begins a turn and is answered once it is on its way
 //!   ([`Output::Sent`]); its response is the turn's end
 //!   ([`Event::TurnEnded`]).
+//! - **A set of a configuration option** ([`Order::SetConfigOption`])
+//!   sends `session/set_config_option` with the session, the option's id
+//!   and the value as a value id, and is answered only once the agent has
+//!   answered it: the agent's whole new list of options first, made plain,
+//!   as [`Event::Settings`], then [`Output::Sent`]; an error the agent
+//!   answers with refuses the order with the error's words, and the session
+//!   goes on. One the agent has not answered when its output ends posts
+//!   nothing: the service refuses it at the session's end.
 //! - **A cancel** ([`Order::Cancel`]) answers every parked request of the
 //!   current turn `cancelled`, posting [`Event::Withdrawn`] for each, marks
 //!   the turn cancelled, so a later request of it is answered `cancelled` at
@@ -76,7 +84,8 @@ use agent_client_protocol::v1::schema::{
     McpServer as SdkServer, McpServerStdio, NewSessionRequest, PromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionConfigOption, SessionId, SessionModeState,
-    SessionNotification, SessionUpdate, SetSessionModeRequest, TextContent,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, TextContent,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Agent, Client, Lines};
@@ -124,6 +133,13 @@ pub enum Order {
     Cancel,
     /// Set the mode.
     SetMode(String),
+    /// Set the configuration option `id` to the value `value`, a value id.
+    SetConfigOption {
+        /// The option's id.
+        id: String,
+        /// The id of its new value.
+        value: String,
+    },
 }
 
 /// What a session posts.
@@ -134,8 +150,9 @@ pub enum Output {
     Opened(Opened),
     /// An event.
     Event(Event),
-    /// The order of the request `request` is on its way: a prompt's turn, or
-    /// why it was refused.
+    /// The order of the request `request` is on its way (a set of a
+    /// configuration option: the agent has answered it): a prompt's turn,
+    /// or why it was refused.
     Sent(u64, Result<Option<u64>, String>),
 }
 
@@ -353,6 +370,19 @@ type Turn =
 /// A response a session does not wait on, awaited and dropped.
 type Ignored = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+/// A set of a configuration option's response, awaited, with the request
+/// its order answers.
+type Setting = Pin<
+    Box<
+        dyn Future<
+                Output = (
+                    u64,
+                    agent_client_protocol::Result<SetSessionConfigOptionResponse>,
+                ),
+            > + Send,
+    >,
+>;
+
 /// The words a load ends with when the agent does not offer
 /// `session/load`.
 const NO_LOAD: &str = "the agent does not offer session/load";
@@ -424,6 +454,7 @@ async fn main(
     (shared.outbox)(Output::Opened(opened));
     let mut prompts: FuturesUnordered<Turn> = FuturesUnordered::new();
     let mut ignored: FuturesUnordered<Ignored> = FuturesUnordered::new();
+    let mut settings: FuturesUnordered<Setting> = FuturesUnordered::new();
     let mut turns = 0;
     let closed = cx.incoming_closed().fuse();
     futures::pin_mut!(closed);
@@ -431,6 +462,7 @@ async fn main(
         futures::select_biased! {
             (turn, response) = prompts.select_next_some() => ended(&shared, turn, response),
             () = ignored.select_next_some() => {},
+            (request, response) = settings.select_next_some() => set(&shared, request, response),
             order = orders.next() => {
                 let Some((request, order)) = order else {
                     return Ok(());
@@ -462,6 +494,20 @@ async fn main(
                         ignored.push(Box::pin(response.map(drop)));
                         Ok(None)
                     }
+                    Order::SetConfigOption { id, value } => {
+                        let response = cx
+                            .send_request(SetSessionConfigOptionRequest::new(
+                                session_id.clone(),
+                                id,
+                                value.as_str(),
+                            ))
+                            .block_task();
+                        settings.push(Box::pin(
+                            response.map(move |response| (request, response)),
+                        ));
+                        // Sent once the agent has answered (`set`).
+                        continue;
+                    }
                 };
                 (shared.outbox)(Output::Sent(request, sent));
             },
@@ -471,6 +517,9 @@ async fn main(
                 // does at the end of the input.
                 while let Some(Some((turn, response))) = prompts.next().now_or_never() {
                     ended(&shared, turn, response);
+                }
+                while let Some(Some((request, response))) = settings.next().now_or_never() {
+                    set(&shared, request, response);
                 }
                 return Ok(());
             },
@@ -493,6 +542,30 @@ fn ended(shared: &Shared, turn: u64, response: agent_client_protocol::Result<Pro
             turn,
             stop_reason: "error".to_owned(),
         }),
+    }
+}
+
+/// Posts what the agent's `response` to the set of a configuration option of
+/// the request `request` says: its whole new list of options as the
+/// settings event, then the order sent; the order refused with the agent's
+/// words when it answered an error; nothing when the connection ended
+/// first, since the session's end refuses the order.
+fn set(
+    shared: &Shared,
+    request: u64,
+    response: agent_client_protocol::Result<SetSessionConfigOptionResponse>,
+) {
+    match response {
+        Ok(response) => {
+            shared.post(Event::Settings(filter::settings_of(
+                &response.config_options,
+            )));
+            (shared.outbox)(Output::Sent(request, Ok(None)));
+        }
+        Err(error)
+            if agent_client_protocol::is_connection_terminated(&error)
+                || agent_client_protocol::is_incoming_transport_closed(&error) => {}
+        Err(error) => (shared.outbox)(Output::Sent(request, Err(error.message))),
     }
 }
 

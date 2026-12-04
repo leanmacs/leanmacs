@@ -7,8 +7,8 @@
 //! It is `agents-api`'s service `agents`, which `acp`'s Lean library binds
 //! (`Acp/Real.lean`): `open` hands it a child, `load` hands it a child and
 //! the id of a session the agent stored, `next` waits for a session's
-//! events, and an order (`prompt`, `cancel`, `set mode`, `answer`) goes to a
-//! session from any job.
+//! events, and an order (`prompt`, `cancel`, `set mode`, `set config
+//! option`, `answer`) goes to a session from any job.
 //!
 //! It keeps the rules every service keeps (`editor-ffi`'s crate docs,
 //! "Services and completions"):
@@ -30,6 +30,12 @@
 //!   it posts one, with every event it holds; a second `next` of a session
 //!   while one is pending is refused at its start; a `next` after the
 //!   session's last event is answered refused.
+//! - **An order** completes once it is on its way, and a set of a
+//!   configuration option once the agent has answered it, its new list of
+//!   options queued first as the settings event: so a flush waits for a
+//!   pending set as it waits for an `open`. An order still unanswered when
+//!   its session's last event is queued is answered refused, `the session
+//!   ended`.
 //! - **An answer** goes straight to the parked request from the caller's
 //!   thread ([`session::Link::answer`]), and completes at once.
 //! - **A session's state is freed** once its last event is taken, or once
@@ -351,7 +357,9 @@ impl<C: Completer> Shared<C> {
     /// a load's history comes before its `Opened`, and is the first `next`'s.
     /// An `open` refused because its session ended first marks the session
     /// abandoned, as no job will know its number: its queue is freed, never
-    /// held for a `next` that cannot come.
+    /// held for a `next` that cannot come. The session's last event also
+    /// refuses every order of it not yet answered, `the session ended`: one
+    /// the agent never answered, or one its main future never read.
     fn queued(state: &mut State, number: u64, event: Event) -> Vec<u64> {
         let ended = matches!(event, Event::Ended(_));
         let Some(held) = state.sessions.get_mut(&number) else {
@@ -380,6 +388,20 @@ impl<C: Completer> Shared<C> {
             report.push(id);
         }
         if ended {
+            let mut unanswered: Vec<u64> = state
+                .requests
+                .iter()
+                .filter(|(_, request)| {
+                    request.kind == Kind::Send && request.session == number && !request.ready
+                })
+                .map(|(&id, _)| id)
+                .collect();
+            unanswered.sort_unstable();
+            for id in unanswered {
+                if state.ready(id, Some(Reply::Refused("the session ended".to_owned()))) {
+                    report.push(id);
+                }
+            }
             state.free_if_done(number);
         }
         report
@@ -542,7 +564,11 @@ impl<C: Completer + Send + Sync + 'static, K: Connector> Acp<C, K> {
 
     /// Hands the session `order`, as the request `id`, which completes once
     /// the order is on its way, or refused when the session is not held or
-    /// has ended. Whether it started: not while `id` is in use.
+    /// has ended. A set of a configuration option completes once the agent
+    /// has answered it, its new list of options queued first, or refused
+    /// with the agent's words; a flush waits for it, as for an `open`. An
+    /// order unanswered when the session ends is refused, `the session
+    /// ended`. Whether it started: not while `id` is in use.
     pub fn send(&self, id: u64, session: u64, order: Order) -> bool {
         if !self.shared.state().begin(id, Kind::Send, session) {
             return false;

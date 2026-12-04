@@ -1,7 +1,7 @@
 //! The library's C interface, declared with the package wrapper's macro
 //! (`editor_package::package!`): its two exported symbols, its init
 //! ([`editor_package_init`]) and its declaration
-//! ([`editor_package_declaration`]: interface 1, the shape of
+//! ([`editor_package_declaration`]: interface 2, the shape of
 //! [`AcpFunctions`], which the glue's `ACP_INTERFACE` names, and the runtime
 //! the wrapper needs), and the table of C functions it answers
 //! ([`AcpFunctions`], behind the table's size), through which the package's
@@ -97,6 +97,9 @@ pub struct AcpFunctions {
     pub cancel_turn: extern "C" fn(request: u64, session: u64) -> bool,
     /// Sets a session's mode ([`Acp::send`]).
     pub set_mode: extern "C" fn(request: u64, session: u64, id: Bytes<'_>) -> bool,
+    /// Sets one of a session's configuration options ([`Acp::send`]).
+    pub set_config_option:
+        extern "C" fn(request: u64, session: u64, id: Bytes<'_>, value: Bytes<'_>) -> bool,
     /// Answers a parked permission request ([`Acp::answer`]).
     pub answer: extern "C" fn(request: u64, session: u64, ticket: u64, option: Bytes<'_>) -> bool,
     /// Takes a request's reply into a [`RawReply`] ([`Acp::take`]).
@@ -111,7 +114,7 @@ pub struct AcpFunctions {
 }
 
 package! {
-    interface 1;
+    interface 2;
 
     /// acp's library: its init ([`Loaded::new`]) and its table.
     pub static PACKAGE: Package<Loaded, AcpFunctions> = Package::new(
@@ -123,6 +126,7 @@ package! {
             prompt,
             cancel_turn,
             set_mode,
+            set_config_option,
             answer,
             take,
             withdraw,
@@ -234,6 +238,27 @@ functions! {
     /// ([`Acp::send`]): whether it started.
     extern "C" fn set_mode(request: u64, session: u64, id: Bytes<'_>) -> bool {
         acp().is_some_and(|acp| acp.send(request, session, Order::SetMode(text_of(id))))
+    }
+
+    /// Sets the session `session`'s configuration option `id` to the value
+    /// `value`, as the request `request` ([`Acp::send`]): whether it
+    /// started. It completes once the agent has answered.
+    extern "C" fn set_config_option(
+        request: u64,
+        session: u64,
+        id: Bytes<'_>,
+        value: Bytes<'_>,
+    ) -> bool {
+        acp().is_some_and(|acp| {
+            acp.send(
+                request,
+                session,
+                Order::SetConfigOption {
+                    id: text_of(id),
+                    value: text_of(value),
+                },
+            )
+        })
     }
 
     /// Answers the session `session`'s parked permission request `ticket`

@@ -24,13 +24,17 @@ the runner with no crate and no child.
   `permissionRequest`, a prompt that parks a permission request for an edit
   with its raw input and diff, offering the adapter's three options, whose
   answer ends the turn; `burst`, a prompt's many chunks; `modelSwitch`,
-  which opens with its settings (`openingSettings`) and whose prompt gives
-  the whole new list (`switchedSettings`); and `table`
+  which opens with its settings (`openingSettings`), whose prompt gives
+  the whole new list (`switchedSettings`), and whose set of a setting
+  gives the whole new list too (`switchedSettings`, or `plainSettings` for
+  a model with no effort) or is refused (`modelSwitchRefusal`); and `table`
   and `resumable`, the agent table's agent, whose prompts' texts say what
   they give, or that the prompt is refused (`Script.refuses`), and whose
-  store, in `resumable`, holds a session's history. Between orders the
-  agent may also send by itself (`Fake.agentSends`), through the same
-  model.
+  store, in `resumable`, holds a session's history. A set of a setting
+  (`Script.setOption`) gives the moves the agent makes before it answers, or
+  the agent's words refusing it; a script refuses every set by default.
+  Between orders the agent may also send by itself (`Fake.agentSends`),
+  through the same model.
 - **A load** of a session the script holds a history of (`Script.history`)
   opens a session whose first events are that history, answered with the
   session id asked for; a load of any other is refused, `the agent has no
@@ -40,6 +44,8 @@ the runner with no crate and no child.
   otherwise once an order makes some, or never if it is withdrawn first.
   A second `next` of a session while one is pending is refused at its
   start. `flush` completes at once, never waiting for a pending `next`.
+  A set of a setting is answered at once too, its moves queued first, as
+  the crate posts the agent's new list before the order's reply.
 - **It records** every request with the session's model state it arrived
   in and the thread that handed it (`Fake.log`), and each session's trace of
   the model's actions (`Fake.trace`), and says when it holds no request
@@ -96,6 +102,11 @@ structure Fake.Script where
   /-- The words of its refusal of a prompt of text `text`, which begins no
   turn and leaves the session open; none for a prompt it takes. -/
   refuses : (text : String) → Option String := fun _ => none
+  /-- What it does for a set of its setting `id` to `value`: the moves it
+  makes before it answers, or the words of its refusal, which leaves the
+  session open. -/
+  setOption : (id value : String) → Except String (List Fake.Move) := fun id _ =>
+    .error s!"the agent has no setting {id}"
 
 /-- The rules a flawed fake breaks, for the contract's own tests. The fake
 keeps every rule with `Fake.Flaws.none`. -/
@@ -166,7 +177,8 @@ namespace Fake
 /-- The contract's scenario: the prompt gives a chunk, the call and a
 permission request; the answer to its ticket gives the call completed and a
 second permission request; a cancel ends the turn `cancelled`, and the agent
-exits 0. -/
+exits 0. A set of its model to `model-small` gives its new list of settings,
+and any other set is refused with the agent's words. -/
 def canonical : Script where
   sessionId := Contract.sessionId
   mode := some Contract.mode
@@ -179,6 +191,10 @@ def canonical : Script where
     else []
   onCancel := [.endTurn "cancelled", .exit 0]
   history id := if id == Contract.sessionId then some Contract.history else none
+  setOption id value :=
+    if id == Contract.settingId && value == Contract.settingValue then
+      .ok [.event (.settings Contract.settings)]
+    else .error Contract.refusalWords
 
 /-- The canonical agent, but the answer to the first permission request gives
 the call completed and the turn's end, `end_turn`. -/
@@ -313,37 +329,59 @@ of it is answered. -/
 def resumable : Script :=
   { table with history := fun id => if id == "sess-0001" then some resumedHistory else none }
 
+/-- The models a `modelSwitch` session offers: `model-large`, `model-small`
+and `model-plain`, a model with no effort levels. -/
+def modelChoices : Array SettingChoice :=
+  #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" },
+    { id := "model-plain", name := "Plain" }]
+
+/-- The modes a `modelSwitch` session offers as a setting. -/
+def modeSetting (value : String) : Setting :=
+  { id := "mode", name := "Mode", kind := .mode, value
+    choices := #[{ id := "default", name := "Manual" }, { id := "auto", name := "Auto" }] }
+
 /-- The settings a `modelSwitch` session opens with: the model
 `model-large`, its effort `high`, the mode `auto`, and a setting of
 another kind that is on or off. -/
 def openingSettings : Array Setting :=
   #[{ id := "model", name := "Model", kind := .model, value := "model-large"
-      choices :=
-        #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" }] },
+      choices := modelChoices },
     { id := "effort", name := "Effort", kind := .effort, value := "high"
       choices :=
         #[{ id := "low", name := "Low" }, { id := "medium", name := "Medium" },
           { id := "high", name := "High" }, { id := "max", name := "Max" }] },
-    { id := "mode", name := "Mode", kind := .mode, value := "auto"
-      choices := #[{ id := "default", name := "Manual" }, { id := "auto", name := "Auto" }] },
-    { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
+    modeSetting "auto", { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
 
 /-- The settings after `modelSwitch`'s switch to `model-small`: the whole
 list again, the effort rebuilt with that model's levels. -/
 def switchedSettings : Array Setting :=
   #[{ id := "model", name := "Model", kind := .model, value := "model-small"
-      choices :=
-        #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" }] },
+      choices := modelChoices },
     { id := "effort", name := "Effort", kind := .effort, value := "medium"
       choices := #[{ id := "low", name := "Low" }, { id := "medium", name := "Medium" }] },
-    { id := "mode", name := "Mode", kind := .mode, value := "auto"
-      choices := #[{ id := "default", name := "Manual" }, { id := "auto", name := "Auto" }] },
+    modeSetting "auto", { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
+
+/-- The settings after a switch to `model-plain`, a model with no effort
+levels: the model, then the mode and the setting that is on or off as in
+`openingSettings`, and no effort setting. -/
+def plainSettings : Array Setting :=
+  #[{ id := "model", name := "Model", kind := .model, value := "model-plain"
+      choices := modelChoices }, modeSetting "auto",
     { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
+
+/-- The words of `modelSwitch`'s refusal of a set of its setting `id` to
+`value`. -/
+def modelSwitchRefusal (id value : String) : String :=
+  s!"Invalid params: no value {value} for {id}"
 
 /-- An agent whose settings change: a session opens with
 `openingSettings`, and a prompt gives the whole new list,
 `switchedSettings`, then the turn's end, `end_turn`, as an agent does
-when the user switches its model in a prompt. -/
+when the user switches its model in a prompt. A set of a setting gives the
+whole new list before it is answered: the model `model-small` gives
+`switchedSettings`, the model `model-plain` gives `plainSettings`, and the
+mode `default` or `auto` gives `openingSettings` with that mode; any other
+set is refused with `modelSwitchRefusal`'s words. -/
 def modelSwitch : Script where
   sessionId := Contract.sessionId
   mode := some "mode-auto"
@@ -352,6 +390,17 @@ def modelSwitch : Script where
   onPrompt _ _ := [.event (.settings switchedSettings), .endTurn "end_turn"]
   onAnswer _ _ := []
   onCancel := [.endTurn "cancelled"]
+  setOption id value :=
+    match id, value with
+    | "model", "model-small" => .ok [.event (.settings switchedSettings)]
+    | "model", "model-plain" => .ok [.event (.settings plainSettings)]
+    | "mode", "default" | "mode", "auto" =>
+      .ok
+        [.event
+            (.settings
+              (openingSettings.map fun setting =>
+                if setting.id == "mode" then modeSetting value else setting))]
+    | _, _ => .error (modelSwitchRefusal id value)
 
 /-- A fake over `script`, breaking the rules `flaws` names. -/
 def new (script : Script := canonical) (flaws : Flaws := .none) : BaseIO Fake :=
@@ -451,6 +500,10 @@ def order (fake : Fake) (session : Session) : Order → Session × PackageReply
             trace := session.trace.push .cancel }
         (session.moves fake.script.onCancel, .ok (.mk ({} : Sent)))
   | .setMode _ => (session, .ok (.mk ({} : Sent)))
+  | .setConfigOption id value =>
+    match fake.script.setOption id value with
+    | .ok moves => (session.moves moves, .ok (.mk ({} : Sent)))
+    | .error words => (session, refusal words)
 
 /-- The waits to complete once `session` changed: its pending `next`'s, when
 it holds events or has ended, and every withdrawn one for a flawed fake. -/

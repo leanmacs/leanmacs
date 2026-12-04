@@ -713,3 +713,94 @@ fn an_opening_with_no_config_options_carries_no_settings() {
     assert_eq!(settings_opened(&posted), vec![]);
     assert!(rig.lines().is_empty(), "no session/set_config_option");
 }
+
+/// The ids, kinds and current values of `settings`, in their order.
+fn ids_kinds_values(settings: &[crate::event::Setting]) -> Vec<(String, SettingKind, String)> {
+    settings
+        .iter()
+        .map(|setting| (setting.id.clone(), setting.kind, setting.value.clone()))
+        .collect()
+}
+
+/// The order that sets the model to `model-small`.
+fn set_model_small() -> Order {
+    Order::SetConfigOption {
+        id: "model".into(),
+        value: "model-small".into(),
+    }
+}
+
+#[test]
+fn a_set_config_option_sends_session_set_config_option_with_the_session_option_and_value_and_posts_the_agent_s_settings_before_it_is_sent()
+ {
+    let mut rig = Rig::new();
+    rig.open();
+    assert!(rig.link.order(15, set_model_small()));
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["method"], "session/set_config_option");
+    assert_eq!(
+        lines[0]["params"],
+        json!({"sessionId": "sess-0001", "configId": "model", "value": "model-small"})
+    );
+    assert!(
+        rig.posted().is_empty(),
+        "not sent until the agent has answered"
+    );
+    let mut options = config_options();
+    options[0]["currentValue"] = json!("model-small");
+    rig.answer(&lines[0], json!({"configOptions": options}));
+    let posted = rig.posted();
+    let [
+        Output::Event(Event::Settings(settings)),
+        Output::Sent(15, Ok(None)),
+    ] = &posted[..]
+    else {
+        panic!("the settings, then the order sent: {posted:?}");
+    };
+    let mut expected = kept_settings();
+    expected[0].2 = "model-small".into();
+    assert_eq!(ids_kinds_values(settings), expected);
+}
+
+#[test]
+fn an_agent_s_error_on_set_config_option_refuses_the_order_with_its_words_and_the_session_goes_on()
+{
+    let mut rig = Rig::new();
+    rig.open();
+    assert!(rig.link.order(
+        15,
+        Order::SetConfigOption {
+            id: "nope".into(),
+            value: "on".into(),
+        }
+    ));
+    let set = rig.lines().remove(0);
+    rig.send(&json!({"jsonrpc": "2.0", "id": set["id"],
+        "error": {"code": -32602, "message": "Invalid params: Unknown config option: nope"}}));
+    assert_eq!(
+        rig.posted(),
+        vec![Output::Sent(
+            15,
+            Err("Invalid params: Unknown config option: nope".into())
+        )],
+        "refused with the agent's words, and no settings event"
+    );
+    assert!(rig.link.order(16, Order::Prompt("ask".into())));
+    assert_eq!(rig.lines()[0]["method"], "session/prompt");
+    assert_eq!(rig.posted(), vec![Output::Sent(16, Ok(Some(1)))]);
+}
+
+#[test]
+fn a_setting_is_sent_only_when_a_caller_orders_it() {
+    let mut rig = Rig::new();
+    rig.open();
+    assert!(
+        rig.lines().is_empty(),
+        "no session/set_config_option of its own"
+    );
+    assert!(rig.link.order(15, set_model_small()));
+    let lines = rig.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["method"], "session/set_config_option");
+}

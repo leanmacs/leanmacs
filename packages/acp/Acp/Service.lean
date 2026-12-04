@@ -31,6 +31,9 @@ structure Binding where
   cancelTurn : (request session : UInt64) → IO Bool
   /-- Sets a session's mode. -/
   setMode : (request session : UInt64) → String → IO Bool
+  /-- Sets one of a session's settings, by its id, to a value: it completes
+  once the agent has answered. -/
+  setConfigOption : (request session : UInt64) → (id value : String) → IO Bool
   /-- Answers a session's parked permission request with an option. -/
   answer : (request session ticket : UInt64) → String → IO Bool
   /-- The reply's text, once the request has completed. -/
@@ -60,6 +63,8 @@ def started (binding : Binding) (id : UInt64) : AgentsApi.Request → IO Bool
   | .send session (.prompt text) => binding.prompt id session.toUInt64 text
   | .send session .cancel => binding.cancelTurn id session.toUInt64
   | .send session (.setMode mode) => binding.setMode id session.toUInt64 mode
+  | .send session (.setConfigOption setting value) =>
+    binding.setConfigOption id session.toUInt64 setting value
   | .send session (.answer ticket option) =>
     binding.answer id session.toUInt64 ticket.toUInt64 option
   | .load child cwd servers sessionId =>

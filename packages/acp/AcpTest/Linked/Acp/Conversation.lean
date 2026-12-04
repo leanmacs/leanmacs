@@ -49,6 +49,21 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   session opened with, then the whole list of the agent's settings event,
   in order, and the fake is handed no request but the open, the takes and
   the prompt, so no setting went out (`test-probe-settings`).
+- **Setting one, and the mode line** (`setOptionChecks`,
+  agent-model-control phase 2), over `Fake.modelSwitch`:
+  `agent-set-option` with no words lists `Setting: ` over the settings
+  with choices, `fast` left out, then `Model: ` over the model's choices
+  (`test-probe-candidates`), and the chosen model goes to the fake as one
+  set of the model, and nothing else (AC4); `agent-set-option mode` does
+  the same for the mode (AC4); the mode line's segment shows nothing on
+  `lakefile.lean` before the session (AC7), `Large` and `High effort` once
+  it opens, and `Small` and `Medium effort` after the prompt's settings
+  event (`test-probe-mode-line`, AC5); `agent-set-option model
+  model-plain` sends at once, with no prompt, and the mode line then shows
+  `Plain` alone (AC6); a set the fake refuses is said in the echo area with
+  the fake's own words (`Fake.modelSwitchRefusal`), and a prompt still
+  goes out; a setting not offered, more than two words, a session not yet
+  open and one that offers no settings are refused with nothing sent.
 - **The buffer written item by item** (`incrementalChecks`,
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
@@ -353,6 +368,182 @@ def settingsChecks (context : HostContext) (packages : Array Package) : List Che
                 says switched (settingsLine Fake.switchedSettings) &&
                 allowed)
               s!"opening {opening}; switched {switched}; requests {repr requests}" }]
+
+/-- The echo area's text after `test-probe-candidates`. -/
+def candidatesOf (session : Session) : IO String := do
+  session.ask [.run candidatesProbe]
+  session.echo
+
+/-- The echo area's text after `test-probe-mode-line`. -/
+def modeLineOf (session : Session) : IO String := do
+  session.ask [.run modeLineProbe]
+  session.echo
+
+/-- Commits `text` into the open prompt, presses the accept key, and steps
+the session to rest. -/
+def acceptAnswer (session : Session) (text : String) : IO Bool := do
+  session.commit text
+  for key in acceptKeys do
+    session.press key
+  unless ← session.handled do
+    return false
+  session.step
+  return true
+
+/-- The sets of a setting the fake was handed, each with its session. -/
+def setsOf (fake : Fake) : IO (Array (Nat × Order)) := do
+  return (← fake.log).filterMap fun (request, _, _) =>
+      match request with
+      | .send number order@(.setConfigOption ..) => some (number, order)
+      | _ => none
+
+/-- The checks of setting one of the session's settings, and of the
+mode line's readout (the module docs). -/
+def setOptionChecks (context : HostContext) (packages : Array Package) : List Check :=
+  let setOption := Acp.Conversation.setOptionName
+  [{  name :=
+        "AC4: agent-set-option offers the settings with choices, then the model's choices, and sends the chosen model as a set of the model to the session, and no other order"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session setOption do
+            return false
+          let settings ← candidatesOf session
+          unless ← acceptAnswer session "model" do
+            return false
+          let choices ← candidatesOf session
+          unless ← acceptAnswer session "model-small" do
+            return false
+          let closed ← candidatesOf session
+          let sets ← setsOf fake
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says settings "candidates: Setting:  [model=Model, effort=Effort, mode=Mode]" &&
+                says choices
+                  "candidates: Model:  [model-large=Large, model-small=Small, model-plain=Plain]" &&
+                says closed "candidates: none" &&
+                sets == #[(1, .setConfigOption "model" "model-small")] &&
+                orders == #[.setConfigOption "model" "model-small"])
+              s!"settings {settings}; choices {choices}; closed {closed}; orders {repr orders}" },
+    { name :=
+        "AC4: agent-set-option mode offers the modes as the agent names them and sends the chosen mode as a set of the mode"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{setOption} mode" do
+            return false
+          let choices ← candidatesOf session
+          unless ← acceptAnswer session "default" do
+            return false
+          let sets ← setsOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says choices "candidates: Mode:  [default=Manual, auto=Auto]" &&
+                sets == #[(1, .setConfigOption "mode" "default")])
+              s!"choices {choices}; sets {repr sets}" },
+    { name :=
+        "AC5 and AC7: the mode line shows nothing in a buffer with no session, the model and effort once the session opens, and the new ones after the agent's settings event"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session _ _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          let before ← modeLineOf session
+          unless ← exStepped session Acp.Conversation.startName do
+            return false
+          let opening ← modeLineOf session
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let switched ← modeLineOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says before "mode-line: []" && says opening "mode-line: [Large, High effort]" &&
+                says switched "mode-line: [Small, Medium effort]")
+              s!"before {before}; opening {opening}; switched {switched}" },
+    { name :=
+        "AC6: agent-set-option with a setting and a value sends at once with no prompt, and once the agent's list has no effort the mode line shows the model alone"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{setOption} model model-plain" do
+            return false
+          let asked ← candidatesOf session
+          session.clock.advance Acp.Conversation.batchPause
+          session.step
+          let shown ← modeLineOf session
+          let sets ← setsOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says asked "candidates: none" && says shown "mode-line: [Plain]" &&
+                sets == #[(1, .setConfigOption "model" "model-plain")])
+              s!"asked {asked}; shown {shown}; sets {repr sets}" },
+    { name :=
+        "a set the agent refuses is said in the echo area with the agent's words and the session goes on; a setting the session does not offer and more than two words are refused with nothing sent"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          let refused ← echoAfter session s!"{setOption} model model-none"
+          let unknown ← echoAfter session s!"{setOption} nope"
+          let many ← echoAfter session s!"{setOption} model model-small now"
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
+            return false
+          let sets ← setsOf fake
+          let orders ← ordersOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says refused
+                  s!"{setOption}: refused: {Fake.modelSwitchRefusal "model" "model-none"}" &&
+                says unknown s!"{setOption}: the session offers no setting nope" &&
+                says many s!"{setOption}: give a setting and a value" &&
+                sets == #[(1, .setConfigOption "model" "model-none")] &&
+                orders.contains (.prompt promptText))
+              s!"refused {refused}; unknown {unknown}; many {many}; orders {repr orders}" },
+    { name :=
+        "agent-set-option refuses before the session is open, and in a session that offers no settings, and sends nothing"
+      run := do
+        let early ←
+          withConversation context packages Fake.modelSwitch fun session fake _ => do
+              session.ask [.reload]
+              session.ask [.open opened]
+              session.step
+              -- agent-start's command runs, but no fake steps: its session
+              -- job waits in the fake scheduler, so the session is not open.
+              sendEx session Acp.Conversation.startName
+              unless ← session.handled do
+                return false
+              sendEx session s!"{setOption} model model-small"
+              unless ← session.handled do
+                return false
+              let said ← session.echo
+              session.step
+              let sets ← setsOf fake
+              unless ← stopped session do
+                return false
+              saw (says said s!"{setOption}: the session is not open yet" && sets.isEmpty)
+                  s!"said {said}; sets {repr sets}"
+        let none ←
+          withConversation context packages Fake.conversation fun session fake _ => do
+              unless ← started session do
+                return false
+              let said ← echoAfter session s!"{setOption} model model-small"
+              let sets ← setsOf fake
+              unless ← stopped session do
+                return false
+              saw (says said s!"{setOption}: the session offers no settings" && sets.isEmpty)
+                  s!"said {said}; sets {repr sets}"
+        return early && none }]
 
 /-- The check of closing a conversation buffer (the module docs of
 `Acp/Conversation.lean`): through `buffers-api`'s fake's close, which runs
@@ -2194,10 +2385,10 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
                   laterLines.contains "> again")
                 s!"parked first {parkedFirst}; orders {repr sentOrder}; model {repr (model.map (·.protocol))}; probe {probed}; lines {lines}; later {later}" }) ++
     refusalChecks context packages ++ settingsChecks context packages ++
-    [closingCheck context packages] ++ incrementalChecks context packages ++
-    renderedChecks context packages ++ toolCallChecks context packages ++
-    navigationChecks context packages ++ followChecks context packages ++
-    inputChecks context packages ++ historyChecks context packages ++
-    autoscrollChecks context packages
+    setOptionChecks context packages ++ [closingCheck context packages] ++
+    incrementalChecks context packages ++ renderedChecks context packages ++
+    toolCallChecks context packages ++ navigationChecks context packages ++
+    followChecks context packages ++ inputChecks context packages ++
+    historyChecks context packages ++ autoscrollChecks context packages
 
 end AcpTest.Linked

@@ -72,7 +72,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [ and y prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks and copy one, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the mode-line segment agent-settings, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [ and y prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks and copy one, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -88,9 +88,16 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.nextTurnName, Acp.Conversation.previousTurnName,
             Acp.Conversation.nextCodeName, Acp.Conversation.previousCodeName,
             Acp.Conversation.copyCodeName, Acp.Conversation.References.openUrlName,
-            Acp.Conversation.References.confirmUrlName]
+            Acp.Conversation.References.confirmUrlName, Acp.Conversation.setOptionName,
+            Acp.Conversation.setOptionValueName]
         saw
             (refused.isEmpty && commands.all (fun name => (registry.find? name).isSome) &&
+              Acp.Conversation.setOptionName == "agent-set-option" &&
+              Acp.Conversation.setOptionValueName == "agent-set-option-value" &&
+              (registry.ex? Acp.Conversation.setOptionName).map (·.command) ==
+                some Acp.Conversation.setOptionName &&
+              !registry.exNames.contains Acp.Conversation.setOptionValueName &&
+              (registry.segment? Acp.Conversation.Settings.segmentName).isSome &&
               Acp.Conversation.followCallName == "agent-follow-call" &&
               (registry.find? "agent-toggle").isNone &&
               [Acp.Conversation.sessionJob, Acp.Conversation.sendJob, Acp.Permissions.auditJob,

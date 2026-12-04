@@ -302,6 +302,18 @@ of the open prompt: `prompt: <label>`, or `prompt: none`. -/
 def promptProbe : String :=
   "test-probe-prompt"
 
+/-- The name of the check's command that says, in the echo area, the texts
+of the fields `acp`'s mode-line segment `agent-settings` gives for the
+focused buffer: `mode-line: [<text>, …]`. -/
+def modeLineProbe : String :=
+  "test-probe-mode-line"
+
+/-- The name of the check's command that says, in the echo area, the open
+prompt's label and its candidates, each `text=label`:
+`candidates: <label> [<text>=<label>, …]`, or `candidates: none`. -/
+def candidatesProbe : String :=
+  "test-probe-candidates"
+
 /-- The path of the file a conversation's references name besides `notes`,
 in the file fake's model. -/
 def sourcePath : String :=
@@ -460,7 +472,10 @@ where commands cannot run; `test-jump-back`, which moves the focused view
 one step back through its jump list (`Jumps.move view (-1)`), the core
 call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
 scheme binds no jump key; `test-probe-prompt`, which says the open
-prompt's label; `test-probe-input`, which says the focused buffer's input
+prompt's label; `test-probe-candidates`, which says the open prompt's label
+and its candidates, each `text=label`; `test-probe-mode-line`, which says
+the texts of the fields `acp`'s segment `agent-settings` gives for the
+focused buffer; `test-probe-input`, which says the focused buffer's input
 region, where the cursor's head is against it and how many parts reach
 into it; `test-edit <start> <stop> <text>`, which replaces a range of the
 focused buffer's text as a command's edit, so the core's read-only guard
@@ -708,7 +723,16 @@ def probePackage : Package :=
       commandWith jumpBackName fun call => discard <| Jumps.move call.target.window.id (-1)
       commandWith promptProbe fun _ => do
           let label := ((← editorState).prompt.map (·.label)).getD "none"
-          message s!"prompt: {label}" }
+          message s!"prompt: {label}"
+      commandWith candidatesProbe fun _ => do
+          let some asked := (← editorState).prompt | message "candidates: none"
+          let shown :=
+            asked.candidates.all.toList.map fun candidate =>
+              s!"{candidate.text}={candidate.label.getD candidate.text}"
+          message s!"candidates: {asked.label} [{", ".intercalate shown}]"
+      commandWith modeLineProbe fun call => do
+          let fields := Acp.Conversation.Settings.segment.fields { buffer := call.target.buffer }
+          message s!"mode-line: [{", ".intercalate (fields.toList.map (·.text))}]" }
 
 /-- The links mode and its commands as a package, its `setup` the core's
 `Links.setup`, as the default set's `link-commands` registers it. -/

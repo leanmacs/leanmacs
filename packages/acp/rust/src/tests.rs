@@ -547,3 +547,65 @@ fn a_load_whose_agent_answers_an_error_refuses_the_open_and_sessions_is_0_once_t
         "no job knows its number, so its history is freed, not held"
     );
 }
+
+/// The order that sets the model to `model-small`.
+fn set_model_small() -> Order {
+    Order::SetConfigOption {
+        id: "model".into(),
+        value: "model-small".into(),
+    }
+}
+
+#[test]
+fn a_set_config_option_completes_once_the_agent_answers_and_a_flush_waits_behind_it() {
+    let mut rig = Rig::new();
+    let session = rig.opened(1);
+    assert!(rig.acp.send(2, session, set_model_small()));
+    assert!(rig.reported().is_empty(), "not before the agent answers");
+    rig.acp.flush(3);
+    assert!(rig.reported().is_empty(), "held by the set");
+    let set = rig.lines(1).remove(0);
+    assert_eq!(set["method"], "session/set_config_option");
+    rig.answer(
+        1,
+        &set,
+        json!({"configOptions": [{"id": "model", "name": "Model", "category": "model",
+            "type": "select", "currentValue": "model-small",
+            "options": [{"value": "model-large", "name": "Large"},
+                {"value": "model-small", "name": "Small"}]}]}),
+    );
+    assert_eq!(rig.reported(), [2, 3], "the set, then the flush behind it");
+    assert_eq!(rig.acp.take(2), Some(Reply::Sent(None)));
+    assert!(rig.acp.next(4, session));
+    assert_eq!(rig.reported_now(), [4], "the settings are held");
+    assert!(matches!(
+        rig.acp.take(4),
+        Some(Reply::Batch(events))
+            if matches!(&events[..], [Event::Settings(settings)]
+                if settings.len() == 1 && settings[0].value == "model-small")
+    ));
+}
+
+#[test]
+fn an_order_unanswered_when_its_session_ends_is_refused() {
+    let mut rig = Rig::new();
+    let session = rig.opened(1);
+    assert!(rig.acp.send(2, session, set_model_small()));
+    assert_eq!(
+        rig.lines(1)[0]["method"],
+        "session/set_config_option",
+        "on its way, never answered"
+    );
+    rig.end(1, Ending::Exited(0));
+    assert_eq!(rig.reported(), [2]);
+    assert_eq!(
+        rig.acp.take(2),
+        Some(Reply::Refused("the session ended".into()))
+    );
+    assert!(rig.acp.next(3, session));
+    assert_eq!(rig.reported_now(), [3]);
+    assert_eq!(
+        rig.acp.take(3),
+        Some(Reply::Batch(vec![Event::Ended(Ending::Exited(0))]))
+    );
+}

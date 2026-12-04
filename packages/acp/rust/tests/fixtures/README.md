@@ -29,6 +29,17 @@ this session only`, the response `end_turn` with zero usage, and after it
 a `session_info_update` titled `/model`, the title the adapter gave that
 turn.
 
+`set-option.jsonl` is written to the same shapes of 0.114.0: its opening
+is `settings.jsonl`'s, and its response to a client's own
+`session/set_config_option` carries the whole new list, as phase 1 of
+agent-model-control observed for a client's set (the whole list in the
+response, with no `config_option_update` after it), here the list of
+`settings.jsonl`'s update. Its error response was not observed: its shape,
+the JSON-RPC error `-32602` whose message begins `Invalid params: `, is
+read in the installed adapter's source (`dist/v1/acp-agent.js`,
+`selectSessionConfigOption`, which throws `RequestError.invalidParams`)
+and in JSON-RPC, and its words are a placeholder.
+
 Every value is a placeholder written for these files: the session id
 `sess-0001`, the working directory `/work/example` and its file
 `/work/example/notes.txt`, the tool-call ids `call-read-1` and
@@ -40,7 +51,9 @@ prompt, reply and file text. In the settings files: the models
 `model-large` and `model-small`, with effort, and `model-plain`, with
 none, named `Large`, `Small` and `Plain`; the modes and
 the mode option's values `mode-ask` and `mode-auto`; the agent persona
-`example-agent`; and every model's, mode's and persona's description.
+`example-agent`; every model's, mode's and persona's description; and,
+in `set-option.jsonl`, the refused value `model-none` and the error's
+words `Invalid params: example refusal`.
 
 ## The format
 
@@ -118,6 +131,14 @@ output after the last line as an exit 0, so each file ends with
   turn's end and the title.
 - `settings-load.jsonl`: the same opening as a `session/load` of
   `sess-0001`, whose `.events` holds the `opened` with the same settings.
+- `set-option.jsonl`: the opening of `settings.jsonl`; a client
+  `session/set_config_option` of `model` to `model-small`, answered with
+  the whole list, the model switched, effort kept and Fast mode gone; and
+  one of `model` to `model-none`, answered with the JSON-RPC error
+  `-32602` `Invalid params: example refusal`. Its `.events` holds the
+  `opened` of `settings`, the `settings` line of the response, and the
+  end; the refusal is the order's reply, not an event line, and the
+  replay checks its words apart.
 - `no-effort.jsonl`: `session/new` on `model-plain`, whose list holds the
   model, the mode and the agent persona and no effort option, as the
   adapter sends it for a model without effort support. Its `.events` holds

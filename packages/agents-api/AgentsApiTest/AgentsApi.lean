@@ -25,7 +25,8 @@ def servers : Array McpServer :=
 /-- Every request the vocabulary has, with each order. -/
 def requests : List Request :=
   [.open 7 "/work/example" servers, .open 8 "/" #[], .next 3, .send 3 (.prompt "Read notes.txt."),
-    .send 3 .cancel, .send 3 (.setMode "mode-ask"), .send 3 (.answer 2 "allow-once"),
+    .send 3 .cancel, .send 3 (.setMode "mode-ask"),
+    .send 3 (.setConfigOption "model" "model-small"), .send 3 (.answer 2 "allow-once"),
     .load 9 "/work/example" servers "sess-0001", .load 9 "/" #[] ""]
 
 /-- A package named `name` that registers each of `agents`. -/
@@ -61,7 +62,9 @@ def agentsApiChecks : List Check :=
             { service := serviceName, operation := "load",
               arguments := [.nat 9, .str "/w", .nat 0, .str "sess-0001"] },
             { service := serviceName, operation := "send",
-              arguments := [.nat 3, .str "answer", .nat 1] }]
+              arguments := [.nat 3, .str "answer", .nat 1] },
+            { service := serviceName, operation := "send",
+              arguments := [.nat 3, .str "setConfigOption", .str "model"] }]
         let read := malformed.map Request.ofPackage?
         saw (read.all (·.isNone)) s!"{repr read}" },
     { name :=

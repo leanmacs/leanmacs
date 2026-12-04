@@ -15,7 +15,7 @@ status and the two numbers beside it read back through the core's
   `AcpTest-Linked.libraries`), which `Acp.Real`'s initialiser loaded before
   `main`, loads again for the glue's interface (`Acp.Real.interface`): the
   core finds `editor_package_init` and the declaration
-  `package! { interface 1; … }` exported in the built library, and its init
+  `package! { interface 2; … }` exported in the built library, and its init
   answers 0;
 - the same library, loaded for another interface than its glue's
   (`Acp.Real.loadLibraryExpecting`), is refused with both versions, and the

@@ -31,6 +31,10 @@ rig's canonical agent: the fake's script (`AgentsApiTest.Fake.canonical`) or
   (`history`): the user's chunk `ask`, the reply chunk, the call
   `call-edit-1` completed and the title `Example title`. A load of any other
   session is refused.
+- A set of the setting `model` to `model-small` is answered once the agent
+  has answered it, and the agent's new list of settings (`settings`) is the
+  session's next event; a set to `model-none` is refused with the agent's
+  words (`refusalWords`), and the session goes on to its prompt.
 
 A property waits on each completion itself, within the rig's patience, a
 hang guard: a wait that runs out fails the property as a hang. Each records
@@ -119,6 +123,30 @@ def title : String :=
 the reply chunk, the call completed whole and the session's title. -/
 def history : Array Event :=
   #[.userChunk (some "msg-u1") promptText, chunk, .toolCall completed, .title title]
+
+/-- The setting a property sets. -/
+def settingId : String :=
+  "model"
+
+/-- The value the canonical agent takes for `settingId`. -/
+def settingValue : String :=
+  "model-small"
+
+/-- A value the canonical agent refuses for `settingId`. -/
+def refusedValue : String :=
+  "model-none"
+
+/-- The words of the canonical agent's refusal of `refusedValue`, as the
+agent's JSON-RPC error says them. -/
+def refusalWords : String :=
+  "Invalid params: example refusal"
+
+/-- The canonical agent's settings once `settingId` is `settingValue`: the
+one setting `model`, of the choices `model-large` and `model-small`. -/
+def settings : Array Setting :=
+  #[{ id := settingId, name := "Model", kind := .model, value := settingValue
+      choices :=
+        #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" }] }]
 
 /-- What a property runs on: the service, the table it completes through,
 how long a property waits for one completion, and the canonical agent. -/
@@ -400,6 +428,19 @@ def properties : List Property :=
                 (← driven.trace.get).isEmpty
           finally
             rig.release driven.child },
+    { name :=
+        "a set of a setting is answered once the agent has answered it, the agent's new list is the session's next event, and one the agent refuses is refused with the agent's words while the session goes on to its prompt"
+      holds := fun rig =>
+        withSession rig fun driven => do
+          let taken ← driven.send (.setConfigOption settingId settingValue)
+          let events ← driven.taking 1
+          let refusal ← driven.send (.setConfigOption settingId refusedValue)
+          let played ← prompted driven
+          return taken.toOption == some {} && events.toOption == some #[.settings settings] &&
+              (match refusal with
+                | .error (.refused words) => words == refusalWords
+                | _ => false) &&
+              played },
     { name := "a load of a session the agent does not hold is refused"
       holds := fun rig => do
         match ← loadSession rig unknownSessionId with

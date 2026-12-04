@@ -50,7 +50,7 @@ namespace Acp.Real
 
 /-- The interface version the glue was compiled for, `ACP_INTERFACE`: the
 shape of the table it mirrors, which the library declares too
-(`package! { interface 1; … }`). -/
+(`package! { interface 2; … }`). -/
 @[extern "acp_glue_interface"]
 opaque interface : IO UInt32
 
@@ -103,6 +103,11 @@ opaque cancelTurn (request session : UInt64) : IO Bool
 @[extern "acp_glue_set_mode"]
 opaque setMode (request session : UInt64) (mode : @& String) : IO Bool
 
+/-- Sets the session `session`'s setting `id` to `value`: it completes once
+the agent has answered. -/
+@[extern "acp_glue_set_config_option"]
+opaque setConfigOption (request session : UInt64) (id value : @& String) : IO Bool
+
 /-- Answers the session `session`'s parked permission request `ticket`
 with `option`. -/
 @[extern "acp_glue_answer"]
@@ -134,6 +139,7 @@ def real : Binding where
   prompt := prompt
   cancelTurn := cancelTurn
   setMode := setMode
+  setConfigOption := setConfigOption
   answer := answer
   take := take
   withdraw := withdraw

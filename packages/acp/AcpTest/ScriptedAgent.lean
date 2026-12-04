@@ -16,6 +16,10 @@ in raw JSON-RPC lines, the same exchange the fake's script plays
   `auth.terminal` false, and nothing else, advertising `loadSession`; and
   then `session/new` (the session `sess-0001`, in the mode `mode-ask` of
   `mode-ask` and `mode-auto`);
+- before the prompt, it answers each `session/set_config_option`: a set
+  to `model-small` with the one setting `model` at that value
+  (`Contract.settings`) in the response's `configOptions`, and any other
+  with the JSON-RPC error `-32602` and the words `Contract.refusalWords`;
 - the prompt `ask` gives a chunk, the tool call `call-edit-1` and the
   permission request `0` for it;
 - the answer `allow` to it gives the call completed and the permission
@@ -31,7 +35,10 @@ before it; a load of any other session is answered with a JSON-RPC error,
 and it exits 0.
 
 It reads each line with `read -r`, finds what it is with `case` patterns,
-and takes a request's id with parameter expansion. The first line it does
+and takes a request's id with parameter expansion. After `session/new` it
+reads lines in a loop, answering each `session/set_config_option`; the
+first other line leaves the loop and is matched as the prompt on the line
+the loop already holds, with no second read. The first line it does
 not expect makes it exit 3, and so does the end of its input before the
 scenario's: so its exit status is its verdict on the client, and a wrong
 client fails a check by the child's exit (`ended exited 3`). Lines it does
@@ -80,7 +87,21 @@ case $line in
 esac
 id_of
 say '{"jsonrpc":"2.0","id":"'"$id"'","result":{"sessionId":"sess-0001","modes":{"currentModeId":"mode-ask","availableModes":[{"id":"mode-ask","name":"Ask"},{"id":"mode-auto","name":"Auto"}]}}}'
-expect '*"method":"session/prompt"*"text":"ask"*'
+while IFS= read -r line || exit 3; do
+  case $line in
+    *'"method":"session/set_config_option"'*'"value":"model-small"'*)
+      id_of
+      say '{"jsonrpc":"2.0","id":"'"$id"'","result":{"configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-small","options":[{"value":"model-large","name":"Large"},{"value":"model-small","name":"Small"}]}]}}' ;;
+    *'"method":"session/set_config_option"'*)
+      id_of
+      say '{"jsonrpc":"2.0","id":"'"$id"'","error":{"code":-32602,"message":"Invalid params: example refusal"}}' ;;
+    *) break ;;
+  esac
+done
+case $line in
+  *'"method":"session/prompt"'*'"text":"ask"'*) ;;
+  *) exit 3 ;;
+esac
 id_of
 prompt=$id
 say '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-0001","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"I will edit notes.txt."},"messageId":"msg-1"}}}'

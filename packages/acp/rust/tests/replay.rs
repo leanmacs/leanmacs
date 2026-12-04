@@ -20,7 +20,8 @@
 //!   client answer `selected` it answers the ticket of that agent request
 //!   with that option; before a client answer `cancelled` or a
 //!   `session/cancel` that our client has not sent already, it orders one
-//!   cancel.
+//!   cancel; before a client `session/set_config_option` it orders the set
+//!   of that line's option to that line's value.
 //!
 //! The session is opened with the setup the fixture's second client line
 //! asks for: its directory, and, when it is a `session/load`, the session
@@ -28,7 +29,9 @@
 //!
 //! After the last line the agent's output ends, as an exit 0. The produced
 //! lines are the `opened` reply's and each event's, in the order the session
-//! posted them, so a load's history comes before its `opened`; on a
+//! posted them, so a load's history comes before its `opened`. An order the
+//! session refused is not a line: the replay keeps its words apart, and
+//! every fixture but `set-option` must have none. On a
 //! mismatch the test prints them, so updating the expected file after a deliberate change
 //! is a copy that review reads. The fixtures are read with `include_str!`,
 //! so the test touches no file.
@@ -147,6 +150,17 @@ impl Replay {
                 .as_str()
                 .expect("a prompt's text");
             self.order(Order::Prompt(text.to_owned()));
+        } else if method == Some("session/set_config_option") {
+            let text = |field: &str| {
+                expected["params"][field]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("a set's {field}"))
+                    .to_owned()
+            };
+            self.order(Order::SetConfigOption {
+                id: text("configId"),
+                value: text("value"),
+            });
         } else if outcome == Some("selected") {
             let ticket = self
                 .asked
@@ -215,8 +229,8 @@ impl Replay {
     }
 
     /// Replays `fixture`, ends the agent's output as an exit 0, and gives the
-    /// produced lines.
-    fn run(mut self, fixture: &str) -> Vec<String> {
+    /// produced lines, and the words of each order the session refused.
+    fn run(mut self, fixture: &str) -> (Vec<String>, Vec<String>) {
         for (index, text) in fixture.lines().enumerate() {
             let entry: Value = serde_json::from_str(text).expect("a fixture line is JSON");
             match entry["from"].as_str() {
@@ -231,24 +245,36 @@ impl Replay {
         let unread: Vec<String> = std::iter::from_fn(|| self.written.try_recv().ok()).collect();
         assert!(unread.is_empty(), "our client wrote more: {unread:?}");
         let posted = std::mem::take(&mut *self.posted.lock().expect("unpoisoned"));
-        posted
+        let mut refusals = Vec::new();
+        let lines = posted
             .into_iter()
             .filter_map(|output| match output {
                 Output::Opened(opened) => Some(Reply::Opened(opened).encode()),
                 Output::Event(event) => Some(event.encode()),
-                Output::Sent(_, sent) => {
-                    assert!(sent.is_ok(), "an order was refused: {sent:?}");
+                Output::Sent(_, Ok(_)) => None,
+                Output::Sent(_, Err(words)) => {
+                    refusals.push(words);
                     None
                 }
             })
-            .collect()
+            .collect();
+        (lines, refusals)
     }
 }
 
 /// Replays `fixture` and holds the produced lines to `expected`, printing
-/// them on a mismatch, and to none of the auth placeholders.
+/// them on a mismatch, and to none of the auth placeholders, with no order
+/// refused.
 fn replays_to(fixture: &str, expected: &str) {
-    let produced = Replay::new(setup_of(fixture)).run(fixture);
+    let refusals = replays_refusing(fixture, expected);
+    assert!(refusals.is_empty(), "an order was refused: {refusals:?}");
+}
+
+/// Replays `fixture` and holds the produced lines to `expected` as
+/// [`replays_to`] does, and gives the words of each order the session
+/// refused.
+fn replays_refusing(fixture: &str, expected: &str) -> Vec<String> {
+    let (produced, refusals) = Replay::new(setup_of(fixture)).run(fixture);
     let text = produced.join("\n") + "\n";
     for secret in AUTH {
         assert!(
@@ -260,6 +286,7 @@ fn replays_to(fixture: &str, expected: &str) {
         text == expected,
         "the produced lines differ from the checked-in ones; they are:\n{text}"
     );
+    refusals
 }
 
 #[test]
@@ -351,6 +378,23 @@ fn the_no_effort_fixture_replays_to_an_opening_with_no_effort_setting() {
     let expected = include_str!("fixtures/no-effort.events");
     replays_to(include_str!("fixtures/no-effort.jsonl"), expected);
     assert_eq!(opened_kinds(expected), ["model", "mode", "other"]);
+}
+
+#[test]
+fn the_set_option_fixture_replays_the_agent_s_answer_as_the_settings_event_and_its_error_as_a_refusal()
+ {
+    let expected = include_str!("fixtures/set-option.events");
+    let refusals = replays_refusing(include_str!("fixtures/set-option.jsonl"), expected);
+    assert_eq!(
+        setting_fields(expected, "settings", "value"),
+        ["model-small", "high", "off", "mode-auto", "default"],
+        "the response's whole list, the model switched and effort kept"
+    );
+    assert_eq!(
+        refusals,
+        ["Invalid params: example refusal"],
+        "the agent's error refuses the order with its words"
+    );
 }
 
 #[test]

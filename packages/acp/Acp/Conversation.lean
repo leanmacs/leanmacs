@@ -5,6 +5,7 @@ import Acp.Conversation.Navigate
 import Acp.Conversation.OpenUrl
 import Acp.Conversation.Redraw
 import Acp.Conversation.Rendered
+import Acp.Conversation.Settings
 import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
@@ -107,14 +108,43 @@ its name, so this module imports nothing of the crate's binding
   `Open <url>? (y or n) `, the whole destination; the second opens the URL
   through the core's `url-open` on `y` or `yes` and says it did not
   otherwise. Neither has an ex name.
+- **`agent-set-option [setting [value]]`** and its continuation
+  **`agent-set-option-value <value> <setting>`** (agent-model-control
+  phase 2; `Acp/Conversation/Settings.lean`), in a conversation buffer:
+  set one of the session's settings, as the agent advertises them. Typed,
+  its one text is split at spaces. With no words it asks `Setting: ` over
+  the settings that offer choices, in the agent's order, each by its id,
+  labelled by its name and annotated with its current value's name, and
+  the answer comes back to it; with one word it asks `<setting name>: `
+  over that setting's choices, the current one annotated `current`, whose
+  answer goes to `agent-set-option-value`, which has no ex name; with two
+  it sends the order at once. A value is sent as a choice's id: a choice's
+  name as that choice's id, and any other text as typed, which the agent
+  decides on. It refuses, in the echo area and sending nothing, a buffer
+  that is no conversation's, a session not open yet, a session that offers
+  no settings, a setting it does not offer, more than two words and a
+  blank value; a turn in flight is not refused. The order is answered once
+  the agent has: its new list comes first, as the settings event, which
+  the readout follows, and a refusal is said in the echo area,
+  `agent-set-option: refused: <the agent's words>`, the session going on.
 
 A tool call is folded and unfolded by the core's folds mode
 (`fold-toggle`, the `toggle` role), over the fold the view declares: that
 changes no text and writes nothing.
 
-No command, job or handler ever sends a mode or a configuration option:
-the session keeps the mode the user's Claude settings give it, and the
-buffer shows the mode the session reports.
+No command, job or handler sends a mode, and only `agent-set-option`, on
+the user's order, sends a configuration option: the session keeps the mode
+and the settings the user's Claude settings give it until the user sets
+one, and the buffer shows the mode the session reports.
+
+## The mode line
+
+The conversation's model and effort, by name (`Settings.readout`), are
+kept on its buffer as the value `agent-settings` whenever they change
+(`showSettings`): from the opening and each settings event, and `.null`
+once the conversation has ended, or while a resumed one has no session
+yet. The package registers the mode-line segment `agent-settings`, which
+draws them (`Settings.segment`), and the core's default listing names it.
 
 ## The jobs, and one post a batch
 
@@ -314,6 +344,18 @@ def visitName : String :=
 def modeName : String :=
   "agent-conversation"
 
+/-- The name of the command that sets one of the session's settings. -/
+def setOptionName : String :=
+  "agent-set-option"
+
+/-- The name of the command a setting's prompt of values answers. -/
+def setOptionValueName : String :=
+  "agent-set-option-value"
+
+/-- The label of the prompt `agent-set-option` asks for a setting with. -/
+def settingLabel : String :=
+  "Setting: "
+
 /-- The label of the prompt `agent-prompt` asks with. -/
 def promptLabel : String :=
   "Prompt: "
@@ -395,14 +437,25 @@ def Input.replaceRegion (id : BufferId) (text : String) : EditorM Unit := do
   let .ok held ← id.text | return
   held.replaceRange start (← held.byteLength) text
 
+/-- Keeps `conversation`'s readout on its buffer as the value
+`agent-settings` (`Settings.localName`), when it differs from `previous`'s
+or there is no `previous`: `.null` when it is empty (the module docs, "The
+mode line"). -/
+def showSettings (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
+  let some index := conversation.buffer | return
+  let readout := Settings.readout conversation
+  if previous.all (Settings.readout · != readout) then
+    discard <| BufferId.setValue ⟨index⟩ Settings.localName readout.encode
+
 /-- Applies `change` to the conversation `number`, keeps it and writes its
-buffer again, from what changed; nothing for a conversation there is none
-of. -/
+buffer again, from what changed, and its readout; nothing for a
+conversation there is none of. -/
 def update (number : Nat) (change : Conversation → Conversation) : EditorM Unit := do
   let some conversation ← conversation? number | return
   let changed := change conversation
   save changed
   redraw (some conversation) changed
+  showSettings (some conversation) changed
   Permissions.redrawQueues
   Acp.Table.redrawLists
 
@@ -486,10 +539,12 @@ def sessionWork (agents : Array Agent) (arguments : List Argument) : Work := fun
     return endedCommand number s!"no end after {takeLimit} batches"
 
 /-- The command a finished `agent-send` hands the loop: the reply to `order`,
-given by `origin`, applied to the conversation `number`, and an answer's
-reply audited. -/
+given by `origin`, applied to the conversation `number`, an answer's reply
+audited, and a set of a setting the agent refused said in the echo area. -/
 def sentCommand (number : Nat) (origin : Permissions.Origin) (order : Order)
     (reply : Except Refusal Sent) : EditorM Unit := do
+  if let (.setConfigOption .., .error refusal) := (order, reply) then
+    message s!"{setOptionName}: {refusal.describe}"
   match order, reply with
   | .answer ticket optionId, .ok _ =>
     Permissions.audit #[.answered number ticket optionId origin]
@@ -633,6 +688,7 @@ def startCommand (call : Call) : EditorM Unit := do
   let started := { started with buffer := some id.index }
   save started
   redraw none started
+  showSettings none started
   match
     ←
       startJob sessionJob [.nat number, .str agent.name, .str started.root] (key :=
@@ -885,6 +941,7 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
   let resumed := { resumed with buffer := some id.index }
   save resumed
   redraw none resumed
+  showSettings none resumed
   Acp.Table.change record.id #[.resuming]
   match
     ←
@@ -917,6 +974,85 @@ def visitCommand (call : Call) : EditorM Unit := do
     resume call record sessionId buffer?
   | .refuse words =>
     message s!"{visitName}: {words}"
+
+/-- The setting `agent-set-option` offers under `id` in `conversation`, or
+none, said in the echo area. -/
+def offeredSetting? (conversation : Conversation) (id : String) : EditorM (Option Setting) := do
+  match Settings.setting? conversation.settings id with
+  | some setting =>
+    return some setting
+  | none =>
+    message s!"{setOptionName}: the session offers no setting {id}"
+    return none
+
+/-- Sends the set of `setting` to the value `text` names
+(`Settings.resolveValue`) for `conversation`'s session, or says that a
+blank text gives no value. -/
+def setSetting (conversation : Conversation) (setting : Setting) (text : String) : EditorM Unit :=
+  do
+  let text := text.trimAscii.toString
+  if text.isEmpty then
+    message s!"{setOptionName}: no value for {setting.id}"
+  else
+    discard <|
+        sendOrder setOptionName conversation
+          (.setConfigOption setting.id (Settings.resolveValue setting text))
+
+/-- Opens the prompt `<setting name>: ` over `setting`'s choices, whose
+answer goes to `agent-set-option-value` with the setting's id after it, or
+says why it could not. -/
+def askValue (setting : Setting) : EditorM Unit := do
+  if let .error refusal←
+      prompt s!"{setting.name}: " { command := setOptionValueName, arguments := [.str setting.id] }
+        (sources :=
+        [.given
+            (Completion.Source.fixed "agent-setting-values" "agent-setting-value"
+              (Settings.choiceCandidates setting))]) then
+    message s!"{setOptionName}: {refusal.describe}"
+
+/-- `agent-set-option [setting [value]]` (the module docs): typed, its one
+text split at spaces; the answer of its prompt for a setting comes back
+with `true` after it. -/
+def setOptionCommand (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? setOptionName call | return
+  if conversation.session.isNone then
+    message s!"{setOptionName}: the session is not open yet"
+    return
+  if (Settings.offered conversation.settings).isEmpty then
+    message s!"{setOptionName}: the session offers no settings"
+    return
+  let (words, answered) :=
+    match call.arguments with
+    | .str text :: rest =>
+      ((text.splitOn " ").filter fun (word : String) => !word.isEmpty, rest matches .bool true :: _)
+    | _ => ([], false)
+  match words with
+  | [] =>
+    if answered then
+      message s!"{setOptionName}: no setting"
+    else
+      if let .error refusal←
+          prompt settingLabel { command := setOptionName, arguments := [.bool true] } (sources :=
+            [.given
+                (Completion.Source.fixed "agent-settings" "agent-setting"
+                  (Settings.settingCandidates conversation.settings))]) then
+        message s!"{setOptionName}: {refusal.describe}"
+  | [id] =>
+    let some setting ← offeredSetting? conversation id | return
+    askValue setting
+  | [id, value] =>
+    let some setting ← offeredSetting? conversation id | return
+    setSetting conversation setting value
+  | _ =>
+    message s!"{setOptionName}: give a setting and a value"
+
+/-- `agent-set-option-value <value> <setting>`, the continuation of a
+setting's prompt of values (the module docs). -/
+def setOptionValueCommand (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? setOptionName call | return
+  let .str text :: .str id :: _ := call.arguments | return
+  let some setting ← offeredSetting? conversation id | return
+  setSetting conversation setting text
 
 /-- `agent-cancel` (the module docs). -/
 def cancelCommand (call : Call) : EditorM Unit := do
@@ -1186,7 +1322,8 @@ open Acp.Conversation
 /-- What the package `acp` registers (the module docs): Claude Code's adapter
 at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
-the jobs, the modes, the closing hook and the ex names. -/
+the jobs, the modes, the mode-line segment `agent-settings`, the closing
+hook and the ex names. -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
   Extension.add defaultView
@@ -1215,6 +1352,8 @@ def setup : SetupM Unit := do
   commandWith visitName visitCommand
   commandWith References.openUrlName OpenUrl.openUrlCommand
   commandWith References.confirmUrlName OpenUrl.confirmUrlCommand
+  commandWith setOptionName setOptionCommand
+  commandWith setOptionValueName setOptionValueCommand
   Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork
@@ -1223,6 +1362,7 @@ def setup : SetupM Unit := do
   defineMode conversationMode
   defineMode permissionsMode
   defineMode listMode
+  defineSegment Settings.segment.name Settings.segment.fields
   Extension.add ({ name := "acp", closing } : BuffersApi.Closing)
   exCommand startName startName (takes := .text)
   exCommand promptName promptName (takes := .text)
@@ -1236,5 +1376,6 @@ def setup : SetupM Unit := do
   exCommand queueAnswerName queueAnswerName (takes := .text)
   exCommand listName listName
   exCommand visitName visitName (takes := .text)
+  exCommand setOptionName setOptionName (takes := .text)
 
 end Acp

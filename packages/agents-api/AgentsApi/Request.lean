@@ -32,7 +32,9 @@ can pass for one.
 - **`send`** hands the session an order, from any job. A prompt is answered
   once it is on its way, with its turn's number; its end is an event
   (`Event.turnEnded`), so an answer to a permission request can go out while
-  the prompt is pending. An answer to a ticket that is not parked is
+  the prompt is pending. A set of a setting is answered once the agent has
+  answered it, the agent's new list of settings first, as an event
+  (`Event.settings`). An answer to a ticket that is not parked is
   refused.
 
 A session's child is the job's that opened it, so it ends with that job.
@@ -82,8 +84,9 @@ structure Batch where
   events : Array Event
   deriving DecidableEq, Repr, Inhabited, TypeName
 
-/-- What `send` answers: that the order is on its way, and for a prompt the
-turn it began. -/
+/-- What `send` answers: that the order is on its way (for a set of a
+setting, that the agent has taken it), and for a prompt the turn it
+began. -/
 structure Sent where
   /-- The turn a prompt began; none for any other order. -/
   turn : Option Nat := none
@@ -135,6 +138,7 @@ def orderArguments : Order → List Editor.Argument
   | .prompt text => [.str "prompt", .str text]
   | .cancel => [.str "cancel"]
   | .setMode id => [.str "setMode", .str id]
+  | .setConfigOption id value => [.str "setConfigOption", .str id, .str value]
   | .answer ticket optionId => [.str "answer", .nat ticket, .str optionId]
 
 /-- The request as the job port carries it. -/
@@ -195,6 +199,7 @@ def order? : List Editor.Argument → Option Order
   | [.str "prompt", .str text] => some (.prompt text)
   | [.str "cancel"] => some .cancel
   | [.str "setMode", .str id] => some (.setMode id)
+  | [.str "setConfigOption", .str id, .str value] => some (.setConfigOption id value)
   | [.str "answer", .nat ticket, .str optionId] => some (.answer ticket optionId)
   | _ => none
 

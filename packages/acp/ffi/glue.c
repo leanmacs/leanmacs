@@ -64,6 +64,8 @@ typedef struct {
   bool (*prompt)(uint64_t request, uint64_t session, acp_bytes text);
   bool (*cancel_turn)(uint64_t request, uint64_t session);
   bool (*set_mode)(uint64_t request, uint64_t session, acp_bytes id);
+  bool (*set_config_option)(uint64_t request, uint64_t session, acp_bytes id,
+                            acp_bytes value);
   bool (*answer)(uint64_t request, uint64_t session, uint64_t ticket,
                  acp_bytes option);
   bool (*take)(uint64_t request, acp_raw_reply *out);
@@ -73,10 +75,10 @@ typedef struct {
 } acp_table;
 
 // The interface version this glue was compiled for: the shape of
-// `acp_table`, which the library declares too (`package! { interface 1; …
+// `acp_table`, which the library declares too (`package! { interface 2; …
 // }`, `rust/src/ffi.rs`). A change to the table's shape is a new version,
 // here and in the library together.
-#define ACP_INTERFACE 1u
+#define ACP_INTERFACE 2u
 
 // The core's loader of a package's library (`editor-ffi`'s
 // `package_library.rs`): 0 with the table written, or a refusal, 1 to 8,
@@ -179,6 +181,17 @@ lean_obj_res acp_glue_set_mode(uint64_t request, uint64_t session,
   const acp_table *table = acp_loaded();
   return lean_io_result_mk_ok(lean_box(
       table != NULL && table->set_mode(request, session, bytes_of(mode))));
+}
+
+// `Acp.Real.setConfigOption : UInt64 → UInt64 → @& String → @& String →
+// IO Bool`
+lean_obj_res acp_glue_set_config_option(uint64_t request, uint64_t session,
+                                        b_lean_obj_arg id,
+                                        b_lean_obj_arg value) {
+  const acp_table *table = acp_loaded();
+  return lean_io_result_mk_ok(lean_box(
+      table != NULL && table->set_config_option(request, session, bytes_of(id),
+                                                bytes_of(value))));
 }
 
 // `Acp.Real.answer : UInt64 → UInt64 → UInt64 → @& String → IO Bool`

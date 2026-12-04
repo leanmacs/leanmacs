@@ -9,6 +9,7 @@ import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.References
 import AcpTest.Acp.Conversation.Render
 import AcpTest.Acp.Conversation.Rendered
+import AcpTest.Acp.Conversation.Settings
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Generated.Follow
@@ -36,6 +37,11 @@ test modules and runs their checks:
   typed by mark (`Acp/Conversation/Diff.lean`);
 - `stateChecks`: a conversation after each event and each of the client's
   steps, and its store's tree (`Acp/Conversation/State.lean`);
+- `agentSettingsChecks`: a conversation's model and effort, by name, the
+  mode-line segment `agent-settings` drawing them from the buffer's value
+  and none without one, the readout's tree, and the settings, choices and
+  values `agent-set-option` offers and sends
+  (`Acp/Conversation/Settings.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
@@ -122,6 +128,7 @@ linked test's (`AcpTest/Linked.lean`).
 /-- Every check of the test driver, in the order they run. -/
 def AcpTest.checks : List AcpTest.Check :=
   AcpTest.codecChecks ++ AcpTest.serviceChecks ++ AcpTest.diffChecks ++ AcpTest.stateChecks ++
+    AcpTest.agentSettingsChecks ++
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++

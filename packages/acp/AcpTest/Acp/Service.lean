@@ -34,6 +34,9 @@ def recording (calls : IO.Ref (Array String)) (replies : List (UInt64 × String)
   setMode request session mode := do
     calls.modify (·.push s!"setMode {request} {session} {mode}")
     return true
+  setConfigOption request session id value := do
+    calls.modify (·.push s!"setConfigOption {request} {session} {id} {value}")
+    return true
   answer request session ticket option := do
     calls.modify (·.push s!"answer {request} {session} {ticket} {option}")
     return true
@@ -56,7 +59,8 @@ def serviceChecks : List Check :=
         let requests : List Request :=
           [.open 7 "/work/example" #[{ name := "s", command := "c" }], .next 1,
             .send 1 (.prompt "ask"), .send 1 .cancel, .send 1 (.setMode "mode-auto"),
-            .send 1 (.answer 2 "allow"), .load 8 "/work/example" #[] "sess-0001"]
+            .send 1 (.answer 2 "allow"), .load 8 "/work/example" #[] "sess-0001",
+            .send 1 (.setConfigOption "model" "model-small")]
         let mut taken := true
         for (request, id) in requests.zip (List.range requests.length) do
           taken := taken && (← service.start id.toUInt64 request.toPackage)
@@ -69,7 +73,8 @@ def serviceChecks : List Check :=
               seen ==
                 #["open 0 7 /work/example \"server\\tname=s\\tcommand=c\"", "next 1 1",
                   "prompt 2 1 ask", "cancel 3 1", "setMode 4 1 mode-auto", "answer 5 1 2 allow",
-                  "load 6 8 /work/example \"\" sess-0001", "withdraw 3", "flush 4"])
+                  "load 6 8 /work/example \"\" sess-0001", "setConfigOption 7 1 model model-small",
+                  "withdraw 3", "flush 4"])
             s!"{seen}" },
     { name :=
         "a reply is read back as the request's own type; the crate's refusal, text that does not read and no reply at all are refused"
