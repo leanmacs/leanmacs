@@ -501,30 +501,26 @@ def textIfAny (path : System.FilePath) : IO (Option String) := do
 
 /-- What the package-set build says of the set in the config directory
 `config` for the running core at `core`, once a resolve has written its
-manifest: `PackageSet.requireRefusal?` over the root requires its
-`lakefile.toml` names, read with the editor's TOML adapter
-(`Config.Lakefile.Toml.requireEntries`) and carried as the build's order
-carries them (`PackageSet.Require.line`, read back with
-`PackageSet.Require.ofLine?`, the running core's own require left out), its
-`lake-manifest.json`, and each root require's own manifest
-(`PackageSet.Require.manifestPath`). Throws when the lakefile cannot be
-read. -/
+manifest: the build's own step 2b (`PackageSet.readRequireRefusal`) over the
+require lines the build's order carries (`PackageSet.Fingerprint.ofFacts`
+of its `lakefile.toml`, read with the editor's TOML adapter,
+`Config.Lakefile.Toml.requireEntries`), its `lake-manifest.json`, and the
+real filesystem for the root requires' own manifests. Throws when the
+lakefile cannot be read. -/
 def requireRefusalOf (config core : System.FilePath) : IO (Option String) := do
   let directory := config.toString
+  let text ← IO.FS.readFile (config / "lakefile.toml")
   let required ←
-    match ← Config.Lakefile.Toml.requireEntries (← IO.FS.readFile (config / "lakefile.toml")) with
+    match ← Config.Lakefile.Toml.requireEntries text with
     | .ok required =>
       pure required
     | .error how =>
       throw (IO.userError s!"{config / "lakefile.toml"} could not be read: {how}")
-  let carried :=
-    (required.filter (!·.ownCore directory (some core.toString))).filterMap fun require =>
-      PackageSet.Require.ofLine? (require.line directory)
-  let mut manifests : Array (String × String) := #[]
-  for require in carried do
-    if let some text← textIfAny (require.manifestPath directory) then
-      manifests := manifests.push (require.name, text)
-  return PackageSet.requireRefusal? directory core.toString carried
-      (← textIfAny (config / "lake-manifest.json")) manifests
+  let some fingerprint :=
+    PackageSet.Fingerprint.ofFacts directory { lakefile := .toml text required } none
+      (some core.toString)
+    | throw (IO.userError s!"{config / "lakefile.toml"} gave no fingerprint")
+  PackageSet.readRequireRefusal directory core.toString fingerprint.required
+      (← textIfAny (config / "lake-manifest.json")) fun path => textIfAny path
 
 end Editor.Test.Linked

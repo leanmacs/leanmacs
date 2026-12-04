@@ -44,9 +44,10 @@ core directory.
    named package, or every git and Reservoir require.
 2b. **Requires**: the manifest, `<config>/lake-manifest.json`, is read
    once, here, and must resolve every root require to the user's own
-   (`requireRefusal?`). Any refusal stops the build before anything is
-   linked or a staging directory made. A git require may already have been
-   fetched by the resolve: the manifest is authoritative only after it.
+   (`readRequireRefusal`, deciding by `requireRefusal?`). Any refusal
+   stops the build before anything is linked or a staging directory made.
+   A git require may already have been fetched by the resolve: the
+   manifest is authoritative only after it.
    - **The core**, first: `editor-core` must resolve to the running
      editor's own core: a path entry whose directory, normalised lexically
      against the config directory, is the core directory (`coreRefusal?`,
@@ -368,6 +369,30 @@ def requireRefusal? (config core : String) (required : Array Require) (manifest 
       | some winner => (winner, s!"below {winner}'s")
       | none => ("a package of the set", "to just above editor-core's")
     return s!"the package set resolves {name} to {what}, which {winner} requires, not your own require of it ({lost.describe config}); move the [[require]] table of {name} in {config}/lakefile.toml {move}, keeping editor-core's last, then :reload"
+
+/-- The build's step 2b ("The steps", in the module docs), whole: why the
+set in the config directory `config` stops before it links, for the running
+core at `core`, given the order's require lines `required` (`Order.required`,
+read back with `Require.ofLine?`) and its manifest's text `manifest`, reading
+the root requires' own manifests (`Require.manifestPath`) with `read` only
+when one of them was lost (`lostRequires`); `requireRefusal?` decides. The
+build job reads with `cat` (`readText`); the linked kit with the real
+filesystem. -/
+def readRequireRefusal {m : Type → Type} [Monad m] (config core : String) (required : Array String)
+    (manifest : Option String) (read : String → m (Option String)) : m (Option String) := do
+  if let some how := coreRefusal? config core manifest then
+    return some how
+  let some text := manifest | return none
+  let required := required.filterMap Require.ofLine?
+  if (lostRequires config required text).isEmpty then
+    return none
+  -- Only a set that lost a require reads its packages' own manifests, to
+  -- name the package that won.
+  let mut manifests : Array (String × String) := #[]
+  for require in required do
+    if let some own← read (require.manifestPath config) then
+      manifests := manifests.push (require.name, own)
+  return requireRefusal? config core required manifest manifests
 
 /-- What a reload is to do about the package set (`decide`). -/
 inductive Decision where
@@ -786,19 +811,8 @@ def buildWork (arguments : List Argument) : Work := fun _ => do
   -- 2b. Requires: the manifest, read once here, must resolve the running
   -- core and every other root require to the user's own.
   let manifest ← readText (order.config ++ "/lake-manifest.json")
-  if let some how := coreRefusal? order.config order.core manifest then
+  if let some how← readRequireRefusal order.config order.core order.required manifest readText then
     return ← fail how
-  let required := order.required.filterMap Require.ofLine?
-  if let some text := manifest then
-    unless (lostRequires order.config required text).isEmpty do
-      -- Only a set that lost a require reads its packages' own manifests,
-      -- to name the package that won.
-      let mut manifests : Array (String × String) := #[]
-      for require in required do
-        if let some own← readText (require.manifestPath order.config) then
-          manifests := manifests.push (require.name, own)
-      if let some how := requireRefusal? order.config order.core required manifest manifests then
-        return ← fail how
   -- 3. Build and install into a staging directory.
   discard <| File.makeDirectory (editorsDirectory order.data)
   let present :=

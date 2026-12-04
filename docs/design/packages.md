@@ -2724,9 +2724,9 @@ is pinned on the models (`ModelTest.packageSetBuildChecks`):
    build (`dependency 'b' not in manifest`), `lake update b` adds only
    `b`, and a stale entry for a removed require does not fail the build.
 2b. **Requires**: the manifest is read once, here, and must resolve
-   every root require to the user's own (`requireRefusal?`,
-   `lean/Editor/PackageSet/Build.lean`). Its first case is the core
-   (packages phase 12): the manifest
+   every root require to the user's own (`readRequireRefusal`, which
+   decides by `requireRefusal?`, `lean/Editor/PackageSet/Build.lean`).
+   Its first case is the core (packages phase 12): the manifest
    must resolve `editor-core` to the running editor's own core, a path
    entry whose directory, normalised lexically, is the editor's core
    directory: the root's own require, or the set's inherited
@@ -2775,7 +2775,9 @@ is pinned on the models (`ModelTest.packageSetBuildChecks`):
    the job's refusal (`ModelTest.packageSetBuildChecks`), and agents-api's
    linked test the real losing and winning orders
    (`userRequireLosesCheck`, `userRequireWinsCheck`, through the kit's
-   `Editor.Test.Linked.requireRefusalOf`).
+   `Editor.Test.Linked.requireRefusalOf`, which runs the job's own
+   `readRequireRefusal` over the order's require lines as
+   `Fingerprint.ofFacts` makes them).
 3. **Build and install**: `lake build :editorInstall` with
    `EDITOR_INSTALL_DIR=<data>/editors/staging-<k>` and the environment of
    `editor.build`, its output streamed into the buffer `*package-build*`.
