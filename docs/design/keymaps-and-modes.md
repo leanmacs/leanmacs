@@ -6658,7 +6658,8 @@ its record as they were,
 remembered values beating the provider's, a provider's labelled
 value shown as its words in the float and its placeholder over an empty
 origin, and a conditional row shown, hidden and said on its key, the float
-re-placed, on the loop's driver), `compiledChecks` (the contract over
+re-placed when a choice cycled, a switch toggled or an option answered
+shows or hides one, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models

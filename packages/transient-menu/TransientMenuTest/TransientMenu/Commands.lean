@@ -39,7 +39,9 @@ a short, a forced, an empty choice and an option with candidates, `C-t`
 opening it, `C-y` accepting a prompt and `C-n` choosing its next
 candidate. The conditional rows' checks open the contract probe's
 `contract-conditional`, bound to `C-w`, and draw it with
-`TransientApiTest.conditionalTransient`. The test driver's root,
+`TransientApiTest.conditionalTransient`; those of a switch or an option
+that shows or hides a row run on a probe written here (`gatedProbe`,
+`gatedAfter`), `C-t` opening its transient. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -252,6 +254,44 @@ def choiceAfter (text : String) : Option TestDriver :=
           ("C-n", invoke Minibuffer.nextName)]).map
     fun driver => hostedSettled (fedTo driver (presses text)).1
 
+/-- The name of the gated probe's transient. -/
+def gatedName : String :=
+  "gated-transient"
+
+/-- The gated probe's transient: the switch `- s` (`--switch`), the option
+`- o` (`--option=`), the switch `- g` (`--gated`), which applies while `- s`
+is on and is hidden otherwise, and the suffixes `x`, which runs the contract
+probe's recorder, and `z`, which runs it too while `- o` is `v` and is
+hidden otherwise. -/
+def gatedTransient : Transient :=
+  { name := gatedName, title := "Gated"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- s", description := "A switch", argument := "--switch", kind := .switch },
+              { key := "- o", description := "An option", argument := "--option=",
+                kind := .option },
+              { key := "- g", description := "Gated", argument := "--gated", kind := .switch
+                condition := some { key := "- s" } }]
+          suffixes :=
+            #[{ key := "x", description := "Record", command := TransientApiTest.recorderName },
+              { key := "z", description := "Answered", command := TransientApiTest.recorderName
+                condition := some { key := "- o", test := .equals "v" } }] }] }
+
+/-- The gated probe: a package that defines `gatedTransient`. -/
+def gatedProbe : Package :=
+  { name := "transient-gated-probe"
+    setup := define gatedTransient }
+
+/-- The driver of the gated probe's transient, bound to `C-t`, beside the
+contract probe (its recorder and self-insert) and the kit's minibuffer,
+`C-y` accepting a prompt, once the keys `text` are pressed, every job
+settled. -/
+def gatedAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, gatedProbe]
+        [("C-t", invoke gatedName), ("C-y", invoke Minibuffer.acceptName)]).map
+    fun driver => hostedSettled (fedTo driver (presses text)).1
+
 /-- The texts of the candidates the prompt open in `driver` offers, and
 their annotations. -/
 def offered (driver : TestDriver) : Option (Array String × Array (Option String)) :=
@@ -317,6 +357,18 @@ def floatText (driver : TestDriver) : Option String :=
 /-- Whether the menu open in `driver` is drawn as columns. -/
 def columnsOf (driver : TestDriver) : Bool :=
   ((recordOf driver).open?.map (·.columns)).getD false
+
+/-- Whether the menu open in `driver` is drawn as `t` with `chosen`: its
+float showing that menu, as tall as it, docked at the bottom, focused, the
+window it was opened from view 0, and its keys captured under the
+transient's name. -/
+def drawnAs (driver : TestDriver) (t : Transient) (chosen : Chosen) : Bool :=
+  let cols := columnsOf driver
+  floatText driver == some (render t chosen cols) &&
+    anchorsOf driver == #[.bottom (rowCount t chosen cols)] &&
+    (recordOf driver).open?.map (fun opened => (opened.origin, opened.float, opened.chosen)) ==
+      some (⟨0⟩, driver.loop.state.frame.focused, chosen) &&
+    TransientApiTest.captureLabel driver == some t.name
 
 /-- The checks of the transient's commands (the module docs). -/
 def commandChecks : List Check :=
@@ -778,6 +830,34 @@ def commandChecks : List Check :=
                 some
                   (render t { arguments := #["--where=worktree", "--branch=m"] }
                     (columnsOf reopened))
+          | _, _ => false },
+    { name :=
+        "a switch toggled on shows a row conditioned on it and toggled off hides it again: the float re-placed each time as tall as the new menu from the same origin, focused, its keys captured"
+      run :=
+        pure <|
+          let t := gatedTransient
+          let on : Chosen := { arguments := #["--switch"] }
+          match gatedAfter "C-t", gatedAfter "C-t - s", gatedAfter "C-t - s - s" with
+          | some opened, some shown, some hidden =>
+            rowCount t on (columnsOf shown) > rowCount t {} (columnsOf opened) &&
+              drawnAs opened t {} &&
+              drawnAs shown t on &&
+              drawnAs hidden t {}
+          | _, _, _ => false },
+    { name :=
+        "an option answered with the value a row is conditioned on shows that row, and answered with another value hides it again: the float re-placed each time, after the prompt closes, as tall as the new menu from the same origin, focused, its keys captured"
+      run :=
+        pure <|
+          let t := gatedTransient
+          let answered : Chosen := { arguments := #["--option=v"] }
+          let other : Chosen := { arguments := #["--option=vw"] }
+          match gatedAfter "C-t - o v C-y", gatedAfter "C-t - o v C-y - o w C-y" with
+          | some shown, some hidden =>
+            rowCount t answered (columnsOf shown) > rowCount t other (columnsOf hidden) &&
+              shown.loop.state.prompt.isNone &&
+              hidden.loop.state.prompt.isNone &&
+              drawnAs shown t answered &&
+              drawnAs hidden t other
           | _, _ => false }]
 
 end TransientMenuTest
