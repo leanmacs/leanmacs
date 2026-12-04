@@ -412,6 +412,26 @@ To fix it, run any package command (`:package-remove` of a package and
 `:package-install` it again, say), which writes the core's require back as
 the last one, or add it by hand as the message says, and `:reload`.
 
+**A package's require that wins over your own** is refused the same way.
+When a package you install requires a package you also require yourself
+(`agents-api`, say), and the package's table comes after yours, Lake
+resolves the package's require first and takes its copy of the shared
+package: it clones it from the package's source, and your own is never
+built. The build stops after Lake resolves the set, before anything is
+linked, and names the shared package, where Lake took it from, the package
+whose require won, and your own require:
+
+```
+packages: the package set resolves agents-api to git <url> at <rev>, which <package> requires, not your own require of it (path <dir>); move the [[require]] table of agents-api in <config>/lakefile.toml below <package>'s, keeping editor-core's last, then :reload; this editor keeps running
+```
+
+To fix it, move the named table below the named package's in your
+`lakefile.toml`, keep `editor-core` last, and `:reload`. If the editor
+cannot tell which package's require won, the message says "a package of
+the set" and to move your table to just above `editor-core`'s. Every
+require of your lakefile is checked this way, the core's first; a
+`lakefile.lean` config is checked for the core alone.
+
 ## When the editor updates
 
 Your packages were built against the old editor's core, so the first launch
@@ -463,7 +483,9 @@ and needs `agents-api` and `acp` in your set:
   `acp` builds against that clone. `:package-install` adds a package
   after the last require, so if you installed the agents packages first,
   move the `agents-api` and `acp` tables below the package's by hand, keep
-  `editor-core` last, and `:reload`:
+  `editor-core` last, and `:reload`. The build refuses the set until you
+  do, naming the table to move ("A package's require that wins over your
+  own", under "When a build fails", above):
 
   ```toml
   [[require]]

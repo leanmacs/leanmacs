@@ -872,15 +872,20 @@ globs = ["Config.+"]
   core at, and nothing new is needed of the release, whose tag holds the
   whole repository. The same rule decides it: a user's own `agents-api`
   require after the package's wins, and one before it loses to the
-  package's manifest entry, which clones it. agents-api's linked test pins
-  both on a local repository published at a stand-in tag
+  package's manifest entry, which clones it. The package-set build refuses
+  such a set (rdm roadmap `shared-requires-in-user-sets`, phase 1; "The
+  build, as a job", step 2b): every root require must resolve to the
+  user's own, and one a package's require of the name won over stops the
+  build with a message naming the name, the package and the table to
+  move. agents-api's linked test pins all three on a local repository
+  published at a stand-in tag
   (`AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, a module of
-  the wiring set; the losing order was shown by hand). The general fix,
-  the user's own require of a name winning over a package's wherever it
-  stands, is planned in rdm roadmap `shared-requires-in-user-sets`:
-  phase 1 refuses a set where a package's require of a name wins over
-  the user's own, and phase 2 has `:package-install` place a new package
-  ahead of the user's requires it shares.
+  the wiring set): the package's require alone, the user's after it
+  (`userRequireWinsCheck`, which the require check passes), and the user's
+  before it, as `mise run install` and then `:package-install` leave a
+  config (`userRequireLosesCheck`, which it refuses). Phase 2 of the
+  roadmap is to have `:package-install` place a new package ahead of the
+  user's requires it shares, so the losing order is not written.
   The core's directory is the one the editor links
   (`lean/Editor/ModuleLookup.lean`, "The core"): the checkout's `lean/`, or
   the app's `Contents/Resources/lean/lean`.
@@ -2718,7 +2723,10 @@ is pinned on the models (`ModelTest.packageSetBuildChecks`):
    Measured on Lake 5.0.0: a `require` missing from the manifest fails the
    build (`dependency 'b' not in manifest`), `lake update b` adds only
    `b`, and a stale entry for a removed require does not fail the build.
-2b. **Core** (packages phase 12): the manifest is read once, here, and
+2b. **Requires**: the manifest is read once, here, and must resolve
+   every root require to the user's own (`requireRefusal?`,
+   `lean/Editor/PackageSet/Build.lean`). Its first case is the core
+   (packages phase 12): the manifest
    must resolve `editor-core` to the running editor's own core, a path
    entry whose directory, normalised lexically, is the editor's core
    directory: the root's own require, or the set's inherited
@@ -2735,6 +2743,39 @@ is pinned on the models (`ModelTest.packageSetBuildChecks`):
    have fetched that core; the manifest is authoritative only then. Step 4
    reuses the manifest this step read. `ModelTest.packageSetBuildChecks`
    holds the refusal (`lean/ModelTest/Editor/PackageSet/Build.lean`).
+
+   Then every other require the lakefile names directly (rdm roadmap
+   `shared-requires-in-user-sets`, phase 1), read back from the order's
+   require lines (`Require.ofLine?`), must resolve to that require
+   (`Require.resolvedBy`): a path require to a path entry naming its
+   directory, normalised lexically against the config directory (an
+   inherited entry naming the same directory passes); a git require to a
+   git entry of its url and `subDir`, pinned at the revision it asks for, if
+   it asks for one; a Reservoir require to any git entry. Lake resolves a
+   root's requires last first, a package's manifest entries with it, so a
+   package's require of a name that comes after the user's own wins, and
+   the manifest shows it. A require the manifest holds no entry of is left
+   to Lake, which fails the build itself (`dependency '<n>' not in
+   manifest`). Only when a require lost does the job read the root
+   requires' own manifests (`Require.manifestPath`: in the directory of a
+   path require, under `<config>/.lake/packages/<name>` for a git or
+   Reservoir one), to name the package that won (`winner?`): of the root
+   requires after the user's own, the last in the lakefile whose manifest
+   holds the name, which finds a package that pulls the name in through a
+   package of its own too. The first lost require, in the lakefile's order,
+   stops the build before it links or makes a staging directory: "the
+   package set resolves `<name>` to `<git <url> at <rev> | the directory
+   <dir>>`, which `<package>` requires, not your own require of it
+   (`<path <dir> | git <url> at <rev or -> | reservoir <scope>>`); move the
+   [[require]] table of `<name>` in `<config>/lakefile.toml` below
+   `<package>`'s, keeping editor-core's last, then :reload". With no package
+   found it says "which a package of the set requires" and "to just above
+   editor-core's". A `lakefile.lean` has no requires the editor reads, so
+   only the core case applies to it. The model checks hold the decision and
+   the job's refusal (`ModelTest.packageSetBuildChecks`), and agents-api's
+   linked test the real losing and winning orders
+   (`userRequireLosesCheck`, `userRequireWinsCheck`, through the kit's
+   `Editor.Test.Linked.requireRefusalOf`).
 3. **Build and install**: `lake build :editorInstall` with
    `EDITOR_INSTALL_DIR=<data>/editors/staging-<k>` and the environment of
    `editor.build`, its output streamed into the buffer `*package-build*`.
