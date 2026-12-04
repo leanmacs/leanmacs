@@ -1,4 +1,5 @@
 import Editor.Config.LakePackage
+import Editor.Config.Lakefile.Toml
 import Editor.PackageSet.Build
 import Editor.PackageSet.Edit
 import Editor.PackageSet.Running
@@ -34,7 +35,10 @@ config's lakefile as `install` leaves one that had none
 config session. And a repository standing for this one, published at a
 nightly's tag (`publishRepository`, at `publishedTag`), for a set whose
 package requires a package of this repository by git, through git runs
-with no system or global config (`gitEnvironment`, `gitSucceeds`).
+with no system or global config (`gitEnvironment`, `gitSucceeds`). And
+the build's require check run on a real set's files (`requireRefusalOf`),
+its lakefile read with the editor's own TOML adapter, so no package module
+imports the config session for it either.
 
 Moved from echo's user-set check (`EchoTest/Linked/Echo/Real/UserSet.lean`)
 in phase 5 of `package-native-libraries`, so acp's installed-set check is
@@ -488,5 +492,39 @@ def requireNames (text : String) : List String :=
 /-- The `name` of the last `[[require]]` table of a lakefile's text. -/
 def lastRequireName? (text : String) : Option String :=
   (requireNames text).getLast?
+
+/-- The text of the file at `path`, or none when there is none. -/
+def textIfAny (path : System.FilePath) : IO (Option String) := do
+  if ← path.pathExists then
+    return some (← IO.FS.readFile path)
+  return none
+
+/-- What the package-set build says of the set in the config directory
+`config` for the running core at `core`, once a resolve has written its
+manifest: `PackageSet.requireRefusal?` over the root requires its
+`lakefile.toml` names, read with the editor's TOML adapter
+(`Config.Lakefile.Toml.requireEntries`) and carried as the build's order
+carries them (`PackageSet.Require.line`, read back with
+`PackageSet.Require.ofLine?`, the running core's own require left out), its
+`lake-manifest.json`, and each root require's own manifest
+(`PackageSet.Require.manifestPath`). Throws when the lakefile cannot be
+read. -/
+def requireRefusalOf (config core : System.FilePath) : IO (Option String) := do
+  let directory := config.toString
+  let required ←
+    match ← Config.Lakefile.Toml.requireEntries (← IO.FS.readFile (config / "lakefile.toml")) with
+    | .ok required =>
+      pure required
+    | .error how =>
+      throw (IO.userError s!"{config / "lakefile.toml"} could not be read: {how}")
+  let carried :=
+    (required.filter (!·.ownCore directory (some core.toString))).filterMap fun require =>
+      PackageSet.Require.ofLine? (require.line directory)
+  let mut manifests : Array (String × String) := #[]
+  for require in carried do
+    if let some text← textIfAny (require.manifestPath directory) then
+      manifests := manifests.push (require.name, text)
+  return PackageSet.requireRefusal? directory core.toString carried
+      (← textIfAny (config / "lake-manifest.json")) manifests
 
 end Editor.Test.Linked

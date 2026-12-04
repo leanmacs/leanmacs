@@ -34,9 +34,10 @@ directory requires the core and the set"):
    packages.
 4. It writes `<tmp>/config/lakefile.toml` as `install` and
    `:package-install` leave a config
-   (`Editor.Test.Linked.installedConfigLakefile`), the checkout's default
-   set and core standing in for the bundle's, and asserts the order of its
-   requires on the written text.
+   (`Editor.Test.Linked.installedConfigLakefile`), installing the packages
+   each check names in its order, the checkout's default set and core
+   standing in for the bundle's, and asserts the order of its requires on
+   the written text.
 
 Then:
 
@@ -57,6 +58,19 @@ Then:
   `agents-api` is the user's path, nothing is cloned under
   `<config>/.lake/packages/agents-api`, and `lake build -v :editor` exits
   0, registering each job once (`Editor.Test.Linked.lakeBuildsOnce`).
+  Before the build, the package-set build's require check passes the set
+  (`refusalOf`, over `Editor.Test.Linked.requireRefusalOf`).
+- **The user's own `agents-api`, before the package, loses and is
+  refused** (`userRequireLosesCheck`): the config requires `default-set`,
+  `agents-api`, `dispatcher`, `editor-core`, the order `mise run install`
+  and then `:package-install` of the package leave. After `lake update`
+  the manifest's `agents-api` is the package's clone, at the tag's commit,
+  and the require check refuses the set with the message naming
+  `agents-api`, what it resolved to, `dispatcher`, the user's own require
+  and `<config>/lakefile.toml`. The check reads the lakefile with the
+  editor's TOML adapter inside the core's linked kit
+  (`Editor.Test.Linked.requireRefusalOf`), so this module imports no
+  `Editor.Config` module.
 
 **The child's environment** is the build job's shape, over the fixture
 set's build record, with `PATH=/usr/bin:/bin` and a `HOME` of the check's
@@ -152,12 +166,12 @@ structure PublishedSet where
   environment : Process.Environment
 
 /-- Sets a published set up in `tmp` (steps 1 to 4 of the module docs),
-with the config requiring `dispatcher` and then `added`, as
-`:package-install` adds each, and checks its requires are `expected`:
-the set up, or what went wrong. -/
+with the config requiring `added`, handed the repository and the directory
+of `dispatcher`, in its order, as `:package-install` adds each, and checks
+its requires are `expected`: the set up, or what went wrong. -/
 def setUp (services : Services) (tmp : System.FilePath)
-    (added : System.FilePath → List (String × System.FilePath)) (expected : List String) :
-    IO (Except String PublishedSet) := do
+    (added : System.FilePath → System.FilePath → List (String × System.FilePath))
+    (expected : List String) : IO (Except String PublishedSet) := do
   if let some reason← cargoOnUserPath? then
     return .error reason
   let repo ← IO.FS.realPath (".." / "..")
@@ -178,7 +192,7 @@ def setUp (services : Services) (tmp : System.FilePath)
   let text ←
     match
       installedConfigLakefile config (repo / "packages") (repo / "lean")
-        ((("dispatcher", dispatcher)) :: added repo) with
+        (added repo dispatcher) with
     | .ok text =>
       pure text
     | .error how =>
@@ -189,6 +203,12 @@ def setUp (services : Services) (tmp : System.FilePath)
   let record ←
     IO.FS.readFile (repo / "tests" / "packages" / ".lake" / "build" / "bin" / "editor.build")
   return .ok { repo, url, commit, config, environment := userSetEnvironment record home }
+
+/-- What the package-set build's require check says of `set` once it is
+resolved (`Editor.Test.Linked.requireRefusalOf`, which reads its lakefile
+with the editor's TOML adapter, so this module imports no config module). -/
+def refusalOf (set : PublishedSet) : IO (Option String) :=
+  requireRefusalOf set.config (set.repo / "lean")
 
 /-- The manifest of `config`, as `lake update` wrote it. -/
 def manifestOf (config : System.FilePath) : IO String :=
@@ -204,7 +224,10 @@ def publishedRequireCheck (sysroot : String) (services : Services) : Check :=
     run :=
       withFlushedBase services.jobs fun tmp => do
         let set ←
-          match ← setUp services tmp (fun _ => []) ["default-set", "dispatcher", "editor-core"] with
+          match
+            ←
+              setUp services tmp (fun _ dispatcher => [("dispatcher", dispatcher)])
+                  ["default-set", "dispatcher", "editor-core"] with
           | .ok set =>
             pure set
           | .error how =>
@@ -243,7 +266,9 @@ def userRequireWinsCheck (sysroot : String) (services : Services) : Check :=
         let set ←
           match
             ←
-              setUp services tmp (fun repo => [("agents-api", repo / "packages" / "agents-api")])
+              setUp services tmp
+                  (fun repo dispatcher =>
+                    [("dispatcher", dispatcher), ("agents-api", repo / "packages" / "agents-api")])
                   ["default-set", "dispatcher", "agents-api", "editor-core"] with
           | .ok set =>
             pure set
@@ -272,15 +297,58 @@ def userRequireWinsCheck (sysroot : String) (services : Services) : Check :=
         let clone := set.config / ".lake" / "packages" / "agents-api"
         if ← clone.pathExists then
           return ← saw false s!"{clone} exists: the package's git require was cloned"
+        if let some refusal← refusalOf set then
+          return ← saw false s!"the build's require check refuses the winning order: {refusal}"
         if let .error how←
             lakeBuildsOnce services lake set.environment set.config #["build", "-v", ":editor"] then
           return ← saw false how
+        return true }
+
+/-- The check of the refusal: the user's own `agents-api`, required before
+the package that requires it by git, as `mise run install` and then
+`:package-install` leave a config, loses to the package's clone, and the
+package-set build's require check refuses the set, naming `agents-api`,
+`dispatcher` and the config's lakefile. -/
+def userRequireLosesCheck (sysroot : String) (services : Services) : Check :=
+  let lake := (System.FilePath.mk sysroot / "bin" / "lake").toString
+  { name :=
+      "in a user's set the user's own agents-api, required before the package that requires it by git, loses to the package's clone, and the package-set build refuses the set, naming the name, the package and the table to move"
+    run :=
+      withFlushedBase services.jobs fun tmp => do
+        let set ←
+          match
+            ←
+              setUp services tmp
+                  (fun repo dispatcher =>
+                    [("agents-api", repo / "packages" / "agents-api"), ("dispatcher", dispatcher)])
+                  ["default-set", "agents-api", "dispatcher", "editor-core"] with
+          | .ok set =>
+            pure set
+          | .error how =>
+            return ← saw false how
+        if let .error how←
+            lakeSucceeds services lake set.environment set.config
+              #["update", "--keep-toolchain"] then
+          return ← saw false how
+        let manifest ← manifestOf set.config
+        let agents := PackageSet.Fingerprint.entry? "agents-api" manifest
+        unless agents == some (.git set.url set.commit (some "packages/agents-api")) do
+          return ←
+              saw false
+                  s!"the manifest resolves agents-api as {repr agents}, not the package's clone of {set.url} at {set.commit}"
+        let own := PackageSet.normalise "/" (set.repo / "packages" / "agents-api").toString
+        let expected :=
+          s!"the package set resolves agents-api to git {set.url} at {set.commit}, which dispatcher requires, not your own require of it (path {own}); move the [[require]] table of agents-api in {set.config}/lakefile.toml below dispatcher's, keeping editor-core's last, then :reload"
+        let refusal ← refusalOf set
+        unless refusal == some expected do
+          return ← saw false s!"the build's require check says {repr refusal}, not {expected}"
         return true }
 
 /-- The checks of a user's set whose package requires `agents-api` by git,
 with the toolchain's `lake` under `sysroot` through `services`' real
 process port. -/
 def publishedSetChecks (sysroot : String) (services : Services) : List Check :=
-  [publishedRequireCheck sysroot services, userRequireWinsCheck sysroot services]
+  [publishedRequireCheck sysroot services, userRequireWinsCheck sysroot services,
+    userRequireLosesCheck sysroot services]
 
 end AgentsApiTest.Linked

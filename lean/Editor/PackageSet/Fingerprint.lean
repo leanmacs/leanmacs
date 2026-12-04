@@ -120,6 +120,19 @@ def Require.line (config : String) (require : Require) : String :=
   | .git url rev subDir => s!"git {require.name} {url} {orDash rev} {orDash subDir}"
   | .reservoir scope version => s!"reservoir {require.name} {scope} {orDash version}"
 
+/-- The require a fingerprint's line `line` holds (`Require.line`), a `-`
+read back as none: what the build reads its order's root requires from
+(`requireRefusal?`, `Editor/PackageSet/Build.lean`). None for a
+`lakefile.lean <hash>` line or any other text. -/
+def Require.ofLine? (line : String) : Option Require :=
+  let given (value : String) : Option String := if value == "-" then none else some value
+  match line.splitOn " " with
+  | "path" :: name :: directory@(_ :: _) =>
+    some { name, source := .path (" ".intercalate directory) }
+  | ["git", name, url, rev, subDir] => some { name, source := .git url (given rev) (given subDir) }
+  | ["reservoir", name, scope, version] => some { name, source := .reservoir scope (given version) }
+  | _ => none
+
 /-- A Lake name as the manifest writes it, with Lean's `«»` quotes taken
 off: `«default-set»` is `default-set`. -/
 def unquoted (name : String) : String :=
@@ -157,8 +170,10 @@ def gitEntries (manifest : String) : Array Pin :=
         some { name := unquoted name, url, rev, inputRev }
     | _ => #[]
 
-/-- What a manifest resolves a package's name to: `editor-core`, which the
-build's core check reads (`coreRefusal?`), or any other, as a linked check
+/-- What a manifest resolves a package's name to, as the build's require
+check reads it (`requireRefusal?`, `Editor/PackageSet/Build.lean`):
+`editor-core`, which must be the running core (`coreRefusal?`), or any
+other root require, which must be the user's own; and as a linked check
 reads `agents-api`'s. -/
 inductive ManifestEntry where
   /-- A directory: a `path` entry, inherited or the root's, its `dir` as
@@ -167,6 +182,13 @@ inductive ManifestEntry where
   /-- A git repository, cloned at `rev`, with its `subDir`, if any. -/
   | git (url : String) (rev : String) (subDir : Option String)
   deriving DecidableEq, Repr, BEq
+
+/-- The entry as the build's refusals say what a name resolves to: `git
+<url> at <rev>`, or `the directory <dir>`, made absolute against the
+config directory `config` and normalised (`normalise`). -/
+def ManifestEntry.describe (config : String) : ManifestEntry → String
+  | .path directory => s!"the directory {normalise config directory}"
+  | .git url rev _ => s!"git {url} at {rev}"
 
 /-- The entry of the package `name` in the manifest whose text is
 `manifest` (its name unquoted); none when it holds none, or is no

@@ -1327,7 +1327,9 @@ The config session's decisions are tested here too, with no elaborator:
   that resolves to the running core against the config directory
   (`namesCore`, which the edits and the build's core check share); and a
   manifest's entry of any name (`Fingerprint.entry?`), path or git with
-  its rev and subDir, which `coreEntry?` reads for `editor-core`;
+  its rev and subDir, which `coreEntry?` reads for `editor-core`, and how
+  the build's refusals say one (`ManifestEntry.describe`); and a require's
+  line read back to the require (`Require.ofLine?`);
 - `packageSetRunningChecks`: what the running editor knows of its own
   package set (`Editor/PackageSet/Running.lean`): the records beside it,
   or in an app bundle's `Contents/Resources`, the shipped fingerprint with no `.packages` record and the recorded one
@@ -1357,7 +1359,13 @@ The config session's decisions are tested here too, with no elaborator:
   and lake build, decided in one place (`LakeFailure.of`); a failing
   probe, and one whose package initialiser threw a refused library load,
   its text carried to the build's failure line; the core check, a relative entry resolved against the config
-  directory; a success that writes the record, publishes version 1 and
+  directory, as the require check's first case; the require check
+  (`requireRefusal?`): a set where a package's require of a name won over
+  the user's own refused, naming the name, the package that won (the last
+  later root require whose own manifest holds it, transitively) and the
+  table to move, by the pure decision and by the job, which reads no
+  package's manifest for a set that passes; each require kind's
+  resolution; a missing entry left to Lake; a success that writes the record, publishes version 1 and
   restarts into it; and what is pruned, never the running
   editor's version;
 - `packageLibraryChecks`: how a package's library load is read back

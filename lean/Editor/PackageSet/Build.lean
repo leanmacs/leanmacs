@@ -42,20 +42,43 @@ core directory.
    url or rev, or, for a path require, whose entry is not a path entry
    naming the same directory (`resolveNames`); for `:package-update`, the
    named package, or every git and Reservoir require.
-2b. **Core**: the manifest, `<config>/lake-manifest.json`, is read once,
-   here, and must resolve `editor-core` to the running editor's own core: a
-   path entry whose directory, normalised lexically against the config
-   directory, is the core directory (`coreRefusal?`,
-   `Fingerprint.coreEntry?`). The root's own require and the set's
-   inherited `<set>/../lean` both pass. A git entry, a path at another
-   directory or no entry stops the build before anything is linked or a
-   staging directory made: `the package set resolves editor-core to <git
-   <url> at <rev> | the directory <dir> | nothing>, not this editor's core
-   <core>; require it at the root of <config>/lakefile.toml with path =
-   "<core>", as its last require, after every other (:package-install
-   and :package-remove write it), then :reload`. A git core may already have
-   been fetched by the resolve: the manifest is authoritative only after
-   it.
+2b. **Requires**: the manifest, `<config>/lake-manifest.json`, is read
+   once, here, and must resolve every root require to the user's own
+   (`requireRefusal?`). Any refusal stops the build before anything is
+   linked or a staging directory made. A git require may already have been
+   fetched by the resolve: the manifest is authoritative only after it.
+   - **The core**, first: `editor-core` must resolve to the running
+     editor's own core: a path entry whose directory, normalised lexically
+     against the config directory, is the core directory (`coreRefusal?`,
+     `Fingerprint.coreEntry?`). The root's own require and the set's
+     inherited `<set>/../lean` both pass. A git entry, a path at another
+     directory or no entry is refused: `the package set resolves
+     editor-core to <git <url> at <rev> | the directory <dir> | nothing>,
+     not this editor's core <core>; require it at the root of
+     <config>/lakefile.toml with path = "<core>", as its last require,
+     after every other (:package-install and :package-remove write it),
+     then :reload`.
+   - **Every other root require**, read back from the order's require lines
+     (`Require.ofLine?`; a `lakefile.lean` has none, so only the core is
+     checked for it), must resolve to that require (`Require.resolvedBy`):
+     a path require to a path entry naming its directory, normalised
+     against the config directory; a git require to a git entry of its url
+     and `subDir`, pinned at the revision it asks for, if any; a Reservoir
+     require to any git entry. Lake resolves a root's requires last first,
+     a package's manifest entries with it, so a package's require of a name
+     that comes after the user's own wins. A require with no entry is
+     Lake's to report (`dependency '<n>' not in manifest`). Only when one
+     was lost (`lostRequires`) are the root requires' own manifests read
+     (`Require.manifestPath`), to name the package that won (`winner?`): of
+     the root requires after the user's own, the last in the lakefile whose
+     manifest holds the name. The first lost require is refused: `the
+     package set resolves <name> to <git <url> at <rev> | the directory
+     <dir>>, which <package> requires, not your own require of it (<path
+     <dir> | git <url> at <rev or -> | reservoir <scope>>); move the
+     [[require]] table of <name> in <config>/lakefile.toml below
+     <package>'s, keeping editor-core's last, then :reload`; with no
+     package found, `which a package of the set requires` and `to just
+     above editor-core's`.
 3. **Build and install**: `lake build :editorInstall` with
    `EDITOR_INSTALL_DIR=<data>/editors/staging-<k>` (`nextStaging`) and the build
    environment, its output streamed into the build buffer. A set's build
@@ -250,13 +273,101 @@ inherited `<set>/../lean`. -/
 def coreRefusal? (config core : String) (manifest : Option String) : Option String :=
   let resolved :=
     match manifest.bind Fingerprint.coreEntry? with
-    | some (.path directory) =>
-      if namesCore config core directory then none
-      else some s!"the directory {normalise config directory}"
-    | some (.git url rev _) => some s!"git {url} at {rev}"
+    | some entry@(.path directory) =>
+      if namesCore config core directory then none else some (entry.describe config)
+    | some entry@(.git ..) => some (entry.describe config)
     | none => some "nothing"
   resolved.map fun what =>
     s!"the package set resolves editor-core to {what}, not this editor's core {core}; require it at the root of {config}/lakefile.toml with path = \"{core}\", as its last require, after every other (:package-install and :package-remove write it), then :reload"
+
+/-- Whether the manifest whose text is `manifest` resolves the root require
+`require` of the config directory `config` to that require ("The steps",
+2b, in the module docs): a path require to a path entry naming its
+directory (both normalised lexically against `config`); a git require to a
+git entry of its url and `subDir`, pinned at the revision it asks for, if
+it asks for one, as `resolveNames` compares; a Reservoir require to any
+git entry, whose url is Reservoir's to choose. True when the manifest
+holds no entry of the name: Lake reports that itself. -/
+def Require.resolvedBy (config : String) (require : Require) (manifest : String) : Bool :=
+  match Fingerprint.entry? require.name manifest, require.source with
+  | none, _ => true
+  | some (.path dir), .path directory => normalise config dir == normalise config directory
+  | some (.git url _ subDir), .git asked rev askedSubDir =>
+    let inputRev := ((gitEntries manifest).find? (·.name == require.name)).bind (·.inputRev)
+    url == asked && subDir == askedSubDir && (rev.isNone || inputRev == rev)
+  | some (.git ..), .reservoir .. => true
+  | some _, _ => false
+
+/-- The root requires `required` of the config directory `config`, in the
+lakefile's order, that the manifest whose text is `manifest` does not
+resolve to the user's own (`Require.resolvedBy`). `editor-core` is the
+core check's (`coreRefusal?`), so it is left out. -/
+def lostRequires (config : String) (required : Array Require) (manifest : String) : Array Require :=
+  required.filter fun require =>
+    require.name != "editor-core" && !require.resolvedBy config manifest
+
+/-- Where the root require `require` of the config directory `config` has
+its own `lake-manifest.json`: in its directory for a path require; in its
+clone under Lake's default packages directory, `<config>/.lake/packages`,
+at its `subDir`, for a git or Reservoir one. -/
+def Require.manifestPath (config : String) (require : Require) : String :=
+  match require.source with
+  | .path directory => s!"{normalise config directory}/lake-manifest.json"
+  | .git _ _ subDir =>
+    s!"{config}/.lake/packages/{require.name}{(subDir.map ("/" ++ ·)).getD ""}/lake-manifest.json"
+  | .reservoir .. => s!"{config}/.lake/packages/{require.name}/lake-manifest.json"
+
+/-- The root require whose own require of `name` won over the user's
+("The steps", 2b, in the module docs): Lake resolves a root's requires last
+first, and a package's manifest entries come with it, so it is, of the
+requires of `required` after the user's own of `name`, the last in the
+lakefile whose own manifest holds an entry of `name`. A package's manifest
+lists every package it pulls in, so one that pulls `name` in through a
+package of its own is found too. `manifests` pairs a require's name with its
+manifest's text, for those that could be read. None when none holds it. -/
+def winner? (name : String) (required : Array Require) (manifests : Array (String × String)) :
+    Option String := do
+  let own ← required.findIdx? (·.name == name)
+  let later := (required.extract (own + 1) required.size).reverse
+  let found ←
+    later.find? fun require =>
+        match manifests.find? (·.1 == require.name) with
+        | some (_, text) => (Fingerprint.entry? name text).isSome
+        | none => false
+  return found.name
+
+/-- The user's require as a refusal says it: `path <dir>`, made absolute
+against the config directory `config`; `git <url> at <rev or ->`; or
+`reservoir <scope>`. -/
+def Require.describe (config : String) (require : Require) : String :=
+  match require.source with
+  | .path directory => s!"path {normalise config directory}"
+  | .git url rev _ => s!"git {url} at {orDash rev}"
+  | .reservoir scope _ => s!"reservoir {scope}"
+
+/-- Why the build of the set in the config directory `config`, whose root
+requires are `required`, stops before it links, given its manifest's text
+`manifest` and the own manifests of its root requires (`manifests`, as
+`winner?` reads them) ("The steps", 2b, in the module docs): the core's
+refusal (`coreRefusal?`) first; else, for the first root require in the
+lakefile's order that a package's require of its name won over
+(`lostRequires`), what it resolved to, the package that required it
+(`winner?`), the user's own require, and the table to move. None when every
+root require resolves to the user's own. -/
+def requireRefusal? (config core : String) (required : Array Require) (manifest : Option String)
+    (manifests : Array (String × String)) : Option String :=
+  match coreRefusal? config core manifest with
+  | some how => some how
+  | none => do
+    let manifest ← manifest
+    let lost ← (lostRequires config required manifest)[0]?
+    let name := lost.name
+    let what := ((Fingerprint.entry? name manifest).map (·.describe config)).getD "nothing"
+    let (winner, move) :=
+      match winner? name required manifests with
+      | some winner => (winner, s!"below {winner}'s")
+      | none => ("a package of the set", "to just above editor-core's")
+    return s!"the package set resolves {name} to {what}, which {winner} requires, not your own require of it ({lost.describe config}); move the [[require]] table of {name} in {config}/lakefile.toml {move}, keeping editor-core's last, then :reload"
 
 /-- What a reload is to do about the package set (`decide`). -/
 inductive Decision where
@@ -672,10 +783,22 @@ def buildWork (arguments : List Argument) : Work := fun _ => do
     if let some failure←
         streamed (lakeCommand order (#["update", "--keep-toolchain"] ++ order.resolve)) then
       return ← fail (failure.describe "lake update")
-  -- 2b. Core: the manifest, read once here, must resolve the running core.
+  -- 2b. Requires: the manifest, read once here, must resolve the running
+  -- core and every other root require to the user's own.
   let manifest ← readText (order.config ++ "/lake-manifest.json")
   if let some how := coreRefusal? order.config order.core manifest then
     return ← fail how
+  let required := order.required.filterMap Require.ofLine?
+  if let some text := manifest then
+    unless (lostRequires order.config required text).isEmpty do
+      -- Only a set that lost a require reads its packages' own manifests,
+      -- to name the package that won.
+      let mut manifests : Array (String × String) := #[]
+      for require in required do
+        if let some own← readText (require.manifestPath order.config) then
+          manifests := manifests.push (require.name, own)
+      if let some how := requireRefusal? order.config order.core required manifest manifests then
+        return ← fail how
   -- 3. Build and install into a staging directory.
   discard <| File.makeDirectory (editorsDirectory order.data)
   let present :=

@@ -60,6 +60,29 @@ def packageSetFingerprintChecks : List Check :=
               "reservoir e leanprover -" &&
             normalise "/" "../../a" == "/a") },
     { name :=
+        "a require's line reads back to the require: a path (spaces kept), a git with and without its rev and subDir, a reservoir with and without its version; a lakefile.lean line or any other text reads as none"
+      run :=
+        let back (require : Require) : Bool := Require.ofLine? (require.line "/") == some require
+        pure
+          (back { name := "a", source := .path "/x/a" } &&
+            back { name := "s", source := .path "/Users/ada/Application Support/s" } &&
+            back { name := "c", source := .git "https://h/c.git" (some "v1") (some "sub/dir") } &&
+            back { name := "d", source := .git "https://h/d" none none } &&
+            back { name := "e", source := .reservoir "leanprover" (some "1.0") } &&
+            back { name := "f", source := .reservoir "leanprover" none } &&
+            Require.ofLine? "lakefile.lean 1a2b" == none &&
+            Require.ofLine? "git c https://h/c.git v1" == none &&
+            Require.ofLine? "path a" == none &&
+            Require.ofLine? "what" == none) },
+    { name :=
+        "a manifest entry is said as the build's refusals say it: a git one by its url and commit, a path one by its directory made absolute against the config directory"
+      run :=
+        pure
+          ((ManifestEntry.git "file:///p" "abc" (some "packages/x")).describe "/c" ==
+              "git file:///p at abc" &&
+            (ManifestEntry.path "../x/./y").describe "/c/d" == "the directory /c/x/y" &&
+            (ManifestEntry.path "/abs").describe "/c" == "the directory /abs") },
+    { name :=
         "the pins are the manifest's git entries, name, url and the commit, and its path entries are left out; a text that is no manifest has none"
       run :=
         pure

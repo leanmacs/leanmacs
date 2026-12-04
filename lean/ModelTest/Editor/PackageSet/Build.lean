@@ -123,6 +123,59 @@ def startedRuns (driver : RestoreDriver) : Array (String × Array String) :=
 def failedWith (driver : RestoreDriver) (how : String) : Bool :=
   ((bufferLines driver).back?.map (·.startsWith s!"Package build failed: {how}")).getD false
 
+/-- A manifest's path entry of `name` at `directory`. -/
+def pathEntry (name directory : String) (inherited : Bool := false) : String :=
+  s!"\{\"type\": \"path\", \"name\": \"«{name}»\", \"dir\": \"{directory}\", \"inherited\": {inherited}}"
+
+/-- A manifest's git entry of `name`, cloned from `url` at `rev`, asked for
+at `inputRev`, with `subDir`. -/
+def gitEntry (name url rev : String) (inputRev : Option String := none)
+    (subDir : Option String := none) : String :=
+  let optional (key : String) : Option String → String
+    | some value => s!", \"{key}\": \"{value}\""
+    | none => ""
+  s!"\{\"type\": \"git\", \"name\": \"«{name}»\", \"url\": \"{url}\", \"rev\": \"{rev}\"{optional "inputRev" inputRev}{optional "subDir" subDir}, \"inherited\": true}"
+
+/-- A manifest of `entries`. -/
+def manifestOf (entries : List String) : String :=
+  "{\"packages\": [" ++ ", ".intercalate entries ++ "]}"
+
+/-- The user's own `agents-api`, by path, as `:package-install` writes the
+interface package of the shipped set. -/
+def ownAgents : Require :=
+  { name := "agents-api", source := .path "/w/packages/agents-api" }
+
+/-- A package outside the set that requires `agents-api` by git. -/
+def dispatcher : Require :=
+  { name := "dispatcher", source := .path "/x/dispatcher" }
+
+/-- `agents-api` cloned from the package's published repository. -/
+def clonedAgents : String :=
+  gitEntry "agents-api" "file:///p" "abc" (some "nightly-1") (some "packages/agents-api")
+
+/-- The root requires of a config that requires the set, then `agents-api`,
+then `dispatcher`: the order `mise run install` and then `:package-install`
+leave, the running core's require left out, as the order carries them. -/
+def losingOrder : Array Require :=
+  #[{ name := "default-set", source := .path "/w/packages" }, ownAgents, dispatcher]
+
+/-- The manifest of `losingOrder` after the resolve: `dispatcher`'s clone of
+`agents-api` won. -/
+def losingManifest : String :=
+  manifestOf
+    [pathEntry "default-set" "/w/packages", clonedAgents, pathEntry "dispatcher" "/x/dispatcher",
+      pathEntry "editor-core" "/w/lean"]
+
+/-- `dispatcher`'s own manifest, which pins `agents-api` by git. -/
+def dispatcherManifest : String :=
+  manifestOf
+    [clonedAgents, gitEntry "editor-core" "file:///p" "abc" (some "nightly-1") (some "lean")]
+
+/-- The refusal of a set whose `agents-api` resolved to `what`, which
+`winner` requires, over the user's own (`own`). -/
+def lostTo (name what winner own : String) : String :=
+  s!"the package set resolves {name} to {what}, which {winner} requires, not your own require of it ({own}); move the [[require]] table of {name} in /c/lakefile.toml below {winner}'s, keeping editor-core's last, then :reload"
+
 end BuildTest
 
 open BuildTest in
@@ -594,6 +647,57 @@ def packageSetBuildChecks : List Check :=
               refused "{\"packages\": []}" "nothing" &&
               passes) },
     { name :=
+        "a set whose agents-api a package's require won ends the build after lake update, before lake build, makes no staging directory, and says which package won and which table to move"
+      run :=
+        let facts := repairedLakefileWith #[ownAgents, dispatcher]
+        match orderFor facts with
+        | none => pure false
+        | some order =>
+          let resolve :=
+            streaming (lakeCommand order (#["update", "--keep-toolchain"] ++ order.resolve)) #[]
+          let scripts :=
+            #[manifestRead losingManifest,
+              replied (rootCommand "/bin/cat" #["/x/dispatcher/lake-manifest.json"]) 0
+                dispatcherManifest]
+          match buildDriver (runningWith facts) scripts #[resolve] with
+          | none => pure false
+          | some driver =>
+            let done := built driver order
+            let how :=
+              lostTo "agents-api" "git file:///p at abc" "dispatcher" "path /w/packages/agents-api"
+            pure
+              (done.loop.state.echo == s!"packages: {how}; this editor keeps running" &&
+                failedWith done how &&
+                !(startedRuns done).any (·.2.contains ":editorInstall") &&
+                (startedRuns done).any (·.2.contains "update") &&
+                !done.jobs.files.directories.any (·.toString == "/d/editors")) },
+    { name :=
+        "a set whose every root require resolves to the user's own builds, and reads no package's own manifest"
+      run :=
+        let facts := repairedLakefileWith #[dispatcher, ownAgents]
+        match orderFor facts with
+        | none => pure false
+        | some order =>
+          let resolve :=
+            streaming (lakeCommand order (#["update", "--keep-toolchain"] ++ order.resolve)) #[]
+          let winning :=
+            manifestOf
+              [pathEntry "default-set" "/w/packages",
+                pathEntry "agents-api" "/w/packages/agents-api",
+                pathEntry "dispatcher" "/x/dispatcher", pathEntry "editor-core" "/w/lean"]
+          let (scripts, streams) := succeeding order (manifest := winning)
+          match buildDriver (runningWith facts) scripts (streams.push resolve) with
+          | none => pure false
+          | some driver =>
+            let done := built driver order
+            pure
+              ((bufferLines done).back?.map (·.startsWith "Package build finished after") ==
+                  some true &&
+                !(startedRuns done).any fun (program, arguments) =>
+                    program == "/bin/cat" &&
+                      arguments.any fun path =>
+                        path.endsWith "/lake-manifest.json" && path != "/c/lake-manifest.json") },
+    { name :=
         "the core check resolves a relative editor-core entry against the config directory, as the fingerprint and the edits do: ../lean from /w/x is the running core at /w/lean and passes, lean is refused"
       run :=
         let entry (directory : String) : String :=
@@ -603,7 +707,110 @@ def packageSetBuildChecks : List Check :=
             ((coreRefusal? "/w/x" "/w/lean" (some (entry "lean"))).map
                 (·.startsWith
                   "the package set resolves editor-core to the directory /w/x/lean,")) ==
-              some true) },
+              some true &&
+            requireRefusal? "/w/x" "/w/lean" #[] (some (entry "lean")) #[] ==
+              coreRefusal? "/w/x" "/w/lean" (some (entry "lean")) &&
+            requireRefusal? "/w/x" "/w/lean" #[] (some (entry "../lean")) #[] == none) },
+    { name :=
+        "a set where a package's require of a name won over the user's own is refused, naming the name, what it resolved to, the package that required it, the user's require and the table to move below that package's"
+      run :=
+        pure
+          (requireRefusal? "/c" "/w/lean" losingOrder (some losingManifest)
+                #[("dispatcher", dispatcherManifest)] ==
+              some
+                "the package set resolves agents-api to git file:///p at abc, which dispatcher requires, not your own require of it (path /w/packages/agents-api); move the [[require]] table of agents-api in /c/lakefile.toml below dispatcher's, keeping editor-core's last, then :reload" &&
+            lostRequires "/c" losingOrder losingManifest == #[ownAgents]) },
+    { name :=
+        "the package named is the one Lake resolved first: of the root requires after the user's own, the last in the file whose own manifest holds the name; one before the user's require is never named"
+      run :=
+        let other : Require := { name := "other", source := .path "/x/other" }
+        let earlier : Require := { name := "earlier", source := .path "/x/earlier" }
+        let required := #[earlier, ownAgents, dispatcher, other]
+        let manifests :=
+          #[("earlier", dispatcherManifest), ("dispatcher", dispatcherManifest),
+            ("other", dispatcherManifest)]
+        pure
+          (winner? "agents-api" required manifests == some "other" &&
+            winner? "agents-api" required (manifests.extract 0 2) == some "dispatcher" &&
+            winner? "agents-api" required (manifests.extract 0 1) == none &&
+            requireRefusal? "/c" "/w/lean" required (some losingManifest) manifests ==
+              some
+                (lostTo "agents-api" "git file:///p at abc" "other"
+                  "path /w/packages/agents-api")) },
+    { name :=
+        "a package that pulls the name in through a package of its own is still named: its manifest lists the name as an inherited entry"
+      run :=
+        let transitive :=
+          manifestOf
+            [gitEntry "middle" "file:///m" "def", clonedAgents,
+              gitEntry "editor-core" "file:///p" "abc" none (some "lean")]
+        pure
+          (winner? "agents-api" losingOrder #[("dispatcher", transitive)] == some "dispatcher") },
+    { name :=
+        "a set where a name won and no later root require's manifest holds it says a package of the set required it and to move the user's table to just above editor-core's"
+      run :=
+        pure
+          (requireRefusal? "/c" "/w/lean" losingOrder (some losingManifest) #[] ==
+            some
+              "the package set resolves agents-api to git file:///p at abc, which a package of the set requires, not your own require of it (path /w/packages/agents-api); move the [[require]] table of agents-api in /c/lakefile.toml to just above editor-core's, keeping editor-core's last, then :reload") },
+    { name :=
+        "a git require resolves to the user's own only with the same url, subDir and asked revision; a path require only to a path entry naming its directory, relative ones resolved against the config directory; a reservoir require to any git entry"
+      run :=
+        let gitRequire : Require :=
+          { name := "g", source := .git "https://h/g" (some "v1") (some "sub") }
+        let gitWith (url : String) (inputRev : String) (subDir : Option String) : String :=
+          manifestOf [gitEntry "g" url "abc" (some inputRev) subDir]
+        let pathRequire : Require := { name := "p", source := .path "/w/p" }
+        let reservoir : Require := { name := "r", source := .reservoir "scope" none }
+        pure
+          (gitRequire.resolvedBy "/c" (gitWith "https://h/g" "v1" (some "sub")) &&
+            !gitRequire.resolvedBy "/c" (gitWith "https://h/other" "v1" (some "sub")) &&
+            !gitRequire.resolvedBy "/c" (gitWith "https://h/g" "v1" (some "other")) &&
+            !gitRequire.resolvedBy "/c" (gitWith "https://h/g" "v1" none) &&
+            !gitRequire.resolvedBy "/c" (gitWith "https://h/g" "v2" (some "sub")) &&
+            ({ gitRequire with source := .git "https://h/g" none (some "sub") } :
+                  Require).resolvedBy
+              "/c" (gitWith "https://h/g" "v2" (some "sub")) &&
+            pathRequire.resolvedBy "/c" (manifestOf [pathEntry "p" "/w/p"]) &&
+            pathRequire.resolvedBy "/w/x"
+              (manifestOf [pathEntry "p" "../q/../p" (inherited := true)]) &&
+            !pathRequire.resolvedBy "/c" (manifestOf [pathEntry "p" "/elsewhere/p"]) &&
+            !pathRequire.resolvedBy "/c" (manifestOf [gitEntry "p" "https://h/p" "abc"]) &&
+            reservoir.resolvedBy "/c" (manifestOf [gitEntry "r" "https://reservoir/r" "abc"]) &&
+            !reservoir.resolvedBy "/c" (manifestOf [pathEntry "r" "/w/r"]) &&
+            ({ name := "r", source := .reservoir "scope" none } : Require).describe "/c" ==
+              "reservoir scope" &&
+            gitRequire.describe "/c" == "git https://h/g at v1" &&
+            ({ name := "p", source := .path "p" } : Require).describe "/c" == "path /c/p") },
+    { name :=
+        "a set where every root require resolves to the user's own is not refused: agents-api after the package that requires it; nor is a require the manifest holds no entry of, which Lake reports itself"
+      run :=
+        let winning :=
+          #[{ name := "default-set", source := .path "/w/packages" }, dispatcher, ownAgents]
+        let manifest :=
+          manifestOf
+            [pathEntry "default-set" "/w/packages", pathEntry "agents-api" "/w/packages/agents-api",
+              pathEntry "dispatcher" "/x/dispatcher", pathEntry "editor-core" "/w/lean"]
+        pure
+          (requireRefusal? "/c" "/w/lean" winning (some manifest)
+                #[("dispatcher", dispatcherManifest)] ==
+              none &&
+            requireRefusal? "/c" "/w/lean" losingOrder (some ownManifest) #[] == none &&
+            lostRequires "/c" winning manifest == #[]) },
+    { name :=
+        "the core is the rule's first case: a manifest that loses both editor-core and agents-api is refused with the core's message"
+      run :=
+        let both :=
+          manifestOf
+            [pathEntry "default-set" "/w/packages", clonedAgents,
+              gitEntry "editor-core" "file:///p" "abc" (some "nightly-1") (some "lean")]
+        pure
+          (requireRefusal? "/c" "/w/lean" losingOrder (some both)
+                #[("dispatcher", dispatcherManifest)] ==
+              coreRefusal? "/c" "/w/lean" (some both) &&
+            (coreRefusal? "/c" "/w/lean" (some both)).isSome &&
+            requireRefusal? "/c" "/w/lean" losingOrder none #[] ==
+              coreRefusal? "/c" "/w/lean" none) },
     { name := "a probe that fails removes the staging directory and publishes nothing"
       run :=
         let facts := lakefileWith #[hello]
