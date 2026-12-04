@@ -47,8 +47,8 @@ passes):
 - **A row that does not apply** (`Transient.infixApplies`,
   `Transient.suffixApplies`) keeps its key bound: the key says
   `<command>: <description> does not apply` and changes nothing, the
-  capture held. Its value stays chosen, and is handed again once the row
-  applies.
+  capture held (pinned by `TransientApiTest.transientApiChecks`). Its value
+  stays chosen, and is handed again once the row applies.
 - **Words for a value** are not drawn, since the fake draws nothing: an
   option is asked with its value, labelled or not, and handed on as
   `--option=<value>`.

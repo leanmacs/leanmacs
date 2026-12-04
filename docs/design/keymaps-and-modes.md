@@ -6633,8 +6633,9 @@ Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
 its labels, placeholders and conditions included, which rows apply and are
 shown and what is handed on, the lookup of an option's words,
 `define` with and without a provider, computing a transient, config's
-replacement dropping the package's provider, and the contract holding of
-the fake and failing where it must), `TransientApiTest.contractChecks` (a
+replacement dropping the package's provider, the contract holding of
+the fake and failing where it must, and the fake's key of a row that does
+not apply saying so and changing nothing), `TransientApiTest.contractChecks` (a
 transient with a provider opening on its computed rows and initial values,
 the key of a row that does not apply running nothing and a suffix handed
 only the arguments of the rows that apply,

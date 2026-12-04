@@ -141,6 +141,38 @@ def conditioningSuffix (key : String) (condition : Option Condition) : Transient
             group.suffixes.map fun suffix =>
               if suffix.key == key then { suffix with condition } else suffix } }
 
+/-- The name of `gatedTransient`. -/
+def gatedName : String :=
+  "gated"
+
+/-- A transient whose rows, but one, apply only while its switch `- g`
+(`--g`) is on, hidden otherwise: the switch `- s` (`--s`), the choice `- c`
+(`--c=`), forced to cycle through `a` and `b`, the option `- o` (`--o=`)
+and the suffix `x`, which runs the contract probe's recorder. -/
+def gatedTransient : Transient :=
+  let gated : Option Condition := some { key := "- g" }
+  { name := gatedName, title := "Gated"
+    groups :=
+      #[{ title := "Gated"
+          infixes :=
+            #[{ key := "- g", description := "G", argument := "--g", kind := .switch },
+              { key := "- s", description := "S", argument := "--s", kind := .switch
+                condition := gated },
+              { key := "- c", description := "C", argument := "--c=", kind := .choice
+                candidates := #["a", "b"], pick := .cycle, condition := gated },
+              { key := "- o", description := "O", argument := "--o=", kind := .option
+                condition := gated }]
+          suffixes :=
+            #[{ key := "x", description := "X", command := recorderName, condition := gated }] }] }
+
+/-- The driver of the fake beside the contract probe and a package that
+defines `gatedTransient`, `C-t` opening it, once the keys `text` are
+pressed, every job settled. -/
+def gatedOnFake (text : String) : Option TestDriver :=
+  let gating : Package := { name := "gating", setup := define gatedTransient }
+  (hostedDriver #[fake, probe, gating] [("C-t", invoke gatedName)]).map fun driver =>
+    hostedSettled (fedTo driver (presses text)).1
+
 /-- A provider that ignores the state: it adds a group holding the suffix
 `y` and opens with the option `--o=` set to `i`. -/
 def addingProvider : Provider :=
@@ -458,6 +490,23 @@ def transientApiChecks : List (String × Bool) :=
           ran.loop.state.capture == none
       | none => false),
     ("the fake keeps the contract: every check of it holds", keeps fake),
+    ("the fake's key of a row that does not apply says so as its command and changes nothing: a switch's, a cycling choice's, an option's and a suffix's, the transient open and its values as they were, the keys still captured and no prompt open; once the row applies, the same keys toggle, cycle and run",
+      let opened? (driver : TestDriver) : Option Opened :=
+        driver.loop.state.workspaces.getUnscoped fakeStore
+      match gatedOnFake "C-t", gatedOnFake "C-t - s", gatedOnFake "C-t - c", gatedOnFake "C-t - o",
+        gatedOnFake "C-t x", gatedOnFake "C-t - g - s - c x" with
+      | some opened, some toggled, some cycled, some asked, some ran, some applied =>
+        (opened? opened).map (·.chosen) == some {} &&
+          toggled.loop.state.echo == s!"{fakeToggleName}: S does not apply" &&
+          cycled.loop.state.echo == s!"{fakeCycleName}: C does not apply" &&
+          asked.loop.state.echo == s!"{fakeAskName}: O does not apply" &&
+          ran.loop.state.echo == s!"{fakeRunName}: X does not apply" &&
+          [toggled, cycled, asked, ran].all
+            (fun driver =>
+              opened? driver == opened? opened && captured driver &&
+                driver.loop.state.prompt.isNone) &&
+          applied.loop.state.echo == "recorded [--g, --s, --c=a] in 0"
+      | _, _, _, _, _, _ => false),
     ("a package that registers nothing fails the contract, with the check for transient-open false",
       let missing : Package := { name := "missing", setup := pure () }
       !keeps missing &&
