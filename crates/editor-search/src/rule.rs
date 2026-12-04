@@ -627,6 +627,18 @@ mod tests {
     }
 
     #[test]
+    fn a_rows_last_character_is_a_whole_character_however_many_bytes_it_takes() {
+        // Vim 9.1's answers. `2..3` starts at the end of `é`'s row, so it
+        // counts as starting on `é`, at 0, not at 1.
+        assert_eq!(forward(r"\n", "é\nb\nc\n", 0), found(4, 5));
+        // From `a` the match at the row's end starts after the offset. From
+        // `漢`, the row's last character, it is passed over and wrapped to:
+        // the wrap reaches one character past the offset, three bytes.
+        assert_eq!(forward(r"\n", "ab漢\n", 0), found(5, 6));
+        assert_eq!(forward(r"\n", "ab漢\n", 2), wrapped(5, 6));
+    }
+
+    #[test]
     fn a_line_feed_after_a_match_that_ends_its_row_is_no_search_match() {
         // `b` ends the row's walk at its end, so the line feed after it is
         // a match in a range but never a search's.

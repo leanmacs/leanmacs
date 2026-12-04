@@ -1243,6 +1243,13 @@ mod tests {
         (r"\n", "a\nb\nc\n", false, 2, (1, 2, false)),
         (r"\n", "a\nb\nc\n", false, 0, (5, 6, true)),
         (r"\n", "ab\n", true, 1, (2, 3, true)),
+        // A row's last character may take several bytes.
+        (r"\n", "é\nb\nc\n", true, 0, (4, 5, false)),
+        (r"\n", "ab漢\n", true, 0, (5, 6, false)),
+        (r"\n", "ab漢\n", true, 2, (5, 6, true)),
+        (r"$", "aé", true, 0, (3, 3, false)),
+        (r"$", "aé", true, 1, (3, 3, true)),
+        (r"$", "é\ncd", true, 0, (5, 5, false)),
         (r"b\na", "ab\nab\nab", true, 0, (1, 4, false)),
         (r"b\na", "ab\nab\nab", true, 1, (4, 7, false)),
         (r"b\na", "ab\nab\nab", true, 4, (1, 4, true)),

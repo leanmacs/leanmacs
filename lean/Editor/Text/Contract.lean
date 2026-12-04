@@ -2218,7 +2218,9 @@ def searchAnswers : List (String × String × Bool × Nat × Searched) :=
     ("a\nb\nc\n", "\\n", true, 2, .found 5 6 false), ("a\nb\nc\n", "\\n", true, 4, .found 1 2 true),
     ("a\nb\nc\n", "\\n", false, 2, .found 1 2 false),
     ("a\nb\nc\n", "\\n", false, 0, .found 5 6 true), ("ab\n", "\\n", true, 1, .found 2 3 true),
-    ("ab\nab\nab", "b\\na", true, 0, .found 1 4 false),
+    -- A row's last character may take several bytes.
+    ("é\nb\nc\n", "\\n", true, 0, .found 4 5 false), ("ab漢\n", "\\n", true, 0, .found 5 6 false),
+    ("ab漢\n", "\\n", true, 2, .found 5 6 true), ("ab\nab\nab", "b\\na", true, 0, .found 1 4 false),
     ("ab\nab\nab", "b\\na", true, 1, .found 4 7 false),
     ("ab\nab\nab", "b\\na", true, 4, .found 1 4 true),
     ("ab\nab\nab", "b\\na", false, 3, .found 1 4 false),
