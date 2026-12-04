@@ -123,6 +123,9 @@ structure Header where
   modes : Array Mode := #[]
   /-- The usage the session reports, once it reports any. -/
   usage : Option Usage := none
+  /-- What a package started the session to work on, if it did
+  (`AgentRecord.item`): a view shows its label, never its reference. -/
+  item : Option SessionItem := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- What the reader hands a tool call's field (the module docs, "A tool

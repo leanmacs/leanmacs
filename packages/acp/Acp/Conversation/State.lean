@@ -46,7 +46,7 @@ A conversation is kept in an unscoped store (`Acp.Conversation.store`,
 items' fields are written with `agents-api`'s argument encoding
 (`AgentsApi/Arguments.lean`), each argument a leaf of the tree. A tree
 written before a field was added reads as the field's default
-(`replaying` false, `whole` and `settings` empty), and the `unfolded` field of a tree
+(`replaying` false, `whole` and `settings` empty, no `item`), and the `unfolded` field of a tree
 written before folds were the core's is ignored.
 -/
 
@@ -127,6 +127,10 @@ structure Conversation where
   /-- Whether a loaded session's history is being replayed: from its open
   by a load until the next prompt. -/
   replaying : Bool := false
+  /-- What a package started the session to work on, if it did: from the
+  start request, or from the agent table's record on a resume. It never
+  changes. -/
+  item : Option SessionItem := none
   deriving DecidableEq, Repr
 
 namespace Conversation
@@ -142,7 +146,8 @@ def root (conversation : Conversation) : String :=
 /-- Its header, as a view shows it. -/
 def header (conversation : Conversation) : Header :=
   { agent := conversation.agent, root := conversation.root, title := conversation.title
-    mode := conversation.mode, modes := conversation.modes, usage := conversation.usage }
+    mode := conversation.mode, modes := conversation.modes, usage := conversation.usage
+    item := conversation.item }
 
 /-- `conversation` with `item` added last. -/
 def push (conversation : Conversation) (item : Item) : Conversation :=
@@ -435,7 +440,8 @@ def encode (conversation : Conversation) : Value :=
       ("items", .list (conversation.items.toList.map fun item => leaves (itemArguments item))),
       ("whole", .list (conversation.whole.toList.map .str)),
       ("turn", optional .nat conversation.turn), ("awaiting", .bool conversation.awaiting),
-      ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying)]
+      ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying),
+      ("item", optional AgentRecord.encodeItem conversation.item)]
 
 /-- A natural number's tree. -/
 def nat? : Value → Option Nat
@@ -504,9 +510,11 @@ def decode : Value → Option Conversation
         some value
       | _ =>
         none
+    -- A tree written before the field was added holds none: no item.
+    let item ← optional? AgentRecord.decodeItem? (field fields "item")
     return {
         number, agent, location, buffer, session, sessionId, mode, modes, settings, title, usage,
-        items, whole, turn, awaiting, ended, replaying }
+        items, whole, turn, awaiting, ended, replaying, item }
   | _ => none
 
 end Conversation

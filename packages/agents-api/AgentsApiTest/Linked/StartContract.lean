@@ -1,3 +1,4 @@
+import AgentsApi.Sessions
 import AgentsApi.Start
 import AgentsApiTest.Check
 import AgentsApiTest.Fake
@@ -28,7 +29,10 @@ workspace at `/work/example`), the implementation's packages, and a caller
 package of the contract's own (`callerPackage`), which registers the
 agents `contract-agent` and `contract-unstartable` at `AgentsApi.Agent` and
 the command `contract-start`, which asks for the check's request with
-`AgentsApi.start` and keeps whether it ran. Its service `agents` is
+`AgentsApi.start` and keeps whether it ran, and the command
+`contract-item-sessions`, which says the sessions
+`AgentsApi.sessionsWithItem` finds for `contractItem`'s reference and how
+many it finds for another. Its service `agents` is
 `agents-api`'s fake (`AgentsApiTest.Fake`) over `Fake.conversation`, whose
 prompt ends its turn; its process fake runs `contract-agent`'s child,
 paused for ever, and refuses any other.
@@ -38,8 +42,9 @@ paused for ever, and refuses any other.
    before any fake steps, the service has been asked nothing; stepped to
    rest, it was asked to open a session in `/work/example`, and then sent
    the prompt `ask`, to that session; once the turn has ended, the orders
-   it was sent are exactly that prompt; and `AgentsApi.start` answered that
-   it ran.
+   it was sent are exactly that prompt; `AgentsApi.start` answered that
+   it ran; and the request, which names no item, left no session that
+   `AgentsApi.sessionsWithItem` finds for `contractItem`'s reference.
 2. A start request for a root no workspace of the project is at, and one
    from a buffer with no workspace, are refused with `agent-start`'s words
    (`StartRefusal.noWorkspaceAt`, `StartRefusal.noWorkspace`): the service
@@ -50,6 +55,11 @@ paused for ever, and refuses any other.
    nothing is asked, no child starts.
 5. A start request whose agent's child cannot start, its program refused by
    the process fake, sends the service no order.
+6. A start request naming an item (`contractItem`), stepped to rest,
+   leaves exactly one session that `AgentsApi.sessionsWithItem` finds for
+   the item's reference: `contract-agent`'s, in `/work/example`, with the
+   item's label; and none for another reference. The implementation keeps
+   the item in the session's record of the agent table.
 
 What happens with no implementation registered at all, `agent-start: no
 such command`, is `AgentsApi.start`'s own, not an implementation's: the
@@ -97,6 +107,19 @@ sent `firstPrompt`. -/
 def startRequest : Start :=
   { root := startRoot, prompt := firstPrompt, agent := contractAgent.name }
 
+/-- The item the contract's request names in property 6. -/
+def contractItem : SessionItem :=
+  { reference := "rdm:task/contract", label := "Contract task" }
+
+/-- A reference no request names. -/
+def otherReference : String :=
+  "rdm:task/other"
+
+/-- The name of the caller's command that says the sessions of
+`contractItem`: `sessions: [<agent> <root> <label>, …]; other: <n>`. -/
+def callerItemSessions : String :=
+  "contract-item-sessions"
+
 /-- The name of the caller's command that asks for its request. -/
 def callerStart : String :=
   "contract-start"
@@ -131,7 +154,16 @@ def callerPackage (request : Start) : Package :=
           Workspace.setUnscoped answerStore (held.push answered)
       commandWith callerAnswers fun _ => do
           let held := (← editorState).workspaces.getUnscoped answerStore
-          message s!"answers: {held.toList}" }
+          message s!"answers: {held.toList}"
+      commandWith callerItemSessions fun _ => do
+          let found ← AgentsApi.sessionsWithItem contractItem.reference
+          let other ← AgentsApi.sessionsWithItem otherReference
+          let said :=
+            found.toList.map fun record =>
+              let root := (record.location.root?.map (·.toString)).getD "?"
+              let label := (record.item.map (·.label)).getD "?"
+              s!"{record.agent} {root} {label}"
+          message s!"sessions: {said}; other: {other.size}" }
 
 /-- The file fake's model: `/work/example` holding an empty
 `lakefile.lean`. -/
@@ -193,6 +225,11 @@ def askedStart (session : Session) : IO String := do
   session.step
   session.echo
 
+/-- The sessions of `contractItem`, as `contract-item-sessions` says them. -/
+def itemSessionsOf (session : Session) : IO String := do
+  session.ask [.run callerItemSessions]
+  session.echo
+
 /-- What the caller's command was answered, as `contract-answers` says it. -/
 def answersOf (session : Session) : IO String := do
   session.ask [.run callerAnswers]
@@ -248,11 +285,13 @@ def startContractChecks (context : HostContext) (implementation : Array Package)
           let orders ← ordersSent fake
           let children ← childrenStarted fakes
           let answers ← answersOf session
+          let sessions ← itemSessionsOf session
           saw
               (early.isEmpty && after && ended && orders == #[.prompt firstPrompt] &&
                 children == #[contractAgent.command startRoot] &&
-                holdsText answers "answers: [true]")
-              s!"early {repr early}; requests {repr requests}; orders {repr orders}; children {repr children}; answers {answers}" },
+                holdsText answers "answers: [true]" &&
+                holdsText sessions "sessions: []; other: 0")
+              s!"early {repr early}; requests {repr requests}; orders {repr orders}; children {repr children}; answers {answers}; sessions {sessions}" },
     refusedCheck context implementation
       "start contract 2: a start request for a root no workspace of the project is at is refused with agent-start's words, and nothing starts"
       { startRequest with root := "/work/nowhere" }
@@ -274,6 +313,18 @@ def startContractChecks (context : HostContext) (implementation : Array Package)
           inWorkspace session
           discard <| askedStart session
           let orders ← ordersSent fake
-          saw orders.isEmpty s!"orders {repr orders}" }]
+          saw orders.isEmpty s!"orders {repr orders}" },
+    { name :=
+        "start contract 6: a start request naming an item leaves one session found by the item's reference, with its agent, root and label, and none for another reference"
+      run :=
+        withStartStage context implementation { startRequest with item := some contractItem }
+          fun session _ _ => do
+          inWorkspace session
+          discard <| askedStart session
+          let sessions ← itemSessionsOf session
+          saw
+              (holdsText sessions
+                "sessions: [contract-agent /work/example Contract task]; other: 0")
+              s!"sessions {sessions}" }]
 
 end AgentsApiTest.Linked

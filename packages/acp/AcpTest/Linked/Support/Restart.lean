@@ -11,7 +11,8 @@ package may not import, so written here: each host is `withConversation`'s
 stage with the state directory `/state`, its session and journals
 directories, the session journal the recording fake
 (`Stage.recordingJournal`) and the core's stand-in of the `restore`
-package (`Editor.Test.Restore.package`) among the extra packages; at its
+package (`Editor.Test.Restore.package`), then the check's own, among the
+extra packages; at its
 end the file fake's model is written back, so the next host over it
 starts from what this one left, as a restart does. `stepIndexed` steps a
 host until it has written the session index.
@@ -39,13 +40,14 @@ def stateModel (model : FileModel) : FileModel :=
 `withConversation`'s, whose fake files hold what `model` holds and the
 state directory, whose session journal is the recording fake, and with the
 restore package's stand-in; once it has ended, `model` holds what its fake
-files held then (the module docs). -/
+files held then (the module docs). `extra` are the check's own packages. -/
 def withStateHost (context : HostContext) (packages : Array Package) (script : Fake.Script)
-    (model : IO.Ref FileModel) (check : Session → Fake → Stage.Fakes → IO Bool) : IO Bool := do
+    (model : IO.Ref FileModel) (check : Session → Fake → Stage.Fakes → IO Bool)
+    (extra : Array Package := #[]) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages #[Editor.Test.Restore.package] }
+        { packages := stagePackages packages (#[Editor.Test.Restore.package] ++ extra) }
   let stage ←
     stage.stepped (stateModel (← model.get)) { streams := #[agentChild] } (packageFakes :=
         #[fake.packageFake])

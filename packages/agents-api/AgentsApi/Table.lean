@@ -54,6 +54,17 @@ stop.
   waiting or working is marked unread, and one with no ending says the
   editor restarted.
 
+- **A session's item** (`AgentRecord.item`, a `SessionItem`) is what a
+  package started it to work on: an opaque reference, such as an `rdm:`
+  ref, and a label. It is set once, from the start request
+  (`AgentsApi.Start.item`), when the record is added; no `Change` alters
+  it, and a restart keeps it. The reference is never parsed: it is only
+  compared, exactly (`Table.withItem`), and the label only shown, whole.
+
+The store is at version 2. Version 1 had no item; its records migrate as
+having none (`Table.migrateFirst`), so a table kept by an older build
+survives the upgrade.
+
 `acp` (packages/acp/) feeds the table, keeps it in the project's store,
 registers its codec, lists it and resumes a session on its first visit.
 -/
@@ -107,6 +118,15 @@ inductive Activity where
   | unknown
   deriving DecidableEq, Repr, Inhabited
 
+/-- What a package started a session to work on (the module docs): an
+opaque reference, never parsed, and a label to show. -/
+structure SessionItem where
+  /-- The item's reference, such as an `rdm:` ref: only ever compared. -/
+  reference : String
+  /-- The item's label, shown whole. -/
+  label : String
+  deriving DecidableEq, Repr
+
 /-- One session of the table (the module docs). -/
 structure AgentRecord where
   /-- The id the editor minted for it; it never changes. -/
@@ -144,6 +164,8 @@ structure AgentRecord where
   replaying : Bool := false
   /-- Why its session ended, while none runs. -/
   ended : Option String := none
+  /-- What a package started it to work on, if it did; set once. -/
+  item : Option SessionItem := none
   deriving DecidableEq, Repr
 
 /-- What happens to a session: one of its events, or a step of the
@@ -375,6 +397,18 @@ def decodeWork? : Value → Option WorkItem
   | .list [.str id, .str title, .str kind] => some { id, title, kind }
   | _ => none
 
+/-- A session's item as a tree: a record of its reference and label. -/
+def encodeItem (item : SessionItem) : Value :=
+  .record [("reference", .str item.reference), ("label", .str item.label)]
+
+/-- The session's item a tree is (`encodeItem`). -/
+def decodeItem? : Value → Option SessionItem
+  | .record fields => do
+    let reference ← str? (field fields "reference")
+    let label ← str? (field fields "label")
+    return { reference, label }
+  | _ => none
+
 /-- A record as a tree. -/
 def encode (record : AgentRecord) : Value :=
   .record
@@ -385,7 +419,8 @@ def encode (record : AgentRecord) : Value :=
       ("lastEnded", .nat record.lastEnded), ("unread", .bool record.unread),
       ("work", .list (record.work.toList.map encodeWork)), ("stalled", .bool record.stalled),
       ("heard", .nat record.heard), ("heardAt", optional .nat record.heardAt),
-      ("replaying", .bool record.replaying), ("ended", optional .str record.ended)]
+      ("replaying", .bool record.replaying), ("ended", optional .str record.ended),
+      ("item", optional encodeItem record.item)]
 
 /-- The record a tree is (`encode`), if it is one. -/
 def decode : Value → Option AgentRecord
@@ -409,9 +444,10 @@ def decode : Value → Option AgentRecord
     let heardAt ← optional? nat? (field fields "heardAt")
     let replaying ← bool? (field fields "replaying")
     let ended ← optional? str? (field fields "ended")
+    let item ← optional? decodeItem? (field fields "item")
     return {
         id, agent, source, location, sessionId, title, pending, awaiting, turn, lastEnded, unread,
-        work, stalled, heard, heardAt, replaying, ended }
+        work, stalled, heard, heardAt, replaying, ended, item }
   | _ => none
 
 end AgentRecord
@@ -440,6 +476,24 @@ anywhere is reused. -/
 def mint (ids : Array Nat) : Nat :=
   ids.foldl max 0 + 1
 
+/-- The records of `records` whose item's reference is `reference`,
+exactly, in table order: nothing is normalised, and a record with no item
+never matches. -/
+def withItem (records : Array AgentRecord) (reference : String) : Array AgentRecord :=
+  records.filter fun record => record.item.any (·.reference == reference)
+
+/-- The version-2 tree of a table its version 1 wrote: each record given a
+null `item`, a session that names none. `none` for a tree that is no
+list. -/
+def migrateFirst : Value → Option Value
+  | .list items =>
+    some <|
+      .list <|
+      items.map fun
+        | .record fields => .record (fields ++ [("item", .null)])
+        | other => other
+  | _ => none
+
 /-- What a table keeps across a restart: each record as
 `AgentRecord.afterRestart` keeps it. -/
 def keep (records : Array AgentRecord) : Array AgentRecord :=
@@ -447,13 +501,16 @@ def keep (records : Array AgentRecord) : Array AgentRecord :=
 
 /-- A project's agent table, in its project's store: the cell
 `agents-table`. An implementation that keeps it across a restart registers
-its codec with `keep` (`Table.store.keptAcrossRestart (keep := Table.keep)`). -/
+its codec with `keep` (`Table.store.keptAcrossRestart (keep := Table.keep)`).
+At version 2, which added a session's item; a version-1 tree migrates
+(`migrateFirst`). -/
 def store : Store (Array AgentRecord) :=
-  { name := "agents-table", version := 1, initial := #[]
+  { name := "agents-table", version := 2, initial := #[]
     encode := fun records => .list (records.toList.map AgentRecord.encode)
     decode := fun
       | .list items => items.toArray.mapM AgentRecord.decode
-      | _ => none }
+      | _ => none
+    migrate := fun version tree => if version == 1 then migrateFirst tree else none }
 
 end Table
 

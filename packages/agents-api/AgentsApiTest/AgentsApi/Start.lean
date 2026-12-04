@@ -5,7 +5,8 @@ import AgentsApiTest.Check
 # Model tests: `AgentsApi/Start.lean`
 
 `startRequestChecks`: a start request read back as it was written, with
-the default agent and with another; a truncated list, a list with more
+the default agent, with another and with a session's item; a truncated
+list, every prefix of one with an item among them, a list with more
 after it, and the typed forms of `agent-start` (a root as text, and
 nothing) read as none, so a typed `agent-start` is never a request; a
 request with no agent given names `claude-code`; and each refusal's words,
@@ -25,20 +26,33 @@ def defaultStart : Start :=
 def namedStart : Start :=
   { root := "/work/other", prompt := "ask", agent := "other-agent" }
 
+/-- A start request that names the item the session works on. -/
+def itemStart : Start :=
+  { root := "/work/example", prompt := "Do the task."
+    item := some { reference := "rdm:task/example", label := "Example task" } }
+
 /-- The checks of `AgentsApi/Start.lean`. -/
 def startRequestChecks : List Check :=
-  [{  name := "a start request is read back as it was written, with the default agent and another"
+  [{  name :=
+        "a start request is read back as it was written, with the default agent, another, and a session's item"
       run := do
         let back :=
-          [defaultStart, namedStart].map fun request => Start.ofArguments? request.toArguments
-        saw (back == [some defaultStart, some namedStart]) s!"{repr back}" },
+          [defaultStart, namedStart, itemStart].map fun request =>
+            Start.ofArguments? request.toArguments
+        saw
+            (back == [some defaultStart, some namedStart, some itemStart] &&
+              defaultStart.item.isNone &&
+              namedStart.item.isNone)
+            s!"{repr back}" },
     { name :=
         "a truncated start request, one with more after it, and typed agent-start's arguments read as none"
       run := do
         let written := namedStart.toArguments
         let truncated :=
-          (List.range written.length).all fun count =>
-            (Start.ofArguments? (written.take count)).isNone
+          [namedStart, itemStart].all fun request =>
+            let written := request.toArguments
+            (List.range written.length).all fun count =>
+              (Start.ofArguments? (written.take count)).isNone
         let extra := (Start.ofArguments? (written ++ [.str "more"])).isNone
         let typed :=
           (Start.ofArguments? [.str "/work/example"]).isNone && (Start.ofArguments? []).isNone &&

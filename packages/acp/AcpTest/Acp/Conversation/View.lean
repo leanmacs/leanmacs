@@ -14,7 +14,10 @@ import Editor.RichText
 and its permission requests, pure. Each
 header field (the agent, the root, the title, the mode and the usage) has
 one span of its own named face over exactly its value, before any report
-and after, the header's text byte for byte the four rows it was; a turn's
+and after, the header's text byte for byte the four rows it was, and with
+a session's item its label's row after the title's; a listed session's
+row names its item's label after its workspace, and one with no item is
+as it was; a turn's
 end is one row under the turn-marker face; every face the view draws is in
 the core's vocabulary; a message is exactly the rendered description it is
 handed (agent-chat-interface phase 2's **criterion 1**, acp's half); and a
@@ -140,6 +143,36 @@ def defaultViewChecks : List Check :=
             (text ==
               "claude-code in /work/example\ntitle: Example title\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n")
             text },
+    { name :=
+        "a header with a session's item shows its label in a row of its own after the title's, byte for byte, in no face"
+      run := do
+        let rich :=
+          defaultView.header
+            { fullHeader with
+              item := some { reference := "rdm:task/example", label := "Example task" } }
+        saw
+            (rich.text ==
+                "claude-code in /work/example\ntitle: Example title\nitem: Example task\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n" &&
+              rich.spans.size == 5)
+            rich.text },
+    { name :=
+        "a listed session's row names its item's label after its workspace, and a session with no item is listed as it was"
+      run := do
+        let record : AgentRecord :=
+          { id := 1, agent := "claude-code", location := .local "/work/example"
+            sessionId := some "sess-0001" }
+        let withItem :=
+          Acp.Conversation.listedRow
+            { record with
+              item := some { reference := "rdm:task/example", label := "Example task" } }
+            true
+        let without := Acp.Conversation.listedRow record true
+        saw
+            (withItem ==
+                "1 claude-code 1: idle, nothing in flight — claude-code in /work/example, item Example task, session sess-0001" &&
+              without ==
+                "1 claude-code 1: idle, nothing in flight — claude-code in /work/example, session sess-0001")
+            s!"{withItem}; {without}" },
     { name := "a turn's end is its one row, under one span of the turn-marker face over that row"
       run := do
         let rich := defaultView.turnEnded 1 "end_turn"

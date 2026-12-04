@@ -49,7 +49,10 @@ its name, so this module imports nothing of the crate's binding
   `agent-prompt`'s path (`sendPrompt`), and never before. A blank first
   prompt is refused. The workspace is resolved, and every refusal said, by
   `agents-api` (`AgentsApi.startingWorkspace`, `StartRefusal.describe`),
-  typed or requested, so the words are one function's.
+  typed or requested, so the words are one function's. A request that
+  names an item (`AgentsApi.SessionItem`) has it kept in the session's
+  record and its conversation, whose header shows its label; a typed
+  `agent-start` names none.
 - **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
@@ -260,7 +263,9 @@ config.
 Every session is a record of its project's agent table
 (`AgentsApi/Table.lean`; `Acp/Table.lean`), kept in the project's store
 across a restart. `agent-start` mints its id (`Acp.Table.mint`), which is
-its conversation's number, and adds its record; the commands feed it
+its conversation's number, and adds its record, with the start request's
+item, which nothing changes after; a resume gives its conversation the
+record's item. The commands feed it
 the session's opening, each batch's events, each prompt, its reply, each
 answer taken and each stop, so its attention and activity follow the
 session. A stall watchdog marks a working agent silent past
@@ -686,17 +691,18 @@ def eventsCommand (call : Call) : EditorM Unit := do
 /-! ## The user's commands -/
 
 /-- What `agent-start` was asked by `call`: a start request
-(`AgentsApi.Start`) gives its root, its agent and its first prompt; typed,
-the root the text names, if any, the default agent and no prompt. -/
-def startAsked (call : Call) : Option String × String × Option String :=
+(`AgentsApi.Start`) gives its root, its agent, its first prompt and its
+item; typed, the root the text names, if any, the default agent, no prompt
+and no item. -/
+def startAsked (call : Call) : Option String × String × Option String × Option SessionItem :=
   match Start.ofArguments? call.arguments with
-  | some request => (some request.root, request.agent, some request.prompt)
+  | some request => (some request.root, request.agent, some request.prompt, request.item)
   | none =>
     let named :=
       match call.arguments with
       | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
       | _ => none
-    (named, defaultAgent, none)
+    (named, defaultAgent, none, none)
 
 /-- Displays the new conversation buffer `id` for the command `opener` acting
 on the view `asking` (`BufferId.display`), with the cursor of the view it is
@@ -710,7 +716,7 @@ def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : Editor
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
-  let (root?, name, firstPrompt?) := startAsked call
+  let (root?, name, firstPrompt?, item) := startAsked call
   let workspace ←
     match ← AgentsApi.startingWorkspace call.target root? with
     | .ok workspace =>
@@ -724,8 +730,10 @@ def startCommand (call : Call) : EditorM Unit := do
     return
   let state ← editorState
   let number ← Acp.Table.mint
-  let started : Conversation := { number, agent := agent.name, location := workspace.location }
-  discard <| Acp.Table.add { id := number, agent := agent.name, location := workspace.location }
+  let started : Conversation :=
+    { number, agent := agent.name, location := workspace.location, item }
+  discard <|
+      Acp.Table.add { id := number, agent := agent.name, location := workspace.location, item }
   let started := started.noted s!"starting {agent.name} in {started.root}"
   let some id ←
     makeBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
@@ -987,7 +995,7 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
     return
   let resumed : Conversation :=
     { number := record.id, agent := record.agent, location := record.location
-      sessionId := some sessionId }
+      sessionId := some sessionId, item := record.item }
   let resumed := resumed.noted s!"resuming {record.agent} session {sessionId} in {resumed.root}"
   let id ←
     match buffer? with

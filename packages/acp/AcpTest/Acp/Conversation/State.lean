@@ -12,7 +12,8 @@ phase 3's **criterion 4**, the state half); the agent's settings, kept
 from the open and replaced whole by each settings event; and its tree,
 read back as it was written, and a tree written before the calls shown
 whole were kept, holding the old fold field, or before the settings were
-kept, read with none. The test driver's root,
+kept, read with none; a conversation with a session's item read back with
+it, and a tree written before the item was kept read with none. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -186,7 +187,8 @@ def stateChecks : List Check :=
                 .turnEnded 1 "end_turn", .note "session stopped",
                 .userMessage (some "msg-u1") "Read notes.txt.", .userMessage none ""]
             whole := #["call-edit-1"], turn := some 2, awaiting := true
-            ended := some "stopped", replaying := true }
+            ended := some "stopped", replaying := true
+            item := some { reference := "rdm:task/example", label := "Example task" } }
         let bare : Acp.Conversation := { number := 2, agent := "other", location := .local "/" }
         saw
             (Acp.Conversation.decode full.encode == some full &&
@@ -218,6 +220,19 @@ def stateChecks : List Check :=
           | .record fields => Editor.Value.record (fields.filter (·.1 != "settings"))
           | tree => tree
         saw (Acp.Conversation.decode older == some { held with settings := #[] })
+            s!"{repr (Acp.Conversation.decode older)}" },
+    { name :=
+        "a tree written before the item field decodes with no item and every other field as it was"
+      run := do
+        let held : Acp.Conversation :=
+          { example1 with
+            title := some "Example title"
+            item := some { reference := "rdm:task/example", label := "Example task" } }
+        let older :=
+          match held.encode with
+          | .record fields => Editor.Value.record (fields.filter (·.1 != "item"))
+          | tree => tree
+        saw (Acp.Conversation.decode older == some { held with item := none })
             s!"{repr (Acp.Conversation.decode older)}" }]
 
 end AcpTest

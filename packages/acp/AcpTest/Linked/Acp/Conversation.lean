@@ -205,7 +205,9 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   (`starterPackage`), the first prompt shown after the opening, labelled
   with turn 1 by the reply, the agent table's record working, and a typed
   `agent-prompt` refused while that turn is in flight, the one prompt the
-  only order sent.
+  only order sent. A start request naming a session's item (phase 3) shows
+  its label in the conversation's header, in the row after the title's,
+  and in the session's row of `agent-list`.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -2536,13 +2538,34 @@ session of the default agent in `root` whose first prompt is `promptText`. -/
 def startRequestName : String :=
   "test-start-request"
 
-/-- A package of the check's own that registers `startRequestName`: a
-package asking for a session as any consumer of `agents-api` does. -/
-def starterPackage : Package :=
+/-- The name of the check's command that says the sessions
+`AgentsApi.sessionsWithItem` finds for the reference it is given:
+`sessions: [<id> <label>, …]`. -/
+def itemSessionsName : String :=
+  "test-item-sessions"
+
+/-- The item a check's start request names. -/
+def startedItem : SessionItem :=
+  { reference := "rdm:task/example", label := "Example task" }
+
+/-- A package of the check's own that registers `startRequestName`, which
+asks for `request`: a package asking for a session as any consumer of
+`agents-api` does; and `itemSessionsName`, an ex command that takes the
+reference as its text, which finds sessions as one does. -/
+def starterPackage (request : Start := { root, prompt := promptText }) : Package :=
   { name := "test-starter"
-    setup :=
-      commandWith startRequestName fun call =>
-        discard <| AgentsApi.start call.target { root, prompt := promptText } }
+    setup := do
+      commandWith startRequestName fun call => discard <| AgentsApi.start call.target request
+      commandWith itemSessionsName fun call => do
+          let reference :=
+            match call.arguments with
+            | .str text :: _ => text.trimAscii.toString
+            | _ => ""
+          let found ← AgentsApi.sessionsWithItem reference
+          let said :=
+            found.toList.map fun record => s!"{record.id} {(record.item.map (·.label)).getD "?"}"
+          message s!"sessions: {said}"
+      exCommand itemSessionsName itemSessionsName (takes := .text) }
 
 /-- An agent whose prompt gives a chunk and leaves its turn in flight, with
 no permission request, so the agent works on it. -/
@@ -2594,7 +2617,29 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
                 (after && says probed "turn (some 1)" && says table "working" &&
                   says second "agent-prompt: a turn is in flight" &&
                   orders == #[.prompt promptText])
-                s!"early {early}; lines {lines}; probe {probed}; table {table}; second {second}; orders {repr orders}" }]
+                s!"early {early}; lines {lines}; probe {probed}; table {table}; second {second}; orders {repr orders}" },
+      { name :=
+          "a start request naming a session's item shows its label in the conversation's header, after the title's row, and in the session's row of agent-list"
+        run :=
+          withConversation context packages workingAgent (extra :=
+            #[starterPackage { root, prompt := promptText, item := some startedItem }])
+            fun session _ _ => do
+            session.ask [.reload]
+            session.ask [.open opened]
+            session.step
+            session.ask [.run startRequestName]
+            session.step
+            let lines ← conversationLines session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            let rows ← bufferLines session "agents of "
+            unless ← stopped session do
+              return false
+            saw
+                (lines[1]? == some "title: (untitled)" && lines[2]? == some "item: Example task" &&
+                  rows.any fun row =>
+                    says row "— claude-code in /work/example, item Example task, session sess-0001")
+                s!"lines {lines}; rows {rows}" }]
 
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/

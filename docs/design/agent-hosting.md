@@ -1038,8 +1038,9 @@ sessions in one read-only buffer, `*agents: <project>*`, in the mode
 idle), then id (`Acp/Table/List.lean`). Each row is the view's `listed`
 field (`ConversationView.listed`), by default
 `<id> <name>: <attention>, <activity> — <agent> in <root>`, then
-`, session <id>`, and `, not running; ended: <reason>` when no session of
-its id runs. Its text is derived on every redraw: after each table change
+`, item <label>` when a package started the session on an item ("A
+package's item on a session, as built", below), `, session <id>`, and
+`, not running; ended: <reason>` when no session of its id runs. Its text is derived on every redraw: after each table change
 and each conversation update.
 
 **Resume: `session/load`, never `session/resume`.** The phase asks for the
@@ -1141,9 +1142,64 @@ importing `acp`.
   alone (`AgentsApiTest/Linked/AgentsApi/Start.lean`), on a stage with no
   implementation: the contract's stage always holds one.
 
-An item ref and a label join the request in phase 3, as further defaulted
-fields of `Start` appended to its arguments; "Dispatch through rdm" is the
-start request plus that item.
+### A package's item on a session, as built (agents-for-packages phase 3)
+
+A start request may name what the session works on, and the session's
+record keeps it, so a package can show and find the sessions of one of its
+items.
+
+- **The item is opaque.** `AgentsApi.SessionItem`
+  (`packages/agents-api/AgentsApi/Table.lean`) is a reference, such as an
+  `rdm:` ref, and a label. Nothing parses, normalises or validates the
+  reference: it is only compared, exactly, and stored. The label is only
+  shown, whole. A request may name any item; none is refused.
+- **In the request**: `Start.item`, none by default
+  (`AgentsApi/Start.lean`). Its arguments end with the item as an optional:
+  `false`, or `true`, the reference and the label. The arguments are never
+  persisted, so the shape before the item needs no reading.
+- **In the record**: `AgentRecord.item`. `acp`'s `agent-start` writes it
+  when it adds the record, and nothing else changes it: every `Change`,
+  `quiet`, `fresh` and `afterRestart` keep it, so it survives a restart.
+  The conversation holds a copy (`Conversation.item`), from the request,
+  or from the record on a resume; its unscoped store gained the field,
+  read as none when missing, at the same version, since it is never kept.
+- **The store is at version 2.** Version 1 had no item. Its `migrate`
+  rewrites a version-1 tree as version 2, each record's `item` null
+  (`Table.migrateFirst`), as `VersionControl.reviewStore` migrates its
+  first version; the restore applies it to the kept index, so a table kept
+  by an older build survives the upgrade.
+- **Finding the sessions of an item**: `Table.withItem` keeps the records
+  whose item's reference equals the one given; a record with no item never
+  matches. `AgentsApi.sessionsWithItem` (`AgentsApi/Sessions.lean`) runs it
+  over every project's table, since an item may be worked on in any
+  project the editor holds, each project's records in table order. An rdm
+  detail buffer lists its item's sessions with it.
+- **What the user sees**: the listed row gains `, item <label>` after
+  `— <agent> in <root>`, and the conversation's header a row
+  `item: <label>` after its title's, in no face of its own (`Header.item`;
+  `Acp/Conversation/View.lean`). A session with no item looks as it did.
+  The item never changes, so the header's row count never changes after
+  its first write, and the incremental redraw is unchanged.
+- **Nothing crosses to Rust**: the session job's arguments, the service's
+  requests and acp's C interface are unchanged.
+- **Tests**: the item through the codec and across a restart, kept by
+  every `Change`, a hand-written version-1 tree migrated with no item, and
+  `withItem`'s exact comparison, in `agents-api-test`
+  (`AgentsApiTest/AgentsApi/Table.lean`); the request read back with an
+  item and every prefix of it refused (`AgentsApiTest/AgentsApi/Start.lean`).
+  The start contract's property 6: a request naming an item leaves exactly
+  one session `sessionsWithItem` finds for its reference, with its agent,
+  root and label, and none for another; property 1 also finds none for a
+  request with no item. The start fake records each session it starts in
+  the project's agent table, as an implementation does, so the contract
+  holds of it. In `acp-test`, the header's item row byte for byte and the
+  listed row, and the conversation's tree with and without the field
+  (`AcpTest/Acp/Conversation/View.lean`, `State.lean`). On the stepped
+  host (`AcpTest/Linked/Acp/Conversation.lean`, `Table.lean`): a request's
+  item in the header and in `agent-list`; across a restart over the
+  journal's recording fake, the list's row with the item and
+  `sessionsWithItem` finding the session by its reference alone; and a
+  resumed session's header showing the item.
 
 ### The agent's settings, as kept (agent-model-control phase 1)
 
@@ -1634,8 +1690,9 @@ dropped updates when two sessions shared a directory.
 
 **Other fields:** the source (which front end), the workspace root (one
 canonical path, set once), where the workspace is (a local worktree, or a
-remote and branch), and the plan item being worked on if there is one (set once dispatch is
-built, in the roadmap after rdm:roadmap/acp-agents).
+remote and branch), and the item being worked on if there is one: a
+package's opaque reference and label, set once by a start request ("A
+package's item on a session, as built", above).
 
 ## Permissions
 
@@ -1716,10 +1773,12 @@ executes. "Run this phase" is therefore: start an agent session in the right
 worktree with a prompt that invokes the skill, and record the plan item in
 the agent table. See review-and-navigation.md for the rdm client.
 
-The first half is built: a package starts a session in a given root with a
-first prompt through `agents-api`'s start request ("Starting a session
-from a package, as built", above). Recording the plan item on the session
-is agents-for-packages phase 3.
+Both halves are built in the editor: a package starts a session in a given
+root with a first prompt through `agents-api`'s start request, which
+records the item on the session ("Starting a session from a package, as
+built" and "A package's item on a session, as built", above), and
+`agent-list` shows it and `AgentsApi.sessionsWithItem` finds it. What
+remains is the rdm package itself (rdm's leanmacs-package roadmap).
 
 Status: not built by rdm:roadmap/acp-agents. Dispatching rdm phases and
 tasks from the editor is the roadmap after rdm:roadmap/acp-agents.

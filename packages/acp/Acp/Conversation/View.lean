@@ -31,7 +31,8 @@ no part in a buffer's editable tail, and the region's marker
 at the region. The lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
-  before the agent sets one), `mode: <name> (<id>)`, the id alone when no
+  before the agent sets one), `item: <label>` when a package started the
+  session on an item, `mode: <name> (<id>)`, the id alone when no
   offered mode names it and `-` before the agent reports one, and
   `usage: <used> of <size>`, with `, <amount> <currency>` when the agent
   says what it cost, `-` before it reports any.
@@ -89,7 +90,8 @@ at the region. The lines are:
   `<id> <name>: <attention>, <activity> — <agent> in <root>`, the
   attention `waiting`, `finished, unread`, `working` or `idle`, the
   activity `nothing in flight`, `<k> in flight (<title>, …)` or `activity
-  unknown`; then `, session <id>` once it has one, and, when no session of
+  unknown`; then `, item <label>` when a package started it on an item,
+  `, session <id>` once it has one, and, when no session of
   its id runs, `, not running` and `; ended: <reason>` when it ended.
 - **A user's message** replayed from a loaded session's history is shown
   as a prompt is.
@@ -374,19 +376,22 @@ def activityWords : Activity → String
 def listedRow (record : AgentRecord) (running : Bool) : String :=
   let root := ((record.location.root?).map (·.toString)).getD record.location.describe
   let session := (record.sessionId.map fun id => s!", session {id}").getD ""
+  let item := (record.item.map fun item => s!", item {item.label}").getD ""
   let stopped :=
     if running then ""
     else ", not running" ++ (record.ended.map fun reason => s!"; ended: {reason}").getD ""
-  s!"{record.id} {record.name}: {attentionWords record.attention}, {activityWords record.activity} — {record.agent} in {root}{session}{stopped}"
+  s!"{record.id} {record.name}: {attentionWords record.attention}, {activityWords record.activity} — {record.agent} in {root}{item}{session}{stopped}"
 
 /-- How `acp` shows a conversation (the module docs). -/
 def defaultView : ConversationView where
   name := ConversationView.defaultName
   header header :=
-    #[row #[faced agentFace header.agent, plain " in ", faced rootFace header.root],
-          row #[plain "title: ", faced titleFace (header.title.getD "(untitled)")],
-          row #[plain "mode: ", faced modeFace (modeText header)],
-          row #[plain "usage: ", faced usageFace (usageText header)]].foldl
+    let item := (header.item.map fun item => #[row #[plain s!"item: {item.label}"]]).getD #[]
+    (#[row #[faced agentFace header.agent, plain " in ", faced rootFace header.root],
+            row #[plain "title: ", faced titleFace (header.title.getD "(untitled)")]] ++
+          item ++
+          #[row #[plain "mode: ", faced modeFace (modeText header)],
+            row #[plain "usage: ", faced usageFace (usageText header)]]).foldl
       RichText.append {}
   prompt _ rendered := (plain "> ").append rendered
   message _ rendered := rendered

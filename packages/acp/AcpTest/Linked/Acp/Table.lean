@@ -25,7 +25,10 @@ rest.
   (`AcpTest/Linked/Support/Restart.lean`), the table's records are read
   back from the project's store, every session's identity and workspace,
   and nothing is resumed; an agent started then is minted an id past the
-  kept records', so none is overwritten.
+  kept records', so none is overwritten. A session started by a request
+  naming an item (agents-for-packages phase 3) keeps it across the
+  restart: the list shows its label, and `AgentsApi.sessionsWithItem`
+  finds it by its reference alone.
 - **AC5**: a session from before a restart is resumed by `session/load`
   when it is first visited, with its history shown; a second visit loads
   nothing, and the resumed session is live: working while its new
@@ -34,7 +37,8 @@ rest.
   ends with an empty editable input region after its marker, as a started
   one does (agent-chat-interface phase 7's criterion 1, on resume), the
   view's cursor at the region's start (phase 9, `agent-start`'s placement
-  on resume).
+  on resume). A session started on an item shows the item's label in its
+  header once resumed.
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
@@ -255,6 +259,24 @@ def beforeRestart (context : HostContext) (packages : Array Package) (model : IO
         return false
     stepIndexed session
 
+/-- Host 1 of a restart whose session a start request asked for, naming
+`startedItem`: restores nothing, opens the lakefile, asks for a session
+prompted `done` (whose turn ends with the title `Example title`), and writes
+the session index. -/
+def beforeItemRestart (context : HostContext) (packages : Array Package)
+    (model : IO.Ref FileModel) : IO Bool :=
+  withStateHost context packages Fake.table model (extra :=
+    #[starterPackage { root, prompt := "done", item := some startedItem }]) fun session _ _ => do
+    session.send (.restore none)
+    session.step
+    session.ask [.reload]
+    session.ask [.open opened]
+    session.step
+    session.ask [.run startRequestName]
+    session.step
+    settledAfter session
+    stepIndexed session
+
 /-- Host 2 of a restart: restores the index, steps to rest and opens the
 lakefile. -/
 def restored (session : Session) : IO Unit := do
@@ -315,7 +337,27 @@ def restartChecks (context : HostContext) (packages : Array Package) : List Chec
                       [keptFirst,
                         "2|sess-0001|claude-code 2|claude-code|/work/example|idle|nothing|-"] &&
                   says store "store: [2]")
-                s!"table {table}; store {store}" }]
+                s!"table {table}; store {store}" },
+    { name :=
+        "a session started on an item keeps it across a restart: the list shows its label, and the sessions of its reference, and of no other, are found"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeItemRestart context packages model do
+          return false
+        withStateHost context packages Fake.table model (extra := #[starterPackage])
+            fun session _ _ => do
+            restored session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            let rows ← listLines session
+            let found ← echoAfter session s!"{itemSessionsName} {startedItem.reference}"
+            let other ← echoAfter session s!"{itemSessionsName} rdm:task/other"
+            saw
+                (rows.contains
+                    "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, item Example task, session sess-0001, not running; ended: the editor restarted" &&
+                  says found "sessions: [1 Example task]" &&
+                  says other "sessions: []")
+                s!"rows {rows}; found {found}; other {other}" }]
 
 /-- The conversation's lines of the resumed session: its note and its
 replayed history, in order. -/
@@ -327,6 +369,20 @@ def resumedLines : Array String :=
 /-- The checks of resume (AC5) and its refusal. -/
 def resumeChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
+        "a session started on an item, resumed after a restart, shows the item's label in its header after its title's row"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeItemRestart context packages model do
+          return false
+        withStateHost context packages Fake.resumable model fun session _ _ => do
+            restored session
+            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
+              return false
+            settledAfter session
+            let lines ← conversationLines session
+            saw (lines[1]? == some "title: Example title" && lines[2]? == some "item: Example task")
+                s!"lines {lines}" },
+    { name :=
         "AC5: a session from before a restart is resumed by session/load when it is first visited, with its history shown, over agents-api's fake; a second visit loads nothing, and the resumed session is live"
       run := do
         let model ← IO.mkRef files

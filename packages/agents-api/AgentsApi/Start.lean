@@ -1,4 +1,5 @@
 import AgentsApi.Agent
+import AgentsApi.Table
 import Editor.Api
 import Editor.Command.Call
 
@@ -8,7 +9,10 @@ import Editor.Command.Call
 How a package asks for a session in a given root with a first prompt
 (`docs/design/agent-hosting.md`, "Starting a session from a package, as
 built"): a start request (`Start`), its workspace root, the name of the
-agent, `claude-code` unless it names another, and the first prompt; and
+agent, `claude-code` unless it names another, the first prompt, and the
+item the session works on, if it names one (`SessionItem`, opaque: the
+implementation stores it in the session's record of the agent table and
+shows its label, never parses its reference); and
 `start`, which runs the implementation's `agent-start` by name
 (`startName`) with the request as its arguments, so a request is
 `agent-start` given structured arguments and refused as `agent-start` is.
@@ -24,7 +28,8 @@ start contract (`AgentsApiTest/Linked/StartContract.lean`) holds the
 implementation and the start fake to that.
 
 A request's arguments are its kind's word, `start`, then its fields, as
-`AgentsApi/Arguments.lean` lays out a value. They are never persisted:
+`AgentsApi/Arguments.lean` lays out a value, the item last as an optional:
+`false`, or `true`, its reference and its label. They are never persisted:
 `start` writes them and `agent-start` reads them within one command.
 -/
 
@@ -42,7 +47,8 @@ def defaultAgent : String :=
   "claude-code"
 
 /-- A request for a session: in the workspace whose root is `root`, with
-the agent named `agent`, sent `prompt` once it has opened. -/
+the agent named `agent`, sent `prompt` once it has opened, working on
+`item` if it names one. -/
 structure Start where
   /-- The root of the workspace the session runs in, one of the calling
   buffer's project's workspaces. -/
@@ -51,17 +57,36 @@ structure Start where
   prompt : String
   /-- The name of the agent, as registered at `AgentsApi.Agent`. -/
   agent : String := defaultAgent
+  /-- What the session works on, kept in its record of the agent table
+  (`AgentRecord.item`). -/
+  item : Option SessionItem := none
   deriving DecidableEq, Repr
 
+/-- An optional session's item as arguments: `false`, or `true`, its
+reference and its label. -/
+def SessionItem.toArguments : Option SessionItem → List Argument
+  | none => [.bool false]
+  | some item => [.bool true, .str item.reference, .str item.label]
+
+/-- An optional session's item read wholly from `arguments`
+(`SessionItem.toArguments`). -/
+def SessionItem.ofArguments? : List Argument → Option (Option SessionItem)
+  | [.bool false] => some none
+  | [.bool true, .str reference, .str label] => some (some { reference, label })
+  | _ => none
+
 /-- A start request as command arguments: its kind's word, `start`, then
-its root, its agent and its prompt. -/
+its root, its agent, its prompt and its item. -/
 def Start.toArguments (request : Start) : List Argument :=
-  [.str "start", .str request.root, .str request.agent, .str request.prompt]
+  [.str "start", .str request.root, .str request.agent, .str request.prompt] ++
+    SessionItem.toArguments request.item
 
 /-- The start request `arguments` are, wholly (`Start.toArguments`): none
 for any other list, a typed `agent-start`'s among them. -/
 def Start.ofArguments? : List Argument → Option Start
-  | [.str "start", .str root, .str agent, .str prompt] => some { root, prompt, agent }
+  | .str "start" :: .str root :: .str agent :: .str prompt :: item => do
+    let item ← SessionItem.ofArguments? item
+    some { root, prompt, agent, item }
   | _ => none
 
 /-- Why `agent-start` starts no session, typed or asked by a request. -/

@@ -12,7 +12,10 @@ process numbers its turns from 1; an event of the agent's settings,
 which only counts as heard; the stall watchdog's verdict at its
 deadline; the list's order; the minted id; the display name; a record
 kept across a restart; and the table's tree, read back through the
-store's codec and refused when it is not one. The test driver's root,
+store's codec and refused when it is not one. A session's item: kept
+through the codec and across a restart, kept by every change, read as
+none from a hand-written tree of the store's previous version, migrated,
+and found by its reference alone, compared exactly. The test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
 
@@ -156,6 +159,32 @@ def timeout : Nat :=
 def twoRecords : Array AgentRecord :=
   #[r0, { r0 with id := 2 }]
 
+/-- The item a session works on, as a package names it. -/
+def exampleItem : SessionItem :=
+  { reference := "rdm:task/example", label := "Example task" }
+
+/-- `r0` with `exampleItem`. -/
+def itemRecord : AgentRecord :=
+  { r0 with item := some exampleItem }
+
+/-- One change of each kind `AgentRecord.apply` takes, an event of each
+kind the reducer acts on among them. -/
+def everyChange : List Change :=
+  [.prompted, .sent (some 1), .sent none, .event (.permission 1 (some 1) (bash "pending") #[]),
+    .event (.withdrawn 1), .event (.toolCall (bash "in_progress")), .event (.title "T"),
+    .event (.turnEnded 1 "end_turn"), .event (.ended (.exited 0)), .heardAt 1500, .answered 1,
+    .opened "sess-0001", .resumed "sess-0001", .resuming, .seen, .stalled 0, .stopped "stop"]
+
+/-- `r0`'s tree as the store's version 1 wrote it, field by field, with no
+item: written out by hand, never by `encode`. -/
+def versionOneRecord : Editor.Value :=
+  .record
+    [("id", .nat 1), ("agent", .str "claude-code"), ("source", .str "acp"),
+      ("location", r0.location.encode), ("sessionId", .null), ("title", .null),
+      ("pending", .list []), ("awaiting", .bool false), ("turn", .null), ("lastEnded", .nat 0),
+      ("unread", .bool false), ("work", .list []), ("stalled", .bool false), ("heard", .nat 0),
+      ("heardAt", .null), ("replaying", .bool false), ("ended", .null)]
+
 /-- The checks of `AgentsApi/Table.lean`. -/
 def tableChecks : List Check :=
   [{  name :=
@@ -289,6 +318,51 @@ def tableChecks : List Check :=
               (Table.store.decode (.list [.record [("id", .str "1")]])).isNone &&
               (Table.store.decode (.str "agents")).isNone &&
               (codec.keep (.nat 1)).isNone)
-            s!"{repr (Table.store.decode tree)}" }]
+            s!"{repr (Table.store.decode tree)}" },
+    { name :=
+        "a session's item is read back through the store's codec, and kept by its keep across a restart"
+      run := do
+        let records := #[itemRecord, after itemRecord rowG]
+        let codec := Table.store.codec Table.keep
+        let tree := Table.store.encode records
+        saw
+            (Table.store.decode tree == some records &&
+              (codec.keep tree).bind Table.store.decode ==
+                some (records.map AgentRecord.afterRestart) &&
+              (records.map AgentRecord.afterRestart).all (·.item == some exampleItem))
+            s!"{repr (Table.store.decode tree)}" },
+    { name := "every change keeps a session's item, and so does a restart"
+      run := do
+        let lost :=
+          everyChange.filter fun change =>
+            (itemRecord.apply change).item != some exampleItem ||
+              (itemRecord.apply change).afterRestart.item != some exampleItem
+        let all := after itemRecord everyChange
+        saw (lost.isEmpty && all.item == some exampleItem) s!"{repr lost}" },
+    { name :=
+        "the store is at version 2, and a record its version 1 wrote reads back migrated with no item; nothing else migrates"
+      run := do
+        let v1 := Editor.Value.list [versionOneRecord]
+        let read := (Table.store.migrate 1 v1).bind Table.store.decode
+        saw
+            (Table.store.version == 2 && read == some #[{ r0 with item := none }] &&
+              (Table.store.migrate 1 (.str "agents")).isNone &&
+              (Table.store.migrate 2 v1).isNone)
+            s!"{repr read}" },
+    { name :=
+        "the records with an item reference are those whose item's reference is exactly it, in table order; one with no item never matches"
+      run := do
+        let withA := { r0 with item := some { reference := "rdm:a", label := "A" } }
+        let records :=
+          #[withA, { r0 with id := 2 },
+            { r0 with
+              id := 3, item := some { reference := "rdm:b", label := "B" } },
+            { withA with id := 4 }]
+        let found := (Table.withItem records "rdm:a").map (·.id)
+        saw
+            (found == #[1, 4] && (Table.withItem records "rdm:A").isEmpty &&
+              (Table.withItem records "rdm:a ").isEmpty &&
+              (Table.withItem records "").isEmpty)
+            s!"{found}" }]
 
 end AgentsApiTest
