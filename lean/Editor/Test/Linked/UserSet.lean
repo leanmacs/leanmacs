@@ -31,7 +31,10 @@ config's lakefile as `install` leaves one that had none
 (`installedConfigLakefile`), made by the editor's own generator and
 `:package-install`'s core-last edit, with the names of its requires
 (`requireNames`, `lastRequireName?`), so no package module imports the
-config session.
+config session. And a repository standing for this one, published at a
+nightly's tag (`publishRepository`, at `publishedTag`), for a set whose
+package requires a package of this repository by git, through git runs
+with no system or global config (`gitEnvironment`, `gitSucceeds`).
 
 Moved from echo's user-set check (`EchoTest/Linked/Echo/Real/UserSet.lean`)
 in phase 5 of `package-native-libraries`, so acp's installed-set check is
@@ -44,7 +47,9 @@ package's linked test and the modules under it may import, and no other
 module of a package may (`docs/design/packages.md`, "What a package may
 import"). It holds no checks of its own, and starts no service: each
 helper that runs a process is handed the services a wiring module's check
-started.
+started. Its helpers are pinned over the process service's fake by
+`ContractTest/Editor/Test/Linked/UserSet.lean` (`userSetChecks`), and their
+real runs by the wiring checks that use them.
 -/
 
 namespace Editor.Test.Linked
@@ -185,11 +190,21 @@ def userSetLakefile (name : String) (required : List (String × System.FilePath)
       text ++ s!"\n[[require]]\nname = \"{package}\"\npath = \"{directory}\"\n")
     s!"name = \"{name}\"\n"
 
+/-- The variables `userSetEnvironment` and `gitEnvironment` remove so that a
+git run, the kit's own or the one lake makes to clone a require, works on
+the repository its directory names and no other: a hook's exported
+`GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` would point it at the
+project's own repository. -/
+def gitLocationVariables : Array String :=
+  #["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]
+
 /-- The environment the builds run with, over the test's own: the build
 job's shape (`PackageSet.Order.environmentOf`), with the fixture set's
-build record `record`, the system's `PATH` and the home `home`. -/
+build record `record`, the system's `PATH` and the home `home`, and
+`gitLocationVariables` removed too, since lake runs `git` to clone a
+set's git require. -/
 def userSetEnvironment (record : String) (home : System.FilePath) : Process.Environment :=
-  { unset := PackageSet.clearedVariables
+  { unset := PackageSet.clearedVariables ++ gitLocationVariables
     set := PackageSet.buildIn record ++ #[("PATH", userSetPath), ("HOME", home.toString)] }
 
 /-- Runs `command` through `services`' process port to its end, waited for
@@ -351,6 +366,69 @@ def lakeSucceeds (services : Services) (lake : String) (environment : Process.En
   | .ok ran =>
     return .error
         s!"lake {" ".intercalate arguments.toList} in {directory} ended {repr ran.exit}:\n{ranTail ran}"
+
+/-- The tag a repository standing for this one is published at
+(`publishRepository`): a fixed stand-in for a nightly's own,
+`nightly-<build id>` (docs/packages/writing-a-package.md, "Publishing"). -/
+def publishedTag : String :=
+  "nightly-20000101000000"
+
+/-- The environment of the kit's git runs (`gitSucceeds`), over the test's
+own: `gitLocationVariables` removed; no system config, `/dev/null` as the
+global one and `home` as its home, so neither the developer's config nor
+the system's is read; `GIT_EDITOR=false`; a fixed author and committer and
+their dates; and the system's `PATH` (`userSetPath`). -/
+def gitEnvironment (home : System.FilePath) : Process.Environment :=
+  { unset := gitLocationVariables
+    set :=
+      #[("PATH", userSetPath), ("HOME", home.toString), ("XDG_CONFIG_HOME", home.toString),
+        ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_EDITOR", "false"),
+        ("GIT_AUTHOR_NAME", "a"), ("GIT_AUTHOR_EMAIL", "a@example.com"),
+        ("GIT_COMMITTER_NAME", "a"), ("GIT_COMMITTER_EMAIL", "a@example.com"),
+        ("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z"),
+        ("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")] }
+
+/-- `git <arguments>` in `directory`, with `gitEnvironment home`. -/
+def gitCommand (home directory : System.FilePath) (arguments : Array String) : Process.Command :=
+  { program := "git", arguments, environment := gitEnvironment home, directory }
+
+/-- Runs `gitCommand home directory arguments` through `services` to its
+end (`runToEnd`): what it wrote on standard output, trimmed, when it exits
+0; otherwise a failure naming the command, how it ended and what it wrote
+on both streams. -/
+def gitSucceeds (services : Services) (home directory : System.FilePath)
+    (arguments : Array String) : IO (Except String String) := do
+  let command := gitCommand home directory arguments
+  match ← runToEnd services command with
+  | .error how =>
+    return .error how
+  | .ok ran =>
+    if ran.exit == .code 0 then
+      return .ok (saidBytes ran.stdout).trimAscii.toString
+    else
+      return .error
+          s!"{saidCommand command} {saidExit ran.exit}:\n{saidBytes ran.stdout}\n{saidBytes ran.stderr}"
+
+/-- Publishes a repository standing for this one at `repository`, as the
+release does at a nightly's commit: `git init`, each package of `packages`,
+a directory under the repository (`subDir`) and its source, copied there
+(`copyPackage`), all of it committed and tagged `publishedTag`. Answers the
+tag's commit, or the first git run's failure (`gitSucceeds`); a run after a
+failed one is not started. Its URL, as a require names it, is
+`file://<repository>`. -/
+def publishRepository (services : Services) (home repository : System.FilePath)
+    (packages : List (String × System.FilePath)) : IO (Except String String) := do
+  let parent := repository.parent.getD "/"
+  if let .error how← gitSucceeds services home parent #["init", "-q", repository.toString] then
+    return .error how
+  for (subDir, source) in packages do
+    copyPackage source (repository / subDir)
+  let steps : List (Array String) :=
+    [#["add", "-A"], #["commit", "-q", "-m", "published"], #["tag", publishedTag]]
+  for arguments in steps do
+    if let .error how← gitSucceeds services home repository arguments then
+      return .error how
+  gitSucceeds services home repository #["rev-parse", publishedTag ++ "^{commit}"]
 
 /-- Why this machine cannot show the property: a `cargo` in a directory of
 `userSetPath`; none when there is none. -/

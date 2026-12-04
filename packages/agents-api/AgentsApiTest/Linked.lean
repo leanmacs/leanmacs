@@ -1,6 +1,8 @@
 import AgentsApiTest.Check
+import AgentsApiTest.Linked.AgentsApi.Real.PublishedSet
 import AgentsApiTest.Linked.AgentsApi.Session
 import Editor
+import Editor.RealHost
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Services
 
@@ -15,43 +17,75 @@ directory and the core's `.olean` directory as its arguments.
 
 It makes the context of a harness of hosts over the real elaborator
 (`Editor.Test.Linked.HostContext.run`, on the config base `Editor`, which it
-imports for the link alone), and runs a session through the headless host
-stepped on the check's thread, over the fake of the service `agents`
-(`AgentsApiTest.Linked.sessionChecks`,
-`AgentsApiTest/Linked/AgentsApi/Session.lean`): AC3. It starts no real
-service and no real child.
+imports for the link alone), starts the linked test kit's services and
+pump, which only the wired group uses, and runs:
 
-Its checks are a check set (`AgentsApiTest.Linked.checks`, `Editor.CheckGroup`,
-`docs/dev-practices/real-thread-checks.md`, "How the set runs") of one plain
-group: it holds no module of the wiring set, so `wiring-modules` prints
-nothing and `--wiring` selects no check and exits 0, building no host
-(`Editor.CheckGroup.running`).
+- a session through the headless host stepped on the check's thread, over
+  the fake of the service `agents` (`AgentsApiTest.Linked.sessionChecks`,
+  `AgentsApiTest/Linked/AgentsApi/Session.lean`): AC3;
+- a user's set whose package requires `agents-api` by git from a
+  repository published at a nightly tag, resolved and built with the
+  toolchain's `lake` under the sysroot it is handed, through the real
+  process port (`AgentsApiTest.Linked.publishedSetChecks`,
+  `AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`);
+
+and says so. Its checks are a check set (`AgentsApiTest.Linked.checks`,
+`Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
+set runs"): the session's in a plain group, then the published set's in
+the group of its module of the wiring set, which the build's
+`linter.wiringSet` holds true and complete. With `--wiring` after the three
+arguments it runs that group alone, the stress loop's `linked-wiring`
+suite (`tools/package-set.sh run --wiring`), and `wiring-modules` prints
+its module, building nothing.
 -/
 
+/-- This module is of the wiring set (`Editor/RealHost.lean`). -/
+def wiringSet.AgentsApiTest.Linked : Editor.WiringSet :=
+  .edge
+    "its main starts the library's services and pump and hands them to the check of a user's set whose package requires agents-api by git"
+
+/-- What every check is handed: the harness's context and the services
+started for the run (`Services.start`). -/
+abbrev AgentsApiTest.Linked.Context :=
+  Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
+
 /-- Every check of the linked test: its check set, the session's checks
-through the stepped host in a plain group. -/
+through the stepped host in a plain group, and the published set's in the
+group of `AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, over the
+sysroot the context was made with. -/
 def AgentsApiTest.Linked.checks :
-    List (Editor.CheckGroup Editor.Test.Linked.HostContext AgentsApiTest.Check) :=
-  [.plain fun context => AgentsApiTest.Linked.sessionChecks context]
+    List (Editor.CheckGroup AgentsApiTest.Linked.Context AgentsApiTest.Check) :=
+  [.plain fun (context, _) => AgentsApiTest.Linked.sessionChecks context,
+    .wired "AgentsApiTest.Linked.AgentsApi.Real.PublishedSet"
+      wiringSet.AgentsApiTest.Linked.AgentsApi.Real.PublishedSet fun (context, services) =>
+      AgentsApiTest.Linked.publishedSetChecks context.sysroot services]
 
 /-- Runs the checks `mode` selects from the check set
 (`Editor.CheckGroup.select`) with the hosts' context, made with
-`HostContext.run` over `sysroot` and `oleans`, and says which failed. The
-exit is explicit, once the library's services are shut down and its queues
-quit, as a host's is. -/
+`HostContext.run` over `sysroot` and `oleans`, and the services and pump,
+started here, and says which failed, or that they held, and that the pump
+ended once the queues were quit. The exit is explicit, after the queues are
+quit, as the core's linked tests' is: a task may still be blocked in the
+library. -/
 private def AgentsApiTest.Linked.runSelected (sysroot oleans : String)
     (mode : Editor.CheckGroup.Mode) : IO UInt32 := do
-  let failed ←
-    Editor.Test.Linked.HostContext.run sysroot oleans #[] fun context =>
-        AgentsApiTest.failures (Editor.CheckGroup.select mode AgentsApiTest.Linked.checks context)
+  let (failed, services) ←
+    Editor.Test.Linked.HostContext.run sysroot oleans #[] fun context => do
+        let services ← Editor.Test.Linked.Services.start
+        let failed ←
+          AgentsApiTest.failures
+              (Editor.CheckGroup.select mode AgentsApiTest.Linked.checks (context, services))
+        return (failed, services)
   for name in failed do
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake"
+        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake, and a user's set whose package requires agents-api by git resolves and builds, the user's own agents-api winning when required after the package"
   (← IO.getStdout).flush
-  Editor.Test.Linked.shutdown
-  IO.Process.exit (if failed.isEmpty then 0 else 1)
+  let stopped ← services.stop
+  unless stopped do
+    IO.eprintln "FAILED: the completion pump did not end once the queues were quit"
+  IO.Process.exit (if failed.isEmpty && stopped then 0 else 1)
 
 /-- Says the command lines it takes, and exits 2. -/
 private def AgentsApiTest.Linked.usage : IO UInt32 := do
@@ -60,10 +94,8 @@ private def AgentsApiTest.Linked.usage : IO UInt32 := do
   return 2
 
 /-- Runs the checks, all or with `--wiring` the wiring set's alone, and
-exits 0 when all hold, 1 when one does not; with `--wiring` it selects no
-check and exits 0 (`Editor.CheckGroup.running`); `wiring-modules` prints
-the wiring set's modules, none; and 2 for a command line it does not
-take. -/
+exits 0 when all hold, 1 when one does not; `wiring-modules` prints the
+wiring set's modules; and 2 for a command line it does not take. -/
 def main (arguments : List String) : IO UInt32 := do
   match arguments with
   | ["wiring-modules"] =>
@@ -73,8 +105,7 @@ def main (arguments : List String) : IO UInt32 := do
   | sysroot :: oleans :: _ :: rest =>
     match Editor.CheckGroup.Mode.ofArguments? rest with
     | some mode =>
-      Editor.CheckGroup.running mode AgentsApiTest.Linked.checks
-          (AgentsApiTest.Linked.runSelected sysroot oleans mode)
+      AgentsApiTest.Linked.runSelected sysroot oleans mode
     | none =>
       AgentsApiTest.Linked.usage
   | _ =>

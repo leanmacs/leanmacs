@@ -209,7 +209,15 @@ only `main`, which runs them in the order its doc gives.
   optional mark set aside, and the waits from a sync task it said
   (`syncTaskWaits`); and a set's build held to them (`lakeBuildsOnce`),
   which fails on a status other than 0, a job registered twice, naming
-  it, or a wait from a sync task.
+  it, or a wait from a sync task. And the kit's git runs
+  (`gitEnvironment`, `gitSucceeds`): `GIT_DIR`, `GIT_WORK_TREE` and
+  `GIT_INDEX_FILE` removed, no system or global config, a home of its own
+  and a fixed author; standard output answered trimmed on 0, and on
+  another status a failure naming the command with both streams; a set's
+  build with the same three variables removed (`userSetEnvironment`); and
+  a repository published at the nightly stand-in (`publishRepository`),
+  its runs in order answering the tag's commit, and a failed commit
+  failing with git's output, the tag never made.
 - A linked check's job that says whether what it checks held and what it
   saw (`Editor/Test/Linked/Jobs.lean`, `linkedJobsChecks`), over the job
   clock's fake: it comes back with both, whatever the verdict, a text of

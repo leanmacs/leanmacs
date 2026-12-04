@@ -28,13 +28,22 @@
 # (tests/packages/lakefile.toml) does, beside `acp`, whose crate needs the
 # user's own Cargo.
 #
+# It is published as the core is: a package outside this repository
+# requires it by git, this repository with `subDir = "packages/agents-api"`,
+# at a nightly's tag (docs/packages/writing-a-package.md, "Requiring
+# agents-api"). Its linked test pins that such a set resolves and builds,
+# and that the user's own require wins when it comes after the package's
+# (`AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`).
+#
 # - `AgentsApi` is the package's library: `AgentsApi.lean` and the modules
 #   under `AgentsApi/`.
 # - `AgentsApiTest` holds what it publishes for other packages' tests, as the
 #   owner of a port publishes its fake and its contract check (AGENTS.md,
 #   "Testing with hand-written mocks"), its own tests, and the root of its
 #   linked test (`AgentsApiTest/Linked.lean`), which runs a session through
-#   the headless host stepped on the check's thread, over the fake; and its
+#   the headless host stepped on the check's thread, over the fake, and
+#   builds a user's set whose package requires it by git, a module of the
+#   wiring set; and its
 #   fixture support (`AgentsApiTest/FixtureSupport.lean`), the fake handed
 #   to a set's stepped fixture harness, which only that harness's generated
 #   root imports.

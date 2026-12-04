@@ -2,6 +2,7 @@ import ContractTest.Check
 import Editor.Job.Fake
 import Editor.Job.Real
 import Editor.Job.Runner
+import Editor.PackageSet.Build
 import Editor.Process
 import Editor.Process.Model
 import Editor.Test.Linked.Services
@@ -13,7 +14,11 @@ import Editor.Test.Linked.UserSet
 What a run of `Linked.runToEnd` fails with, over the process service's fake
 (`Job.FakeProcesses`), which answers from the process model at once, in a
 `Linked.Services` of a fresh table of waits, and how its message says a
-stream's kept bytes (`Linked.saidBytes`), which is pure: `userSetChecks`. No
+stream's kept bytes (`Linked.saidBytes`), which is pure, and the kit's git
+runs (`Linked.gitEnvironment`, `Linked.gitSucceeds`), the repository it
+publishes (`Linked.publishRepository`, its git runs over the fake, with no
+package, so no file is copied) and the variables a user's set's build has
+removed (`Linked.userSetEnvironment`): `userSetChecks`. No
 real service runs, and no process is started: the real request beneath it is
 pinned by `JobContract.processProperties`, on the model and on the real
 service, and by the library's `RUN_ENDS`. The root module `ContractTest`
@@ -355,13 +360,135 @@ def lakeBuildsOnceChecks : List Check :=
             throw (IO.userError s!"saw {said}")
           return true }]
 
+/-- The home the git checks name. -/
+def gitHome : System.FilePath :=
+  "/home/test"
+
+/-- The repository `publishRepository`'s checks publish. -/
+def publishedRepository : System.FilePath :=
+  "/tmp/published"
+
+/-- The git runs `publishRepository` makes of a repository with no
+packages, in order: its init, in the repository's parent, then its add,
+commit, tag and the read of the tag's commit, in the repository. -/
+def publishCommands : List Process.Command :=
+  [Test.Linked.gitCommand gitHome "/tmp" #["init", "-q", publishedRepository.toString],
+    Test.Linked.gitCommand gitHome publishedRepository #["add", "-A"],
+    Test.Linked.gitCommand gitHome publishedRepository #["commit", "-q", "-m", "published"],
+    Test.Linked.gitCommand gitHome publishedRepository #["tag", Test.Linked.publishedTag],
+    Test.Linked.gitCommand gitHome publishedRepository
+      #["rev-parse", Test.Linked.publishedTag ++ "^{commit}"]]
+
+/-- A run that exited 0 having written `stdout` and nothing else. -/
+def gitRan (stdout : String := "") : Process.Ran :=
+  { exit := .code 0, stdout := stdout.toUTF8, stderr := .empty }
+
+/-- The fake's script for each of `publishCommands`: each exits 0, the
+read of the tag's commit writing `abc123` and a newline, but the one at
+`failing`, if any, which exits 128 writing git's complaint. -/
+def publishScripts (failing : Option Nat := none) : Array Process.Script :=
+  (publishCommands.zipIdx.map fun (command, index) =>
+      let ran :=
+        if failing == some index then
+          { exit := .code 128, stdout := "out".toUTF8, stderr := "fatal: no identity".toUTF8 }
+        else if index == publishCommands.length - 1 then gitRan "abc123\n" else gitRan
+      ({ command, reply := .ok ran } : Process.Script)).toArray
+
+/-- The checks of the kit's git runs and the repository it publishes: the
+environment each git run and each build has (`gitEnvironment`,
+`userSetEnvironment`), a git run's answer and failure (`gitSucceeds`), and
+`publishRepository`'s runs over the process service's fake. -/
+def gitChecks : List Check :=
+  [{  name :=
+        "a kit's git run has GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE removed, no system or global config, its own home, the system's PATH and a fixed author and committer"
+      run := do
+        let environment := Test.Linked.gitEnvironment gitHome
+        let has (name value : String) := environment.set.contains (name, value)
+        unless
+          ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].all environment.unset.contains &&
+            has "GIT_CONFIG_NOSYSTEM" "1" &&
+            has "GIT_CONFIG_GLOBAL" "/dev/null" &&
+            has "HOME" "/home/test" &&
+            has "PATH" Test.Linked.userSetPath &&
+            ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
+                  "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE"].all
+              (fun name => environment.set.any (·.1 == name)) &&
+            !environment.clear do
+          throw (IO.userError s!"saw {repr environment}")
+        return true },
+    { name :=
+        "a user's set's build has GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE removed beside the build's own, so lake's clone works on the repository it names"
+      run := do
+        let environment := Test.Linked.userSetEnvironment "" gitHome
+        unless
+          ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].all environment.unset.contains &&
+            PackageSet.clearedVariables.all environment.unset.contains do
+          throw (IO.userError s!"saw {repr environment.unset}")
+        return true },
+    { name := "a git run that exits 0 answers what it wrote on standard output, trimmed"
+      run := do
+        let command := Test.Linked.gitCommand gitHome "/r" #["rev-parse", "HEAD"]
+        let (services, _) ←
+          userSetServices { scripts := #[{ command, reply := .ok (gitRan "abc123\n") }] }
+        return (← Test.Linked.gitSucceeds services gitHome "/r" #["rev-parse", "HEAD"]) matches
+            .ok "abc123" },
+    { name :=
+        "a git run that exits non-zero fails naming its command and its status, with what it wrote on both streams"
+      run := do
+        let command := Test.Linked.gitCommand gitHome "/r" #["tag", "t"]
+        let (services, _) ←
+          userSetServices
+              {
+                scripts :=
+                  #[{ command,
+                      reply :=
+                        .ok {
+                            exit := .code 128, stdout := "out".toUTF8
+                            stderr := "fatal: no identity".toUTF8 } }] }
+        match ← Test.Linked.gitSucceeds services gitHome "/r" #["tag", "t"] with
+        | .ok _ =>
+          return false
+        | .error said =>
+          unless
+            says said "`git tag t` in /r" && says said "exited with the status 128" &&
+              says said "out" &&
+              says said "fatal: no identity" do
+            throw (IO.userError s!"saw {said}")
+          return true },
+    { name :=
+        "a published repository is initialised, added, committed and tagged at the nightly stand-in, and answers the tag's commit"
+      run := do
+        let (services, fake) ← userSetServices { scripts := publishScripts }
+        let said ← Test.Linked.publishRepository services gitHome publishedRepository []
+        let started := (← fake.model).started
+        unless (said matches .ok "abc123") && started.toList == publishCommands do
+          throw (IO.userError s!"saw {repr started}")
+        return true },
+    { name := "a published repository whose commit fails fails with git's output, and is not tagged"
+      run := do
+        let (services, fake) ← userSetServices { scripts := publishScripts (failing := some 2) }
+        let said ← Test.Linked.publishRepository services gitHome publishedRepository []
+        let started := (← fake.model).started
+        match said with
+        | .ok _ =>
+          return false
+        | .error said =>
+          unless
+            says said "`git commit -q -m published` in /tmp/published" &&
+              says said "fatal: no identity" &&
+              started.toList == publishCommands.take 3 do
+            throw (IO.userError s!"saw {said}, ran {repr started}")
+          return true }]
+
 /-- The checks of `Linked.runToEnd`, then those of `Linked.saidBytes`, which
 its failure's message says each stream's kept bytes with, then those of
 what a set's build's checks read of lake's output (`Linked.registeredTwice`
 and `Linked.syncTaskWaits`), then those of `Linked.lakeBuildsOnce`, which
-holds a set's build to them. -/
+holds a set's build to them, then those of the kit's git runs and the
+repository it publishes (`gitChecks`). -/
 def userSetChecks : List Check :=
   runToEndChecks ++ saidBytesChecks ++ registeredTwiceChecks ++ syncTaskWaitsChecks ++
-    lakeBuildsOnceChecks
+    lakeBuildsOnceChecks ++
+    gitChecks
 
 end ContractTest
