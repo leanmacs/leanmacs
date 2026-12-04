@@ -222,6 +222,22 @@ def killRingChecks : List Check :=
             let after := ran (crlf driver) KillRingApi.killRegionName
             shownOf after == "ab|" && entries after == #[killed "cd\r\n" (linewise := true)] },
     { name :=
+        "kill-region over a line-shaped selection of a text's only line, with no line break, deletes it all and pushes it line-wise"
+      run :=
+        pure <|
+          (killDriver "c|d" (visual .line)).any fun driver =>
+            let after := ran driver KillRingApi.killRegionName
+            shownOf after == "|" && entries after == #[killed "cd\n" (linewise := true)] },
+    { name :=
+        "kill-region and kill-ring-save in a visual state's report over a collapsed exclusive range give up with no region is selected and change nothing"
+      run :=
+        pure <|
+          [KillRingApi.killRegionName, KillRingApi.killRingSaveName].all fun name =>
+            (killDriver "ab|cd" (visual .exclusive)).any fun driver =>
+              let after := ran driver name
+              shownOf after == "ab|cd" && entries after == #[] &&
+                echoOf after == some s!"{name}: no region is selected" },
+    { name :=
         "kill-region over a block-shaped selection pushes the rows' pieces joined with line feeds and deletes each"
       run :=
         pure <|
