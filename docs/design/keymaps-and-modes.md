@@ -6671,8 +6671,9 @@ count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, per project and after a simulated restart through the
-codec, a remembered choice value no longer offered opening unset, the save
-key's default, a provider's computed rows and initial values, a read that
+codec, a remembered choice value no longer offered opening unset, a last
+run left empty by that filter opening with nothing set rather than the
+saved default or the initial values, the save key's default, a provider's computed rows and initial values, a read that
 lands redrawing and re-placing the float, a recompute held under a prompt
 and run once the prompt is answered or cancelled, an option answered after
 a recompute that moved its row, a malformed recompute leaving the menu and

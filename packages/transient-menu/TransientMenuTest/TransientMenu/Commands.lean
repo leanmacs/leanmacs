@@ -52,7 +52,11 @@ codecs alone (`restarted`): the table recorded, written as JSON and
 restored, then taken in by a fresh driver's `C-r`, with no file and no
 thread. The dropped choice value opens the contract probe's
 `contract-choice`, bound to `C-o`, whose `- p` offers candidates computed
-from the origin's text. The test driver's root,
+from the origin's text. The check that a last run the filter empties does
+not fall through runs on a probe written here (`fallProbe`, `fallAfter`):
+that transient of choices under its own name, `C-t` opening it, with a
+provider that opens with `--switch` set, so a last run, a saved default and
+initial values are all there for one name. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -263,6 +267,41 @@ def choiceAfter (text : String) : Option TestDriver :=
   (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, choiceProbe]
         [("C-t", invoke choiceTestName), ("C-y", invoke Minibuffer.acceptName),
           ("C-n", invoke Minibuffer.nextName)]).map
+    fun driver => hostedSettled (fedTo driver (presses text)).1
+
+/-- The name of the fall-through probe's transient. -/
+def fallName : String :=
+  "fall-transient"
+
+/-- The fall-through probe's provider, pure, with no refresh: the choice
+provider's rows for the origin's text (`TransientApiTest.choiceComputed`),
+`- p` offering `<text>-one` and `<text>-two`, opening with the switch
+`--switch` set. -/
+def fallProvider : Provider :=
+  { name := "fall-provider"
+    compute := fun call t => do
+      let text := (← call.target.buffer.text.read).trimAscii.toString
+      return {
+          transient := TransientApiTest.choiceComputed t text
+          initial := { arguments := #["--switch"] } } }
+
+/-- The fall-through probe: a package that defines the contract probe's
+transient of choices (`TransientApiTest.choiceTransient`) under `fallName`
+with `fallProvider`, so a remembered entry, a saved default and initial
+values can all be there for one name. -/
+def fallProbe : Package :=
+  { name := "transient-fall-probe"
+    setup :=
+      define { TransientApiTest.choiceTransient with name := fallName } (provider :=
+        some fallProvider) }
+
+/-- The driver of the fall-through probe's transient, bound to `C-t`, beside
+the contract probe (its recorder and self-insert) and the kit's minibuffer,
+`C-y` accepting a prompt, once the keys `text` are pressed, every job
+settled. -/
+def fallAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, fallProbe]
+        [("C-t", invoke fallName), ("C-y", invoke Minibuffer.acceptName)]).map
     fun driver => hostedSettled (fedTo driver (presses text)).1
 
 /-- The name of the gated probe's transient. -/
@@ -668,6 +707,25 @@ def commandChecks : List Check :=
               floatText offered == some (render (computed "a") both (columnsOf offered)) &&
               (recordOf gone).open?.map (·.chosen) == some kept &&
               floatText gone == some (render (computed "ab") kept (columnsOf gone))
+          | _, _ => false },
+    { name :=
+        "a last run the filter empties opens with nothing set: neither the saved default nor the provider's initial values"
+      run :=
+        pure <|
+          let computed (text : String) : Transient :=
+            {
+              TransientApiTest.choiceComputed
+                { TransientApiTest.choiceTransient with name := fallName } text with
+              provider := some fallName }
+          let saving := "a C-t - s - c C-x C-s <Escape>"
+          let running := saving ++ " C-t - c - c - c - p a - t w o C-y x"
+          match fallAfter running, fallAfter (running ++ " b C-t") with
+          | some ran, some reopened =>
+            rememberedIn ran none ==
+                { lastRun := #[(fallName, #["--picked=a-two"])]
+                  saved := #[(fallName, #["--choice=red"])] } &&
+              (recordOf reopened).open?.map (·.chosen) == some {} &&
+              floatText reopened == some (render (computed "ab") {} (columnsOf reopened))
           | _, _ => false },
     { name :=
         "restoredFor drops an argument of no declared infix and a choice's value its candidates do not offer, a choice with none included, and keeps a switch and an option's value of any text"
