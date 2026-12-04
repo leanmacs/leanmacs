@@ -93,6 +93,19 @@ def evilSearchHighlightChecks : List Check :=
                       (driver.loop.invoke driver.handed
                         { command := Evil.searchHighlightModeName,
                           arguments := [.bool false] })).1) ==
-              some (some false, false) }]
+              some (some false, false) &&
+            choice (highlightFed "|foo" s!"{exTyped "hlsearch"} {exTyped "hlsearch!"}") ==
+              some (some false, false) &&
+            choice (highlightFed "|foo" s!"{exTyped "hlsearch!"} {exTyped "hlsearch!"}") ==
+              some (some false, false) &&
+            choice
+                ((evilDriver "|foo" configured).map fun driver =>
+                  evilFed
+                    (driver.stepped
+                        (driver.loop.invoke driver.handed
+                          { command := Evil.searchHighlightModeName,
+                            arguments := [.bool false] })).1
+                    (exTyped "hlsearch!")) ==
+              some (some true, false) }]
 
 end EvilTest
