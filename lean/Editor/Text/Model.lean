@@ -798,7 +798,7 @@ literal patterns only. -/
 def notLiteral : String :=
   "the text model matches literal patterns only"
 
-/-- The characters of `text`, each with the byte offset it starts pos. -/
+/-- The characters of `text`, each with the byte offset it starts at. -/
 def charsAt (text : String) : Array (Nat × Char) :=
   (text.toList.foldl
       (fun (chars, walked) char => (chars.push (walked, char), walked + char.utf8Size)) (#[], 0)).1
