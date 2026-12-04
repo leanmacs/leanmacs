@@ -63,7 +63,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   `Plain` alone (AC6); a set the fake refuses is said in the echo area with
   the fake's own words (`Fake.modelSwitchRefusal`), and a prompt still
   goes out; a setting not offered, more than two words, a session not yet
-  open and one that offers no settings are refused with nothing sent.
+  open and one that offers no settings are refused with nothing sent; a
+  blank answer at a setting's prompt of values is refused as no value, and
+  an empty answer at `Setting: ` as no setting with no prompt opened
+  again, each with nothing sent.
 - **The buffer written item by item** (`incrementalChecks`,
   agent-chat-interface phase 1): a batch that appends to one message
   rewrites only that message's rows (`test-probe-shown` says it wrote that
@@ -510,6 +513,41 @@ def setOptionChecks (context : HostContext) (packages : Array Package) : List Ch
                 sets == #[(1, .setConfigOption "model" "model-none")] &&
                 orders.contains (.prompt promptText))
               s!"refused {refused}; unknown {unknown}; many {many}; orders {repr orders}" },
+    { name :=
+        "a blank answer at a setting's prompt of values is refused as no value, and nothing is sent"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{setOption} model" do
+            return false
+          unless ← acceptAnswer session "  " do
+            return false
+          let said ← session.echo
+          let sets ← setsOf fake
+          unless ← stopped session do
+            return false
+          saw (says said s!"{setOption}: no value for model" && sets.isEmpty)
+              s!"said {said}; sets {repr sets}" },
+    { name :=
+        "an empty answer at the Setting: prompt is refused as no setting, opens no prompt again, and sends nothing"
+      run :=
+        withConversation context packages Fake.modelSwitch fun session fake _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session setOption do
+            return false
+          unless ← acceptAnswer session "" do
+            return false
+          let said ← session.echo
+          let asked ← candidatesOf session
+          let sets ← setsOf fake
+          unless ← stopped session do
+            return false
+          saw
+              (says said s!"{setOption}: no setting" && says asked "candidates: none" &&
+                sets.isEmpty)
+              s!"said {said}; asked {asked}; sets {repr sets}" },
     { name :=
         "agent-set-option refuses before the session is open, and in a session that offers no settings, and sends nothing"
       run := do
