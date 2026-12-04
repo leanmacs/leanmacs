@@ -1,0 +1,37 @@
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: g KeyG -
+key arrived: g KeyG -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "one\ntwo\nthree\nend", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: d KeyD -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "end", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: " Quote shift
+key arrived: 1 Digit1 -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "end\nthree", scroll 0, selections 4..4, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:1" +4, mode-line.secondary "Bot" +4
+key arrived: " Quote shift
+key arrived: 2 Digit2 -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "end\nthree\ntwo", scroll 0, selections 10..10, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "3:1" +4, mode-line.secondary "Bot" +4
+key arrived: " Quote shift
+key arrived: 3 Digit3 -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "end\nthree\ntwo\none", scroll 0, selections 14..14, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "4:1" +4, mode-line.secondary "Bot" +4

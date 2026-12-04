@@ -1,0 +1,35 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `small-delete-expected`.
+
+# Two lines are typed; `dd` deletes the second, a numbered deletion, and
+# the cursor goes to the first line's start.
+key i KeyI -
+commit abc
+key <Enter> Enter -
+commit line
+key <Escape> Escape -
+key d KeyD -
+key d KeyD -
+key g KeyG -
+key g KeyG -
+key 0 Digit0 -
+scene
+
+# `x` deletes one character, a small deletion.
+key x KeyX -
+scene
+
+# `"-p` puts that character after the cursor.
+key " Quote shift
+key - Minus -
+key p KeyP -
+scene
+
+# `"1p` still puts the line deleted before: `x` did not number its text.
+key " Quote shift
+key 1 Digit1 -
+key p KeyP -
+scene

@@ -1,0 +1,36 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `yank-zero-expected`.
+
+# Two lines are typed, and the cursor goes to the first line's start.
+key i KeyI -
+commit one two
+key <Enter> Enter -
+commit line
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+key 0 Digit0 -
+scene
+
+# `yw` yanks the first word, and `j` then `dd` deletes the second line.
+key y KeyY -
+key w KeyW -
+key j KeyJ -
+key d KeyD -
+key d KeyD -
+scene
+
+# `"0p` puts the yanked word, though a deletion came after it.
+key " Quote shift
+key 0 Digit0 -
+key p KeyP -
+scene
+
+# `"1p` puts the deleted line below.
+key " Quote shift
+key 1 Digit1 -
+key p KeyP -
+scene

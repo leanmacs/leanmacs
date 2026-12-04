@@ -58,6 +58,16 @@ def evilReplaced (fixture typed : String) (clipboard : ClipboardModel := {}) :
     let after := evilFed driver typed
     (evilLeft after, after.model.clipboard.held)
 
+/-- The keys `typed` pressed as `evilEdited` presses them: the text they
+left, with a bar at the cursor, as a put shows it. -/
+def evilPutsAfter (fixture typed : String) : Option String :=
+  (evilEdited fixture typed).map (·.shown)
+
+/-- A ring entry of `text` with the label `made`, as the ring checks build
+one by hand. -/
+def ringEntry (text : String) (made : String) (linewise : Bool := false) : KillRing.Entry :=
+  { text, linewise, made }
+
 /-- The checks of evil's registers and of the commands that read and set
 them without an operator's key (`Evil/Registers.lean`,
 `Evil/Operators.lean`), by key, as `evilOperatorChecks` are. -/
@@ -287,6 +297,103 @@ def evilRegisterChecks : List Check :=
           | some driver =>
             let replaced := evilFed driver "v l \" + <F5>"
             evilText replaced == some "aXYd" && evilHistory replaced == some (2, false) &&
-              evilText (evilUndone replaced) == some "abcd" }]
+              evilText (evilUndone replaced) == some "abcd" },
+    { name :=
+        "each of evil's ring labels reads back as what made the entry, and a label none of evil's commands gives, the empty one or a kill's, reads as none"
+      run :=
+        pure <|
+          [Evil.Made.yank, .numbered, .small, .numberedSmall].all
+              (fun made => Evil.Made.ofTag? made.tag == some made) &&
+            Evil.Made.ofTag? "" == none &&
+            Evil.Made.ofTag? "kill" == none },
+    { name :=
+        "Vim's numbering rule: a deletion is numbered when it is line-wise, holds a line feed or was made with one of the motions Vim lists, and small when it is within one line; a one-line deletion with a listed motion is both"
+      run :=
+        pure <|
+          Evil.deletionMade { text := "ab\n", linewise := true } none == .numbered &&
+            Evil.deletionMade { text := "a\nb" } (some "word-forward") == .numbered &&
+            Evil.deletionMade { text := "ab" } (some "word-forward") == .small &&
+            Evil.deletionMade { text := "ab" } (some "right") == .small &&
+            Evil.deletionMade { text := "ab" } none == .small &&
+            Evil.deletionMade { text := "ab" } (some "search-forward") == .numberedSmall &&
+            Evil.deletionMade { text := "ab" } (some "matching-bracket") == .numberedSmall },
+    { name := "the names evil knows include \"0, \"1 to \"9 and \"-, and not \"10 or a letter"
+      run :=
+        pure <|
+          Evil.named? "0" == some .lastYank && Evil.named? "1" == some (.numbered 1) &&
+            Evil.named? "9" == some (.numbered 9) &&
+            Evil.named? "-" == some .smallDelete &&
+            Evil.named? "10" == none &&
+            Evil.named? "a" == none },
+    { name :=
+        "the registers read off the ring: \"1 to \"9 count only numbered deletions, newest first, skipping yanks, small deletions and labels that are not evil's; \"0 is the newest yank and \"- the newest small deletion"
+      run :=
+        pure <|
+          let ring : KillRing :=
+            {
+              entries :=
+                #[ringEntry "y2" Evil.Made.yank.tag, ringEntry "k" "kill",
+                  ringEntry "n2\n" Evil.Made.numbered.tag true, ringEntry "s" Evil.Made.small.tag,
+                  ringEntry "ns" Evil.Made.numberedSmall.tag, ringEntry "y1" Evil.Made.yank.tag,
+                  ringEntry "e" "", ringEntry "n1\n" Evil.Made.numbered.tag true] }
+          Evil.numberedEntry? 1 ring == some { text := "n2\n", linewise := true } &&
+            Evil.numberedEntry? 2 ring == some { text := "ns" } &&
+            Evil.numberedEntry? 3 ring == some { text := "n1\n", linewise := true } &&
+            Evil.numberedEntry? 4 ring == none &&
+            Evil.numberedEntry? 0 ring == none &&
+            Evil.lastYank? ring == some { text := "y2" } &&
+            Evil.smallDelete? ring == some { text := "s" } &&
+            Evil.lastYank? {} == none &&
+            Evil.smallDelete? {} == none },
+    { name :=
+        "after three d d in a row, \"1 p, \"2 p and \"3 p put the third, second and first deleted lines"
+      run :=
+        pure <|
+          evilPutsAfter "|one\ntwo\nthree\nend" "d d d d d d \" 1 p \" 2 p \" 3 p" ==
+            some "end\nthree\ntwo\n|one" },
+    { name := "after y w and then d d, \"0 p puts the yanked word and \"1 p the deleted line"
+      run :=
+        pure <|
+          evilPutsAfter "|one two\nline" "y w j d d \" 0 p" == some "oone| ne two" &&
+            evilPutsAfter "|one two\nline" "y w j d d \" 0 p \" 1 p" == some "oone ne two\n|line" },
+    { name :=
+        "after x on one character, \" - p puts that character, and \"1 still holds the line deleted before"
+      run :=
+        pure <|
+          evilPutsAfter "|abc\nline" "j d d x \" - p" == some "b|ac" &&
+            evilPutsAfter "|abc\nline" "j d d x \" - p \" 1 p" == some "bac\n|line" },
+    { name :=
+        "a deletion within one line by a search is both numbered and small: \"1 and \"- put the same text"
+      run :=
+        pure <|
+          evilPutsAfter "|abcd" "d / c RET \" 1 p" == some "ca|bd" &&
+            evilPutsAfter "|abcd" "d / c RET \" - p" == some "ca|bd" },
+    { name :=
+        "a deletion within one line by a word is small and not numbered: \"- p puts it and \"1 p has nothing to put"
+      run :=
+        pure <|
+          evilPutsAfter "|ab cd" "d w \" - p" == some "cab| d" &&
+            ((evilEdited "|ab cd" "d w \" 1 p").map fun left =>
+                (left.shown, left.echo.endsWith Evil.nothingToPut)) ==
+              some ("|cd", true) },
+    { name :=
+        "a yank naming \"1 acts as one naming no register: it sets the unnamed register and \"0 p puts it; a deletion naming \"1 is not refused"
+      run :=
+        pure <|
+          evilPutsAfter "|ab cd" "\" 1 y w \" 0 p" == some "aab| b cd" &&
+            evilEdited "|ab\ncd" "\" 1 d d" == some ⟨"|cd", linewise "ab\n", false, ""⟩ },
+    { name := "with nothing on the ring, \"0 p, \"1 p and \"- p give up with nothingToPut"
+      run :=
+        pure <|
+          evilGaveUp (evilEdited "a|b" "\" 0 p") "a|b" Evil.nothingToPut &&
+            evilGaveUp (evilEdited "a|b" "\" 1 p") "a|b" Evil.nothingToPut &&
+            evilGaveUp (evilEdited "a|b" "\" - p") "a|b" Evil.nothingToPut },
+    { name :=
+        "a deletion or a yank that does not name the clipboard leaves the clipboard model holding what it held: d d, x, d w, c w then <Escape>, y y and \" 1 d d"
+      run :=
+        pure <|
+          ["d d", "x", "d w", "c w <Escape>", "y y", "\" 1 d d"].all fun typed =>
+            (evilClipped "ab |cd\nef" typed { held := some "held" }).map (·.2) ==
+              some (some "held") }]
 
 end EvilTest

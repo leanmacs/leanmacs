@@ -1,0 +1,44 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `numbered-expected`.
+
+# Four lines are typed, and `gg` goes back to the first.
+key i KeyI -
+commit one
+key <Enter> Enter -
+commit two
+key <Enter> Enter -
+commit three
+key <Enter> Enter -
+commit end
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+scene
+
+# `dd` three times deletes the first three lines, each onto the kill ring
+# as a numbered deletion: `"1` is the last of them, `"3` the first.
+key d KeyD -
+key d KeyD -
+key d KeyD -
+key d KeyD -
+key d KeyD -
+key d KeyD -
+scene
+
+# `"1p` puts the third line deleted below `end`, `"2p` the second below
+# it, and `"3p` the first below that.
+key " Quote shift
+key 1 Digit1 -
+key p KeyP -
+scene
+key " Quote shift
+key 2 Digit2 -
+key p KeyP -
+scene
+key " Quote shift
+key 3 Digit3 -
+key p KeyP -
+scene

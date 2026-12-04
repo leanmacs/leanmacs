@@ -870,7 +870,7 @@ def evilObjectChecks : List Check :=
             widened.any (!·.isEmpty) &&
               widened.any fun keys => keys.contains "h" || keys.contains "b" },
     { name :=
-        "a sweep of every default operator key over every default text object key, with no count and with a count of 2, from every position a cursor may rest at in a few texts: nothing is refused, after an operator that enters no state the cursor is where normal state lets one rest, a yank leaves the text, and u gives back a text that changed, with the cursor where it was"
+        "a sweep of every default operator key over every default text object key, with no count and with a count of 2, from every position a cursor may rest at in a few texts: nothing is refused, after an operator that enters no state the cursor is where normal state lets one rest, a yank leaves the text, u gives back a text that changed, with the cursor where it was, and the unnamed register and the newest ring entry hold the same text"
       run := do
         let wrong :=
           objectSweepTexts.flatMap fun contents =>

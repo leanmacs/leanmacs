@@ -412,9 +412,9 @@ edits, undoes, repeats and scrolls with no config.
 | `self-insert` | A key that prints, in insert state and in the minibuffer | Inserts what the key prints at the cursor. Everything typed until `<Escape>` is one step of the history. |
 | `normal` | `<Escape>` | Run by its key, returns to normal state. From insert state the cursor steps back one character. Run by its name it leaves the view in the state it is in (below). |
 | `visual`, `visual-line` | `v`, `V` | Run by its key, enters a visual state: a motion then extends the selection, by characters or by whole lines. Run by its name it enters none (below). |
-| `operate` | `d`, `c`, `y`, each with a motion (`d w`, `c 2 e`), typed twice (`d d`), or in a visual state | Deletes, changes or yanks what the motion, the lines or the selection covers, as Vim does, into the unnamed register. `c` then begins an insert. An operator whose motion cannot be made (`d j` on the last line) gives up: nothing changes, and the echo area says `operate: down cannot move`. Where the motion moved before it failed (`d 3 b` that reaches an empty first line with a step left over) the cursor is left where the motion got to, nothing else changes, and the command is printed as having broken off. |
-| `delete-char` | `x` | Deletes the character under the cursor, or a count of them, into the unnamed register. |
-| `put-after`, `put-before` | `p`, `P` | Puts the unnamed register after or before the cursor, or below or above the line when the register holds whole lines. With nothing to put it gives up. |
+| `operate` | `d`, `c`, `y`, each with a motion (`d w`, `c 2 e`), typed twice (`d d`), or in a visual state | Deletes, changes or yanks what the motion, the lines or the selection covers, as Vim does, into the unnamed register and onto the kill ring, where `"0`, `"1` to `"9` and `"-` read it (below). `c` then begins an insert. An operator whose motion cannot be made (`d j` on the last line) gives up: nothing changes, and the echo area says `operate: down cannot move`. Where the motion moved before it failed (`d 3 b` that reaches an empty first line with a step left over) the cursor is left where the motion got to, nothing else changes, and the command is printed as having broken off. |
+| `delete-char` | `x` | Deletes the character under the cursor, or a count of them, into the unnamed register and onto the kill ring, as a small deletion (`"-`). |
+| `put-after`, `put-before` | `p`, `P` | Puts the register named (`"1p`), the unnamed one with none, after or before the cursor, or below or above the line when the register holds whole lines. With nothing to put it gives up. |
 | `open-below`, `open-above` | `o`, `O` | Opens an empty line below or above the cursor's line and begins an insert on it. |
 | `undo`, `redo` | `u`, `C-r` | Undoes or redoes one step of the buffer's history, or a count of them, and puts the cursor where it was before the change, or where the change left it. |
 | `repeat` | `.` | Makes the last change again at the cursor, with the text typed in it. A count before `.` replaces the change's count. It runs the command that is registered under the change's name when `.` is pressed, so config's command of that name is what it replays. Run by its name, which hands it no change, it gives up. |
@@ -441,12 +441,30 @@ out unwrapped, so they aim for the display column in a frame of 0 by 0
 too: on the recorder a tab reaches to the next multiple of 8 cells and a
 wide character is two cells.
 
-**Registers.** A yank and a deletion set the unnamed register. `"` and
-then `+` before an operator, `x`, `p` or `P` names the clipboard: the
-headless host has no window system, so it keeps a clipboard of its own in
-the process, which starts holding no text and which no other program
-sees. What one command writes there the next reads. Any other register
-name gives the command up.
+**Registers.** A yank and a deletion set the unnamed register and push
+the same text onto the kill ring. `"` and then `+` before an operator,
+`x`, `p` or `P` names the clipboard: the headless host has no window
+system, so it keeps a clipboard of its own in the process, which starts
+holding no text and which no other program sees. What one command writes
+there the next reads. `"0`, `"1` to `"9` and `"-` are built, and read the
+kill ring: `"0` the last yank, `"1` to `"9` the last deletions Vim
+numbers (of whole lines, of text holding a line break, or made with `%`,
+`(`, `)`, `` ` ``, `/`, `?`, `n`, `N`, `{` or `}`), newest first, and
+`"-` the last deletion within one line. A yank or a deletion that names
+one of them acts as one that names none. Any other register name gives
+the command up.
+
+The fixture `packages/evil/tests/headless/registers/` holds three scripts
+on a config that registers nothing, run stepped by `mise run ffi-test`,
+each printing exactly the `<x>-expected` beside it.
+`numbered-script` types four lines, presses `dd` three times from the
+first, then `"1p`, `"2p` and `"3p`, and its scenes show the third, second
+and first lines deleted put below `end` in turn.
+`yank-zero-script` types `one two` and `line`, yanks the first word with
+`yw`, deletes the second line with `dd`, and shows `"0p` putting the word
+and `"1p` the line. `small-delete-script` types `abc` and `line`,
+deletes the second line with `dd` and the first character with `x`, and
+shows `"-p` putting the character and `"1p` still putting the line.
 
 **A Vim state is entered by a key, not by a command.** The Vim scheme
 enters the state when a key bound to it completes, and the command that

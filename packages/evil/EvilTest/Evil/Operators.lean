@@ -796,7 +796,8 @@ rest. For each: the echo area says no refusal; after an operator that
 enters no state the cursor is where normal state lets one rest; an operator
 that changes no text leaves the text; and when the text changed, `u`, after
 `<Escape>` for an operator that enters a state, gives the text back and
-puts the cursor where it was. It reads the tables, so it covers a key added
+puts the cursor where it was; and the unnamed register holds the same text
+as the newest ring entry, line-wise or not, or both hold none. It reads the tables, so it covers a key added
 later. A motion key that takes a character (`Bound.charMotion`) is pressed
 with `a` after it, a character every text but the empty one holds, so the
 sweep runs the find and does not leave the operator waiting; a motion key
@@ -911,7 +912,7 @@ def evilOperatorChecks : List Check :=
               let pairs := operatorPairs before counted
               pairs.length == defaultPairs.length && defaultPairs.all pairs.contains },
     { name :=
-        "a sweep of every default operator key over every default motion key, with no count and with a count of 2, from every position a cursor may rest at in a few texts: nothing is refused, after an operator that enters no state the cursor is where normal state lets one rest, an operator that changes no text leaves the text, and u gives back a text that changed, with the cursor where it was"
+        "a sweep of every default operator key over every default motion key, with no count and with a count of 2, from every position a cursor may rest at in a few texts: nothing is refused, after an operator that enters no state the cursor is where normal state lets one rest, an operator that changes no text leaves the text, u gives back a text that changed, with the cursor where it was, and the unnamed register and the newest ring entry hold the same text"
       run := do
         let wrong := sweepTexts.flatMap operatorSweep
         unless wrong.isEmpty do

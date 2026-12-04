@@ -76,8 +76,11 @@ names them as it did.
   host of the Vim scheme over the real elaborator and the library's syntax
   service, in the modules under [`EvilTest/Linked/`](EvilTest/Linked/). It
   reads the repository's syntax fixtures, `tests/syntax`.
-- It has no headless fixture of its own. The core's fixtures under
-  `tests/headless`, run on the default set's editor, press its keys.
+- **Its headless fixtures**, [`tests/headless/`](tests/headless/), run
+  stepped by the package steps in `mise run ffi-test`: `registers`, three
+  scripts that put the numbered registers `"0`, `"1` to `"9` and `"-`
+  read off the kill ring. The core's fixtures under `tests/headless`, run
+  on the default set's editor, press its keys too.
 
 ## Dropping it
 

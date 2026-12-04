@@ -176,7 +176,8 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   tables, are derived from `y`'s (`derivedFromYank`), which takes the same stretch.
   `operatorSweep` presses every default
   operator key with every default motion key from every resting position of
-  a few texts, a motion that takes a character with one. `D C Y S s X` are
+  a few texts, a motion that takes a character with one, and holds the
+  unnamed register to the newest kill ring entry after each. `D C Y S s X` are
   held to `d$ c$ yy cc cl dh` by key, with a count and a register, and by
   rows of their own;
 - `evilCharacterChecks`: `r` and `~` (`Evil/Characters.lean`), by the same
@@ -218,7 +219,10 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   completeness, and two sweeps;
 - `evilRegisterChecks`: `x`, the registers a yank and a deletion set, the
   clipboard register on the clipboard model (`evilClipped`), and `p` and
-  `P`, by the same rows;
+  `P`, by the same rows; the ring labels (`Evil.Made`), Vim's numbering
+  rule (`Evil.deletionMade`), and the numbered registers `"0`, `"1` to
+  `"9` and `"-` read off the kill ring, pure and by key, a deletion that
+  names no clipboard leaving the clipboard model as it was;
 - `evilOpenChecks`: `o` and `O`, by the same rows, and their insert
   session;
 - `evilIndentChecks`: `=` by key in a JSON language whose model tree

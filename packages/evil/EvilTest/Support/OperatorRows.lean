@@ -404,8 +404,11 @@ def operatorEnding (tokens : List String) : Option String :=
 operator `operator` acting, pressed from the byte offset `position` of a
 text holding `contents` (the rules `operatorSweep` lists): a refusal said, a
 cursor where normal state lets none rest after an operator that enters no
-state, a text an operator that changes none changed, and a change `u` does
-not give back with the cursor where it was. -/
+state, a text an operator that changes none changed, a change `u` does
+not give back with the cursor where it was, and an unnamed register that
+does not hold the same text, line-wise or not, as the newest entry of the
+kill ring (both none for an operator that stored nothing), since every
+yank and deletion pushes what it stores (`Evil.store`). -/
 def sweptWrong (contents : String) (position : Nat) (operator : Vim.Operator) (typed : String) :
     Option String :=
   let what := s!"{typed} at {position} of {repr contents}"
@@ -428,9 +431,14 @@ def sweptWrong (contents : String) (position : Nat) (operator : Vim.Operator) (t
     let ended := if operator.enters.isSome then evilFed after "<Escape>" else after
     let undone :=
       text == some contents || evilShown (evilFed ended "u") == withBar contents position
-    if !refused && rests && kept && undone then none
+    -- The unnamed register and the newest ring entry, as a text and whether
+    -- it is line-wise.
+    let unnamed := (after.loop.state.register? Evil.unnamed).map fun r => (r.text, r.linewise)
+    let newest := (after.loop.state.kills.entry? 0).map fun e => (e.text, e.linewise)
+    let ringed := unnamed == newest
+    if !refused && rests && kept && undone && ringed then none
     else
       some
-        s!"{what}: left {repr (evilShown after)}, echo {repr after.loop.state.echo}, undone to {repr (evilShown (evilFed ended "u"))}"
+        s!"{what}: left {repr (evilShown after)}, echo {repr after.loop.state.echo}, undone to {repr (evilShown (evilFed ended "u"))}, unnamed register {repr unnamed}, newest ring entry {repr newest}"
 
 end EvilTest

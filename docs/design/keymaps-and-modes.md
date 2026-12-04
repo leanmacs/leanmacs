@@ -891,6 +891,7 @@ structure Vocabulary.Operand where
   rest     : Nat          -- where a yank leaves the cursor, before it is rested
   register : String       -- the register the call named
   before   : Selection    -- the selection from before the command
+  motion   : Option String := none  -- the motion the operand was taken by
 
 structure Vocabulary.Operator where
   name            : String
@@ -1270,7 +1271,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     `"`), and evil keeps its unnamed register under it (`Evil.unnamed`), so
     `p` puts a text another package's command set there, as acp's
     `agent-copy-code` does (pinned by `EvilTest.evilRegisterChecks`).
-  - **The editor also keeps one kill ring of `Register`s**, newest first
+  - **The editor also keeps one kill ring**, newest first, of entries
+    that are a `Register` and a label (`KillRing.Entry`, its `made`): what
+    made the entry, in the pushing package's terms, which the core keeps
+    and never reads, compares or branches on
     (`KillRing`, `lean/Editor/KillRing.lean`;
     `EditorState.Remembered.kills`), capped by config's `killRingMax`,
     120 with none (`KillRing.defaultMax`, Emacs's `kill-ring-max`). The
@@ -1279,7 +1283,16 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     entry at its start or end (`extendKill`), read an entry a number of
     steps back (`KillRing.entry?`), and move where yanking reads, wrapping
     (`rotateKills`). It is editor state, so a command that does not run to
-    its end leaves it as it was. Evil does not feed it yet.
+    its end leaves it as it was.
+  - **Evil feeds the ring**: every yank and deletion it stores
+    (`Evil.store`) sets the unnamed register and pushes the same register
+    onto the ring, labelled by what made it (`Evil.Made`: a yank, a
+    numbered deletion, a small deletion, or a one-line deletion that is
+    both), an empty text included, so the unnamed register and the newest
+    entry always agree after a store. A put pushes nothing, and neither
+    does the visual Paste (`Evil.replace`). Labels that are not evil's (a
+    kill another package pushes, the empty label) are read by none of the
+    registers below.
   - **The loop records the last command that ran to its end**
     (`EditorState.lastCommand`, its name and arguments; `Loop.run`), which
     yank-pop and appending kills read to know what ran just before. A
@@ -1287,12 +1300,28 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     and a command run inside another record none.
   - **The names evil knows**: the empty name, which is a call that named
     none, and `"`, which are the unnamed register; `+`, the system
-    clipboard; and the name a command names the clipboard by when it
-    writes it itself (below). Any other name gives the command up
-    (`Evil.noRegister`), before anything is taken: named registers are
-    not built.
+    clipboard; the name a command names the clipboard by when it
+    writes it itself (below); and, as built, `"0`, `"1` to `"9` and `"-`,
+    read off the kill ring by label (`Evil.lastYank?`,
+    `Evil.numberedEntry?`, `Evil.smallDelete?`). Any other name, `"10`
+    and the letters among them, gives the command up (`Evil.noRegister`),
+    before anything is taken: named registers are not built.
+  - **`"0` is the newest yank, `"1` to `"9` the newest numbered
+    deletions, newest first, and `"-` the newest small deletion**, by
+    Vim's numbering rule (`Evil.deletionMade`, `:help quote1`): a deletion
+    or change is numbered when it is line-wise, holds a line feed, or was
+    made with one of the motions Vim lists (`Evil.numberingMotions`, the
+    names `%`, `(`, `)`, `` ` ``, `/`, `?`, `n`, `N`, `{` and `}` are bound
+    to), which the operator reads as `Vocabulary.Operand.motion`; small
+    when it is within one line; both for a one-line deletion with a listed
+    motion. Recorded departures from Vim: a yank or deletion naming `"0`,
+    `"1` to `"9` or `"-` acts as one naming no register (Vim writes the
+    named register); a store naming `"+` is on the ring too, so `"+yw` is
+    also `"0` and `"+dd` also `"1`; and a numbered register past the
+    ring's cap is gone. Dot repeat stepping `"1p` to `"2p` is not built.
   - **Every yank and every deletion sets the unnamed register**, whatever
-    register was named, as Vim's does.
+    register was named, as Vim's does, and pushes onto the kill ring
+    (above).
   - **The clipboard is a port** (`lean/Editor/Clipboard.lean`): two
     requests, read and write, each refused as a value (`unavailable`), a
     pure model, and a contract every implementation runs. It is a sub-port

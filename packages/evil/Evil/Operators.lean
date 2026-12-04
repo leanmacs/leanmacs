@@ -206,7 +206,8 @@ order:
   so with nothing to put (`nothingToPut`, `clipboardUnavailable`) it gives
   up having changed nothing. It sets the unnamed register directly and
   never through `store`, so the text it replaces never reaches the
-  clipboard: its one request of the clipboard is that first read. As in
+  clipboard and is not pushed on the kill ring: a put is no yank or
+  deletion. Its one request of the clipboard is that first read. As in
   Vim, the register it put from is otherwise as it was. A line-wise text
   put in place of a character-wise selection goes in as it is, where Vim
   would split the line.
@@ -239,7 +240,12 @@ order:
 - **An edit carries the selection from before the command and the cursor
   it leaves**, before that cursor is rested, in the shape of the call's
   report (`Target.replaceCarrying`).
-- **The register is set last** (`store`, `Evil/Registers.lean`).
+- **The register is set last** (`store`, `Evil/Registers.lean`), and the
+  store also pushes what it sets onto the kill ring, labelled a yank or, by
+  Vim's numbering rule over the text and the motion the operand was taken
+  by (`deletionMade`, `Vocabulary.Operand.motion`), a deletion that
+  `"1` to `"9` or `"-` read ("The numbered registers", in that module's
+  docs).
 
 ## Joining lines
 
@@ -485,7 +491,8 @@ def linesOf (target : Target) (first last : Nat) : TextM Lines := do
       start, content, stop, cut, final := stop == length
       taken := (← text.slice start stop) ++ if bare then target.buffer.lineEnding.text else "" }
 
-/-- The operator that deletes what it is handed into the register ("What an
+/-- The operator that deletes what it is handed into the register and onto
+the kill ring, numbered or small by Vim's rule (`deletionMade`) ("What an
 operator does", in the module docs). -/
 def delete : Vocabulary.Operator :=
   { name := "delete"
@@ -497,7 +504,7 @@ def delete : Vocabulary.Operator :=
           let taken ← call.target.buffer.text.slice extent.start extent.stop
           call.target.replaceCarrying extent "" operand.before (cursorAt call extent.start)
           settle call extent.start
-          store operand.register { text := taken }
+          store operand.register { text := taken } (deletionMade { text := taken } operand.motion)
       | .lines first last =>
         let text := call.target.buffer.text
         -- The empty text has no line to delete.
@@ -517,7 +524,7 @@ def delete : Vocabulary.Operator :=
         Jumps.deleteRows call.target.window.buffer first last
         call.target.replaceCarrying ⟨lines.cut, lines.stop⟩ "" operand.before (cursorAt call after)
         settle call after
-        store operand.register { text := lines.taken, linewise := true } }
+        store operand.register { text := lines.taken, linewise := true } .numbered }
 
 /-- The operator that puts an insert in place of what it is handed, which
 goes into the register ("What an operator does", in the module docs). It
@@ -533,12 +540,12 @@ def change : Vocabulary.Operator :=
         if extent.start == extent.stop then
           settle call extent.start
           if reach == .inclusive && (← call.target.buffer.text.byteLength) > 0 then
-            store operand.register { text := "" }
+            store operand.register { text := "" } (deletionMade { text := "" } operand.motion)
         else
           let taken ← call.target.buffer.text.slice extent.start extent.stop
           call.target.replaceCarrying extent "" operand.before (cursorAt call extent.start)
           settle call extent.start
-          store operand.register { text := taken }
+          store operand.register { text := taken } (deletionMade { text := taken } operand.motion)
       | .lines first last =>
         -- The empty text has no line to change: the insert begins, and the
         -- register is as it was.
@@ -555,7 +562,7 @@ def change : Vocabulary.Operator :=
           call.target.replaceCarrying ⟨lines.start, lines.content⟩ "" operand.before
               (cursorAt call lines.start)
         settle call lines.start
-        store operand.register { text := lines.taken, linewise := true } }
+        store operand.register { text := lines.taken, linewise := true } .numbered }
 
 /-- The operator that copies what it is handed into the register and
 changes no text ("What an operator does", in the module docs). -/
@@ -567,19 +574,19 @@ def yank : Vocabulary.Operator :=
         let taken ← call.target.buffer.text.slice extent.start extent.stop
         unless extent.start == extent.stop do
           settle call extent.start
-        store operand.register { text := taken }
+        store operand.register { text := taken } .yank
       | .lines first last =>
         let lines ← linesOf call.target first last
         settle call operand.rest
-        store operand.register { text := lines.taken, linewise := true } }
+        store operand.register { text := lines.taken, linewise := true } .yank }
 
 /-- The operator that puts the register its call names in place of what it
 is handed, a visual Paste ("What an operator does", in the module docs).
 The register is fetched first (`fetch`), before any edit, so with nothing to
 put it gives up having changed nothing. The text it replaces goes to the
 unnamed register alone, never through `store`, so a Paste in place of a
-selection never writes the clipboard: its one request of the clipboard is
-the read, made first. -/
+selection never writes the clipboard and pushes nothing on the kill ring:
+its one request of the clipboard is the read, made first. -/
 def replace : Vocabulary.Operator :=
   { name := "replace"
     act := fun call operand => do
@@ -1075,7 +1082,7 @@ def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.
         Jumps.record call.target.window.id
       pure
           ({ stretch := widened (← stretch operator text head taken), head,
-             rest := min head taken.head, register, before },
+             rest := min head taken.head, register, before, motion := some name },
             taken.said)
     | "lines" =>
       -- The doubled operator: the head's line and `count - 1` lines below,

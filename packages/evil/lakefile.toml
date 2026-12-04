@@ -42,8 +42,10 @@
 #   Rust library. It runs evil through the headless host of the Vim scheme
 #   over the real elaborator and the library's syntax service.
 #
-# It has no headless fixture of its own: the core's fixtures under
-# tests/headless, which run on the default set's editor, press its keys.
+# Its headless fixtures are under tests/headless (`registers`, the numbered
+# registers read off the kill ring), run stepped by the package steps in
+# `mise run ffi-test`; the core's fixtures under tests/headless, which run
+# on the default set's editor, press its keys too.
 #
 # Every Lean linter is on and a warning fails the build, as in the core,
 # and the build's own linters, the wait linters, are loaded as a Lean plugin

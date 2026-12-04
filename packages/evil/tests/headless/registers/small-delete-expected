@@ -1,0 +1,27 @@
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: g KeyG -
+key arrived: g KeyG -
+key arrived: 0 Digit0 -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "abc", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: x KeyX -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "bc", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "All" +4
+key arrived: " Quote shift
+key arrived: - Minus -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "bac", scroll 0, selections 1..1, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:2" +4, mode-line.secondary "All" +4
+key arrived: " Quote shift
+key arrived: 1 Digit1 -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "bac\nline", scroll 0, selections 4..4, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:1" +4, mode-line.secondary "Bot" +4
