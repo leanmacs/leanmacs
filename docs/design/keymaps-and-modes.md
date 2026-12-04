@@ -6509,7 +6509,10 @@ menu whose infixes, switches (`--amend`), options (`--author=`) and
 choices (one of a list of values), are set before a suffix runs a command
 with them. The editor has them as a generic
 facility any package can define, built in the magit porcelain's phase 3,
-with version control as its first user.
+with version control as its first user. `acp` defines `agent-settings`,
+the conversation's settings menu, on the conversation mode's localleader
+`o` ([agent-hosting.md](agent-hosting.md), "The settings transient, as
+built").
 
 - **Three layers** ([extension-points.md](extension-points.md), "Three
   layers"). The interface package `transient-api` declares a transient as

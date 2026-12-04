@@ -1162,8 +1162,8 @@ installed package's source, `session-config-options.js`):
 
 The user sets one of the session's settings with `agent-set-option`, and
 the conversation buffer's mode line shows the session's model and effort.
-Nothing is sent unless the user orders it; there is no transient yet
-(phase 3), no launcher row (phase 4) and no remembered default.
+Nothing is sent unless the user orders it; there is no launcher row
+(phase 4) and no remembered default.
 
 - **The order's path.** `agents-api`'s `Order.setConfigOption id value`,
   written `setConfigOption`, the id and the value
@@ -1183,7 +1183,8 @@ Nothing is sent unless the user orders it; there is no transient yet
   agent says, not what was asked (a model switch can clamp or drop
   effort). A JSON-RPC error refuses the order with its message, the
   adapter's `Invalid params: …`, which the conversation says in the echo
-  area, `agent-set-option: refused: <words>`, and the session goes on. A
+  area under the command that sent it, `agent-set-option: refused:
+  <words>` (`Settings.refused?`), and the session goes on. A
   flush of the service waits behind a pending set, as behind an `open`.
   When a session's last event is queued, the service refuses every order
   of it still unanswered, `the session ended`: a set the agent never
@@ -1223,6 +1224,73 @@ Nothing is sent unless the user orders it; there is no transient yet
   is 2, in `package! { interface 2; … }` and the glue's `ACP_INTERFACE`
   together: an installed older library is refused with the core's words,
   and `mise run install` again fixes it.
+
+### The settings transient, as built (agent-model-control phase 3)
+
+The conversation's localleader `o` opens the transient `agent-settings`,
+which sets the session's model, effort and mode in one menu. `acp` defines
+it with `TransientApi.define` and a provider, requiring the interface
+package `transient-api`; it has no menu code of its own: the transient
+implementation draws it and takes its keys
+(`Acp/Conversation/SettingsMenu.lean`, `Acp/Conversation.lean`).
+
+- **The rows**, computed by the provider when the menu opens from the
+  conversation of the origin's buffer: the model (`m`, `--model=`), the
+  effort (`e`, `--effort=`) and the mode (`M`, `--mode=`), in that order,
+  each a choice. The model and the effort are the first setting of their
+  kind that offers choices. The mode is the setting of kind `mode` when
+  the agent offers one, as Claude Code's adapter does, and otherwise the
+  session's own modes, the current one the mode the session reports. A
+  kind the session does not offer has no row; a setting of kind `other`,
+  or one that is on or off, never has one. A conversation that has ended,
+  or whose session is not open, keeps no row, and the menu opens with its
+  suffix alone, which says why when run.
+- **What a row shows.** Its description is the setting's name (`Mode` for
+  the modes), its candidates the choices' ids in the agent's order,
+  labelled by their names, and it opens on the current value, so the
+  menu shows the current value's name (`Large`, `High`, `Auto`). Its
+  placeholder is that name too, so a row cycled back to unset, which
+  leaves the setting alone, still says what the session is on. A current
+  value none of the choices names leaves the row unset, its id the
+  placeholder.
+- **How a row is picked.** The model is read with completion, the mode
+  cycles, and the effort leaves it to the implementation's threshold.
+- **The effort follows the model.** The agent offers the current model's
+  effort levels, so while the model row differs from the session's model
+  the effort row is drawn inactive and not handed to the suffix: a data
+  condition on the model row (`equals <current model>`, unmet
+  `inactive`). One run never sends a model with an effort level of the
+  old model's list; a model and then an effort go out in two runs.
+- **The suffix `agent-settings-apply`** (`s`) sends one order a row whose
+  value it is handed differs from the session's current value, in row
+  order: `setConfigOption` of the setting, or `setMode` for a mode row of
+  the session's own modes, each through its own `agent-send`. A row unset,
+  or not applying, sends nothing, and so does one handed the current
+  value. With no row changed it says `agent-settings-apply: nothing
+  changed` and sends nothing. It refuses a buffer that is no
+  conversation's, an ended conversation, a session not open yet and one
+  that offers no settings. Two orders of one run are two jobs on the
+  pool, so the order they reach the agent in is not fixed.
+- **The replies** come back as `agent-set-option`'s do: the agent's new
+  list arrives as the settings event, which the buffer value
+  `agent-settings` and the mode line follow. Each `agent-send` carries the
+  name of the command that sent it, so a refused set of a setting, or of
+  the mode, is said under that name, `agent-settings-apply: refused:
+  <words>`.
+- **Neither has an ex name.** The localleader binding is the way in, and
+  `agent-set-option` stays the typed path.
+- **A gap in the transient runtime.** `transient-menu` opens a transient
+  on the values its suffix last ran with in the project, then on its saved
+  default, and only then on the provider's initial values. So in the real
+  menu, once `agent-settings-apply` has run in a project, the next opening
+  in any conversation of it shows those remembered values rather than the
+  session's. The suffix sends only rows that differ from the session's
+  value when it runs, so a remembered value the session already has sends
+  nothing, and one it has not is shown in its row before the user runs
+  the suffix. Letting a transient opt out of remembered values is
+  `transient-opt-out-of-remembered-values`, a task of the transient
+  runtime; the checks of this menu run over `transient-api`'s fake, which
+  remembers nothing.
 
 ### Upgrading the SDK
 
