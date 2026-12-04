@@ -204,8 +204,9 @@ of about 1.2 GB and uploads it twice. Its steps:
       POST repos/<repo>/git/refs -f ref=refs/tags/nightly-<build-id> -f
       sha=<commit>`); a retried run finds it there at the commit and goes
       on, and one that finds it at another commit stops, uploading
-      nothing. This tag is the stable revision a package pins the core at
-      (`rev = "nightly-<build-id>"`, docs/packages/writing-a-package.md);
+      nothing. This tag is the stable revision a package pins the core
+      and `agents-api` at (`rev = "nightly-<build-id>"`,
+      docs/packages/writing-a-package.md);
       it is never moved or deleted, so tags accumulate, one per build. The
       job's `contents: write` covers creating it; no ruleset covers tags;
    3. delete any `*.new` asset a failed run left behind;

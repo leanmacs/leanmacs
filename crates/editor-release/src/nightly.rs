@@ -348,7 +348,8 @@ pub fn publish_gate(env: &impl Env) -> Result<Target, GateError> {
 }
 
 /// The build's own tag, `nightly-<build id>`: the stable revision a
-/// package pins the core at (`rev = "nightly-<build id>"`), which
+/// package pins the core and `agents-api` at (`rev = "nightly-<build
+/// id>"`), which
 /// [`publish`] creates at the build's commit and never moves or deletes,
 /// unlike the moving [`TAG`]. The app's `Info.plist` holds it as
 /// `LeanmacsCoreTag`, which `lean/lakefile.lean` (`appInfoPlist`) derives

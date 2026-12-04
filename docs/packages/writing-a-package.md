@@ -979,3 +979,50 @@ rev = "nightly-<build id>"
 The example `word-count` requires the core by path, `../../../lean`,
 because it builds in this repository against the checkout's core; a
 published copy of it would use the git form above.
+
+### Requiring agents-api
+
+A package that starts agent sessions imports `AgentsApi`, the interface
+package `agents-api`, which is published the same way: this repository,
+its directory `packages/agents-api`, at the same nightly tag as the core.
+Require it before the core:
+
+```toml
+[[require]]
+name = "agents-api"
+git = "https://github.com/leanmacs/leanmacs"
+subDir = "packages/agents-api"
+rev = "nightly-<build id>"
+
+[[require]]
+name = "editor-core"
+git = "https://github.com/leanmacs/leanmacs"
+subDir = "lean"
+rev = "nightly-<build id>"
+```
+
+- **Pin the same tag as the core's**, and commit the `lake-manifest.json`
+  that `lake update` writes, as for any published package.
+- **In a user's set it is only a name when the user's set requires
+  `agents-api` after your package.** Lake resolves a set's requires last
+  first and takes your package's manifest with it, so the first of the
+  two to be resolved wins, as for the core. With the user's `agents-api`
+  after your package, your package builds against theirs and nothing is
+  cloned. With it before, Lake clones `agents-api` from the tag and the
+  user's `acp` builds against that clone
+  ([installing-packages.md](installing-packages.md), "A package that
+  starts agent sessions", says how a user orders them).
+- **On its own**, `lake build` in your package's directory clones this
+  repository at the tag, once, for both requires.
+- **Never require `acp`.** `acp` implements the service `agents` that
+  `agents-api` declares, and a session needs it at run time, but a
+  package that starts sessions imports `agents-api` alone
+  ([agent-hosting.md](../design/agent-hosting.md)). The user adds `acp`
+  to their set; say in your README that your package needs the agents
+  packages and link [installing-packages.md](installing-packages.md).
+
+`agents-api`'s linked test pins both layouts of a user's set
+(`packages/agents-api/AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`):
+a package's git require at a tag resolves to the tag's commit and builds
+against the user's core, and the user's own `agents-api` after the
+package wins.

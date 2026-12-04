@@ -204,7 +204,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   editor's environment as it is (nothing cleared, set or unset, so no
   `CLAUDE_CONFIG_DIR`) and no MCP server, named `claude-code`, the name the
   commands start (`Acp.defaultAgent`). Not a default package: `acp` and
-  `agents-api` stay out of the default set (owner decision, 2026-11-26),
+  `agents-api` stay out of the default set (owner decision, 2026-11-26;
+  a package outside the repository requires `agents-api` by git at a
+  nightly tag, docs/design/packages.md, "A config directory requires the
+  core and the set"),
   and only an ACP implementation can drive the adapter, so the registration
   is the default exactly when `acp` is in the user's set. Config replaces
   it by registering an `AgentsApi.Agent` of that name.

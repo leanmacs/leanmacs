@@ -442,7 +442,51 @@ errors in `*package-build*`.
   install` builds acp's and lsp's libraries with your Cargo, there, and
   adds all four to your config (a `lakefile.lean` config gets a note to
   add them by hand), whose `:reload` then needs no Cargo. Run it again
-  after updating the checkout.
+  after updating the checkout. A package that starts agent sessions needs
+  them in a certain place: see "A package that starts agent sessions"
+  below.
+
+## A package that starts agent sessions
+
+A package that starts sessions with a coding agent requires `agents-api`
+itself, by git at a nightly tag
+([writing-a-package.md](writing-a-package.md), "Requiring agents-api"),
+and needs `agents-api` and `acp` in your set:
+
+- **Add them from a checkout**: `mise run install` adds both, by the
+  checkout's paths, and builds acp's library there with your Cargo
+  ("What you need installed", above).
+- **Put their tables after the package's, before `editor-core`.** Lake
+  resolves your requires last first, and a package's own pin of
+  `agents-api` wins over yours when your `agents-api` comes before the
+  package: Lake then clones `agents-api` from the package's tag and your
+  `acp` builds against that clone. `:package-install` adds a package
+  after the last require, so if you installed the agents packages first,
+  move the `agents-api` and `acp` tables below the package's by hand, keep
+  `editor-core` last, and `:reload`:
+
+  ```toml
+  [[require]]
+  name = "dispatching-package"
+  git = "https://example.com/dispatching-package"
+  rev = "v1"
+
+  [[require]]
+  name = "agents-api"
+  path = "/…/leanmacs/packages/agents-api"
+
+  [[require]]
+  name = "acp"
+  path = "/…/leanmacs/packages/acp"
+
+  [[require]]
+  name = "editor-core"
+  path = "/…/lean"
+  ```
+
+- **Without `acp` the set still builds**, but each session the package
+  asks for is refused with `no service agents`: `acp` is what implements
+  the service.
 
 ## Where builds live
 

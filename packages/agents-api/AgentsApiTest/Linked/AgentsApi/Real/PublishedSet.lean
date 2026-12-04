@@ -14,8 +14,8 @@ nightly's tag, with `subDir = "packages/agents-api"`
 (docs/packages/writing-a-package.md, "Requiring agents-api"). These checks
 build such a set with the toolchain's `lake` the linked test is handed,
 through the real process port, in a temporary directory of their own, with
-no `cargo` on the child's `PATH` (docs/design/packages.md, "agents-api, a
-git require at a nightly tag"):
+no `cargo` on the child's `PATH` (docs/design/packages.md, "A config
+directory requires the core and the set"):
 
 1. Each checks no `cargo` is on that `PATH` first: on a machine where one
    is, it fails saying it cannot show the property, rather than passing.
@@ -50,8 +50,9 @@ Then:
 - **The user's own `agents-api` wins** (`userRequireWinsCheck`): the config
   requires `default-set`, `dispatcher`, `agents-api` (the repository's
   `packages/agents-api`), `editor-core`, the user's `agents-api` after the
-  package's. Lake resolves a root's requires last first and the first
-  resolution of a name wins (docs/design/packages.md, "A config directory
+  package's. Lake resolves a root's requires last first, a package's
+  manifest entries with it, and the first resolution of a name wins
+  (docs/design/packages.md, "A config directory
   requires the core and the set"), so after `lake update` the manifest's
   `agents-api` is the user's path, nothing is cloned under
   `<config>/.lake/packages/agents-api`, and `lake build -v :editor` exits

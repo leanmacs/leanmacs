@@ -866,6 +866,18 @@ globs = ["Config.+"]
   root's path entry, nothing cloned). The phase's probe had found the root
   winning whichever its place; that was not so once the package carried
   its own manifest.
+  `agents-api` is published the same way (agents-for-packages phase 1): a
+  package outside the repository requires it by git, this repository
+  with `subDir = "packages/agents-api"`, at the nightly tag it pins the
+  core at, and nothing new is needed of the release, whose tag holds the
+  whole repository. The same rule decides it: a user's own `agents-api`
+  require after the package's wins, and one before it loses to the
+  package's manifest entry, which clones it. agents-api's linked test pins
+  both on a local repository published at a stand-in tag
+  (`AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, a module of
+  the wiring set; the losing order was shown by hand). Making the user's
+  require win in either order is open (rdm task
+  `agents-api-require-order-in-user-sets`).
   The core's directory is the one the editor links
   (`lean/Editor/ModuleLookup.lean`, "The core"): the checkout's `lean/`, or
   the app's `Contents/Resources/lean/lean`.
