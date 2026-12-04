@@ -15,6 +15,7 @@
 //! | Typed | Means |
 //! |---|---|
 //! | Any other character, and `\` before one of `\ / . * [ ] ~ ^ $` | That character |
+//! | `\n` | A line feed: a match may run past its row |
 //! | `.` | Any character but a line feed |
 //! | `[…]`, `[^…]` | A collection, with ranges `a-z`, `]` first literal, and `\\ \] \^ \- \t` inside. None matches a line feed, as in Vim without `\_[`: a range that spans U+000A (`[\t-~]`) is cut around it, and a negated one leaves it out. A `[` with no closing `]` is a literal `[` |
 //! | `*` after an atom; `\+`; `\=` and `\?`; `\{n,m}` `\{n}` `\{n,}` `\{,m}` `\{}`; `\{-…}` | Greedy repetition; one or more; zero or one; counted; and the same lazily. `*` at the start of a sequence is a literal `*` |
@@ -38,12 +39,15 @@
 //! `E944: Reverse range in character class`, and, for `~`,
 //! `E33: No previous substitute regular expression`. The empty pattern is
 //! refused. The rest are refused as `<atom> is not built in a pattern`: a
-//! line feed, `\n` and `\_x` (a match across rows); `\%`, `\@`, `\z` and
-//! the back-references `\1` to `\9`; `\c`, `\C`, `\v`, `\m`, `\M` and
-//! `\V`; `[:alpha:]`-style classes; and every other escape.
+//! `\_x`; `\%`, `\@`, `\z` and the back-references `\1` to `\9`; `\c`,
+//! `\C`, `\v`, `\m`, `\M` and `\V`; `[:alpha:]`-style classes; and every
+//! other escape. A line feed typed in the pattern itself (not `\n`) is
+//! refused as `a typed line feed is not built in a pattern`: Vim matches
+//! nothing with one.
 //!
-//! So no pattern that parses matches a line feed, which the rule of which
-//! match rests on.
+//! So a pattern matches a line feed only through `\n`:
+//! [`Sequence::crosses_rows`] says whether a match of a sequence may hold
+//! one, and so run past its row.
 
 use crate::Refusal;
 
@@ -89,7 +93,7 @@ pub struct Item {
 /// and a new variant is a new thing every engine is asked to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Atom {
-    /// This character. Never a line feed.
+    /// This character. A line feed only from `\n`.
     Char(char),
     /// Any character but a line feed (`.`).
     Any,
@@ -177,6 +181,14 @@ impl Pattern {
     pub fn branches(&self) -> &[Branch] {
         &self.branches
     }
+
+    /// Whether a match of one of its branches may hold a line feed
+    /// ([`Sequence::crosses_rows`]).
+    pub fn crosses_rows(&self) -> bool {
+        self.branches
+            .iter()
+            .any(|branch| branch.sequence.crosses_rows())
+    }
 }
 
 /// The empty pattern's refusal.
@@ -194,6 +206,9 @@ const NO_SUBSTITUTE: &str = "E33: No previous substitute regular expression";
 const BRACES: &str = r"E554: Syntax error in \{...}";
 /// A collection's range from a character to one before it.
 const REVERSE_RANGE: &str = "E944: Reverse range in character class";
+
+/// A line feed typed in the pattern itself, where Vim matches nothing.
+const TYPED_LINE_FEED: &str = "a typed line feed is not built in a pattern";
 
 /// The refusal of `atom`, as typed, which the subset does not build.
 fn not_built(atom: &str) -> Refusal {
@@ -347,7 +362,7 @@ impl Parser {
         match c {
             '.' => Ok(Atom::Any),
             '~' => Err(Refusal::new(NO_SUBSTITUTE)),
-            '\n' => Err(not_built(r"\n")),
+            '\n' => Err(Refusal::new(TYPED_LINE_FEED)),
             '[' => match self.collection(self.at - 1)? {
                 Some((collection, after)) => {
                     self.at = after;
@@ -370,6 +385,7 @@ impl Parser {
         match c {
             '\\' | '/' | '.' | '*' | '[' | ']' | '~' | '^' | '$' => Ok(Atom::Char(c)),
             't' => Ok(Atom::Char('\t')),
+            'n' => Ok(Atom::Char('\n')),
             's' => Ok(Atom::Class(Class::Space)),
             'S' => Ok(Atom::Class(Class::NotSpace)),
             'd' => Ok(Atom::Class(Class::Digit)),
@@ -542,7 +558,7 @@ impl Parser {
             }
             // A backslash before anything else is a backslash, as in Vim.
             ('\\', _) => Element::Char('\\', at + 1),
-            ('\n', _) => Element::Refused(not_built(r"\n"), at + 1),
+            ('\n', _) => Element::Refused(Refusal::new(TYPED_LINE_FEED), at + 1),
             (c, _) => Element::Char(c, at + 1),
         }
     }
@@ -587,6 +603,12 @@ impl Sequence {
         &self.items
     }
 
+    /// Whether a match of it may hold a line feed, and so run past the row
+    /// it starts on: it holds `\n`, in a group too.
+    pub fn crosses_rows(&self) -> bool {
+        self.items.iter().any(|item| item.atom.crosses_rows())
+    }
+
     /// The characters of the sequence, when it is a run of literal
     /// characters, each once and no anchor; otherwise none.
     pub fn literal(&self) -> Option<String> {
@@ -618,6 +640,19 @@ impl Item {
     /// multi after one follows nothing (`E64`).
     fn repeats(&self) -> bool {
         !matches!(self.atom, Atom::WordStart | Atom::WordEnd)
+    }
+}
+
+impl Atom {
+    /// Whether what it matches may hold a line feed.
+    fn crosses_rows(&self) -> bool {
+        match self {
+            Atom::Char(c) => *c == '\n',
+            Atom::Group(alternatives) => alternatives.iter().any(Sequence::crosses_rows),
+            Atom::Any | Atom::Class(_) | Atom::Collection(_) | Atom::WordStart | Atom::WordEnd => {
+                false
+            }
+        }
     }
 }
 
@@ -844,8 +879,8 @@ mod tests {
 
     #[test]
     fn no_parsed_collection_holds_a_line_feed() {
-        // The module's promise that no pattern that parses matches a line
-        // feed, over collections with ranges: no range of one holds it.
+        // Without `\n` no collection matches a line feed: no range of one
+        // holds it.
         fn holds_a_line_feed(sequence: &Sequence) -> bool {
             sequence.items().iter().any(|item| match item.atom() {
                 Atom::Collection(collection) => collection
@@ -1135,8 +1170,6 @@ mod tests {
     #[test]
     fn what_is_not_built_is_refused_by_name() {
         for (text, atom) in [
-            ("a\nb", r"\n"),
-            (r"a\nb", r"\n"),
             (r"\_s", r"\_s"),
             (r"\_.", r"\_."),
             (r"\_", r"\_"),
@@ -1170,11 +1203,50 @@ mod tests {
             (r"[\n]", r"\n"),
             (r"[\e]", r"\e"),
             (r"[\d65]", r"\d"),
-            ("[\n]", r"\n"),
         ] {
             assert_eq!(
                 refused(text),
                 format!("{atom} is not built in a pattern"),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_feed_escape_is_a_line_feed() {
+        let feed = || once(Atom::Char('\n'));
+        assert_eq!(
+            items(r"a\nb"),
+            [once(Atom::Char('a')), feed(), once(Atom::Char('b'))]
+        );
+        assert_eq!(items(r"\n\+"), [repeated(Atom::Char('\n'), 1, None, true)]);
+        assert_eq!(
+            items(r"\n\{2}"),
+            [repeated(Atom::Char('\n'), 2, Some(2), true)]
+        );
+        assert_eq!(one(r"a\nb").sequence().literal().as_deref(), Some("a\nb"));
+    }
+
+    #[test]
+    fn a_sequence_crosses_rows_when_it_holds_a_line_feed() {
+        let crosses = |text: &str| Pattern::parse(text).unwrap().crosses_rows();
+        assert!(crosses(r"a\nb"));
+        assert!(crosses(r"x\(a\|b\n\)"));
+        assert!(crosses(r"a\|\n"));
+        assert!(!crosses("a.b"));
+        assert!(!crosses(r"[^a]\S\(x\|y\)*"));
+        assert!(one(r"\(\n\)").sequence().crosses_rows());
+        assert!(!one(r"\(n\)").sequence().crosses_rows());
+    }
+
+    #[test]
+    fn a_typed_line_feed_is_refused() {
+        // Vim matches nothing with a line feed typed in the pattern; `\n`
+        // is how one is matched.
+        for text in ["a\nb", "\n", "[\n]", "[a\nb]"] {
+            assert_eq!(
+                refused(text),
+                "a typed line feed is not built in a pattern",
                 "{text:?}"
             );
         }

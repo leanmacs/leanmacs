@@ -5,8 +5,9 @@
 //! properties that fail. Every case is a literal, since the port's fake
 //! answers nothing else: the rule is that a literal is found where it
 //! first occurs in `from..=to`, across the pieces' boundaries, with case
-//! kept and each scalar value itself alone. [`SWEEP`] asks the rule of
-//! generated texts cut into generated pieces. Those cases are parsed from
+//! kept and each scalar value itself alone; a literal may hold a line feed
+//! (`\n`), and a match of it then runs past its row ([`LINE_FEED`]).
+//! [`SWEEP`] asks the rule of generated texts cut into generated pieces. Those cases are parsed from
 //! their escaped spelling. The word properties ([`WORD_START`] to
 //! [`WORD_ACROSS`]) ask literals with `\<` and `\>` among their
 //! characters, parsed as written, with the word class each case hands in:
@@ -37,8 +38,13 @@ pub const NO_SYNTAX: &str = "an escaped special is a character to find";
 /// A match starts in `from..=to`: none that starts before `from` or after
 /// `to` is answered, and one may end after `to`.
 pub const SPAN: &str = "a match starts in from..=to and may end after to";
-/// No match holds a line feed, and a literal is found on any row.
-pub const NO_LINE_FEED: &str = "no match holds a line feed";
+/// A literal without `\n` holds no line feed: one broken by a line feed is
+/// not found, and a literal is found on any row.
+pub const NO_LINE_FEED: &str = "a literal without \\n holds no line feed";
+/// `\n` matches a line feed, and a match that starts by `to` may run past
+/// its row.
+pub const LINE_FEED: &str =
+    "\\n matches a line feed, and a match that starts by to may run past its row";
 /// Generated texts, cut into generated pieces, and literals, from a fixed
 /// seed, over four small alphabets: each answer is a naive scan's.
 pub const SWEEP: &str = "generated literals are found where a naive scan finds them";
@@ -55,7 +61,7 @@ pub const WORD_CLASS: &str = "a word boundary is decided by the class handed in"
 pub const WORD_ACROSS: &str = "a word boundary sees across the pieces' boundaries";
 
 /// Every property, by name.
-pub const PROPERTIES: [&str; 14] = [
+pub const PROPERTIES: [&str; 15] = [
     LEFTMOST,
     ACROSS,
     ABSENT,
@@ -64,6 +70,7 @@ pub const PROPERTIES: [&str; 14] = [
     NO_SYNTAX,
     SPAN,
     NO_LINE_FEED,
+    LINE_FEED,
     SWEEP,
     WORD_START,
     WORD_END,
@@ -84,6 +91,7 @@ pub fn check(engine: &mut impl Engine) -> Vec<&'static str> {
         (NO_SYNTAX, holds(engine, NO_SYNTAX_CASES)),
         (SPAN, holds(engine, SPAN_CASES)),
         (NO_LINE_FEED, holds(engine, NO_LINE_FEED_CASES)),
+        (LINE_FEED, holds(engine, LINE_FEED_CASES)),
         (SWEEP, sweep_holds(engine)),
         (WORD_START, words_hold(engine, WORD_START_CASES)),
         (WORD_END, words_hold(engine, WORD_END_CASES)),
@@ -217,10 +225,14 @@ fn compiled<E: Engine>(engine: &mut E, pattern: &str) -> Option<E::Compiled> {
 }
 
 /// `literal` spelt as a pattern that matches it: each character the
-/// syntax reads specially, escaped.
+/// syntax reads specially, escaped, and a line feed as `\n`.
 fn escaped(literal: &str) -> String {
     let mut pattern = String::with_capacity(literal.len());
     for c in literal.chars() {
+        if c == '\n' {
+            pattern.push_str("\\n");
+            continue;
+        }
         if "\\.*[]~^$".contains(c) {
             pattern.push('\\');
         }
@@ -313,6 +325,19 @@ const NO_LINE_FEED_CASES: &[Case] = &[
     (&["ab\r\nab"], "b\r", 0, 6, Some((1, 3))),
 ];
 
+/// [`LINE_FEED`]: a literal across one row's end and two, across pieces,
+/// one that starts by `to` and ends rows later, and one whose line feed is
+/// not there.
+const LINE_FEED_CASES: &[Case] = &[
+    (&["foo\nbar"], "foo\nbar", 0, 0, Some((0, 7))),
+    (&["fo", "o\n", "b", "ar"], "foo\nbar", 0, 3, Some((0, 7))),
+    (&["xa\nb"], "a\nb", 0, 1, Some((1, 4))),
+    (&["a\n\nb"], "\n\n", 0, 4, Some((1, 3))),
+    (&["ab"], "b\n", 0, 2, None),
+    (&["a\nb a\nb"], "a\nb", 2, 5, Some((4, 7))),
+    (&["a\nb"], "a\nb", 1, 3, None),
+];
+
 /// The alphabets [`SWEEP`] draws from: three letters; two cases, rows and
 /// a carriage return; accented, combining, wide and astral characters; and
 /// the characters of [`NO_SYNTAX`].
@@ -345,10 +370,9 @@ fn sweep_holds(engine: &mut impl Engine) -> bool {
             .map(|(at, _)| at)
             .chain([text.len()])
             .collect();
-        let letters: Vec<char> = alphabet.iter().copied().filter(|&c| c != '\n').collect();
         (0..SWEEP_QUESTIONS).all(|_| {
-            let mut literal = generator.text(&letters, 2);
-            literal.push(letters[generator.below(letters.len())]);
+            let mut literal = generator.text(alphabet, 2);
+            literal.push(alphabet[generator.below(alphabet.len())]);
             let from = positions[generator.below(positions.len())];
             let later: Vec<usize> = positions.iter().copied().filter(|&at| at >= from).collect();
             let to = later[generator.below(later.len())];
@@ -421,8 +445,8 @@ mod tests {
     use std::ops::Range;
 
     use super::{
-        ACROSS, CASE, LEFTMOST, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS, SPAN, SWEEP,
-        WORD_ACROSS, WORD_CLASS, WORD_END, WORD_MID, WORD_START, check,
+        ACROSS, CASE, LEFTMOST, LINE_FEED, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS, SPAN,
+        SWEEP, WORD_ACROSS, WORD_CLASS, WORD_END, WORD_MID, WORD_START, check,
     };
     use crate::pattern::Atom;
     use crate::{Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
@@ -433,11 +457,11 @@ mod tests {
     }
 
     #[test]
-    fn the_properties_are_fourteen_and_each_is_named_once() {
+    fn the_properties_are_fifteen_and_each_is_named_once() {
         let mut names = PROPERTIES.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 15);
     }
 
     /// The rule of a finder: the text as one string, the literal, `from`
@@ -513,6 +537,7 @@ mod tests {
                 NO_SYNTAX,
                 SPAN,
                 NO_LINE_FEED,
+                LINE_FEED,
                 SWEEP
             ]
         );
@@ -638,7 +663,10 @@ mod tests {
 
     #[test]
     fn an_engine_that_does_not_cross_a_pieces_boundary_is_reported() {
-        assert_eq!(check(&mut OnePiece), [ACROSS, SPAN, NO_LINE_FEED, SWEEP]);
+        assert_eq!(
+            check(&mut OnePiece),
+            [ACROSS, SPAN, NO_LINE_FEED, LINE_FEED, SWEEP]
+        );
     }
 
     #[test]
@@ -700,7 +728,7 @@ mod tests {
     fn an_engine_that_ignores_from_is_reported() {
         let unbounded =
             |text: &str, literal: &str, _from: usize, to: usize| first(text, literal, 0, to);
-        assert_eq!(check(&mut By(unbounded)), [ACROSS, SPAN, SWEEP]);
+        assert_eq!(check(&mut By(unbounded)), [ACROSS, SPAN, LINE_FEED, SWEEP]);
     }
 
     #[test]
@@ -725,7 +753,21 @@ mod tests {
                     Some(at..end)
                 })
         };
-        assert_eq!(check(&mut By(joined)), [SPAN, NO_LINE_FEED, SWEEP]);
+        assert_eq!(
+            check(&mut By(joined)),
+            [SPAN, NO_LINE_FEED, LINE_FEED, SWEEP]
+        );
+    }
+
+    #[test]
+    fn an_engine_that_stops_at_the_end_of_tos_row_is_reported() {
+        let one_row = |text: &str, literal: &str, from: usize, to: usize| {
+            // What an engine that takes every match to end on its row
+            // sees: the text up to the end of the row that holds `to`.
+            let row_end = text[to..].find('\n').map_or(text.len(), |at| to + at);
+            first(&text[..row_end], literal, from, to)
+        };
+        assert_eq!(check(&mut By(one_row)), [LINE_FEED, SWEEP]);
     }
 
     #[test]

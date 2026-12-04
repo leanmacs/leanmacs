@@ -24,13 +24,17 @@
 //!   one before it stopped, or one character further when that one was
 //!   empty, only while that place is before the row's end. A match that
 //!   reaches its row's end ends the row's walk, as Vim's `searchit()`
-//!   does, so `x\|` in `ab\nc` has no search match at `2`. No match holds a
-//!   line feed (no pattern that parses matches one).
+//!   does, so `x\|` in `ab\nc` has no search match at `2`. A match that
+//!   runs past its row's end (it holds a line feed, through `\n`) ends the
+//!   row's walk too, and the next row is walked from its own start, so the
+//!   search matches of two rows may overlap (`a\na` in `a\na\na` has
+//!   `0..3` and `2..5`).
 //! - **The matches in a range are one walk.** From the start of the row
 //!   that holds the range's start, each next match is the leftmost-first
 //!   one from where the one before stopped (one character further after an
 //!   empty one), across rows, with no stop at a row's end: what Vim's
-//!   `hlsearch` draws.
+//!   `hlsearch` draws. So `\n\n` in `a\n\n\nb` draws `1..3` and not `2..4`,
+//!   which a search finds.
 //! - **`\<` and `\>` are the engine's to check**, anywhere in a branch or a
 //!   group, with the word class the caller hands in, which the walk passes
 //!   to every [`Compiled::find`]. The engine decides them inside its own
@@ -59,10 +63,15 @@
 //!   start's row start (`aa` in `aaaa` from 1 answers only `2..4`).
 //!
 //! **What each engine call is asked.** Every call names a span `from..=to`
-//! that a match must start in, and an engine may stop looking at the end
-//! of the row that holds `to`. A backward search and the walk of a row ask
-//! spans within one row, so a backward search over a large text asks each
-//! row once and costs no more than a scan of the rows it walks.
+//! that a match must start in. For a sequence that does not cross rows
+//! ([`Sequence::crosses_rows`]), an engine may stop looking at the end of
+//! the row that holds `to`; for one that does, a match that starts by `to`
+//! may end on any later row, and the engine reads on only as far as such a
+//! match can still go. A backward search and the walk of a row ask spans
+//! within one row, so a backward search over a large text asks each row
+//! once and costs no more than a scan of the rows it walks, and the
+//! matches that start there; a forward search asks once a match it passes
+//! on the offset's row, and once more for the rows below.
 //!
 //! # Where an addition goes
 //!
@@ -113,8 +122,11 @@ pub trait Compiled {
     /// `from` and `to` are positions of `haystack` (byte offsets at
     /// character boundaries), and `from <= to`. The match may end after
     /// `to`. `^` and `$` see the text outside the span: `^` at `from` holds
-    /// only at a row's start. No match holds a line feed, so an engine may
-    /// stop looking at the end of the row that holds `to`.
+    /// only at a row's start. When the compiled sequence does not cross
+    /// rows ([`Sequence::crosses_rows`]), no match holds a line feed, so an
+    /// engine may stop looking at the end of the row that holds `to`; when
+    /// it does, a match that starts by `to` may end on any later row, and
+    /// the engine reads on only as far as such a match may still go.
     ///
     /// `word` is the text's word class. The engine decides
     /// [`pattern::Atom::WordStart`] and [`pattern::Atom::WordEnd`] with it,
@@ -134,7 +146,8 @@ pub trait Compiled {
 /// characters and word boundaries (`\<`, `\>`), each once and with no
 /// anchor, and refuses any other with [`Literal::REFUSAL`]. What it
 /// compiles finds the run where it occurs and every boundary holds, across
-/// the pieces' boundaries.
+/// the pieces' boundaries. A run may hold a line feed (`\n`), and a match
+/// of it then runs past its row.
 ///
 /// It is public, not `cfg(test)`, so the tests of any crate above the port
 /// run on it.
@@ -196,9 +209,14 @@ impl Compiled for LiteralRun {
             return None;
         }
         // The characters from `from` to the end of the row that holds
-        // `to`: a run holds no line feed, so no occurrence that starts by
-        // `to` goes further.
-        let end = haystack.row_end(to);
+        // `to` when the run holds no line feed, so no occurrence that
+        // starts by `to` goes further; when it holds one, to `to` and the
+        // run's length past it.
+        let end = if self.text.contains('\n') {
+            to.saturating_add(self.text.len()).min(haystack.len())
+        } else {
+            haystack.row_end(to)
+        };
         let window: Vec<(usize, char)> = haystack
             .chars_from(from)
             .take_while(|&(at, _)| at < end)

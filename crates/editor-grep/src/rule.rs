@@ -11,6 +11,11 @@ use editor_search::{Compiled, CompiledPattern, Engine};
 
 use crate::{Files, Flow, Read, Refusal, RefusalKind, refusal_before_search};
 
+/// Why a pattern that may match a line feed is refused: a project search
+/// decides a row at a time.
+const CROSSES_ROWS: &str =
+    "a pattern that matches a line feed (\\n, \\_x) is not built in a project search";
+
 /// An open buffer's text, as the pieces it is held in: what a search reads
 /// in place of the buffer's file.
 pub trait Text {
@@ -117,8 +122,10 @@ impl<C: Compiled> Search<C> {
     /// The search `request` asks for, its pattern compiled by `engine`, or
     /// why it may not run: a root that is not absolute or has a `..`
     /// component ([`RefusalKind::NotAbsolute`]), or a pattern that does not
-    /// parse or that `engine` refuses ([`RefusalKind::Invalid`], with the
-    /// sentence the echo area says). Nothing is walked.
+    /// parse, that `engine` refuses, or that may match a line feed, which
+    /// a search that decides a row at a time cannot answer
+    /// ([`RefusalKind::Invalid`], with the sentence the echo area says;
+    /// `CROSSES_ROWS` for the last). Nothing is walked.
     pub fn prepare<E: Engine<Compiled = C>>(
         engine: &mut E,
         request: &Request,
@@ -128,6 +135,9 @@ impl<C: Compiled> Search<C> {
         }
         let pattern = CompiledPattern::new(engine, &request.pattern)
             .map_err(|refusal| Refusal::new(RefusalKind::Invalid, refusal.reason()))?;
+        if pattern.crosses_rows() {
+            return Err(Refusal::new(RefusalKind::Invalid, CROSSES_ROWS));
+        }
         Ok(Self { pattern })
     }
 
@@ -393,6 +403,15 @@ mod tests {
             refused("/w", "a.b"),
             (RefusalKind::Invalid, Literal::REFUSAL.to_owned())
         );
+        // A search decides a row at a time, so a pattern that may match a
+        // line feed is refused.
+        let crosses = (
+            RefusalKind::Invalid,
+            r"a pattern that matches a line feed (\n, \_x) is not built in a project search"
+                .to_owned(),
+        );
+        assert_eq!(refused("/w", r"foo\nbar"), crosses);
+        assert_eq!(refused("/w", r"x\|\n"), crosses);
     }
 
     #[test]

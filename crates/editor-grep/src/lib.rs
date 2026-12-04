@@ -55,9 +55,10 @@
 //!
 //! - **Before any walk**, a root that is not absolute or has a `..`
 //!   component is refused ([`refusal_before_search`]), and so is a pattern
-//!   that does not parse or that the engine refuses
-//!   ([`RefusalKind::Invalid`], with the sentence the echo area says, such
-//!   as `E54: Unmatched \(`).
+//!   that does not parse, that the engine refuses, or that may match a
+//!   line feed (`\n`, which a search that decides a row at a time cannot
+//!   answer) ([`RefusalKind::Invalid`], with the sentence the echo area
+//!   says, such as `E54: Unmatched \(`).
 //! - **One pattern syntax and one match rule**: the pattern is
 //!   `editor-search`'s, compiled once a search
 //!   ([`editor_search::CompiledPattern`]) and asked of each row as one
@@ -160,8 +161,8 @@ pub enum RefusalKind {
     NotADirectory,
     /// The system does not let it be read.
     Denied,
-    /// The pattern does not parse, or its engine refuses it; the detail is
-    /// the sentence the echo area says.
+    /// The pattern does not parse, its engine refuses it, or it may match
+    /// a line feed; the detail is the sentence the echo area says.
     Invalid,
     /// The service has shut down, and starts nothing more.
     ShutDown,

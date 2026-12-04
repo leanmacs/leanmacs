@@ -1,12 +1,18 @@
-//! The search of a sequence that holds a word boundary (`\<`, `\>`): the
-//! library's Thompson NFA, simulated here, so each boundary is decided with
-//! the word class the port hands in.
+//! The search of a sequence that holds a word boundary (`\<`, `\>`) or may
+//! match a line feed: the library's Thompson NFA, simulated here, so each
+//! boundary is decided with the word class the port hands in, and a match
+//! that runs past its row is read only as far as it may go.
 //!
 //! The library decides its own word looks with a class it fixes (ASCII, or
 //! Unicode `\w`), which is not the text's, and offers no hook to change it;
 //! so the library compiles the NFA, with `\<` and `\>` as its looks
 //! `WordStartAscii` and `WordEndAscii`, which it never evaluates, and
-//! [`WordVm`] walks it. It is a Pike VM: every thread steps over the text
+//! [`PikeVm`] walks it. A sequence that may match a line feed is walked
+//! here too: the library's meta regex would read on to the end of the span
+//! it is shown to find a match's end, and the span of a match that may run
+//! past its row is the rest of the text, so each question of a row's walk
+//! would read the rest of the text. The walk instead stops as soon as no
+//! thread is live past `to`. It is a Pike VM: every thread steps over the text
 //! a byte at a time together, in priority order, and a state is taken once
 //! a step, by the thread of highest priority that reaches it. So it keeps
 //! leftmost-first priority, and `.*`, `\{-}` and alternation give the
@@ -32,7 +38,7 @@ use crate::TOO_LARGE;
 
 /// A sequence with word boundaries, compiled: the library's NFA and the
 /// scratch memory of its walks, made once and reused.
-pub(crate) struct WordVm {
+pub(crate) struct PikeVm {
     /// The NFA, anchored at each start the walk gives it.
     nfa: NFA,
     /// The threads at the place the walk is at.
@@ -41,6 +47,9 @@ pub(crate) struct WordVm {
     next: Threads,
     /// The states still to follow in an epsilon closure.
     stack: Vec<StateID>,
+    /// The bytes stepped over, over every walk: the work the walks have
+    /// done.
+    pub(crate) stepped: usize,
 }
 
 /// The threads at one place of a walk, in priority order.
@@ -82,7 +91,7 @@ struct At<'h, 'p> {
     at: usize,
 }
 
-impl WordVm {
+impl PikeVm {
     /// The NFA of `hir`, which holds `\<` and `\>` as the looks
     /// `WordStartAscii` and `WordEndAscii`; refused with Vim's sentence for
     /// a pattern too large when it is larger than `limit` bytes.
@@ -102,28 +111,33 @@ impl WordVm {
             current: Threads::new(states),
             next: Threads::new(states),
             stack: Vec::new(),
+            stepped: 0,
         })
     }
 
     /// The leftmost-first match that starts in `from..=to`, walked up to
-    /// the end of the row that holds `to`, with `word` the text's word
-    /// class. `skip` answers, for a place, the first place at or after it
-    /// and by `to` where a match may start, or none when none may.
+    /// `end` at the furthest (the end of the row that holds `to` for a
+    /// sequence that does not cross rows, the text's end for one that
+    /// does), with `word` the text's word class. The walk stops once no
+    /// thread is live past `to`. `skip` answers, for a place, the first
+    /// place at or after it and by `to` where a match may start, or none
+    /// when none may.
     pub(crate) fn find(
         &mut self,
         haystack: &Pieces<'_>,
         word: &dyn Fn(char) -> bool,
         from: usize,
         to: usize,
+        end: usize,
         skip: &mut dyn FnMut(usize) -> Option<usize>,
     ) -> Option<Range<usize>> {
-        let end = haystack.row_end(to);
         let mut bytes = Bytes::new(haystack, from);
         let Self {
             nfa,
             current,
             next,
             stack,
+            stepped,
         } = self;
         current.clear();
         let mut matched: Option<Range<usize>> = None;
@@ -176,6 +190,7 @@ impl WordVm {
             if at >= end {
                 break;
             }
+            *stepped += 1;
             at += 1;
         }
         matched
@@ -265,7 +280,7 @@ mod tests {
 
     use editor_search::{Pattern, Pieces};
 
-    use super::WordVm;
+    use super::PikeVm;
     use crate::{Boundaries, of_sequence};
 
     /// The text's word class, as `editor-text` states it.
@@ -278,8 +293,14 @@ mod tests {
     fn find(pattern: &str, pieces: &[&str], from: usize, to: usize) -> Option<Range<usize>> {
         let parsed = Pattern::parse(pattern).unwrap();
         let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
-        let mut vm = WordVm::new(&hir, 1 << 20).unwrap();
-        vm.find(&Pieces::new(pieces), &word, from, to, &mut Some)
+        let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
+        let haystack = Pieces::new(pieces);
+        let end = if parsed.crosses_rows() {
+            haystack.len()
+        } else {
+            haystack.row_end(to)
+        };
+        vm.find(&haystack, &word, from, to, end, &mut Some)
     }
 
     #[test]
@@ -323,7 +344,7 @@ mod tests {
     fn an_nfa_larger_than_the_limit_is_refused_with_vims_sentence() {
         let parsed = Pattern::parse(r"\<foo\>").unwrap();
         let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
-        let refusal = WordVm::new(&hir, 16)
+        let refusal = PikeVm::new(&hir, 16)
             .err()
             .map(|refusal| refusal.reason().to_owned());
         assert_eq!(
@@ -336,13 +357,26 @@ mod tests {
     fn a_skip_that_says_none_may_start_ends_the_walk() {
         let parsed = Pattern::parse(r"\<a").unwrap();
         let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
-        let mut vm = WordVm::new(&hir, 1 << 20).unwrap();
+        let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
         let pieces = Pieces::new(&["a a"]);
-        assert_eq!(vm.find(&pieces, &word, 0, 3, &mut |_| None), None);
+        assert_eq!(vm.find(&pieces, &word, 0, 3, 3, &mut |_| None), None);
         // A skip to 2 passes over the match at 0.
         assert_eq!(
-            vm.find(&pieces, &word, 0, 3, &mut |at| Some(at.max(2))),
+            vm.find(&pieces, &word, 0, 3, 3, &mut |at| Some(at.max(2))),
             Some(2..3)
         );
+    }
+
+    #[test]
+    fn a_match_runs_past_its_row_up_to_the_end_it_is_given() {
+        assert_eq!(find(r"a\nb", &["xa\nb"], 0, 1), Some(1..4));
+        assert_eq!(find(r"a\nb", &["xa", "\n", "b"], 0, 1), Some(1..4));
+        assert_eq!(find(r"\<a\nb\>", &["a\nbc a\nb"], 0, 7), Some(5..8));
+        // Walked only to the end of `to`'s row, it is not seen.
+        let parsed = Pattern::parse(r"a\nb").unwrap();
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
+        let haystack = Pieces::new(&["a\nb"]);
+        assert_eq!(vm.find(&haystack, &word, 0, 0, 1, &mut Some), None);
     }
 }

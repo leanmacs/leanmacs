@@ -90,6 +90,8 @@ pub fn matches(
 pub struct CompiledPattern<C> {
     /// The pattern's top-level branches, in order, each compiled.
     branches: Vec<Branch<C>>,
+    /// Whether a match of the pattern may hold a line feed.
+    crosses_rows: bool,
 }
 
 impl<C: Compiled> CompiledPattern<C> {
@@ -107,7 +109,17 @@ impl<C: Compiled> CompiledPattern<C> {
                 })
             })
             .collect::<Result<_, Refusal>>()?;
-        Ok(Self { branches })
+        Ok(Self {
+            branches,
+            crosses_rows: pattern.crosses_rows(),
+        })
+    }
+
+    /// Whether a match of the pattern may hold a line feed, and so run
+    /// past its row ([`Pattern::crosses_rows`]): what a search that decides
+    /// a row at a time refuses.
+    pub fn crosses_rows(&self) -> bool {
+        self.crosses_rows
     }
 
     /// The matches of the pattern in the text made of `pieces` that start
@@ -570,6 +582,75 @@ mod tests {
     }
 
     #[test]
+    fn a_line_feed_in_a_pattern_finds_a_match_across_rows_as_vim_does() {
+        // Vim 9.1's answers (Table A of the phase's plan).
+        let text = "foo\nbar\nfoo\nbar";
+        assert_eq!(forward(r"foo\nbar", text, 0), found(8, 15));
+        assert_eq!(forward(r"foo\nbar", text, 8), wrapped(0, 7));
+        assert_eq!(backward(r"foo\nbar", text, 0), wrapped(8, 15));
+        assert_eq!(backward(r"foo\nbar", text, 9), found(8, 15));
+        assert_eq!(backward(r"foo\nbar", text, 8), found(0, 7));
+        // The search matches of two rows may overlap: each row's walk
+        // starts at the row's start.
+        let text = "a\na\na";
+        assert_eq!(forward(r"a\na", text, 0), found(2, 5));
+        assert_eq!(forward(r"a\na", text, 2), wrapped(0, 3));
+        assert_eq!(backward(r"a\na", text, 4), found(2, 5));
+        assert_eq!(backward(r"a\na", text, 2), found(0, 3));
+        let text = "ab\nab\nab";
+        assert_eq!(forward(r"b\na", text, 0), found(1, 4));
+        assert_eq!(forward(r"b\na", text, 1), found(4, 7));
+        assert_eq!(forward(r"b\na", text, 4), wrapped(1, 4));
+        assert_eq!(backward(r"b\na", text, 3), found(1, 4));
+        assert_eq!(backward(r"b\na", text, 1), wrapped(4, 7));
+    }
+
+    #[test]
+    fn a_match_that_starts_on_a_lines_end_counts_as_on_its_last_character() {
+        // `1..3` starts at the end of `a`'s row, so forward from 0 it
+        // counts as starting at 0 and is passed over.
+        let text = "a\n\n\nb\n\nc";
+        assert_eq!(forward(r"\n\n", text, 0), found(2, 4));
+        assert_eq!(forward(r"\n\n", text, 2), found(5, 7));
+        assert_eq!(forward(r"\n\n", text, 4), wrapped(1, 3));
+        assert_eq!(backward(r"\n\n", text, 3), found(2, 4));
+        assert_eq!(backward(r"\n\n", text, 2), found(1, 3));
+        assert_eq!(backward(r"\n\n", text, 0), wrapped(5, 7));
+        let text = "a\nb\nc\n";
+        assert_eq!(forward(r"\n", text, 0), found(3, 4));
+        assert_eq!(forward(r"\n", text, 2), found(5, 6));
+        assert_eq!(forward(r"\n", text, 4), wrapped(1, 2));
+        assert_eq!(backward(r"\n", text, 2), found(1, 2));
+        assert_eq!(backward(r"\n", text, 0), wrapped(5, 6));
+        // On the last row the search wraps to that same match.
+        assert_eq!(forward(r"\n", "ab\n", 1), wrapped(2, 3));
+    }
+
+    #[test]
+    fn a_line_feed_after_a_match_that_ends_its_row_is_no_search_match() {
+        // `b` ends the row's walk at its end, so the line feed after it is
+        // a match in a range but never a search's.
+        let text = "ab\ncd\n";
+        assert_eq!(forward(r"b\|\n", text, 0), found(1, 2));
+        assert_eq!(forward(r"b\|\n", text, 1), found(5, 6));
+        assert_eq!(backward(r"b\|\n", text, 3), found(1, 2));
+        assert_eq!(within(r"b\|\n", text, 0, 6), [(1, 2), (2, 3), (5, 6)]);
+    }
+
+    #[test]
+    fn the_matches_in_a_range_are_one_walk_across_rows() {
+        // Vim 9.1's `hlsearch` (Table B of the phase's plan).
+        assert_eq!(within(r"\n\n", "a\n\n\nb\n\nc", 0, 8), [(1, 3), (5, 7)]);
+        assert_eq!(within(r"a\na", "a\na\na", 0, 5), [(0, 3)]);
+        assert_eq!(within(r"a\na", "a\na\na", 2, 5), [(2, 5)]);
+        assert_eq!(within(r"b\na", "ab\nab\nab", 0, 8), [(1, 4), (4, 7)]);
+        // A match that starts in the range and ends past its stop.
+        assert_eq!(within(r"foo\nbar", "foo\nbar", 0, 2), [(0, 7)]);
+        // One that starts above the range's row is not answered.
+        assert_eq!(within(r"foo\nbar", "foo\nbar\nfoo\nbar", 4, 15), [(8, 15)]);
+    }
+
+    #[test]
     fn escaped_specials_case_and_offsets_in_bytes() {
         assert_eq!(forward(r"a\.b", "axb a.b", 0), found(4, 7));
         assert_eq!(forward("Foo", "foo Foo", 0), found(4, 7));
@@ -747,6 +828,47 @@ mod tests {
                 "{from}..={to}"
             );
         }
+    }
+
+    #[test]
+    fn a_backward_search_with_a_crossing_pattern_asks_each_row_once_within_the_row() {
+        let rows = 2_000;
+        let text = format!("foo\n{}", "x\n".repeat(rows));
+        let asked = Asked::default();
+        let mut engine = Recording(Rc::clone(&asked));
+        let pieces = cut(&text, 7);
+        let answer = search(&mut engine, r"foo\nx", &pieces, &word, false, text.len()).unwrap();
+        assert_eq!(answer, found(0, 5));
+        let haystack = Pieces::new(&pieces);
+        let asked = asked.borrow();
+        assert!(asked.len() <= rows + 3, "{} questions", asked.len());
+        for &(from, to) in asked.iter() {
+            assert_eq!(
+                haystack.row_start(from),
+                haystack.row_start(to),
+                "{from}..={to}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_forward_search_with_a_crossing_pattern_asks_once_past_the_offsets_row() {
+        let text = format!("x\n{}foo\nz", "y\n".repeat(2_000));
+        let asked = Asked::default();
+        let mut engine = Recording(Rc::clone(&asked));
+        let pieces = cut(&text, 7);
+        let answer = search(&mut engine, r"foo\nz", &pieces, &word, true, 0).unwrap();
+        assert_eq!(answer, found(text.len() - 5, text.len()));
+        assert_eq!(asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_compiled_pattern_says_whether_a_match_may_cross_rows() {
+        let crosses =
+            |pattern: &str| CompiledPattern::new(&mut Literal, pattern).map(|p| p.crosses_rows());
+        assert_eq!(crosses(r"foo\nbar"), Ok(true));
+        assert_eq!(crosses(r"foo\|\n"), Ok(true));
+        assert_eq!(crosses("foo"), Ok(false));
     }
 
     #[test]

@@ -64,8 +64,9 @@ regex-cursor = { version = "=0.1.5", default-features = false, features = ["perf
 # for fewer here would change nothing in the build. The adapter uses none
 # of them: it builds classes from ranges and parses nothing.
 regex-syntax = "=0.8.11"
-# The Thompson NFA of a sequence that holds a word boundary (`\<`, `\>`),
-# which the adapter walks with a Pike VM of its own (`src/words.rs`). The
+# The Thompson NFA of a sequence that holds a word boundary (`\<`, `\>`)
+# or may match a line feed (`\n`), which the adapter walks with a Pike VM
+# of its own (`src/vm.rs`). The
 # library's engines decide their word looks with a class they fix, ASCII
 # or Unicode `\w` (`util::look::LookMatcher`, with no hook but the line
 # terminator), and the text's class is neither: it holds every character
