@@ -1093,13 +1093,20 @@ mod tests {
     #[test]
     fn the_skip_through_windows_of_a_long_row_answers_what_trying_each_place_does() {
         // Rows longer than the skip's window, with candidates, true and
-        // false, a `$` and multi-byte characters at and across its edges.
+        // false, a `$` and multi-byte characters at and across its edges;
+        // and texts longer than the window whose early rows are short, so
+        // that a question whose `to` sits on an early row has a crossing
+        // pattern's window run on past `to`'s row.
         let texts = [
             format!("{}foo", " ".repeat(200)),
             format!("{}foo bar\n{}a", "é".repeat(70), "x ".repeat(40)),
             format!("{}a\n{}a", "a ".repeat(50), "ba".repeat(40)),
             format!("{}ab x", "-".repeat(63)),
             "foob ".repeat(40),
+            format!("x\nfoo{}x\nfoo", "é ".repeat(40)),
+            format!("ax\nfo\n{}x\nfoo\na\n", "b".repeat(61)),
+            format!("{}a\n{} a\n", "é".repeat(31), "a".repeat(70)),
+            format!("{}x\n{}x\nfoo", "ab ".repeat(25), "é".repeat(40)),
         ];
         let patterns = [
             r"\<foo\>",
@@ -1113,6 +1120,23 @@ mod tests {
             r"\n\<a\>",
         ];
         for text in &texts {
+            let places: Vec<usize> = (0..=text.len())
+                .filter(|&at| text.is_char_boundary(at))
+                .collect();
+            // The `to`s: each row's start and end, the text's end, and
+            // every sixteenth place between, which keeps the test fast.
+            let tos: Vec<usize> = places
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|&(i, at)| {
+                    i % 16 == 0
+                        || at == text.len()
+                        || text[at..].starts_with('\n')
+                        || text[..at].ends_with('\n')
+                })
+                .map(|(_, at)| at)
+                .collect();
             for pieces in [vec![text.as_str()], text.split_inclusive(' ').collect()] {
                 let haystack = Pieces::new(&pieces);
                 for pattern in patterns {
@@ -1121,18 +1145,19 @@ mod tests {
                     let mut compiled = RegexEngine.compile(sequence).unwrap();
                     let hir = super::of_sequence(sequence, super::Boundaries::Looks);
                     let mut each = super::vm::PikeVm::new(&hir, 1 << 20).unwrap();
-                    for from in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
-                        let to = text.len();
+                    for &to in &tos {
                         let end = if sequence.crosses_rows() {
                             haystack.len()
                         } else {
                             haystack.row_end(to)
                         };
-                        assert_eq!(
-                            compiled.find(&haystack, &word, from, to),
-                            each.find(&haystack, &word, from, to, end, &mut Some),
-                            "{pattern:?} in {text:?} from {from}"
-                        );
+                        for &from in places.iter().take_while(|&&from| from <= to) {
+                            assert_eq!(
+                                compiled.find(&haystack, &word, from, to),
+                                each.find(&haystack, &word, from, to, end, &mut Some),
+                                "{pattern:?} in {text:?} from {from} to {to}"
+                            );
+                        }
                     }
                 }
             }
