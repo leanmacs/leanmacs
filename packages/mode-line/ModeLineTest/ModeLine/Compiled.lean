@@ -33,7 +33,8 @@ def modeLinePackageChecks : List Check :=
           (ModeLine.package.name == "mode-line" &&
             registered.segments.map (·.name) == ModeLine.shipped.map (·.name) &&
             registered.segments.size == 9 &&
-            unknown == #["review", "input-method", "diagnostics", "language-server"] &&
+            unknown ==
+              #["review", "input-method", "diagnostics", "language-server", "agent-settings"] &&
             resolved.fields loopContext == ModeLine.standard.fields loopContext &&
             registered.commands.isEmpty &&
             registered.modeLines.isEmpty) }]
