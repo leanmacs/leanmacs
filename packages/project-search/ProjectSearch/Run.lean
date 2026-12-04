@@ -32,9 +32,10 @@ of `/`.
 - **With no pattern** it opens the prompt `Search <label>: `, with no
   candidates, and is its own continuation. A blank answer runs nothing.
 - **With a pattern** it records a jump (`Jumps.record`), so `C-o` returns;
-  sets the last search to the pattern, forward, so the loop draws its
-  matches in `search-match` in the results and `n` and `N` step between
-  them; makes the results buffer `*search: <pattern> in <label>*`, or empties
+  sets the last search to the pattern, forward, so `n` and `N` step
+  between its matches in the results, and the loop draws them in
+  `search-match` by the core's search-highlight rule (`Editor/State.lean`,
+  "The search highlight"); makes the results buffer `*search: <pattern> in <label>*`, or empties
   the one there is (releasing the snapshots its last search took), and shows
   it in the calling window; takes a snapshot of each open buffer whose file
   is under the root; and starts the job `project-search`, keyed by the

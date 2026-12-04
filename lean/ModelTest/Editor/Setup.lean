@@ -587,6 +587,22 @@ def setupChecks : List Check :=
             | .ok collected => collected.autoReload.isEmpty
             | .error _ => false) },
     { name :=
+        "a setup that sets the search highlight twice is refused; once is collected, and it is off when the setup says nothing"
+      run :=
+        let twice : SetupM Unit := do
+          searchHighlight
+          searchHighlight false
+        let once : SetupM Unit := searchHighlight
+        pure
+          (refusal twice == some Config.Registrations.searchHighlightTwice &&
+            refusal once == none &&
+            (match Config.Registrations.ofSetup once with
+            | .ok collected => collected.searchHighlight == #[true]
+            | .error _ => false) &&
+            match Config.Registrations.ofSetup (pure ()) with
+            | .ok collected => collected.searchHighlight.isEmpty
+            | .error _ => false) },
+    { name :=
         "a setup's themes are collected in the order it defined them, each with its definitions, with the theme it names; a setup that defines and names none has none"
       run :=
         let setup : SetupM Unit := do

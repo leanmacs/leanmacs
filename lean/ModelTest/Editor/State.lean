@@ -1879,6 +1879,35 @@ def floatingWindowChecks : List Check :=
 (`Editor/State.lean`), on the text model. -/
 def stateChecks : List Check :=
   [{        name :=
+              "the search highlight: a new state has no choice and nothing hidden; hideSearchHighlight hides and changes nothing else; chooseSearchHighlight and setLastSearch keep what they are handed and show the matches again; searchMatchesShown is the choice, else config's setting, and not hidden"
+            run :=
+              pure <|
+                let search : Search := { pattern := "a", forward := true }
+                let start := EditorState.none
+                let hidden := start.hideSearchHighlight
+                let shown (choice : Option Bool) (configured hide : Bool) : Bool :=
+                  let state :=
+                    { start with
+                      searchHighlight := choice, searchHighlightHidden := hide }
+                  state.searchMatchesShown configured == (choice.getD configured && !hide)
+                start.searchHighlight == none && !start.searchHighlightHidden &&
+                            hidden.searchHighlightHidden &&
+                            { hidden with searchHighlightHidden := false } == start &&
+                            [true, false].all
+                              (fun on =>
+                                let chosen := hidden.chooseSearchHighlight on
+                                chosen.searchHighlight == some on &&
+                                  !chosen.searchHighlightHidden) &&
+                          (let kept := hidden.setLastSearch search
+                   kept.lastSearch == some search && !kept.searchHighlightHidden) &&
+                        [none, some true, some false].all
+                          (fun choice =>
+                            [true, false].all fun configured =>
+                              [true, false].all fun hide => shown choice configured hide) &&
+                      !start.searchMatchesShown false &&
+                    start.searchMatchesShown true &&
+                  !hidden.searchMatchesShown true },
+          { name :=
               "a key capture is set on a view of the frame and released; it is refused noSuchWindow for a view that is no window, with the state as it was; captureFor? gives it for its own view only, and none once its float is closed or its window removed"
             run :=
               pure <|

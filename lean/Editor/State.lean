@@ -642,7 +642,29 @@ It is kept for the whole editor, as Vim keeps it, and set and kept as the
 last find is (below): `setLastSearch` sets it, a motion hands it back as
 data (`Vocabulary.To.search`), the command that ran the motion keeps it,
 and a command that does not run to its end leaves it as it was. The loop
-reads it too, for the matches it draws.
+reads it too, for the matches it draws. Keeping a search shows its matches
+again after `:nohlsearch` hid them ("The search highlight", below).
+
+### The search highlight
+
+Whether the loop draws the last search's matches (Vim's `hlsearch`) is
+decided by two fields of the state beside config's setting
+(`Loop.Registered.searchHighlight`), read together by
+`EditorState.searchMatchesShown`:
+
+- **A command's choice**, `EditorState.searchHighlight`: `none` until a
+  command chooses (`chooseSearchHighlight`), and then config's setting no
+  longer decides, as `autoReload` is chosen. With neither, it is off, as
+  Vim 9.1's default `nohlsearch` is.
+- **Whether the matches are hidden**, `EditorState.searchHighlightHidden`:
+  Vim's `no_hlsearch`, set by `:nohlsearch` (`hideSearchHighlight`). It
+  leaves the choice as it was, and is cleared by keeping a search
+  (`setLastSearch`) and by choosing the setting, as Vim clears it on any
+  search and on setting `'hlsearch'`.
+
+Both are whole-editor state set and read on their own, not remembered: a
+command does not put them back or repeat them. They last until the editor
+stops; a reload of config leaves them.
 
 ### The last find
 
@@ -2656,6 +2678,14 @@ structure EditorState where
   `none` until one does, and then config's setting no longer decides. It
   lasts until the editor stops; a reload of config leaves it. -/
   autoReload : Option Bool := none
+  /-- Whether a command chose the search highlight on or off
+  (`chooseSearchHighlight`): `none` until one does, and then config's
+  setting no longer decides ("The search highlight", in the module docs). -/
+  searchHighlight : Option Bool := none
+  /-- Whether `:nohlsearch` hid the last search's matches until the next
+  kept search (Vim's `no_hlsearch`; "The search highlight", in the module
+  docs). -/
+  searchHighlightHidden : Bool := false
   /-- The file buffers the loop follows for auto-reload, each with its path
   and whether its watch was refused (`Editor/Loop.lean`, "Auto-reload"). -/
   following : Array Following := #[]
@@ -4645,10 +4675,31 @@ def setLastFind (find : Find) (state : EditorState) : EditorState :=
   { state with remembered.lastFind := some find }
 
 /-- `state` with `search` as its last search, in place of the one it had
-("The last search", in the module docs). Nothing else changes, and it is
-never refused. -/
+("The last search", in the module docs), showing its matches again if
+`:nohlsearch` hid them ("The search highlight"). Nothing else changes, and
+it is never refused. -/
 def setLastSearch (search : Search) (state : EditorState) : EditorState :=
-  { state with remembered.lastSearch := some search }
+  { state with
+    remembered.lastSearch := some search, searchHighlightHidden := false }
+
+/-- `state` with the search highlight chosen `on`, deciding over config's
+setting, and its matches no longer hidden, as setting Vim's `'hlsearch'`
+clears `no_hlsearch` ("The search highlight", in the module docs). -/
+def chooseSearchHighlight (on : Bool) (state : EditorState) : EditorState :=
+  { state with
+    searchHighlight := some on, searchHighlightHidden := false }
+
+/-- `state` with the last search's matches hidden until the next kept
+search, as Vim's `:nohlsearch` hides them; the choice is left as it was
+("The search highlight", in the module docs). -/
+def hideSearchHighlight (state : EditorState) : EditorState :=
+  { state with searchHighlightHidden := true }
+
+/-- Whether the last search's matches are drawn, with `configured` as
+config's setting: the command's choice, else `configured`, and not hidden
+("The search highlight", in the module docs). -/
+def searchMatchesShown (state : EditorState) (configured : Bool) : Bool :=
+  state.searchHighlight.getD configured && !state.searchHighlightHidden
 
 /-- The marker the buffer `id` holds its mark `char` by, if it has that
 mark ("The jump list and marks", in the module docs). -/

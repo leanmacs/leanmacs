@@ -52,6 +52,7 @@ registers, undo and dot repeat, on the editor API:
 | Evil's `r` and `~` | `packages/evil/Evil/Characters.lean` |
 | Evil's `C-a` and `C-x` | `packages/evil/Evil/Numbers.lean` |
 | Evil's undo and redo | `packages/evil/Evil/Undo.lean` |
+| Evil's search highlight commands: `:nohlsearch` and `:hlsearch` | `packages/evil/Evil/SearchHighlight.lean` |
 | Evil's dot repeat: the repeat command | `packages/evil/Evil/Repeat.lean` |
 | Evil's scroll commands: by half a view, by a view, and to the cursor's row | `packages/evil/Evil/Scroll.lean`, over the policy in `lean/Editor/Scroll.lean` |
 | What is proved of evil on the text model: `x` then `u` restores the text | `packages/evil/Evil/Theorems.lean`, with `lean/Editor/UndoTree/Theorems.lean` |
@@ -2796,8 +2797,8 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   direction (`:help last-pattern`). With no last search it is E35.
 - **The last search is remembered as data** (`Vocabulary.To.search`,
   `EditorState.lastSearch`), pattern and direction, also when the search
-  fails, as Vim keeps the pattern. `N` does not change the direction, and
-  `n` after `#` goes back. A search under an operator that fails is kept
+  fails, as Vim keeps the pattern. `n` and `N` keep the last search as it
+  was, so `N` does not change the direction, and `n` after `#` goes back. A search under an operator that fails is kept
   too: `d/nomatch` leaves `nomatch` for `n`, the operate command breaking
   off with the cursor where it was, as for the finds ("Operators as
   built").
@@ -2824,8 +2825,32 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
 - **Every search is a jump** (`Vocabulary.Motion.jumps`): `/`, `?`, `n`,
   `N`, `*` and `#` record where they start from in the window's jump list
   when they find a match ("The jump list and marks").
+- **`:nohlsearch` and the search highlight** (`:help 'hlsearch'`, `:help
+  :nohlsearch`; `lean/Editor/State.lean`, "The search highlight";
+  `packages/evil/Evil/SearchHighlight.lean`). The last search's matches are
+  drawn in `search-match` only while the highlight is on, and it is off by
+  default, as Vim 9.1's `nohlsearch` is. Config's `searchHighlight` turns
+  it on; a command's choice (`search-highlight-mode`, the ex names
+  `hlsearch`, on, and `hlsearch!`, a toggle of what is in effect) decides
+  over config until the editor stops. `:noh` (and every spelling to
+  `:nohlsearch`, since the ex line does not abbreviate) hides the matches
+  until the next search, leaves the setting as it was, works while it is
+  off, and says nothing. Any kept search shows them again: `/`, `?`, `n`,
+  `N`, `*` and `#`, alone or under an operator, also one that fails with
+  E486, as Vim's `do_search` resets `no_hlsearch` first. A `/` cancelled
+  with `<Escape>` and a `*` with no word (E348) do not, nor does any other
+  motion. Choosing the setting shows them again too, as setting
+  `'hlsearch'` does. Pinned by `ModelTest.searchDecorationChecks` (the
+  drawing) and `EvilTest.evilSearchHighlightChecks` (the commands and
+  searches).
+- **A recorded departure: the option's spelling.** Vim sets the option
+  with `:set hlsearch`, `:set nohlsearch` and `:set hlsearch!`; `:set` is
+  not built, so the ex names are `hlsearch` and `hlsearch!`. A plain
+  `nohlsearch` is Vim's `:noh`, so it cannot also turn the option off:
+  `hlsearch!` from on, or `search-highlight-mode` with `false`, does.
 - **Not built**: search offsets (`/foo/e`), search history, `incsearch`,
-  `ignorecase` and `smartcase`.
+  `ignorecase` and `smartcase`; `:set`; and `:s`, `:g` and `gn`, which in
+  Vim also show hidden matches again.
 
 **The character finds** (`:help f`, `:help t`, `:help ;`):
 
@@ -4556,6 +4581,7 @@ Which names have something behind them:
 | The window commands `windowKeys` names: `window-split`, `window-split-vertically`, `window-new`, `window-close`, `window-quit`, `window-only`, `window-focus-left`, `-down`, `-up`, `-right`, `window-focus-next`, `-previous`, `-top`, `-bottom`, `-last`, `window-exchange`, `window-rotate`, `window-rotate-back`, `window-balance`, `window-taller`, `window-shorter`, `window-wider`, `window-narrower`, `window-zoom`, `window-promote`, `window-demote`, `window-main-more`, `window-main-fewer`, `window-edge-left`, `-bottom`, `-top`, `-right`, `window-float` | Built and registered (the `window-commands` package, `packages/window-commands/WindowCommands.lean`; "Window commands as built") |
 | The tab commands `tabKeys` names: `tab-next`, `tab-previous`, `tab-new`, `tab-close`, `tab-switch`, `tab-select-1` … `tab-select-9`; and `tab-rename`, `tab-move-right`, `tab-move-left`, with no key | Built and registered (the `tab-commands` package, `packages/tab-commands/TabCommands.lean`; "Tab commands as built") |
 | `jump-backward`, `jump-forward`, `set-mark` | Built and registered (the `evil` package; "The jump list and marks") |
+| `search-highlight-mode`, `hide-search-highlight`, which no key names | Built and registered (the `evil` package, `packages/evil/Evil/SearchHighlight.lean`), reached by the ex names `hlsearch`, `hlsearch!` and `noh` … `nohlsearch` ("Motions as built") |
 | The fold commands `foldCommands` names: `fold-toggle`, `fold-open`, `fold-close`, `fold-open-all`, `fold-close-all`, bound to `z a`, `z o`, `z c`, `z R` and `z M` | Built and registered (the `fold-commands` package, `packages/fold-commands/FoldCommands.lean`), under the names the core declares (`Folds.names`, `lean/Editor/Folds.lean`), which the table names; `fold-toggle` is also the folds mode's `toggle` role, on `TAB` ("Fold keys as built") |
 | `pointer-set-cursor`, bound to `<PrimaryPress>` | Built and registered (the `evil` package, `packages/evil/Evil/Pointer.lean`; "Clicks as built") |
 | `wheel-scroll-down`, `wheel-scroll-up`, bound to `<WheelDown>` and `<WheelUp>` | Built and registered (the `evil` package, `packages/evil/Evil/Scroll.lean`; "Scrolling as built", "The wheel") |
@@ -7058,8 +7084,9 @@ detail). The quit rule and the name `quit` are the core's
 (`lean/Editor/Quit.lean`): the loop runs the rule for a window's close
 request, and the package registers the command under the name. A feature with ex names of its own binds
 them in its own package: the compile mode's
-(`packages/compile/Compile/Compiled.lean`, a package outside the core) and version control's
-(`packages/version-control/VersionControl/Compiled.lean`). How quitting and reloading reach the host is in
+(`packages/compile/Compile/Compiled.lean`, a package outside the core), version control's
+(`packages/version-control/VersionControl/Compiled.lean`) and evil's, `:nohlsearch` and
+`:hlsearch` (`packages/evil/Evil/Compiled.lean`). How quitting and reloading reach the host is in
 [concurrency.md](concurrency.md), "Quit" and "Reload".
 
 The ex line is a prompt whose answer is run as a named ex command. The

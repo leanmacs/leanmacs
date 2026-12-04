@@ -115,7 +115,7 @@ excerpt buffer `six` of six whole lines of two buffers, headed `h1` to
 `h6`, and shows it; `make-overlap` gives `one` the span `4..7` in
 `compilation.error`, makes an excerpt buffer `overlap` of `one` 0..8 and
 4..14, which show `two` twice, gives it a span `0..1` of its own, sets the
-last search to `w`, and shows it; `make-plain` shows a plain buffer `plain`
+last search to `w` with the search highlight chosen on, and shows it; `make-plain` shows a plain buffer `plain`
 of `ex`'s text; and `float-five` floats a buffer `note`, unfocused, at the
 position 5 of the window's view. For the viewed checks
 (`excerptDisplayChecks`): `make-tracked` makes an excerpt buffer `tracked`
@@ -205,6 +205,7 @@ def excerptRegistrations : Array Config.Registration :=
                   { buffer := one, start := 4, stop := 14 }] | return
           discard <| overlap.setSpans #[⟨0, 1, ⟨"own"⟩⟩]
           setLastSearch { pattern := "w", forward := true }
+          chooseSearchHighlight true
           discard <| call.target.window.id.show overlap },
     { name := "make-plain"
       action :=

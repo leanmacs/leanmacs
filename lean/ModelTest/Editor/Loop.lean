@@ -6359,12 +6359,21 @@ def wrappingText : String :=
   String.join
     ((List.range 60).map fun _ => String.join ((List.range 50).map fun _ => "foo ") ++ "\n")
 
-/-- A state of the decoration checks: `barState` of `contents`, with the
-cursor at 0, in a frame of 80 by 40, where a row of the display model is
-one high and a cell one wide, so a view shows a few dozen rows. -/
-def decorationState (contents : String) : TextM EditorState := do
+/-- A state of the decoration checks with no choice of the search
+highlight: `barState` of `contents`, with the cursor at 0, in a frame of 80
+by 40, where a row of the display model is one high and a cell one wide, so
+a view shows a few dozen rows. -/
+def unchosenDecorationState (contents : String) : TextM EditorState := do
   let state ← barState contents 0
   return { state with frame := { state.frame with size := ⟨80, 40⟩ } }
+
+/-- A state of the decoration checks: `unchosenDecorationState` of
+`contents` with the search highlight chosen on (`searchHighlight := some
+true`), so the last search's matches are drawn ("The search highlight",
+`Editor/State.lean`). -/
+def decorationState (contents : String) : TextM EditorState := do
+  let state ← unchosenDecorationState contents
+  return { state with searchHighlight := some true }
 
 /-- What a step of the decoration checks is handed, under the test scheme:
 the kit's editing keys and commands (`Editor/Test/Editing.lean`), and two
@@ -6374,29 +6383,45 @@ command does once its pattern is typed (`setLastSearch`): `C-s f` searches
 for `foo`, `C-s w` for `foo` as a whole word (`Text.Word.wholePattern`),
 `C-s x` for `xyz` and `C-s r` for a pattern the syntax refuses. `ask`
 (`C-s a`) opens a prompt, so the next keys type in the minibuffer's
-view. -/
-def decorationKeys : Loop.Keys TestScheme.scheme :=
+view. `C-s h` hides the matches (`hideSearchHighlight`, as `:nohlsearch`
+does), and `C-s o` and `C-s n` choose the search highlight on and off
+(`chooseSearchHighlight`). With `configured`, config's setting turns the
+highlight on (`Loop.Registered.searchHighlight`). -/
+def decorationKeys (configured : Bool := false) : Loop.Keys TestScheme.scheme :=
   let search (pattern : String) : Invocation := { command := "search", arguments := [.str pattern] }
-  dispatchKeys
-    (editingBindings ++
-      [("C-s f", search "foo"), ("C-s w", search (Text.Word.wholePattern "foo")),
-        ("C-s x", search "xyz"), ("C-s r", search "\\("), ("C-s a", invoke "ask")])
-    (editingDispatched ++
-      [("search", fun call => do
-          if let [.str pattern] := call.arguments then
-            setLastSearch { pattern, forward := true }
-          return none),
-        ("ask", fun _ => do
-          discard <| prompt "/" asked
-          return none)])
+  let keys :=
+    dispatchKeys
+      (editingBindings ++
+        [("C-s f", search "foo"), ("C-s w", search (Text.Word.wholePattern "foo")),
+          ("C-s x", search "xyz"), ("C-s r", search "\\("), ("C-s a", invoke "ask"),
+          ("C-s h", invoke "hide"), ("C-s o", invoke "highlightOn"),
+          ("C-s n", invoke "highlightOff")])
+      (editingDispatched ++
+        [("search", fun call => do
+            if let [.str pattern] := call.arguments then
+              setLastSearch { pattern, forward := true }
+            return none),
+          ("ask", fun _ => do
+            discard <| prompt "/" asked
+            return none),
+          ("hide", fun _ => do
+            hideSearchHighlight
+            return none),
+          ("highlightOn", fun _ => do
+            chooseSearchHighlight true
+            return none),
+          ("highlightOff", fun _ => do
+            chooseSearchHighlight false
+            return none)])
+  { keys with registered := { keys.registered with searchHighlight := configured } }
 
 /-- A driver of the decoration checks over the state `start` makes, by
 default `decorationState` of `contents`, each step handed
-`decorationKeys`. -/
-def decorationDriver (contents : String) (start : Option (TextM EditorState) := none) :
-    Option TestDriver :=
-  (Loop.Driver.over decorationKeys (fun _ => none) (start.getD (decorationState contents))
-      editorModel).toOption
+`decorationKeys configured`. -/
+def decorationDriver (contents : String) (start : Option (TextM EditorState) := none)
+    (configured : Bool := false) : Option TestDriver :=
+  (Loop.Driver.over (decorationKeys configured) (fun _ => none)
+      (start.getD (decorationState contents)) editorModel).toOption
 
 /-- The matches of `needle` in `contents`, found by hand, row by row: from
 each row's start, each occurrence, and the walk goes on from its end. With
@@ -6576,6 +6601,70 @@ def searchDecorationChecks : List Check :=
               decorationsOfScene missing == some #[] &&
               decorationsOfScene refused == some #[]
           | _, _ => false },
+    { name :=
+        "with no choice and config's setting off, as by default, no match of the last search is drawn at all: the search highlight is off, as Vim 9.1's nohlsearch default"
+      run :=
+        pure <|
+          match
+            (decorationDriver decoratedText (some (unchosenDecorationState decoratedText))).map
+              (keysFed · "C-s f") with
+          | none => false
+          | some driver =>
+            driver.loop.state.lastSearch == some { pattern := "foo", forward := true } &&
+              decorationsOfScene driver == some #[] },
+    { name :=
+        "with config's setting on and no choice the matches are drawn, and a command's choice of off decides over config and draws none"
+      run :=
+        let unchosen := some (unchosenDecorationState decoratedText)
+        pure <|
+          match
+            (decorationDriver decoratedText unchosen (configured := true)).map (keysFed · "C-s f"),
+            (decorationDriver decoratedText unchosen (configured := true)).map
+              (keysFed · "C-s n C-s f") with
+          | some configured, some chosenOff =>
+            decorationsWrong configured decoratedText "foo" == none &&
+              decorationsOfScene chosenOff == some #[]
+          | _, _ => false },
+    { name :=
+        "with the highlight on, by a choice or by config, hiding the matches (:nohlsearch) draws none, a key that keeps no search draws none still, and the next kept search draws them again, whatever its pattern"
+      run :=
+        let unchosen := some (unchosenDecorationState decoratedText)
+        let drivers : List (Option TestDriver) :=
+          [decorationDriver decoratedText,
+            decorationDriver decoratedText unchosen (configured := true)]
+        pure <|
+          drivers.all fun driver =>
+            match driver.map (keysFed · "C-s f C-s h"),
+              driver.map (keysFed · "C-s f C-s h <ArrowRight>"),
+              driver.map (keysFed · "C-s f C-s h C-s f"),
+              driver.map (keysFed · "C-s f C-s h C-s x C-s f") with
+            | some hidden, some moved, some again, some other =>
+              hidden.loop.state.lastSearch == some { pattern := "foo", forward := true } &&
+                decorationsOfScene hidden == some #[] &&
+                decorationsOfScene moved == some #[] &&
+                decorationsWrong again decoratedText "foo" == none &&
+                decorationsWrong other decoratedText "foo" == none
+            | _, _, _, _ => false },
+    { name :=
+        "choosing the search highlight shows the matches again, though they were hidden while it was off"
+      run :=
+        pure <|
+          match (decorationDriver decoratedText).map (keysFed · "C-s n C-s f C-s h C-s o") with
+          | none => false
+          | some driver => decorationsWrong driver decoratedText "foo" == none },
+    { name := "a view's buffer spans are still drawn while the matches are hidden"
+      run :=
+        let face : FaceName := ⟨"compilation.error"⟩
+        let spanned : TextM EditorState := do
+          let state ← decorationState decoratedText
+          return { state with
+              buffers :=
+                state.buffers.modify 0
+                  (·.map ({ · with spans := #[{ start := 0, stop := 3, face }] })) }
+        pure <|
+          match (decorationDriver decoratedText (some spanned)).map (keysFed · "C-s f C-s h") with
+          | none => false
+          | some driver => decorationsOfScene driver == some #[{ start := 0, stop := 3, face }] },
     { name :=
         "a buffer's spans within a covered range are kept, clipped to it, in order, and those outside it and those left empty are dropped"
       run :=
@@ -7400,7 +7489,8 @@ it, and after `C-d` the view takes no text; the kit's editing keys but
 command a scheme's insert table binds it to (`Editor/Test/AtPoint.lean`):
 `C-SPC`, `C-n`, `C-p`, `TAB`, `S-TAB`, `RET` and `C-g`; and `C-s h` and
 `C-s r`, which keep `hello` and a pattern the syntax refuses as the last
-search, going forward, as `decorationKeys`'s `search` does. The commands are
+search, going forward, as `decorationKeys`'s `search` does, and choose the
+search highlight on so its matches are drawn. The commands are
 the kit's at-point package's, the kit's minibuffer package's (a source that
 answers later posts its batches through `minibuffer-candidates`), the
 kit's editing commands, `search`, and stand-ins for the
@@ -7421,7 +7511,8 @@ def atPointKeys : Loop.Keys switching :=
         ("search",
           ran fun call => do
             if let [.str pattern] := call.arguments then
-              setLastSearch { pattern, forward := true })]
+              setLastSearch { pattern, forward := true }
+              chooseSearchHighlight true)]
   let search (pattern : String) : Invocation := { command := "search", arguments := [.str pattern] }
   { maps := fun _ _ =>
       [Keymap.ofList

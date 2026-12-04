@@ -650,7 +650,7 @@ for the same reasons. Two things differ, both said in
 - **A package may not set what only config chooses**: `useTheme`,
   `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
-  `autoReload`, `workspace`,
+  `autoReload`, `searchHighlight`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `killRingMax`, `syntaxRefreshDelay`, `defaultIndentUnit`,
   `defaultTabWidth`, `leaderKey`, `localLeaderKey`, `useStyle`,
@@ -780,6 +780,9 @@ inductive SetupRequest where
   | environmentBase (name : String)
   /-- Set auto-reload on or off (`Editor/Loop.lean`, "Auto-reload"). -/
   | autoReload (on : Bool)
+  /-- Set the search highlight on or off (`Editor/State.lean`, "The search
+  highlight"). -/
+  | searchHighlight (on : Bool)
   /-- Declare `root`, an absolute path, a workspace root, of the project
   called `project` when one is given (`Editor/Workspace.lean`). -/
   | workspace (root : System.FilePath) (project : Option String)
@@ -887,6 +890,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .titleBar _ => Unit
   | .environmentBase _ => Unit
   | .autoReload _ => Unit
+  | .searchHighlight _ => Unit
   | .workspace .. => Unit
   | .workspaceLister _ => Unit
   | .displayRule _ => Unit
@@ -1483,6 +1487,16 @@ it until the editor stops. A second call in one `setup` is refused, as a
 second face of one name is. -/
 def autoReload (on : Bool := true) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.autoReload on))
+
+/-- Turns the search highlight on, or with `false` off: with it on, the
+loop draws the last search's matches in `search-match` (Vim's `hlsearch`;
+`Editor/State.lean`, "The search highlight"). It is off when config says
+nothing, as Vim 9.1's is, and a command's choice (`search-highlight-mode`,
+the ex names `hlsearch` and `hlsearch!`) decides over it until the editor
+stops. A second call in one `setup` is refused, as a second auto-reload
+is. -/
+def searchHighlight (on : Bool := true) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.searchHighlight on))
 
 /-- Sets how long a `:!` or a filter may run before its child is killed and
 the echo area says so, in milliseconds: 30 000 when config says nothing

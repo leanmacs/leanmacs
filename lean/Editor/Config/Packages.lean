@@ -72,7 +72,7 @@ keys bound twice. What it collected is then one of three kinds.
 - **Config's alone, refused in a package** (`Registrations.configOnly`):
   `useTheme`, `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
-  `autoReload`, `workspace`,
+  `autoReload`, `searchHighlight`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `killRingMax`, `syntaxRefreshDelay`, `defaultIndentUnit`,
   `defaultTabWidth`, `leaderKey`, `localLeaderKey`, `useStyle`,
@@ -170,6 +170,7 @@ def Registrations.configOnly (collected : Registrations) : List String :=
         (!collected.atPointPlacements.isEmpty, "atPointPlacement"),
         (!collected.atPointDocumentations.isEmpty, "atPointDocumentation"),
         (!collected.titleBars.isEmpty, "titleBar"), (!collected.autoReload.isEmpty, "autoReload"),
+        (!collected.searchHighlight.isEmpty, "searchHighlight"),
         (!collected.workspaceRoots.isEmpty, "workspace"), (listers false, "workspaceLister"),
         (listers true, "projectLister"), (!collected.displayRules.isEmpty, "displayRule"),
         (!collected.shellTimeLimits.isEmpty, "shellTimeLimit"),

@@ -62,6 +62,9 @@ request of the editor's port (`EditorRequest.registry`,
 - `autoReload` is answered config's setting alone. Whether auto-reload is
   in effect is a command's choice, which is state (`EditorState.autoReload`),
   or else this.
+- `searchHighlight` is answered config's setting alone, as `autoReload` is:
+  a command's choice is state (`EditorState.searchHighlight`,
+  `Editor/State.lean`, "The search highlight").
 - `workspaceSettings` is answered config's workspace roots and the config
   generation: what the finder is handed. Its settings carry config's
   workspace listers too, which choose what lists a workspace's files
@@ -149,6 +152,9 @@ inductive RegistryRequest where
   /-- Whether config's setting turns auto-reload on. A command's choice is
   the state's (`EditorState.autoReload`). -/
   | autoReload
+  /-- Whether config's setting turns the search highlight on. A command's
+  choice is the state's (`EditorState.searchHighlight`). -/
+  | searchHighlight
   /-- What the finder is to be handed, config's roots among it, and the
   config generation; config's workspace listers are among the settings
   too. -/
@@ -212,6 +218,7 @@ abbrev RegistryRequest.Reply : RegistryRequest → Type
   | .commandNames => Array String
   | .keyBindings _ => Array KeyBinding
   | .autoReload => Bool
+  | .searchHighlight => Bool
   | .workspaceSettings => Workspace.Settings × Nat
   | .displayRules => Array DisplayRule
   | .shellTimeLimit => Option Nat
@@ -239,6 +246,7 @@ def RegistryRequest.bare : (request : RegistryRequest) → request.Reply
   | .commandNames => #[]
   | .keyBindings _ => #[]
   | .autoReload => false
+  | .searchHighlight => false
   | .workspaceSettings => ({}, 0)
   | .displayRules => #[]
   | .shellTimeLimit => none

@@ -13,10 +13,8 @@ status 3: minibuffer.prompt "/"
 key arrived: <Enter> Enter -
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "def f : Nat → Nat := id\ndef g : Nat → Nat := f\n", scroll 0, selections 12..12, padding 8 8
-decorations 0: search-match 12..15 search-match 38..41
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "λ" +4, mode-line.secondary "code" +4, mode-line.secondary "1:13" +4, mode-line.secondary "Top" +4
 key arrived: n KeyN -
 scene 640x480, focused 0, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 640x464: "def f : Nat → Nat := id\ndef g : Nat → Nat := f\n", scroll 0, selections 38..38, padding 8 8
-decorations 0: search-match 12..15 search-match 38..41
 status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "arrows.lean" +4, mode-line.secondary "@DIR@" +4 | mode-line.secondary "λ" +4, mode-line.secondary "code" +4, mode-line.secondary "2:13" +4, mode-line.secondary "Bot" +4

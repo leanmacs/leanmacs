@@ -16,6 +16,7 @@ import EvilTest.Evil.Registers
 import EvilTest.Evil.Repeat
 import EvilTest.Evil.Replace
 import EvilTest.Evil.Scroll
+import EvilTest.Evil.SearchHighlight
 import EvilTest.Evil.TreeObjects
 import EvilTest.Evil.Undo
 import EvilTest.Evil.XmlTags
@@ -202,6 +203,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
 - `evilSearchChecks`: the searches, `/`, `?`, `n`, `N`, `*` and `#`, as moves
   and under each operator (`searchOperatorRows`, held to the default
   tables), the text model answering the searches of literal patterns;
+- `evilSearchHighlightChecks`: `:nohlsearch` and its spellings, `:hlsearch`,
+  `:hlsearch!` and `search-highlight-mode`, and which searches show the
+  matches again (`Evil/SearchHighlight.lean`);
 - `evilContributedChecks`: motions a package written there contributes at
   the vocabulary's point and binds with `bindMotion`, typed under the Vim
   scheme that ships: alone, counted, wrapping with what it says in the
@@ -398,6 +402,7 @@ def EvilTest.checks : List EvilTest.Check :=
     EvilTest.evilReplaceChecks ++
     EvilTest.evilFindChecks ++
     EvilTest.evilSearchChecks ++
+    EvilTest.evilSearchHighlightChecks ++
     EvilTest.evilContributedChecks ++
     EvilTest.evilSelectionChecks ++
     EvilTest.evilObjectChecks ++

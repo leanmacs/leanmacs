@@ -1494,7 +1494,12 @@ as built").
   and the link's underline still shows. Only the range crosses into the
   scene; the target stays Lean data.
 - **The matches** are what its snapshot answers for the pattern in the
-  range (`SnapshotId.matches`).
+  range (`SnapshotId.matches`). They are drawn only while the search
+  highlight is in effect (`EditorState.searchMatchesShown`): a command's
+  choice, else config's `searchHighlight`
+  (`Loop.Registered.searchHighlight`), else off, as Vim 9.1's default
+  `nohlsearch` is; and not hidden by `:nohlsearch` since the last kept
+  search (`Editor/State.lean`, "The search highlight").
 - **It is read after the follow** (step 3 of "After each event"), so the
   anchor is where the scene shows it from: `/` that moves the cursor off
   the view draws the matches round where it went.
@@ -1503,9 +1508,8 @@ as built").
 - **They sit under the selection** in layout's precedence, so a cursor
   over a match shows the cursor (`docs/design/text-and-display.md`,
   "Decorations").
-- **A recorded departure**: Vim 9.1's default is `nohlsearch`; here the
-  matches are always drawn, and `:nohlsearch` is not built. Matches are
-  not drawn while a pattern is typed (`incsearch`).
+- **Not built**: matches are not drawn while a pattern is typed
+  (`incsearch`).
 
 ## Following the cursor
 
@@ -2377,12 +2381,14 @@ for an excerpt buffer, its sources' spans, then its buffer's links in that
 range in `Link.face`, then its buffer's spans there (`spansIn`), then its
 layers' spans carried to the revision its snapshot shows
 (`Layer.spansOf`), then what is not examined of its tracked excerpts
-(`ExcerptView.unexaminedOf`), then, when there is a last search, each match
-of its pattern there that is not empty, in `searchMatchFace`, in order,
-then the preview of a session at point in its buffer (`atPointPreviewOf`).
-A pattern the syntax refuses draws no match, and a text that refuses draws
-nothing. -/
-def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration) := do
+(`ExcerptView.unexaminedOf`), then, when there is a last search and its
+matches are shown (`EditorState.searchMatchesShown`, with `configured` as
+config's setting), each match of its pattern there that is not empty, in
+`searchMatchFace`, in order, then the preview of a session at point in its
+buffer (`atPointPreviewOf`). A pattern the syntax refuses draws no match,
+and a text that refuses draws nothing. -/
+def decorationsOf (state : EditorState) (view : View) (configured : Bool := false) :
+    TextM (Array Decoration) := do
   if state.prompt.map (·.view) == some view.id then
     return #[]
   let some target := state.target? view.id | return #[]
@@ -2407,7 +2413,7 @@ def decorationsOf (state : EditorState) (view : View) : TextM (Array Decoration)
       spansIn (← Layer.spansOf target.buffer.text target.buffer.layers snapshot) start stop
     let spans := sources ++ links ++ spansIn target.buffer.spans start stop ++ layers ++ unexamined
     let found ←
-      match state.lastSearch with
+      match state.lastSearch.filter fun _ => state.searchMatchesShown configured with
       | none =>
         pure #[]
       | some search =>
@@ -2456,11 +2462,13 @@ def indentsOf (state : EditorState) (view : View) : TextM (Array WrapIndent) := 
 
 /-- `views` with their decorations (`decorationsOf`), their gutter marks
 (`marksOf`), their align-to stops (`stopsOf`) and their wrap indents
-(`indentsOf`), each read with its scroll anchor where the follow left it. -/
-def decorated (state : EditorState) (views : Array View) : TextM (Array View) :=
+(`indentsOf`), each read with its scroll anchor where the follow left it;
+`configured` is config's search highlight setting. -/
+def decorated (state : EditorState) (views : Array View) (configured : Bool := false) :
+    TextM (Array View) :=
   views.mapM fun view =>
     return { view with
-        decorations := ← decorationsOf state view, marks := ← marksOf state view
+        decorations := ← decorationsOf state view configured, marks := ← marksOf state view
         stops := ← stopsOf state view, indents := ← indentsOf state view }
 
 /-- The face the dividers between tiled windows are drawn in, Emacs's
@@ -3351,7 +3359,7 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
   -- left them: its list's float is placed there.
   let atPointAnchor ← atPointSpot placed views
   -- The matches are read from where each anchor now is.
-  let views ← decorated placed views
+  let views ← decorated placed views registered.searchHighlight
   -- What was viewed of tracked excerpts, once the decorations have read
   -- what was not examined: the last scene's time on screen is credited to
   -- what it showed, and what this scene's rows show is marked.

@@ -847,6 +847,14 @@ def reloadChecks : List Check :=
           (told (reduce []).1 == none && told loaded == some 5000 && told kept == some 5000 &&
             told bare == none) },
     { name :=
+        "an installed reload puts config's search highlight setting in the registry, which tells the loop of it; a rejected reload leaves it, and a config that says nothing turns it off"
+      run :=
+        let (loaded, _) := reduce [.requested, .finished (accepted ["a"] searchHighlight)]
+        let (kept, _) := reduceFrom loaded [.requested, .finished (rejected "a")]
+        let (bare, _) := reduceFrom kept [.requested, .finished (accepted ["a"] (greets "1"))]
+        let told (state : ModelState) : Bool := state.registry.registered.searchHighlight
+        pure (!told (reduce []).1 && told loaded && told kept && !told bare) },
+    { name :=
         "setting the kill ring's cap in config changes how many entries the ring keeps: a command dispatched under a reload that sets 2 keeps the newest two of three pushes, newest first; a rejected reload keeps the cap, and under a config that sets none it keeps all three"
       run :=
         let (loaded, _) := reduce [.requested, .finished (accepted ["a"] (killRingMax 2))]

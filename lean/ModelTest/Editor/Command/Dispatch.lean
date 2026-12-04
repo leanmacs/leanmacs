@@ -755,7 +755,18 @@ def dispatchRegistryChecks : List Check :=
         pure
           (asks none true == some (true, true) && asks none false == some (false, false) &&
             asks (some false) true == some (false, true) &&
-            asks (some true) false == some (true, false)) }]
+            asks (some true) false == some (true, false)) },
+    { name :=
+        "config's search highlight setting, asked of a dispatched command, is the registered setting"
+      run :=
+        let asks (config : Bool) : Option Bool :=
+          let program : EditorM (Guarded Bool × EditorState) :=
+            (RegistryRequest.ask .searchHighlight).dispatched { searchHighlight := config }
+              EditorState.none
+          match (program.runModel editorModel).1 with
+          | .ok (.finished answer, _) => some answer
+          | _ => none
+        pure (asks true == some true && asks false == some false) }]
 
 /-- The checks of what an edit request reaches (`TextRequest.reach?`,
 `Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt sources"),

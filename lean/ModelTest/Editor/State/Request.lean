@@ -72,10 +72,11 @@ def stateRequests : List StateRequest :=
     .listMatched ⟨3⟩ "" 0 #[], .matchFailed ⟨3⟩ "" 0 "no", .chooseCandidate .next,
     .chooseCandidate .previous, .setWanted ⟨0⟩ (some { column := .goal 3, head := 7 }),
     .setWanted ⟨1⟩ none, .setWanted ⟨9⟩ (some { column := .lineEnd, head := 0 }),
-    .loadTheme "second", .invoke asked, .quit, .quitDiscarding, .reload,
-    .setRegister "a" { text := "a line\n", linewise := true }, .pushKill 2 { text := "k" },
-    .extendKill "x" true, .rotateKills (-1), .clipboardHeld "c", .clipboardRefused true,
-    .setScrollMargin 2, .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
+    .loadTheme "second", .hideSearchHighlight, .chooseSearchHighlight true, .invoke asked, .quit,
+    .quitDiscarding, .reload, .setRegister "a" { text := "a line\n", linewise := true },
+    .pushKill 2 { text := "k" }, .extendKill "x" true, .rotateKills (-1), .clipboardHeld "c",
+    .clipboardRefused true, .setScrollMargin 2,
+    .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
     .arrange ⟨0⟩ .promote, .arrange ⟨1⟩ (.exchange none), .arrange ⟨0⟩ .zoom, .arrange ⟨9⟩ .zoom,
     .arrange ⟨0⟩ (.mainCount true 1), .arrange ⟨1⟩ (.edge .left),
     .openWindow ⟨0⟩ (marker 0 8) (marker 0 9) .stack,
@@ -1154,6 +1155,16 @@ def stateRequestChecks : List Check :=
               refused == (state.clipboardHeld "copied").clipboardRefused true &&
               refused.clipboardNote == { held := some "copied", refused := true } &&
               { refused with remembered.clipboard := {} } == state },
+    { name :=
+        "the search highlight's requests are its operations: hideSearchHighlight hides the matches, and chooseSearchHighlight keeps the choice and shows them again; neither is refused"
+      run :=
+        pure <|
+          let ((), hidden) := EditorState.none.handle .hideSearchHighlight
+          let ((), chosen) := hidden.handle (.chooseSearchHighlight true)
+          let ((), off) := hidden.handle (.chooseSearchHighlight false)
+          hidden == EditorState.none.hideSearchHighlight &&
+            chosen == hidden.chooseSearchHighlight true &&
+            off == hidden.chooseSearchHighlight false },
     { name :=
         "the request to set the scroll margin sets the state's margin, in place of the one it had, and changes nothing else of the state: with no prompt open and with one open, and in the state with nothing in it"
       run :=

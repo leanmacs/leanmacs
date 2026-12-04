@@ -57,7 +57,11 @@ motion may be contributed").
   (`setLastFind`, `Vocabulary.To.find`) and the search it made as the last
   search (`setLastSearch`, `Vocabulary.To.search`), also when the motion
   failed, as Vim keeps them, and its `said` in the echo area: a search's
-  wrap warning or why it failed.
+  wrap warning or why it failed. Keeping a search shows its matches again
+  after `:nohlsearch` (`Evil/SearchHighlight.lean`, whose commands
+  `search-highlight-mode` and `hide-search-highlight` are Vim's
+  `'hlsearch'` and `:nohlsearch`, bound to the ex names `hlsearch`,
+  `hlsearch!` and `noh` … `nohlsearch`).
   A name with no entry says `<name>: no such motion` in the echo area and
   moves nothing.
 - **A call that names no motion says so, apart from a name with no

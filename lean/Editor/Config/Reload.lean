@@ -545,6 +545,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
         atPointDisplay := built.registrations.atPointDisplayChoices[0]?
         environmentBase := built.registrations.environmentBases.back?
         autoReload := built.registrations.autoReload.back?.getD false
+        searchHighlight := built.registrations.searchHighlight.back?.getD false
         workspaceRoots := built.registrations.workspaceRoots
         workspaceListers := built.registrations.workspaceListers
         generation := state.registry.generation + 1

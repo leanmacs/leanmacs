@@ -194,6 +194,9 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   it with a read of the state (`EditorState.lastCommand`).
 - **The last search is set by one request**, `setLastSearch`
   (`Editor/State.lean`, "The last search"), as the last find is.
+- **The search highlight is set by two requests**, `chooseSearchHighlight`
+  and `hideSearchHighlight` (`Editor/State.lean`, "The search
+  highlight"). Neither is refused.
 - **The last character find is set by one request**, `setLastFind`
   (`Editor/State.lean`, "The last find"). It is never refused. A command
   reads it with a read of the state (`EditorState.lastFind`).
@@ -504,6 +507,10 @@ inductive StateRequest where
   | setLastFind (find : Find)
   /-- Keep `search` as the last search. -/
   | setLastSearch (search : Search)
+  /-- Choose the search highlight `on` or off, and show the matches again. -/
+  | chooseSearchHighlight (on : Bool)
+  /-- Hide the last search's matches until the next kept search. -/
+  | hideSearchHighlight
   /-- Keep `rows` rows between every view's cursor's row and the first and
   the last row it shows. -/
   | setScrollMargin (rows : Nat)
@@ -625,6 +632,8 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .clipboardRefused _ => Unit
   | .setLastFind _ => Unit
   | .setLastSearch _ => Unit
+  | .chooseSearchHighlight _ => Unit
+  | .hideSearchHighlight => Unit
   | .setScrollMargin _ => Unit
   | .recordWorkspace .. => Unit
   | .registerWorkspace .. => Except WorkspaceRefusal Unit
@@ -775,6 +784,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .clipboardRefused refused, state => ((), state.clipboardRefused refused)
   | .setLastFind find, state => ((), state.setLastFind find)
   | .setLastSearch search, state => ((), state.setLastSearch search)
+  | .chooseSearchHighlight on, state => ((), state.chooseSearchHighlight on)
+  | .hideSearchHighlight, state => ((), state.hideSearchHighlight)
   | .setScrollMargin rows, state => ((), state.setScrollMargin rows)
   | .recordWorkspace directory generation found, state =>
     ((), state.recordWorkspace directory generation found)

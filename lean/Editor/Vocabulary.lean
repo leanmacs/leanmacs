@@ -331,8 +331,10 @@ structure To where
   keep the one there was. -/
   find : Option Find := none
   /-- The search the motion made, for its caller to keep as the last one
-  (`EditorState.lastSearch`), which `n` and `N` repeat; `none` to keep the
-  one there was. -/
+  (`EditorState.lastSearch`), which `n` and `N` repeat, and which shows its
+  matches again after `:nohlsearch` (`Editor/State.lean`, "The search
+  highlight"); `none` to keep the one there was. `n` and `N` hand back the
+  last search as it was. -/
   search : Option Search := none
   /-- A place in another buffer or in a closed file the motion leads to,
   which no head of this text is: a global mark's (`'A`). Its caller goes

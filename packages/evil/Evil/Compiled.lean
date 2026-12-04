@@ -13,6 +13,7 @@ import Evil.Pointer
 import Evil.Repeat
 import Evil.Replace
 import Evil.Scroll
+import Evil.SearchHighlight
 import Evil.TreeObjects
 import Evil.Undo
 import Evil.Vim
@@ -65,6 +66,8 @@ when config fails to load, and a reload does not replace them.
   | `set-mark` | `Evil.setMark`: Vim's `m`, the mark its first argument, a character, names, set at the cursor (`Evil/Marks.lean`) |
   | `jump-backward`, `jump-forward` | `Evil.jumpBackward`, `Evil.jumpForward`: Vim's `C-o` and `C-i`, a step back or on through the window's jump list by the count (`Evil/Jumps.lean`) |
   | `pointer-set-cursor` (`Evil.pointerSetCursorName`) | `Evil.pointerSetCursor`: a click, which focuses the window under the pointer and rests its cursor at the position under it by the call's report (`Evil/Pointer.lean`) |
+  | `search-highlight-mode` (`Evil.searchHighlightModeName`) | `Evil.searchHighlightModeCommand`: Vim's `'hlsearch'`, the search highlight chosen on or off by a leading bool argument, or toggled with none (`Evil/SearchHighlight.lean`) |
+  | `hide-search-highlight` (`Evil.hideSearchHighlightName`) | `Evil.hideSearchHighlightCommand`: Vim's `:nohlsearch`, the last search's matches hidden until the next kept search |
   | `wheel-scroll-down`, `wheel-scroll-up` (`Evil.wheelScrollDownName`, `Evil.wheelScrollUpName`) | `Evil.wheelScroll`, down and up: the view under the pointer by the rows the wheel turned (`Call.wheelRows`), its cursor pulled inside the scroll margin only where the scroll left it outside (`Evil/Scroll.lean`, "Scrolling by the wheel") |
 
   The seven of the second and third rows enter a state only when a key
@@ -72,6 +75,12 @@ when config fails to load, and a reload does not replace them.
   the command reshapes the selection for the state it is told of. Run by
   its name, each is told of the state the view is already in and enters
   none (`Evil.lean`, "Entering a state").
+
+- **The ex names** it binds (`Editor.exCommand`): `noh`, `nohl`, `nohls`,
+  `nohlse`, `nohlsea`, `nohlsear`, `nohlsearc` and `nohlsearch` to
+  `hide-search-highlight` (`hideSearchHighlightExNames`), `hlsearch` to
+  `search-highlight-mode` with `true`, and `hlsearch!` to it with no
+  argument, which toggles.
 
 Four of the names are the interface package `evil-api`'s
 (`packages/evil-api/EvilApi.lean`), which declares what another package
@@ -108,6 +117,12 @@ Pinned by `EvilTest.evilMotionChecks`, `EvilTest.evilStateChecks` and
 -/
 
 namespace Editor.Evil
+
+/-- The ex names of `hide-search-highlight`: every spelling Vim accepts of
+`:nohlsearch`, from `noh` to the whole word, since the ex line does not
+abbreviate. -/
+def hideSearchHighlightExNames : List String :=
+  ["noh", "nohl", "nohls", "nohlse", "nohlsea", "nohlsear", "nohlsearc", "nohlsearch"]
 
 /-- The package `evil`: evil's commands, under the names the Vim scheme's
 default tables give its keys. -/
@@ -171,7 +186,13 @@ def package : Package :=
       commandWith "set-mark" setMark
       commandWith pointerSetCursorName pointerSetCursor
       commandWith wheelScrollDownName (wheelScroll true)
-      commandWith wheelScrollUpName (wheelScroll false) }
+      commandWith wheelScrollUpName (wheelScroll false)
+      commandWith searchHighlightModeName searchHighlightModeCommand
+      commandWith hideSearchHighlightName hideSearchHighlightCommand
+      for name in hideSearchHighlightExNames do
+        Editor.exCommand name hideSearchHighlightName
+      Editor.exCommand "hlsearch" searchHighlightModeName (arguments := [.bool true])
+      Editor.exCommand "hlsearch!" searchHighlightModeName }
 
 /-- The input scheme evil supplies: the Vim scheme over its default states
 and bindings ("The scheme", in the module docs). -/

@@ -6,7 +6,10 @@ visual-line, operator-pending and the minibuffer's) and their keymaps;
 evil is what those invocations run, written on the editor API: the
 motions, the operators, the text objects (Vim's and the syntax tree's), the
 registers, the marks, the jumps, undo and redo, dot repeat, the scroll
-commands and the Edit menu's clipboard commands.
+commands, the Edit menu's clipboard commands, and the search highlight's
+(`search-highlight-mode` and `hide-search-highlight`, Vim's `'hlsearch'`
+and `:nohlsearch`, bound to the ex names `hlsearch`, `hlsearch!` and `noh`
+… `nohlsearch`).
 
 It supplies the editor's input scheme. Its lakefile declares the keyword
 `editor-input-scheme`, so the package-set build hands

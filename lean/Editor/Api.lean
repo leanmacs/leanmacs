@@ -620,7 +620,10 @@ A command reads it from the state (`EditorState.lastFind` on
 `EvilTest.evilFindChecks`. `setLastSearch search` keeps the last search
 the same way (`Editor/State.lean`, "The last search"), which `n` and `N`
 repeat and the loop draws the matches of; pinned through evil's searches
-by `EvilTest.evilSearchChecks`.
+by `EvilTest.evilSearchChecks`. `chooseSearchHighlight` and
+`hideSearchHighlight` set whether those matches are drawn
+(`Editor/State.lean`, "The search highlight"); pinned through evil's
+`:hlsearch` and `:nohlsearch` by `EvilTest.evilSearchHighlightChecks`.
 
 ## Ex bindings
 
@@ -1108,6 +1111,18 @@ def setLastFind (find : Find) : EditorM Unit :=
 request of the library. -/
 def setLastSearch (search : Search) : EditorM Unit :=
   EditorState.ask (.setLastSearch search)
+
+/-- Chooses the search highlight `on` or off, over config's setting, and
+shows the last search's matches again (`Editor/State.lean`, "The search
+highlight"). It is never refused. -/
+def chooseSearchHighlight (on : Bool) : EditorM Unit :=
+  EditorState.ask (.chooseSearchHighlight on)
+
+/-- Hides the last search's matches until the next kept search, as Vim's
+`:nohlsearch` does (`Editor/State.lean`, "The search highlight"). It is
+never refused. -/
+def hideSearchHighlight : EditorM Unit :=
+  EditorState.ask .hideSearchHighlight
 
 /-- Has the window of `view` keep `jumps` as its jump list and
 previous-context mark (`Editor/State.lean`, "The jump list and marks"). It

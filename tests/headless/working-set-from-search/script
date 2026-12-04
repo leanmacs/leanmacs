@@ -31,8 +31,9 @@ scene
 
 # `project-search` with no pattern asks for one, labelled with the
 # workspace of the buffer it was called from; `needle` is searched, and the
-# results show the excerpts of `a.txt` and `b.txt` in walk order, the
-# search's matches drawn in `search-match`. `b.txt`, open in no buffer, is
+# results show the excerpts of `a.txt` and `b.txt` in walk order. The
+# search's matches are not drawn: the search highlight is off by default,
+# as Vim 9.1's is. `b.txt`, open in no buffer, is
 # loaded by the search.
 run project-search
 join

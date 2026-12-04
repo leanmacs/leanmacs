@@ -61,7 +61,7 @@ def drawnLayers (revision : Nat) : Array Buffer.Layer :=
 /-- The bindings of the layer checks: `C-g l`, which gives the window's
 buffer a span of its own over its first byte, the layers `drawnLayers`
 (`high` set first, so list order is not priority) and `a` as the last
-search; `C-g n`, which gives it one layer with nothing in it; `C-g c`,
+search, with the search highlight chosen on; `C-g n`, which gives it one layer with nothing in it; `C-g c`,
 which takes both layers away; and `C-g e`, which puts `z\n` at its start. -/
 def layerCommands : List (String × Dispatched) :=
   [("set-layers", fun call => do
@@ -71,6 +71,7 @@ def layerCommands : List (String × Dispatched) :=
       for layer in (drawnLayers revision).reverse do
         discard <| id.setLayer layer.owner (some layer)
       EditorState.ask (.setLastSearch { pattern := "a", forward := true })
+      EditorState.ask (.chooseSearchHighlight true)
       return none),
     ("empty-layer", fun call => do
       let revision ← call.target.buffer.text.revision

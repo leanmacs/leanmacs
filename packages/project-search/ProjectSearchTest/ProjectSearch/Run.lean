@@ -259,21 +259,14 @@ def projectSearchRunChecks : List Check :=
           match driverOver with
           | none => false
           | some driver => shownName (fed (searched driver) "C-o") == some "a.txt" },
-    { name :=
-        "a search sets the last search to its pattern, forward, so the results view draws each match in search-match"
+    { name := "a search sets the last search to its pattern, forward"
       run :=
         pure <|
           match driverOver with
           | none => false
           | some driver =>
-            let done := searched driver
-            let drawn :=
-              ((lastView done).map fun view =>
-                    view.decorations.filter (·.face == Loop.searchMatchFace)).getD
-                #[]
-            done.loop.state.lastSearch == some { pattern := "needle", forward := true } &&
-              drawn.map (fun decoration => (decoration.start, decoration.stop)) ==
-                #[(2, 8), (13, 19), (33, 39)] },
+            (searched driver).loop.state.lastSearch ==
+              some { pattern := "needle", forward := true } },
     { name :=
         "the results grow a delivery at a time: empty until the job's post is delivered, then each file's excerpts in walk order, a header above the first"
       run :=

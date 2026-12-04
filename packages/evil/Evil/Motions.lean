@@ -160,8 +160,9 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
   line.
 - **A search hands back the search it made** (`Vocabulary.To.search`), its
   pattern and direction, also when it fails, for its caller to keep as the
-  last search; `n` and `N` hand back none, so `N` does not change the
-  direction kept. A search that wraps says Vim's warning
+  last search; `n` and `N` hand back the last search as it was, so `N`
+  does not change the direction kept, and keeping it shows its matches
+  again after `:nohlsearch` (`Evil/SearchHighlight.lean`). A search that wraps says Vim's warning
   (`wrapWarning`), and one that fails says why (`Vocabulary.To.said`).
 - **`*` and `#` search from the word's start**, as Vim moves the cursor
   there first, and an operator still takes from the cursor. The word is
@@ -742,12 +743,11 @@ where the last one led: the start of each match the text port answers
 (`TextId.search`). Every step must find a match: one that finds none, or a
 pattern the syntax refuses, fails where the motion was, `head`, saying why
 (`patternNotFound`, or the syntax's sentence). A step that wraps still
-counts, and the warning is said (`wrapWarning`). It hands `search` back
-when `keeps`, to be kept as the last search, also when it fails, as Vim
-keeps the pattern. -/
-def searchSteps (text : TextId) (search : Search) (count : Nat) (head start : Nat) (keeps : Bool) :
-    TextM Vocabulary.To := do
-  let kept := if keeps then some search else none
+counts, and the warning is said (`wrapWarning`). It hands `kept` back, to
+be kept as the last search, also when it fails, as Vim keeps the
+pattern. -/
+def searchSteps (text : TextId) (search : Search) (count : Nat) (head start : Nat)
+    (kept : Option Search) : TextM Vocabulary.To := do
   let mut reached := start
   let mut wrapped := false
   for _ in [0:count] do
@@ -780,7 +780,8 @@ def searchMotion (name : String) (forward : Bool) : Vocabulary.Motion :=
       let pattern? := pattern? <|> (← editorState).lastSearch.map (·.pattern)
       let some pattern :=
         pattern? | return { head := origin.head, failed := true, said := some noPreviousPattern }
-      searchSteps text { pattern, forward } (origin.count.getD 1) origin.head origin.head true }
+      let search := { pattern, forward }
+      searchSteps text search (origin.count.getD 1) origin.head origin.head (some search) }
 
 /-- To the next match forward, Vim's `/`. -/
 def searchForward : Vocabulary.Motion :=
@@ -791,8 +792,9 @@ def searchBackward : Vocabulary.Motion :=
   searchMotion "search-backward" false
 
 /-- The motion called `name` that repeats the last search, in its direction,
-or in the other when `reverse`: Vim's `n` and `N`. It hands back no search,
-so `N` does not change the direction kept. With no last search it fails
+or in the other when `reverse`: Vim's `n` and `N`. It hands back the last
+search as it was, so `N` does not change the direction kept, and keeping it
+shows its matches again, as any Vim search does. With no last search it fails
 where it is (`noPreviousPattern`). -/
 def searchAgain (name : String) (reverse : Bool) : Vocabulary.Motion :=
   { name
@@ -802,7 +804,7 @@ def searchAgain (name : String) (reverse : Bool) : Vocabulary.Motion :=
         (←
             editorState).lastSearch | return { head := origin.head, failed := true, said := some noPreviousPattern }
       let search := { last with forward := last.forward != reverse }
-      searchSteps text search (origin.count.getD 1) origin.head origin.head false }
+      searchSteps text search (origin.count.getD 1) origin.head origin.head (some last) }
 
 /-- Repeats the last search, Vim's `n`. -/
 def searchNext : Vocabulary.Motion :=
@@ -850,8 +852,8 @@ def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
       let some (start, word) :=
         starWord cells
           origin.head | return { head := origin.head, failed := true, said := some noStringUnderCursor }
-      searchSteps text { pattern := starPattern word, forward } (origin.count.getD 1) origin.head
-          start true }
+      let search := { pattern := starPattern word, forward }
+      searchSteps text search (origin.count.getD 1) origin.head start (some search) }
 
 /-- To the next occurrence of the word under the cursor, Vim's `*`. -/
 def wordSearchForward : Vocabulary.Motion :=

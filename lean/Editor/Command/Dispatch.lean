@@ -231,6 +231,10 @@ from the next command.
   - config's auto-reload setting (`autoReload`): whether auto-reload is in
     effect where no command chose (`Files.autoReloadOn`,
     `packages/files/Files.lean`), a command's choice being the state's;
+  - config's search highlight setting (`searchHighlight`): whether the last
+    search's matches are drawn where no command chose
+    (`packages/evil/Evil/SearchHighlight.lean`), a command's choice being
+    the state's;
   - the workspace settings (`workspaceSettings`, from
     `Loop.Registered.workspaceSettings`: config's workspace roots, the git
     program and config's workspace
@@ -599,6 +603,10 @@ structure Loop.Registered where
   /-- Whether config's setting turns auto-reload on (`autoReload`,
   `Editor/Setup.lean`): what decides while no command has chosen. -/
   autoReload : Bool := false
+  /-- Whether config's setting turns the search highlight on
+  (`searchHighlight`, `Editor/Setup.lean`): what decides while no command
+  has chosen (`EditorState.searchMatchesShown`). -/
+  searchHighlight : Bool := false
   /-- The workspace roots config declares (`workspace`, `Editor/Setup.lean`),
   which the finder is handed. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -766,6 +774,7 @@ def Loop.Registered.answer (registered : Loop.Registered) (state : EditorState) 
   | .commandNames => registered.commandNames
   | .keyBindings view => registered.keyBindings view
   | .autoReload => registered.autoReload
+  | .searchHighlight => registered.searchHighlight
   | .workspaceSettings => (registered.workspaceSettings, registered.generation)
   | .displayRules => registered.displayRules
   | .shellTimeLimit => registered.shellTimeLimit

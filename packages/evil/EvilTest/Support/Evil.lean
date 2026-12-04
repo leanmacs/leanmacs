@@ -464,7 +464,8 @@ def fillDriver (fixture : String) (columns : Option Nat) : Option EvilDriver :=
 /-- What a step of the checks that type an ex line is handed: evil's
 commands, the ex line's and the fake shell's (`evilHanded`), told of the ex
 names of the kit's ex line (`exLinePackage`, `Editor/Test/Ex.lean`: the
-kit's own ex command, with the names of files and the buffers), so `:` asks
+kit's own ex command, with the names of files and the buffers) and of
+evil's own (`Evil.package`: `:nohlsearch` and `:hlsearch`), so `:` asks
 for a line and the accept key runs it, and a bang line with a range reaches
 `shell-api`'s fake `shell-filter` (`ShellApiTest.fake`), which says what it
 was handed. That the `ex` package binds none of the names these checks type
@@ -472,8 +473,10 @@ is ex's (`ModelTest.exChecks`). -/
 def exHanded : Loop.Keys Vim.Default.scheme :=
   { evilHanded (exLinePackage.registered.commands ++ ShellApiTest.fake.registered.commands) with
     registered :=
-      { ex := fun name => exLinePackage.registered.ex.findRev? (·.name == name)
-        exNames := exNamesOf exLinePackage.registered.ex, indentation := evilIndentation } }
+      { ex := fun name =>
+          (exLinePackage.registered.ex ++ Evil.package.registered.ex).findRev? (·.name == name)
+        exNames := exNamesOf (exLinePackage.registered.ex ++ Evil.package.registered.ex)
+        indentation := evilIndentation } }
 
 /-- What the minibuffer holds in `driver`'s text model while a prompt is
 open; `none` when none is. -/

@@ -743,6 +743,9 @@ structure Registry where
   /-- Whether config turns auto-reload on (`autoReload`,
   `Editor/Setup.lean`): false when it says nothing. -/
   autoReload : Bool := false
+  /-- Whether config turns the search highlight on (`searchHighlight`,
+  `Editor/Setup.lean`): false when it says nothing. -/
+  searchHighlight : Bool := false
   /-- The workspace roots config declares (`workspace`, `Editor/Setup.lean`),
   in the order it declared them. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -1489,7 +1492,8 @@ def registered (registry : Registry) : Loop.Registered :=
     jobs := fun name => (registry.findJob? name).isSome, ex := registry.ex?
     exNames := registry.exNames, themeNames := registry.themeNames
     commandNames := registry.names
-    autoReload := registry.autoReload, workspaceRoots := registry.workspaceRoots
+    autoReload := registry.autoReload, searchHighlight := registry.searchHighlight
+    workspaceRoots := registry.workspaceRoots
     workspaceListers := registry.workspaceListers
     generation := registry.generation, displayRules := registry.displayRules
     shellTimeLimit := registry.shellTimeLimit, syntaxRefreshDelay := registry.syntaxRefreshDelay
@@ -1583,6 +1587,8 @@ accepted names at most one (`theme`). -/
   environmentBases : Array String := #[]
   /-- What each `autoReload` of the `setup` said, in order. -/
   autoReload : Array Bool := #[]
+  /-- What each `searchHighlight` of the `setup` said, in order. -/
+  searchHighlight : Array Bool := #[]
   /-- The workspace roots the `setup` declared, in order: a root once at
   most, in a `setup` that is not refused. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -1836,6 +1842,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
   | .environmentBase name, collected =>
     ((), { collected with environmentBases := collected.environmentBases.push name })
   | .autoReload on, collected => ((), { collected with autoReload := collected.autoReload.push on })
+  | .searchHighlight on, collected =>
+    ((), { collected with searchHighlight := collected.searchHighlight.push on })
   | .workspace root project, collected =>
     ((), { collected with workspaceRoots := collected.workspaceRoots.push { root, project } })
   | .workspaceLister declared, collected =>
@@ -1890,6 +1898,10 @@ def settingTwice (name : String) : String :=
 /-- What a `setup` that sets auto-reload twice is refused with. -/
 def autoReloadTwice : String :=
   "auto-reload is set twice"
+
+/-- What a `setup` that sets the search highlight twice is refused with. -/
+def searchHighlightTwice : String :=
+  "the search highlight is set twice"
 
 /-- What a `setup` that declares the workspace root `root` twice is refused
 with. -/
@@ -2031,6 +2043,8 @@ def problem? (collected : Registrations) : Option String := do
     return "the base environment is chosen twice"
   if collected.autoReload.size > 1 then
     return autoReloadTwice
+  if collected.searchHighlight.size > 1 then
+    return searchHighlightTwice
   if let some name := repeated? collected.settings then
     return settingTwice name
   if let some root := repeated? (collected.workspaceRoots.map (Process.trimmed ·.root)) then

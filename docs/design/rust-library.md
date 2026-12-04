@@ -2088,7 +2088,9 @@ the adapter's own tests pin it.
   piece, with the text's word class. A row holds when it has a match that
   is not empty; an empty match is never answered. So a match on disk is
   one `/` finds in the buffer, and the `search-match` drawn over the
-  results agrees with what was found.
+  results, where the core's search-highlight rule draws it
+  (`Editor/State.lean`, "The search highlight"), agrees with what was
+  found.
 - **An open buffer's text is searched in place of its file** when the walk
   reaches the file's path, compared as spelled: its matches are asked of
   its pieces, rows counted by line feeds, answered with source `Buffer`. An

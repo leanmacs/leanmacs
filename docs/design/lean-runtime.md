@@ -1504,7 +1504,7 @@ def package : Package :=
     the first reload);
   - its `setup` sets what only config may choose: `useTheme`, `modeLine`,
     `framePadding`, `keyHintDelay`, `layout`, `tabBar`, `titleBar`,
-    `autoReload`, `workspace`, `workspaceLister`,
+    `autoReload`, `searchHighlight`, `workspace`, `workspaceLister`,
     `projectLister`, `displayRule`, `shellTimeLimit`, `killRingMax`,
     `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `projectCommands`, `useStyle`,
     `useDisplay` and `useDisplayFor`, which an install sets for config and
@@ -2165,6 +2165,7 @@ text requests. Config sees it through
 | Read and place its window's scroll anchor | `Target.anchor`, `Target.scrollTo` | Yes: the marker requests. Placing a marker is no edit |
 | Ask the display about its view: which rows it shows, and where a position goes by visual rows | `Target.onArea run`, which hands `run` a snapshot of the buffer's text, taken there and released when `run` has ended, and the view's rectangle; then the display port's two queries, and the scroll policy over them (`lean/Editor/Scroll.lean`) | Yes: a snapshot and its release, and the display's queries |
 | Set the scroll margin, the rows every view keeps round its cursor's row, and read it | `setScrollMargin rows`; `EditorState.scrollMargin` on `editorState` | No |
+| Choose the search highlight on or off, over config's setting, or hide the last search's matches until the next kept search (`Editor/State.lean`, "The search highlight") | `chooseSearchHighlight on`, `hideSearchHighlight`; `EditorState.searchMatchesShown` on `editorState` | No |
 
 - **Edits go through `apply`**, as one transaction made by the user
   (`Origin.user`): one revision, one entry of the edit log, and one step
@@ -2319,6 +2320,7 @@ text requests. Config sees it through
 | Evil's operators, as vocabulary entries, their table, what an operator takes, the operate command and `x` | `packages/evil/Evil/Operators.lean` |
 | Evil's registers, storing and fetching, and the two puts | `packages/evil/Evil/Registers.lean` |
 | Evil's undo and redo, which place the selection a step hands back | `packages/evil/Evil/Undo.lean` |
+| Evil's search highlight commands: `:nohlsearch` and `:hlsearch` | `packages/evil/Evil/SearchHighlight.lean` |
 | Evil's dot repeat: the repeat command | `packages/evil/Evil/Repeat.lean` |
 | The scroll policy: how a view follows its cursor, the margin, and the anchors a scroll places | `lean/Editor/Scroll.lean` |
 | Evil's scroll commands: by half a view, by a view, and to the cursor's row | `packages/evil/Evil/Scroll.lean` |
@@ -2359,8 +2361,9 @@ text requests. Config sees it through
 | Asked to quit: whether a command asked the editor to quit | Compiled Lean, a field of the editor state (`EditorState.quitting`), from the command that asks until the step that says stop, or until the scene that withdraws it because a buffer has unsaved changes | Untouched: a quit that is waiting for a save still waits | Not kept: the process has ended |
 | A view's wanted column: the column its vertical motions aim for, with the offset the cursor was left at | Compiled Lean, a field of the view's window in the editor state (`Window.wanted`), set by a command (`ViewId.setWanted`) | Untouched | Lost |
 | A view's scroll position | An anchor marker of the buffer's text, in the text store, named by the view's window (`Window.scroll`). The loop places it before each scene so that the view shows its cursor, and a scroll command places it (`Target.scrollTo`). The loop keeps and restores it round a command, so a command that does not run to its end leaves it | Untouched | Lost |
-| The scroll margin: how many rows every view keeps between its cursor's row and the first and the last row it shows | Compiled Lean, a field of the editor state (`EditorState.scrollMargin`, 0 in a new state), set by a command (`setScrollMargin`), so it is rolled back with a command that does not run to its end. Config cannot set it when it loads: `setup` runs no command, and the one setting there is, auto-reload, is not it | Untouched | Lost |
+| The scroll margin: how many rows every view keeps between its cursor's row and the first and the last row it shows | Compiled Lean, a field of the editor state (`EditorState.scrollMargin`, 0 in a new state), set by a command (`setScrollMargin`), so it is rolled back with a command that does not run to its end. Config cannot set it when it loads: `setup` runs no command, and neither setting there is, auto-reload or the search highlight, is it | Untouched | Lost |
 | Auto-reload: config's setting (`autoReload` in `setup`, `Config.Registry.autoReload`, false when config says nothing, a second call refused), a command's choice (`EditorState.autoReload`, `none` until `auto-reload-mode` sets it), and what the loop follows (`EditorState.following`) | Config's setting in the registry, installed with the config; the choice and the following in the editor state | Config's setting is replaced with config's; the command's choice is untouched and decides over it | Lost |
+| The search highlight: config's setting (`searchHighlight` in `setup`, `Config.Registry.searchHighlight`, false when config says nothing, a second call refused), a command's choice (`EditorState.searchHighlight`, `none` until `search-highlight-mode` sets it), and whether `:nohlsearch` hid the matches (`EditorState.searchHighlightHidden`, cleared by a kept search and by a choice) | Config's setting in the registry, installed with the config; the choice and the hidden state in the editor state | Config's setting is replaced with config's; the choice and the hidden state are untouched | Lost |
 | The workspace table: each workspace found or registered this session, with its location (its one root), its branch and its project, and its store of values by name, keyed by location ([projects.md](projects.md)) | Compiled Lean, a field of the editor state (`EditorState.workspaces`, `lean/Editor/Workspace.lean`), written by state requests (`recordWorkspace`, `registerWorkspace`, `setWorkspaceValue`). A buffer names its workspace by a buffer-local value, its location | Untouched: cells are `Value` trees | Restored with the session: every workspace, with the cells whose store has a codec (`Store.keptAcrossRestart`), met by the install rule; a cell whose codec config registers is parked until it installs; a store with no codec starts empty |
 | The project table: each project of those workspaces, with its store of values by name, keyed by identity | Compiled Lean, in the same table (`setProjectValue`) | Untouched | Restored as the workspaces are |
 | The directory cache: each directory a file was opened in, the location of its workspace or none, and the config generation it was found under | Compiled Lean, in the same table, recorded by the find job's command. The config generation is the registry's (`Registry.generation`), bumped by every install | Kept, but an answer only under its own generation: the next open after an install asks git again | Lost: a restored file buffer is attached to its workspace again by the finder |

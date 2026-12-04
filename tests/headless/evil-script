@@ -24,6 +24,12 @@ scene
 key 0 Digit0 -
 scene
 
+# `:hlsearch` turns the search highlight on, which is off by default, as
+# Vim 9.1's is, so the searches below draw their matches.
+key : Semicolon shift
+commit hlsearch
+key <Enter> Enter -
+
 # Slash asks for a pattern in the minibuffer, whose view is printed after
 # the window's with the prompt's label as its status line; Enter accepts
 # it, and the search, answered by the library's engine, moves the cursor to
@@ -38,6 +44,15 @@ scene
 key n KeyN -
 scene
 key N KeyN shift
+scene
+
+# `:noh` hides the matches until the next search: the scene has no
+# decorations. `n`, a search, shows them again.
+key : Semicolon shift
+commit noh
+key <Enter> Enter -
+scene
+key n KeyN -
 scene
 
 # `A` appends at the line's end, and a pair typed there is text. `%` from

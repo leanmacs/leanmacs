@@ -1695,9 +1695,11 @@ each run it keeps, and an empty mark on a taken row dropped. So a
 diagnostic's mark wins its row, and Rust still gets at most one mark a
 row. Its snapshot is
 asked the matches of the pattern in the range. An empty match is not
-drawn, and a pattern the syntax refuses draws nothing. They are always
-drawn, where Vim's default is `nohlsearch`, and `:nohlsearch` is not
-built.
+drawn, and a pattern the syntax refuses draws nothing. They are drawn
+only while the search highlight is in effect: a command's choice, else
+config's `searchHighlight`, else off, as Vim 9.1's default `nohlsearch`
+is; and not hidden by `:nohlsearch` since the last kept search
+(`lean/Editor/State.lean`, "The search highlight").
 
 **A face** sets any of nine attributes and leaves the rest unset: a family,
 a size, a weight, a slant, a foreground, a background, an underline (a
