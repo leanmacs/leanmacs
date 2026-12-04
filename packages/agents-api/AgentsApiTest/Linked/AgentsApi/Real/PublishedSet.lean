@@ -137,8 +137,8 @@ def writeDispatcher (directory : System.FilePath) (url commit toolchain : String
 
 /-- What a check of a published set is handed once it is set up: the
 repository, the published repository's URL and the tag's commit, the
-config directory with its lakefile written, the build environment, and
-`lake`. -/
+config directory with its lakefile written, and the build environment.
+Each check finds `lake` from the sysroot itself. -/
 structure PublishedSet where
   /-- The repository the linked test runs in, two above its directory. -/
   repo : System.FilePath

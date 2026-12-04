@@ -1013,7 +1013,10 @@ rev = "nightly-<build id>"
   ([installing-packages.md](installing-packages.md), "A package that
   starts agent sessions", says how a user orders them).
 - **On its own**, `lake build` in your package's directory clones this
-  repository at the tag, once, for both requires.
+  repository at the tag once per require, twice: Lake gives each git
+  require its own directory (`.lake/packages/agents-api` and
+  `.lake/packages/editor-core`) and never shares a clone between requires
+  of the same URL.
 - **Never require `acp`.** `acp` implements the service `agents` that
   `agents-api` declares, and a session needs it at run time, but a
   package that starts sessions imports `agents-api` alone

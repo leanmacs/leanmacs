@@ -875,9 +875,12 @@ globs = ["Config.+"]
   package's manifest entry, which clones it. agents-api's linked test pins
   both on a local repository published at a stand-in tag
   (`AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, a module of
-  the wiring set; the losing order was shown by hand). Making the user's
-  require win in either order is open (rdm task
-  `agents-api-require-order-in-user-sets`).
+  the wiring set; the losing order was shown by hand). The general fix,
+  the user's own require of a name winning over a package's wherever it
+  stands, is planned in rdm roadmap `shared-requires-in-user-sets`:
+  phase 1 refuses a set where a package's require of a name wins over
+  the user's own, and phase 2 has `:package-install` place a new package
+  ahead of the user's requires it shares.
   The core's directory is the one the editor links
   (`lean/Editor/ModuleLookup.lean`, "The core"): the checkout's `lean/`, or
   the app's `Contents/Resources/lean/lean`.
