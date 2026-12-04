@@ -697,6 +697,9 @@ mod tests {
         assert_eq!(refused(""), "the pattern is empty");
         assert_eq!(refused("a.b"), Literal::REFUSAL);
         assert_eq!(refused(r"a\|."), Literal::REFUSAL);
+        // The fake compiles no `\_` form, nor a row's start or end.
+        assert_eq!(refused(r"a\_sb"), Literal::REFUSAL);
+        assert_eq!(refused(r"a\_$"), Literal::REFUSAL);
         assert_eq!(
             matches(&mut Literal, "a*", &pieces, &word, 0, 3)
                 .unwrap_err()

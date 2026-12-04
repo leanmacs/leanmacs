@@ -1929,6 +1929,10 @@ with case kept (`ignorecase` is off):
 |---|---|
 | Any other character, and `\` before one of `\ / . * [ ] ~ ^ $` | That character |
 | `\n` | A line feed: a match may run past its row |
+| `\_s \_S \_d \_D \_w \_W`, `\_.` | The class, or any character, or a line feed |
+| `\_[…]`, `\_[^…]` | The collection, or a line feed (a negated one too). A `\_[` with no closing `]` is a literal `[`, as in Vim |
+| `\n` inside a collection | A line feed in a positive collection; a negated one is unchanged by it, as in Vim (`[^x\n]` matches no line feed). It is never a range's end: `[a-\n]` is `a`, `-` and a line feed |
+| `\_^`, `\_$` anywhere; `^` right after `\n`, `$` right before it | The start and the end of a row, zero-width (Vim's `magic` rule makes `^` and `$` anchors there) |
 | `.` | Any character but a line feed |
 | `[…]`, `[^…]` | A collection, with ranges `a-z`, `]` first literal, and `\\ \] \^ \- \t` inside. None matches a line feed, as in Vim without `\_[`: a range that spans U+000A (`[\t-~]`) is cut around it, and a negated one leaves it out. A `[` with no closing `]` is a literal `[`, as in Vim |
 | `*` after an atom; `\+`; `\=` and `\?`; `\{n,m}` `\{n}` `\{n,}` `\{,m}` `\{}`; `\{-…}` | Greedy repetition; one or more; zero or one; counted; and the same lazily. `*` at the start of a branch is a literal `*`, as in Vim |
@@ -1940,17 +1944,20 @@ with case kept (`ignorecase` is off):
 **What is refused**, each with the sentence Vim gives where it has one:
 `E54: Unmatched \(`, `E55: Unmatched \)`, `E51: Too many \(` (nine groups
 at most, as in Vim), `E64: \+ follows nothing` (and the same for `\=`,
-`\?`, `\{`, and any multi after `\<` or `\>`, where Vim would repeat the
-zero-width assertion), `E61: Nested *` and `E62: Nested \+`, `E554:
-Syntax error in \{...}`, `E944: Reverse range in character class`, and
+`\?`, `\{`, and any multi after `\<`, `\>`, `\_^`, `\_$`, or `^` or `$`
+as an anchor beside `\n`, where Vim would repeat the zero-width
+assertion), `E61: Nested *` and `E62: Nested \+`, `E554: Syntax error in
+\{...}`, `E944: Reverse range in character class`, `E63: Invalid use of
+\_` (`\_` before anything else, or at the pattern's end), and
 for `~`, Vim's answer while no `:s` has run, `E33: No previous substitute
 regular expression`. The empty pattern is refused (the editor never sends
-one). The rest are refused as `<atom> is not built in a pattern`: `\_x`;
-`\%…`, `\@…`, `\z…` and the back-references `\1` to `\9`; `\c \C \v \m
+one). The rest are refused as `<atom> is not built in a pattern`: `\_x`
+for a class whose `\x` is not built (`\_i \_I \_k \_K \_f \_F \_p \_P
+\_x \_X \_o \_O \_h \_H \_a \_A \_l \_L \_u \_U`); `\%…`, `\@…`, `\z…` and the back-references `\1` to `\9`; `\c \C \v \m
 \M \V`; `[:alpha:]`-style classes; and every other escape. A line feed
 typed in the pattern itself is refused as `a typed line feed is not built
 in a pattern` (Vim matches nothing with one). **A pattern matches a line
-feed only through `\n`**, and `Sequence::crosses_rows` (and
+feed only through `\n` and the `\_` forms**, and `Sequence::crosses_rows` (and
 `CompiledPattern::crosses_rows`) says whether one may.
 
 **The port is an engine** (`Engine::compile`, `Compiled::find`). The
@@ -2035,10 +2042,12 @@ sequence that holds a word boundary. No type of any is public, and
 
 - `\n` matches a line feed. `.`, a negated collection and `\S \D \W` are
   classes of every character but theirs and a line feed; `\s` is a space
-  or a tab. A collection's
+  or a tab. `\_.`, the `\_` classes and collections, and a positive
+  collection that holds `\n` are the inner class with U+000A added. A collection's
   ranges never hold a line feed (the parser cuts one that spans it), so a
   positive collection is the class of its ranges as they are.
-- `^` and `$` are the library's `StartLF` and `EndLF`. A carriage return is
+- `^` and `$` are the library's `StartLF` and `EndLF`, and so are `\_^`,
+  `\_$` and the anchors beside `\n`. A carriage return is
   a character of its row, so in CRLF rows `$` holds after the `\r`:
   `a$` does not match `a\r\n`.
 - **`\<` and `\>` are walked by the adapter.** The library's word looks
@@ -2084,8 +2093,10 @@ sequence that holds a word boundary. No type of any is public, and
   boundary where the class changes between two word characters of
   different scripts or kinds: `\<中` matches in `a中`, and `\<a` matches
   after `—`, which is punctuation to Vim but a word character here.
-- A multi after `\<` or `\>` is refused with `E64`, where Vim repeats the
-  zero-width assertion (`x\<*` on `x*` matches `x`).
+- A multi after `\<`, `\>`, `\_^` or `\_$` is refused with `E64`, where
+  Vim repeats the zero-width assertion (`x\<*` on `x*` matches `x`).
+- `\_x` for a class whose `\x` is not built (`\_a`, `\_i`, …) is refused,
+  as its `\x` is.
 - **No bound on how far a match runs.** Vim has none for a search (it
   bounds only the highlight, by `'redrawtime'`). A question reads on until
   no match that started in its span can go further, so a pattern that may
@@ -2093,8 +2104,10 @@ sequence that holds a word boundary. No type of any is public, and
   backward search with one over many rows reads on from each row's start,
   as Vim does. A pattern that does not cross rows is untouched.
 - **The text's end.** Only a real line feed is matched: in a text that
-  does not end in one, `\n` matches nothing at its end, where Vim (every
-  line ends in an end-of-line) does.
+  does not end in one, `\n` and `\_x` match nothing at its end, where Vim
+  (every line ends in an end-of-line) does; and a text that ends in a line
+  feed has an empty last row Vim lacks, where a pattern that matches empty
+  (`\_.*`) finds an empty match.
 - **Project search refuses a pattern that may match a line feed**, since it
   decides a row at a time ("Project search, as built").
 - No compile cache: a search compiles its pattern for the call.

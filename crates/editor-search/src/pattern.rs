@@ -16,6 +16,10 @@
 //! |---|---|
 //! | Any other character, and `\` before one of `\ / . * [ ] ~ ^ $` | That character |
 //! | `\n` | A line feed: a match may run past its row |
+//! | `\_s \_S \_d \_D \_w \_W`, `\_.` | The class, or any character, or a line feed |
+//! | `\_[…]`, `\_[^…]` | The collection, or a line feed (a negated one too). A `\_[` with no closing `]` is a literal `[` |
+//! | `\n` inside a collection | A line feed, in a positive collection; a negated one is unchanged by it, as in Vim. It is never a range's end: `[a-\n]` is `a`, `-` and a line feed |
+//! | `\_^`, `\_$`, anywhere in a sequence; `^` right after `\n`, `$` right before `\n` | The start and the end of a row (before its line feed, or the text's end), zero-width |
 //! | `.` | Any character but a line feed |
 //! | `[…]`, `[^…]` | A collection, with ranges `a-z`, `]` first literal, and `\\ \] \^ \- \t` inside. None matches a line feed, as in Vim without `\_[`: a range that spans U+000A (`[\t-~]`) is cut around it, and a negated one leaves it out. A `[` with no closing `]` is a literal `[` |
 //! | `*` after an atom; `\+`; `\=` and `\?`; `\{n,m}` `\{n}` `\{n,}` `\{,m}` `\{}`; `\{-…}` | Greedy repetition; one or more; zero or one; counted; and the same lazily. `*` at the start of a sequence is a literal `*` |
@@ -26,26 +30,33 @@
 //!
 //! A sequence is a top-level branch or one alternative of a group: `^`
 //! after `\(` or `\|` is an anchor, as in Vim, and so is `$` before `\|`
-//! or `\)`.
+//! or `\)`. `^` right after `\n` and `$` right before it are anchors too
+//! (Vim's `magic` rule), held as [`Atom::RowStart`] and [`Atom::RowEnd`]
+//! among the items, as `\_^` and `\_$` are anywhere.
 //!
 //! # What is refused
 //!
 //! Each refusal carries the sentence Vim gives where it has one:
 //! `E54: Unmatched \(`, `E55: Unmatched \)`, `E51: Too many \(` (Vim
 //! allows nine groups), `E64: \+ follows nothing` (and the same for `\=`,
-//! `\?`, `\{`, and any multi after `\<` or `\>`, where Vim would repeat
-//! the zero-width assertion), `E61: Nested *` and `E62: Nested \+`
+//! `\?`, `\{`, and any multi after `\<`, `\>`, `\_^`, `\_$`, or `^` or
+//! `$` held as an anchor beside `\n`, where Vim would repeat the zero-width
+//! assertion), `E61: Nested *` and `E62: Nested \+`
 //! (a multi after a multi), `E554: Syntax error in \{...}`,
-//! `E944: Reverse range in character class`, and, for `~`,
+//! `E944: Reverse range in character class`, `E63: Invalid use of \_`
+//! (`\_` before anything but the forms above and the classes below, or at
+//! the pattern's end), and, for `~`,
 //! `E33: No previous substitute regular expression`. The empty pattern is
-//! refused. The rest are refused as `<atom> is not built in a pattern`: a
-//! `\_x`; `\%`, `\@`, `\z` and the back-references `\1` to `\9`; `\c`,
+//! refused. The rest are refused as `<atom> is not built in a pattern`:
+//! `\_x` for a class whose `\x` is not built (`\_i \_I \_k \_K \_f \_F
+//! \_p \_P \_x \_X \_o \_O \_h \_H \_a \_A \_l \_L \_u \_U`), as its
+//! `\x` is; `\%`, `\@`, `\z` and the back-references `\1` to `\9`; `\c`,
 //! `\C`, `\v`, `\m`, `\M` and `\V`; `[:alpha:]`-style classes; and every
 //! other escape. A line feed typed in the pattern itself (not `\n`) is
 //! refused as `a typed line feed is not built in a pattern`: Vim matches
 //! nothing with one.
 //!
-//! So a pattern matches a line feed only through `\n`:
+//! So a pattern matches a line feed only through `\n` and the `\_` forms:
 //! [`Sequence::crosses_rows`] says whether a match of a sequence may hold
 //! one, and so run past its row.
 
@@ -109,6 +120,18 @@ pub enum Atom {
     /// `\>`: zero-width, where a word ends by the word class an engine is
     /// handed. Always once: no multi follows it.
     WordEnd,
+    /// What the inner atom matches, or a line feed: `\_.`, `\_s` and the
+    /// other `\_` classes, `\_[…]`, and a positive collection that holds
+    /// `\n`. The inner atom is always [`Atom::Any`], [`Atom::Class`] or
+    /// [`Atom::Collection`].
+    OrLineFeed(Box<Atom>),
+    /// Zero-width, the start of a row: `\_^`, or `^` right after `\n`.
+    /// Always once: no multi follows it.
+    RowStart,
+    /// Zero-width, the end of a row, before its line feed or at the text's
+    /// end: `\_$`, or `$` right before `\n`. Always once: no multi follows
+    /// it.
+    RowEnd,
 }
 
 /// A backslash class. None matches a line feed.
@@ -210,6 +233,9 @@ const REVERSE_RANGE: &str = "E944: Reverse range in character class";
 /// A line feed typed in the pattern itself, where Vim matches nothing.
 const TYPED_LINE_FEED: &str = "a typed line feed is not built in a pattern";
 
+/// A `\_` before something it does not combine with.
+const INVALID_UNDERSCORE: &str = r"E63: Invalid use of \_";
+
 /// The refusal of `atom`, as typed, which the subset does not build.
 fn not_built(atom: &str) -> Refusal {
     Refusal::new(format!("{atom} is not built in a pattern"))
@@ -232,6 +258,8 @@ struct Parser {
 enum Element {
     /// A character, and the index after it.
     Char(char, usize),
+    /// `\n`, a line feed, and the index after it.
+    LineFeed(usize),
     /// Something not built, and the index after it.
     Refused(Refusal, usize),
 }
@@ -286,11 +314,33 @@ impl Parser {
         };
         // Whether the last thing read was a multi, which no multi follows.
         let mut after_multi = false;
+        // Whether the last thing read was `\n`, after which `^` is an
+        // anchor.
+        let mut after_line_feed = false;
         while !self.ends(0) {
+            let line_feed_before = std::mem::take(&mut after_line_feed);
             match (self.peek(0), self.peek(1)) {
                 (Some('$'), _) if self.ends(1) => {
                     self.at += 1;
                     sequence.row_end = true;
+                }
+                (Some('$'), Some('\\')) if self.peek(2) == Some('n') => {
+                    // Before `\n`, `$` is the row's end, as in Vim.
+                    self.at += 1;
+                    sequence.items.push(Item {
+                        atom: Atom::RowEnd,
+                        repeat: Repeat::ONCE,
+                    });
+                    after_multi = false;
+                }
+                (Some('^'), _) if line_feed_before => {
+                    // After `\n`, `^` is the row's start, as in Vim.
+                    self.at += 1;
+                    sequence.items.push(Item {
+                        atom: Atom::RowStart,
+                        repeat: Repeat::ONCE,
+                    });
+                    after_multi = false;
                 }
                 (Some('*'), _) if sequence.items.is_empty() => {
                     // At a sequence's start, after `^` too, a star is itself.
@@ -342,6 +392,7 @@ impl Parser {
                 }
                 _ => {
                     let atom = self.atom()?;
+                    after_line_feed = atom == Atom::Char('\n');
                     sequence.items.push(Item {
                         atom,
                         repeat: Repeat::ONCE,
@@ -363,13 +414,7 @@ impl Parser {
             '.' => Ok(Atom::Any),
             '~' => Err(Refusal::new(NO_SUBSTITUTE)),
             '\n' => Err(Refusal::new(TYPED_LINE_FEED)),
-            '[' => match self.collection(self.at - 1)? {
-                Some((collection, after)) => {
-                    self.at = after;
-                    Ok(Atom::Collection(collection))
-                }
-                None => Ok(Atom::Char('[')),
-            },
+            '[' => self.bracket(false),
             '\\' => self.escaped(),
             c => Ok(Atom::Char(c)),
         }
@@ -395,7 +440,8 @@ impl Parser {
             '(' => self.group(),
             '<' => Ok(Atom::WordStart),
             '>' => Ok(Atom::WordEnd),
-            '_' | '%' | 'z' => {
+            '_' => self.underscore(),
+            '%' | 'z' => {
                 // The atom is named with the character that says which.
                 let mut atom = format!("\\{c}");
                 if let Some(which) = self.peek(0) {
@@ -416,6 +462,49 @@ impl Parser {
                 Err(not_built(&atom))
             }
             c => Err(not_built(&format!("\\{c}"))),
+        }
+    }
+
+    /// Reads what follows `\_`, which has been read.
+    fn underscore(&mut self) -> Result<Atom, Refusal> {
+        let Some(c) = self.peek(0) else {
+            return Err(Refusal::new(INVALID_UNDERSCORE));
+        };
+        self.at += 1;
+        let class = |class| Ok(Atom::OrLineFeed(Box::new(Atom::Class(class))));
+        match c {
+            '.' => Ok(Atom::OrLineFeed(Box::new(Atom::Any))),
+            '[' => self.bracket(true),
+            '^' => Ok(Atom::RowStart),
+            '$' => Ok(Atom::RowEnd),
+            's' => class(Class::Space),
+            'S' => class(Class::NotSpace),
+            'd' => class(Class::Digit),
+            'D' => class(Class::NotDigit),
+            'w' => class(Class::Word),
+            'W' => class(Class::NotWord),
+            'i' | 'I' | 'k' | 'K' | 'f' | 'F' | 'p' | 'P' | 'x' | 'X' | 'o' | 'O' | 'h' | 'H'
+            | 'a' | 'A' | 'l' | 'L' | 'u' | 'U' => Err(not_built(&format!("\\_{c}"))),
+            _ => Err(Refusal::new(INVALID_UNDERSCORE)),
+        }
+    }
+
+    /// The atom of a `[` that has been read: its collection, or a line
+    /// feed too when `or_line_feed` (it came after `\_`) or a positive
+    /// collection holds `\n`; a literal `[` when no `]` closes it.
+    fn bracket(&mut self, or_line_feed: bool) -> Result<Atom, Refusal> {
+        match self.collection(self.at - 1)? {
+            Some((collection, line_feed, after)) => {
+                self.at = after;
+                let positive_with_line_feed = line_feed && !collection.negated;
+                let atom = Atom::Collection(collection);
+                if or_line_feed || positive_with_line_feed {
+                    Ok(Atom::OrLineFeed(Box::new(atom)))
+                } else {
+                    Ok(atom)
+                }
+            }
+            None => Ok(Atom::Char('[')),
         }
     }
 
@@ -475,10 +564,11 @@ impl Parser {
         number
     }
 
-    /// The collection whose `[` is at `open`, and the index after its `]`;
-    /// none when no `]` closes it, so its `[` is a character. Something
-    /// not built inside a closed collection refuses the pattern.
-    fn collection(&self, open: usize) -> Result<Option<(Collection, usize)>, Refusal> {
+    /// The collection whose `[` is at `open`, whether it holds `\n`, and
+    /// the index after its `]`; none when no `]` closes it, so its `[` is a
+    /// character. Something not built inside a closed collection refuses
+    /// the pattern.
+    fn collection(&self, open: usize) -> Result<Option<(Collection, bool, usize)>, Refusal> {
         let chars = &self.chars;
         let mut at = open + 1;
         let negated = chars.get(at) == Some(&'^');
@@ -486,6 +576,8 @@ impl Parser {
             at += 1;
         }
         let mut ranges = Vec::new();
+        // Whether `\n` is among its elements.
+        let mut line_feed = false;
         // The first refusal inside, which counts only once a `]` closes it.
         let mut refusal: Option<Refusal> = None;
         let mut first = true;
@@ -499,6 +591,11 @@ impl Parser {
             match self.element(at) {
                 Element::Refused(why, after) => {
                     refusal.get_or_insert(why);
+                    at = after;
+                }
+                Element::LineFeed(after) => {
+                    // Never a range's start: a `-` after it is itself.
+                    line_feed = true;
                     at = after;
                 }
                 Element::Char(low, after) => {
@@ -516,6 +613,14 @@ impl Parser {
                             refusal.get_or_insert(why);
                             at = after;
                         }
+                        Element::LineFeed(after) => {
+                            // Never a range's end: `a-\n` is `a`, `-` and
+                            // a line feed, as in Vim.
+                            ranges.push((low, low));
+                            ranges.push(('-', '-'));
+                            line_feed = true;
+                            at = after;
+                        }
                         Element::Char(high, after) => {
                             if high < low {
                                 refusal.get_or_insert(Refusal::new(REVERSE_RANGE));
@@ -529,7 +634,7 @@ impl Parser {
         }
         match refusal {
             Some(refusal) => Err(refusal),
-            None => Ok(Some((Collection { negated, ranges }, at + 1))),
+            None => Ok(Some((Collection { negated, ranges }, line_feed, at + 1))),
         }
     }
 
@@ -553,7 +658,8 @@ impl Parser {
             }
             ('\\', Some(escaped @ ('\\' | ']' | '^' | '-'))) => Element::Char(escaped, at + 2),
             ('\\', Some('t')) => Element::Char('\t', at + 2),
-            ('\\', Some(special @ ('e' | 'r' | 'b' | 'n' | 'd' | 'o' | 'x' | 'u' | 'U'))) => {
+            ('\\', Some('n')) => Element::LineFeed(at + 2),
+            ('\\', Some(special @ ('e' | 'r' | 'b' | 'd' | 'o' | 'x' | 'u' | 'U'))) => {
                 Element::Refused(not_built(&format!("\\{special}")), at + 2)
             }
             // A backslash before anything else is a backslash, as in Vim.
@@ -604,7 +710,8 @@ impl Sequence {
     }
 
     /// Whether a match of it may hold a line feed, and so run past the row
-    /// it starts on: it holds `\n`, in a group too.
+    /// it starts on: it holds `\n` or an [`Atom::OrLineFeed`], in a group
+    /// too.
     pub fn crosses_rows(&self) -> bool {
         self.items.iter().any(|item| item.atom.crosses_rows())
     }
@@ -636,10 +743,13 @@ impl Item {
         self.repeat
     }
 
-    /// Whether a multi may follow it: a word boundary is zero-width, and a
-    /// multi after one follows nothing (`E64`).
+    /// Whether a multi may follow it: a word boundary and a row's start or
+    /// end are zero-width, and a multi after one follows nothing (`E64`).
     fn repeats(&self) -> bool {
-        !matches!(self.atom, Atom::WordStart | Atom::WordEnd)
+        !matches!(
+            self.atom,
+            Atom::WordStart | Atom::WordEnd | Atom::RowStart | Atom::RowEnd
+        )
     }
 }
 
@@ -648,10 +758,15 @@ impl Atom {
     fn crosses_rows(&self) -> bool {
         match self {
             Atom::Char(c) => *c == '\n',
+            Atom::OrLineFeed(_) => true,
             Atom::Group(alternatives) => alternatives.iter().any(Sequence::crosses_rows),
-            Atom::Any | Atom::Class(_) | Atom::Collection(_) | Atom::WordStart | Atom::WordEnd => {
-                false
-            }
+            Atom::Any
+            | Atom::Class(_)
+            | Atom::Collection(_)
+            | Atom::WordStart
+            | Atom::WordEnd
+            | Atom::RowStart
+            | Atom::RowEnd => false,
         }
     }
 }
@@ -889,7 +1004,13 @@ mod tests {
                     .any(|&(low, high)| (low..=high).contains(&'\n')),
                 Atom::Group(alternatives) => alternatives.iter().any(holds_a_line_feed),
                 Atom::Char(c) => *c == '\n',
-                Atom::Any | Atom::Class(_) | Atom::WordStart | Atom::WordEnd => false,
+                Atom::OrLineFeed(_) => true,
+                Atom::Any
+                | Atom::Class(_)
+                | Atom::WordStart
+                | Atom::WordEnd
+                | Atom::RowStart
+                | Atom::RowEnd => false,
             })
         }
         let edges = [
@@ -1170,9 +1291,10 @@ mod tests {
     #[test]
     fn what_is_not_built_is_refused_by_name() {
         for (text, atom) in [
-            (r"\_s", r"\_s"),
-            (r"\_.", r"\_."),
-            (r"\_", r"\_"),
+            (r"\_a", r"\_a"),
+            (r"\_x", r"\_x"),
+            (r"\_i", r"\_i"),
+            (r"\_U", r"\_U"),
             (r"\%(a\)", r"\%("),
             (r"\%V", r"\%V"),
             (r"\%^", r"\%^"),
@@ -1200,7 +1322,6 @@ mod tests {
             (r"\r", r"\r"),
             (r"\&", r"\&"),
             (r"\-", r"\-"),
-            (r"[\n]", r"\n"),
             (r"[\e]", r"\e"),
             (r"[\d65]", r"\d"),
         ] {
@@ -1237,6 +1358,110 @@ mod tests {
         assert!(!crosses(r"[^a]\S\(x\|y\)*"));
         assert!(one(r"\(\n\)").sequence().crosses_rows());
         assert!(!one(r"\(n\)").sequence().crosses_rows());
+    }
+
+    #[test]
+    fn an_underscore_class_is_the_class_or_a_line_feed() {
+        let or = |atom: Atom| once(Atom::OrLineFeed(Box::new(atom)));
+        assert_eq!(
+            items(r"\_s\_S\_d\_D\_w\_W"),
+            [
+                Class::Space,
+                Class::NotSpace,
+                Class::Digit,
+                Class::NotDigit,
+                Class::Word,
+                Class::NotWord
+            ]
+            .map(|class| or(Atom::Class(class)))
+        );
+        assert_eq!(items(r"\_."), [or(Atom::Any)]);
+        assert_eq!(items(r"\_[a-z]"), [or(collection(false, &[('a', 'z')]))]);
+        assert_eq!(items(r"\_[^b]"), [or(collection(true, &[('b', 'b')]))]);
+        // `\_[` with no closing `]` is a literal `[`, as in Vim.
+        assert_eq!(items(r"\_[ab"), chars("[ab"));
+        assert_eq!(
+            items(r"\_s\+"),
+            [Item {
+                atom: Atom::OrLineFeed(Box::new(Atom::Class(Class::Space))),
+                repeat: Repeat {
+                    min: 1,
+                    max: None,
+                    greedy: true
+                }
+            }]
+        );
+    }
+
+    #[test]
+    fn a_line_feed_escape_in_a_collection() {
+        let or = |atom: Atom| once(Atom::OrLineFeed(Box::new(atom)));
+        // In a positive collection it adds a line feed; in a negated one
+        // it adds nothing, as in Vim.
+        assert_eq!(items(r"[b\n]"), [or(collection(false, &[('b', 'b')]))]);
+        assert_eq!(items(r"[^x\n]"), [once(collection(true, &[('x', 'x')]))]);
+        assert_eq!(items(r"\_[^x\n]"), [or(collection(true, &[('x', 'x')]))]);
+        // Never a range's end or start: the `-` beside it is itself.
+        assert_eq!(
+            items(r"[a-\n]"),
+            [or(collection(false, &[('a', 'a'), ('-', '-')]))]
+        );
+        assert_eq!(
+            items(r"[\n-x]"),
+            [or(collection(false, &[('-', '-'), ('x', 'x')]))]
+        );
+    }
+
+    #[test]
+    fn a_rows_start_and_end_anywhere_and_beside_a_line_feed() {
+        let start = || once(Atom::RowStart);
+        let end = || once(Atom::RowEnd);
+        let feed = || once(Atom::Char('\n'));
+        let mut both = chars("foo");
+        both.extend([end(), feed()]);
+        both.extend(chars("bar"));
+        assert_eq!(items(r"foo$\nbar"), both);
+        let mut after = chars("foo");
+        after.extend([feed(), start()]);
+        after.extend(chars("bar"));
+        assert_eq!(items(r"foo\n^bar"), after);
+        // Elsewhere mid-pattern each is itself.
+        let mut kept = chars("x^");
+        kept.push(feed());
+        kept.extend(chars("bar"));
+        assert_eq!(items(r"x^\nbar"), kept);
+        let mut starred = chars("b");
+        starred.push(repeated(Atom::Char('\n'), 0, None, true));
+        starred.extend(chars("^c"));
+        assert_eq!(items(r"b\n*^c"), starred);
+        // `\_^` and `\_$` anywhere.
+        let mut anywhere = chars("o");
+        anywhere.push(end());
+        anywhere.push(once(Atom::OrLineFeed(Box::new(Atom::Any))));
+        anywhere.push(start());
+        anywhere.extend(chars("b"));
+        assert_eq!(items(r"o\_$\_.\_^b"), anywhere);
+    }
+
+    #[test]
+    fn the_underscore_refusals() {
+        assert_eq!(refused(r"\_t"), r"E63: Invalid use of \_");
+        assert_eq!(refused(r"\_z"), r"E63: Invalid use of \_");
+        assert_eq!(refused(r"a\_"), r"E63: Invalid use of \_");
+        assert_eq!(refused(r"\_$*"), r"E64: * follows nothing");
+        assert_eq!(refused(r"\_^\+b"), r"E64: \+ follows nothing");
+        assert_eq!(refused(r"a$\n^\="), r"E64: \= follows nothing");
+    }
+
+    #[test]
+    fn what_may_cross_rows_beyond_a_line_feed_escape() {
+        let crosses = |text: &str| Pattern::parse(text).unwrap().crosses_rows();
+        assert!(crosses(r"\_s"));
+        assert!(crosses(r"\_."));
+        assert!(crosses(r"[b\n]"));
+        assert!(crosses(r"\(\_[^a]\)"));
+        assert!(!crosses(r"[^x\n]"));
+        assert!(!crosses(r"\_^a\_$"));
     }
 
     #[test]

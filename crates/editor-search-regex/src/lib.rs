@@ -13,14 +13,17 @@
 //! What it decides, each so that what matches is the syntax of
 //! `editor-search`'s module docs:
 //!
-//! - **`\n` matches a line feed, and nothing else does.** `.`, a negated
-//!   collection and the negated classes `\S`, `\D` and `\W` are classes of
-//!   every character but theirs and a line feed. A collection's ranges hold no line feed
+//! - **`\n`, `\_x` and `[\n]` match a line feed, and nothing else does.**
+//!   `.`, a negated collection and the negated classes `\S`, `\D` and `\W`
+//!   are classes of every character but theirs and a line feed; `\_.`,
+//!   `\_s` and the other `\_` forms, and a positive collection that holds
+//!   `\n`, are the inner class with U+000A added. A collection's ranges hold no line feed
 //!   (the parser cuts a range that spans one, such as `[\t-~]`), so a
 //!   positive collection is the class of its ranges. `\s` is a space or a
 //!   tab, `\d` is `[0-9]` and `\w` is `[0-9A-Za-z_]`, ASCII only.
 //! - **`^` and `$` are a row's**: `Look::StartLF` and `Look::EndLF`, at
-//!   the text's ends or beside a line feed. A carriage return is a
+//!   the text's ends or beside a line feed; so are `\_^` and `\_$`, and
+//!   `^` after `\n` and `$` before it. A carriage return is a
 //!   character of its row, as the core has it, so in a text with CRLF
 //!   rows `$` holds after the `\r`, before the `\n`: `a$` does not match
 //!   `a\r\n`, and `.$` matches its `\r`.
@@ -117,7 +120,7 @@ use editor_search::pattern::{Atom, Class, Item, Repeat};
 use editor_search::{Compiled, Engine, Pieces, Refusal, Sequence};
 use regex_cursor::engines::meta::{Cache, Regex};
 use regex_cursor::{Cursor, Input};
-use regex_syntax::hir::{self, ClassUnicode, ClassUnicodeRange, Hir, Look};
+use regex_syntax::hir::{self, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look};
 
 /// Why a sequence the library cannot compile within its limits is
 /// refused: Vim's sentence for a pattern too large to compile.
@@ -400,9 +403,26 @@ fn of_atom(atom: &Atom, boundaries: Boundaries) -> Hir {
                 .map(|alternative| of_sequence(alternative, boundaries))
                 .collect(),
         ),
+        Atom::OrLineFeed(inner) => or_line_feed(of_atom(inner, boundaries)),
+        Atom::RowStart => Hir::look(Look::StartLF),
+        Atom::RowEnd => Hir::look(Look::EndLF),
         Atom::WordStart | Atom::WordEnd if boundaries == Boundaries::Empty => Hir::empty(),
         Atom::WordStart => Hir::look(Look::WordStartAscii),
         Atom::WordEnd => Hir::look(Look::WordEndAscii),
+    }
+}
+
+/// `one`, a tree that matches one character, or a line feed: its class
+/// with U+000A added, or, where the library has made a lone character a
+/// literal, the alternation of the two.
+fn or_line_feed(one: Hir) -> Hir {
+    match one.kind() {
+        HirKind::Class(hir::Class::Unicode(class)) => {
+            let mut class = class.clone();
+            class.push(ClassUnicodeRange::new('\n', '\n'));
+            Hir::class(hir::Class::Unicode(class))
+        }
+        _ => Hir::alternation(vec![one, Hir::literal(*b"\n")]),
     }
 }
 
@@ -743,6 +763,10 @@ mod tests {
             r"\n\n",
             r"b\n\+a",
             r"\<a\n",
+            r"\_[^b]\+",
+            r"a\_[a-z ]*",
+            r"\_s\+b",
+            r"a$\n^b",
         ]
         .into_iter()
         .map(|pattern| {
@@ -1135,6 +1159,35 @@ mod tests {
         (r"foo\n\<bar\>", "foo\nbarx", None),
         (r"o\>\n", "foo\nbar", Some((2, 4))),
         (r"a\nb", "a\nc", None),
+        // Table C: anchors beside `\n`, `\_^`, `\_$`, the `\_` classes and
+        // collections that hold `\n`.
+        (r"foo$\nbar", "foo\nbar\n", Some((0, 7))),
+        (r"foo\n^bar", "foo\nbar\n", Some((0, 7))),
+        (r"o\_$\_.b", "foo\nbar\n", Some((2, 5))),
+        (r"o\n\_^b", "foo\nbar\n", Some((2, 5))),
+        (r"o\_^b", "foo\nbar\n", None),
+        (r"o\_$b", "foo\nbar\n", None),
+        (r"\_d\+", "a1\n2b\n", Some((1, 4))),
+        (r"\_D\+", "a1\n2b\n", Some((0, 1))),
+        (r"\_w\+", "ab\ncd\n", Some((0, 6))),
+        (r"\_S\+", "ab\ncd\n", Some((0, 6))),
+        (r"\_W\+", "a!\n?b\n", Some((1, 4))),
+        (r"\_s\+", "a b\nc\n", Some((1, 2))),
+        (r"[^x\n]\+", "ab\ncd\n", Some((0, 2))),
+        (r"[b\n]\+", "ab\ncd\n", Some((1, 3))),
+        (r"\_[^x\n]\+", "ab\ncd\n", Some((0, 6))),
+        (r"\_[\t-~]\+", "ab\ncd\n", Some((0, 6))),
+        (r"[\t-~]\+", "ab\ncd\n", Some((0, 2))),
+        (r"b\_.\{-}d", "ab\ncd\n", Some((1, 5))),
+        // Tables A and B's `\_` forms, first matches.
+        (r"\_s\+", "x  \n  y\n\nz\n", Some((1, 6))),
+        (r"\_[^b]\+", "ab\ncd\n", Some((0, 1))),
+        (r"\_.*", "ab\ncd\nef", Some((0, 8))),
+        (r"x\_[a-z]*", "xa\nb\nx1", Some((0, 6))),
+        (r"\_^bar", "foo\nbar", Some((4, 7))),
+        (r"foo\_$", "foo\nbar", Some((0, 3))),
+        (r"foo\_$\_s", "foo\nbar", Some((0, 4))),
+        (r"[b\n]", "[b\n]", Some((1, 2))),
     ];
 
     /// One piece a character of `text`, so every place is a piece's
@@ -1201,6 +1254,30 @@ mod tests {
         (r"x\|", "ab\nc", true, 1, (3, 3, false)),
         (r"x\|", "ab\nc", false, 3, (1, 1, false)),
         (r"foo\n\<bar\>", "foo\nbar", true, 0, (0, 7, true)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 0, (1, 6, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 1, (4, 6, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 4, (7, 9, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 6, (8, 9, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 8, (10, 11, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", true, 9, (1, 6, true)),
+        (r"\_s\+", "x  \n  y\n\nz\n", false, 2, (1, 6, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", false, 6, (4, 6, false)),
+        (r"\_s\+", "x  \n  y\n\nz\n", false, 9, (8, 9, false)),
+        (r"\_[^b]\+", "ab\ncd\n", true, 0, (2, 6, false)),
+        (r"\_[^b]\+", "ab\ncd\n", true, 1, (3, 6, false)),
+        (r"\_[^b]\+", "ab\ncd\n", true, 3, (0, 1, true)),
+        (r"\_[^b]\+", "ab\ncd\n", false, 1, (0, 1, false)),
+        (r"\_.*", "ab\ncd\nef", true, 0, (3, 8, false)),
+        (r"\_.*", "ab\ncd\nef", true, 3, (6, 8, false)),
+        (r"\_.*", "ab\ncd\nef", true, 6, (0, 8, true)),
+        (r"\_.*", "ab\ncd\nef", false, 4, (3, 8, false)),
+        (r"\_.*", "ab\ncd\nef", false, 1, (0, 8, false)),
+        (r"x\_[a-z]*", "xa\nb\nx1", true, 0, (5, 6, false)),
+        (r"x\_[a-z]*", "xa\nb\nx1", true, 5, (0, 6, true)),
+        (r"o\>\n", "foo\nbar", true, 0, (2, 4, false)),
+        (r"\_^bar", "foo\nbar", true, 0, (4, 7, false)),
+        (r"foo\_$", "foo\nbar", true, 4, (0, 3, true)),
+        (r"foo\_$\_s", "foo\nbar", true, 4, (0, 4, true)),
     ];
 
     #[test]
@@ -1246,6 +1323,14 @@ mod tests {
         (r"b\|\n", "ab\ncd\n", 0, 6, &[(1, 2), (2, 3), (5, 6)]),
         (r"bar\nbaz\nqux", "foo\nbar\nbaz\nqux", 8, 15, &[]),
         (r"bar\nbaz\nqux", "foo\nbar\nbaz\nqux", 4, 15, &[(4, 15)]),
+        (r"\_[^b]\+", "ab\ncd\n", 0, 6, &[(0, 1), (2, 6)]),
+        (
+            r"\_s\+",
+            "x  \n  y\n\nz\n",
+            0,
+            11,
+            &[(1, 6), (7, 9), (10, 11)],
+        ),
     ];
 
     #[test]
