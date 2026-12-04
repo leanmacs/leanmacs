@@ -141,12 +141,17 @@ def evilRegisterChecks : List Check :=
           noted {} == some ({ held := some "bar " }, "") &&
             noted { available := false } == some ({ refused := true }, Evil.clipboardUnavailable) },
     { name :=
-        "a put from the clipboard register notes its read as answered and leaves the held text noted as it was: a read is not a write"
+        "a put from the clipboard register notes its read as answered and leaves the held text noted as it was: after a refused \" + y w, \" + P with the clipboard answering clears the refusal and notes nothing held, since a read is not a write"
       run :=
         pure <|
-          ((evilRegistered "a|b" { editorModel with clipboard := { held := some "t" } }).map
-              fun driver => (evilFed driver "\" + P").loop.state.clipboardNote) ==
-            some {} },
+          ((evilRegistered "a|b" { editorModel with clipboard := { available := false } }).map
+              fun driver =>
+              let refused := evilFed driver "\" + y w"
+              let answered :=
+                { refused with model := { refused.model with clipboard := { held := some "t" } } }
+              (refused.loop.state.clipboardNote,
+                (evilFed answered "\" + P").loop.state.clipboardNote)) ==
+            some ({ refused := true }, { refused := false, held := none }) },
     { name :=
         "a yank that names the clipboard and takes no cell empties the unnamed register and writes nothing: the clipboard model holds what it held"
       run :=
