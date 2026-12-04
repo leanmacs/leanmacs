@@ -253,6 +253,36 @@ structure Label where
   text : String
   deriving DecidableEq, Repr
 
+/-- What a condition tests of the infix it names ("Conditional rows", in
+the module docs). -/
+inductive Condition.Test where
+  /-- The infix is set: a switch on, an option or a choice set to any
+  value. -/
+  | set
+  /-- The infix, an option or a choice, is set to exactly this value. -/
+  | equals (value : String)
+  deriving DecidableEq, Repr
+
+/-- What a row whose condition does not hold is. -/
+inductive Condition.Unmet where
+  /-- Not drawn. -/
+  | hide
+  /-- Drawn inactive. -/
+  | inactive
+  deriving DecidableEq, Repr
+
+/-- When a row applies: while the infix of key `key`, declared before it,
+passes `test` ("Conditional rows", in the module docs). -/
+structure Condition where
+  /-- The key of the infix it tests. -/
+  key : String
+  /-- What it tests of that infix; that it is set by default. -/
+  test : Condition.Test := .set
+  /-- What the row is while the condition does not hold; hidden by
+  default. -/
+  unmet : Condition.Unmet := .hide
+  deriving DecidableEq, Repr
+
 /-- An argument a transient sets before a suffix runs. -/
 structure Infix where
   /-- Its key string, within the transient. -/
@@ -278,6 +308,8 @@ structure Infix where
   /-- How a choice is set; `auto` by default. Ignored for a switch and an
   option. -/
   pick : Infix.Pick := .auto
+  /-- When the row applies; always by default. -/
+  condition : Option Condition := none
   deriving DecidableEq, Repr
 
 /-- The words `declared` shows for `value`: the text of its first label of
@@ -330,6 +362,8 @@ structure Suffix where
   description : String
   /-- The name of the command it runs. -/
   command : String
+  /-- When the row applies; always by default. -/
+  condition : Option Condition := none
   deriving DecidableEq, Repr
 
 /-- A titled group of a transient's infixes and suffixes. -/
@@ -473,6 +507,63 @@ def optionValue? (call : Call) (argument : String) : Option String :=
 
 end Chosen
 
+/-- Whether `c` holds in `t` with `chosen`, `applying` saying which of the
+infixes declared before the row apply: the infix of its key applies and
+passes its test, `set` when it is on or has any value, `equals v` when it
+is an option or a choice set to exactly `v`. An infix that does not apply
+counts as unset, and so does a key no infix before the row has. -/
+def Condition.holdsOver (c : Condition) (t : Transient) (chosen : Chosen) (applying : Array Bool) :
+    Bool :=
+  match t.infixes.findIdx? (·.key == c.key) with
+  | none => false
+  | some j =>
+    applying[j]? == some true &&
+      match c.test, t.infixes[j]? with
+      | .set, _ => (chosen.value? t j).isSome
+      | .equals value, some declared => declared.kind.valued && chosen.value? t j == some value
+      | .equals _, none => false
+
+/-- Whether each infix of `t` applies with `chosen`, in declaration order:
+one with no condition always, one with a condition while it holds over the
+infixes before it. -/
+def Transient.applying (t : Transient) (chosen : Chosen) : Array Bool :=
+  t.infixes.foldl
+    (fun applying declared =>
+      applying.push (declared.condition.all (·.holdsOver t chosen applying)))
+    #[]
+
+/-- Whether the infix `i` of `t` applies with `chosen`; false for an index of
+no infix. -/
+def Transient.infixApplies (t : Transient) (chosen : Chosen) (i : Nat) : Bool :=
+  (t.applying chosen)[i]?.getD false
+
+/-- Whether the suffix `i` of `t` applies with `chosen`; false for an index
+of no suffix. -/
+def Transient.suffixApplies (t : Transient) (chosen : Chosen) (i : Nat) : Bool :=
+  match t.suffixes[i]? with
+  | some suffix => suffix.condition.all (·.holdsOver t chosen (t.applying chosen))
+  | none => false
+
+/-- Whether the infix `i` of `t` is drawn with `chosen`: it applies, or its
+condition says to draw it inactive. -/
+def Transient.infixShown (t : Transient) (chosen : Chosen) (i : Nat) : Bool :=
+  t.infixApplies chosen i ||
+    ((t.infixes[i]?.bind (·.condition)).map (·.unmet == .inactive)).getD false
+
+/-- Whether the suffix `i` of `t` is drawn with `chosen`: it applies, or its
+condition says to draw it inactive. -/
+def Transient.suffixShown (t : Transient) (chosen : Chosen) (i : Nat) : Bool :=
+  t.suffixApplies chosen i ||
+    ((t.suffixes[i]?.bind (·.condition)).map (·.unmet == .inactive)).getD false
+
+/-- What a suffix of `t` is handed of `chosen`: the arguments of the infixes
+that apply, in declaration order. The values of those that do not stay in
+`chosen`. -/
+def Chosen.handed (chosen : Chosen) (t : Transient) : Chosen :=
+  let applying := t.applying chosen
+  Chosen.ofSlots
+    ((chosen.slots t).mapIdx fun i slot => if applying[i]?.getD false then slot else none)
+
 /-- The keys that close a transient without running anything: no infix or
 suffix may use one. -/
 def quitKeys : List String :=
@@ -530,6 +621,38 @@ def Transient.problem? (t : Transient) : Option String :=
         return some s!"{t.name}: the infix `{declared.key}` offers an empty value"
       if let some value := offeredTwice? declared.candidates.toList then
         return some s!"{t.name}: the infix `{declared.key}` offers the value `{value}` twice"
+    let infixes := t.infixes
+    let testProblem? (row key : String) (c : Condition) : Option String :=
+      match c.test with
+      | .equals value =>
+        if (infixes.find? (·.key == c.key)).any (·.kind == .switch) then
+          some s!"{t.name}: the {row} `{key}` is conditioned on the switch `{c.key}` having a value"
+        else
+          if value.isEmpty then
+            some s!"{t.name}: the {row} `{key}` is conditioned on `{c.key}` having the empty value"
+          else none
+      | .set => none
+    for (declared, i) in infixes.toList.zipIdx do
+      let some c := declared.condition | continue
+      match infixes.findIdx? (·.key == c.key) with
+      | none =>
+        return some
+            s!"{t.name}: the infix `{declared.key}` is conditioned on `{c.key}`, which is no infix"
+      | some j =>
+        if j == i then
+          return some s!"{t.name}: the infix `{declared.key}` is conditioned on itself"
+        if j > i then
+          return some
+              s!"{t.name}: the infix `{declared.key}` is conditioned on `{c.key}`, declared after it"
+      if let some problem := testProblem? "infix" declared.key c then
+        return some problem
+    for suffix in t.suffixes do
+      let some c := suffix.condition | continue
+      unless infixes.any (·.key == c.key) do
+        return some
+            s!"{t.name}: the suffix `{suffix.key}` is conditioned on `{c.key}`, which is no infix"
+      if let some problem := testProblem? "suffix" suffix.key c then
+        return some problem
     return none
 
 /-- The transient of `name` among `values`, in registration order: the
@@ -613,6 +736,43 @@ def Infix.Pick.decode? : Value → Option Infix.Pick
   | .str "complete" => some .complete
   | _ => none
 
+/-- The tree of `test`. -/
+def Condition.Test.encode : Condition.Test → Value
+  | .set => .str "set"
+  | .equals value => .record [("equals", .str value)]
+
+/-- The test a tree stands for. -/
+def Condition.Test.decode? : Value → Option Condition.Test
+  | .str "set" => some .set
+  | .record [("equals", .str value)] => some (.equals value)
+  | _ => none
+
+/-- The tree of `unmet`. -/
+def Condition.Unmet.encode : Condition.Unmet → Value
+  | .hide => .str "hide"
+  | .inactive => .str "inactive"
+
+/-- What a row whose condition does not hold is, as a tree stands for. -/
+def Condition.Unmet.decode? : Value → Option Condition.Unmet
+  | .str "hide" => some .hide
+  | .str "inactive" => some .inactive
+  | _ => none
+
+/-- The tree of `condition`, `.null` for none. -/
+def Condition.encode : Option Condition → Value
+  | none => .null
+  | some c => .record [("key", .str c.key), ("test", c.test.encode), ("unmet", c.unmet.encode)]
+
+/-- The condition a tree stands for: `some none` for `.null`, none for a
+tree of another shape. -/
+def Condition.decode? : Value → Option (Option Condition)
+  | .null => some none
+  | .record [("key", .str key), ("test", test), ("unmet", unmet)] => do
+    let test ← Condition.Test.decode? test
+    let unmet ← Condition.Unmet.decode? unmet
+    return some { key, test, unmet }
+  | _ => none
+
 /-- The tree of `label`. -/
 def Label.encode (label : Label) : Value :=
   .record [("value", .str label.value), ("text", .str label.text)]
@@ -633,7 +793,7 @@ def Infix.encode (declared : Infix) : Value :=
         | some placeholder => .str placeholder
         | none => .null),
       ("candidates", .list (declared.candidates.toList.map Value.str)),
-      ("pick", declared.pick.encode)]
+      ("pick", declared.pick.encode), ("condition", Condition.encode declared.condition)]
 
 /-- The infix a tree stands for. -/
 def Infix.decode? : Value → Option Infix
@@ -641,7 +801,7 @@ def Infix.decode? : Value → Option Infix
   .record
       [("key", .str key), ("description", .str description), ("argument", .str argument),
         ("kind", kind), ("labels", .list labels), ("placeholder", given),
-        ("candidates", .list candidates), ("pick", pick)] =>
+        ("candidates", .list candidates), ("pick", pick), ("condition", condition)] =>
     do
     let kind ← Infix.Kind.decode? kind
     let labels ← labels.toArray.mapM Label.decode?
@@ -658,19 +818,25 @@ def Infix.decode? : Value → Option Infix
           | .str value => some value
           | _ => none
     let pick ← Infix.Pick.decode? pick
-    return { key, description, argument, kind, labels, placeholder, candidates, pick }
+    let condition ← Condition.decode? condition
+    return { key, description, argument, kind, labels, placeholder, candidates, pick, condition }
   | _ => none
 
 /-- The tree of `suffix`. -/
 def Suffix.encode (suffix : Suffix) : Value :=
   .record
     [("key", .str suffix.key), ("description", .str suffix.description),
-      ("command", .str suffix.command)]
+      ("command", .str suffix.command), ("condition", Condition.encode suffix.condition)]
 
 /-- The suffix a tree stands for. -/
 def Suffix.decode? : Value → Option Suffix
-  | .record [("key", .str key), ("description", .str description), ("command", .str command)] =>
-    some { key, description, command }
+  |
+  .record
+      [("key", .str key), ("description", .str description), ("command", .str command),
+        ("condition", condition)] =>
+    do
+    let condition ← Condition.decode? condition
+    return { key, description, command, condition }
   | _ => none
 
 /-- The tree of `group`. -/

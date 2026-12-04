@@ -100,6 +100,47 @@ def optionOffering (candidates : Array String) : Transient :=
         { group with
           infixes := group.infixes.modify 1 fun declared => { declared with candidates } } }
 
+/-- `twoGroups` with conditional rows: `- v` applies while `- o` is `w`,
+hidden otherwise; a switch `- c` (`--c`, the infix of index 3) after it
+applies while `- v` is on, inactive otherwise, a chain; and a suffix `y`
+applies while `- s` is on, hidden otherwise. -/
+def conditionalGroups : Transient :=
+  { twoGroups with
+    groups :=
+      twoGroups.groups.modify 1 fun group =>
+        { group with
+          infixes :=
+            (group.infixes.modify 0 fun declared =>
+                  { declared with condition := some { key := "- o", test := .equals "w" } }).push
+              { key := "- c", description := "C", argument := "--c", kind := .switch
+                condition := some { key := "- v", unmet := .inactive } }
+          suffixes :=
+            group.suffixes.push
+              { key := "y", description := "Y", command := "run"
+                condition := some { key := "- s" } } } }
+
+/-- `conditionalGroups` with the condition of its infix `key` replaced by
+`condition`. -/
+def conditioningInfix (key : String) (condition : Option Condition) : Transient :=
+  { conditionalGroups with
+    groups :=
+      conditionalGroups.groups.map fun group =>
+        { group with
+          infixes :=
+            group.infixes.map fun declared =>
+              if declared.key == key then { declared with condition } else declared } }
+
+/-- `conditionalGroups` with the condition of its suffix `key` replaced by
+`condition`. -/
+def conditioningSuffix (key : String) (condition : Option Condition) : Transient :=
+  { conditionalGroups with
+    groups :=
+      conditionalGroups.groups.map fun group =>
+        { group with
+          suffixes :=
+            group.suffixes.map fun suffix =>
+              if suffix.key == key then { suffix with condition } else suffix } }
+
 /-- A provider that ignores the state: it adds a group holding the suffix
 `y` and opens with the option `--o=` set to `i`. -/
 def addingProvider : Provider :=
@@ -158,9 +199,11 @@ def transientApiChecks : List (String × Bool) :=
       names == #["transient-open", "transient-recompute"] && openName == "transient-open" &&
         recomputeName == "transient-recompute" &&
         quitKeys == ["<Escape>", "q"]),
-    ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates and how a choice is picked included, is the transient its tree decodes to; a tree of another shape decodes to none",
+    ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates, how a choice is picked and its rows' conditions, each test and each unmet, included, is the transient its tree decodes to; a tree of another shape decodes to none",
       [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups,
-              choiceGroups, choiceOffering #[],
+              choiceGroups, choiceOffering #[], conditionalGroups,
+              conditioningSuffix "y"
+                (some { key := "- o", test := .equals "w", unmet := .inactive }),
               { choiceGroups with
                 groups :=
                   choiceGroups.groups.modify 1 fun group =>
@@ -336,6 +379,71 @@ def transientApiChecks : List (String × Bool) :=
       let later := { twoGroups with title := "Later" }
       Transient.choose #[twoGroups, contractTransient, later] "two" == some later &&
         Transient.choose #[twoGroups] "none" == none),
+    ("a row with no condition always applies; one conditioned on an infix being set applies while it is on or has any value; one conditioned on a value applies only while the infix has exactly that value; one conditioned on a row that does not apply does not apply, whatever that row's value; an index of no row does not apply",
+      let t := conditionalGroups
+      let all : Chosen := { arguments := #["--s", "--o=w", "--v"] }
+      let otherValue : Chosen := { arguments := #["--o=x", "--v"] }
+      let valueAlone : Chosen := { arguments := #["--o=w"] }
+      let onO : Condition := { key := "- o" }
+      t.applying empty == #[true, true, false, false] &&
+        t.applying all == #[true, true, true, true] &&
+        t.applying otherValue == #[true, true, false, false] &&
+        t.applying valueAlone == #[true, true, true, false] &&
+        t.applying ({ arguments := #["--o=w", "--v"] } : Chosen) == #[true, true, true, true] &&
+        t.infixApplies all 3 &&
+        !t.infixApplies otherValue 3 &&
+        !t.infixApplies all 9 &&
+        t.suffixApplies empty 0 &&
+        !t.suffixApplies empty 1 &&
+        t.suffixApplies all 1 &&
+        !t.suffixApplies all 9 &&
+        onO.holdsOver twoGroups { arguments := #["--o=x"] } #[true, true, true] &&
+        !onO.holdsOver twoGroups empty #[true, true, true] &&
+        !onO.holdsOver twoGroups { arguments := #["--o=x"] } #[true, false, true] &&
+        ({ key := "- s" } : Condition).holdsOver twoGroups { arguments := #["--s"] }
+          #[true, true, true] &&
+        !({ key := "- s", test := .equals "--s" } : Condition).holdsOver twoGroups
+            { arguments := #["--s"] } #[true, true, true] &&
+        twoGroups.applying all == #[true, true, true]),
+    ("a row that does not apply is shown when its condition says inactive and not when it says hide; a row that applies is shown; an index of no row is not",
+      let t := conditionalGroups
+      t.infixShown empty 0 && !t.infixShown empty 2 && t.infixShown empty 3 &&
+        !t.infixApplies empty 3 &&
+        t.suffixShown empty 0 &&
+        !t.suffixShown empty 1 &&
+        t.suffixShown { arguments := #["--s"] } 1 &&
+        t.infixShown { arguments := #["--o=w"] } 2 &&
+        !t.infixShown empty 9 &&
+        !t.suffixShown empty 9 &&
+        (conditioningSuffix "y" (some { key := "- s", unmet := .inactive })).suffixShown empty 1),
+    ("the arguments handed on are those of the infixes that apply, in declaration order; the values of those that do not stay chosen; with no conditions the arguments handed are the arguments chosen",
+      let t := conditionalGroups
+      let chosen : Chosen := { arguments := #["--s", "--o=x", "--v"] }
+      let worktree : Chosen := { arguments := #["--o=w", "--v", "--c"] }
+      (chosen.handed t).arguments == #["--s", "--o=x"] &&
+        chosen.arguments == #["--s", "--o=x", "--v"] &&
+        (worktree.handed t).arguments == #["--o=w", "--v", "--c"] &&
+        (({ arguments := #["--o=x", "--v", "--c"] } : Chosen).handed t).arguments == #["--o=x"] &&
+        chosen.handed twoGroups == chosen.keptFor twoGroups &&
+        (({ arguments := #["--v", "--s"] } : Chosen).handed twoGroups).arguments ==
+          #["--s", "--v"]),
+    ("a chain of conditions each on an earlier infix, and a suffix's on any infix, has no problem; a condition on a key that is no infix's, a suffix's among them, on its own row, on an infix declared after it, on a switch having a value, or on the empty value, is a problem, named",
+      conditionalGroups.problem? == none &&
+        (conditioningSuffix "y" (some { key := "- c" })).problem? == none &&
+        (conditioningInfix "- v" (some { key := "- z" })).problem? ==
+          some "two: the infix `- v` is conditioned on `- z`, which is no infix" &&
+        (conditioningSuffix "y" (some { key := "x" })).problem? ==
+          some "two: the suffix `y` is conditioned on `x`, which is no infix" &&
+        (conditioningInfix "- v" (some { key := "- v" })).problem? ==
+          some "two: the infix `- v` is conditioned on itself" &&
+        (conditioningInfix "- s" (some { key := "- o" })).problem? ==
+          some "two: the infix `- s` is conditioned on `- o`, declared after it" &&
+        (conditioningInfix "- v" (some { key := "- s", test := .equals "a" })).problem? ==
+          some "two: the infix `- v` is conditioned on the switch `- s` having a value" &&
+        (conditioningSuffix "y" (some { key := "- s", test := .equals "a" })).problem? ==
+          some "two: the suffix `y` is conditioned on the switch `- s` having a value" &&
+        (conditioningInfix "- v" (some { key := "- o", test := .equals "" })).problem? ==
+          some "two: the infix `- v` is conditioned on `- o` having the empty value"),
     ("define registers the transient at the point and a command under its name; a malformed transient is refused, with its problem",
       let defining : Package := { name := "defining", setup := define twoGroups }
       (Package.registered defining).commands.map (·.name) == #["two"] &&

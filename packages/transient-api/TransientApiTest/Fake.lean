@@ -80,7 +80,7 @@ structure Opened where
 
 /-- The fake's store: the transient open, if one is. -/
 def fakeStore : Store (Option Opened) :=
-  { name := "transient-fake", version := 4, initial := none
+  { name := "transient-fake", version := 5, initial := none
     encode := fun
       | none => .null
       | some opened =>
