@@ -6383,7 +6383,9 @@ with version control as its first user.
 - **Defining one.** `TransientApi.define t` refuses a malformed transient
   (an empty name, a key that is not keys, a key used twice, a key that is
   a prefix of another, a quit key, an infix offering the empty value or a
-  value twice), registers `t` at the point and a
+  value twice, a row's condition on a key that is no infix's, on its own
+  row, on an infix declared after it, on a switch having a value or on the
+  empty value), registers `t` at the point and a
   command under `t.name` that runs `transient-open` with the name. The
   prefix key is an ordinary binding, or a mode's suffix, to that command.
   `define t (provider := some p)` also registers `p` under `t.name` at the
@@ -6484,9 +6486,40 @@ with version control as its first user.
   malformed. A provider computes candidates as it computes words. A choice
   is drawn as an option: `--choice=<value>`, its words, or its
   placeholder.
+- **Rows that apply only sometimes.** An infix or a suffix may declare a
+  `condition` (`TransientApi.Condition`), none by default: it applies only
+  while the infix of a key is set (`set`), or has a value (`equals v`). A
+  launcher's branch row, for one, applies only while "where" is a new
+  worktree. Why this model:
+  - *Data, not a function.* A condition names an infix by key and a test,
+    so `Transient` keeps its equality, its codec and config's replacement
+    by name. A condition on the editor's state is the provider's, which
+    decides which rows exist.
+  - *On an earlier infix.* An infix's condition names an infix declared
+    before it, a suffix's any infix, so conditions chain but never cycle,
+    and one pass over the infixes in order evaluates them
+    (`Transient.applying`). A chain counts a row that does not apply as
+    unset. `define` refuses a condition on no infix, on its own row, on a
+    later infix, on a switch having a value, or on the empty value.
+  - *Hidden or inactive.* A row whose condition does not hold is not drawn
+    (`hide`, the default) or drawn with the text it has when it applies,
+    its key, description and argument in `transient.inactive-argument`
+    (`inactive`, magit's `:inapt-if`). A group whose rows are all hidden is
+    not drawn, title included. The widths of the keys and descriptions stay
+    those of every row declared, so a row appearing moves no other.
+  - *Its key runs nothing.* The capture still binds every row's key; the
+    key of a row that does not apply says
+    `transient-infix: <description> does not apply` (or
+    `transient-suffix: …`) and changes nothing, the menu open. A message,
+    not the core's "not bound", since an inactive row's key is on screen.
+  - *Kept but not handed.* A value on a row that does not apply stays in
+    the values chosen and shows again once its row applies, so cycling
+    "where" round loses no branch typed; a suffix is handed only the
+    arguments of the rows that apply (`Chosen.handed`), never one for a
+    setting the user cannot see.
 - **The arguments travel on the suffix's call.** A suffix's command is
-  handed the values chosen as its call's arguments, strings in the order
-  the infixes are declared: `--switch` for a switch that is on,
+  handed the values chosen of the infixes that apply as its call's
+  arguments, strings in the order the infixes are declared: `--switch` for a switch that is on,
   `--option=<value>` for an option that is set. Nothing is global state.
   A suffix decodes them with `Chosen.ofCall`, `switchOn` and
   `optionValue?`.
@@ -6513,17 +6546,20 @@ with version control as its first user.
   the core's vocabulary (`lean/Editor/Face/Vocabulary.lean`) that every
   shipped theme defines, the two argument faces apart. A config theme that
   gives the two argument faces one colour draws a switch the same on and
-  off.
+  off. A row drawn inactive has its key, description and argument in
+  `transient.inactive-argument`, which says "not passed", as its value is
+  not.
 - **Columns when they fit, stacked otherwise, chosen at the opening and at
   each recompute.** The
   core knows no column width, so `transient-open` writes the columns and
   asks the display whether it lays each line on one row at the float's
   width (`BufferId.fitsAtBottom`); if not, it writes the groups stacked,
   each group's title above its rows. The layout and the float's height
-  are kept across redraws for a value: the number of lines depends on the
-  groups alone, never on the values. A recompute, whose rows may differ,
-  chooses the layout again and, when the number of lines changed, places
-  the float again at the new height. An option set to a value wider than the
+  are kept across redraws for a value while the same rows are drawn: the
+  number of lines depends on the groups and the rows drawn, which only a
+  row's condition changes. A value that shows or hides a row, like a
+  recompute, whose rows may differ, chooses the layout again and, when the
+  number of lines changed, places the float again at the new height. An option set to a value wider than the
   frame can make its row wrap and hide the menu's last row until the menu
   is opened again. The float's size share is unused, so `C-w <`, `>`, `+`
   and `-` change nothing it shows. While a prompt asked from it is open,
@@ -6539,8 +6575,9 @@ with version control as its first user.
   or suffix may use) close it and run nothing. Any other key is said as
   `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
   are key strings: magit's `-s` is the two strokes `- s`.
-- **Remembered for the session.** The values a suffix ran with are the
-  values the transient opens with next, in an unscoped store with no
+- **Remembered for the session.** The values chosen when a suffix ran,
+  every one, those of rows that did not apply included, are the values the
+  transient opens with next, in an unscoped store with no
   codec. Closing with a quit key keeps the values from before the menu
   opened. Values kept across a restart are left for later.
 - **The first user**, `vc-dispatch`, lists the status buffer's existing
@@ -6593,11 +6630,14 @@ with version control as its first user.
   (`- s`, not `-s`); the values are text, with no faces of their own.
 
 Pinned by `TransientApiTest.transientApiChecks` (the data, the codec,
-its labels and placeholders included, the lookup of an option's words,
+its labels, placeholders and conditions included, which rows apply and are
+shown and what is handed on, the lookup of an option's words,
 `define` with and without a provider, computing a transient, config's
 replacement dropping the package's provider, and the contract holding of
 the fake and failing where it must), `TransientApiTest.contractChecks` (a
 transient with a provider opening on its computed rows and initial values,
+the key of a row that does not apply running nothing and a suffix handed
+only the arguments of the rows that apply,
 one without opening as declared, a read that lands recomputing it, under
 a prompt once the prompt is cancelled, one that lands after it closed
 doing nothing and saying nothing, a malformed recompute said with the
@@ -6606,7 +6646,8 @@ on and asked for as its value, over the
 fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 a labelled value's words and an unset option's placeholder, a switch's
-labels and placeholder never shown, and its row count), `commandChecks` (opening at the bottom edge as tall as
+labels and placeholder never shown, hidden and inactive rows, and its row
+count), `commandChecks` (opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, a provider's computed rows and initial values, a read that
@@ -6614,9 +6655,10 @@ lands redrawing and re-placing the float, a recompute held under a prompt
 and run once the prompt is answered or cancelled, an option answered after
 a recompute that moved its row, a malformed recompute leaving the menu and
 its record as they were,
-remembered values beating the provider's, and a provider's labelled
+remembered values beating the provider's, a provider's labelled
 value shown as its words in the float and its placeholder over an empty
-origin, on the loop's driver), `compiledChecks` (the contract over
+origin, and a conditional row shown, hidden and said on its key, the float
+re-placed, on the loop's driver), `compiledChecks` (the contract over
 the package), `ModelTest.floatChecks` and `floatingWindowChecks` (the
 bottom placement, full width and clamped), `paddingChecks` (no padding
 down), `ApiCases.windowCases` (the anchor and `fitsAtBottom`, on the models

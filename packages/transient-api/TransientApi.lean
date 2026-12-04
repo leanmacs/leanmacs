@@ -19,7 +19,8 @@ them.
 ## Its role among the three layers
 
 - **This package** declares the data a transient is (`Transient`, its
-  `Group`s, `Infix`es and `Suffix`es, all plain strings, and its tree
+  `Group`s, `Infix`es and `Suffix`es, all plain strings, the
+  `Condition`s its rows apply under, and its tree
   codec, `Transient.encode`), the extension point that data is registered
   at, the point of the part computed when it opens (`Provider`, what it
   computes a `Provided`), the arguments codec (`Chosen`), the names it
@@ -140,9 +141,51 @@ as an opaque value.
   value in `Provided.initial`. A value chosen survives a recompute while
   the infix is still declared, even one the new list no longer offers.
 
+## Conditional rows
+
+- **A row applies only sometimes** when it declares a `condition`
+  (`Infix.condition`, `Suffix.condition`; none by default, and a row with
+  none always applies). A `Condition` names an infix by its key and tests
+  it: `set` holds while a switch is on or an option or a choice has any
+  value, `equals v` while an option or a choice is set to exactly `v`. The
+  condition is data, not a function, so a transient can still be compared,
+  kept and replaced by config. A condition on the editor's state is the
+  provider's: it decides which rows exist.
+- **Evaluated in one pass** (`Transient.applying`), over the infixes in
+  declaration order. A chain counts a row that does not apply as unset:
+  a condition on an infix that does not apply does not hold, whatever that
+  infix's value, since what is not handed on must not switch other rows on
+  either.
+- **A condition names an earlier infix.** An infix's condition names an
+  infix declared before it, across groups; a suffix's any infix. Every
+  edge points backwards, so conditions chain but never form a cycle, and
+  the pass needs no fuel. A controlling row comes before the rows it
+  controls, as a launcher reads anyway. `Transient.problem?` refuses a
+  condition on no infix, on its own row, on a later infix, on a switch
+  having a value, or on the empty value, which means unset. `equals v` on
+  a choice that does not offer `v` is no problem: a provider may not offer
+  it this time.
+- **Hidden or inactive** is the condition's `unmet`: a row whose condition
+  does not hold is not drawn (`hide`, the default) or drawn inactive
+  (`inactive`, magit's `:inapt-if`). `Transient.infixShown` and
+  `Transient.suffixShown` say which, so every implementation that draws
+  agrees.
+- **The key of a row that does not apply** stays bound, and runs nothing:
+  the menu stays open and nothing changes. The implementation says why, so
+  a key the user can see on an inactive row is not called unbound.
+- **A value is kept but not handed.** The value of a row that does not
+  apply stays in `Chosen`, and its row shows it again once it applies, so
+  cycling a controlling choice round loses nothing typed. A suffix is
+  handed only the arguments of the rows that apply (`Chosen.handed`), so it
+  never gets an argument for a setting the user cannot see. An answer to a
+  prompt that lands after its row stopped applying (a recompute changing
+  the conditions under the prompt) is still set: it was asked while the
+  row applied, and is kept like any other value.
+
 ## The arguments protocol
 
-A suffix's command is handed the arguments chosen as its call's arguments
+A suffix's command is handed the arguments chosen of the infixes that apply
+(`Chosen.handed`) as its call's arguments
 (`Call.arguments`), each a string, in the order the infixes are declared:
 `--switch` for a switch that is on, `--option=<value>` for an option that
 is set, `--choice=<value>` for a choice that is set, nothing for one that
@@ -187,7 +230,11 @@ cycles sets its first candidate from unset, each next after, and unsets it
 after the last, opening no prompt; a choice set is handed to a suffix as
 `--choice=<value>`, in the order the infixes are declared; and a choice
 whose candidates its provider computed offers exactly them when the
-transient opens. How the menu
+transient opens; the key of a row that does not apply runs nothing and
+keeps the transient open, and works again once its condition holds; and a
+suffix run while a row that is set does not apply is handed to its command
+without that row's argument, which is handed again once the row applies.
+How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
 
@@ -203,6 +250,8 @@ own tests.
 | Words for a value, or for an unset option | A `Label` in the infix's `labels`, or its `placeholder`; drawn by each implementation |
 | Values to pick from | `candidates` of a choice or option, and how a choice is picked, its `pick`; the threshold is each implementation's |
 | Values kept across sessions | The implementation's store, with its codec; nothing here |
+| A row that applies only sometimes | Its `condition`, on an earlier infix's value; a condition on the editor's state is the provider's |
+| A new test of a condition | A variant of `Condition.Test`, its case in `Condition.holdsOver` and its codec |
 
 Pinned by `TransientApiTest.transientApiChecks`.
 -/
@@ -590,8 +639,12 @@ def offeredTwice? : List String → Option String
 that is not keys or names none, a key used twice, a key that is a strict
 prefix of another key, a quit key used as an infix or suffix key, an infix
 that offers the empty value, which means unset, among its candidates, and
-one that offers a value twice. An infix with no candidates is not a
-problem. -/
+one that offers a value twice; then, over the infixes in order and then
+the suffixes, a condition ("Conditional rows", in the module docs) on a
+key that is no infix's, an infix's on itself or on an infix declared after
+it, one testing a switch for a value, and one testing for the empty value.
+An infix with no candidates is not a problem, nor is a condition on a value
+a choice does not offer. -/
 def Transient.problem? (t : Transient) : Option String :=
   Id.run do
     if t.name.isEmpty then
