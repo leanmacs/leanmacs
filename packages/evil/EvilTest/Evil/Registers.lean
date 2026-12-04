@@ -376,6 +376,24 @@ def evilRegisterChecks : List Check :=
             ((evilEdited "|ab cd" "d w \" 1 p").map fun left =>
                 (left.shown, left.echo.endsWith Evil.nothingToPut)) ==
               some ("|cd", true) },
+    { name := "after c c then <Escape>, \"1 p puts the changed line, as a numbered deletion"
+      run := pure <| evilPutsAfter "ab\nc|d\nef" "c c <Escape> \" 1 p" == some "ab\n\n|cd\nef" },
+    { name :=
+        "a change within one line by a word is small and not numbered: after c w then <Escape>, \" - p puts the word and \"1 p has nothing to put"
+      run :=
+        pure <|
+          evilPutsAfter "x |ab cd" "c w <Escape> \" - p" == some "x a|b cd" &&
+            ((evilEdited "x |ab cd" "c w <Escape> \" 1 p").map fun left =>
+                (left.shown, left.echo.endsWith Evil.nothingToPut)) ==
+              some ("x|  cd", true) },
+    { name :=
+        "a line-wise yank is a yank and not numbered: after y y, \"0 p puts the line and \"1 p has nothing to put"
+      run :=
+        pure <|
+          evilPutsAfter "ab\nc|d\nef" "y y \" 0 p" == some "ab\ncd\n|cd\nef" &&
+            ((evilEdited "ab\nc|d\nef" "y y \" 1 p").map fun left =>
+                (left.shown, left.echo.endsWith Evil.nothingToPut)) ==
+              some ("ab\nc|d\nef", true) },
     { name :=
         "a yank naming \"1 acts as one naming no register: it sets the unnamed register and \"0 p puts it; a deletion naming \"1 is not refused"
       run :=
