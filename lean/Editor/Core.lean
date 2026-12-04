@@ -24,6 +24,7 @@ import Editor.Links
 import Editor.Main
 import Editor.Markdown.View
 import Editor.PackageLibrary
+import Editor.PackageSet.Fetch
 import Editor.SearchRoot
 import Editor.SyntaxTree.DeliveryContract
 import Editor.Test.AtPoint

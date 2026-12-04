@@ -266,6 +266,84 @@ def packageSetEditChecks : List Check :=
               .error "the core cannot be given a rev; the root requires it by path" &&
             edit (remove · · "editor-core" "/c" (some "default-set") setRequired) ==
               .error "the core cannot be removed"
-        pure (refusals repaired repairedRequired && refusals lakefile required) }]
+        pure (refusals repaired repairedRequired && refusals lakefile required) },
+    { name :=
+        "install ahead of a shared require puts the table, then a blank line, just after the table before it, so a comment above the shared one stays with it"
+      run :=
+        let x : Require := { name := "x", source := .path "/p/x" }
+        pure
+          (install lakefile required x #["hello"] ==
+            .ok
+              "name = \"config\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n[[require]]\nname = \"x\"\npath = \"/p/x\"\n\n# My own package.\n[[require]]\nname = \"hello\"\npath = \"../hello\"\n\n[[lean_lib]]\nname = \"Config\"\nglobs = [\"Config.+\"]\n") },
+    { name :=
+        "install ahead of several shared requires goes ahead of the first in the lakefile; ahead of the first table it goes above that table's comments"
+      run :=
+        let x : Require := { name := "x", source := .path "/p/x" }
+        let commented :=
+          "name = \"c\"\n\n# The set.\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n"
+        pure
+          (install lakefile required x #["hello", "default-set"] ==
+              .ok
+                "name = \"config\"\n\n[[require]]\nname = \"x\"\npath = \"/p/x\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n# My own package.\n[[require]]\nname = \"hello\"\npath = \"../hello\"\n\n[[lean_lib]]\nname = \"Config\"\nglobs = [\"Config.+\"]\n" &&
+            install commented #[required[0]!] x #["default-set"] ==
+              .ok
+                "name = \"c\"\n\n[[require]]\nname = \"x\"\npath = \"/p/x\"\n\n# The set.\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n") },
+    { name :=
+        "install with no shared require, or one naming nothing the lakefile requires, adds the table after the last require, as before"
+      run :=
+        let x : Require := { name := "x", source := .path "/p/x" }
+        pure
+          (install lakefile required x #[] == install lakefile required x &&
+            install lakefile required x #["nope"] == install lakefile required x &&
+            install lakefile required { name := "hello", source := .path "/x" } #["hello"] ==
+              .error "the lakefile already requires hello") },
+    { name :=
+        "the shared names are the requires a package's manifest holds an entry of, its quoted names read unquoted, editor-core never among them; none for a text that is no manifest"
+      run :=
+        let manifest :=
+          "{\"version\": \"1.3.0\", \"packages\": [{\"type\": \"path\", \"name\": \"«editor-core»\", \"dir\": \"../lean\"}, {\"type\": \"git\", \"name\": \"«hello»\", \"url\": \"https://h/hello\", \"rev\": \"abc\"}], \"name\": \"x\"}"
+        pure
+          (sharedNames repairedRequired manifest == #["hello"] &&
+            sharedNames repairedRequired "not json" == #[] &&
+            sharedNames repairedRequired "{\"name\": \"x\"}" == #[]) },
+    { name :=
+        "installEdit puts a package whose manifest pins a name the lakefile requires ahead of that require, the core still last; with no manifest it is the edit install made, and its refusals are the same"
+      run :=
+        let set : Require := { name := "default-set", source := .path "/w/packages" }
+        let agents : Require := { name := "agents-api", source := .path "/r/agents-api" }
+        let own : Require := { name := "editor-core", source := .path core }
+        let text :=
+          "name = \"config\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n[[require]]\nname = \"agents-api\"\npath = \"/r/agents-api\"\n\n" ++
+            coreTable ++
+            library
+        let given := #[set, agents, own]
+        let dispatcher : Require :=
+          { name := "dispatcher", source := .git "https://h/d" (some "v1") none }
+        let manifest :=
+          "{\"packages\": [{\"type\": \"git\", \"name\": \"«agents-api»\", \"url\": \"https://h/r\", \"rev\": \"abc\"}, {\"type\": \"git\", \"name\": \"«editor-core»\", \"url\": \"https://h/r\", \"rev\": \"abc\"}]}"
+        pure
+          (installEdit "/c" (some core) text given dispatcher (some manifest) ==
+              .ok
+                ("name = \"config\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n[[require]]\nname = \"dispatcher\"\ngit = \"https://h/d\"\nrev = \"v1\"\n\n[[require]]\nname = \"agents-api\"\npath = \"/r/agents-api\"\n\n" ++
+                  coreTable ++
+                  library) &&
+            installEdit "/c" (some core) text given dispatcher none ==
+              withCoreEdit "/c" (some core) text given (install · · dispatcher) &&
+            installEdit "/c" (some core) text given agents (some manifest) ==
+              .error "the lakefile already requires agents-api" &&
+            installEdit "/c" (some core) text given own (some manifest) ==
+              .error "the core cannot be installed; the root requires it" &&
+            installEdit "/c" none text given dispatcher (some manifest) ==
+              .error noCoreDirectory) },
+    { name :=
+        "a path package's own manifest is read in its directory, made absolute against the config directory; a git or Reservoir package has none to read in place"
+      run :=
+        pure
+          (Require.ownManifestPath? "/c" { name := "x", source := .path "../p/x" } ==
+              some "/p/x/lake-manifest.json" &&
+            Require.ownManifestPath? "/c" { name := "g", source := .git "https://h/g" none none } ==
+              none &&
+            Require.ownManifestPath? "/c" { name := "b", source := .reservoir "lc" none } ==
+              none) }]
 
 end ModelTest

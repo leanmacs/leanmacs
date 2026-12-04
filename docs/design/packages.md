@@ -2111,7 +2111,8 @@ only.
   - `restore`: `Editor.Package`, `Editor.Restore.Restart`,
     `Editor.Restore.Run`;
   - `package-set`: `Editor.Api`, `Editor.Package`,
-    `Editor.PackageSet.Build`, `Editor.PackageSet.Edit`.
+    `Editor.PackageSet.Build`, `Editor.PackageSet.Edit`,
+    `Editor.PackageSet.Fetch`.
 - **The edges that were cut first.** The loop imported the ex line for the
   quit rule and its name, which are the core's now (`Editor.Quit`); the
   frame commands and `window-quit` name the same. The tab commands
@@ -4976,7 +4977,7 @@ and the core's Lake package registers no `Package`.
 | The quit rule and its name, which the loop runs and the package `ex` registers a command under: `Editor.Quit` | 1 | core | yes |
 | Session restore: the journal reconciler the loop runs after each publish, and the data and formats it keeps: `Editor.Restore`, `Editor.Restore.Document`, `Editor.Restore.Frame`, `Editor.Restore.Indexed`, `Editor.Restore.Journal`, `Editor.Restore.Kept`, `Editor.Restore.Records`, `Editor.Restore.Value`, `Editor.Restore.Workspaces` | 9 | core | yes |
 | Session restore's run and restart, which the package `restore` registers: `Editor.Restore.Restart`, `Editor.Restore.Run` | 2 | core | yes |
-| The package set's data, edit and build, which the reload, the hosts and the package `package-set` use: `Editor.PackageSet.Build`, `Editor.PackageSet.Edit`, `Editor.PackageSet.Fingerprint`, `Editor.PackageSet.Layout`, `Editor.PackageSet.Running` | 5 | core | yes |
+| The package set's data, edit and build, and the read of a package's own manifest before it is installed, which the reload, the hosts and the package `package-set` use: `Editor.PackageSet.Build`, `Editor.PackageSet.Edit`, `Editor.PackageSet.Fetch`, `Editor.PackageSet.Fingerprint`, `Editor.PackageSet.Layout`, `Editor.PackageSet.Running` | 6 | core | yes |
 | A package's native library as the core reads it, which every package with a library reads its load through: what a refused load says, and where the build staged the library: `Editor.PackageLibrary` | 1 | core | yes |
 | The restart's hand-over: `Editor.Restart.Handover`, `Editor.Restart.Launch` | 2 | core | yes |
 | The theme completeness check: `Editor.Theme.Check` | 1 | core | yes |

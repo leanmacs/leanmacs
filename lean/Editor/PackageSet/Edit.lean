@@ -24,13 +24,33 @@ hand".
 
 ## The edits
 
-- **Install** (`install`) adds a table after the last require, or at the
-  end with none: `name` and then `path`; `git` with an optional `rev`; or
-  `scope` with an optional `version` for Reservoir. A name already
-  required is refused, and so is `editor-core` ("the core cannot be
-  installed; the root requires it"): every edit takes the core's tables
-  out first, so its name is never already required there, and the root's
-  own is written after.
+- **Install** (`install`) adds a table: `name` and then `path`; `git` with
+  an optional `rev`; or `scope` with an optional `version` for Reservoir.
+  It goes just ahead of the first table, in the lakefile's order, whose
+  name the package itself requires, so the package's own require of that
+  name never wins over the user's: Lake resolves a root's requires last
+  first, and a package's manifest entries come with it
+  (`docs/design/packages.md`, "A config directory requires the core and
+  the set"). It is inserted after the table before that one, so the
+  comments just above that table stay with it, or, ahead of the first
+  table, above that table's comments. With no such table it goes after the
+  last require, or at the end with none. What the package requires is read
+  from its own `lake-manifest.json`, the names it holds an entry of
+  (`sharedNames`), inherited entries included: those are exactly the names
+  whose resolution a package can win, and a manifest is JSON, read purely,
+  where a lakefile may be a program. `editor-core` is never one, and a
+  package with no manifest that can be read keeps the last place: it can
+  win nothing. `installEdit` is the whole install, `install` through
+  `withCoreEdit`, that `:package-install` and the executable's
+  `require-package` mode make. A path package's manifest is read in its
+  directory (`Require.ownManifestPath?`), a git one's fetched first
+  (`Editor/PackageSet/Fetch.lean`); a Reservoir package's URL is
+  Reservoir's to choose and only Lake resolves it, so it keeps the last
+  place, and the build's require check still refuses a set it would make
+  lose. A name already required is refused, and so is `editor-core` ("the
+  core cannot be installed; the root requires it"): every edit takes the
+  core's tables out first, so its name is never already required there,
+  and the root's own is written after.
 - **Remove** (`remove`) takes a require's table out, with one blank line
   after it. `editor-core` is refused ("the core cannot be removed"). A name
   the lakefile does not require is refused, unless the lakefile requires
@@ -136,14 +156,36 @@ def located (text : String) (required : Array Require) :
 def joined (lines : Array String) : String :=
   "\n".intercalate lines.toList
 
-/-- The text with `require` added ("The edits", in the module docs). -/
-def install (text : String) (required : Array Require) (require : Require) : Except String String :=
-  do
+/-- The index of the first line of the comments just above the line
+`index` of `lines`: `index` itself when the line above is no comment. -/
+def commentsAbove (lines : Array String) (index : Nat) : Nat :=
+  Id.run do
+    let mut start := index
+    while start > 0 && lines[start - 1]!.trimAscii.toString.startsWith "#" do
+      start := start - 1
+    return start
+
+/-- The text with `require` added ("The edits", in the module docs): ahead
+of the first table that requires a name of `ahead`, or after the last
+require when none does. -/
+def install (text : String) (required : Array Require) (require : Require)
+    (ahead : Array String := #[]) : Except String String := do
   if require.name == coreName then
     throw "the core cannot be installed; the root requires it"
   if required.any (·.name == require.name) then
     throw s!"the lakefile already requires {require.name}"
   let (lines, tabled) ← located text required
+  if let some index := tabled.findIdx? (ahead.contains ·.1.name) then
+    -- Just after the table before it, so the comments just above the
+    -- shared table, which are that table's, stay with it; above the first
+    -- table's comments when it is the first.
+    if index > 0 then
+      let stop := tabled[index - 1]!.2.2
+      return joined
+          (lines.extract 0 stop ++ #[""] ++ require.table ++ lines.extract stop lines.size)
+    let start := commentsAbove lines tabled[index]!.2.1
+    return joined
+        (lines.extract 0 start ++ require.table ++ #[""] ++ lines.extract start lines.size)
   match tabled.back? with
   | some (_, _, stop) =>
     return joined (lines.extract 0 stop ++ #[""] ++ require.table ++ lines.extract stop lines.size)
@@ -307,5 +349,37 @@ lacks it (the package `package-set`). -/
 def repair (config : String) (core : Option String) (text : String) (required : Array Require) :
     Except String String :=
   withCoreEdit config core text required fun text _ => .ok text
+
+/-- The names of `required` that a package whose own `lake-manifest.json`
+is `manifest` requires itself: those its manifest holds an entry of
+(`Fingerprint.entry?`, its names unquoted), its inherited entries among
+them, `editor-core` never ("Install", in the module docs). None for a text
+that is no manifest. -/
+def sharedNames (required : Array Require) (manifest : String) : Array String :=
+  (required.filter fun require =>
+        require.name != coreName && (Fingerprint.entry? require.name manifest).isSome).map
+    (·.name)
+
+/-- `:package-install`'s edit of the lakefile `text` of the config
+directory `config`, whose requires are `required`, for `require`, whose own
+manifest's text is `manifest` when it could be read ("Install", in the
+module docs): `install` through `withCoreEdit`, ahead of the first require
+whose name the package itself requires (`sharedNames`), else after the
+last, the core's require last. The one edit `:package-install` and the
+executable's `require-package` mode both make. -/
+def installEdit (config : String) (core : Option String) (text : String) (required : Array Require)
+    (require : Require) (manifest : Option String) : Except String String :=
+  withCoreEdit config core text required fun text others =>
+    install text others require ((manifest.map (sharedNames others ·)).getD #[])
+
+/-- Where a package to install, `require`, has its own `lake-manifest.json`
+to read in place, for the lakefile of the config directory `config`: in
+its directory, made absolute against `config`, for a path require. None for
+a git one, whose manifest is fetched first, and a Reservoir one, whose
+place is Reservoir's to choose ("Install", in the module docs). -/
+def Require.ownManifestPath? (config : String) (require : Require) : Option String :=
+  match require.source with
+  | .path directory => some s!"{normalise config directory}/lake-manifest.json"
+  | _ => none
 
 end Editor.PackageSet

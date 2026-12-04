@@ -21,8 +21,9 @@ open Editor.PackageSet
 install of each kind, a remove, the default set expanded without one of
 its packages, and a rev set, each made with the core's require written at
 the root (`withCoreEdit`), which Lake reads as the last require, by the
-running core's directory; and a lakefile that names the core from git
-after the set, repaired. -/
+running core's directory; a lakefile that names the core from git after
+the set, repaired; and a package installed ahead of a require it shares
+(`installEdit`). -/
 def packageSetEditChecks (_ : Unit) : List Check :=
   let lakefile :=
     "name = \"config\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n# Mine.\n[[require]]\nname = \"hello\"\npath = \"../hello\"\n\n[[lean_lib]]\nname = \"Config\"\nglobs = [\"Config.+\"]\n"
@@ -78,6 +79,18 @@ def packageSetEditChecks (_ : Unit) : List Check :=
           return (← read repaired) ==
               some #[{ name := "default-set", source := .path "/w/packages" }, own]
         | .error _ =>
-          return false }]
+          return false },
+    { name :=
+        "a package installed ahead of a require it shares is read back as required just before it, the core last"
+      run := do
+        let text :=
+          "name = \"config\"\n\n[[require]]\nname = \"default-set\"\npath = \"/w/packages\"\n\n# Mine.\n[[require]]\nname = \"agents-api\"\npath = \"/r/agents-api\"\n\n[[require]]\nname = \"editor-core\"\npath = \"/w/lean\"\n\n[[lean_lib]]\nname = \"Config\"\nglobs = [\"Config.+\"]\n"
+        let some required ← read text | return false
+        let dispatcher : Require :=
+          { name := "dispatcher", source := .git "https://h/d" (some "v1") none }
+        let manifest :=
+          "{\"packages\": [{\"type\": \"git\", \"name\": \"«agents-api»\", \"url\": \"https://h/r\", \"rev\": \"abc\"}]}"
+        after (installEdit "/c" (some core) text required dispatcher (some manifest))
+            #[required[0]!, dispatcher, required[1]!, own] }]
 
 end ConfigTest

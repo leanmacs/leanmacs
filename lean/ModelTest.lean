@@ -125,6 +125,7 @@ import ModelTest.Editor.ModuleLookup
 import ModelTest.Editor.PackageLibrary
 import ModelTest.Editor.PackageSet.Build
 import ModelTest.Editor.PackageSet.Edit
+import ModelTest.Editor.PackageSet.Fetch
 import ModelTest.Editor.PackageSet.Fingerprint
 import ModelTest.Editor.PackageSet.Running
 import ModelTest.Editor.Process.Environment
@@ -1343,7 +1344,20 @@ The config session's decisions are tested here too, with no elaborator:
   lakefile repaired, a git or other-path core replaced, a repaired
   lakefile a fixed point, a relative path to the running core taken for
   it as the fingerprint takes it, and `editor-core` refused to install,
-  rev and remove through it;
+  rev and remove through it; an install placed just ahead of the first
+  require whose name the package itself requires, a comment above that
+  require kept with it, and after the last require with none; the names a
+  package's own manifest shares with the lakefile (`sharedNames`),
+  `editor-core` never among them; the whole install (`installEdit`), the
+  core still last; and where a path package's own manifest is read;
+- `packageSetFetchChecks`: how a package's own manifest is read before
+  `:package-install` places it (`Editor/PackageSet/Fetch.lean`), on the
+  job and process models: a path package's read in its directory; a git
+  package's fetched into the config's scratch directory, the exact git
+  commands, the scratch directory removed before and after, failure
+  included; git required as the build requires it; a failed fetch said
+  with git's first line; a revision with no manifest and a Reservoir
+  package answering none;
 - `packageSetBuildChecks`: a user's package-set build
   (`Editor/PackageSet/Build.lean`), registered by the kit's stand-in
   (`Test.PackageSet.buildPackage`) beside the kit's `restore`:
@@ -2087,6 +2101,7 @@ def checks : List Check :=
     packageSetFingerprintChecks ++
     packageSetRunningChecks ++
     packageSetEditChecks ++
+    packageSetFetchChecks ++
     packageSetBuildChecks ++
     packageLibraryChecks ++
     packageLibraryStagedChecks ++
