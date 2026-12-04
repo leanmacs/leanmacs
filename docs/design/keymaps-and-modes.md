@@ -602,7 +602,8 @@ core's tests the test scheme.
     `<name>: no such command` and the view stays in the state it was in;
     and an operator whose motion fails (`cj` on the last line) gives up,
     or breaks off where the motion moved first (`c3b` that reaches an
-    empty first line), so the view is not left in insert state and the
+    empty first line) or where a find or a search failed without moving
+    (`cfz` on a line with no `z`, keeping the find), so the view is not left in insert state and the
     cancelled edit is not the last change ("Operators as built").
 - **What a command is run with** (`Call`): the focused window and its
   buffer, the invocation's arguments unchanged, the keys that yielded
@@ -2789,15 +2790,17 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   `n` and `N` with no last search say `E35: No previous regular
   expression`; `*` and `#` with no word in the line say `E348: No string
   under cursor`. A motion says these through `Vocabulary.To.said`, and the
-  move command says them; under an operator a failure gives the command
-  up with it, as `operate: E486: Pattern not found: x`.
+  move command says them; under an operator a failure cancels the
+  operator with it, as `operate: E486: Pattern not found: x`.
 - **An empty pattern is the last search's pattern**, in the new
   direction (`:help last-pattern`). With no last search it is E35.
 - **The last search is remembered as data** (`Vocabulary.To.search`,
   `EditorState.lastSearch`), pattern and direction, also when the search
   fails, as Vim keeps the pattern. `N` does not change the direction, and
-  `n` after `#` goes back. A search under an operator that fails gives the
-  command up, which rolls it back, a recorded departure as for the finds.
+  `n` after `#` goes back. A search under an operator that fails is kept
+  too: `d/nomatch` leaves `nomatch` for `n`, the operate command breaking
+  off with the cursor where it was, as for the finds ("Operators as
+  built").
 - **`*` and `#`** search for the first of: the keyword under the cursor,
   the first keyword after it in the line, the run of punctuation under the
   cursor, the first such run after it. A keyword is a run of word
@@ -2835,7 +2838,9 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
 - **The find is remembered as data.** `f`, `t`, `F` and `T` hand back the
   find they made (`Vocabulary.To.find`), also when they fail, and the move
   and operate commands keep it (`setLastFind`), as Vim keeps the character
-  even when the motion fails. It is global, as Vim's is. `;` and `,` hand
+  even when the motion fails, under an operator too: `dfz` on a line with
+  no `z` keeps `z` for `;`, the operate command breaking off rather than
+  giving up ("Operators as built"). It is global, as Vim's is. `;` and `,` hand
   back none, so `,` does not change the direction kept: `f x , ;` goes
   back and then forward again.
 - **A till repeated with a count of 1 passes over the character beside the
@@ -2845,9 +2850,6 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
 - **Under an operator** `f` and `t` are inclusive and `F` and `T`
   exclusive; `;` and `,` take the reach of the motion they run, so `d,`
   after `t` is exclusive. `dtx` in `|ax` deletes the `a`.
-- **A recorded departure**: a find under an operator that fails gives the
-  command up, which rolls back what it kept, so `dfz` on a line with no
-  `z` leaves the last find as it was, where Vim keeps `z`.
 
 - **The last line** (`Evil.lastLine`) is the last row a cursor may rest
   in outside insert state. It is the row before the empty last row of a
@@ -3502,7 +3504,12 @@ commands"):
 
 - **Where the motion did not move, the command gives up** and the loop
   rolls it back: `dj` on the last line, `dk` on the first, `d2$` on the
-  last line, `db` at the text's start.
+  last line, `db` at the text's start. When the motion handed back a find
+  or a search to keep, the command breaks off instead, with the cursor
+  and the wanted column as they were, so the find or the pattern is kept
+  as Vim keeps it: `dfz` on a line with no `z` leaves `z` for `;`, and
+  `d/nomatch` leaves `nomatch` for `n`. Nothing else has changed by then,
+  so nothing else is kept.
 - **Where the motion moved before it failed, the command places the
   cursor and breaks off**, which rolls nothing back. A counted `b` or `B`
   that comes to rest on an empty first line with steps left over fails

@@ -1132,6 +1132,35 @@ def evilOperatorChecks : List Check :=
               some
                 (true, none, some { ranges := #[⟨0, 0⟩], shape := (vimDefaultReport "").shape }) },
     { name :=
+        "a find or a search under an operator that fails where the cursor is cancels the operator and keeps the find and the pattern, as Vim 9.1 does: after d / nomatch RET, n searches for nomatch; after d f z or d t z on a line with no z, ; finds z on the next line; nothing is deleted, changed or yanked, the register is as it was, the view is in normal state, and the cancelled operator is neither the last change nor a step of the history"
+      run := do
+        let held ←
+          operatorRows
+              [.givesUp "|abc" "d f z", .givesUp "|abc" "c f z", .givesUp "|abc" "y t z",
+                .givesUp "|abc" "d / z RET", .givesUp "|abc" "c ? z RET",
+                .givesUp "|abc" "y / z RET"]
+        let shownAfter (fixture typed : String) : Option String :=
+          (evilDriver fixture).map fun driver => evilShown (evilFed driver typed)
+        let echoAfter (fixture typed : String) : Option String :=
+          (evilDriver fixture).map fun driver => (evilFed driver typed).loop.state.echo
+        return held &&
+            evilGaveUp (evilEdited "|abc" "d f z") "|abc" (Evil.cannotMove Evil.findForward.name) &&
+            evilGaveUp (evilEdited "|abc" "c f z") "|abc" (Evil.cannotMove Evil.findForward.name) &&
+            evilGaveUp (evilEdited "|abc" "y / z RET") "|abc" (Evil.patternNotFound "z") &&
+            -- n searches for the pattern the cancelled operator kept: it
+            -- says that pattern is not found, not that there is none.
+            (echoAfter "|abc\nxyz" "d / n o m a t c h RET n").map
+                (·.endsWith (Evil.patternNotFound "nomatch")) ==
+              some true &&
+            shownAfter "|abc\nfoo" "d / f o o x RET j A x <Escape> g g n" == some "abc\n|foox" &&
+            -- ; finds the character the cancelled operator kept.
+            shownAfter "|abc\nxyz" "d f z j 0 ;" == some "abc\nxy|z" &&
+            shownAfter "|abc\nxyz" "d t z j 0 ;" == some "abc\nx|yz" &&
+            -- Neither the last change nor a step of the history: . repeats
+            -- the x before it, and u undoes that x.
+            shownAfter "a|bc" "x d f z ." == some "|a" &&
+            shownAfter "a|bc" "x d f z u" == some "a|bc" },
+    { name :=
         "the other motions under an operator with a count they cannot go the whole way of, as Vim has them: w, W, e and E at the text's end take what there is and do not fail, with and without a final line feed; h and l take the cells there are on the line, and none at a line's start or on an empty line; j and k with a count past the text stop at the last line and at the first, and $ at the last line's end; on the last line j and a counted $ fail, and on the first k does, each where it is, so the operator gives up with nothing moved"
       run :=
         operatorRows

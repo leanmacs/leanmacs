@@ -30,11 +30,13 @@ of one (`Evil.lean`), so the caller supplies the vocabulary.
   register's name, empty for none. A motion's argument, when it has one, is
   a string right after the motion's name, so the register stays last.
 - **It keeps and says what the motion hands back** (`Vocabulary.Taken`):
-  the find it made as the last find (`setLastFind`), and its `said` in the
-  echo area once the operator has acted. A motion that failed gives the
-  command up, or breaks it off, with its `said` in place of `cannotMove`.
-  A give-up rolls the find back: `dfz` where the line has no `z` leaves the
-  last find as it was, where Vim keeps `z`, a recorded departure.
+  the find it made as the last find (`setLastFind`), the search it made as
+  the last search (`setLastSearch`), and its `said` in the echo area once
+  the operator has acted. A motion that failed gives the command up, or
+  breaks it off, with its `said` in place of `cannotMove`. One that handed
+  back a find or a search breaks off rather than gives up, so what it
+  handed back is kept: `dfz` where the line has no `z` keeps `z`, and
+  `d/nomatch` keeps `nomatch`, as Vim does.
 - **It reads the selection once, when it is called**: the head the stretch
   is worked out from, and the selection every edit of the operator carries
   as the one before (`Operand.before`), so an undo hands back the cursor
@@ -127,7 +129,10 @@ order:
   no insert, and the edit is not the last change. The operate command sees
   to it before it asks for a stretch.
   - **Where the motion did not move**, the command gives up (`giveUp`):
-    `dj` on the last line, `d2$` there, `db` at the text's start.
+    `dj` on the last line, `d2$` there, `db` at the text's start. Unless
+    the motion handed back a find or a search: then it breaks off
+    (`breakOff`) with the cursor and the wanted column untouched, so the
+    find or the search is kept, as Vim keeps it (`dfz`, `d/nomatch`).
   - **Where the motion moved before it failed**, the cursor goes where it
     got to and the command breaks off (`breakOff`, `Editor/Api.lean`),
     which keeps the cursor and puts the scheme back at rest as a give-up
@@ -973,9 +978,10 @@ arguments name the operator, the kind of what it acts on, that thing, the
 count, 0 for none, and the register. The operator is handed the stretch its target
 amounts to from the head of the primary range of the target's selection,
 and the window then keeps no wanted column. A call that cannot be made
-gives up, and so does one whose motion failed where the cursor is; one
-whose motion failed after it moved leaves the cursor where the motion got
-to and breaks off ("What an operator takes", in the module docs). A
+gives up, and so does one whose motion failed where the cursor is, unless
+the motion handed back a find or a search, when it breaks off and keeps
+it; one whose motion failed after it moved leaves the cursor where the
+motion got to and breaks off ("What an operator takes", in the module docs). A
 doubled operator with a count above 1 on the last line gives up too ("The
 doubled operator on the last line", in the module docs). A motion that is a
 jump and did not fail records the place the cursor started from in the
@@ -1040,6 +1046,11 @@ def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.
         -- scheme goes back to that state.
         let reached ← Vocabulary.rested (restOf cursor) text taken.head
         if reached == head then
+          -- A find or a search the motion handed back is kept, as Vim
+          -- keeps it: a break-off keeps it where a give-up rolls it back,
+          -- and nothing else has changed.
+          if taken.find.isSome || taken.search.isSome then
+            breakOff (taken.said.getD (cannotMove name))
           giveUp (taken.said.getD (cannotMove name))
         call.target.select { ranges := #[⟨reached, reached⟩], shape := before.shape }
         discard <| call.target.window.id.setWanted none

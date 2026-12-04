@@ -1197,7 +1197,7 @@ def evilFindChecks : List Check :=
             Vim.Default.operators.all fun (operator, _) =>
               charMotionKeys.all fun motion => findOperatorPairs.contains (operator, motion) },
     { name :=
-        "a find is kept as the last find, also when it fails, and ; and , keep it as it was, its direction included; a find under an operator that gives up is rolled back with the command"
+        "a find is kept as the last find, also when it fails, and ; and , keep it as it was, its direction included; a find under an operator that fails is kept too, as Vim keeps the character"
       run :=
         let lastFind (fixture typed : String) : Option (Option Find) :=
           (evilDriver fixture).map fun driver => (evilFed driver typed).loop.state.lastFind
@@ -1207,7 +1207,10 @@ def evilFindChecks : List Check :=
             lastFind "|abc" "T z" == some (some { char := "z", forward := false, till := true }) &&
             lastFind "|abcabc" "f c ; ," ==
               some (some { char := "c", forward := true, till := false }) &&
-            lastFind "|abc" "d f z" == some none &&
+            lastFind "|abc" "d f z" ==
+              some (some { char := "z", forward := true, till := false }) &&
+            lastFind "|abc" "f b d T z" ==
+              some (some { char := "z", forward := false, till := true }) &&
             lastFind "|abc" "d f c" ==
               some (some { char := "c", forward := true, till := false })) },
     { name :=
@@ -1531,7 +1534,7 @@ def evilSearchChecks : List Check :=
               asked.loop.state.echo.isEmpty &&
               evilShown asked == "x |foo" },
     { name :=
-        "a search is kept as the last search, pattern and direction: * keeps the whole word, escaped, and # keeps it going back; n and N keep it as it was; a search that fails as a move is kept, as Vim keeps the pattern; a search under an operator that gives up is rolled back with the command, so the last search is the one from before it"
+        "a search is kept as the last search, pattern and direction: * keeps the whole word, escaped, and # keeps it going back; n and N keep it as it was; a search that fails as a move is kept, as Vim keeps the pattern; a search under an operator that fails is kept, as Vim keeps the pattern"
       run :=
         let last (fixture typed : String) : Option (Option Search) :=
           (evilDriver fixture).map fun driver => (evilFed driver typed).loop.state.lastSearch
@@ -1547,13 +1550,12 @@ def evilSearchChecks : List Check :=
             -- A failed move keeps its pattern: the motion hands it back.
             last "|abc" "/ z RET" == some (some { pattern := "z", forward := true }) &&
             last "|abc" "? z RET" == some (some { pattern := "z", forward := false }) &&
-            -- An operator's give-up rolls the pattern it set back, to none
-            -- and to the one kept before it.
-            last "|abc" "d / z RET" == some none &&
-            last "|foo foo" "* d / z RET" ==
-              some (some { pattern := "\\<foo\\>", forward := true }) &&
+            -- A search under an operator that fails is kept too, in place
+            -- of none and of the one kept before it.
+            last "|abc" "d / z RET" == some (some { pattern := "z", forward := true }) &&
+            last "|foo foo" "* d / z RET" == some (some { pattern := "z", forward := true }) &&
             last "|foo foo" "/ f RET d ? z RET" ==
-              some (some { pattern := "f", forward := true }) &&
+              some (some { pattern := "z", forward := false }) &&
             (evilDriver "|x foo").map
                 (fun driver =>
                   (evilSearchedBy driver "search-backward" "foo").loop.state.lastSearch) ==

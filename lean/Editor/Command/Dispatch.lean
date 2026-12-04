@@ -110,7 +110,8 @@ A command also ends itself, with a reason, by a second control request
 that what its key stands for cannot be done, and what it did so far is to
 stay. Evil's operate command breaks off when its motion failed after it
 moved the cursor, as Vim cancels the operator and leaves the cursor where
-the motion got to (`packages/evil/Evil/Operators.lean`).
+the motion got to, or failed where it was having handed back a find or a
+search to keep, as Vim keeps them (`packages/evil/Evil/Operators.lean`).
 
 - **The program is finished at that request**, with `Guarded.brokeOff` of
   the reason and the state the command had reached, as one that gives up
