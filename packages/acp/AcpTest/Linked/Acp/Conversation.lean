@@ -2572,7 +2572,13 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
             session.ask [.reload]
             session.ask [.open opened]
             session.step
+            -- The start request's command runs, but no fake steps: the
+            -- session job waits in the fake scheduler, so the session has
+            -- not opened, and its first prompt must not be shown yet.
             session.ask [.run startRequestName]
+            unless ← session.handled do
+              return false
+            let early ← conversationLines session
             session.step
             let lines ← conversationLines session
             let probed ← probe session
@@ -2582,17 +2588,13 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
             let orders ← ordersOf fake
             unless ← stopped session do
               return false
-            let startingAt := lines.findIdx? (·.startsWith "-- starting ")
-            let promptAt := lines.findIdx? (· == s!"> {promptText}")
-            let after :=
-              match startingAt, promptAt with
-              | some starting, some prompt => starting < prompt
-              | _, _ => false
+            let shown (lines : Array String) := lines.contains s!"> {promptText}"
+            let after := early.any (·.startsWith "-- starting ") && !shown early && shown lines
             saw
                 (after && says probed "turn (some 1)" && says table "working" &&
                   says second "agent-prompt: a turn is in flight" &&
                   orders == #[.prompt promptText])
-                s!"lines {lines}; probe {probed}; table {table}; second {second}; orders {repr orders}" }]
+                s!"early {early}; lines {lines}; probe {probed}; table {table}; second {second}; orders {repr orders}" }]
 
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
