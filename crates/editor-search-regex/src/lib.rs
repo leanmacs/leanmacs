@@ -39,8 +39,12 @@
 //!   bytes walked times the NFA's states. While no thread of it is live,
 //!   it jumps to the next match of the library's meta regex for the
 //!   sequence with its boundaries made empty, which starts wherever a
-//!   match of the sequence may: so `\<word\>` stays fast on a long row. A
-//!   sequence with no boundary is searched by the meta regex alone.
+//!   match of the sequence may: so `\<word\>` stays fast on a long row.
+//!   Each jump shows the library a window of the row a bounded number of
+//!   bytes long, so the jumps too are linear in the row's length
+//!   (`candidate`); a sequence whose matches are unbounded (`\<a.*`)
+//!   makes no jump. A sequence with no boundary is searched by the meta
+//!   regex alone.
 //! - **A pattern too large for the library's limits** (its compiled size)
 //!   is refused with Vim's sentence for one too large,
 //!   `E363: pattern uses more memory than 'maxmempattern'`.
@@ -82,7 +86,9 @@
 //! is refused; the core's rule over this engine; and `\<` and `\>`
 //! anywhere in a pattern match as in Vim 9.1, on patterns probed in Vim,
 //! including a branch whose end backtracks to a word's end, and the jump
-//! between candidates loses no match. The walk's own rules (priority,
+//! between candidates loses no match, answers on rows longer than its
+//! window what trying each place does, and shows the library each byte a
+//! bounded number of times. The walk's own rules (priority,
 //! greedy and lazy, the span, the text outside it, pieces) are pinned in
 //! `src/words.rs`. The port's contract runs in `tests/contract.rs`.
 
@@ -129,6 +135,11 @@ pub struct RegexMatcher {
     /// The walk of the sequence with its word boundaries, when it holds
     /// one.
     words: Option<words::WordVm>,
+    /// The most bytes a match of the regex spans, when that is bounded.
+    longest: Option<usize>,
+    /// The bytes the skip to a candidate has shown the library, over every
+    /// search with this sequence: the work the skip has done.
+    shown: usize,
 }
 
 impl std::fmt::Debug for RegexMatcher {
@@ -142,9 +153,10 @@ impl Engine for RegexEngine {
 
     fn compile(&mut self, sequence: &Sequence) -> Result<RegexMatcher, Refusal> {
         let too_large = |_| Refusal::new(TOO_LARGE);
+        let relaxed = of_sequence(sequence, Boundaries::Empty);
         let regex = Regex::builder()
             .configure(Regex::config().nfa_size_limit(Some(NFA_LIMIT)))
-            .build_from_hir::<PiecesCursor<'_>>(&of_sequence(sequence, Boundaries::Empty))
+            .build_from_hir::<PiecesCursor<'_>>(&relaxed)
             .map_err(too_large)?;
         let words = if holds_a_boundary(sequence) {
             let hir = of_sequence(sequence, Boundaries::Looks);
@@ -157,6 +169,8 @@ impl Engine for RegexEngine {
             regex,
             cache,
             words,
+            longest: relaxed.properties().maximum_len(),
+            shown: 0,
         })
     }
 }
@@ -176,16 +190,87 @@ impl Compiled for RegexMatcher {
             regex,
             cache,
             words,
+            longest,
+            shown,
         } = self;
         match words {
             None => search(regex, cache, haystack, from, to),
-            // The regex finds where a match may start: the sequence's
-            // matches start where its matches do, and maybe elsewhere too.
             Some(words) => words.find(haystack, word, from, to, &mut |at| {
-                search(regex, cache, haystack, at, to).map(|found| found.start)
+                candidate(regex, cache, *longest, shown, haystack, at, to)
             }),
         }
     }
+}
+
+/// How many places past the one it is asked from the skip to a candidate
+/// may look for one, at the least, in one search of the regex.
+const WINDOW: usize = 64;
+
+/// The first place at or after `at`, and by `to`, where a match of the
+/// sequence with word boundaries may start, by its `regex` with each
+/// boundary made empty, whose matches span at most `longest` bytes; none
+/// when no match may start by `to`. `shown` counts the bytes the search
+/// shows the library.
+///
+/// The library answers the leftmost-first match, whose start is the
+/// leftmost of any match: but to find its end it may read the rest of the
+/// row, so asking from each candidate in turn would read a long row once
+/// a candidate, a quadratic cost. So the library is shown a window of the
+/// row from `at`, `WINDOW + longest` bytes (to the next place, at most
+/// the row's end), and no more. A match that starts in the first `WINDOW`
+/// places of it ends inside it, and is seen as in the whole text, so the
+/// leftmost start found there, if there, is the first place where a match
+/// may start; when there is none there, no match starts there, and the
+/// skip answers the place after them. The window's end may show the
+/// library a `$` that is not there, and a match ending there: a place
+/// answered where no match starts, which the walk tries and leaves. Each
+/// search shows at most `WINDOW + longest + 3` bytes, and answers either a
+/// place the walk then starts a thread at and steps past before it asks
+/// again, or one more than `WINDOW` places on; so the bytes shown are
+/// linear in the row's length times the pattern's. When the regex's
+/// matches are unbounded (`a.*`), no window holds a match that starts in
+/// it, so there is no skip: each place is tried, and the walk alone is
+/// linear.
+fn candidate(
+    regex: &Regex,
+    cache: &mut Cache,
+    longest: Option<usize>,
+    shown: &mut usize,
+    haystack: &Pieces<'_>,
+    at: usize,
+    to: usize,
+) -> Option<usize> {
+    let Some(longest) = longest else {
+        return Some(at);
+    };
+    let row_end = haystack.row_end(to);
+    let mut end = row_end.min(at.saturating_add(WINDOW + longest));
+    while !haystack.is_position(end) {
+        end += 1;
+    }
+    *shown += end - at;
+    // The last place a match that starts at it surely ends by `end`.
+    let sure = if end == row_end {
+        row_end
+    } else {
+        end - longest
+    };
+    // As in `search`, the cursor shows the library the text up to `end`
+    // and no further (the crate docs, "The library's bug").
+    let mut input = Input::new(PiecesCursor::new(haystack, at, end));
+    input.set_span(at..end);
+    let next = match regex.search_with(cache, &mut input) {
+        Some(found) if found.start() <= sure => found.start(),
+        _ if end == row_end => return None,
+        _ => {
+            let mut next = sure + 1;
+            while !haystack.is_position(next) {
+                next += 1;
+            }
+            next
+        }
+    };
+    (next <= to).then_some(next)
 }
 
 /// The leftmost-first match of `regex` in `haystack` that starts in
@@ -885,6 +970,69 @@ mod tests {
             Some(start..text.len())
         );
         assert_eq!(all(r"\<foo\>", &text), [(start, text.len())]);
+    }
+
+    #[test]
+    fn the_skip_to_a_candidate_shows_the_library_each_byte_a_bounded_number_of_times() {
+        // Each `a` but the last ends a word and does not start one; each
+        // is a candidate, as `a` and `a.*` match there, the second to the
+        // row's end.
+        let text = format!("{}a b", "ba ".repeat(10_000));
+        for (pattern, end) in [(r"\<a.*", 30_003), (r"\<a\>", 30_001)] {
+            let parsed = Pattern::parse(pattern).unwrap();
+            let mut compiled = RegexEngine
+                .compile(parsed.branches()[0].sequence())
+                .unwrap();
+            let found = compiled.find(&Pieces::new(&[&text]), &word, 0, text.len());
+            assert_eq!(found, Some(30_000..end), "{pattern}");
+            assert!(
+                compiled.shown <= 100 * text.len(),
+                "{pattern}: the skip showed {} bytes of a row of {}",
+                compiled.shown,
+                text.len()
+            );
+        }
+    }
+
+    #[test]
+    fn the_skip_through_windows_of_a_long_row_answers_what_trying_each_place_does() {
+        // Rows longer than the skip's window, with candidates, true and
+        // false, a `$` and multi-byte characters at and across its edges.
+        let texts = [
+            format!("{}foo", " ".repeat(200)),
+            format!("{}foo bar\n{}a", "é".repeat(70), "x ".repeat(40)),
+            format!("{}a\n{}a", "a ".repeat(50), "ba".repeat(40)),
+            format!("{}ab x", "-".repeat(63)),
+            "foob ".repeat(40),
+        ];
+        let patterns = [
+            r"\<foo\>",
+            r"\<a$",
+            r"\<é\>",
+            r"^\<x",
+            r"\(ab\|a\)\>",
+            r"\<..\>",
+        ];
+        for text in &texts {
+            for pieces in [vec![text.as_str()], text.split_inclusive(' ').collect()] {
+                let haystack = Pieces::new(&pieces);
+                for pattern in patterns {
+                    let parsed = Pattern::parse(pattern).unwrap();
+                    let sequence = parsed.branches()[0].sequence();
+                    let mut compiled = RegexEngine.compile(sequence).unwrap();
+                    let hir = super::of_sequence(sequence, super::Boundaries::Looks);
+                    let mut each = super::words::WordVm::new(&hir, 1 << 20).unwrap();
+                    for from in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
+                        let to = text.len();
+                        assert_eq!(
+                            compiled.find(&haystack, &word, from, to),
+                            each.find(&haystack, &word, from, to, &mut Some),
+                            "{pattern:?} in {text:?} from {from}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

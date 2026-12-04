@@ -16,7 +16,9 @@
 //! While no thread is live and no match is held, the walk asks a skip for
 //! the next place a match may start, and jumps there: the adapter answers
 //! with the library's regex for the sequence with its boundaries made
-//! empty, whose matches start everywhere the sequence's do and more.
+//! empty, whose matches start everywhere the sequence's do and more, shown
+//! a window of the row of bounded length so each answer costs a bounded
+//! number of bytes (`candidate` in the crate root).
 
 use std::ops::Range;
 
