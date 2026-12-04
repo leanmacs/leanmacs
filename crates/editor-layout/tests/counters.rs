@@ -88,6 +88,7 @@ fn scene_rows(text: &TextRef, width: u32, cursor: usize, rows: u32) -> Scene {
             stops: vec![],
             folds: vec![],
             indents: vec![],
+            ..View::default()
         }],
         ..Scene::default()
     }
@@ -950,6 +951,7 @@ fn a_frame_that_shows_the_same_blocks_again_shapes_none_of_them() {
                 Around {
                     blocks: &blocks,
                     folds: &[],
+                    ..Around::default()
                 },
             )
             .unwrap();
@@ -1004,6 +1006,7 @@ fn folding_shapes_the_placeholder_alone_and_showing_it_again_shapes_nothing() {
                 Around {
                     blocks: &[],
                     folds: &folds,
+                    ..Around::default()
                 },
             )
             .unwrap();

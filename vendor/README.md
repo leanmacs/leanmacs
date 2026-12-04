@@ -44,8 +44,9 @@ Copy the same file list from the new upstream commit, then bump the commit
 `packages/languages/rust/Cargo.toml`'s comment and in the `lean` row of
 `packages/languages/README.md`; copy the new `queries/highlights.scm` to
 `packages/languages/grammars/queries/lean/highlights.scm` and the new
-`LICENSE` to `packages/languages/grammars/licenses/tree-sitter-lean`; and
-re-run the contract:
+`LICENSE` to `packages/languages/grammars/licenses/tree-sitter-lean`; check
+the repository's own `packages/languages/grammars/queries/lean/indents.scm`
+against the new `src/node-types.json`; and re-run the contract:
 
 ```sh
 git clone https://github.com/Julian/tree-sitter-lean /tmp/tree-sitter-lean

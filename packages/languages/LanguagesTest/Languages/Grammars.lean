@@ -27,14 +27,15 @@ def grammarPackageChecks : List Check :=
   let staged : System.FilePath := "/staged"
   let registered := Languages.Grammars.package.registered (some staged)
   [{  name :=
-        "registered against /staged, the languages-grammars package registers exactly the languages yaml (*.yaml, *.yml), java (*.java), swift (*.swift), ruby (*.rb, *.rake, *.gemspec, Gemfile, Rakefile), python (*.py, *.pyi), javascript (*.js, *.mjs, *.cjs, *.jsx), typescript (*.ts, *.mts, *.cts), tsx (*.tsx), c (*.c, *.h), cpp (*.cc, *.cpp, *.cxx, *.hpp, *.hxx, *.hh) and clojure (*.clj, *.cljs, *.cljc, *.edn), in that order, each naming the grammar of its name but clojure, which names clojure_orchard, with an indent of two spaces for ruby, javascript, typescript, tsx and clojure and the default four for the rest, and exactly the grammars rust, json, markdown, markdown_inline, toml, lean, yaml, java, swift, ruby, python, javascript, typescript, tsx, c, cpp and clojure_orchard, in that order, each per platform at /staged/<platform>/libtree-sitter-<name>.<ext> for darwin-aarch64, darwin-x86_64, linux-aarch64 and linux-x86_64, with symbol tree_sitter_<name> and its queries at /staged/queries/<name>, markdown_inline reparsed whole, yaml and the popular ten with no policy and the rest incrementally"
+        "registered against /staged, the languages-grammars package registers exactly the languages yaml (*.yaml, *.yml), java (*.java), swift (*.swift), ruby (*.rb, *.rake, *.gemspec, Gemfile, Rakefile), python (*.py, *.pyi), javascript (*.js, *.mjs, *.cjs, *.jsx), typescript (*.ts, *.mts, *.cts), tsx (*.tsx), c (*.c, *.h), cpp (*.cc, *.cpp, *.cxx, *.hpp, *.hxx, *.hh) and clojure (*.clj, *.cljs, *.cljc, *.edn), in that order, each naming the grammar of its name but clojure, which names clojure_orchard, with an indent of two spaces for ruby, javascript, typescript, tsx and clojure and four for the rest, each stated, and no tab width, and exactly the grammars rust, json, markdown, markdown_inline, toml, lean, yaml, java, swift, ruby, python, javascript, typescript, tsx, c, cpp and clojure_orchard, in that order, each per platform at /staged/<platform>/libtree-sitter-<name>.<ext> for darwin-aarch64, darwin-x86_64, linux-aarch64 and linux-x86_64, with symbol tree_sitter_<name> and its queries at /staged/queries/<name>, markdown_inline reparsed whole, yaml and the popular ten with no policy and the rest incrementally"
       run :=
         let names :=
           #["rust", "json", "markdown", "markdown_inline", "toml", "lean", "yaml", "java", "swift",
             "ruby", "python", "javascript", "typescript", "tsx", "c", "cpp", "clojure_orchard"]
-        let two : Language.IndentUnit := .spaces 2
-        let four := Language.IndentUnit.default
-        let languages : Array (String × List Language.Pattern × String × Language.IndentUnit) :=
+        let two : Option Language.IndentUnit := some (.spaces 2)
+        let four : Option Language.IndentUnit := some (.spaces 4)
+        let languages :
+          Array (String × List Language.Pattern × String × Option Language.IndentUnit) :=
           #[("yaml", [.extension "yaml", .extension "yml"], "yaml", four),
             ("java", [.extension "java"], "java", four),
             ("swift", [.extension "swift"], "swift", four),
@@ -61,6 +62,7 @@ def grammarPackageChecks : List Check :=
                   (language.name, language.patterns, language.syntaxTree.grammar,
                     language.indentUnit)) ==
               languages &&
+            registered.languages.all (·.tabWidth == none) &&
             registered.grammars.map (·.name) == names &&
             registered.grammars.map (·.library) ==
               names.map

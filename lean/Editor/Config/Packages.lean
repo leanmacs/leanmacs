@@ -68,7 +68,8 @@ keys bound twice. What it collected is then one of three kinds.
   `useTheme`, `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
   `tabBar`, `titleBar`, `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
-  `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `useStyle`,
+  `syntaxRefreshDelay`, `defaultIndentUnit`, `defaultTabWidth`,
+  `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. They are what an install
   sets for config and nothing holds by owner, so a package that set one
   would have it dropped by the first reload. The message names the package
@@ -165,6 +166,8 @@ def Registrations.configOnly (collected : Registrations) : List String :=
         (listers true, "projectLister"), (!collected.displayRules.isEmpty, "displayRule"),
         (!collected.shellTimeLimits.isEmpty, "shellTimeLimit"),
         (!collected.syntaxRefreshDelays.isEmpty, "syntaxRefreshDelay"),
+        (!collected.indentUnits.isEmpty, "defaultIndentUnit"),
+        (!collected.tabWidths.isEmpty, "defaultTabWidth"),
         (!collected.leaders.isEmpty, "leaderKey"),
         (!collected.localLeaders.isEmpty, "localLeaderKey"),
         (collected.styleChoices.any (·.1.isNone), "useStyle"),

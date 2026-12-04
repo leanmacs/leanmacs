@@ -720,6 +720,15 @@ is pressed in a text with the cursor written into it, and each expected
 text is written by hand from Vim's documented behaviour, case by case. -/
 def evilMotionChecks : List Check :=
   [{      name :=
+            "j keeps the column a tab reaches to at the buffer's tab width: from the character after a leading tab it lands two cells in at a tab width of 2 and four at 4"
+          run :=
+            let widened (tabWidth : Nat) := #[{ modelJsonIndented with tabWidth := some tabWidth }]
+            pure <|
+              (indentEdited "\t|b\n0123456789" "j" (config := widened 2)).map (·.shown) ==
+                  some "\tb\n01|23456789" &&
+                (indentEdited "\t|b\n0123456789" "j" (config := widened 4)).map (·.shown) ==
+                  some "\tb\n0123|456789" },
+        { name :=
             "in a buffer whose rows 2 to 4 are a folded range, j from row 1 lands on the fold's start in one step and a second j on row 5 at the column it aimed for, k mirrors this, 3 j counts the fold as one line, j on a fold that reaches the last line fails, and none of them unfolds it"
           run :=
             pure <|

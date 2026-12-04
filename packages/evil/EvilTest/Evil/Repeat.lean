@@ -88,7 +88,7 @@ def insertKeysRepeatRows : List (String × String × String) :=
   [("i x <Backspace> y <Escape> .", "a|b", "a|yyb"),
     ("i a b SPC c d C-w <Escape> .", "|x", "abab|  x"),
     ("a <Backspace> X <Escape> .", "ab|cd", "ab|Xd"),
-    ("i x RET y <Escape> .", "a|b", "ax\nx\n|yyb"), ("i x TAB y <Escape> .", "a|b", "ax\tx\t|yyb"),
+    ("i x RET y <Escape> .", "a|b", "ax\nx\n|yyb"), ("i x TAB y <Escape> .", "a|b", "ax  x  |yyb"),
     ("i x <ArrowLeft> y <Escape> .", "a|b", "a|yyxb"),
     ("i x <ArrowRight> y <Escape> .", "a|bc", "axb|yyc"),
     ("i x <ArrowUp> y <Escape> .", "ab\na|b", "ab|yy\naxb"),

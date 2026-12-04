@@ -1522,7 +1522,7 @@ def evilIndentChecks : List Check :=
       run :=
         pure
           ((indentEdited "[\n[\n|1\n]\n]" "= =" (config :=
-                  #[{ modelJsonIndented with indentUnit := .tab }])).map
+                  #[{ modelJsonIndented with indentUnit := some .tab }])).map
               (·.shown) ==
             some "[\n[\n\t\t|1\n]\n]") },
     { name :=
@@ -1563,7 +1563,7 @@ def evilIndentChecks : List Check :=
       run :=
         pure
           ((indentEdited "[\n[\n|1\n]\n]" "o" (config :=
-                  #[{ modelJsonIndented with indentUnit := .tab }])).map
+                  #[{ modelJsonIndented with indentUnit := some .tab }])).map
               (·.shown) ==
             some "[\n[\n1\n\t\t|\n]\n]") },
     { name :=
@@ -1768,7 +1768,7 @@ def evilShiftChecks : List Check :=
               evilShown deleted == "|b" && evilText (evilFed deleted "u") == some "ab" },
     { name := "with a tab unit > > indents by one tab and < < removes one"
       run :=
-        let tabbed := #[{ modelJsonIndented with indentUnit := .tab }]
+        let tabbed := #[{ modelJsonIndented with indentUnit := some .tab }]
         pure <|
           (indentEdited "[\n|1\n]" "> >" (config := tabbed)).map (·.shown) == some "[\n\t|1\n]" &&
             (indentEdited "[\n\t\t|1\n]" "< <" (config := tabbed)).map (·.shown) ==
@@ -1777,19 +1777,31 @@ def evilShiftChecks : List Check :=
         "a row's new indent is its width in columns, a tab to the next multiple of eight, rounded to the unit and moved one unit, written in the unit"
       run :=
         pure <|
-          Evil.indentColumns "" == 0 && Evil.indentColumns "  " == 2 &&
-            Evil.indentColumns "\t" == 8 &&
-            Evil.indentColumns "  \t" == 8 &&
-            Evil.indentColumns "\t  " == 10 &&
-            Evil.shiftedIndent (.spaces 4) "" true == "    " &&
-            Evil.shiftedIndent (.spaces 4) "" false == "" &&
-            Evil.shiftedIndent (.spaces 4) "  " true == "    " &&
-            Evil.shiftedIndent (.spaces 4) "  " false == "" &&
-            Evil.shiftedIndent (.spaces 4) "      " false == "    " &&
-            Evil.shiftedIndent (.spaces 2) "\t" true == "          " &&
-            Evil.shiftedIndent .tab "  \t" true == "\t\t" &&
-            Evil.shiftedIndent .tab "\t  " false == "\t" &&
-            Evil.shiftedIndent .tab "    " true == "\t" }]
+          Evil.shiftedIndent (.spaces 4) 8 "" true == "    " &&
+            Evil.shiftedIndent (.spaces 4) 8 "" false == "" &&
+            Evil.shiftedIndent (.spaces 4) 8 "  " true == "    " &&
+            Evil.shiftedIndent (.spaces 4) 8 "  " false == "" &&
+            Evil.shiftedIndent (.spaces 4) 8 "      " false == "    " &&
+            Evil.shiftedIndent (.spaces 2) 8 "\t" true == "          " &&
+            Evil.shiftedIndent .tab 8 "  \t" true == "\t\t" &&
+            Evil.shiftedIndent .tab 8 "\t  " false == "\t" &&
+            Evil.shiftedIndent .tab 8 "    " true == "\t" },
+    { name :=
+        "a row's new indent counts a tab at the buffer's tab width: at 4 a tab is four columns, so one more level of two spaces after a tab is six spaces, and a tab unit is a level of four columns"
+      run :=
+        pure <|
+          Evil.shiftedIndent (.spaces 2) 4 "\t" true == "      " &&
+            Evil.shiftedIndent .tab 4 "    " true == "\t\t" &&
+            Evil.shiftedIndent .tab 4 "  " false == "" &&
+            Evil.shiftedIndent .tab 4 "  " true == "\t" &&
+            Evil.shiftedIndent .tab 4 "\t  " true == "\t\t" },
+    { name :=
+        "> > reads the buffer's tab width: with a unit of two spaces and a tab width of 4 a leading tab is four columns, so the row's new indent is six spaces"
+      run :=
+        let widened := #[{ modelJsonIndented with tabWidth := some 4 }]
+        pure <|
+          (indentEdited "[\n\t|1\n]" "> >" (config := widened)).map (·.shown) ==
+            some "[\n      |1\n]" }]
 
 /-- The three lines of the format checks' paragraph, about 240 characters,
 each wider than the text width or close to it. -/
@@ -1909,6 +1921,17 @@ def evilFormatChecks : List Check :=
             filledWith (some 0) ("|" ++ long) == atDefault &&
             filledWith none ("|" ++ line) == some ("|" ++ line)) },
     { name :=
+        "g q a p reads the buffer's tab width: a paragraph indented by a tab, 77 characters after it, fills one line of 79 columns under a language whose tab is two columns wide, and breaks before lima under one whose tab is eight"
+      run :=
+        let words := "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo"
+        let fixture := "|\t" ++ words ++ "\nlima zed\n"
+        let filled (tabWidth : Nat) :=
+          (indentEdited fixture "g q a p" { modelJsonIndented with tabWidth := some tabWidth }).map
+            (·.shown)
+        pure <|
+          filled 2 == some ("\t|" ++ words ++ " lima zed\n") &&
+            filled 8 == some ("\t" ++ words ++ "\n\t|lima zed\n") },
+    { name :=
         "g q j joins two short lines into one; a last line with no line feed keeps none; in the empty text g q q changes nothing; a register named before g q is ignored; on the last line 2 g q q gives up"
       run :=
         operatorRows
@@ -1958,7 +1981,7 @@ def evilFormatChecks : List Check :=
                 .rests "ab|\ncd" "g w j" "ab| cd" asItWas]
         pure
             (rows && Evil.keptHead 6 0 "ab\n\n    cd\nef" "ab\n\n    cd ef" == 6 &&
-              Evil.fill 5 ["abc", "  de", "f"] == ["abc", "de f"] &&
+              Evil.fill 8 5 ["abc", "  de", "f"] == ["abc", "de f"] &&
               Evil.keptHead 5 0 "abc\n  de\nf" "abc\nde f" == 2 &&
               Evil.keptHead 8 0 "ab\ncd\n  \nef\ngh" "ab cd\n  \nef gh" == 8) },
     { name :=

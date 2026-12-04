@@ -146,7 +146,7 @@ use crate::indent::SegmentIndent;
 use crate::line::LineEntry;
 use crate::scene::{Block, Fold};
 use crate::shaper::{FontId, Shaper};
-use crate::tabs::{row_content, segment_of, segment_range};
+use crate::tabs::{TabWidth, row_content, segment_of, segment_range};
 use crate::wrap::{Outcome, WrapLayer};
 
 /// The least a visual line counts for among the rows that fit a height, in
@@ -164,15 +164,20 @@ pub struct RowRange {
     pub stop: usize,
 }
 
-/// What a query is asked with around a view's text: its blocks and its
-/// folds (module docs, "Blocks" and "Folds"). A move reads only the folds:
-/// a block holds no position.
+/// What a query is asked with around a view's text: its blocks, its folds
+/// (module docs, "Blocks" and "Folds") and its tab width. A move reads only
+/// the folds and the tab width: a block holds no position.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Around<'a> {
     /// The view's blocks.
     pub blocks: &'a [Block],
     /// The view's folds.
     pub folds: &'a [Fold],
+    /// The columns a tab reaches to, the view's ([`View::tab_width`]):
+    /// the text is laid out at it ([`tabs`](crate::tabs)).
+    ///
+    /// [`View::tab_width`]: crate::scene::View::tab_width
+    pub tab_width: TabWidth,
 }
 
 /// Where a move went.

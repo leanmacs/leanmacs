@@ -101,6 +101,7 @@ import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
 import ModelTest.Editor.Language.Grammar.Register
+import ModelTest.Editor.Language.IndentUnit
 import ModelTest.Editor.Layer
 import ModelTest.Editor.Layout
 import ModelTest.Editor.Link
@@ -1423,6 +1424,12 @@ names a scheme's key:
 - `modeDescriptionChecks`: a mode's descriptions of its roles and
   suffixes (`Mode.roleDescs`, `Mode.localDescs`) are on their keys in its
   keymaps;
+- `indentationChecks`: a buffer's indentation
+  (`Editor/Language/IndentUnit.lean`), pure: the shipped default, two
+  spaces and a tab two columns wide, and the precedence of the settings,
+  each on its own: the buffer's own over its language's entry over
+  config's default over the shipped default; and a buffer's own setting
+  over its language's resolved indentation (`Override.over`);
 - `grammarAnswerChecks`: the answers recorded for config's declared
   grammars (`Editor/Language/Grammar/Answer.lean`), pure: an answer is
   found only under the generation it was recorded for, and the queries of
@@ -1517,7 +1524,9 @@ names a scheme's key:
   the first non-blank that moves takes a level away, a position inside an
   ignored node adds nothing, and an incomplete node widens a question to
   its start;
-- `indentEditChecks`: levels as edits (`Editor/Indent.lean`), pure: a
+- `indentEditChecks`: levels as edits (`Editor/Indent.lean`), pure: the
+  columns a line's text reaches to, a tab to the next multiple of the tab
+  width (`Indent.columnsOf`, which evil's shift and fill count by), a
   level's whitespace in spaces or tabs, the re-indent's edits, a blank row
   emptied and a kept row left, what a new line gets for each answer, and
   the edit that breaks a line;
@@ -2069,6 +2078,7 @@ def checks : List Check :=
     modeRecordChecks ++
     modeDescriptionChecks ++
     languageMatchChecks ++
+    indentationChecks ++
     grammarAnswerChecks ++
     grammarDeclarationChecks ++
     grammarRegisterChecks ++

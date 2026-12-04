@@ -147,22 +147,22 @@ def sceneChecks (_ : Unit) : List Check :=
             0, 0, 0, 3]
         -- No snapshot; its scroll marker; no selection; a block cursor; no
         -- status field and no status face; padded 8 across, 4 down and 28
-        -- at the top, with no gutter; no block, no mark, no stop, no fold
-        -- and no indent.
+        -- at the top, with no gutter; a tab width of 8, the default; no
+        -- block, no mark, no stop, no fold and no indent.
         let first : Array UInt64 :=
-          #[1, 0, 0, 32, 48, 0, 0, 1, anchor, 0, 0, 2, 0, 0, 0, 0, 8, 4, 28, 0, 0, 0, 0, 0, 0]
+          #[1, 0, 0, 32, 48, 0, 0, 1, anchor, 0, 0, 2, 0, 0, 0, 0, 8, 4, 28, 0, 8, 0, 0, 0, 0, 0]
         -- The first handle; its scroll marker and its selection; a bar
         -- cursor; a decoration; a left status field with no padding and a
-        -- right one padded 4; a status face; and no block, no mark, no
-        -- stop, no fold and no indent.
+        -- right one padded 4; a status face; a tab width of 8; and no
+        -- block, no mark, no stop, no fold and no indent.
         let second : Array UInt64 :=
           #[2, 0, 48, 32, 48, 1, 0, 1, anchor, 1, selection, 1, 2, 1, 0, 2, 2, 2, 6, 4, 0, 0, 3, 3,
-            1, 4, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            1, 4, 1, 3, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0]
         -- The second handle; no scroll marker and no selection; an
-        -- underline cursor; no block, no mark, no stop, no fold and no
-        -- indent.
+        -- underline cursor; a tab width of 8; no block, no mark, no stop,
+        -- no fold and no indent.
         let third : Array UInt64 :=
-          #[3, 0, 96, 32, 48, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+          #[3, 0, 96, 32, 48, 1, 1, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0]
         -- One divider: its rectangle and its face's length.
         let dividers : Array UInt64 := #[1, 0, 46, 32, 2, 4]
         -- No faces: as last published.
@@ -170,6 +170,21 @@ def sceneChecks (_ : Unit) : List Check :=
         return encoded.words == scene ++ menu ++ first ++ second ++ third ++ dividers ++ faces &&
             encoded.strings == "fixturegénotes.txtApQSéUundoc1c2kwNORMALmode1:1posdimc3rule" &&
             encoded.snapshots.size == 2 },
+    { name :=
+        "a view's tab width crosses after its padding as its own columns, and a tab width of 0 as 1"
+      run := do
+        let fixture ← sceneFixture
+        let tabbed (tabWidth : Nat) : Editor.Scene :=
+          { fixture.mixed with
+            views := fixture.mixed.views.modify 2 fun view => { view with tabWidth } }
+        -- The tab width, then no block, no mark, no stop, no fold, no
+        -- indent, the divider and no faces, end the words.
+        let tail (tabWidth : Nat) : IO (Array UInt64) := do
+          let encoded ← fixture.real.encode (tabbed tabWidth) none
+          return encoded.words.extract (encoded.words.size - 13) encoded.words.size
+        let rest : Array UInt64 := #[0, 0, 0, 0, 0, 1, 0, 46, 32, 2, 4, 0]
+        return (← tail 2) == #[2] ++ rest && (← tail 4) == #[4] ++ rest &&
+            (← tail 0) == #[1] ++ rest },
     { name :=
         "a view's blocks cross after its padding, each its offset, its text and its decorations, come back as sent, and are drawn as block rows above their rows, which the rows query, asked with them, leaves out"
       run := do

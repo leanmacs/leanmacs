@@ -684,27 +684,50 @@ def dispatchRegistryChecks : List Check :=
             (bare.runModel editorModel).1.toOption ==
               some (Language.shipped.toList.map (·.syntaxTree)) },
     { name :=
-        "a dispatched command that asks for a language's indent unit is answered the unit of the loop's entry of that name, the first in the table, or none; and a target's unit is its buffer's language's, or four spaces for a buffer with no language or one the table has no entry of"
+        "a dispatched command that asks for a language's indentation is answered each setting of the loop's first entry of that name (config's entry of a shipped name over the shipped one), else config's default, else the shipped default; a buffer of no language, or of one the table has no entry of, takes config's default, or the shipped one"
       run :=
-        let table := [{ Language.json with indentUnit := .tab }, Language.rust, Language.json]
-        let program :
-          EditorM
-            (Guarded (List (Option Language.IndentUnit) × List Language.IndentUnit) ×
-              EditorState) :=
-          do
+        let table :=
+          [{ Language.json with
+              indentUnit := some .tab, tabWidth := some 4 },
+            Language.rust, Language.json]
+        let answer (config : Language.Indentation.Override) : Option (List Language.Indentation) :=
+          let program : EditorM (Guarded (List Language.Indentation) × EditorState) := do
+            (do
+                    return [← indentationOf (some "json"), ← indentationOf (some "rust"),
+                        ← indentationOf (some "toml"), ← indentationOf none]).dispatched
+                { languages := table, indentation := config } (← twoBuffers)
+          match (program.runModel editorModel).1 with
+          | .ok (.finished answer, _) => some answer
+          | _ => none
+        pure
+          (answer {} ==
+              some
+                [{ unit := .tab, tabWidth := 4 }, { unit := .spaces 4, tabWidth := 2 },
+                  { unit := .spaces 2, tabWidth := 2 }, { unit := .spaces 2, tabWidth := 2 }] &&
+            answer { unit := some (.spaces 8), tabWidth := some 8 } ==
+              some
+                [{ unit := .tab, tabWidth := 4 }, { unit := .spaces 4, tabWidth := 8 },
+                  { unit := .spaces 8, tabWidth := 8 }, { unit := .spaces 8, tabWidth := 8 }]) },
+    { name :=
+        "a target's indentation is its buffer's own setting over its language's entry over config's default, each setting on its own; another buffer of the same language keeps its language's"
+      run :=
+        let table :=
+          [{ Language.json with
+              indentUnit := some .tab, tabWidth := some 4 }]
+        let program : EditorM (Guarded (List Language.Indentation) × EditorState) := do
           (do
-                  let asked := [← indentUnitOf "json", ← indentUnitOf "rust", ← indentUnitOf "toml"]
-                  let unitOf (language : Option String) : EditorM Language.IndentUnit := do
-                    discard <| (⟨0⟩ : BufferId).setLanguage language
-                    let some target := (← editorState).target? ⟨0⟩ | throw TextError.noSuchText
-                    target.indentUnit
-                  let units := [← unitOf (some "json"), ← unitOf none, ← unitOf (some "toml")]
-                  return (asked, units)).dispatched
-              { languages := table } (← twoBuffers)
+                  discard <| (⟨0⟩ : BufferId).setLanguage (some "json")
+                  discard <| (⟨1⟩ : BufferId).setLanguage (some "json")
+                  discard <| (⟨1⟩ : BufferId).setIndentation { unit := some (.spaces 4) }
+                  let of (view : Nat) : EditorM Language.Indentation := do
+                    let some target := (← editorState).target? ⟨view⟩ | throw TextError.noSuchText
+                    target.indentation
+                  return [← of 0, ← of 1]).dispatched
+              { languages := table, indentation := { tabWidth := some 8 } } (← twoBuffers)
         pure <|
           match (program.runModel editorModel).1 with
           | .ok (.finished answer, _) =>
-            answer == ([some .tab, some (.spaces 4), none], [.tab, .spaces 4, .spaces 4])
+            answer == [{ unit := .tab, tabWidth := 4 }, { unit := .spaces 4, tabWidth := 4 }]
           | _ => false },
     { name :=
         "whether auto-reload is in effect, asked of a dispatched command, is config's setting while no command has chosen, and the command's choice once one has, either way; the registry is asked config's setting alone"

@@ -183,6 +183,8 @@ fn rows_around(
             padding.1,
             padding.2,
             gutter,
+            // The default tab width.
+            8,
             anchor,
             blocks.0.as_ptr(),
             blocks.0.len(),
@@ -249,7 +251,7 @@ fn moved_guttered(
         display,
         snapshot,
         width,
-        (across, gutter),
+        (across, gutter, 8),
         position,
         lines,
         goal,
@@ -257,7 +259,8 @@ fn moved_guttered(
     )
 }
 
-/// [`moved_guttered`] in a view with the folds `folds` spells.
+/// [`moved_guttered`] in a view with the folds `folds` spells, its tabs
+/// `tab_width` columns wide.
 #[expect(
     clippy::too_many_arguments,
     reason = "one argument per argument of the C function it calls, as Lean passes them"
@@ -266,7 +269,7 @@ fn moved_folded(
     display: *const editor_ffi::display::Display,
     snapshot: *const Snapshot,
     width: u64,
-    (across, gutter): (u64, u64),
+    (across, gutter, tab_width): (u64, u64, u64),
     position: usize,
     lines: i64,
     goal: Option<u64>,
@@ -282,6 +285,7 @@ fn moved_folded(
             width,
             across,
             gutter,
+            tab_width,
             position,
             lines,
             goal.is_some(),
@@ -395,6 +399,8 @@ fn spot_around(
             padding.1,
             padding.2,
             padding.3,
+            // The default tab width.
+            8,
             anchor,
             position,
             blocks.0.as_ptr(),
@@ -446,6 +452,8 @@ fn hit(
             padding.1,
             padding.2,
             padding.3,
+            // The default tab width.
+            8,
             anchor,
             x,
             y,
@@ -578,6 +586,7 @@ fn the_rows_and_a_spot_with_blocks_answer_as_layout_does_through_c() {
                 Around {
                     blocks: &blocks,
                     folds: &[],
+                    ..Around::default()
                 },
             )
             .unwrap()
@@ -602,6 +611,7 @@ fn the_rows_and_a_spot_with_blocks_answer_as_layout_does_through_c() {
             Around {
                 blocks: &blocks,
                 folds: &[],
+                ..Around::default()
             },
         )
         .unwrap()
@@ -661,6 +671,7 @@ fn the_rows_a_move_and_a_spot_with_a_fold_answer_as_layout_does_through_c() {
     let around = Around {
         blocks: &[],
         folds: &folds,
+        ..Around::default()
     };
     for (height, anchor) in [(64, 0), (32, 4), (16, 7), (128, 0)] {
         let expected: Vec<(usize, usize)> = layout
@@ -724,7 +735,7 @@ fn the_rows_a_move_and_a_spot_with_a_fold_answer_as_layout_does_through_c() {
                 display,
                 snapshot,
                 320,
-                (0, 0),
+                (0, 0, 8),
                 position,
                 lines,
                 goal,
@@ -735,7 +746,7 @@ fn the_rows_a_move_and_a_spot_with_a_fold_answer_as_layout_does_through_c() {
         );
     }
     assert_eq!(
-        moved_folded(display, snapshot, 320, (0, 0), 1, 1, None, &crossed),
+        moved_folded(display, snapshot, 320, (0, 0, 8), 1, 1, None, &crossed),
         Ok((3, 8))
     );
     // A position the fold covers is drawn at the placeholder's start, and
@@ -797,7 +808,7 @@ fn the_rows_a_move_and_a_spot_with_a_fold_answer_as_layout_does_through_c() {
         Err(DisplayStatus::BadPosition as u64)
     );
     assert_eq!(
-        moved_folded(display, snapshot, 320, (0, 0), 1, 1, None, &broken),
+        moved_folded(display, snapshot, 320, (0, 0, 8), 1, 1, None, &broken),
         Err(DisplayStatus::BadPosition as u64)
     );
     assert_eq!(
@@ -991,6 +1002,7 @@ fn a_hit_answers_as_layout_does_through_c() {
     let around = Around {
         blocks: &blocks,
         folds: &folds,
+        ..Around::default()
     };
     let padding = Padding {
         gutter: 8,
@@ -1367,6 +1379,7 @@ fn a_scene_published_through_c_is_laid_out_as_layout_lays_it_out() {
             stops: vec![],
             folds: vec![],
             indents: vec![],
+            ..WireView::default()
         }],
         echo_padding: 0,
         faces: None,
@@ -1470,6 +1483,7 @@ fn a_scene_with_a_preedit_published_through_c_is_laid_out_as_layout_lays_it_out(
             stops: vec![],
             folds: vec![],
             indents: vec![],
+            ..WireView::default()
         }],
         echo_padding: 0,
         faces: None,
@@ -1961,6 +1975,7 @@ fn published_scene() -> (
             stops: vec![],
             folds: vec![],
             indents: vec![],
+            ..WireView::default()
         }],
         ..WireScene::default()
     };
@@ -2567,6 +2582,40 @@ fn a_published_views_indents_start_its_lines_as_layout_starts_them() {
     // put them.
     assert!(direct.views[0].rows.len() > 2);
     assert_eq!(frame_text(display), direct.describe());
+    // SAFETY: each handle is live and freed once.
+    unsafe {
+        editor_ffi_snapshot_free(snapshot);
+        editor_ffi_document_free(document);
+        editor_ffi_display_free(display);
+    }
+}
+
+#[test]
+fn a_move_lays_tabs_at_the_tab_width_it_is_asked_with_and_a_width_of_0_is_refused() {
+    let _alone = alone();
+    let display = editor_ffi_display_new_cells(8, 16);
+    let document = document_new("\tb\n0123456789");
+    // SAFETY: `document` is live.
+    let snapshot = unsafe { editor_ffi_document_snapshot(document) };
+    let folds = encode_folds(&[]);
+    let down = |tab_width| {
+        moved_folded(
+            display,
+            snapshot,
+            320,
+            (0, 0, tab_width),
+            1,
+            1,
+            None,
+            &folds,
+        )
+    };
+    // The `b` after the tab is two cells in at 2, four at 4 and eight at 8,
+    // and the move keeps its x.
+    assert_eq!(down(2), Ok((5, 16)));
+    assert_eq!(down(4), Ok((7, 32)));
+    assert_eq!(down(8), Ok((11, 64)));
+    assert_eq!(down(0), Err(DisplayStatus::BadPosition as u64));
     // SAFETY: each handle is live and freed once.
     unsafe {
         editor_ffi_snapshot_free(snapshot);

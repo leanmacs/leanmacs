@@ -134,6 +134,7 @@ use editor_layout::scene::{
 };
 use editor_layout::shaper::Shaper;
 use editor_layout::shaper::fake::CellShaper;
+use editor_layout::tabs::TabWidth;
 use editor_layout::translated::{Piece, TranslatedSpans};
 use editor_render::port::{DrawRequest, Renderer, Target};
 use editor_render_wgpu::{Antialiasing, HeadlessRenderer, Image, Settings};
@@ -593,7 +594,7 @@ impl Display {
     /// Where `position` of `snapshot` goes `lines` visual lines away in a
     /// view `width` pixels wide padded `across` points each side and with a
     /// gutter `gutter` points wide, aiming for `goal`, each of `folds` one
-    /// line ([`Layout::lines_from_padded`]).
+    /// line, its tabs `tab_width` columns wide ([`Layout::lines_from_padded`]).
     #[expect(
         clippy::too_many_arguments,
         reason = "the view's geometry, its folds and the move, each as the C function is handed it"
@@ -607,6 +608,7 @@ impl Display {
         lines: i64,
         goal: Option<u64>,
         folds: &[Fold],
+        tab_width: TabWidth,
     ) -> Result<Moved, QueryError> {
         self.layout().lines_from(
             &text_ref(snapshot),
@@ -615,7 +617,11 @@ impl Display {
             position,
             lines,
             goal.map(|goal| goal as f32),
-            Around { blocks: &[], folds },
+            Around {
+                blocks: &[],
+                folds,
+                tab_width,
+            },
         )
     }
 
@@ -1050,13 +1056,14 @@ pub unsafe extern "C" fn editor_ffi_display_define(
 /// `height` tall, its content inset `across` and `down` points, its rows a
 /// further `top` points from its top and its text a further `gutter`
 /// points from its left (taken off at the display's scale;
-/// [`Display::rows`]), shows from `anchor`, with the blocks that
-/// `block_words` and `block_text` spell ([`decode_blocks`]) drawn between
-/// its rows and the folds that `fold_words` and `fold_text` spell
+/// [`Display::rows`]), its tabs reaching to `tab_width` columns (the
+/// view's; [`editor_layout::tabs`]), shows from `anchor`, with the blocks
+/// that `block_words` and `block_text` spell ([`decode_blocks`]) drawn
+/// between its rows and the folds that `fold_words` and `fold_text` spell
 /// ([`decode_folds`]) each one row: their count, then a start and a stop
 /// for each; or with [`DisplayStatus::BadPosition`], which also refuses
-/// block or fold words that spell none. A padding no `u32` holds is the
-/// largest.
+/// block or fold words that spell none and a `tab_width` of 0. A padding
+/// no `u32` holds is the largest.
 ///
 /// # Safety
 ///
@@ -1076,6 +1083,7 @@ pub unsafe extern "C" fn editor_ffi_display_rows(
     down: u64,
     top: u64,
     gutter: u64,
+    tab_width: u64,
     anchor: usize,
     block_words: *const u8,
     block_words_len: usize,
@@ -1089,6 +1097,8 @@ pub unsafe extern "C" fn editor_ffi_display_rows(
 ) {
     // SAFETY: the caller guarantees both handles are live.
     let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    // A tab width of 0 is a bad query.
+    let tab_width = TabWidth::new(crate::words::size(tab_width)).ok_or(QueryError::BadPosition);
     let padding = Padding {
         gutter: points(gutter),
         ..Padding::new(points(across), points(down), points(top))
@@ -1099,9 +1109,11 @@ pub unsafe extern "C" fn editor_ffi_display_rows(
     let raw = answered(
         blocks.and_then(|blocks| {
             let folds = folds?;
+            let tab_width = tab_width?;
             let around = Around {
                 blocks: &blocks,
                 folds: &folds,
+                tab_width,
             };
             display.rows(snapshot, width, height, padding, anchor, around)
         }),
@@ -1120,11 +1132,13 @@ pub unsafe extern "C" fn editor_ffi_display_rows(
 /// Fills `out` with where `position` of `snapshot` goes `lines` visual
 /// lines down (up when negative) in a view `width` pixels wide whose text
 /// is inset `across` points each side and a further `gutter` points from
-/// its left, aiming for `goal` when `goal_present`, with the folds that
-/// `fold_words` and `fold_text` spell ([`decode_folds`]) each one line:
-/// the position reached and the goal to pass on; or with
+/// its left, its tabs reaching to `tab_width` columns (the view's;
+/// [`editor_layout::tabs`]), aiming for `goal` when `goal_present`, with
+/// the folds that `fold_words` and `fold_text` spell ([`decode_folds`])
+/// each one line: the position reached and the goal to pass on; or with
 /// [`DisplayStatus::BadPosition`], which also refuses fold words that
-/// spell none. A move only wraps, so it takes no padding down.
+/// spell none and a `tab_width` of 0. A move only wraps, so it takes no
+/// padding down.
 ///
 /// # Safety
 ///
@@ -1136,6 +1150,7 @@ pub unsafe extern "C" fn editor_ffi_display_move(
     width: u64,
     across: u64,
     gutter: u64,
+    tab_width: u64,
     position: usize,
     lines: i64,
     goal_present: bool,
@@ -1148,6 +1163,8 @@ pub unsafe extern "C" fn editor_ffi_display_move(
 ) {
     // SAFETY: the caller guarantees both handles are live.
     let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    // A tab width of 0 is a bad query.
+    let tab_width = TabWidth::new(crate::words::size(tab_width)).ok_or(QueryError::BadPosition);
     let goal = goal_present.then_some(goal);
     let padding = Padding {
         gutter: points(gutter),
@@ -1157,7 +1174,9 @@ pub unsafe extern "C" fn editor_ffi_display_move(
     let folds = unsafe { folds_of(fold_words, fold_words_len, fold_text, fold_text_len) };
     let raw = answered(
         folds.and_then(|folds| {
-            display.lines_from(snapshot, width, padding, position, lines, goal, &folds)
+            display.lines_from(
+                snapshot, width, padding, position, lines, goal, &folds, tab_width?,
+            )
         }),
         |moved, writer| {
             writer.size(moved.position);
@@ -1170,15 +1189,17 @@ pub unsafe extern "C" fn editor_ffi_display_move(
 
 /// Fills `out` with where `position` of `snapshot` is drawn in a view
 /// `width` pixels wide and `height` tall, padded as for
-/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
-/// that `block_words` and `block_text` spell ([`decode_blocks`]) drawn
-/// between its rows and the folds that `fold_words` and `fold_text` spell
-/// ([`decode_folds`]) each one row ([`Display::spot`]): four words,
-/// whether the view shows it (1 or 0), then the x and the y of it from the
-/// view's top left, each the first pixel whose centre is at or past the
-/// edge (`first_pixel`), and its row's height, rounded up (all 0
-/// when it is not shown); or with [`DisplayStatus::BadPosition`], which
-/// also refuses block or fold words that spell none.
+/// [`editor_ffi_display_rows`], its tabs reaching to `tab_width` columns
+/// (the view's; [`editor_layout::tabs`]), that shows from `anchor`, with
+/// the blocks that `block_words` and `block_text` spell
+/// ([`decode_blocks`]) drawn between its rows and the folds that
+/// `fold_words` and `fold_text` spell ([`decode_folds`]) each one row
+/// ([`Display::spot`]): four words, whether the view shows it (1 or 0),
+/// then the x and the y of it from the view's top left, each the first
+/// pixel whose centre is at or past the edge (`first_pixel`), and its
+/// row's height, rounded up (all 0 when it is not shown); or with
+/// [`DisplayStatus::BadPosition`], which also refuses block or fold words
+/// that spell none and a `tab_width` of 0.
 ///
 /// # Safety
 ///
@@ -1193,6 +1214,7 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
     down: u64,
     top: u64,
     gutter: u64,
+    tab_width: u64,
     anchor: usize,
     position: usize,
     block_words: *const u8,
@@ -1207,6 +1229,8 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
 ) {
     // SAFETY: the caller guarantees both handles are live.
     let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    // A tab width of 0 is a bad query.
+    let tab_width = TabWidth::new(crate::words::size(tab_width)).ok_or(QueryError::BadPosition);
     let padding = Padding {
         gutter: points(gutter),
         ..Padding::new(points(across), points(down), points(top))
@@ -1217,9 +1241,11 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
     let raw = answered(
         blocks.and_then(|blocks| {
             let folds = folds?;
+            let tab_width = tab_width?;
             let around = Around {
                 blocks: &blocks,
                 folds: &folds,
+                tab_width,
             };
             display.spot(snapshot, width, height, padding, anchor, position, around)
         }),
@@ -1245,11 +1271,12 @@ pub unsafe extern "C" fn editor_ffi_display_spot(
 /// whole pixels from the view's top left, its padding included, each
 /// pixel hit at its centre (`centre`), of a view
 /// `width` pixels wide and `height` tall, padded as for
-/// [`editor_ffi_display_rows`], that shows from `anchor`, with the blocks
-/// and the folds as for [`editor_ffi_display_spot`]
+/// [`editor_ffi_display_rows`], its tabs reaching to `tab_width` columns
+/// (the view's; [`editor_layout::tabs`]), that shows from `anchor`, with
+/// the blocks and the folds as for [`editor_ffi_display_spot`]
 /// ([`Display::position_at`]): one word, the position; or with
 /// [`DisplayStatus::BadPosition`], which also refuses block or fold words
-/// that spell none.
+/// that spell none and a `tab_width` of 0.
 ///
 /// # Safety
 ///
@@ -1264,6 +1291,7 @@ pub unsafe extern "C" fn editor_ffi_display_hit(
     down: u64,
     top: u64,
     gutter: u64,
+    tab_width: u64,
     anchor: usize,
     x: u64,
     y: u64,
@@ -1279,6 +1307,8 @@ pub unsafe extern "C" fn editor_ffi_display_hit(
 ) {
     // SAFETY: the caller guarantees both handles are live.
     let (display, snapshot) = unsafe { (&*display, &*snapshot) };
+    // A tab width of 0 is a bad query.
+    let tab_width = TabWidth::new(crate::words::size(tab_width)).ok_or(QueryError::BadPosition);
     let padding = Padding {
         gutter: points(gutter),
         ..Padding::new(points(across), points(down), points(top))
@@ -1289,9 +1319,11 @@ pub unsafe extern "C" fn editor_ffi_display_hit(
     let raw = answered(
         blocks.and_then(|blocks| {
             let folds = folds?;
+            let tab_width = tab_width?;
             let around = Around {
                 blocks: &blocks,
                 folds: &folds,
+                tab_width,
             };
             display.position_at(snapshot, width, height, padding, anchor, x, y, around)
         }),

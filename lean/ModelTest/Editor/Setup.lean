@@ -931,6 +931,29 @@ def setupChecks : List Check :=
               refusal twice == some Config.Registrations.syntaxRefreshDelayTwice)
         | _, _ => pure false },
     { name :=
+        "a setup's default indent unit and tab width are collected each on its own, a setup that sets neither has neither, and one that sets either twice, or a tab width of 0, is refused with a message that says so"
+      run :=
+        let both : SetupM Unit := do
+          defaultIndentUnit .tab
+          defaultTabWidth 4
+        let unitTwice : SetupM Unit := do
+          defaultIndentUnit .tab
+          defaultIndentUnit (.spaces 2)
+        let widthTwice : SetupM Unit := do
+          defaultTabWidth 4
+          defaultTabWidth 8
+        match Config.Registrations.ofSetup both, Config.Registrations.ofSetup (defaultTabWidth 8),
+          Config.Registrations.ofSetup (command "x" (makes "1")) with
+        | .ok collected, .ok widthOnly, .ok plain =>
+          pure
+            (collected.indentation == { unit := some .tab, tabWidth := some 4 } &&
+              widthOnly.indentation == { tabWidth := some 8 } &&
+              plain.indentation == {} &&
+              refusal unitTwice == some Config.Registrations.defaultIndentUnitTwice &&
+              refusal widthTwice == some Config.Registrations.defaultTabWidthTwice &&
+              refusal (defaultTabWidth 0) == some Config.Registrations.defaultTabWidthZero)
+        | _, _, _ => pure false },
+    { name :=
         "a setup's key hint delay is collected as milliseconds, 0 or .never; a setup that sets none has none; one longer than a minute is refused with keyHintDelayTooLong, and one that sets it twice is refused with a message that says so"
       run :=
         let collected (setup : SetupM Unit) : Option (Option Completion.Keys.Delay) :=

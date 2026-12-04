@@ -24,7 +24,7 @@ one, through the operations of `Editor/Api.lean`, "Completion at point":
 | `at-point-complete` | Nothing | `completeAtPoint .key` |
 | `at-point-next` | `previewAtPoint .next` | `completeAtPoint .key` |
 | `at-point-previous` | `previewAtPoint .previous` | `completeAtPoint .key` |
-| `at-point-tab` | `previewAtPoint .next` | Runs `insert-tab` by name, then `retype`s a tab |
+| `at-point-tab` | `previewAtPoint .next` | Runs `insert-tab` by name, which `retype`s what it typed |
 | `at-point-backtab` | `previewAtPoint .previous` | Nothing |
 | `at-point-return` | `acceptAtPoint` when a candidate is chosen; otherwise `endAtPoint`, then as with none | Runs `insert-newline` by name, then `retype`s a line feed |
 | `at-point-quit` | `quitAtPoint` | Runs `keyboard-quit` by name |
@@ -106,12 +106,12 @@ def stepOrAsk (step : Candidates.Step) (call : Call) : EditorM Unit := do
     discard <| completeAtPoint .key
 
 /-- `at-point-tab`: moves the choice down, or with no session runs
-`insert-tab` and, when it ran, says it typed a tab. -/
+`insert-tab`, which says what it typed. -/
 def tab (call : Call) : EditorM Unit := do
   if ← opened call then
     discard <| previewAtPoint .next
-  else if ← runCommand "insert-tab" call then
-    retype call.target.window.id "\t"
+  else
+    discard <| runCommand "insert-tab" call
 
 /-- `at-point-backtab`: moves the choice up; nothing with no session. -/
 def backtab (call : Call) : EditorM Unit := do

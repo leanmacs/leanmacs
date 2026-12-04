@@ -250,10 +250,12 @@ from the next command.
     table chooses (`Language.forPath` over `Loop.Registered.languages`), or
     `none`; a file's open asks, for the language its buffer records
     (`packages/files/Files.lean`);
-  - a language's indent unit (`indentUnitOf`): the unit of the first entry
-    of that name in the table (config's entries first), or `none`; `=` and
-    the commands that open a line ask (`Target.indentUnit`,
-    `Editor/Api.lean`);
+  - a language's indentation (`indentationOf`): each setting of the first
+    entry of that name in the table (config's entries first), else config's
+    default (`Loop.Registered.indentation`), else the shipped default
+    (`Loop.Registered.indentationOf`); for no language, config's default
+    over the shipped one. `Target.indentation` asks, and lays the buffer's
+    own setting over the answer (`Editor/Api.lean`);
   - each grammar's tree (`languageTrees`): the grammars of the loop's
     table (`Loop.Registered.languages`, config's entries over the shipped
     ones), then the declared grammars (`Loop.Registered.grammars`), once
@@ -619,6 +621,9 @@ structure Loop.Registered where
   whole again, in milliseconds, as config set it (`syntaxRefreshDelay`,
   `Editor/Setup.lean`); `none` for the default. -/
   syntaxRefreshDelay : Option Nat := none
+  /-- Config's default indentation (`defaultIndentUnit`, `defaultTabWidth`,
+  `Editor/Setup.lean`), each setting `none` when config did not set it. -/
+  indentation : Language.Indentation.Override := {}
   /-- The language table, in precedence order (`Language.forPath`): config's
   entries, then the compiled ones it did not replace by name. -/
   languages : List Language := []
@@ -725,6 +730,24 @@ def Loop.Registered.languageTrees (registered : Loop.Registered) (state : Editor
       (fun kept name => if kept.contains name then kept else kept ++ [name]) []
   names.filterMap (registered.injectedTreeOf state)
 
+/-- The indentation of a buffer of `language`, or of no language, with no
+setting of its own: the table's first entry of that name over config's
+default over the shipped default (`Language.Indentation.resolve`). The loop
+answers `indentationOf` with it, and draws a buffer's tabs at its width with
+the buffer's own setting over it (`Editor/Loop.lean`). -/
+def Loop.Registered.indentationOf (registered : Loop.Registered) (language : Option String) :
+    Language.Indentation :=
+  let entry := language.bind fun name => registered.languages.find? (·.name == name)
+  Language.Indentation.resolve {} ((entry.map (·.override)).getD {}) registered.indentation
+
+/-- The indentation of `buffer`: its own setting (`Buffer.indentation`)
+over its language's (`indentationOf`, `Language.Indentation.Override.over`).
+Its tab width is what the loop draws its tabs at and asks the display with
+(`Loop.views`, `Loop.hitAt`). -/
+def Loop.Registered.indentationOfBuffer (registered : Loop.Registered) (buffer : Buffer) :
+    Language.Indentation :=
+  buffer.indentation.over (registered.indentationOf buffer.language)
+
 /-- The answer to `request`, a question to the registry or config, from what
 `registered` says ("Requests that name something registered", in the module
 docs), and, for the trees, the grammars' answers `state` recorded. -/
@@ -741,7 +764,7 @@ def Loop.Registered.answer (registered : Loop.Registered) (state : EditorState) 
   | .shellTimeLimit => registered.shellTimeLimit
   | .syntaxRefreshDelay => registered.syntaxRefreshDelay
   | .languageOf path => (Language.forPath registered.languages path).map (·.name)
-  | .indentUnitOf language => (registered.languages.find? (·.name == language)).map (·.indentUnit)
+  | .indentationOf language => registered.indentationOf language
   | .languageTrees => some (registered.languageTrees state)
   | .hasJob name => registered.jobs name
   | .categorySources category => registered.categorySources category

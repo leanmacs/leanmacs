@@ -252,7 +252,7 @@ Vim state. Each follows Vim 9.1 with its default options:
 | `<Backspace>` | `deleteBackward` | Deletes the cell before the bar (`previousCell`, so a carriage return and line feed, or a character of several bytes, goes whole). At a line's start it joins the line to the one above, and it deletes past where the insert began: Vim's `i_<BS>` under `backspace=indent,eol,start`. At the text's start it deletes nothing |
 | `C-w` | `deleteWordBackward` | Deletes the word before the bar and the blanks between it and the bar, from the later of the line's start and the start of the word before the bar (`previousWordStart .word`): a run of punctuation is a word, and blanks back to the line's start go when no word is before them on the line. At a line's start it deletes the line break, joining the line to the one above, as `<Backspace>` does there; at the text's start it deletes nothing. Vim's `i_CTRL-W` under `backspace=indent,eol,start`, as its `ins_bs` deletes with `BACKSPACE_WORD` |
 | `RET` | `newline` | Breaks the line at the bar with the buffer's own line ending, as `o` and `O` read it, and starts the new row at its indent level ("Indenting a new line", below): the blanks either side of the bar go, and the bar is after the indent. With nothing to add it inserts the line ending alone, as before indenting. With several ranges it breaks the line at each (`Target.insertLineBreak`), with no indent |
-| `TAB` | `insertTab` | Inserts a tab character: Vim's `noexpandtab` and `softtabstop=0` |
+| `TAB` | `insertTab` | Inserts the buffer's indent unit (`Target.indentation`, `Indent.tabInsertion`): with a tab unit a tab character, Vim's `noexpandtab`; with `.spaces n` the spaces from the bar's column to the next multiple of `n`, Vim's `expandtab` with `softtabstop` equal to `shiftwidth`. With several ranges each is padded from its own column, in one edit. It says what it typed at the primary range (`retype`), so `.` replays those spaces or that tab |
 | `<ArrowLeft>`, `<ArrowRight>`, `<ArrowUp>`, `<ArrowDown>` | `insertMove motions` with `left`, `right`, `up`, `down` | The move command by that motion, with no count. Left and right stop at the line's start and where its content ends, so neither wraps (`whichwrap=b,s`); up and down keep the wanted column across short lines |
 
 - **An arrow key that moves starts a new step of the history**, as Vim
@@ -661,10 +661,24 @@ def newline (call : Call) : EditorM Unit := do
   call.target.replaceEach before
       #[Indent.breakAt call.target.buffer.lineEnding.text indent head blanksBefore blanksAfter]
 
-/-- The command `TAB` runs in insert state, as it is called: a tab character
-is inserted at the bar. -/
-def insertTab (call : Call) : EditorM Unit :=
-  call.target.insertAtSelections "\t"
+/-- The command `TAB` runs in insert state, as it is called ("Editing keys",
+in the module docs): at the head of each range of the target's selection the
+buffer's indent unit is inserted, padded from that head's column
+(`Indent.tabInsertion`), as one transaction that carries the selection
+before and the cursors after; then what it inserted at the primary range is
+said to be typed (`retype`), so the last change's recording gets it. -/
+def insertTab (call : Call) : EditorM Unit := do
+  let indentation ← call.target.indentation
+  let before ← call.target.selection
+  let text := call.target.buffer.text
+  let edits ←
+    before.ranges.mapM fun range => do
+        let leading ← text.slice (← text.motion .lineStart range.head) range.head
+        return ((⟨range.head, range.head⟩ : Extent),
+            Indent.tabInsertion indentation.unit indentation.tabWidth leading)
+  call.target.replaceEach before edits
+  if let some (_, typed) := edits[before.primary]? then
+    retype call.target.window.id typed
 
 /-- The command an arrow key runs in insert state, as it is called ("Editing
 keys", in the module docs): the move command over `motions` by the motion

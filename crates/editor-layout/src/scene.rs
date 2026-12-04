@@ -134,6 +134,7 @@ use std::sync::Arc;
 use editor_text::{Patch, Revision, Selection, SelectionRange, Snapshot, Text};
 
 use crate::face::FaceDef;
+use crate::tabs::TabWidth;
 
 /// A size, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -693,6 +694,11 @@ pub struct View {
     pub folds: Vec<Fold>,
     /// Its wrap indents (module docs, "Wrap indents"); none by default.
     pub indents: Vec<WrapIndent>,
+    /// The columns a tab of its text reaches to ([`tabs`](crate::tabs)):
+    /// its buffer's, as Lean resolves it; [`DEFAULT_TAB_WIDTH`] by default.
+    ///
+    /// [`DEFAULT_TAB_WIDTH`]: crate::tabs::DEFAULT_TAB_WIDTH
+    pub tab_width: TabWidth,
 }
 
 /// A divider: a strip of the frame between two tiled views, filled in the

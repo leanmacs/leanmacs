@@ -268,6 +268,7 @@ fn the_rows_query_answers_the_frames_text_rows_with_blocks() {
                         Around {
                             blocks: &blocks,
                             folds: &[],
+                            ..Around::default()
                         },
                     )
                     .unwrap()
@@ -290,6 +291,7 @@ fn the_rows_query_answers_the_frames_text_rows_with_blocks() {
                             Around {
                                 blocks: &blocks,
                                 folds: &[],
+                                ..Around::default()
                             },
                         )
                         .unwrap();
@@ -326,7 +328,11 @@ fn a_spot_below_a_block_is_lower_by_the_blocks_rows() {
                 Padding::default(),
                 0,
                 7,
-                Around { blocks, folds: &[] },
+                Around {
+                    blocks,
+                    folds: &[],
+                    ..Around::default()
+                },
             )
             .unwrap()
             .unwrap()
@@ -393,6 +399,7 @@ fn a_block_in_a_taller_face_is_a_taller_row_and_the_queries_count_its_height() {
             Around {
                 blocks: &blocks,
                 folds: &[],
+                ..Around::default()
             },
         )
         .unwrap();
@@ -409,6 +416,7 @@ fn a_block_in_a_taller_face_is_a_taller_row_and_the_queries_count_its_height() {
                 Around {
                     blocks: &blocks,
                     folds: &[],
+                    ..Around::default()
                 },
             )
             .unwrap()

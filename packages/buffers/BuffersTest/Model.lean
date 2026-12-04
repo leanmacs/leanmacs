@@ -1,5 +1,6 @@
 import BuffersTest.Buffers
 import BuffersTest.Buffers.Compiled
+import BuffersTest.Buffers.Indentation
 import BuffersTest.Check
 
 /-!
@@ -23,6 +24,10 @@ and moved here with their sentences as they were.
   match, and with a prompt; the buffer list; closing a buffer, one with
   unsaved changes refused; the order buffers were last used in; the buffer
   source held to the completion source contract;
+- `indentationChecks`: `set-tab-width` and `set-indent-unit`
+  (`Buffers/Indentation.lean`) on the same driver: each argument form sets
+  the shown buffer's own setting and keeps the other, a bad one is said and
+  sets nothing, no other buffer changes, and with no argument each asks;
 - `buffersPackageChecks`: the `Package` value (`Buffers/Compiled.lean`)
   held to the contract of the interface library `buffers-api`
   (`BuffersApiTest.contractChecks`), and a check that the contract bites.
@@ -30,7 +35,8 @@ and moved here with their sentences as they were.
 
 /-- Every check of the test driver, in the order they run. -/
 def BuffersTest.checks : List BuffersTest.Check :=
-  BuffersTest.bufferCommandChecks ++ BuffersTest.buffersPackageChecks
+  BuffersTest.bufferCommandChecks ++ BuffersTest.indentationChecks ++
+    BuffersTest.buffersPackageChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

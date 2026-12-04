@@ -119,15 +119,25 @@ def languageMatchChecks : List Check :=
               [("boolean", some ⟨"syntax.constant"⟩), ("character", some ⟨"syntax.string"⟩),
                 ("namespace", some ⟨"syntax.module"⟩), ("variable", none)] &&
             Language.lean.patterns == [.extension "lean"] &&
-            Language.rust.indentUnit == .spaces 4 &&
-            Language.json.indentUnit == .spaces 2 &&
-            Language.markdown.indentUnit == .spaces 2 &&
-            Language.toml.indentUnit == .spaces 2 &&
-            Language.lean.indentUnit == .spaces 2) },
-    { name := "an entry that says no indent unit is indented by the default unit, four spaces"
+            Language.rust.indentUnit == some (.spaces 4) &&
+            Language.json.indentUnit == some (.spaces 2) &&
+            Language.markdown.indentUnit == some (.spaces 2) &&
+            Language.toml.indentUnit == some (.spaces 2) &&
+            Language.lean.indentUnit == some (.spaces 2) &&
+            Language.shipped.all (·.tabWidth == none)) },
+    { name :=
+        "an entry that says no indent unit or tab width leaves both to the next level, and its override carries what it says"
       run :=
         pure
-          (Language.IndentUnit.default == .spaces 4 &&
-            (testLanguage "plain" [.extension "txt"]).indentUnit == Language.IndentUnit.default) }]
+          ((testLanguage "plain" [.extension "txt"]).override == {} &&
+            { testLanguage "plain" [.extension "txt"] with
+                  indentUnit := some .tab, tabWidth := some 4 }.override ==
+              { unit := some .tab, tabWidth := some 4 }) },
+    { name := "an entry whose tab width is 0 is named by its problems; any other width is not"
+      run :=
+        pure
+          ({ testLanguage "plain" [.extension "txt"] with tabWidth := some 0 }.problems ==
+              ["its tab width is 0"] &&
+            { testLanguage "plain" [.extension "txt"] with tabWidth := some 1 }.problems.isEmpty) }]
 
 end ModelTest

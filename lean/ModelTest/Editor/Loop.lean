@@ -96,7 +96,7 @@ import ModelTest.Support.Switching
 # Model tests: `Editor/Loop.lean`
 
 The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
-`dispatchKeyChecks`, `dispatchRollbackChecks`, `dispatchInterruptChecks`,
+`dispatchKeyChecks`, `viewTabWidthChecks`, `dispatchRollbackChecks`, `dispatchInterruptChecks`,
 `dispatchSlowChecks`, `twoWindowChecks`, `dispatchStateChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
@@ -916,7 +916,35 @@ def commitChecks : List Check :=
             told.loop.input.2 == [(⟨0⟩, "zz")] && refused.loop.input.2 == [(⟨0⟩, "zz")] &&
               told.loop.state.retyped.isEmpty &&
               refused.loop.state.retyped.isEmpty &&
-              refused.loop.state.echo.startsWith "refusing: refused: " }]
+              refused.loop.state.echo.startsWith "refusing: refused: " },
+    { name :=
+        "with no session open the kit's at-point-tab runs insert-tab by name and tells the scheme only what insert-tab says it typed: two spaces, once, and no tab of its own"
+      run :=
+        pure <|
+          let handed : Loop.Keys (telling true) :=
+            {
+              command? := fun name =>
+                if name == "insert-tab" then
+                  some fun call => do
+                    call.target.insertAtSelections "  "
+                    retype call.target.window.id "  "
+                    return none
+                else
+                  match Test.AtPoint.package.registered.commands.find? (·.name == name) with
+                  | some { action := .call run, .. } =>
+                    some fun call => do
+                      run call
+                      return none
+                  | _ => none }
+          match
+            (Loop.Driver.over handed (fun _ => none) (EditorState.initial ⟨640, 480⟩)
+                editorModel).toOption with
+          | none => false
+          | some driver =>
+            let tabbed :=
+              (driver.stepped
+                  (driver.loop.invoke driver.handed { command := Test.AtPoint.tabName })).1
+            tabbed.loop.input.2 == [(⟨0⟩, "  ")] && tabbed.model.texts.contents == #["  "] }]
 
 /-- The pending keys each scene of a run showed; none of them when the run
 was refused. -/
@@ -1104,6 +1132,32 @@ def lastScene (keys : Loop.Keys TestScheme.scheme) (events : List Event)
   | some (_, scenes, model) =>
     scenes.back?.map fun scene => (scene.echo, scene.pending, scene.views.map (shownText model))
   | none => none
+
+/-- The tab width of each view of the last scene a run of `events`
+published, with `keys`, from `start`; none when the run was refused or
+published nothing. -/
+def tabWidthsShown (keys : Loop.Keys TestScheme.scheme) (events : List Event)
+    (start : TextM EditorState := EditorState.initial ⟨640, 480⟩) : Option (Array Nat) :=
+  match dispatched keys events start with
+  | some (_, scenes, _) => scenes.back?.map (·.views.map (·.tabWidth))
+  | none => none
+
+/-- The checks of the tab width the loop hands each view (`Loop.views`,
+`Loop.Registered.indentationOfBuffer`). -/
+def viewTabWidthChecks : List Check :=
+  [{  name :=
+        "a view is handed its buffer's tab width: the shipped 2 with nothing set, config's default over it, and the buffer's own setting over config's"
+      run :=
+        pure <|
+          let configured : Loop.Keys TestScheme.scheme :=
+            { registered := { indentation := { tabWidth := some 4 } } }
+          let own : TextM EditorState := do
+            let state ← holding "\tx" #[⟨0, 0⟩]
+            let some target := state.focusedTarget? | throw .noSuchText
+            return (state.setIndentation target.window.buffer { tabWidth := some 3 }).2
+          tabWidthsShown {} (presses "x") == some #[2] &&
+            tabWidthsShown configured (presses "x") == some #[4] &&
+            tabWidthsShown configured (presses "x") own == some #[3] }]
 
 /-- The checks of keys in the loop (`Editor/Loop.lean`), on the editor's
 models and the test scheme, with keymaps written here: which keys are
@@ -3994,9 +4048,11 @@ what the loop gives up after a command, a command that gives up, a command
 that breaks off, a command that has another run inside it, the scheme's
 notice of a closed view, undo from a command, what a command is told of
 its view, the key hints: what they list, when and where they are
-shown, and the pending keys' segment, a pointer press and a wheel. -/
+shown, and the pending keys' segment, a pointer press and a wheel, and the
+tab width each view is handed. -/
 def dispatchChecks : List Check :=
-  dispatchKeyChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++ dispatchSlowChecks ++
+  dispatchKeyChecks ++ viewTabWidthChecks ++ dispatchRollbackChecks ++ dispatchInterruptChecks ++
+    dispatchSlowChecks ++
     dispatchStateChecks ++
     twoWindowChecks ++
     dispatchGiveUpChecks ++
@@ -7194,7 +7250,10 @@ def atPointKeys : Loop.Keys switching :=
   let commands : List (String × Dispatched) :=
     editingDispatched ++
       [("insert-newline", ran fun call => call.target.insertLineBreak),
-        ("insert-tab", ran fun call => call.target.insertAtSelections "\t"),
+        ("insert-tab",
+          ran fun call => do
+            call.target.insertAtSelections "\t"
+            retype call.target.window.id "\t"),
         ("keyboard-quit", ran fun _ => pure ())]
   { maps := fun _ _ =>
       [Keymap.ofList

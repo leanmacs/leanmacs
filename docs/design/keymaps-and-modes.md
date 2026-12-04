@@ -1646,7 +1646,8 @@ for). Typed text is no edit, so the change alone would not hold it.
   command has run to its end the loop tells the scheme each as a committed
   text (`Loop.ranInto`), on both its states, so it is added as typed text
   is; a command that does not run to its end tells nothing. `RET` and
-  `TAB` say a line feed and a tab when they typed one, and a preview of
+  `TAB` say a line feed and what `TAB` inserted (a tab, or the spaces to
+  the next stop of the buffer's indent unit) when they typed it, and a preview of
   completion at point says backspaces for the region and the candidate's
   text, so `.` after `a h e C-n C-n RET <Escape>` inserts what that insert
   left, as Vim's redo buffer holds a completion ("Completion at point").
@@ -1865,7 +1866,12 @@ character widths are layout's, and Lean keeps no copy of layout.
 - **What the display is held to** (`lean/Editor/Display/Contract.lean`),
   on the model, the recorder and the real binding: a move of no lines that
   is given a goal goes to that x of its row; a width no machine word holds
-  wraps no line; and a tab reaches to the next multiple of eight cells.
+  wraps no line; and a tab reaches to the next multiple of the query's
+  tab width (eight cells for a query that names none, the library's
+  default; `j` and `k` ask at the buffer's, "Indentation and tab width").
+  The display is asked the buffer's tab width with every question
+  (`inLine`, `Scroll.Area.tabWidth`), so the column `j` keeps is the one
+  the view draws.
 - **What it costs.** Each `j` or `k` that asks takes a snapshot of the
   text round its questions and releases it, with the helper
   `Target.onArea` is built on (`TextId.withSnapshot`,
@@ -1900,9 +1906,10 @@ character widths are layout's, and Lean keeps no copy of layout.
 - **Set aside: a new display query by buffer line.** It states the
   question most directly, and the real binding would have to answer it.
   The existing query answers it.
-- **Set aside: the text port, with a tab stop passed in.** It needs a
-  table of widths and a tab stop in the text store and in Lean, and gives
-  layout two places that answer one question.
+- **Set aside: the text port, with a tab width passed in.** It needs a
+  table of widths and a tab width in the text store and in Lean, and gives
+  layout two places that answer one question; the display is handed the
+  buffer's tab width instead.
 - **Departures from Vim that remain**:
   - **A cursor on a tab counts at the tab's first column.** Vim counts it
     at the tab's last: `j` from the tab of `a⇥b` onto `0123456789` lands
@@ -1913,8 +1920,8 @@ character widths are layout's, and Lean keeps no copy of layout.
   - **An emoji is one cell on the display model**, and two columns in
     Vim.
   - **Over real layout**, not seen on the model: a tab after a wide
-    character stops at a multiple of 8 characters, not of 8 display
-    columns, and on a row longer than 4096 bytes the column is counted in
+    character stops at a multiple of the tab width in characters, not in
+    display columns, and on a row longer than 4096 bytes the column is counted in
     the segment.
   - Whether a cell is a grapheme cluster stays open
     ([text-and-display.md](text-and-display.md)).
@@ -2361,7 +2368,7 @@ options:
 | `<Backspace>` | `insert-delete-backward` | Deletes the character before the bar; a carriage return and line feed, or a character of several bytes, goes whole. At a line's start it joins the line to the one above, and it deletes past where the insert began: `i_<BS>` under `backspace=indent,eol,start`, Vim 9.1's default. At the text's start it deletes nothing |
 | `C-w` | `insert-delete-word-backward` | "Delete the word before the cursor" (`i_CTRL-W`): from the later of the line's start and the start of the word before the bar (`previousWordStart .word`) to the bar, so the blanks before the bar and the word before them go, as Vim's `ins_bs` with `BACKSPACE_WORD` does; a run of punctuation is a word; blanks back to the line's start go when no word is before them on the line. At a line's start it joins the line to the one above, as `<Backspace>` does there (`backspace=eol`); at the text's start it deletes nothing |
 | `RET` | `at-point-return`, which with no session runs `insert-newline` | Breaks the line at the bar with the buffer's own line ending, as `o` and `O` read it, and starts the new row at its indent level ("Indenting a new line", below): the blanks either side of the bar are replaced, so the row left keeps no trailing blanks and the rest starts at its level, and the bar goes after the indent. With no syntax tree or no indents query it inserts the line ending alone, as before indenting; a text not parsed yet gets the row's own indent. With several ranges it breaks the line at each (`Target.insertLineBreak`), with no indent |
-| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts a tab character: Vim's defaults `noexpandtab` and `softtabstop=0` |
+| `TAB` | `at-point-tab`, which with no session runs `insert-tab` | Inserts the buffer's indent unit (`Target.indentation`, `Indent.tabInsertion`): a tab character for a tab unit, Vim's `noexpandtab`; for `.spaces n` the spaces from the bar's column to the next multiple of `n`, Vim's `expandtab` with `softtabstop` equal to `shiftwidth`, a tab before the bar counted to the next multiple of the buffer's tab width. `insert-tab` says what it inserted (`retype`); `at-point-tab` adds nothing of its own |
 | `C-SPC`, `C-n`, `C-p` | `at-point-complete`, `at-point-next`, `at-point-previous` | Ask for completion at point ("Completion at point"); with a session open, `C-n` and `C-p` move its choice down and up |
 | `S-TAB` | `at-point-backtab` | With a session open, moves its choice up; nothing otherwise |
 | `C-g` | `at-point-quit` | Closes the session, leaving the region as it is; with none, runs `keyboard-quit` as `C-g` does in normal state |
@@ -2400,7 +2407,7 @@ options:
   their bindings, `Command.typed`: the backspace character and Vim's
   `CTRL-W` character U+0017 (`Vim.wordDeleteTyped`); `RET` and `TAB` by
   what their commands say they typed, `EditorState.retyped`: a line feed
-  and a tab, only when they typed one), and `.` runs them again, so it makes the session's
+  and the tab or spaces `TAB` inserted, only when they typed them), and `.` runs them again, so it makes the session's
   result: after `i x <BS> y <Esc>` it inserts `y`, a `<Backspace>` past
   where the insert began deletes there too, `C-w` deletes the word before
   the bar, and `RET` is replayed by `RET`'s command (`Evil.newline`), so it
@@ -2804,7 +2811,7 @@ rows of the same kinds than are listed here.
 | `j`, `2 j` | `hé\|llo⏎world`, `é\|bc⏎def⏎ghi` | `héllo⏎wo\|rld`, `ébc⏎def⏎g\|hi` (a character of two bytes before the cursor is one column) |
 | `k` | `abcdef⏎éö\|x` | `ab\|cdef⏎éöx` |
 | `j k`, `j j` | `hé\|llo⏎x⏎héllo`, `hé\|llo⏎x⏎world` | `hé\|llo⏎x⏎héllo`, `héllo⏎x⏎wo\|rld` (the kept column is not in bytes either) |
-| `j`, `k` | `a⇥\|b⏎0123456789`, `0123456789⏎a⇥\|b` | `a⇥b⏎01234567\|89`, `01234567\|89⏎a⇥b` (the display column after a tab, with a tab stop of 8) |
+| `j`, `k` | `a⇥\|b⏎0123456789`, `0123456789⏎a⇥\|b` | `a⇥b⏎01234567\|89`, `01234567\|89⏎a⇥b` (the display column after a tab, with the evil checks' tab width of 8, `EvilTest.evilIndentation`) |
 | `j`, `k` | `世\|b⏎0123456789`, `0123456789⏎世\|b` | `世b⏎01\|23456789`, `01\|23456789⏎世b` (a wide character is two columns) |
 | `j` | `0123\|456789⏎a⇥b`, `01\|23456789⏎a世b` | `0123456789⏎a\|⇥b`, `0123456789⏎a\|世b` (a column inside a tab or a wide character lands on it) |
 | `j j k k` | `a⇥\|b⏎xy⏎0123456789`, `a世\|b⏎x⏎0123456789` | each as it started |
@@ -3265,8 +3272,8 @@ library's Rust grammar):
   a blank row's becomes nothing, as Vim's `=` and rustfmt leave one; a row
   whose level is none, inside a multi-line string or block comment, keeps
   its own; a row already right is not touched. The unit is the buffer's
-  language's (`Target.indentUnit`, through `indentUnitOf`, "Languages and
-  the code mode").
+  indentation's (`Target.indentUnit`, through `indentationOf`,
+  "Indentation and tab width").
 - **One edit, one undo step.** Every row's edit is one transaction that
   carries the selection from before the command
   (`Target.replaceEachCarrying`), so one `u` gives back the text and the
@@ -3282,7 +3289,7 @@ library's Rust grammar):
   changed nothing, and is not the last change: a buffer with no syntax
   tree (`indent: this buffer has no syntax tree`), a tree that keeps no
   indents query (`indent: its language has no indents query`, JSON,
-  Markdown, TOML and Lean today), or a text whose last edit's tree is not delivered yet
+  Markdown and TOML today), or a text whose last edit's tree is not delivered yet
   (`indent: the syntax tree is not parsed yet`).
 - **A recorded departure**: Vim's own `=` reads `indentexpr` or `cindent`;
   ours reads the language's indents query, so its levels are the query's.
@@ -3435,8 +3442,8 @@ commands"):
   `shift-right` and `shift-left`): each row the stretch touches, as `=`
   takes them, gets one level of the buffer's indent unit more or less
   (`Target.indentUnit`, the unit `=` reads). The leading blanks' width in
-  columns, a tab going to the next multiple of 8 (Vim's default `tabstop`
-  and the display's tab stop), is rounded to a whole level and moved one
+  columns, a tab going to the next multiple of the buffer's tab width
+  (`Target.tabWidth`, the one the view draws it at), is rounded to a whole level and moved one
   level (`Evil.shiftedIndent`, evil's `evil-shift-round`), and written in
   the unit: spaces, or tabs for a tab unit, so a mixed indent is
   rewritten. A blank row is emptied. All the rows' edits are one edit, so
@@ -4854,7 +4861,8 @@ structure Language where
   name       : String                -- how a buffer records it, and how config overrides it
   patterns   : List Language.Pattern
   syntaxTree : Mode.SyntaxTree       -- a grammar and the overrides a mode takes
-  indentUnit : Language.IndentUnit := .spaces 4  -- spaces n, or tab
+  indentUnit : Option Language.IndentUnit := none  -- spaces n, or tab; none leaves it to config
+  tabWidth   : Option Nat := none                  -- columns a tab reaches to; none leaves it to config
 ```
 
 `Language.IndentUnit` is a module of its own,
@@ -5012,13 +5020,45 @@ otherwise be a cycle).
     languages fall back as `treeOf` says. The declared queries fill only
     the language's tree and an injected language's, not a mode's own tree
     that names the grammar.
-- **The indent unit is read by `=` and by the commands that open a
-  line** (`Target.indentUnit`): the unit of the buffer's language's entry,
-  which a command asks the loop for by name (`indentUnitOf`, answered from
-  the loop's table, config's entry first), or four spaces
-  (`Language.IndentUnit.default`) for a buffer with no language or one the
-  table has no entry of, which covers a mode with its own tree and an
-  indents query.
+- **Indentation and tab width.** A buffer has two settings
+  (`Language.Indentation`, `lean/Editor/Language/IndentUnit.lean`): its
+  indent unit, one level of indentation, spaces `n` or a tab; and its tab
+  width, the columns a tab character reaches to. Each is resolved on its
+  own (`Language.Indentation.resolve`), the first that sets it winning:
+  1. the buffer's own setting (`Buffer.indentation`), set by the commands
+     `set-tab-width` and `set-indent-unit` of the default package `buffers`
+     (`packages/buffers/Buffers/Indentation.lean`; `BufferId.setIndentation`),
+     which ask with a prompt when called with nothing and change no other
+     buffer;
+  2. the buffer's language's entry (`Language.indentUnit`,
+     `Language.tabWidth`), config's entry first;
+  3. config's default (`defaultIndentUnit`, `defaultTabWidth`,
+     `lean/Editor/Setup.lean`), each config-only and set at most once;
+  4. the shipped default, two spaces and a tab width of 2
+     (`Language.Indentation.shipped`): two spaces is what most of the
+     shipped languages' own style guides indent by, and a tab width equal
+     to the unit draws a tab the width of one level.
+  A command reads the result through `Target.indentation` (`indentationOf`
+  asks the loop for a language's, `Loop.Registered.indentationOf`); the
+  loop hands each view its buffer's tab width (`View.tabWidth`,
+  `Loop.Registered.indentationOfBuffer`), so the display draws a tab and
+  answers every question at it.
+  - The shipped languages that set four spaces are `rust` in the core's
+    table, and `yaml`, `java`, `swift`, `python`, `c` and `cpp` in the
+    `languages` package's; every other shipped entry sets two. None sets a
+    tab width, so a tab is drawn at config's or the shipped width.
+  - Insert state's `TAB` inserts the unit padded to the next stop: a tab
+    for a tab unit, and for `.spaces n` the spaces from the bar's column to
+    the next multiple of `n` (`Indent.tabInsertion`).
+  - `=`, `>`, `<` and the commands that open a line write the unit;
+    evil's shift and fill count a tab at the tab width.
+  - A tab width of 0 is refused wherever it is set: by config
+    (`problems`), by the command, and by the display (a view or a query of
+    width 0 is malformed).
+  - Not built: keeping a buffer's own setting across a restore, an ex form
+    (`:set ts=4 sw=2 et`), detecting the indentation of a file's contents
+    or `.editorconfig`, and a tab in a measured run or a block's text
+    drawn at a view's width (both at the library's 8).
 - Not built: setting a language on a buffer with no file by command;
   comment tokens; a formatter; indents queries for JSON, Markdown, TOML
   and Lean, whose buffers' `=` says there is none.
