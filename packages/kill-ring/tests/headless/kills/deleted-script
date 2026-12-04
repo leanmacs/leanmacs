@@ -1,0 +1,32 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `deleted-expected`.
+
+reload
+settle
+
+# Two lines are typed, and `d d` deletes the second, `gone`, which evil
+# puts on the kill ring. `o` opens a line, `xy` is typed, and `C-k` from
+# its start kills `xy`, the newest entry.
+key i KeyI -
+commit keep
+key <Enter> Enter -
+commit gone
+key <Escape> Escape -
+key d KeyD -
+key d KeyD -
+key o KeyO -
+commit xy
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+run kills-shown
+scene
+
+# `C-y` inserts `xy`, and `M-y` replaces it with the deleted line, so Vim's
+# deletions are reachable from `M-y`.
+key y KeyY control
+scene
+key y KeyY alt
+scene

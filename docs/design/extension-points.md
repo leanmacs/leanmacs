@@ -714,7 +714,8 @@ and it is not routed through an extension point.**
   phase 4 built `kill-ring-api` (`KillRingApi.killLineName`,
   `killRegionName`, `killRingSaveName`, and `kills`, the names that count
   as a kill for appending), whose `kill-line` evil's insert state binds
-  `C-k` to, with a fake and a contract check the default package
+  `C-k` to, and its phase 5 added `yankName` and `yankPopName`, which
+  insert state's `C-y` and `M-y` run, with a fake and a contract check the default package
   `kill-ring` runs ([packages.md](packages.md), "The interface packages
   `ex-api`, …"). The magit porcelain's phase 3 built `transient-api`
   (`packages/transient-api/`): it declares the point

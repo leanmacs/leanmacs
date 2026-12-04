@@ -111,9 +111,9 @@ path = "../ex-api"
 name = "buffers-api"
 path = "../buffers-api"
 
-# The interface package of the kill commands: the name `kill-line`, which
-# insert state's `C-k` runs, and its fake, which this package's tests
-# check the binding against.
+# The interface package of the kill commands: the names `kill-line`,
+# `yank` and `yank-pop`, which insert state's `C-k`, `C-y` and `M-y` run,
+# and its fake, which this package's tests check the bindings against.
 [[require]]
 name = "kill-ring-api"
 path = "../kill-ring-api"

@@ -289,7 +289,7 @@ def vimDefaultChecks : List Check :=
             fun table =>
             !table.isEmpty && (Vim.Default.keymap table).bindings.length == table.length },
     { name :=
-        "each of the default keys C-d C-u C-f C-b C-e C-y runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command; and in the minibuffer's state C-d C-f C-b C-e C-y run none and C-u runs the minibuffer's command that deletes to the input's start"
+        "each of the default keys C-d C-u C-f C-b C-e C-y runs a command of its own that changes no text and enters no state, in the initial state and, the same command, in each visual state, which the view stays in; a count typed before one is that command's count; after an operator's key each yields nothing and drops the operator; in the state i enters none runs a command but C-y, which runs yank; and in the minibuffer's state C-d C-f C-b C-e C-y run none and C-u runs the minibuffer's command that deletes to the input's start"
       run :=
         let scrollKeys := ["C-d", "C-u", "C-f", "C-b", "C-e", "C-y"]
         let told : Vim.State := Vim.Default.scheme.openMinibuffer ⟨5⟩ Vim.Default.scheme.init
@@ -312,7 +312,11 @@ def vimDefaultChecks : List Check :=
                 (vimDefault s!"d {text}").2.getLast? == some .nothing &&
                 vimDefaultEdit s!"d {text} w" == vimDefaultEdit "w" &&
                 (vimDefaultEdit "w").isSome &&
-                runsNone (vimDefault s!"i {text}").2 &&
+                (if text == "C-y" then
+                  match (vimDefault s!"i {text}").2.getLast? with
+                  | some (.edit (.run command _ _)) => command.name == KillRingApi.yankName
+                  | _ => false
+                else runsNone (vimDefault s!"i {text}").2) &&
                 let inMinibuffer :=
                   (vimParsedFrom told text (view := ⟨5⟩) (states := Vim.Default.states)).2
                 if text == "C-u" then
@@ -416,6 +420,25 @@ def vimDefaultChecks : List Check :=
         pure
           ((vimDefault "c w x C-k y").1.inserted == some "y" &&
             (vimDefault "c w x C-k").1.inserted == some "x") },
+    { name :=
+        "insert state binds C-y to yank and M-y to yank-pop, kill-ring-api's names, each changing no text for the grammar, entering no state and restarting the last change as i once something is typed after it"
+      run :=
+        pure <|
+          [("C-y", KillRingApi.yankName), ("M-y", KillRingApi.yankPopName)].all fun (key, name) =>
+            ((vimDefaultCommand s!"i {key}").any fun command =>
+                command.name == name && !command.changes && command.enters.isNone &&
+                  command.typed.isNone &&
+                  command.restarts == some "insert") &&
+              Vim.Default.insertCommands.any fun
+                | (text, .command command) => text == key && command.name == name
+                | _ => false },
+    { name :=
+        "C-y and M-y in a session keep, for a repeat, what was typed after them, as C-k does: c w x C-y y keeps y, and c w x C-y keeps x, and the same for M-y"
+      run :=
+        pure <|
+          ["C-y", "M-y"].all fun key =>
+            (vimDefault s!"c w x {key} y").1.inserted == some "y" &&
+              (vimDefault s!"c w x {key}").1.inserted == some "x" },
     { name :=
         "every command a key of insert state's table or of the minibuffer's state's table runs is registered under its name by evil's commands, the minibuffer's, completion at point's or the kill commands' fake"
       run :=

@@ -1,0 +1,22 @@
+reload 1: installed, 1 files, 1 commands
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: d KeyD -
+key arrived: d KeyD -
+key arrived: o KeyO -
+key arrived: <ArrowLeft> ArrowLeft -
+key arrived: <ArrowLeft> ArrowLeft -
+key arrived: k KeyK control
+run kills-shown: ok
+scene 0x0, focused 0, echo "kill-ring.kill \"xy\" | evil.delete \"gone\\n\"", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "keep\n", scroll 0, selections 5..5, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:1" +4, mode-line.secondary "All" +4
+key arrived: y KeyY control
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "keep\nxy", scroll 0, selections 7..7, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:3" +4, mode-line.secondary "Bot" +4
+key arrived: y KeyY alt
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "keep\ngone\n", scroll 0, selections 10..10, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "3:1" +4, mode-line.secondary "Bot" +4

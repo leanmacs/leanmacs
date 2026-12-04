@@ -1,7 +1,8 @@
 # The interface package of the kill commands: the names of the commands
 # that kill and save text on the kill ring, after Emacs's `kill-line`,
-# `kill-region` and `kill-ring-save`, which the Vim scheme's insert state
-# binds `C-k` of (docs/design/extension-points.md, "Three layers";
+# `kill-region` and `kill-ring-save`, and that read it back, `yank` and
+# `yank-pop`, which the Vim scheme's insert state binds `C-k`, `C-y` and
+# `M-y` of (docs/design/extension-points.md, "Three layers";
 # docs/design/packages.md; docs/design/keymaps-and-modes.md, "Registers").
 # It declares the keyword `editor-interface`, so a package may import its
 # modules, and the three-layer rule (.agents/rules/structure.md) holds an

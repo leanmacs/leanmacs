@@ -26,8 +26,14 @@ there, as for a scheme without states. A visual state's report is handed
 in by the driver's own commands (`killDriver`'s `report`), as
 `EvilTest/Evil/Clipboard.lean`'s `t-paste` overrides it, and `t-over`
 selects a range and runs `kill-region` or `kill-ring-save` in the same
-command, so the command before it is still the last command. The test
-driver's root, `KillRingTest/Model.lean`, runs them.
+command, so the command before it is still the last command.
+
+`yankChecks` are the checks of `yank` and `yank-pop` on the same driver,
+which binds `C-y` and `M-y` as evil's insert state does. `t-yank-popped`
+runs a yank and its pops in one command, so the loop sets no undo boundary
+between them, standing in for an insert session; `t-push`, `t-push-lines`
+and `t-type-at` set up an entry or an edit that no key of the driver
+makes. The test driver's root, `KillRingTest/Model.lean`, runs them.
 -/
 
 namespace KillRingTest
@@ -69,17 +75,55 @@ def over (report : Option InputScheme.Report) : Dispatched := fun call => do
     KillCommands.killRingSave call
   return none
 
+/-- The command `t-yank-popped n`: runs `yank` and then `yank-pop`'s steps
+after its check of the last command (`KillCommands.popYanked`) `n` times,
+all in one command, so the loop sets no boundary between them, as in an
+insert session. -/
+def yankPopped : Dispatched := fun call => do
+  let [.nat times] := call.arguments | throw .badRange
+  let call := { call with arguments := [] }
+  KillCommands.yank call
+  for _ in [0:times] do
+    KillCommands.popYanked call
+  return none
+
+/-- The command `t-push text`, or `t-push-lines text` when `linewise`:
+pushes `text` on the kill ring, labelled `t`. -/
+def pushed (linewise : Bool) : Dispatched := fun call => do
+  let [.str text] := call.arguments | throw .badRange
+  pushKill { text, linewise, made := "t" }
+  return none
+
+/-- The command `t-type-at offset text`: inserts `text` at the byte offset
+`offset`, an edit of the text that is no yank. -/
+def typedAt : Dispatched := fun call => do
+  let [.nat offset, .str text] := call.arguments | throw .badRange
+  call.target.replaceExtents (← call.target.selection) #[⟨offset, offset⟩] text
+  return none
+
 /-- A driver of the test scheme over `fixture` (`editingDriver`), with
-`C-k` bound to `kill-line`, the three kill commands under their names,
-`kill-region` and `kill-ring-save` called with `report` when one is given,
-and `t-over` (`over`). -/
+`C-k` bound to `kill-line`, `C-y` to `yank` and `M-y` to `yank-pop`, the
+five commands under their names, `kill-region` and `kill-ring-save`
+called with `report` when one is given, `t-over` (`over`),
+`t-yank-popped` (`yankPopped`), `t-push` and `t-push-lines` (`pushed`)
+and `t-type-at` (`typedAt`). -/
 def killDriver (fixture : String) (report : Option InputScheme.Report := none) :
     Option TestDriver :=
-  editingDriver fixture [("C-k", { command := KillRingApi.killLineName })]
+  editingDriver fixture
+    [("C-k", { command := KillRingApi.killLineName }), ("C-y", { command := KillRingApi.yankName }),
+      ("M-y", { command := KillRingApi.yankPopName })]
     [(KillRingApi.killLineName, called KillCommands.killLine none),
       (KillRingApi.killRegionName, called KillCommands.killRegion report),
       (KillRingApi.killRingSaveName, called KillCommands.killRingSave report),
-      ("t-over", over report)]
+      (KillRingApi.yankName, called KillCommands.yank none),
+      (KillRingApi.yankPopName, called KillCommands.yankPop none), ("t-over", over report),
+      ("t-yank-popped", yankPopped), ("t-push", pushed false), ("t-push-lines", pushed true),
+      ("t-type-at", typedAt)]
+
+/-- `driver` with `invocation` as its state's last command, as a job's
+delivery, which sets none, leaves the one before it. -/
+def lastCommandSet (driver : TestDriver) (invocation : Invocation) : TestDriver :=
+  { driver with loop := { driver.loop with state := driver.loop.state.setLastCommand invocation } }
 
 /-- `driver` with its buffers' line ending a carriage return and line feed
 (`Buffer.lineEnding`). -/
@@ -268,5 +312,121 @@ def killRingChecks : List Check :=
         pure <|
           (keyed "ab|cd\nef" "C-k C-z").any fun driver =>
             shownOf driver == "ab|cd\nef" && texts driver == #["cd"] }]
+
+/-- Three lines killed one at a time, a move between each, so none
+appends: the ring is `cc`, `bb`, `aa`, newest first, and the bar is at the
+end of the text left, two empty lines. -/
+def threeKills : String :=
+  "C-k <ArrowDown> C-k <ArrowDown> C-k"
+
+/-- `killDriver "|aa\nbb\ncc"` fed `threeKills` and then `keys`. -/
+def afterThree (keys : String) : Option TestDriver :=
+  keyed "|aa\nbb\ncc" s!"{threeKills} {keys}"
+
+/-- The checks of `yank` and `yank-pop` (`KillRing.lean`). -/
+def yankChecks : List Check :=
+  [{  name :=
+        "C-k in the middle of a line, then C-y, puts the killed text back at the bar with the bar after it, and pushes nothing"
+      run :=
+        pure <|
+          (keyed "ab|cd\nef" "C-k C-y").any fun driver =>
+            shownOf driver == "abcd|\nef" && entries driver == #[killed "cd"] },
+    { name :=
+        "C-k C-k at the start of a line, then C-y, puts the line and its line break back as one text"
+      run :=
+        pure <|
+          (keyed "ab\n|cd\nef" "C-k C-k C-y").any fun driver =>
+            shownOf driver == "ab\ncd\n|ef" && entries driver == #[killed "cd\n"] },
+    { name :=
+        "after three kills, C-y inserts the newest, M-y replaces it with the second, and a second M-y with the oldest, the bar after it"
+      run :=
+        pure <|
+          (afterThree "C-y").any (fun driver => shownOf driver == "\n\ncc|") &&
+            (afterThree "C-y M-y").any (fun driver => shownOf driver == "\n\nbb|") &&
+            (afterThree "C-y M-y M-y").any fun driver =>
+              shownOf driver == "\n\naa|" && texts driver == #["cc", "bb", "aa"] },
+    { name :=
+        "M-y at the oldest entry wraps to the newest: C-y and three M-y insert the newest again with yanking reading it, and a fourth M-y the second"
+      run :=
+        pure <|
+          (afterThree "C-y M-y M-y M-y").any
+              (fun driver => shownOf driver == "\n\ncc|" && driver.loop.state.kills.yank == 0) &&
+            (afterThree "C-y M-y M-y M-y M-y").any fun driver =>
+              shownOf driver == "\n\nbb|" && driver.loop.state.kills.yank == 1 },
+    { name :=
+        "M-y after a typed character gives up with previous command was not a yank, leaving the text, the ring and the last command as they were; so does M-y as the first key"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k x").any
+              (fun before =>
+                let after := keysFed before "M-y"
+                shownOf after == shownOf before &&
+                  after.loop.state.kills == before.loop.state.kills &&
+                  after.loop.state.lastCommand == before.loop.state.lastCommand &&
+                  echoOf after == some "yank-pop: previous command was not a yank") &&
+            (keyed "ab|cd" "M-y").any fun driver =>
+              shownOf driver == "ab|cd" && driver.loop.state.lastCommand == none &&
+                echoOf driver == some "yank-pop: previous command was not a yank" },
+    { name := "M-y after C-y and then a move gives up with previous command was not a yank"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k C-y <ArrowLeft> M-y").any fun driver =>
+            shownOf driver == "abc|d" && driver.loop.state.kills.yank == 0 &&
+              echoOf driver == some "yank-pop: previous command was not a yank" },
+    { name :=
+        "C-y on an empty ring gives up with kill ring is empty, leaving the text and the last command as they were"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-y").any fun driver =>
+            shownOf driver == "ab|cd" && driver.loop.state.lastCommand == none &&
+              echoOf driver == some "yank: kill ring is empty" },
+    { name := "C-y inserts a line-wise entry as its text at the bar, with the bar after it"
+      run :=
+        pure <|
+          (killDriver "ab|cd").any fun driver =>
+            let after := keysFed (ran driver "t-push-lines" [.str "gone\n"]) "C-y"
+            shownOf after == "abgone\n|cd" },
+    { name :=
+        "C-y after C-y M-y M-y, with no kill since, inserts the entry yanking was left at; a C-k then resets it, so C-y inserts that kill"
+      run :=
+        pure <|
+          (afterThree "C-y M-y M-y <ArrowLeft> C-y").any
+              (fun driver => shownOf driver == "\n\naaa|a") &&
+            (afterThree "C-y M-y M-y <Home> C-k C-y").any fun driver =>
+              shownOf driver == "\n\naa|" && texts driver == #["aa", "cc", "bb", "aa"] &&
+                driver.loop.state.kills.yank == 0 },
+    { name := "C-k right after C-y pushes a new entry: a yank is no kill"
+      run :=
+        pure <|
+          (keyed "ab|cd\nef" "C-k C-y C-k").any fun driver =>
+            shownOf driver == "abcd|ef" && texts driver == #["\n", "cd"] },
+    { name :=
+        "each yank-pop is its own undo step: after a yank and two pops in one command, one C-z puts back the second entry and another the newest; after C-y M-y, one C-z puts back the newest"
+      run :=
+        pure <|
+          (afterThree "").any
+              (fun driver =>
+                let popped := ran driver "t-yank-popped" [.nat 2]
+                let once := keysFed popped "C-z"
+                shownOf popped == "\n\naa|" && driverText once == some "\n\nbb" &&
+                  driverText (keysFed once "C-z") == some "\n\ncc") &&
+            (afterThree "C-y M-y C-z").any fun driver => driverText driver == some "\n\ncc" },
+    { name :=
+        "M-y after the text changed since the yank, with the yank still the last command as after a job's edit, gives up with the yanked text has changed since the yank and leaves the text as the edit did"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k C-y").any fun driver =>
+            let edited :=
+              lastCommandSet (ran driver "t-type-at" [.nat 0, .str "z"])
+                { command := KillRingApi.yankName }
+            let after := keysFed edited "M-y"
+            driverText after == some "zabcd" &&
+              echoOf after == some "yank-pop: the yanked text has changed since the yank" },
+    { name := "C-y of an empty entry inserts nothing, and M-y then puts the next entry at the bar"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k").any fun driver =>
+            let yanked := keysFed (ran driver "t-push" [.str ""]) "C-y"
+            shownOf yanked == "ab|" && shownOf (keysFed yanked "M-y") == "abcd|" }]
 
 end KillRingTest

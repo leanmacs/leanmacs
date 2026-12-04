@@ -1322,6 +1322,30 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     that state on a collapsed selection, and `kill-ring-save` leaves it in
     that state with the selection unchanged. None writes the clipboard
     yet.
+  - **`yank` and `yank-pop` read it back** (the same package, under
+    `kill-ring-api`'s names, which are no kills; evil's insert state binds
+    `C-y` and `M-y`). `yank` inserts the entry yanking reads
+    (`KillRing.yanked?`, Emacs's `(current-kill 0)`) at the head of the
+    primary range, the bar after it, and moves nothing; a push or an
+    extension sets yanking back to the newest entry, so after `C-y M-y`
+    and no kill a `C-y` inserts the entry the pop left it at. Each records
+    where its text is as a value the package keeps on the buffer
+    (`kill-ring-yanked`, `KillCommands.Yanked`: the view, the text's
+    revision after the edit and the range), its own data, rolled back with
+    a command that does not run to its end. `yank-pop` runs only when the
+    last command is `yank` or `yank-pop`, and otherwise gives up with
+    `previous command was not a yank`, changing nothing; it uses the record
+    only when it is the call's view's and of the text as it is now, and
+    otherwise gives up with `the yanked text has changed since the yank`
+    (a job's edit between the two, which sets no last command, is the
+    case). It moves yanking one entry older (`rotateKills 1`), wrapping
+    from the oldest to the newest, and replaces the range with that entry
+    between two undo boundaries, so each `M-y` is an undo step of its own
+    and one undo puts back the entry before. On an empty ring `yank` gives
+    up with `kill ring is empty`. A line-wise entry is inserted as its
+    text at the bar, as Emacs inserts any text. The departures (no prefix
+    argument, no following an edit between yank and pop, only the primary
+    range) are in the module docs of `packages/kill-ring/KillRing.lean`.
   - **The loop records the last command that ran to its end**
     (`EditorState.lastCommand`, its name and arguments; `Loop.run`), which
     yank-pop and appending kills read to know what ran just before. A
@@ -2473,11 +2497,13 @@ options:
 | `<ArrowUp>` | `insert-up` | A line up, at the wanted column, clamped to a shorter line and kept through it; nothing on the first line |
 | `<ArrowDown>` | `insert-down` | A line down, the same; nothing on the last line |
 | `C-k` | `kill-line` (the default package `kill-ring`, by `kill-ring-api`'s name) | Emacs's `kill-line`, not Vim's (whose `i_CTRL-K` enters a digraph, not built): kills from the bar to the line's end, or, with only blanks left there, the blanks and the line break, a CRLF whole; at the text's end it gives up with `end of buffer`. Two in a row leave one ring entry, the line then its break ("Registers"). It restarts the last change as `i`, as the arrow keys do: a kill of the text after the bar cannot be replayed as typed text. Only the primary cursor's line is killed |
+| `C-y` | `yank` (the default package `kill-ring`, by `kill-ring-api`'s name) | Emacs's `yank`, not Vim's (whose `i_CTRL-Y` copies the character above the cursor, not built): inserts the kill ring's entry yanking reads at the bar, the bar after it; on an empty ring it gives up with `kill ring is empty` ("Registers"). It restarts the last change as `i`, as `C-k` does: text a later `M-y` may replace would be replayed wrong. It joins the session's undo step |
+| `M-y` | `yank-pop` (the same) | Emacs's `yank-pop`: directly after `C-y` or `M-y`, replaces the text just inserted with the entry one older, wrapping from the oldest to the newest, as an undo step of its own; after any other command it changes nothing and says `previous command was not a yank`. It restarts the last change as `i` |
 
 - **Built: `<Backspace>`, `C-w`, `RET`, `TAB`, `<ArrowLeft>`,
   `<ArrowRight>`, `<ArrowUp>` and `<ArrowDown>` in insert state**, and
   completion at point's `C-SPC`, `C-n`, `C-p`, `S-TAB` and `C-g`, and the
-  kill commands' `C-k`. With no
+  kill commands' `C-k`, `C-y` and `M-y`. With no
   session `RET` and `TAB` do what they did: their commands run
   `insert-newline` and `insert-tab` by name, so config's commands of those
   names stay reachable from them, and say what they typed (`retype`).
@@ -2486,7 +2512,9 @@ options:
   Settings › Keyboard › Keyboard Shortcuts › Input Sources. `C-n` and `C-p`
   ask too, and always reach the editor.
 - **An arrow key that moves starts a new undo step** ("Insert sessions");
-  the other four join the session's step.
+  the other four join the session's step. So do `C-k` and `C-y`; each
+  `M-y` is an undo step of its own, between two boundaries, so one undo
+  after several puts back the entry before.
 - **`C-w` is the shipped default, and a config can shadow it.** A config
   that binds the window commands under `C-w` with `bindKey` makes `C-w` a
   prefix in insert state, which shadows the word delete ("Which keymaps a
@@ -3897,7 +3925,8 @@ which need not be the focused window, and the focus stays.
 `C-e` and `C-y` share it: the same command with the count for its rows.
 
 Not built: `z^` and `z+`; `zh`, `zl` and horizontal wheel scrolling;
-`C-e` and `C-y` in insert state (Vim's copy from the line below and above); smooth scrolling, which would need an
+`C-e` in insert state (Vim's copy from the line below; insert state's
+`C-y` is Emacs's `yank`, "Insert state"); smooth scrolling, which would need an
 anchor finer than a row; `scrolljump` and `sidescroll`.
 
 ### Fold keys as built
@@ -4505,7 +4534,7 @@ Which names have something behind them:
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left, `g q` format, `g w` format-keep, `!` filter (changes no text); `q` after `g q` is `formatOperators`' (pending keymaps only) |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char, `C-a` increment-number, `C-x` decrement-number (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
-| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up and `C-k` kill-line, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up, `C-k` kill-line, `C-y` yank and `M-y` yank-pop, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `replaceCommands` | `<Backspace>` replace-delete-backward (enters no state; adds the backspace character to the recording, as insert state's does). Replace state walks `insertCommands` after it, so every other key is insert state's |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |

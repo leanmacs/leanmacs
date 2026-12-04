@@ -7,9 +7,11 @@ import KillRingApi
 
 Emacs's kill commands as commands of any scheme, over the core's kill ring
 (`Editor/KillRing.lean`; `Editor/Api.lean`, "The kill ring"): `kill-line`,
-`kill-region` and `kill-ring-save`, under the names the interface package
-`kill-ring-api` declares (`KillRingApi.names`). Evil's insert state binds
-`C-k` to `kill-line`; the other two are run by name.
+`kill-region` and `kill-ring-save`, which put text on the ring, and
+`yank` and `yank-pop`, which read it back, under the names the interface
+package `kill-ring-api` declares (`KillRingApi.names`). Evil's insert state
+binds `C-k` to `kill-line`, `C-y` to `yank` and `M-y` to `yank-pop`;
+`kill-region` and `kill-ring-save` are run by name.
 
 ## Pushing and appending
 
@@ -71,6 +73,74 @@ text store covers that shape (`TextId.extents`).
   region's start. **`kill-ring-save` changes neither the text nor the
   selection.**
 
+## Where a yank's text is
+
+`yank-pop` replaces the text the yank before it inserted, so `yank` and
+each `yank-pop` record where that text is.
+
+- **The record is a value the package keeps on the buffer**, under
+  `yankedLocal` (`kill-ring-yanked`; `BufferId.setValue`), as evil keeps
+  what a replace session overwrote: a `Yanked`, the view the command ran
+  in, the text's revision after its edit, and the offsets the inserted text
+  spans then. It is the package's own data, which only this package reads,
+  and editor state, so a command that gives up or is interrupted takes it
+  back with the rest. Neither the core's state nor the last command's
+  arguments hold it: what yank-pop needs is its caller's
+  (`Editor/KillRing.lean`), and the loop alone writes the last command.
+- **A record that is not current is not used.** `yank-pop` reads it only
+  when its view is the call's and its revision is the text's now;
+  otherwise it gives up with `the yanked text has changed since the yank`
+  (`lostYank`) and changes nothing. A job's edit between `C-y` and `M-y`
+  leaves the yank the last command, since a job's delivery sets none, but
+  changes the revision; so does an edit an earlier session left. The
+  record is not carried through such an edit.
+
+## `yank`
+
+- **It inserts the entry yanking reads** (`KillRing.yanked?`, Emacs's
+  `(current-kill 0)`) at the head of the primary range, in one transaction
+  that leaves a bar after it, Emacs's point after a yank, and records
+  where it went. It does not move where yanking reads, so a `C-y` after
+  `C-y M-y M-y` and no kill inserts the entry the pops left it at; a kill
+  sets it back to the newest (the core's `push` and `extend`). It pushes
+  nothing, and it is no kill (`KillRingApi.kills`), so a kill right after
+  it pushes a new entry.
+- **On an empty ring** it gives up with `kill ring is empty`
+  (`emptyRing`): no edit and no record.
+- **An empty entry** makes no edit, and is still recorded, as an empty
+  range, so `M-y` after it works.
+- **A line-wise entry is inserted as its text**, at the bar, its line
+  ending included, as Emacs inserts any text; putting it on a line of its
+  own is Vim's `p`, not this.
+- **It sets no undo boundary**: outside an insert session the loop's
+  makes it one step, and inside one it is part of the session's step, as
+  `C-k` is.
+
+## `yank-pop`
+
+1. **It runs only directly after a yank**: when the last command
+   (`EditorState.lastCommand`) is `yank` or `yank-pop` (`yanks`). After
+   any other it gives up with `previous command was not a yank`
+   (`notAfterYank`), so the text, where yanking reads and the last command
+   stay as they were.
+2. **It reads the record**, and gives up with `lostYank` when there is none
+   current ("Where a yank's text is").
+3. **It moves yanking one entry older** (`rotateKills 1`), wrapping from
+   the oldest to the newest (the core's `KillRing.rotate`).
+4. **It replaces the recorded range with that entry, as an undo step of
+   its own**: a boundary in the buffer's history (`BufferId.closeGroup`)
+   before the edit, which ends the step that holds the yank or the pop
+   before, and one after it, which keeps text typed later in an insert
+   session out of it. So after any number of `M-y`, one undo puts back
+   the entry before. In an insert session that splits the session's step,
+   as an arrow key does; outside one the loop's own boundary makes the
+   same steps. The steps that can give up all come before the first
+   boundary, so a refusal leaves the history as it was.
+5. **It records the new range**, from the same start, and leaves the bar
+   after it.
+
+`popYanked` is steps 2 to 5, which `yank-pop` runs after its check.
+
 ## Departures from Emacs
 
 - Only the primary range of several cursors is killed.
@@ -85,9 +155,21 @@ text store covers that shape (`TextId.extents`).
   last command.
 - `kill-line` in a state whose cursor is on a cell (evil's normal state)
   can leave the cursor at the line's end. Only insert state binds it.
-- None writes the clipboard.
+- None writes the clipboard, and `yank` reads none.
+- Only the primary range is yanked into, and only it is replaced.
+- The record of a yank does not follow an edit made between it and the
+  `M-y`, as Emacs's markers would: `yank-pop` gives up with `lostYank`.
+- A line-wise entry is inserted as plain text.
+- `yank` takes no prefix argument: Emacs's `C-u C-y`, which leaves point
+  before the text, and `C-y` with a number are not built, nor is `M-y`
+  with a count or a negative one, so it always moves one entry older.
+- `M-y` after a command that is no yank does not open Emacs 28's
+  `read-from-kill-ring` prompt; it gives up.
+- `yank` run by name in a state whose cursor is on a cell (evil's normal
+  state) inserts at the head. Only insert state binds it.
 
-Pinned by `KillRingTest.killRingChecks`.
+Pinned by `KillRingTest.killRingChecks` and, for `yank` and `yank-pop`,
+`KillRingTest.yankChecks`.
 -/
 
 namespace Editor.KillCommands
@@ -213,5 +295,113 @@ module docs). -/
 def killRingSave (call : Call) : EditorM Unit := do
   let region ← regionOf call
   kill region.text region.backward region.linewise
+
+/-- The name of the buffer's value that holds where the last yank or
+yank-pop inserted its text ("Where a yank's text is", in the module
+docs). -/
+def yankedLocal : String :=
+  "kill-ring-yanked"
+
+/-- What `yank` gives up with on an empty kill ring. -/
+def emptyRing : String :=
+  "kill ring is empty"
+
+/-- What `yank-pop` gives up with when the last command was no yank. -/
+def notAfterYank : String :=
+  "previous command was not a yank"
+
+/-- What `yank-pop` gives up with when the record of the yanked text is
+missing, another view's, or of a text that has changed since. -/
+def lostYank : String :=
+  "the yanked text has changed since the yank"
+
+/-- The names whose run `yank-pop` may directly follow: `yank` and
+`yank-pop`. -/
+def yanks : Array String :=
+  #[KillRingApi.yankName, KillRingApi.yankPopName]
+
+/-- Where the last yank or yank-pop inserted its text: the view it was run
+in, the text's revision after its edit, and the byte offsets the inserted
+text spans then ("Where a yank's text is", in the module docs). -/
+structure Yanked where
+  /-- The view the yank was run in. -/
+  view : ViewId
+  /-- The text's revision after the yank's edit: the offsets are of the
+  text then. -/
+  revision : Nat
+  /-- Where the inserted text starts. -/
+  start : Nat
+  /-- Where the inserted text ends. -/
+  stop : Nat
+  deriving DecidableEq, Repr
+
+namespace Yanked
+
+/-- The record as a buffer's value. -/
+def encode (yanked : Yanked) : Value :=
+  .record
+    [("view", .nat yanked.view.index), ("revision", .nat yanked.revision),
+      ("start", .nat yanked.start), ("stop", .nat yanked.stop)]
+
+/-- The record a buffer's value holds, if it is one. -/
+def decode? : Value → Option Yanked
+  |
+  .record
+      [("view", .nat view), ("revision", .nat revision), ("start", .nat start),
+        ("stop", .nat stop)] =>
+    some { view := ⟨view⟩, revision, start, stop }
+  | _ => none
+
+end Yanked
+
+/-- Keeps the record that the call's view's text from `start` to `stop`, as
+it is now, is the yanked text. -/
+private def keepYanked (call : Call) (start stop : Nat) : EditorM Unit := do
+  let revision ← call.target.buffer.text.revision
+  discard <|
+      call.target.window.buffer.setValue yankedLocal
+        (Yanked.encode { view := call.target.window.id, revision, start, stop })
+
+/-- `yank`: inserts the kill ring's entry yanking reads at the head of the
+primary range, leaving a bar after it, and records where it went ("`yank`",
+in the module docs). -/
+def yank (call : Call) : EditorM Unit := do
+  let some entry := (← editorState).kills.yanked? | giveUp emptyRing
+  let (selection, range) ← primary call
+  let at_ := range.head
+  unless entry.text.isEmpty do
+    call.target.replaceExtents selection #[⟨at_, at_⟩] entry.text
+  keepYanked call at_ (at_ + entry.text.utf8ByteSize)
+
+/-- `yank-pop`'s steps after its check of the last command: moves yanking
+one entry older and replaces the yanked text with that entry, as an undo
+step of its own ("`yank-pop`", in the module docs). -/
+def popYanked (call : Call) : EditorM Unit := do
+  let text := call.target.buffer.text
+  let some yanked := (← call.target.window.buffer.value? yankedLocal).bind Yanked.decode?
+    | giveUp lostYank
+  unless yanked.view == call.target.window.id && yanked.revision == (← text.revision) do
+    giveUp lostYank
+  rotateKills 1
+  let some entry := (← editorState).kills.yanked? | giveUp emptyRing
+  let (selection, _) ← primary call
+  discard <| call.target.window.buffer.closeGroup
+  unless yanked.start == yanked.stop && entry.text.isEmpty do
+    call.target.replaceExtents selection #[⟨yanked.start, yanked.stop⟩] entry.text
+  discard <| call.target.window.buffer.closeGroup
+  keepYanked call yanked.start (yanked.start + entry.text.utf8ByteSize)
+
+/-- `yank-pop`: directly after a yank or another yank-pop, replaces the
+yanked text with the kill ring's entry one older, wrapping from the oldest
+to the newest; after any other command it gives up with `notAfterYank`
+("`yank-pop`", in the module docs). -/
+def yankPop (call : Call) : EditorM Unit := do
+  let follows :=
+    match (← editorState).lastCommand with
+    | some invocation => yanks.contains invocation.command
+    | none => false
+  unless follows do
+    giveUp notAfterYank
+  popYanked call
 
 end Editor.KillCommands

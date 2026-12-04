@@ -1,0 +1,26 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `refused-expected`.
+
+reload
+settle
+
+# `C-k` kills `cd`, so the ring is not empty, and `x` is typed. `M-y`, with
+# no `C-y` just before it, changes no text and says why in the echo area.
+key i KeyI -
+commit abcd
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+commit x
+scene
+key y KeyY alt
+scene
+
+# `C-y` inserts `cd`, a move follows, and `M-y` is refused the same way,
+# leaving the yanked text where it is.
+key y KeyY control
+key <ArrowLeft> ArrowLeft -
+key y KeyY alt
+scene

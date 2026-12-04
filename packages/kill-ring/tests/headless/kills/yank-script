@@ -1,0 +1,36 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `yank-expected`.
+
+reload
+settle
+
+# Two lines are typed, and `<ArrowUp>` puts the bar after `ab` on the
+# first. `C-k` kills `cd`, `<ArrowDown>` puts the bar after `ef`, and `C-y`
+# inserts `cd` there, with the bar after it.
+key i KeyI -
+commit abcd
+key <Enter> Enter -
+commit ef
+key <ArrowUp> ArrowUp -
+key k KeyK control
+key <ArrowDown> ArrowDown -
+key y KeyY control
+scene
+
+# `kills-shown` is the last command, so the next kill pushes a new entry.
+# The bar goes to the start of the first line, and `C-k C-k` kills `ab` and
+# then its line break, one entry. `C-y` puts the line back with its line
+# break, as one text, the bar after it.
+run kills-shown
+key <ArrowUp> ArrowUp -
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+key k KeyK control
+scene
+key y KeyY control
+scene
+run kills-shown
+scene

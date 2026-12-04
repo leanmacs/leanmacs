@@ -1,0 +1,44 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `pop-expected`.
+
+reload
+settle
+
+# Three lines are typed, and each is killed from its start, the last first,
+# a move between each, so none appends: three entries, `aa` the newest.
+key i KeyI -
+commit aa
+key <Enter> Enter -
+commit bb
+key <Enter> Enter -
+commit cc
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+key <ArrowUp> ArrowUp -
+key k KeyK control
+key <ArrowUp> ArrowUp -
+key k KeyK control
+run kills-shown
+scene
+
+# `C-y` inserts the newest, `aa`; `M-y` replaces it with `bb`, and a second
+# `M-y` with the oldest, `cc`.
+key y KeyY control
+scene
+key y KeyY alt
+scene
+key y KeyY alt
+scene
+
+# A third `M-y`, at the oldest, wraps to the newest, `aa`.
+key y KeyY alt
+scene
+
+# Each `M-y` is an undo step of its own: one `u` puts back `cc`, the entry
+# before.
+key <Escape> Escape -
+key u KeyU -
+scene

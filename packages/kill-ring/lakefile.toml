@@ -1,7 +1,7 @@
 # The kill commands, after Emacs's: `kill-line`, `kill-region` and
 # `kill-ring-save`, which kill text and save it on the core's kill ring,
-# appending when one directly follows another
-# (docs/design/keymaps-and-modes.md, "Registers"). A default package, a
+# appending when one directly follows another, and `yank` and `yank-pop`,
+# which read it back (docs/design/keymaps-and-modes.md, "Registers"). A default package, a
 # Lake package outside the core that the default package set requires
 # (../lakefile.toml; docs/design/packages.md, "The package set and its
 # build"). The gate's package steps build, test, lint, format-check and run
@@ -17,7 +17,7 @@
 #   target, as the core's `model-test` is not: `mise run lean` links with
 #   the system compiler, which this executable has no flags for.
 # - `KillRingTest` holds the test modules.
-# - `tests/headless/` holds its headless fixture.
+# - `tests/headless/` holds its headless fixtures.
 #
 # Every Lean linter is on and a warning fails the build, as in the core,
 # and the build's own linters, the wait linters, are loaded as a Lean plugin
