@@ -118,9 +118,32 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   apply as its call's arguments (`Chosen.handed`, `Chosen.callArguments`); a command of no registered name is said,
   `<command>: no such command`. It is one command, so a refusal rolls it
   back to the open menu.
+
+  A stay-open suffix (`Suffix.stayOpen`) remembers the values as the name's
+  last run as any suffix does, but leaves the record, the float and the
+  focus alone: the core's focus rule closes a transient float the focus
+  leaves ("The focus rule", `Editor/State.lean`), so its command runs in the
+  origin by its call's target, while the menu keeps the focus. A command of
+  no registered name is said as above, and the menu stays. Then it acts on
+  what the command left in the record: another menu open (the command
+  opened another transient, which closed this float) or none, nothing; this
+  menu with its float gone (the command moved the focus), the record's
+  menu dropped; this menu with its float alive, the menu marked stale
+  under a prompt the command asked, otherwise computed again in its origin
+  and redrawn as `transient-recompute` does, values kept (`Chosen.keptFor`)
+  and the float re-placed when its height changed; and then the provider's
+  refresh is run again (`Transient.refreshIn`), so a provider whose rows
+  come from a slow read shows the command's effect once the read lands. A
+  command that gives up or throws rolls the whole of `transient-suffix`
+  back, as for any suffix: the menu open as it was, nothing remembered.
+
+  A stay-open command that reads the focused window rather than its call's
+  target sees the menu, and one that asks a prompt asks it from the menu,
+  its answer's continuation run with the menu as its target. A suffix that
+  needs either should not be stay-open.
 - **`transient-quit`**: the float is closed and the origin focused, nothing
   runs, and nothing is remembered: the values from before the menu opened
-  stay.
+  stay, or those the last suffix run, stay-open included, remembered.
 - **`transient-save`**: the values chosen, every one, are saved as the
   name's default in the origin's scope, and the name's last run there is
   removed, so they are what it opens with next until a suffix runs again;
@@ -642,6 +665,26 @@ def optionCommand (call : Call) : EditorM Unit := do
     return
   shown record opened t (opened.chosen.set t index answer) optionName
 
+/-- What follows a stay-open suffix of the menu `opened`, its command run in
+`target`, its origin ("The commands", in the module docs): nothing when the
+command closed the menu or opened another; the record dropped when the
+menu's float is gone; otherwise the menu marked stale under a prompt, or
+computed again in its origin and redrawn, and then its provider's refresh
+run. -/
+def stayed (opened : Open) (target : Target) : EditorM Unit := do
+  let after ← record
+  let some now := after.open? | return
+  if now.float != opened.float then
+    return
+  if (← now.float.target).toOption.isNone then
+    keep { after with open? := none }
+    return
+  if (← editorState).prompt.isSome then
+    keep { after with open? := some { now with stale := true } }
+  else
+    recomputeOpen after now
+  now.transient.refreshIn { target, arguments := [.str now.name] }
+
 /-- `transient-suffix` ("The commands", in the module docs). -/
 def suffixCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn suffixName call | return
@@ -654,15 +697,18 @@ def suffixCommand (call : Call) : EditorM Unit := do
   let remembered := rememberedOf (← editorState) scope
   keepRemembered scope
       { remembered with lastRun := kept remembered.lastRun opened.name opened.chosen.arguments }
-  keep { record with open? := none }
-  discard <| opened.float.close
-  discard <| opened.origin.focus
+  unless suffix.stayOpen do
+    keep { record with open? := none }
+    discard <| opened.float.close
+    discard <| opened.origin.focus
   let .ok target ← opened.origin.target | return
   unless
     ←
       runCommand suffix.command
           { target, arguments := (opened.chosen.handed t).callArguments, report := call.report } do
     message s!"{suffix.command}: no such command"
+  if suffix.stayOpen then
+    stayed opened target
 
 /-- `transient-quit` ("The commands", in the module docs). -/
 def quitCommand (call : Call) : EditorM Unit := do

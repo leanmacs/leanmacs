@@ -86,8 +86,9 @@ def throwsName : String :=
 
 /-- The failing probe's transient: the switch `- s` (`--switch`), and the
 suffixes `x`, which runs the contract probe's recorder, `n`, which names a
-command no package registers, `g`, whose command gives up, and `t`, whose
-command throws. -/
+command no package registers, `g`, whose command gives up, `t`, whose
+command throws, and `k` and `j`, stay-open, whose commands give up and
+throw. -/
 def failingTransient : Transient :=
   { name := failingName, title := "Failing"
     groups :=
@@ -98,7 +99,11 @@ def failingTransient : Transient :=
             #[{ key := "x", description := "Record", command := TransientApiTest.recorderName },
               { key := "n", description := "Unregistered", command := unregisteredName },
               { key := "g", description := "Gives up", command := givesUpName },
-              { key := "t", description := "Throws", command := throwsName }] }] }
+              { key := "t", description := "Throws", command := throwsName },
+              { key := "k", description := "Gives up, staying", command := givesUpName
+                stayOpen := true },
+              { key := "j", description := "Throws, staying", command := throwsName
+                stayOpen := true }] }] }
 
 /-- The failing probe: a package that defines `failingTransient` and
 registers the recorder and the commands that give up and throw. -/
@@ -115,6 +120,97 @@ keys `text` are pressed, every job settled. -/
 def failingAfter (text : String) : Option TestDriver :=
   (hostedDriver #[TransientMenu.package, failingProbe] [("C-t", invoke failingName)]).map
     fun driver => hostedSettled (fedTo driver (presses text)).1
+
+/-- The name of the stay probe's transient. -/
+def stayTestName : String :=
+  "stay-transient"
+
+/-- The name of the stay probe's command that appends `a` to the buffer of
+its call's target. -/
+def appendName : String :=
+  "transient-test-append"
+
+/-- The name of the stay probe's command that focuses its call's target
+window. -/
+def focusName : String :=
+  "transient-test-focus"
+
+/-- How many times the stay probe's provider's refresh has run: unscoped,
+kept for the session. -/
+def stayRefreshStore : Store Nat :=
+  { name := "transient-test-stay-refreshed", version := 1, initial := 0, encode := .nat
+    decode := fun
+      | .nat count => some count
+      | _ => none }
+
+/-- The stay probe's transient, as declared: the switch `- s` (`--switch`),
+with a long description, and the suffixes `i`, stay-open, with a long
+description, which appends `a` to the origin, `f`, stay-open, which focuses
+the origin, and `x`, which runs the contract probe's recorder and closes. -/
+def stayTransient : Transient :=
+  { name := stayTestName, title := "Stay"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- s", description := "A switch", argument := "--switch", kind := .switch
+                help := some "Hands --switch to the suffix" }]
+          suffixes :=
+            #[{ key := "i", description := "Append", command := appendName, stayOpen := true
+                help := some "Appends a to the origin and stays" },
+              { key := "f", description := "Focus", command := focusName, stayOpen := true },
+              { key := "x", description := "Record",
+                command := TransientApiTest.recorderName }] }] }
+
+/-- What the stay probe's provider computes for the origin's text `text`:
+`stayTransient` with its group titled `Origin: <text>`, naming its provider
+as `define` registers it. -/
+def stayComputed (text : String) : Transient :=
+  { stayTransient with
+    provider := some stayTestName
+    groups :=
+      stayTransient.groups.modify 0 fun group => { group with title := s!"Origin: {text}" } }
+
+/-- The stay probe's provider: titles its group with the origin's text
+(`stayComputed`); its refresh counts its runs in `stayRefreshStore`. -/
+def stayProvider : Provider :=
+  { name := "stay-provider"
+    compute := fun call t => do
+      let text ← call.target.buffer.text.read
+      return {
+          transient :=
+            { t with
+              groups :=
+                t.groups.modify 0 fun group => { group with title := s!"Origin: {text}" } } }
+    refresh := fun _ => do
+      Workspace.setUnscoped stayRefreshStore
+          ((← editorState).workspaces.getUnscoped stayRefreshStore + 1) }
+
+/-- The stay probe: a package that defines `stayTransient` with
+`stayProvider` and registers its append and focus commands. -/
+def stayProbe : Package :=
+  { name := "transient-stay-probe"
+    setup := do
+      define stayTransient (provider := some stayProvider)
+      commandWith appendName fun call => call.target.insertAtSelections "a"
+      commandWith focusName fun call => discard <| call.target.window.id.focus }
+
+/-- The driver of the stay probe's transient, bound to `C-t`, beside the
+contract probe (its recorder and self-insert) and the kit's minibuffer,
+`C-y` accepting a prompt, once the keys `text` are pressed, every job
+settled. -/
+def stayAfter (text : String) : Option TestDriver :=
+  (hostedDriver #[TransientMenu.package, TransientApiTest.probe, Minibuffer.package, stayProbe]
+        [("C-t", invoke stayTestName), ("C-y", invoke Minibuffer.acceptName)]).map
+    fun driver => hostedSettled (fedTo driver (presses text)).1
+
+/-- How many times the stay probe's provider's refresh has run in
+`driver`. -/
+def stayRefreshes (driver : TestDriver) : Nat :=
+  driver.loop.state.workspaces.getUnscoped stayRefreshStore
+
+/-- What the origin, view 0, of `driver` shows. -/
+def originText (driver : TestDriver) : Option String :=
+  (showing driver ⟨0⟩).bind (·.text)
 
 /-- The name of the columns probe's transient. -/
 def columnsName : String :=
@@ -813,6 +909,58 @@ def commandChecks : List Check :=
                   recordOf driver == recordOf opened &&
                   rememberedIn driver none == rememberedIn opened none
           | _, _, _ => false },
+    { name :=
+        "a stay-open suffix whose command gives up or throws is rolled back to the open menu as it was, nothing remembered"
+      run :=
+        pure <|
+          let remembered := #[(failingName, #["--switch"])]
+          match failingAfter "C-t - s x C-t", failingAfter "C-t - s x C-t k",
+            failingAfter "C-t - s x C-t j" with
+          | some opened, some gaveUp, some threw =>
+            let float := opened.loop.state.frame.focused
+            float != ⟨0⟩ && (rememberedIn opened none).lastRun == remembered &&
+              [gaveUp, threw].all fun driver =>
+                let state := driver.loop.state
+                state.frame.focused == float && state.frame.floats.map (·.view) == #[float] &&
+                  (state.captureFor? float).map (·.label) == some failingName &&
+                  focusedText driver == focusedText opened &&
+                  recordOf driver == recordOf opened &&
+                  rememberedIn driver none == rememberedIn opened none
+          | _, _, _ => false },
+    { name :=
+        "criterion 2: a stay-open suffix runs its command in the origin, and the menu, still open and focused from the same origin with its keys captured, shows the rows its provider computes from the state the command left; the values chosen are kept and remembered as the name's last run, and the provider's refresh runs again"
+      run :=
+        pure <|
+          let on : Chosen := { arguments := #["--switch"] }
+          match stayAfter "C-t", stayAfter "C-t - s i", stayAfter "C-t i i" with
+          | some opened, some once, some twice =>
+            stayRefreshes opened == 1 && drawnAs opened (stayComputed "") {} &&
+              originText once == some "a" &&
+              drawnAs once (stayComputed "a") on &&
+              (rememberedIn once none).lastRun == #[(stayTestName, #["--switch"])] &&
+              stayRefreshes once == 2 &&
+              originText twice == some "aa" &&
+              drawnAs twice (stayComputed "aa") {} &&
+              (rememberedIn twice none).lastRun == #[(stayTestName, #[])] &&
+              stayRefreshes twice == 3
+          | _, _, _ => false },
+    { name :=
+        "a stay-open suffix whose command moves the focus leaves no menu: no float, no capture, the record holding none, the focus on the origin"
+      run :=
+        pure <|
+          match stayAfter "C-t f" with
+          | some driver =>
+            let state := driver.loop.state
+            state.frame.floats.isEmpty && !TransientApiTest.captured driver &&
+              (recordOf driver).open? == none &&
+              state.frame.focused == ⟨0⟩
+          | none => false },
+    { name := "a quit after a stay-open suffix opens next with the values that suffix ran with"
+      run :=
+        pure <|
+          match stayAfter "C-t - s i <Escape> C-t" with
+          | some driver => drawnAs driver (stayComputed "a") { arguments := #["--switch"] }
+          | none => false },
     { name :=
         "a transient with a provider opens its float on the computed rows, the initial value drawn set, as tall as the computed menu"
       run :=

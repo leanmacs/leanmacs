@@ -40,12 +40,21 @@ passes):
   unscoped store, `transient-fake`, from one key to the next, and start at
   the provider's initial values (`Provided.initial`), or empty, at each
   open: the fake remembers nothing between openings. It binds no save key
-  (`TransientApi.saveKeys`), which the core says as not bound in the
-  transient: saving, like remembering, is each implementation's. A
+  (`TransientApi.saveKeys`) and no help key (`TransientApi.helpKeys`),
+  which the core says as not bound in the transient: saving, like
+  remembering, and help are each implementation's. A
   consumer's test reads the transient open with `openedTransient?`.
 - **A suffix** releases the capture and runs its command (`runCommand`) in
   the origin, with the arguments chosen of the infixes that apply
   (`Chosen.handed`); a quit key releases the capture and runs nothing.
+- **A stay-open suffix** (`Suffix.stayOpen`) releases nothing and keeps
+  the store, and runs its command in the origin as any suffix does. Then,
+  when the store still holds the same transient from the same origin, it
+  computes it again there, as `transient-recompute` does, and runs its
+  provider's refresh; otherwise the command opened another transient, or
+  closed this one, and the store is left as the command left it. The fake
+  captures the origin's keys, not a float's, so a command that moves the
+  focus goes unnoticed: the capture stays on the origin.
 - **A row that does not apply** (`Transient.infixApplies`,
   `Transient.suffixApplies`) keeps its key bound: the key says
   `<command>: <description> does not apply` and changes nothing, the
@@ -87,7 +96,7 @@ structure Opened where
 
 /-- The fake's store: the transient open, if one is. -/
 def fakeStore : Store (Option Opened) :=
-  { name := "transient-fake", version := 5, initial := none
+  { name := "transient-fake", version := 6, initial := none
     encode := fun
       | none => .null
       | some opened =>
@@ -205,23 +214,14 @@ def fakeOpen (call : Call) : EditorM Unit := do
   | .error refusal =>
     message s!"{openName}: {refusal.describe}"
 
-/-- `transient-recompute`, with a transient's name: when it is open, computes
-it again in the origin, captures the origin's keys for it again and keeps
-the values it still declares; a malformed result is said (the module
-docs). -/
-def fakeRecompute (call : Call) : EditorM Unit := do
-  let some opened := (← editorState).workspaces.getUnscoped fakeStore | return
-  let .str name :: _ := call.arguments | return
-  if name != opened.name then
-    return
-  let some declared ← Extension.named Transient (·.name) name | return
+/-- Computes the transient open, `opened`, again in its origin, captures the
+origin's keys for it again and keeps the values it still declares; a
+malformed result is said as `transient-recompute` (the module docs). -/
+def fakeRecomputeOpened (opened : Opened) : EditorM Unit := do
+  let some declared ← Extension.named Transient (·.name) opened.name | return
   let .ok target ← opened.origin.target | return
   let provided ←
-    match
-      ←
-        declared.computeIn
-            { call with
-              target, arguments := [.str name] } with
+    match ← declared.computeIn { target, arguments := [.str opened.name] } with
     | .ok provided =>
       pure provided
     | .error problem =>
@@ -233,6 +233,17 @@ def fakeRecompute (call : Call) : EditorM Unit := do
           { opened with
             chosen := opened.chosen.keptFor provided.transient
             transient := provided.transient })
+
+/-- `transient-recompute`, with a transient's name: when it is open, computes
+it again in the origin, captures the origin's keys for it again and keeps
+the values it still declares; a malformed result is said (the module
+docs). -/
+def fakeRecompute (call : Call) : EditorM Unit := do
+  let some opened := (← editorState).workspaces.getUnscoped fakeStore | return
+  let .str name :: _ := call.arguments | return
+  if name != opened.name then
+    return
+  fakeRecomputeOpened opened
 
 /-- Whether the infix `index` of `t` applies with `chosen`; when it does
 not, says so as `command` (the module docs). -/
@@ -298,22 +309,33 @@ def fakeSet (call : Call) : EditorM Unit := do
 /-- `transient-fake-run`, with the transient's name and a suffix's index:
 releases the capture and runs the suffix's command in the origin, with what
 `handed` makes of the transient and the arguments chosen: those of the
-infixes that apply (`Chosen.handed`) for the fake. A suffix that does not
-apply is said and runs nothing, the capture held. -/
+infixes that apply (`Chosen.handed`) for the fake. A stay-open suffix
+(`Suffix.stayOpen`) releases nothing and keeps the transient, runs its
+command in the origin, and then, when the same transient is still open from
+the same origin, computes it again there and runs its provider's refresh. A
+suffix that does not apply is said and runs nothing, the capture held. -/
 def fakeRunWith (handed : Transient → Chosen → List Argument) (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
   let some suffix := t.suffixes[index]? | return
   unless t.suffixApplies opened.chosen index do
     message s!"{fakeRunName}: {suffix.description} does not apply"
     return
-  releaseCapture
-  Workspace.setUnscoped fakeStore none
+  unless suffix.stayOpen do
+    releaseCapture
+    Workspace.setUnscoped fakeStore none
   let .ok target ← opened.origin.target | return
   unless
     ←
       runCommand suffix.command
           { target, arguments := handed t opened.chosen, report := call.report } do
     message s!"{suffix.command}: no such command"
+  if suffix.stayOpen then
+    let some after := (← editorState).workspaces.getUnscoped fakeStore | return
+    if after.name != opened.name || after.origin != opened.origin then
+      return
+    fakeRecomputeOpened after
+    let some declared ← Extension.named Transient (·.name) opened.name | return
+    declared.refreshIn { target, arguments := [.str opened.name] }
 
 /-- `transient-fake-quit`: releases the capture and runs nothing. -/
 def fakeQuit (_ : Call) : EditorM Unit := do

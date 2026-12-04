@@ -24,7 +24,8 @@ them.
   codec, `Transient.encode`), the extension point that data is registered
   at, the point of the part computed when it opens (`Provider`, what it
   computes a `Provided`), the arguments codec (`Chosen`), the names it
-  reaches (`openName`, `recomputeName`), the rule every implementation
+  reaches (`openName`, `recomputeName`), the keys every transient reserves
+  (`quitKeys`, `saveKeys`, `helpKeys`), the rule every implementation
   computes a transient by (`Transient.computeIn`, `Transient.refreshIn`,
   `Chosen.keptFor`), and `define`, the setup operation a defining package
   runs. It registers nothing itself. Its test library publishes a fake
@@ -197,14 +198,34 @@ with `Chosen.ofCall`, `Chosen.switchOn` and `Chosen.optionValue?`.
 
 ## The reserved keys
 
-`<Escape>` and `q` close a transient without running anything
-(`quitKeys`), so no infix or suffix may use one. `C-x C-s` (`saveKeys`,
-magit's) saves the values chosen; what saving keeps, and for how long, is
-the implementation's. No infix or suffix may use a save key, a prefix of
-one (`C-x`), or a key that begins with one (`C-x C-s a`): an
-implementation's key capture cannot hold both a key and a longer key it
-begins. Keys are key strings (`Key.parse`): magit's `-s` is the two
-strokes `- s`.
+Every transient reserves four keys, so no infix or suffix may use one:
+
+- `<Escape>` and `q` close a transient without running anything
+  (`quitKeys`).
+- `C-x C-s` (`saveKeys`, magit's) saves the values chosen; what saving
+  keeps, and for how long, is the implementation's.
+- `?` (`helpKeys`, magit's) shows the rows' long descriptions (`help`);
+  how, and how it is hidden again, is the implementation's.
+
+No infix or suffix may use a save or help key, a prefix of one (`C-x`), or
+a key that begins with one (`C-x C-s a`, `? a`): an implementation's key
+capture cannot hold both a key and a longer key it begins. A key whose
+later stroke is one (`- ?`) is allowed. Keys are key strings (`Key.parse`):
+magit's `-s` is the two strokes `- s`.
+
+## Staying open and help
+
+- **A stay-open suffix** (`Suffix.stayOpen`, off by default) runs its
+  command as any suffix does, with the arguments chosen of the infixes
+  that apply, in the window the transient was opened from, and leaves the
+  transient open, its keys captured and its values kept. It suits a
+  command a user repeats with the same values, or one whose effect the
+  menu should show. What the menu redraws after it is the implementation's.
+  A stay-open suffix whose command opens another transient leaves only
+  that one open, as a closing suffix's does.
+- **A long description** (`Infix.help`, `Suffix.help`, none by default) is
+  the row's words beyond its `description`, shown only in the
+  implementation's help mode (the help key).
 
 ## The contract
 
@@ -238,9 +259,16 @@ after the last, opening no prompt; a choice set is handed to a suffix as
 `--choice=<value>`, in the order the infixes are declared; and a choice
 whose candidates its provider computed offers exactly them when the
 transient opens; the key of a row that does not apply runs nothing and
-keeps the transient open, and works again once its condition holds; and a
+keeps the transient open, and works again once its condition holds; a
 suffix run while a row that is set does not apply is handed to its command
-without that row's argument, which is handed again once the row applies.
+without that row's argument, which is handed again once the row applies; a
+stay-open suffix runs its command with the arguments chosen in the window
+the transient was opened from and leaves the transient open, its keys
+captured and its values kept, handed to the next suffix; and a suffix
+whose command opens another transient, closing or stay-open, leaves only
+that transient open with its own capture, its suffix running in the first
+transient's origin, and quitting it gives the focus back to the first
+transient's origin.
 How the menu
 is drawn, and what is remembered, is the implementation's, pinned by its
 own tests.
@@ -259,6 +287,9 @@ own tests.
 | Values kept across sessions | The implementation's store, with its codec; nothing here |
 | A row that applies only sometimes | Its `condition`, on an earlier infix's value; a condition on the editor's state is the provider's |
 | A new test of a condition | A variant of `Condition.Test`, its case in `Condition.holdsOver` and its codec |
+| A suffix that keeps the menu open | `Suffix.stayOpen`; what the menu redraws is each implementation's |
+| A row's longer description | its `help`, drawn in each implementation's help mode |
+| A key reserved in every transient | a constant list here, refused by `problem?`, bound by each implementation |
 
 Pinned by `TransientApiTest.transientApiChecks`.
 -/
@@ -366,6 +397,9 @@ structure Infix where
   pick : Infix.Pick := .auto
   /-- When the row applies; always by default. -/
   condition : Option Condition := none
+  /-- The row's long description, shown only in an implementation's help
+  mode; none by default. -/
+  help : Option String := none
   deriving DecidableEq, Repr
 
 /-- The words `declared` shows for `value`: the text of its first label of
@@ -420,6 +454,12 @@ structure Suffix where
   command : String
   /-- When the row applies; always by default. -/
   condition : Option Condition := none
+  /-- Whether the transient stays open after its command runs ("Staying
+  open and help", in the module docs); it closes by default. -/
+  stayOpen : Bool := false
+  /-- The row's long description, shown only in an implementation's help
+  mode; none by default. -/
+  help : Option String := none
   deriving DecidableEq, Repr
 
 /-- A titled group of a transient's infixes and suffixes. -/
@@ -631,6 +671,12 @@ begins with one. What saving does is the implementation's. -/
 def saveKeys : List String :=
   ["C-x C-s"]
 
+/-- The keys that show a transient's help ("The reserved keys", in the
+module docs): no infix or suffix may use one, a prefix of one, or one that
+begins with one. What help shows is the implementation's. -/
+def helpKeys : List String :=
+  ["?"]
+
 /-- The keys `text` names, as chords; none when it is refused. -/
 def chordsOf (text : String) : List Key :=
   match Key.parse text with
@@ -651,7 +697,8 @@ def offeredTwice? : List String → Option String
 /-- What is wrong with `t`, if anything: the first of an empty name, a key
 that is not keys or names none, a key used twice, a key that is a strict
 prefix of another key, a quit key used as an infix or suffix key, a save
-key, a prefix of one or a key that begins with one used as one, an infix
+key, a prefix of one or a key that begins with one used as one, the same
+of a help key, an infix
 that offers the empty value, which means unset, among its candidates, and
 one that offers a value twice; then, over the infixes in order and then
 the suffixes, a condition ("Conditional rows", in the module docs) on a
@@ -688,6 +735,11 @@ def Transient.problem? (t : Transient) : Option String :=
       if saves.any fun save => keyChords.isPrefixOf save || save.isPrefixOf keyChords then
         return some
             s!"{t.name}: the key `{key}` saves a transient's values and cannot be bound in one"
+    let helps := helpKeys.map chordsOf
+    for (key, keyChords) in chords do
+      if helps.any fun help => keyChords.isPrefixOf help || help.isPrefixOf keyChords then
+        return some
+            s!"{t.name}: the key `{key}` shows a transient's help and cannot be bound in one"
     for declared in t.infixes do
       if declared.candidates.contains "" then
         return some s!"{t.name}: the infix `{declared.key}` offers an empty value"
@@ -854,6 +906,18 @@ def Label.decode? : Value → Option Label
   | .record [("value", .str value), ("text", .str text)] => some { value, text }
   | _ => none
 
+/-- The tree of a row's long description, `.null` for none. -/
+def helpTree : Option String → Value
+  | some text => .str text
+  | none => .null
+
+/-- The long description a tree stands for: `some none` for `.null`, none
+for a tree of another shape. -/
+def helpOf? : Value → Option (Option String)
+  | .str text => some (some text)
+  | .null => some none
+  | _ => none
+
 /-- The tree of `declared`. -/
 def Infix.encode (declared : Infix) : Value :=
   .record
@@ -865,7 +929,8 @@ def Infix.encode (declared : Infix) : Value :=
         | some placeholder => .str placeholder
         | none => .null),
       ("candidates", .list (declared.candidates.toList.map Value.str)),
-      ("pick", declared.pick.encode), ("condition", Condition.encode declared.condition)]
+      ("pick", declared.pick.encode), ("condition", Condition.encode declared.condition),
+      ("help", helpTree declared.help)]
 
 /-- The infix a tree stands for. -/
 def Infix.decode? : Value → Option Infix
@@ -873,7 +938,8 @@ def Infix.decode? : Value → Option Infix
   .record
       [("key", .str key), ("description", .str description), ("argument", .str argument),
         ("kind", kind), ("labels", .list labels), ("placeholder", given),
-        ("candidates", .list candidates), ("pick", pick), ("condition", condition)] =>
+        ("candidates", .list candidates), ("pick", pick), ("condition", condition),
+        ("help", help)] =>
     do
     let kind ← Infix.Kind.decode? kind
     let labels ← labels.toArray.mapM Label.decode?
@@ -891,24 +957,28 @@ def Infix.decode? : Value → Option Infix
           | _ => none
     let pick ← Infix.Pick.decode? pick
     let condition ← Condition.decode? condition
-    return { key, description, argument, kind, labels, placeholder, candidates, pick, condition }
+    let help ← helpOf? help
+    pure
+        { key, description, argument, kind, labels, placeholder, candidates, pick, condition, help }
   | _ => none
 
 /-- The tree of `suffix`. -/
 def Suffix.encode (suffix : Suffix) : Value :=
   .record
     [("key", .str suffix.key), ("description", .str suffix.description),
-      ("command", .str suffix.command), ("condition", Condition.encode suffix.condition)]
+      ("command", .str suffix.command), ("condition", Condition.encode suffix.condition),
+      ("stayOpen", .bool suffix.stayOpen), ("help", helpTree suffix.help)]
 
 /-- The suffix a tree stands for. -/
 def Suffix.decode? : Value → Option Suffix
   |
   .record
       [("key", .str key), ("description", .str description), ("command", .str command),
-        ("condition", condition)] =>
+        ("condition", condition), ("stayOpen", .bool stayOpen), ("help", help)] =>
     do
     let condition ← Condition.decode? condition
-    return { key, description, command, condition }
+    let help ← helpOf? help
+    return { key, description, command, condition, stayOpen, help }
   | _ => none
 
 /-- The tree of `group`. -/

@@ -22,7 +22,8 @@ on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
 to the probe's transient, `C-u` to its provided transient, `C-r` to its
 malformed one, `C-l` to its labelled one, `C-o` to its transient of
-choices, `C-w` to its transient of conditional rows, `C-y` to the
+choices, `C-w` to its transient of conditional rows, `C-k` to its
+stay-open transient, `C-n` to its nesting transient, `C-y` to the
 minibuffer's accept and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
@@ -92,7 +93,18 @@ minibuffer's accept and `C-g` to its cancel:
     `x` nothing; one more `- w` (`here`) hands it `--where=here`, and one
     more (`worktree`) `--where=worktree --branch=m`, the branch handed
     again; and `C-w - w - f - w - w x`, the switch on but its row inactive
-    once `where` is unset, hands it nothing.
+    once `where` is unset, hands it nothing;
+21. `C-k - s s` runs the recorder with `--switch` in the origin, the
+    transient still open, its keys captured and no prompt open;
+    `C-k - s s - s s` then hands it nothing, the capture still held;
+    `C-k - s s x` hands the closing suffix `--switch`, the values kept;
+    and `C-k - s s <Escape>` leaves no capture and the focus on the
+    origin;
+22. for each key `k` of `n` (closing) and `m` (stay-open), `C-n k` leaves
+    `contract-transient` open, its capture the only one and at most one
+    float; `C-n k x` hands the recorder nothing in the origin; and
+    `C-n k <Escape>` leaves no capture, no float and the focus on the
+    origin.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -123,7 +135,11 @@ the choice `- w` (`--where=`), forced to cycle through `here` and
 `worktree`, the option `- b` (`--branch=`), which applies while `- w` is
 `worktree` and is hidden otherwise, the switch `- f` (`--fresh`), which
 applies while `- w` is set and is inactive otherwise, and the suffix `y`,
-which runs the recorder while `- f` is on and is inactive otherwise. The
+which runs the recorder while `- f` is on and is inactive otherwise. It
+defines `contract-stay` with no provider, `contractTransient` plus the
+suffix `s`, which runs the recorder and stays open (`Suffix.stayOpen`), and
+`contract-nest` with no provider, whose suffixes `n`, closing, and `m`,
+stay-open, both run `contract-transient`'s command, opening it. The
 read is started with the name of the transient it recomputes.
 
 It is a list of sentences, each with whether it holds, as the fixture
@@ -349,14 +365,47 @@ def conditionalTransient : Transient :=
             #[{ key := "y", description := "Fresh run", command := recorderName
                 condition := some { key := "- f", unmet := .inactive } }] } }
 
+/-- The name of the probe's transient whose suffix stays open. -/
+def stayName : String :=
+  "contract-stay"
+
+/-- The probe's transient whose suffix stays open: `contractTransient`
+under `stayName`, plus the suffix `s`, which runs the recorder and keeps the
+transient open (`Suffix.stayOpen`). -/
+def stayTransient : Transient :=
+  { contractTransient with
+    name := stayName, title := "Stay"
+    groups :=
+      contractTransient.groups.modify 0 fun group =>
+        { group with
+          suffixes :=
+            group.suffixes.push
+              { key := "s", description := "Record and stay", command := recorderName
+                stayOpen := true } } }
+
+/-- The name of the probe's transient whose suffixes open another. -/
+def nestName : String :=
+  "contract-nest"
+
+/-- The probe's transient whose suffixes open `contract-transient`: the
+suffix `n`, which closes, and the suffix `m`, which stays open. -/
+def nestTransient : Transient :=
+  { name := nestName, title := "Nest"
+    groups :=
+      #[{ title := "Open"
+          suffixes :=
+            #[{ key := "n", description := "Open another", command := contractName },
+              { key := "m", description := "Open another, staying", command := contractName
+                stayOpen := true }] }] }
+
 /-- What the recorder says of `call`: the strings it was handed and the
 window it ran in. -/
 def recorded (call : Call) : String :=
   s!"recorded {(Chosen.ofCall call).arguments.toList} in {call.target.window.id.index}"
 
 /-- The probe: a package that defines `contractTransient`, `providedTransient`
-and `malformedTransient` with their providers, the labelled, choice and
-conditional transients, registers the provider under
+and `malformedTransient` with their providers, the labelled, choice,
+conditional, stay-open and nesting transients, registers the provider under
 `contractTransient`'s name too, registers `contract-unprovided`, and
 registers its read, which recomputes the transient it is handed the name
 of, its recorder and the test scheme's self-insert. -/
@@ -369,6 +418,8 @@ def probe : Package :=
       define labelledTransient (provider := some labelledProvider)
       define choiceTransient (provider := some choiceProvider)
       define conditionalTransient
+      define stayTransient
+      define nestTransient
       Extension.add { probeProvider with name := contractName }
       Extension.add
           { contractTransient with
@@ -387,12 +438,14 @@ def probe : Package :=
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
 to its provided transient, `C-r` to its malformed transient, `C-l` to its
 labelled transient, `C-o` to its transient of choices, `C-w` to its
-transient of conditional rows, `C-y` to the minibuffer's accept and `C-g`
-to its cancel. -/
+transient of conditional rows, `C-k` to its stay-open transient, `C-n` to
+its nesting transient, `C-y` to the minibuffer's accept and `C-g` to its
+cancel. -/
 def contractKeys : List (String × Invocation) :=
   [("C-t", invoke contractName), ("C-u", invoke providedName), ("C-r", invoke malformedName),
     ("C-l", invoke labelledName), ("C-o", invoke choiceName), ("C-w", invoke conditionalName),
-    ("C-y", invoke Minibuffer.acceptName), ("C-g", invoke Minibuffer.cancelName)]
+    ("C-k", invoke stayName), ("C-n", invoke nestName), ("C-y", invoke Minibuffer.acceptName),
+    ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
 minibuffer, with `contractKeys` bound. -/
@@ -580,6 +633,29 @@ def contractChecks (package : Package) : List (String × Bool) :=
           recordedAfter package "C-w - w - w - b m C-y - w - w x" "recorded [--where=here] in 0" &&
           recordedAfter package "C-w - w - w - b m C-y - w - w - w x"
             "recorded [--where=worktree, --branch=m] in 0" &&
-          recordedAfter package "C-w - w - f - w - w x" "recorded [] in 0")]
+          recordedAfter package "C-w - w - f - w - w x" "recorded [] in 0"),
+      (s!"`{package.name}`: a stay-open suffix runs its command with the arguments chosen in the window the transient was opened from and leaves the transient open, its keys captured and its values kept, handed to the next suffix",
+        (match pressedOn package "C-k - s s", pressedOn package "C-k - s s - s s",
+            pressedOn package "C-k - s s <Escape>" with
+          | some stayed, some again, some quit =>
+            stayed.loop.state.echo == "recorded [--switch] in 0" &&
+              captureLabel stayed == some stayName &&
+              stayed.loop.state.prompt.isNone &&
+              again.loop.state.echo == "recorded [] in 0" &&
+              captureLabel again == some stayName &&
+              !captured quit &&
+              quit.loop.state.frame.focused == ⟨0⟩
+          | _, _, _ => false) &&
+          recordedAfter package "C-k - s s x" "recorded [--switch] in 0"),
+      (s!"`{package.name}`: a suffix whose command opens another transient, closing or stay-open, leaves only that transient open with its own capture, its suffix running in the first transient's origin, and quitting it gives the focus back to the first transient's origin",
+        ["n", "m"].all fun key =>
+          (match pressedOn package s!"C-n {key}", pressedOn package s!"C-n {key} <Escape>" with
+            | some nested, some quit =>
+              captureLabel nested == some contractName && nested.loop.state.frame.floats.size ≤ 1 &&
+                !captured quit &&
+                quit.loop.state.frame.focused == ⟨0⟩ &&
+                quit.loop.state.frame.floats.isEmpty
+            | _, _ => false) &&
+            recordedAfter package s!"C-n {key} x" "recorded [] in 0")]
 
 end TransientApiTest

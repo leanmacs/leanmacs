@@ -51,6 +51,23 @@ def withSuffixKey (key : String) : Transient :=
       twoGroups.groups.modify 1 fun group =>
         { group with suffixes := #[{ key, description := "X", command := "run" }] } }
 
+/-- `twoGroups` with a long description on its switch `- s` and on its
+suffix `x`, which stays open. -/
+def helpedGroups : Transient :=
+  { twoGroups with
+    groups :=
+      (twoGroups.groups.modify 0 fun group =>
+            { group with
+              infixes :=
+                group.infixes.modify 0 fun declared =>
+                  { declared with help := some "S, longer" } }).modify
+        1 fun group =>
+        { group with
+          suffixes :=
+            group.suffixes.modify 0 fun suffix =>
+              { suffix with
+                stayOpen := true, help := some "X, longer" } } }
+
 /-- `twoGroups` with its option given words for two values and a
 placeholder. -/
 def labelledGroups : Transient :=
@@ -266,6 +283,30 @@ def quitRemembering : Package :=
                   (opened.name, opened.chosen.arguments))
           fakeQuit call }
 
+/-- An implementation that closes what the contract keeps open: the fake,
+but every suffix closes the transient, a stay-open one included. -/
+def stayClosing : Package :=
+  { name := "stay-closing"
+    setup := do
+      commandWith openName fakeOpen
+      commandWith recomputeName fakeRecompute
+      commandWith fakeToggleName fakeToggle
+      commandWith fakeCycleName fakeCycle
+      commandWith fakeAskName fakeAsk
+      commandWith fakeSetName fakeSet
+      commandWith fakeRunName fun call => do
+          if let some opened := (← editorState).workspaces.getUnscoped fakeStore then
+            let closing : Transient :=
+              { opened.transient with
+                groups :=
+                  opened.transient.groups.map fun group =>
+                    { group with
+                      suffixes :=
+                        group.suffixes.map fun suffix => { suffix with stayOpen := false } } }
+            Workspace.setUnscoped fakeStore (some { opened with transient := closing })
+          fakeRunWith (fun t chosen => (chosen.handed t).callArguments) call
+      commandWith fakeQuitName fakeQuit }
+
 /-- A call handed `arguments`. -/
 def callWith (arguments : List Argument) : Option Call :=
   (onTextModel (EditorState.initial ⟨640, 480⟩)).bind fun state =>
@@ -274,14 +315,15 @@ def callWith (arguments : List Argument) : Option Call :=
 /-- The checks of `transient-api`, each with what must hold as a sentence. -/
 def transientApiChecks : List (String × Bool) :=
   let empty : Chosen := {}
-  [("the names the interface declares are transient-open and transient-recompute, the quit keys are Escape and q, and the save key is C-x C-s",
+  [("the names the interface declares are transient-open and transient-recompute, the quit keys are Escape and q, the save key is C-x C-s and the help key is ?",
       names == #["transient-open", "transient-recompute"] && openName == "transient-open" &&
         recomputeName == "transient-recompute" &&
         quitKeys == ["<Escape>", "q"] &&
-        saveKeys == ["C-x C-s"]),
-    ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates, how a choice is picked and its rows' conditions, each test and each unmet, included, is the transient its tree decodes to; a tree of another shape decodes to none",
+        saveKeys == ["C-x C-s"] &&
+        helpKeys == ["?"]),
+    ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates, how a choice is picked, its rows' conditions, each test and each unmet, its suffixes that stay open and its rows' long descriptions included, is the transient its tree decodes to; a tree of another shape decodes to none",
       [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups,
-              choiceGroups, choiceOffering #[], conditionalGroups,
+              helpedGroups, choiceGroups, choiceOffering #[], conditionalGroups,
               conditioningSuffix "y"
                 (some { key := "- o", test := .equals "w", unmet := .inactive }),
               { choiceGroups with
@@ -461,6 +503,11 @@ def transientApiChecks : List (String × Bool) :=
           some s!"two: the key `{key}` saves a transient's values and cannot be bound in one"
       refused "C-x C-s" && refused "C-x" && refused "C-x C-s a" &&
         (withSuffixKey "C-x a").problem? == none),
+    ("a key that is the help key, a prefix of it or begins with it is refused, since it shows a transient's help; a key whose later stroke is the help key is not",
+      let refused (key : String) : Bool :=
+        (withSuffixKey key).problem? ==
+          some s!"two: the key `{key}` shows a transient's help and cannot be bound in one"
+      refused "?" && refused "? a" && (withSuffixKey "- ?").problem? == none),
     ("the choice of a name is the latest transient of that name",
       let later := { twoGroups with title := "Later" }
       Transient.choose #[twoGroups, contractTransient, later] "two" == some later &&
@@ -566,13 +613,16 @@ def transientApiChecks : List (String × Bool) :=
       !keeps missing &&
         (contractChecks missing).any fun (sentence, held) =>
           !held && (sentence.splitOn "`transient-open`, a name").length > 1),
-    ("a package whose suffixes are handed no arguments fails the contract on the checks that hand arguments to a suffix, the switch's, the option's, the provider's four, the labelled option's, the choices' three and the conditional rows' two, and no other",
+    ("a package whose suffixes are handed no arguments fails the contract on the checks that hand arguments to a suffix, the switch's, the option's, the provider's four, the labelled option's, the choices' three, the conditional rows' two and the stay-open suffix's, and no other",
       let argumentless := fakeWith "argumentless" fun _ _ => []
-      (failing argumentless).length == 12 &&
+      (failing argumentless).length == 13 &&
         (failing argumentless).all fun sentence => (sentence.splitOn "handed to").length > 1),
     ("a package that remembers the values chosen when a quit key closes the transient fails the contract, on the quit check alone",
       (failing quitRemembering).length == 1 &&
         (failing quitRemembering).all fun sentence => (sentence.splitOn "quit key").length > 1),
+    ("a package whose stay-open suffixes close the transient fails the contract, on the stay-open check alone",
+      (failing stayClosing).length == 1 &&
+        (failing stayClosing).all fun sentence => (sentence.splitOn "stay-open suffix").length > 1),
     ("a config that defines a transient under a package's name replaces it, provider included: the transient opened is config's, the provider's row is not bound and no read is started",
       match
         hostedDriver #[fake, probe] [("C-u", invoke providedName)] (config :=
