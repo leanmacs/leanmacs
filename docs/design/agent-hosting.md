@@ -1104,11 +1104,13 @@ line that shows them.
   the SDK already skips a malformed one. Descriptions and `_meta` are
   dropped.
 
-**Claude Code's adapter, 0.114.0** (observed on 2026-12-04 in one local
-run through a minimal client, from a fresh temporary directory, with no
-prompt: `initialize`, `session/new`, then `session/set_config_option` of
-each listed model in turn; the rest read in the installed package's
-source, `session-config-options.js`):
+**Claude Code's adapter, 0.114.0** (observed on 2026-12-04 in local runs
+through a minimal client, each from a fresh temporary directory, logged
+in, the session opening on Opus in mode `auto`: `initialize` and
+`session/new`, then either `session/set_config_option` of each listed
+model in turn, or one prompt `/model <model>`, which Claude Code runs as a
+local command with no model call; what is marked as read is read in the
+installed package's source, `session-config-options.js`):
 
 - **The options, in order**: `model` (category `model`), `effort`
   (`thought_level`), `fast`, Fast mode (`speed`), `ultracode`
@@ -1127,12 +1129,24 @@ source, `session-config-options.js`):
   with fewer levels rebuilt the option without the missing ones.
 - **How a change is told**: a client's own `session/set_config_option` is
   answered with the whole new list in its response, with no
-  `config_option_update` after it. The adapter sends a
+  `config_option_update` after it, unless the switched-to model cannot
+  keep the mode: a switch to Haiku 4.5 in `auto` came as
+  `current_mode_update` (`default`), then a `config_option_update`, the
+  whole list with the mode changed and the model still the old one, then
+  the response with the new list. The adapter sends a
   `config_option_update`, the whole list, when a setting changes another
-  way: a model switch it makes itself (a `/model` in a prompt), a change
-  of Fast mode's state, the mode a plan's approval sets, and a mode the
-  switched-to model cannot keep, which came as `current_mode_update` and
-  then `config_option_update` before the switch's response.
+  way. Observed live, a model switch it makes itself: the prompt
+  `/model sonnet` came as `available_commands_update`, then
+  `config_option_update` with the model `sonnet`, effort kept at its value
+  and levels and Fast mode gone, then `available_commands_update`, a reply
+  chunk `Set model to ... for this session only`, the prompt's response
+  `end_turn` with zero usage, and after it a `session_info_update` titled
+  `/model`; the prompt `/model claude-haiku-4-5-20251001` came as
+  `current_mode_update` (`acceptEdits`), a reply chunk saying Auto mode is
+  unavailable, then `config_option_update` with no effort, Fast mode or
+  ultracode option, before the same closing messages. Read in the source,
+  not observed: a change of Fast mode's state and the mode a plan's
+  approval sets.
 
 ### Upgrading the SDK
 
@@ -1166,8 +1180,9 @@ of the schema for what that recording lacks (a cancel,
 - **`settings.jsonl`, `settings-load.jsonl` and `no-effort.jsonl`**
   (agent-model-control phase 1) hold the adapter's settings in the shapes
   of 0.114.0, with placeholder models: a new session's whole ordered
-  `configOptions` and the `config_option_update` after a switch to another
-  model, its effort rebuilt and Fast mode gone; the same opening as a
+  `configOptions` and the `config_option_update` a `/model` prompt brings,
+  in the order and shape the live adapter sent them: the model switched,
+  effort kept and Fast mode gone; the same opening as a
   `session/load`; and an opening on a model without effort, whose list has
   no effort option ("The agent's settings, as kept").
 - **What they do not catch**: a change in what the adapter sends. They are

@@ -294,18 +294,25 @@ fn the_load_fixture_replays_its_history_before_the_opened_reply() {
     );
 }
 
-/// The kinds of the settings on the `opened` line of `produced`, in order.
-fn opened_kinds(produced: &str) -> Vec<String> {
-    let opened = produced
+/// The field `setting.<field>` of each setting on the first `tag` line of
+/// `produced`, in order.
+fn setting_fields(produced: &str, tag: &str, field: &str) -> Vec<String> {
+    let line = produced
         .lines()
-        .find(|line| line.starts_with("opened\t"))
-        .expect("an opened line");
-    let (_, fields) = fields(opened).expect("the opened line reads");
+        .find(|line| line.split('\t').next() == Some(tag))
+        .unwrap_or_else(|| panic!("a {tag} line"));
+    let (_, fields) = fields(line).unwrap_or_else(|| panic!("the {tag} line reads"));
+    let name = format!("setting.{field}");
     fields
         .into_iter()
-        .filter(|(name, _)| name == "setting.kind")
-        .map(|(_, kind)| kind)
+        .filter(|(each, _)| *each == name)
+        .map(|(_, value)| value)
         .collect()
+}
+
+/// The kinds of the settings on the `opened` line of `produced`, in order.
+fn opened_kinds(produced: &str) -> Vec<String> {
+    setting_fields(produced, "opened", "kind")
 }
 
 #[test]
@@ -317,9 +324,15 @@ fn the_settings_fixture_replays_to_its_checked_in_events() {
         ["model", "effort", "other", "other", "mode", "other"],
         "the opening's settings in the agent's order, by kind"
     );
-    assert!(
-        expected.lines().any(|line| line.starts_with("settings\t")),
-        "the update is posted as the settings event"
+    assert_eq!(
+        setting_fields(expected, "settings", "kind"),
+        ["model", "effort", "other", "mode", "other"],
+        "the update after `/model` is posted as the settings event, the whole list"
+    );
+    assert_eq!(
+        setting_fields(expected, "settings", "value"),
+        ["model-small", "high", "off", "mode-auto", "default"],
+        "the model switched, effort kept and Fast mode gone, as the live adapter sent it"
     );
 }
 

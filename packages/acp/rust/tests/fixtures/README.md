@@ -16,14 +16,18 @@ scrubbed). The two shapes that recording lacks, a cancel and
 
 The three files of the agent's settings, `settings.jsonl`,
 `settings-load.jsonl` and `no-effort.jsonl`, reproduce the shapes of
-`claude-agent-acp` 0.114.0 as seen in a local recording made on
+`claude-agent-acp` 0.114.0 as seen in local recordings made on
 2026-12-04, kept out of the repository under the same decision: its
 options' ids, categories and types, their order, and the effort levels'
-ids as the adapter lists them. A `config_option_update` after a model
-switch the agent makes itself, such as a `/model` in a prompt, is read in
-the adapter's source; the recording switched models by
-`session/set_config_option`, which the adapter answers in its response
-instead.
+ids as the adapter lists them. `settings.jsonl`'s prompt turn follows the
+recording of the prompt `/model sonnet` on a session opened on Opus, in
+the order the adapter sent it: `available_commands_update`, the
+`config_option_update` of the switch (the whole list, the model switched,
+effort kept at its value and levels, Fast mode gone),
+`available_commands_update` again, a reply chunk `Set model to ... for
+this session only`, the response `end_turn` with zero usage, and after it
+a `session_info_update` titled `/model`, the title the adapter gave that
+turn.
 
 Every value is a placeholder written for these files: the session id
 `sess-0001`, the working directory `/work/example` and its file
@@ -33,8 +37,8 @@ and `mode-auto`, one command `example-command`, one configuration option
 `example-option`, the auth values `user@example.invalid`, `Example Org` and
 `Example Plan`, the title `Example title`, the cost `0.0123` `USD`, and the
 prompt, reply and file text. In the settings files: the models
-`model-large` and `model-small`, each with effort at its own levels, and
-`model-plain`, with none, named `Large`, `Small` and `Plain`; the modes and
+`model-large` and `model-small`, with effort, and `model-plain`, with
+none, named `Large`, `Small` and `Plain`; the modes and
 the mode option's values `mode-ask` and `mode-auto`; the agent persona
 `example-agent`; and every model's, mode's and persona's description.
 
@@ -103,12 +107,15 @@ output after the last line as an exit 0, so each file ends with
   effort (`thought_level`, from `default` up to `max`), Fast mode (`fast`,
   `speed`), ultracode (`model_config`), the mode (`mode`) and the agent
   persona (no category), each a select with descriptions; then a prompt
-  `/model model-small`, during which the agent sends the
-  `config_option_update` of the switch, the whole list again with the
-  model `model-small`, its effort rebuilt with that model's levels and Fast
-  mode gone, and `end_turn`. Its `.events` holds `opened` with every
-  setting in the agent's order, the three of other categories kept as
-  `other`, and a `settings` line with the whole new list.
+  `/model model-small`, answered as the live adapter answered `/model`:
+  the commands list, dropped; the `config_option_update` of the switch,
+  the whole list again with the model `model-small`, effort kept at `high`
+  with the same levels and Fast mode gone; the commands list again; a
+  reply chunk; `end_turn` with zero usage; and, after the response, a
+  `session_info_update` titled `/model`. Its `.events` holds `opened` with
+  every setting in the agent's order, the three of other categories kept
+  as `other`, a `settings` line with the whole new list, the chunk, the
+  turn's end and the title.
 - `settings-load.jsonl`: the same opening as a `session/load` of
   `sess-0001`, whose `.events` holds the `opened` with the same settings.
 - `no-effort.jsonl`: `session/new` on `model-plain`, whose list holds the
