@@ -42,8 +42,13 @@ passes):
   open: the fake remembers nothing between openings. A consumer's test
   reads the transient open with `openedTransient?`.
 - **A suffix** releases the capture and runs its command (`runCommand`) in
-  the origin, with the arguments chosen (`Chosen.callArguments`); a quit
-  key releases the capture and runs nothing.
+  the origin, with the arguments chosen of the infixes that apply
+  (`Chosen.handed`); a quit key releases the capture and runs nothing.
+- **A row that does not apply** (`Transient.infixApplies`,
+  `Transient.suffixApplies`) keeps its key bound: the key says
+  `<command>: <description> does not apply` and changes nothing, the
+  capture held. Its value stays chosen, and is handed again once the row
+  applies.
 - **Words for a value** are not drawn, since the fake draws nothing: an
   option is asked with its value, labelled or not, and handed on as
   `--option=<value>`.
@@ -227,17 +232,31 @@ def fakeRecompute (call : Call) : EditorM Unit := do
             chosen := opened.chosen.keptFor provided.transient
             transient := provided.transient })
 
+/-- Whether the infix `index` of `t` applies with `chosen`; when it does
+not, says so as `command` (the module docs). -/
+def fakeApplies (command : String) (t : Transient) (chosen : Chosen) (index : Nat) : EditorM Bool :=
+  do
+  if t.infixApplies chosen index then
+    return true
+  if let some declared := t.infixes[index]? then
+    message s!"{command}: {declared.description} does not apply"
+  return false
+
 /-- `transient-fake-toggle`, with the transient's name and a switch's index:
-toggles it. -/
+toggles it; a switch that does not apply is said and unchanged. -/
 def fakeToggle (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
+  unless ← fakeApplies fakeToggleName t opened.chosen index do
+    return
   Workspace.setUnscoped fakeStore (some { opened with chosen := opened.chosen.toggle t index })
 
 /-- `transient-fake-cycle`, with the transient's name and a choice's index:
 moves it to its next candidate (`Chosen.cycle`); a choice with no
-candidates is said and unchanged. -/
+candidates, or one that does not apply, is said and unchanged. -/
 def fakeCycle (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
+  unless ← fakeApplies fakeCycleName t opened.chosen index do
+    return
   let some declared := t.infixes[index]? | return
   if declared.candidates.isEmpty then
     message s!"{fakeCycleName}: {declared.description} has no values to choose from"
@@ -247,9 +266,12 @@ def fakeCycle (call : Call) : EditorM Unit := do
 /-- `transient-fake-ask`, with the transient's name and an option's or a
 choice's index: asks for its value, completing from its candidates
 (`Infix.sources`), with `transient-fake-set` as the continuation; a choice
-with no candidates is said and not asked for. -/
+with no candidates, or an infix that does not apply, is said and not asked
+for. -/
 def fakeAsk (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
+  unless ← fakeApplies fakeAskName t opened.chosen index do
+    return
   let some declared := t.infixes[index]? | return
   if declared.kind == .choice && declared.candidates.isEmpty then
     message s!"{fakeAskName}: {declared.description} has no values to choose from"
@@ -273,18 +295,22 @@ def fakeSet (call : Call) : EditorM Unit := do
 
 /-- `transient-fake-run`, with the transient's name and a suffix's index:
 releases the capture and runs the suffix's command in the origin, with what
-`handed` makes of the arguments chosen: `Chosen.callArguments` for the
-fake. -/
-def fakeRunWith (handed : Chosen → List Argument) (call : Call) : EditorM Unit := do
+`handed` makes of the transient and the arguments chosen: those of the
+infixes that apply (`Chosen.handed`) for the fake. A suffix that does not
+apply is said and runs nothing, the capture held. -/
+def fakeRunWith (handed : Transient → Chosen → List Argument) (call : Call) : EditorM Unit := do
   let some (opened, t, index) ← openedFor call | return
   let some suffix := t.suffixes[index]? | return
+  unless t.suffixApplies opened.chosen index do
+    message s!"{fakeRunName}: {suffix.description} does not apply"
+    return
   releaseCapture
   Workspace.setUnscoped fakeStore none
   let .ok target ← opened.origin.target | return
   unless
     ←
       runCommand suffix.command
-          { target, arguments := handed opened.chosen, report := call.report } do
+          { target, arguments := handed t opened.chosen, report := call.report } do
     message s!"{suffix.command}: no such command"
 
 /-- `transient-fake-quit`: releases the capture and runs nothing. -/
@@ -294,8 +320,8 @@ def fakeQuit (_ : Call) : EditorM Unit := do
 
 /-- A package named `name` that registers `transient-open`,
 `transient-recompute` and the six commands its capture binds, its suffixes
-handed what `handed` makes of the arguments chosen. -/
-def fakeWith (name : String) (handed : Chosen → List Argument) : Package :=
+handed what `handed` makes of the transient and the arguments chosen. -/
+def fakeWith (name : String) (handed : Transient → Chosen → List Argument) : Package :=
   { name
     setup := do
       commandWith openName fakeOpen
@@ -308,8 +334,8 @@ def fakeWith (name : String) (handed : Chosen → List Argument) : Package :=
       commandWith fakeQuitName fakeQuit }
 
 /-- The fake: a package named `transient-fake` whose suffixes are handed
-the arguments chosen. -/
+the arguments chosen of the infixes that apply. -/
 def fake : Package :=
-  fakeWith "transient-fake" Chosen.callArguments
+  fakeWith "transient-fake" fun t chosen => (chosen.handed t).callArguments
 
 end TransientApiTest

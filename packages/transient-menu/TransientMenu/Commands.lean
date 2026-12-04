@@ -471,7 +471,9 @@ def infixCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn infixName call | return
   let some index := indexOf call | return
   let some declared := t.infixes[index]? | return
-  if declared.kind == .switch then
+  if !t.infixApplies opened.chosen index then
+    message s!"{infixName}: {declared.description} does not apply"
+  else if declared.kind == .switch then
     let chosen := opened.chosen.toggle t index
     redraw t chosen opened.columns opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
@@ -505,6 +507,9 @@ def suffixCommand (call : Call) : EditorM Unit := do
   let some (record, opened, t) ← openIn suffixName call | return
   let some index := indexOf call | return
   let some suffix := t.suffixes[index]? | return
+  unless t.suffixApplies opened.chosen index do
+    message s!"{suffixName}: {suffix.description} does not apply"
+    return
   keep
       { record with
         remembered := kept record.remembered opened.name opened.chosen.arguments
@@ -515,7 +520,7 @@ def suffixCommand (call : Call) : EditorM Unit := do
   unless
     ←
       runCommand suffix.command
-          { target, arguments := opened.chosen.callArguments, report := call.report } do
+          { target, arguments := (opened.chosen.handed t).callArguments, report := call.report } do
     message s!"{suffix.command}: no such command"
 
 /-- `transient-quit` ("The commands", in the module docs). -/

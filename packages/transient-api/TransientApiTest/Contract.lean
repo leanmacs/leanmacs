@@ -22,7 +22,8 @@ on, checked on the core's test kit's driver (`Editor.Test.hostedDriver`,
 the kit's minibuffer (`Editor.Test.Minibuffer.package`), with `C-t` bound
 to the probe's transient, `C-u` to its provided transient, `C-r` to its
 malformed one, `C-l` to its labelled one, `C-o` to its transient of
-choices, `C-y` to the minibuffer's accept and `C-g` to its cancel:
+choices, `C-w` to its transient of conditional rows, `C-y` to the
+minibuffer's accept and `C-g` to its cancel:
 
 1. it registers a command under each declared name, `transient-recompute`
    among them;
@@ -76,7 +77,19 @@ choices, `C-y` to the minibuffer's accept and `C-g` to its cancel:
 17. `C-o - c - c - s x` hands it `--switch --choice=green`;
 18. after `a` is typed into the origin, `C-o - p` opens a prompt offering
     exactly `a-one` and `a-two`, and `a C-o - p a - t w o C-y x` hands the
-    recorder `--picked=a-two`.
+    recorder `--picked=a-two`;
+19. `C-w - b` opens no prompt, the capture holding and nothing recorded,
+    and `C-w - b x` hands the recorder nothing: the branch's row does not
+    apply while `- w` is unset; `C-w - f - w x` hands it `--where=here`
+    alone, the inactive switch pressed while it did not apply left off;
+    `C-w y` runs nothing, the capture holding; once their conditions hold,
+    `C-w - w - f y` hands it `--where=here --fresh` and
+    `C-w - w - w - b m C-y x` `--where=worktree --branch=m`;
+20. `C-w - w - w - b m C-y`, then `- w` cycling `where` to unset, hands
+    `x` nothing; one more `- w` (`here`) hands it `--where=here`, and one
+    more (`worktree`) `--where=worktree --branch=m`, the branch handed
+    again; and `C-w - w - f - w - w x`, the switch on but its row inactive
+    once `where` is unset, hands it nothing.
 
 The probe (`probe`) defines the transient `contract-transient` with the
 interface's own `define`, and registers the recorder, which says the
@@ -101,8 +114,14 @@ the option set to that text. It defines `contract-choice`,
 choice `- p` (`--picked=`), forced to be read with completion, with a pure
 provider with no refresh (`choiceProvider`), which gives `- p` the
 candidates `<text>-one` and `<text>-two` for the origin's text, none for an
-empty text, and opens with nothing set. The read is started with the name
-of the transient it recomputes.
+empty text, and opens with nothing set. It defines `contract-conditional`
+with no provider, `contractTransient` plus a group `Conditional` holding
+the choice `- w` (`--where=`), forced to cycle through `here` and
+`worktree`, the option `- b` (`--branch=`), which applies while `- w` is
+`worktree` and is hidden otherwise, the switch `- f` (`--fresh`), which
+applies while `- w` is set and is inactive otherwise, and the suffix `y`,
+which runs the recorder while `- f` is on and is inactive otherwise. The
+read is started with the name of the transient it recomputes.
 
 It is a list of sentences, each with whether it holds, as the fixture
 interface package `greeting-api`'s (`tests/packages/greeting-api`).
@@ -299,13 +318,42 @@ def choiceProvider : Provider :=
       let text := (← call.target.buffer.text.read).trimAscii.toString
       return { transient := choiceComputed t text } }
 
+/-- The name of the probe's transient of conditional rows. -/
+def conditionalName : String :=
+  "contract-conditional"
+
+/-- The probe's transient of conditional rows: `contractTransient` under
+`conditionalName`, plus a group `Conditional` holding the choice `- w`
+(`--where=`), cycling through `here` and `worktree`; the option `- b`
+(`--branch=`), which applies while `- w` is `worktree` and is hidden
+otherwise; the switch `- f` (`--fresh`), which applies while `- w` is set
+and is drawn inactive otherwise; and the suffix `y`, which runs the
+recorder while `- f` is on and is drawn inactive otherwise, a chain. -/
+def conditionalTransient : Transient :=
+  { contractTransient with
+    name := conditionalName, title := "Conditional"
+    groups :=
+      contractTransient.groups.push
+        { title := "Conditional"
+          infixes :=
+            #[{ key := "- w", description := "Where", argument := "--where=", kind := .choice
+                candidates := #["here", "worktree"], pick := .cycle },
+              { key := "- b", description := "A branch", argument := "--branch=", kind := .option
+                condition := some { key := "- w", test := .equals "worktree" } },
+              { key := "- f", description := "Fresh", argument := "--fresh", kind := .switch
+                condition := some { key := "- w", unmet := .inactive } }]
+          suffixes :=
+            #[{ key := "y", description := "Fresh run", command := recorderName
+                condition := some { key := "- f", unmet := .inactive } }] } }
+
 /-- What the recorder says of `call`: the strings it was handed and the
 window it ran in. -/
 def recorded (call : Call) : String :=
   s!"recorded {(Chosen.ofCall call).arguments.toList} in {call.target.window.id.index}"
 
 /-- The probe: a package that defines `contractTransient`, `providedTransient`
-and `malformedTransient` with their providers, registers the provider under
+and `malformedTransient` with their providers, the labelled, choice and
+conditional transients, registers the provider under
 `contractTransient`'s name too, registers `contract-unprovided`, and
 registers its read, which recomputes the transient it is handed the name
 of, its recorder and the test scheme's self-insert. -/
@@ -317,6 +365,7 @@ def probe : Package :=
       define malformedTransient (provider := some malformedProvider)
       define labelledTransient (provider := some labelledProvider)
       define choiceTransient (provider := some choiceProvider)
+      define conditionalTransient
       Extension.add { probeProvider with name := contractName }
       Extension.add
           { contractTransient with
@@ -334,12 +383,13 @@ def probe : Package :=
 
 /-- The keys of the contract: `C-t` bound to the probe's transient, `C-u`
 to its provided transient, `C-r` to its malformed transient, `C-l` to its
-labelled transient, `C-o` to its transient of choices, `C-y` to the
-minibuffer's accept and `C-g` to its cancel. -/
+labelled transient, `C-o` to its transient of choices, `C-w` to its
+transient of conditional rows, `C-y` to the minibuffer's accept and `C-g`
+to its cancel. -/
 def contractKeys : List (String × Invocation) :=
   [("C-t", invoke contractName), ("C-u", invoke providedName), ("C-r", invoke malformedName),
-    ("C-l", invoke labelledName), ("C-o", invoke choiceName), ("C-y", invoke Minibuffer.acceptName),
-    ("C-g", invoke Minibuffer.cancelName)]
+    ("C-l", invoke labelledName), ("C-o", invoke choiceName), ("C-w", invoke conditionalName),
+    ("C-y", invoke Minibuffer.acceptName), ("C-g", invoke Minibuffer.cancelName)]
 
 /-- The driver of the contract: `package`, the probe and the kit's
 minibuffer, with `contractKeys` bound. -/
@@ -503,6 +553,25 @@ def contractChecks (package : Package) : List (String × Bool) :=
           | some asking =>
             asking.loop.state.prompt.map (·.candidates.all.map (·.text)) == some #["a-one", "a-two"]
           | none => false) &&
-          recordedAfter package "a C-o - p a - t w o C-y x" "recorded [--picked=a-two] in 0")]
+          recordedAfter package "a C-o - p a - t w o C-y x" "recorded [--picked=a-two] in 0"),
+      (s!"`{package.name}`: the key of a row that does not apply runs nothing and keeps the transient open: an infix's opens no prompt and sets nothing handed to a suffix, and a suffix's runs nothing; once its condition holds, the row's key works again",
+        (match pressedOn package "C-w - b", pressedOn package "C-w y" with
+          | some refused, some unrun =>
+            refused.loop.state.prompt.isNone && captureLabel refused == some conditionalName &&
+              !refused.loop.state.echo.startsWith "recorded" &&
+              captureLabel unrun == some conditionalName &&
+              !unrun.loop.state.echo.startsWith "recorded"
+          | _, _ => false) &&
+          recordedAfter package "C-w - b x" "recorded [] in 0" &&
+          recordedAfter package "C-w - f - w x" "recorded [--where=here] in 0" &&
+          recordedAfter package "C-w - w - f y" "recorded [--where=here, --fresh] in 0" &&
+          recordedAfter package "C-w - w - w - b m C-y x"
+            "recorded [--where=worktree, --branch=m] in 0"),
+      (s!"`{package.name}`: a suffix run while a row that is set does not apply is handed to its command without that row's argument, and the value is handed again once the row applies",
+        recordedAfter package "C-w - w - w - b m C-y - w x" "recorded [] in 0" &&
+          recordedAfter package "C-w - w - w - b m C-y - w - w x" "recorded [--where=here] in 0" &&
+          recordedAfter package "C-w - w - w - b m C-y - w - w - w x"
+            "recorded [--where=worktree, --branch=m] in 0" &&
+          recordedAfter package "C-w - w - f - w - w x" "recorded [] in 0")]
 
 end TransientApiTest
