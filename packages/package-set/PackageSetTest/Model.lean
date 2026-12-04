@@ -19,12 +19,18 @@ the core, and moved here with their sentences as they were.
 - `packageSetCommandChecks`: the `package-set` package's commands
   (`PackageSet/Compiled.lean`), on the kit's hosted driver over the
   package: the three commands' edits, their refusals and the reload after
-  them; `:package-update` with no rev repairing a lakefile without the
+  them; `:package-install` of a path or git package through the install
+  job, placed ahead of the require its own manifest shares, a git
+  package's revision fetched into the scratch directory and the directory
+  removed, git missing and a failed fetch said with nothing written, a
+  Reservoir package edited at once, and a refusal said before anything is
+  fetched; `:package-update` with no rev repairing a lakefile without the
   core's require at its root first, through the edit job, and starting the
   build on a repaired one; the install's forms; and what the `Package`
   value registers: the job and the two commands the kit's stand-in for the
   build does (`Editor.Test.PackageSet.buildPackage`), the build reported,
-  and its own edit job and three commands with their ex names.
+  and its own edit and install jobs and three commands with their ex
+  names.
 -/
 
 /-- Every check of the test driver, in the order they run. -/

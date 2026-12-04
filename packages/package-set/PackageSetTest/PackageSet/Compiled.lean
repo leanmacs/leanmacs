@@ -56,6 +56,44 @@ def drained (driver : TestDriver) : TestDriver :=
 def bytesAt (driver : TestDriver) (path : System.FilePath) : Option ByteArray :=
   (driver.jobs.files.file? path).map (·.bytes)
 
+/-- The repaired lakefile requiring the git package `g`, its text and its
+requires. -/
+def sharing : Facts × String × Array Require :=
+  let facts := repairedLakefileWith #[gitPackage]
+  match facts.lakefile with
+  | .toml text required => (facts, text, required)
+  | _ => (facts, "", #[])
+
+/-- A package's own manifest that pins `g`, a name the lakefile requires. -/
+def pinsG : String :=
+  "{\"packages\": [{\"type\": \"git\", \"name\": \"«g»\", \"url\": \"https://example.invalid/g\", \"rev\": \"abc\"}]}"
+
+/-- The git package `d` that `:package-install d https://h/d v1` names. -/
+def dispatcher : Require :=
+  { name := "d", source := .git "https://h/d" (some "v1") none }
+
+/-- The read of the lakefile and the move of its edit, as the edit job runs
+them, the read answering `text`. -/
+def writes (text : String) : Array Process.Script :=
+  #[replied (rootCommand "/bin/cat" #["/c/lakefile.toml"]) 0 text,
+    replied (rootCommand "/bin/mv" #["/c/lakefile.toml.leanmacs-edit", "/c/lakefile.toml"])]
+
+/-- The fetch of `dispatcher`'s manifest: git's check, the scratch
+directory's removal, the init and the fetch, as `Editor.PackageSet.Fetch`
+runs them, the fetch exiting `fetchCode` with `fetchError`. -/
+def fetching (fetchCode : Nat := 0) (fetchError : String := "") : Array Process.Script :=
+  let commands := (gitManifestCommands "/c" dispatcher).getD #[]
+  #[replied (gitCommand "/c" #["--version"]) 0 "git version 2\n",
+      replied (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"])] ++
+    (commands.extract 0 1).map (Test.PackageSet.replied ·) ++
+    (commands.extract 1 2).map (Test.PackageSet.replied · fetchCode "" fetchError)
+
+/-- The read of `dispatcher`'s manifest from the fetched revision, answering
+`pinsG`. -/
+def shown : Array Process.Script :=
+  ((gitManifestCommands "/c" dispatcher).getD #[]).extract 2 3 |>.map
+    (Test.PackageSet.replied · 0 pinsG)
+
 /-- Two answers of the install's parse are equal when both are the same
 require or the same refusal. -/
 instance : BEq (Except String Require) where
@@ -218,6 +256,110 @@ def packageSetCommandChecks : List Check :=
               updating.reloads == driver.reloads)
         | none => pure false },
     { name :=
+        ":package-install of a path package whose own manifest pins a name the lakefile requires writes its table ahead of that require, through the install job and then the edit job; with no manifest there it goes after the last require"
+      run :=
+        let (facts, text, required) := sharing
+        let edit (manifest : Option String) : Option ByteArray :=
+          (installEdit "/c" (some coreDirectory) text required hello manifest).toOption.map
+            (·.toUTF8)
+        let cat := replied (rootCommand "/bin/cat" #["/h/lake-manifest.json"]) 0 pinsG
+        match commandDriver (runningWith facts) (#[cat] ++ writes text),
+          commandDriver (runningWith facts) (writes text) with
+        | some driver, some bare =>
+          let invoking := invoked driver installName [.str "hello /h"]
+          let done := drained invoking
+          let plain := drained (invoked bare installName [.str "hello /h"])
+          pure
+            (edit (some pinsG) != edit none &&
+              invoking.startedJobs.contains (installJob, some installJob) &&
+              bytesAt done "/c/lakefile.toml.leanmacs-edit" == edit (some pinsG) &&
+              done.reloads == driver.reloads + 1 &&
+              done.loop.state.echo == s!"{installName}: added hello; reloading" &&
+              bytesAt plain "/c/lakefile.toml.leanmacs-edit" == edit none)
+        | _, _ => pure false },
+    { name :=
+        ":package-install of a git package fetches its one revision into the scratch directory, reads its manifest there, removes the directory, and writes its table ahead of the require it shares"
+      run :=
+        let (facts, text, required) := sharing
+        let expected :=
+          (installEdit "/c" (some coreDirectory) text required dispatcher (some pinsG)).toOption.map
+            (·.toUTF8)
+        let commands := (gitManifestCommands "/c" dispatcher).getD #[]
+        let removal := rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"]
+        match commandDriver (runningWith facts) (fetching ++ shown ++ writes text) with
+        | some driver =>
+          let done := drained (invoked driver installName [.str "d https://h/d v1"])
+          pure
+            (bytesAt done "/c/lakefile.toml.leanmacs-edit" == expected &&
+              done.reloads == driver.reloads + 1 &&
+              done.loop.state.echo == s!"{installName}: added d; reloading" &&
+              done.jobs.processes.started ==
+                #[gitCommand "/c" #["--version"], removal] ++ commands ++
+                  #[removal, rootCommand "/bin/cat" #["/c/lakefile.toml"],
+                    rootCommand "/bin/mv" #["/c/lakefile.toml.leanmacs-edit", "/c/lakefile.toml"]])
+        | none => pure false },
+    { name :=
+        ":package-install of a git package with no git that works says git is required, writes nothing and does not reload"
+      run :=
+        let (facts, _, _) := sharing
+        match commandDriver (runningWith facts) #[] with
+        | some driver =>
+          let done := drained (invoked driver installName [.str "d https://h/d v1"])
+          pure
+            (done.reloads == driver.reloads &&
+              bytesAt done "/c/lakefile.toml.leanmacs-edit" == none &&
+              done.loop.state.echo ==
+                s!"{installName}: " ++
+                  gitRequired #["d"]
+                    (ProcessError.notFound
+                        "cannot start `git` in /c: the model has no script for it").describe)
+        | none => pure false },
+    { name :=
+        ":package-install of a git package whose fetch fails says it could not be fetched to read its requires, removes the scratch directory, writes nothing and does not reload"
+      run :=
+        let (facts, _, _) := sharing
+        match
+          commandDriver (runningWith facts)
+            (fetching 128 "fatal: repository 'https://h/d' not found\n") with
+        | some driver =>
+          let done := drained (invoked driver installName [.str "d https://h/d v1"])
+          pure
+            (done.reloads == driver.reloads &&
+              bytesAt done "/c/lakefile.toml.leanmacs-edit" == none &&
+              done.loop.state.echo ==
+                s!"{installName}: d could not be fetched to read its requires: git fetch exited with status 128: fatal: repository 'https://h/d' not found" &&
+              done.jobs.processes.started.back? ==
+                some (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"]))
+        | none => pure false },
+    { name :=
+        ":package-install of a Reservoir package starts the edit job at once, after the last require, with no install job and no git run"
+      run :=
+        let (facts, text, required) := sharing
+        let batteries : Require := { name := "batteries", source := .reservoir "lc" (some "v4") }
+        match commandDriver (runningWith facts) (writes text) with
+        | some driver =>
+          let invoking := invoked driver installName [.str "lc/batteries v4"]
+          let done := drained invoking
+          pure
+            (invoking.startedJobs.contains (editJob, some editJob) &&
+              !invoking.startedJobs.contains (installJob, some installJob) &&
+              bytesAt done "/c/lakefile.toml.leanmacs-edit" ==
+                (installEdit "/c" (some coreDirectory) text required batteries none).toOption.map
+                  (·.toUTF8) &&
+              !done.jobs.processes.started.any (·.program == "git"))
+        | none => pure false },
+    { name :=
+        ":package-install refuses a name the lakefile already requires at once, with no install job"
+      run :=
+        let (facts, _, _) := sharing
+        match commandDriver (runningWith facts) #[] with
+        | some driver =>
+          let invoking := invoked driver installName [.str "g https://h/g"]
+          pure
+            (!invoking.startedJobs.contains (installJob, some installJob) &&
+              invoking.loop.state.echo == s!"{installName}: the lakefile already requires g")
+        | none => pure false },
+    { name :=
         "the install's forms: a path, a git url with a rev, and scope/name with a version; anything else says what it takes"
       run :=
         pure
@@ -230,7 +372,7 @@ def packageSetCommandChecks : List Check :=
               .ok { name := "batteries", source := .reservoir "lc" (some "v4") } &&
             requireOf none ["a"] == .error installUsage) },
     { name :=
-        "the package registers the job and the two commands the kit's stand-in for the build does, the build reported, and its own edit job and three commands with their ex names, each taking text; it keeps no store across a restart and leaves no job to its owner to start again"
+        "the package registers the job and the two commands the kit's stand-in for the build does, the build reported, and its own edit and install jobs and three commands with their ex names, each taking text; it keeps no store across a restart and leaves no job to its owner to start again"
       run :=
         let registered := PackageSet.package.registered
         let standIn := buildPackage.registered
@@ -240,7 +382,7 @@ def packageSetCommandChecks : List Check :=
             standIn.jobs.map (fun job => (job.name, job.reported, job.restarted)) ==
               #[(buildJob, true, false)] &&
             registered.jobs.map (fun job => (job.name, job.reported, job.restarted)) ==
-              #[(buildJob, true, false), (editJob, false, false)] &&
+              #[(buildJob, true, false), (editJob, false, false), (installJob, false, false)] &&
             standIn.commands.map (·.name) == #[startedName, outputName] &&
             registered.commands.map (·.name) ==
               #[installName, removeName, updateName, startedName, outputName] &&
