@@ -1505,8 +1505,8 @@ def package : Package :=
   - its `setup` sets what only config may choose: `useTheme`, `modeLine`,
     `framePadding`, `keyHintDelay`, `layout`, `tabBar`, `titleBar`,
     `autoReload`, `workspace`, `workspaceLister`,
-    `projectLister`, `displayRule`, `shellTimeLimit`, `syntaxRefreshDelay`,
-    `leaderKey`, `localLeaderKey`, `projectCommands`, `useStyle`,
+    `projectLister`, `displayRule`, `shellTimeLimit`, `killRingMax`,
+    `syntaxRefreshDelay`, `leaderKey`, `localLeaderKey`, `projectCommands`, `useStyle`,
     `useDisplay` and `useDisplayFor`, which an install sets for config and
     nothing holds by owner.
 

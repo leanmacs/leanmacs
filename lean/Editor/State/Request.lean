@@ -178,6 +178,14 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   string, and which names mean something is the asking command's rule. A
   command reads a register with a read of the state
   (`EditorState.register?`).
+- **The kill ring is changed by three requests**, `pushKill`, `extendKill`
+  and `rotateKills` (`Editor/State.lean`, "The kill ring"), none ever
+  refused. `pushKill` carries the cap; a command reads the ring with a
+  read of the state (`EditorState.kills`).
+- **The last command is set by no request** (`Editor/State.lean`, "The
+  last command"): the loop sets it once a command has run to its end, so a
+  command cannot change what the next one reads as last. A command reads
+  it with a read of the state (`EditorState.lastCommand`).
 - **The last search is set by one request**, `setLastSearch`
   (`Editor/State.lean`, "The last search"), as the last find is.
 - **The last character find is set by one request**, `setLastFind`
@@ -473,6 +481,14 @@ inductive StateRequest where
   /-- Keep `register` under `name`, in place of the register the name
   had. -/
   | setRegister (name : String) (register : Register)
+  /-- Push `entry` on the kill ring, keeping the newest `max` entries. -/
+  | pushKill (max : Nat) (entry : Register)
+  /-- Add `text` to the kill ring's newest entry, at its start when
+  `atStart` and at its end otherwise. -/
+  | extendKill (text : String) (atStart : Bool)
+  /-- Move where yanking reads the kill ring `steps` entries older,
+  wrapping. -/
+  | rotateKills (steps : Int)
   /-- Keep `find` as the last character find. -/
   | setLastFind (find : Find)
   /-- Keep `search` as the last search. -/
@@ -591,6 +607,9 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .quitDiscarding => Unit
   | .reload => Unit
   | .setRegister .. => Unit
+  | .pushKill .. => Unit
+  | .extendKill .. => Unit
+  | .rotateKills _ => Unit
   | .setLastFind _ => Unit
   | .setLastSearch _ => Unit
   | .setScrollMargin _ => Unit
@@ -736,6 +755,9 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
         quitting := true, discarding := true })
   | .reload, state => ((), { state with outbox.reload := true })
   | .setRegister name register, state => ((), state.setRegister name register)
+  | .pushKill max entry, state => ((), state.pushKill max entry)
+  | .extendKill text atStart, state => ((), state.extendKill text atStart)
+  | .rotateKills steps, state => ((), state.rotateKills steps)
   | .setLastFind find, state => ((), state.setLastFind find)
   | .setLastSearch search, state => ((), state.setLastSearch search)
   | .setScrollMargin rows, state => ((), state.setScrollMargin rows)

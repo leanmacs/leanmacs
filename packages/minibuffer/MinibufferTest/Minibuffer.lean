@@ -178,9 +178,15 @@ def promptModeChecks : List Check :=
           match shippedMinibufferDriver with
           | none => false
           | some driver =>
+            -- The last command the loop records is the core's rule
+            -- (`EditorState.lastCommand`), pinned by the core's tests, so it
+            -- is taken from the state after the key.
             let said (typed : String) : Bool :=
               let (after, _) := fedTo driver (presses typed)
-              after.loop.state == { driver.loop.state with echo := Editor.Minibuffer.notOpen }
+              after.loop.state ==
+                { driver.loop.state with
+                  echo := Editor.Minibuffer.notOpen
+                  remembered.lastCommand := after.loop.state.lastCommand }
             let (unbound, steps) := fedTo driver (accept ++ cancel)
             !Editor.Minibuffer.notOpen.isEmpty && said "C-c 1" && said "C-c 2" &&
               steps.all (·.all (·.ended.isNone)) &&

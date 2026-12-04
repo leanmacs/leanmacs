@@ -67,7 +67,8 @@ The model tests of `Editor/State.lean`: `windowOperationChecks`,
 `floatingWindowChecks`, `stateChecks`, `tabChecks`, `paddingChecks`,
 `heightChecks`, `titleChecks`, `readOnlyChecks`, `editableTailChecks`,
 `excerptBufferChecks`, `displayStateChecks`, `atPointStateChecks`,
-`keyHintStateChecks`, `richTextStateChecks` and `editableTailStateChecks`.
+`keyHintStateChecks`, `richTextStateChecks`, `editableTailStateChecks` and
+`killRingStateChecks`.
 `readOnlyChecks`, `editableTailChecks` and `excerptBufferChecks` also cover
 `Editor/Command/Dispatch.lean` and the loop's commit, and `paddingChecks`, `heightChecks` and
 `titleChecks` read the state through the loop; each is here because what it pins
@@ -5053,5 +5054,53 @@ def editableTailStateChecks : List Check :=
               readOnly.writtenSince? other 0 == none &&
               whole.writtenSince? other 0 == none &&
               writable.writtenSince? other 0 == none }]
+
+/-- The checks of the kill ring and the last command as fields of the state:
+each operation changes its field and nothing else of the state. -/
+def killRingStateChecks : List Check :=
+  [{  name := "the initial state has an empty kill ring and no last command"
+      run :=
+        pure <|
+          match onTextModel (EditorState.initial ⟨640, 480⟩) with
+          | none => false
+          | some state => state.kills == {} && state.lastCommand == none },
+    { name :=
+        "pushing, extending and rotating the state's kill ring do to it what the ring's own operations do, and change nothing else of the state"
+      run :=
+        pure <|
+          match onTextModel threeWindows with
+          | none => false
+          | some state =>
+            let a : Register := { text := "a" }
+            let b : Register := { text := "b", linewise := true }
+            let pushed := (state.pushKill 3 a).pushKill 3 b
+            let extended := pushed.extendKill "!" false
+            let rotated := extended.rotateKills 1
+            let ring := ((KillRing.push 3 a {}).push 3 b).extend "!" false
+            pushed.kills == (KillRing.push 3 a {}).push 3 b && extended.kills == ring &&
+              rotated.kills == ring.rotate 1 &&
+              rotated.kills.yanked? == some a &&
+              { rotated with remembered.kills := {} } == state },
+    { name := "a push past the cap the state is handed keeps the newest entries, newest first"
+      run :=
+        pure <|
+          match onTextModel threeWindows with
+          | none => false
+          | some state =>
+            let pushed := ["a", "b", "c"].foldl (fun s t => s.pushKill 2 { text := t }) state
+            pushed.kills.entries == #[{ text := "c" }, { text := "b" }] },
+    { name :=
+        "a last command set is the state's, a second one replaces it, and nothing else of the state changes"
+      run :=
+        pure <|
+          match onTextModel threeWindows with
+          | none => false
+          | some state =>
+            let first : Invocation := { command := "first", arguments := [.nat 3] }
+            let second : Invocation := { command := "second" }
+            let once := state.setLastCommand first
+            let twice := once.setLastCommand second
+            once.lastCommand == some first && twice.lastCommand == some second &&
+              { twice with remembered.lastCommand := none } == state }]
 
 end ModelTest

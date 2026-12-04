@@ -2,6 +2,7 @@ import Editor.Completion.Candidate
 import Editor.DisplayRules
 import Editor.Ex.Line
 import Editor.InputScheme
+import Editor.KillRing
 import Editor.Language.IndentUnit
 import Editor.Mode.SyntaxTree
 import Editor.Process.Environment
@@ -69,6 +70,10 @@ request of the editor's port (`EditorRequest.registry`,
   (`Editor/DisplayRules.lean`).
 - `shellTimeLimit` and `syntaxRefreshDelay` are answered config's shell
   time limit and its syntax refresh delay.
+- `killRingMax` is answered config's cap on the kill ring, or the core's
+  default, `KillRing.defaultMax` (`Editor/KillRing.lean`), when config
+  sets none, bare too: the default is held in that one place, and no
+  caller supplies it. The editor API's `pushKill` asks it.
 - `languageOf` is answered the name of the language the table chooses for
   a path (`Language.forPath`), and `indentationOf` the indentation of a
   buffer of a language, or of none, with no setting of its own: each
@@ -156,6 +161,9 @@ inductive RegistryRequest where
   /-- How long a text goes unchanged after an edit before it is parsed
   whole again, in milliseconds, as config set it. -/
   | syntaxRefreshDelay
+  /-- How many entries the kill ring keeps: config's `killRingMax`, or
+  `KillRing.defaultMax` when config sets none. -/
+  | killRingMax
   /-- The name of the language the registry's table chooses for `path`. -/
   | languageOf (path : System.FilePath)
   /-- The indentation of a buffer of the language called `language`, or of
@@ -208,6 +216,7 @@ abbrev RegistryRequest.Reply : RegistryRequest → Type
   | .displayRules => Array DisplayRule
   | .shellTimeLimit => Option Nat
   | .syntaxRefreshDelay => Option Nat
+  | .killRingMax => Nat
   | .languageOf _ => Option String
   | .indentationOf _ => Language.Indentation
   | .languageTrees => Option (List Mode.SyntaxTree)
@@ -234,6 +243,7 @@ def RegistryRequest.bare : (request : RegistryRequest) → request.Reply
   | .displayRules => #[]
   | .shellTimeLimit => none
   | .syntaxRefreshDelay => none
+  | .killRingMax => KillRing.defaultMax
   | .languageOf _ => none
   | .indentationOf _ => Language.Indentation.shipped
   | .languageTrees => none

@@ -1522,6 +1522,30 @@ def dispatchRollbackChecks : List Check :=
           (program.runModel editorModel).1.toOption ==
             some (none, some kept, some kept, none, "loses: refused: bad range") },
     { name :=
+        "a key's command that pushes a kill and is then refused leaves the kill ring as it was: the ring is editor state, and the state is the one from before the command; a command that pushes and runs to its end leaves it pushed"
+      run :=
+        pure <|
+          let keeps : Dispatched := fun _ => do
+            pushKill { text := "kept" }
+            return none
+          let loses : Dispatched :=
+            failingAfter fun _ => do
+              pushKill { text := "lost" }
+              extendKill "x"
+              rotateKills 1
+          let keys :=
+            dispatchKeys [("C-c k", invoke "keeps"), ("C-c l", invoke "loses")]
+              [("keeps", keeps), ("loses", loses)]
+          let program : EditorM (KillRing × KillRing × KillRing × String) := do
+            let loop : TestLoop := { state := ← EditorState.initial ⟨640, 480⟩ }
+            let (set, _) ← stepsWith keys loop (presses "C-c k")
+            let (failed, _) ← stepsWith keys set (presses "C-c l")
+            return (loop.state.kills, set.state.kills, failed.state.kills, failed.state.echo)
+          (program.runModel editorModel).1.toOption ==
+            some
+              ({}, { entries := #[{ text := "kept" }] }, { entries := #[{ text := "kept" }] },
+                "loses: refused: bad range") },
+    { name :=
         "after a command that failed the scheme is as it was before the first key of the sequence, with what it keeps across a reset: the key that yielded the failed invocation is not counted, a key that yielded nothing before it still is, and nothing is pending"
       run :=
         pure <|
@@ -3658,6 +3682,94 @@ def capturedStart (view : ViewId) (bindings : List (String × Invocation))
         bindings := bindings.map fun (text, invocation) => (keys text, invocation) }
   return state
 
+/-- The checks of the last command (`EditorState.lastCommand`;
+`Editor/Loop.lean`, "Running an invocation"), on the editor's models and
+the test scheme: the loop records the invocation of a command that ran to
+its end, which the next command reads; one that was refused or broke off,
+a job's delivered command and a command run inside another record
+nothing of their own. The command `reads` says in the echo area the last
+command it read, its name and arguments, or `none`. -/
+def dispatchLastCommandChecks : List Check :=
+  let said (last : Option Invocation) : String :=
+    match last with
+    | none => "none"
+    | some invocation =>
+      " ".intercalate (invocation.command :: invocation.arguments.map argumentText)
+  let reads : Dispatched := fun _ => do
+    message (said (← editorState).lastCommand)
+    return none
+  let first : Invocation := { command := "first", arguments := [.nat 3] }
+  let second : Dispatched := fun _ => do
+    if (← editorState).lastCommand != some first then
+      giveUp "not after first"
+    return none
+  let inner : Dispatched := fun _ => return none
+  let outer : Dispatched := fun call => do
+    discard <| runCommand "inner" call
+    return none
+  let keys :=
+    dispatchKeys
+      [("C-c r", invoke "reads"), ("C-c s", invoke "second"), ("C-c l", invoke "loses"),
+        ("C-c b", invoke "breaks"), ("C-c o", invoke "outer")]
+      [("first", fun _ => return none), ("reads", reads), ("second", second),
+        ("loses", failingAfter fun _ => pure ()), ("breaks", fun _ => breakOff "far enough"),
+        ("inner", inner), ("outer", outer)]
+  -- What `reads` says, by key, after `first` is invoked and then `between`
+  -- runs on the loop.
+  let readsAfter (between : TestLoop → EditorM TestLoop) : Option String :=
+    let program : EditorM String := do
+      let loop : TestLoop := { state := ← EditorState.initial ⟨640, 480⟩ }
+      let loop := (← loop.invoke keys first).loop
+      let loop ← between loop
+      let (loop, _) ← stepsWith keys loop (presses "C-c r")
+      return loop.state.echo
+    (program.runModel editorModel).1.toOption
+  [{  name :=
+        "the second of two commands reads the first one's invocation, its name and arguments, as the last command, and once it has run to its end it is the last command itself"
+      run :=
+        pure <|
+          let program : EditorM (Option Loop.Ending × Option Invocation) := do
+            let loop : TestLoop := { state := ← EditorState.initial ⟨640, 480⟩ }
+            let loop := (← loop.invoke keys first).loop
+            let (loop, steps) ← stepsWith keys loop (presses "C-c s")
+            return ((steps.back?).bind (·.ended), loop.state.lastCommand)
+          (program.runModel editorModel).1.toOption ==
+            some (some .finished, some (invoke "second")) },
+    { name := "the first command of a fresh loop reads no last command"
+      run :=
+        pure <|
+          let program : EditorM String := do
+            let loop : TestLoop := { state := ← EditorState.initial ⟨640, 480⟩ }
+            let (loop, _) ← stepsWith keys loop (presses "C-c r")
+            return loop.state.echo
+          (program.runModel editorModel).1.toOption == some "none" },
+    { name := "with nothing run between, a command reads the one before it"
+      run := pure (readsAfter pure == some "first 3") },
+    { name :=
+        "a command that was refused between two commands records nothing, so the third reads the first"
+      run :=
+        pure <|
+          readsAfter (fun loop => return (← stepsWith keys loop (presses "C-c l")).1) ==
+            some "first 3" },
+    { name :=
+        "a command that broke off between two commands records nothing, so the third reads the first"
+      run :=
+        pure <|
+          readsAfter (fun loop => return (← stepsWith keys loop (presses "C-c b")).1) ==
+            some "first 3" },
+    { name :=
+        "a command the loop is handed by a job between two commands records nothing, so the third reads the first"
+      run :=
+        pure <|
+          readsAfter (fun loop => return (← loop.deliver keys "job 1 done" (pure ())).loop) ==
+            some "first 3" },
+    { name :=
+        "a command run inside another records nothing of its own: the outer one is the last command"
+      run :=
+        pure <|
+          readsAfter (fun loop => return (← stepsWith keys loop (presses "C-c o")).1) ==
+            some "outer" }]
+
 /-- The keys of the key capture checks: the global keymap binds `C-x C-s`
 to `save` and `C-g` to `grab`, each command stamping what it was called
 with (`stamp`); `run`, `toggle` and `close`, which closes its window, are
@@ -4063,6 +4175,7 @@ def dispatchChecks : List Check :=
     dispatchCommandGivesUpChecks ++
     dispatchCommandBreaksOffChecks ++
     dispatchRunCommandChecks ++
+    dispatchLastCommandChecks ++
     dispatchHintChecks ++
     keyHintLoopChecks ++
     keyCaptureLoopChecks ++
@@ -4716,7 +4829,8 @@ def candidateChecks : List Check :=
               promptEcho next == PromptRefusal.notOpen.describe &&
               promptEcho previous == PromptRefusal.notOpen.describe &&
               next.loop.state.prompt == none &&
-              { next.loop.state with echo := "" } == driver.loop.state },
+              { next.loop.state with echo := "" } ==
+                driver.loop.state.setLastCommand (invoke Test.Minibuffer.nextName) },
     { name :=
         "an event once the minibuffer's text was released behind a prompt with candidates is not refused: a scene is published with the refusal in its echo, the loop keeps that echo, and the prompt's listing and choice are as they were"
       run :=

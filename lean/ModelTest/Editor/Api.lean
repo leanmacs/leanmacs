@@ -252,6 +252,44 @@ def apiStateChecks : List Check :=
               after == before
           | _ => false },
     { name :=
+        "a kill pushed, extended and rotated from a command is the editor state's, which the command then reads; none of it makes a request of the library"
+      run :=
+        pure <|
+          let program : EditorM _ := do
+            let start ← twoBuffers
+            let before ← Watch.now
+            let ran ←
+              EditorM.dispatched
+                  (do
+                    pushKill { text := "one" }
+                    pushKill { text := "two" }
+                    extendKill "!"
+                    extendKill "<" (atStart := true)
+                    let newest := (← editorState).kills.yanked?
+                    rotateKills 1
+                    return (newest, (← editorState).kills.yanked?))
+                  {} start
+            return (ran, start, before, ← Watch.now)
+          match (program.runModel countingModel).1 with
+          | .ok ((.finished (newest, older), state), start, before, after) =>
+            newest == some { text := "<two!" } && older == some { text := "one" } &&
+              state.kills.entries == #[{ text := "<two!" }, { text := "one" }] &&
+              { state with remembered.kills := {} } == start &&
+              before > 0 &&
+              after == before
+          | _ => false },
+    { name :=
+        "a kill pushed from a command run with nothing told of config keeps the core's default cap, 120 entries"
+      run :=
+        pure <|
+          let pushes : EditorM Unit :=
+            (List.range 121).forM fun n => pushKill { text := toString n }
+          match dispatchedOn pushes with
+          | some (.finished (), state, _) =>
+            state.kills.entries.size == 120 && state.kills.entry? 0 == some { text := "120" } &&
+              state.kills.entry? 119 == some { text := "1" }
+          | _ => false },
+    { name :=
         "a scroll margin set from a command is the editor state's, which the command then reads it from, and a second one set replaces it; none of it makes a request of the library"
       run :=
         pure <|

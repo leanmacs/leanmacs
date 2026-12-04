@@ -618,6 +618,16 @@ def dispatchRegistryChecks : List Check :=
           | .ok (.finished answer, _) => answer == (some ("tally", 1), true)
           | _ => false },
     { name :=
+        "a dispatched command that asks for the kill ring's cap is answered config's cap the loop was told, or the core's default when it was told none"
+      run :=
+        let asking : EditorM Nat := RegistryRequest.ask .killRingMax
+        let (told, _) :=
+          (asking.dispatched { killRingMax := some 5 } EditorState.none).runModel editorModel
+        let (none', _) := (asking.dispatched {} EditorState.none).runModel editorModel
+        pure <|
+          resulted told == .inr (.finished 5, EditorState.none) &&
+            resulted none' == .inr (.finished KillRing.defaultMax, EditorState.none) },
+    { name :=
         "a question to the registry is not guarded: with the interrupt flag up from the first request, a dispatched command that asks which ex names are bound finishes with the names the loop was told"
       run := do
         let asking : EditorM (Array String) := RegistryRequest.ask .exNames

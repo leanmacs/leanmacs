@@ -74,8 +74,8 @@ keys bound twice. What it collected is then one of three kinds.
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
   `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
-  `syntaxRefreshDelay`, `defaultIndentUnit`, `defaultTabWidth`,
-  `leaderKey`, `localLeaderKey`, `useStyle`,
+  `killRingMax`, `syntaxRefreshDelay`, `defaultIndentUnit`,
+  `defaultTabWidth`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. They are what an install
   sets for config and nothing holds by owner, so a package that set one
   would have it dropped by the first reload. The message names the package
@@ -173,6 +173,7 @@ def Registrations.configOnly (collected : Registrations) : List String :=
         (!collected.workspaceRoots.isEmpty, "workspace"), (listers false, "workspaceLister"),
         (listers true, "projectLister"), (!collected.displayRules.isEmpty, "displayRule"),
         (!collected.shellTimeLimits.isEmpty, "shellTimeLimit"),
+        (!collected.killRingMaxes.isEmpty, "killRingMax"),
         (!collected.syntaxRefreshDelays.isEmpty, "syntaxRefreshDelay"),
         (!collected.indentUnits.isEmpty, "defaultIndentUnit"),
         (!collected.tabWidths.isEmpty, "defaultTabWidth"),

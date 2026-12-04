@@ -847,6 +847,26 @@ def reloadChecks : List Check :=
           (told (reduce []).1 == none && told loaded == some 5000 && told kept == some 5000 &&
             told bare == none) },
     { name :=
+        "setting the kill ring's cap in config changes how many entries the ring keeps: a command dispatched under a reload that sets 2 keeps the newest two of three pushes, newest first; a rejected reload keeps the cap, and under a config that sets none it keeps all three"
+      run :=
+        let (loaded, _) := reduce [.requested, .finished (accepted ["a"] (killRingMax 2))]
+        let (kept, _) := reduceFrom loaded [.requested, .finished (rejected "a")]
+        let (bare, _) := reduceFrom kept [.requested, .finished (accepted ["a"] (greets "1"))]
+        let pushes : EditorM Unit := do
+          pushKill { text := "a" }
+          pushKill { text := "b" }
+          pushKill { text := "c" }
+        let kills (state : ModelState) : Option (Array Register) :=
+          let program : EditorM (Guarded Unit × EditorState) := do
+            pushes.dispatched state.registry.registered (← EditorState.initial ⟨640, 480⟩)
+          match (program.runModel editorModel).1 with
+          | .ok (.finished (), after) => some after.kills.entries
+          | _ => none
+        pure
+          (kills loaded == some #[{ text := "c" }, { text := "b" }] &&
+            kills kept == some #[{ text := "c" }, { text := "b" }] &&
+            kills bare == some #[{ text := "c" }, { text := "b" }, { text := "a" }]) },
+    { name :=
         "an installed reload puts config's languages in the registry over the compiled ones, so the loop is told config's rust in place of the shipped one; a rejected reload keeps them, and a config that defines none brings the shipped one back"
       run :=
         let mine :=

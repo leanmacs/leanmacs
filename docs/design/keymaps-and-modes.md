@@ -1270,6 +1270,21 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     `"`), and evil keeps its unnamed register under it (`Evil.unnamed`), so
     `p` puts a text another package's command set there, as acp's
     `agent-copy-code` does (pinned by `EvilTest.evilRegisterChecks`).
+  - **The editor also keeps one kill ring of `Register`s**, newest first
+    (`KillRing`, `lean/Editor/KillRing.lean`;
+    `EditorState.Remembered.kills`), capped by config's `killRingMax`,
+    120 with none (`KillRing.defaultMax`, Emacs's `kill-ring-max`). The
+    core's operations are plain and decide no policy: push an entry
+    (`pushKill`, dropping the oldest past the cap), add text to the newest
+    entry at its start or end (`extendKill`), read an entry a number of
+    steps back (`KillRing.entry?`), and move where yanking reads, wrapping
+    (`rotateKills`). It is editor state, so a command that does not run to
+    its end leaves it as it was. Evil does not feed it yet.
+  - **The loop records the last command that ran to its end**
+    (`EditorState.lastCommand`, its name and arguments; `Loop.run`), which
+    yank-pop and appending kills read to know what ran just before. A
+    command that was rolled back or broke off, a job's delivered command
+    and a command run inside another record none.
   - **The names evil knows**: the empty name, which is a call that named
     none, and `"`, which are the unnamed register; `+`, the system
     clipboard; and the name a command names the clipboard by when it

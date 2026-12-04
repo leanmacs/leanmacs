@@ -762,6 +762,10 @@ structure Registry where
   (`shellTimeLimit`, `Editor/Setup.lean`); `none` when it did not, which
   the shell reads as its default. -/
   shellTimeLimit : Option Nat := none
+  /-- How many entries the kill ring keeps, as config set it (`killRingMax`,
+  `Editor/Setup.lean`); `none` when it did not, which the loop answers as
+  `KillRing.defaultMax`. -/
+  killRingMax : Option Nat := none
   /-- How long a text goes unchanged after an edit before it is parsed
   whole again, in milliseconds, as config set it (`syntaxRefreshDelay`,
   `Editor/Setup.lean`); `none` when it did not, which a mode's entry reads
@@ -1489,6 +1493,7 @@ def registered (registry : Registry) : Loop.Registered :=
     workspaceListers := registry.workspaceListers
     generation := registry.generation, displayRules := registry.displayRules
     shellTimeLimit := registry.shellTimeLimit, syntaxRefreshDelay := registry.syntaxRefreshDelay
+    killRingMax := registry.killRingMax
     indentation := registry.indentation
     languages := registry.languageTable, grammars := registry.grammarTable
     sources := registry.source?, categorySources := registry.sourcesIn
@@ -1590,6 +1595,9 @@ accepted names at most one (`theme`). -/
   /-- The shell time limits `setup` set (`shellTimeLimit`), in order: one at
   most, in a `setup` that is not refused. -/
   shellTimeLimits : Array Nat := #[]
+  /-- The kill ring caps `setup` set (`killRingMax`), in order: one at most,
+  in a `setup` that is not refused. -/
+  killRingMaxes : Array Nat := #[]
   /-- The syntax refresh delays `setup` set (`syntaxRefreshDelay`), in
   order: one at most, in a `setup` that is not refused. -/
   syntaxRefreshDelays : Array Nat := #[]
@@ -1699,6 +1707,19 @@ def shellTimeLimit (collected : Registrations) : Option Nat :=
 /-- What a `setup` that sets the shell time limit twice is refused with. -/
 def shellTimeLimitTwice : String :=
   "the shell time limit is set twice"
+
+/-- The kill ring cap a `setup` set, if it set one. -/
+def killRingMax (collected : Registrations) : Option Nat :=
+  collected.killRingMaxes[0]?
+
+/-- What a `setup` that sets the kill ring's cap twice is refused with. -/
+def killRingMaxTwice : String :=
+  "the kill ring's cap is set twice"
+
+/-- What a `setup` that sets a kill ring cap of 0 is refused with: a ring
+that keeps nothing has no entry to add to. -/
+def killRingMaxZero : String :=
+  "the kill ring's cap is 0"
 
 /-- The syntax refresh delay a `setup` set, in milliseconds, if it set one. -/
 def syntaxRefreshDelay (collected : Registrations) : Option Nat :=
@@ -1823,6 +1844,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
     ((), { collected with displayRules := collected.displayRules.push rule })
   | .shellTimeLimit milliseconds, collected =>
     ((), { collected with shellTimeLimits := collected.shellTimeLimits.push milliseconds })
+  | .killRingMax entries, collected =>
+    ((), { collected with killRingMaxes := collected.killRingMaxes.push entries })
   | .syntaxRefreshDelay milliseconds, collected =>
     ((), { collected with syntaxRefreshDelays := collected.syntaxRefreshDelays.push milliseconds })
   | .defaultIndentUnit unit, collected =>
@@ -1944,7 +1967,7 @@ theme defined twice, a theme named twice (by its first two names), a
 segment defined twice, the mode line listed twice, the frame padding set
 twice, the layout chosen twice, the tab bar chosen twice, the title bar chosen twice, the leader set twice (`leaderTwice`), the localleader set twice (`localLeaderTwice`), a key sequence bound twice (compared as written, whatever states each binding names; `problemUnder?` compares the keys as they expand), a binding of
 no keys, an ex name bound twice, the base environment chosen twice,
-auto-reload set twice, a package's setting given twice (`settingTwice`), a workspace root declared twice, the shell time limit set twice, the default indent unit or tab width set twice (`defaultIndentUnitTwice`, `defaultTabWidthTwice`), a default tab width of 0 (`defaultTabWidthZero`), a command over a store that is not declared, a store kept across a restart twice, a mode name defined twice, a
+auto-reload set twice, a package's setting given twice (`settingTwice`), a workspace root declared twice, the shell time limit set twice, the kill ring's cap set twice or set to 0 (`killRingMaxTwice`, `killRingMaxZero`), the default indent unit or tab width set twice (`defaultIndentUnitTwice`, `defaultTabWidthTwice`), a default tab width of 0 (`defaultTabWidthZero`), a command over a store that is not declared, a store kept across a restart twice, a mode name defined twice, a
 mode with a problem under any scheme (`Mode.problems`), of which the first
 is named, a language name defined twice, a language with a pattern no
 file name can be meant by or a tab width of 0 (`Language.problems`), of which the first is
@@ -2016,6 +2039,10 @@ def problem? (collected : Registrations) : Option String := do
     return workspaceListerTwice scope
   if collected.shellTimeLimits.size > 1 then
     return shellTimeLimitTwice
+  if collected.killRingMaxes.size > 1 then
+    return killRingMaxTwice
+  if collected.killRingMaxes.contains 0 then
+    return killRingMaxZero
   if collected.syntaxRefreshDelays.size > 1 then
     return syntaxRefreshDelayTwice
   if collected.indentUnits.size > 1 then

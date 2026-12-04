@@ -11,6 +11,7 @@ import Editor.InputMethod.Composing
 import Editor.Invocation
 import Editor.JumpList
 import Editor.KeyCapture
+import Editor.KillRing
 import Editor.Language.Grammar.Answer
 import Editor.Language.IndentUnit
 import Editor.Layout
@@ -528,17 +529,19 @@ crossing a shorter line (`Window.wanted`, a `Window.Wanted`;
 
 ## What commands remember
 
-What the editor keeps from one command to the next, for Vim's commands to
-put back or repeat, is one field of the state (`EditorState.remembered`,
-an `EditorState.Remembered`): the registers, the last character find and
-the last search. Each part is set by one operation and read by one, is
-never refused, and is rolled back with a command that does not run to its
-end, since it is a field of the state.
+What the editor keeps from one command to the next, for commands to put
+back or repeat, is one field of the state (`EditorState.remembered`, an
+`EditorState.Remembered`): the registers, the kill ring, the last
+character find, the last search and the last command. Each part is set by
+its own operations and read by one, is never refused, and is rolled back
+with a command that does not run to its end, since it is a field of the
+state.
 
 ### Registers
 
 A register is a text a command set aside, to put back later
-(`Register`; `docs/design/keymaps-and-modes.md`, "Registers").
+(`Register`, `Editor/KillRing.lean`; `docs/design/keymaps-and-modes.md`,
+"Registers").
 
 - **It is a text and whether that text is whole lines** (`linewise`):
   what puts it back reads the flag to choose between the cursor and the
@@ -562,6 +565,49 @@ A register is a text a command set aside, to put back later
 - **They are fields of the state, so a command that does not run to its
   end leaves them as they were.** The clipboard is not here: it is
   outside the editor, behind a port of its own.
+
+### The kill ring
+
+The kill ring is the history of the texts killed, newest first, and where
+yanking reads (`KillRing`, `Editor/KillRing.lean`, whose module docs give
+its operations; `EditorState.Remembered.kills`, read by
+`EditorState.kills`). It is kept for the whole editor, as Emacs keeps it.
+
+- **An entry is a `Register`**, a text and whether it is whole lines, so a
+  put reads an entry as it reads a register.
+- **It is newest first, and capped by its caller.** `pushKill` takes the
+  cap, and a push past it drops the oldest entry. The editor API's
+  `pushKill` (`Editor/Api.lean`) reads it from config's `killRingMax`, 120
+  with none (`KillRing.defaultMax`, Emacs's `kill-ring-max`).
+- **Extending changes the newest entry and not the length**
+  (`extendKill`): text goes at the entry's start or its end.
+- **Yanking reads the yank pointer** (`KillRing.yanked?`): a push and an
+  extension set it to the newest entry, and only `rotateKills` moves it,
+  wrapping around the ring as `M-y` does.
+- **The state starts with an empty ring.**
+- **It is a field of the state, so a command that does not run to its end
+  leaves it as it was**, pushes, extensions and rotations alike.
+- **The core decides no policy**: which commands push, when they extend
+  instead, and what yank-pop reads are the rule of the commands that call
+  these operations. The clipboard is not here either.
+
+### The last command
+
+The last command (`EditorState.Remembered.lastCommand`, read by
+`EditorState.lastCommand`) is the invocation, its name and arguments, of
+the last command the loop ran to its end. It is what a command reads to
+know which command ran just before it: an appending kill after a kill,
+yank-pop after a yank.
+
+- **The loop sets it, and no request does** (`setLastCommand`, called by
+  `Loop.run` once a command ends `.finished`; `Editor/Loop.lean`). A
+  command reads the one before it, never itself.
+- **The state starts with none.**
+- **A command that was rolled back, or that broke off, leaves it as it
+  was.** A command the loop is handed by a job (`Loop.deliver`) and a
+  command run inside another (`runCommand`) set none, so a job's delivery
+  between a yank and a yank-pop does not break the pair, as Emacs's
+  process filters leave `last-command`.
 
 ### The last search
 
@@ -1385,7 +1431,7 @@ and moving are `Editor/JumpList.lean`'s and `Editor/Jumps.lean`'s.
 | One view (a goal column, a scroll offset) | A field of `Window` |
 | A place in a text that is to follow its edits and outlive its buffer (a jump list's entry, a mark) | A `Place`, held in `Window.jumps`, `Buffer.marks` or `EditorState.Remembered.globalMarks`, or a new field beside them that `EditorState.placeMarkers` reads, so its markers are given up |
 | Something a command asks the loop to hand its host once it has run to its end (a job to start or cancel, an invocation to run next, a reload, a theme) | A field of `EditorState.Outbox` (`Editor/State/Outbox.lean`, "Where a new entry goes"), which the loop empties whole after each command |
-| What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
+| What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the kill ring, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
 | What the host knew at start (the working directory, the home, the state directory, how the run was launched, its package set) | A field of `EditorState` beside `workingDirectory`, `home`, `stateDirectory`, `launch` and `packageSet`, set once by `hostedBy` |
 | The whole editor, set and read on its own (the scroll margin, the pending key prefix, the key capture, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
 | What the last publish was handed or measured, or drew itself (the row heights, the padding, when the tab bar shows, the tab bar's and the candidate list's views) | A field of `EditorState`, set by a publish (`Loop.publish`, `Editor/Loop.lean`) |
@@ -2448,21 +2494,6 @@ chose for it draws them (`Completion.Keys.category`, the `key` source's). -/
 def KeyHintList.category : String :=
   "key"
 
-/-- A register: a text a command set aside ("Registers", in the module
-docs). -/
-structure Register where
-  /-- The text. -/
-  text : String
-  /-- Whether the text is whole lines, to be put back as lines. -/
-  linewise : Bool := false
-  deriving DecidableEq, Repr
-
-/-- The name of the unnamed register, `"`: the one every command that sets
-a text for a put sets, and that a put with no register named reads
-("Registers", in the module docs). -/
-def Register.unnamedName : String :=
-  "\""
-
 /-- A search, as `n` and `N` repeat it ("The last search", in the module
 docs). -/
 structure Search where
@@ -2484,13 +2515,20 @@ structure Find where
   till : Bool
   deriving DecidableEq, Repr
 
-/-- What the editor remembers from one command to the next, for Vim's
-commands to put back or repeat: the registers, the last character find
-and the last search ("What commands remember", in the module docs). -/
+/-- What the editor remembers from one command to the next, for commands
+to put back or repeat: the registers, the kill ring, the last character
+find, the last search and the last command ("What commands remember", in
+the module docs). -/
 structure EditorState.Remembered where
   /-- The registers, each under its name, in the order each name was first
   set ("Registers", in the module docs). No name is here twice. -/
   registers : Array (String × Register) := #[]
+  /-- The kill ring ("The kill ring", in the module docs). -/
+  kills : KillRing := {}
+  /-- The last invocation the loop ran to its end, its name and arguments,
+  if any ("The last command", in the module docs). The loop sets it; no
+  request does. -/
+  lastCommand : Option Invocation := none
   /-- The last character find, if one was made ("The last find", in the
   module docs). -/
   lastFind : Option Find := none
@@ -2565,8 +2603,9 @@ structure EditorState where
   /-- Whether the system asked the program to quit and has not been
   answered (`Event.quitRequested`; "Quit", in the module docs). -/
   systemQuit : Bool := false
-  /-- What commands remember from one to the next: the registers, the last
-  find and the last search ("What commands remember", in the module docs). -/
+  /-- What commands remember from one to the next: the registers, the kill
+  ring, the last find, the last search and the last command ("What commands
+  remember", in the module docs). -/
   remembered : EditorState.Remembered := {}
   /-- How many rows every view keeps between its cursor's row and the first
   and the last row it shows ("The scroll margin", in the module docs). -/
@@ -4512,6 +4551,39 @@ def setRegister (name : String) (register : Register) (state : EditorState) : Ed
       if registers.any (·.1 == name) then
         registers.map fun entry => if entry.1 == name then (name, register) else entry
       else registers.push (name, register) }
+
+/-- The kill ring ("The kill ring", in the module docs). -/
+def kills (state : EditorState) : KillRing :=
+  state.remembered.kills
+
+/-- `state` with `entry` pushed on its kill ring, keeping the newest `max`
+entries (`KillRing.push`). Nothing else changes, and it is never
+refused. -/
+def pushKill (max : Nat) (entry : Register) (state : EditorState) : EditorState :=
+  { state with remembered.kills := state.remembered.kills.push max entry }
+
+/-- `state` with `text` added to the newest entry of its kill ring, at its
+start when `atStart` and at its end otherwise (`KillRing.extend`).
+Nothing else changes, and it is never refused. -/
+def extendKill (text : String) (atStart : Bool) (state : EditorState) : EditorState :=
+  { state with remembered.kills := state.remembered.kills.extend text atStart }
+
+/-- `state` with where yanking reads its kill ring moved `steps` entries
+older, wrapping (`KillRing.rotate`). Nothing else changes, and it is never
+refused. -/
+def rotateKills (steps : Int) (state : EditorState) : EditorState :=
+  { state with remembered.kills := state.remembered.kills.rotate steps }
+
+/-- The last invocation the loop ran to its end, if any ("The last
+command", in the module docs). -/
+def lastCommand (state : EditorState) : Option Invocation :=
+  state.remembered.lastCommand
+
+/-- `state` with `invocation` as the last command, in place of the one it
+had. Nothing else changes. Only the loop calls it (`Loop.run`), once a
+command has run to its end ("The last command", in the module docs). -/
+def setLastCommand (invocation : Invocation) (state : EditorState) : EditorState :=
+  { state with remembered.lastCommand := some invocation }
 
 /-- The last character find, if one was made: what `;` and `,` repeat ("The
 last find", in the module docs). -/

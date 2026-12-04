@@ -139,6 +139,14 @@ command's name and plain arguments, and the loop runs it (`Loop.run`):
    ("Prompts").
 10. **The step says how the command ended** (`Loop.Stepped.ended`, a
     `Loop.Ending`), for a host that prints it.
+11. **A command that ran to its end becomes the last command**
+    (`EditorState.lastCommand`; `Editor/State.lean`, "The last command"):
+    its invocation, name and arguments, is recorded in the state it left,
+    and the next command reads it. One that was refused, interrupted or
+    gave up is rolled back to a state that still holds the one before, and
+    one that broke off, or that was never run (no such command, no
+    window), leaves it as it was. A command run inside another records
+    nothing of its own.
 
 A call into a config command is not guarded against the interpreter: an
 exception thrown by interpreted code ends the process
@@ -169,7 +177,8 @@ jobs are handed back, and a scene is published after it.
   what the user is reading; a command that says nothing leaves it. When the
   command does not run to its end the echo area reads `<label>: refused: `
   and the refusal, or `<label>: interrupted`, as an invocation's does under
-  its name.
+  its name. It records no last command, so a job's delivery between two
+  keys' commands leaves the first as the one the second reads.
 
 ## A command run inside another
 
@@ -3819,7 +3828,9 @@ place of the focused one, as for a pointer press, whose position under the
 pointer is `pressedAt` (`Call.pressedAt`), and a wheel, whose rows are
 `wheelRows` (`Call.wheelRows`). It is not refused: a name with
 no command and a state with no such window are each said in the echo area,
-as what became of a command that did not run to its end is. -/
+as what became of a command that did not run to its end is. A command
+that ran to its end becomes the last command (`EditorState.lastCommand`),
+which the next command reads; one that did not leaves the one before it. -/
 def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (typed : List Key)
     (report : InputScheme.Report := {}) (keyBindings : ViewId → Array KeyBinding := fun _ => #[])
     (view? : Option ViewId := none) (pressedAt : Option Nat := none)
@@ -3835,10 +3846,16 @@ def run (keys : Keys scheme) (state : EditorState) (invocation : Invocation) (ty
     | none => state.focusedTarget?
   let some target :=
     target? | return { state := said state name "no window is focused", ending := .noWindow }
-  dispatch keys state name
-      (command
-        { target, arguments := invocation.arguments, keys := typed, report, pressedAt, wheelRows })
-      keyBindings
+  let ran ←
+    dispatch keys state name
+        (command
+          { target, arguments := invocation.arguments, keys := typed, report, pressedAt,
+            wheelRows })
+        keyBindings
+  -- Only a command that ran to its end is the last command; one that did
+  -- not leaves the one before it ("The last command", `Editor/State.lean`).
+  return if ran.ending == .finished then { ran with state := ran.state.setLastCommand invocation }
+    else ran
 
 /-- What a step that ran a command hands back, before its scene is
 published: `loop` with the state the command left, and the scheme's two

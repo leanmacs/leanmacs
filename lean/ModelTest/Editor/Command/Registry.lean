@@ -1,4 +1,5 @@
 import Editor.Command.Registry
+import Editor.KillRing
 import Editor.Role
 import ModelTest.Check
 
@@ -41,6 +42,9 @@ def registryRequestChecks : List Check :=
             RegistryRequest.bare .environmentBase == Process.inheritedName &&
             RegistryRequest.bare (.roleCommand (some "listing") #[] Role.activate) == none &&
             RegistryRequest.bare (.hasJob "nope") == true },
+    { name :=
+        "with no loop to answer, the kill ring's cap is answered the core's default, Emacs's 120"
+      run := pure (RegistryRequest.bare .killRingMax == KillRing.defaultMax) },
     { name := "with no loop to answer, a store's codec is asked and none is answered"
       run := pure ((RegistryRequest.bare (.storeCodec "shell-history")).isNone) }]
 

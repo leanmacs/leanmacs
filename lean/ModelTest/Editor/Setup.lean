@@ -875,6 +875,20 @@ def setupChecks : List Check :=
               refusal twice == some Config.Registrations.shellTimeLimitTwice)
         | _, _ => pure false },
     { name :=
+        "a setup's kill ring cap is collected, a setup that sets none has none, and one that sets it twice or sets 0 is refused with a message that says so"
+      run :=
+        let twice : SetupM Unit := do
+          killRingMax 5
+          killRingMax 7
+        match Config.Registrations.ofSetup (killRingMax 5),
+          Config.Registrations.ofSetup (command "x" (makes "1")) with
+        | .ok collected, .ok plain =>
+          pure
+            (collected.killRingMax == some 5 && plain.killRingMax == none &&
+              refusal twice == some Config.Registrations.killRingMaxTwice &&
+              refusal (killRingMax 0) == some Config.Registrations.killRingMaxZero)
+        | _, _ => pure false },
+    { name :=
         "a setup's languages are collected in order; a setup that defines a language name twice, or a language with a pattern no file name can be meant by, is refused with a message that names it"
       run :=
         let toml : Language :=

@@ -485,6 +485,12 @@ Config sets how long a `:!` or a filter may run before it is killed with
 30 seconds. Setting it twice is refused, and a reload changes it for the
 next run.
 
+Config sets how many entries the kill ring keeps with `killRingMax`
+(`killRingMax 60`); with none it is 120 (`KillRing.defaultMax`, Emacs's
+`kill-ring-max`; `Editor/KillRing.lean`). A push past it drops the oldest
+entry. Setting it twice is refused, and so is 0, since a ring that keeps
+nothing has no entry to add to; a reload changes it for the next push.
+
 Config sets how long a text goes unchanged after an edit before it is parsed
 whole again with `syntaxRefreshDelay`, in milliseconds
 (`syntaxRefreshDelay 250`); with none it is 500 milliseconds
@@ -646,8 +652,8 @@ for the same reasons. Two things differ, both said in
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
   `autoReload`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
-  `syntaxRefreshDelay`, `defaultIndentUnit`, `defaultTabWidth`,
-  `leaderKey`, `localLeaderKey`, `useStyle`,
+  `killRingMax`, `syntaxRefreshDelay`, `defaultIndentUnit`,
+  `defaultTabWidth`, `leaderKey`, `localLeaderKey`, `useStyle`,
   `useDisplay` and `useDisplayFor`. A package that calls one is
   refused whole, with a message that names it and the setting.
 - **A package's `useStyleFor` is a default**, not a choice: the style of
@@ -787,6 +793,8 @@ inductive SetupRequest where
   /-- Set how long a `:!` or a filter may run, in milliseconds, before it is
   killed (`packages/shell/Shell.lean`). -/
   | shellTimeLimit (milliseconds : Nat)
+  /-- Set how many entries the kill ring keeps (`Editor/KillRing.lean`). -/
+  | killRingMax (entries : Nat)
   /-- Set how long a text goes unchanged after an edit, in milliseconds,
   before it is parsed whole again (`Editor/Highlight.lean`). -/
   | syntaxRefreshDelay (milliseconds : Nat)
@@ -883,6 +891,7 @@ def SetupRequest.Reply : SetupRequest → Type
   | .workspaceLister _ => Unit
   | .displayRule _ => Unit
   | .shellTimeLimit _ => Unit
+  | .killRingMax _ => Unit
   | .syntaxRefreshDelay _ => Unit
   | .defaultIndentUnit _ => Unit
   | .defaultTabWidth _ => Unit
@@ -1482,6 +1491,13 @@ the next run. A second call in one `setup` is refused, as a second frame
 padding is. -/
 def shellTimeLimit (milliseconds : Nat) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.shellTimeLimit milliseconds))
+
+/-- Sets how many entries the kill ring keeps: 120 when config says nothing
+(`KillRing.defaultMax`, `Editor/KillRing.lean`). A push past it drops the
+oldest entry. A reload changes it for the next push. A second call in one
+`setup` is refused, as a second shell time limit is, and so is 0. -/
+def killRingMax (entries : Nat) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.killRingMax entries))
 
 /-- Sets how long a text parsed with a grammar goes unchanged after an edit,
 in milliseconds, before it is parsed whole again: 500 when config says

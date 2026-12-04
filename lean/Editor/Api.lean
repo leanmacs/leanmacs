@@ -559,6 +559,30 @@ own requests have left.
   `ModelTest.apiStateChecks`, and the rollback by
   `ModelTest.dispatchRollbackChecks`.
 
+## The kill ring
+
+`pushKill entry` puts an entry, a `Register`, first on the kill ring,
+`extendKill text atStart` adds text to the newest entry, at its end or
+with `atStart` at its start, and `rotateKills steps` moves where yanking
+reads it, `steps` entries older (`Editor/KillRing.lean`;
+`Editor/State.lean`, "The kill ring"). A command reads the ring from the
+state (`(← editorState).kills`, with `KillRing.entry?` and
+`KillRing.yanked?`), and the last command that ran to its end the same way
+(`(← editorState).lastCommand`; `Editor/State.lean`, "The last command").
+
+- **`pushKill` is the one place the cap is read**: it asks the registry
+  (`RegistryRequest.killRingMax`), which answers config's `killRingMax` or
+  `KillRing.defaultMax`, 120. A caller never passes it.
+- **None of them is ever refused, and none decides policy**: which
+  commands push, and when they extend instead, are the callers' rule.
+- **The ring and the last command are editor state**, so a command that
+  changes the ring and then does not run to its end leaves it as it was
+  (`Editor/Loop.lean`, "Rollback").
+- They make no request of the library. Pinned by
+  `ModelTest.apiStateChecks`, the cap from config by
+  `ModelTest.reloadChecks`, and the rollback by
+  `ModelTest.dispatchRollbackChecks`.
+
 `setLastFind find` keeps the last character find, which `;` and `,` repeat
 (`Editor/State.lean`, "The last find"), in place of the one there was. It
 is set as a register is: never refused, editor state that a command which
@@ -989,6 +1013,27 @@ def breakOff {α : Type} (reason : String) : EditorM α := do
 request of the library. -/
 def setRegister (name : String) (register : Register) : EditorM Unit :=
   EditorState.ask (.setRegister name register)
+
+/-- Puts `entry` first on the kill ring, keeping as many entries as config's
+`killRingMax` says, `KillRing.defaultMax` with none: the oldest past it is
+dropped ("The kill ring", in the module docs). It is never refused, and
+makes no request of the library. -/
+def pushKill (entry : Register) : EditorM Unit := do
+  let max ← RegistryRequest.ask .killRingMax
+  EditorState.ask (.pushKill max entry)
+
+/-- Adds `text` to the kill ring's newest entry, at its end, or at its start
+when `atStart` ("The kill ring", in the module docs). An empty ring is
+started with one entry of `text`. It is never refused, and makes no request
+of the library. -/
+def extendKill (text : String) (atStart : Bool := false) : EditorM Unit :=
+  EditorState.ask (.extendKill text atStart)
+
+/-- Moves where yanking reads the kill ring `steps` entries older (newer for
+a negative `steps`), wrapping ("The kill ring", in the module docs). It is
+never refused, and makes no request of the library. -/
+def rotateKills (steps : Int) : EditorM Unit :=
+  EditorState.ask (.rotateKills steps)
 
 /-- Keeps `find` as the last character find, which `;` and `,` repeat
 (`Editor/State.lean`, "The last find"). It is never refused, and makes no

@@ -98,6 +98,7 @@ import ModelTest.Editor.Jumps.Go
 import ModelTest.Editor.Key.Notation
 import ModelTest.Editor.KeyCapture
 import ModelTest.Editor.Keymap
+import ModelTest.Editor.KillRing
 import ModelTest.Editor.Language
 import ModelTest.Editor.Language.Grammar
 import ModelTest.Editor.Language.Grammar.Answer
@@ -379,6 +380,14 @@ the index, a clean-up keeps the latest entry of a line and carries the
 index, a step's plan records first from one past the end and
 fails off either end, and `:help jumplist`'s worked example step by step.
 
+The kill ring as plain data (`Editor/KillRing.lean`) is checked pure
+(`killRingChecks`): the default cap is Emacs's 120; a push past the cap
+keeps the newest, newest first; an extension joins text at the newest
+entry's end or start, keeps its line-wise flag and the ring's length, and
+starts an empty ring; and yanking reads the newest after a push or an
+extension, rotation moves it older and wraps either way, and an empty
+ring rotates to itself.
+
 The rules of marks across line deletions and undo (`Editor/Marks.lean`)
 are checked pure (`markRuleChecks`): a place's marker is an anchor with
 the bias `after`; a deletion of a whole line with its
@@ -428,6 +437,12 @@ direction property runs over states with none to two floats. The loop's
 placing of floats (`floatViewChecks`) is checked on its driver.
 `stateChecks` also checks a buffer marked as restored, and that every change
 of the workspace table bumps its revision, a restored table among them.
+The kill ring and the last command as fields of the state
+(`killRingStateChecks`): the initial state has an empty ring and no last
+command, pushing, extending and rotating the state's ring do what the
+ring's own operations do and change nothing else, a push past the cap it
+is handed keeps the newest, and a last command set replaces the one before
+and changes nothing else.
 
 Display rules (`Editor/DisplayRules.lean`) are checked by
 `displayRuleChecks`: which rule a buffer's facts choose, which targets a
@@ -497,7 +512,8 @@ registered command:
   pending keys the scene shows, and the command a completed sequence runs,
   with its arguments and its keys;
 - `dispatchRollbackChecks`: a command that fails leaves the texts, the
-  windows' markers, the history and the scheme's state as they were, what
+  windows' markers, the history, the kill ring and the scheme's state as
+  they were, what
   cannot be rolled back is said, a move in the history is not taken back,
   and a mark of the saved state is; and the recorded departure of task
   `places-restore-on-rollback`, a mark and a jump entry inside the deleted
@@ -538,6 +554,12 @@ registered command:
 - `dispatchRunCommandChecks`: a command that has another run inside it
   (`runCommand`, `Editor/Api.lean`) runs the one a key's invocation of the
   name runs, as part of itself;
+- `dispatchLastCommandChecks`: the loop records the invocation of a
+  command that ran to its end as the last command
+  (`EditorState.lastCommand`), which the next command reads with its name
+  and arguments; a fresh loop's first command reads none, and a command
+  that was refused or broke off, a job's delivered command and a command
+  run inside another record nothing of their own;
 - `dispatchHintChecks`: what the key hints list after a prefix, a
   binding's description and a prefix's name and count, shown at once with
   a delay of 0;
@@ -2091,9 +2113,11 @@ def checks : List Check :=
     layoutChecks ++
     floatChecks ++
     jumpListChecks ++
+    killRingChecks ++
     markRuleChecks ++
     markFollowChecks ++
     stateChecks ++
+    killRingStateChecks ++
     tabChecks ++
     restoreFrameStateChecks ++
     displayRuleChecks ++

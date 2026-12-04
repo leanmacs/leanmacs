@@ -246,6 +246,9 @@ from the next command.
     its run's limit (`packages/shell/Shell.lean`); and its syntax refresh delay
     (`syntaxRefreshDelay`): a mode's entry asks, for the interval it hands
     the syntax service (`Editor/Highlight.lean`);
+  - config's cap on the kill ring (`killRingMax`), or
+    `KillRing.defaultMax`, 120, when config set none: the editor API's
+    `pushKill` asks (`Editor/Api.lean`, "The kill ring");
   - a path's language (`languageOf`): the name of the language the loop's
     table chooses (`Language.forPath` over `Loop.Registered.languages`), or
     `none`; a file's open asks, for the language its buffer records
@@ -621,6 +624,9 @@ structure Loop.Registered where
   whole again, in milliseconds, as config set it (`syntaxRefreshDelay`,
   `Editor/Setup.lean`); `none` for the default. -/
   syntaxRefreshDelay : Option Nat := none
+  /-- How many entries the kill ring keeps, as config set it (`killRingMax`,
+  `Editor/Setup.lean`); `none` for `KillRing.defaultMax`. -/
+  killRingMax : Option Nat := none
   /-- Config's default indentation (`defaultIndentUnit`, `defaultTabWidth`,
   `Editor/Setup.lean`), each setting `none` when config did not set it. -/
   indentation : Language.Indentation.Override := {}
@@ -763,6 +769,7 @@ def Loop.Registered.answer (registered : Loop.Registered) (state : EditorState) 
   | .displayRules => registered.displayRules
   | .shellTimeLimit => registered.shellTimeLimit
   | .syntaxRefreshDelay => registered.syntaxRefreshDelay
+  | .killRingMax => registered.killRingMax.getD KillRing.defaultMax
   | .languageOf path => (Language.forPath registered.languages path).map (·.name)
   | .indentationOf language => registered.indentationOf language
   | .languageTrees => some (registered.languageTrees state)

@@ -144,10 +144,11 @@ def configOnlySettings : List (SetupM Unit × String) :=
     (workspaceLister "/w" "fd", "workspaceLister"),
     (projectLister (.remote "github.com/o/r") "fd", "projectLister"),
     (displayRule { target := .newTab }, "displayRule"), (shellTimeLimit 5, "shellTimeLimit"),
-    (syntaxRefreshDelay 5, "syntaxRefreshDelay"), (defaultIndentUnit .tab, "defaultIndentUnit"),
-    (defaultTabWidth 4, "defaultTabWidth"), (leaderKey "SPC", "leaderKey"),
-    (localLeaderKey "<leader> m", "localLeaderKey"), (useStyle "fuzzy", "useStyle"),
-    (useDisplay "minibuffer", "useDisplay"), (useDisplayFor "file" "minibuffer", "useDisplayFor")]
+    (killRingMax 5, "killRingMax"), (syntaxRefreshDelay 5, "syntaxRefreshDelay"),
+    (defaultIndentUnit .tab, "defaultIndentUnit"), (defaultTabWidth 4, "defaultTabWidth"),
+    (leaderKey "SPC", "leaderKey"), (localLeaderKey "<leader> m", "localLeaderKey"),
+    (useStyle "fuzzy", "useStyle"), (useDisplay "minibuffer", "useDisplay"),
+    (useDisplayFor "file" "minibuffer", "useDisplayFor")]
 
 /-- The checks of packages (`Editor/Package.lean`) and of registering them
 (`Editor/Config/Packages.lean`): the owner of a package's registrations, the

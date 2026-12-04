@@ -550,6 +550,7 @@ def install (state : State β σ) (outcome : Outcome β σ) : State β σ × Rep
         generation := state.registry.generation + 1
         displayRules
         shellTimeLimit := built.registrations.shellTimeLimit
+        killRingMax := built.registrations.killRingMax
         leader := built.registrations.leader
         localLeader := built.registrations.localLeader
         syntaxRefreshDelay := built.registrations.syntaxRefreshDelay

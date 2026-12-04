@@ -73,7 +73,8 @@ def stateRequests : List StateRequest :=
     .chooseCandidate .previous, .setWanted ⟨0⟩ (some { column := .goal 3, head := 7 }),
     .setWanted ⟨1⟩ none, .setWanted ⟨9⟩ (some { column := .lineEnd, head := 0 }),
     .loadTheme "second", .invoke asked, .quit, .quitDiscarding, .reload,
-    .setRegister "a" { text := "a line\n", linewise := true }, .setScrollMargin 2,
+    .setRegister "a" { text := "a line\n", linewise := true }, .pushKill 2 { text := "k" },
+    .extendKill "x" true, .rotateKills (-1), .setScrollMargin 2,
     .split ⟨0⟩ (marker 0 8) (marker 0 9) { axis := .columns, before := true },
     .arrange ⟨0⟩ .promote, .arrange ⟨1⟩ (.exchange none), .arrange ⟨0⟩ .zoom, .arrange ⟨9⟩ .zoom,
     .arrange ⟨0⟩ (.mainCount true 1), .arrange ⟨1⟩ (.edge .left),
@@ -1124,6 +1125,22 @@ def stateRequestChecks : List Check :=
               set == state.setRegister "a" word &&
               replaced.register? "a" == some line &&
               { replaced with remembered.registers := #[] } == state },
+    { name :=
+        "the requests to push on, extend and rotate the kill ring change the state as the state's own operations do, and nothing else"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let entry : Register := { text := "word" }
+            let (_, pushed) := state.handle (.pushKill 3 entry)
+            let (_, extended) := pushed.handle (.extendKill "s" false)
+            let (_, rotated) := extended.handle (.rotateKills 1)
+            pushed == state.pushKill 3 entry &&
+              extended == (state.pushKill 3 entry).extendKill "s" false &&
+              rotated == ((state.pushKill 3 entry).extendKill "s" false).rotateKills 1 &&
+              rotated.kills.entries == #[{ text := "words" }] &&
+              { rotated with remembered.kills := {} } == state },
     { name :=
         "the request to set the scroll margin sets the state's margin, in place of the one it had, and changes nothing else of the state: with no prompt open and with one open, and in the state with nothing in it"
       run :=
