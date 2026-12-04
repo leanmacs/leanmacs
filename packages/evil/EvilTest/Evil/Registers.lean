@@ -113,15 +113,16 @@ def evilRegisterChecks : List Check :=
         "a register evil has none of gives the command up, with the sentence its function makes: nothing is yanked or deleted, a change begins no insert, and nothing is written to the clipboard"
       run :=
         pure <|
-          !(Evil.noRegister "a").isEmpty &&
-            evilGaveUp (evilEdited "foo |bar baz" "\" a y w") "foo |bar baz"
-              (Evil.noRegister "a") &&
-            evilGaveUp (evilEdited "foo |bar baz" "\" a c w") "foo |bar baz"
-              (Evil.noRegister "a") &&
-            evilGaveUp (evilEdited "foo |bar baz" "\" a d d") "foo |bar baz"
-              (Evil.noRegister "a") &&
-            evilGaveUp (evilEdited "foo |bar baz" "\" a x") "foo |bar baz" (Evil.noRegister "a") &&
-            (evilClipped "foo |bar baz" "\" a y w").map (·.2) == some none },
+          !(Evil.noRegister "!").isEmpty &&
+            evilGaveUp (evilEdited "foo |bar baz" "\" ! y w") "foo |bar baz"
+              (Evil.noRegister "!") &&
+            evilGaveUp (evilEdited "foo |bar baz" "\" ! c w") "foo |bar baz"
+              (Evil.noRegister "!") &&
+            evilGaveUp (evilEdited "foo |bar baz" "\" ! d d") "foo |bar baz"
+              (Evil.noRegister "!") &&
+            evilGaveUp (evilEdited "foo |bar baz" "\" ! x") "foo |bar baz" (Evil.noRegister "!") &&
+            evilGaveUp (evilEdited "foo |bar baz" "\" ! p") "foo |bar baz" (Evil.noRegister "!") &&
+            (evilClipped "foo |bar baz" "\" ! y w").map (·.2) == some none },
     { name :=
         "with a clipboard that is not available, a yank that names it says so in the echo area, with the sentence its function makes, and the unnamed register holds the word"
       run :=
@@ -183,7 +184,7 @@ def evilRegisterChecks : List Check :=
             evilClipped "a|b\n" "\" + P" { held := some "  cd\n" } ==
               some (⟨"  |cd\nab\n", asItWas, false, ""⟩, some "  cd\n") },
     { name :=
-        "a put with nothing to put gives up, with the sentence its function makes, and changes nothing: an unnamed register nothing was set in, one that holds the empty text, a clipboard that holds no text, and one that is not available; and a register evil has none of"
+        "a put with nothing to put gives up, with the sentence its function makes, and changes nothing: an unnamed register nothing was set in, one that holds the empty text, a clipboard that holds no text, and one that is not available; and a register evil has none of, \"!"
       run :=
         pure <|
           let unset :=
@@ -198,7 +199,7 @@ def evilRegisterChecks : List Check :=
             evilGaveUp ((evilClipped "a|b" "\" + p").map (·.1)) "a|b" Evil.nothingToPut &&
             evilGaveUp ((evilClipped "a|b" "\" + P" { available := false }).map (·.1)) "a|b"
               Evil.clipboardUnavailable &&
-            evilGaveUp (evilEdited "a|b" "\" a p") "a|b" (Evil.noRegister "a") },
+            evilGaveUp (evilEdited "a|b" "\" ! p") "a|b" (Evil.noRegister "!") },
     { name :=
         "a put is one step of the history: after y w p the buffer's tree has one node more and nothing pending, and one undo request gives the text from before the put"
       run :=
@@ -302,10 +303,36 @@ def evilRegisterChecks : List Check :=
         "each of evil's ring labels reads back as what made the entry, and a label none of evil's commands gives, the empty one or a kill's, reads as none"
       run :=
         pure <|
-          [Evil.Made.yank, .numbered, .small, .numberedSmall].all
+          [Evil.Made.yank, .numbered, .small, .numberedSmall, .named].all
               (fun made => Evil.Made.ofTag? made.tag == some made) &&
             Evil.Made.ofTag? "" == none &&
             Evil.Made.ofTag? "kill" == none },
+    { name :=
+        "a store under a letter keeps Vim's rule for what reads it: a named yank and a named small deletion are read by none of \"0, \"1 to \"9 and \"-, and a named numbered deletion is still numbered, though not small"
+      run :=
+        pure <|
+          Evil.Made.yank.forLetter == .named && Evil.Made.small.forLetter == .named &&
+            Evil.Made.numbered.forLetter == .numbered &&
+            Evil.Made.numberedSmall.forLetter == .numbered &&
+            Evil.Made.named.forLetter == .named &&
+            !Evil.Made.named.isNumbered &&
+            !Evil.Made.named.isSmall },
+    { name :=
+        "appending to a letter register: two character-wise texts join with nothing between, and when either is line-wise the result is the old lines then the new, each side whole lines, a character-wise side ending in the line break of a line-wise side that ends in a carriage return and line feed"
+      run :=
+        pure <|
+          let char (text : String) : Register := { text }
+          let line (text : String) : Register := { text, linewise := true }
+          Evil.appendRegister (char "foo") (char "bar") == char "foobar" &&
+            Evil.appendRegister (char "a\nb") (char "c\nd") == char "a\nbc\nd" &&
+            Evil.appendRegister (line "a\n") (line "b\n") == line "a\nb\n" &&
+            Evil.appendRegister (char "word") (line "line\n") == line "word\nline\n" &&
+            Evil.appendRegister (line "line\n") (char "word") == line "line\nword\n" &&
+            Evil.appendRegister (char "ab\n") (line "c\n") == line "ab\n\nc\n" &&
+            Evil.appendRegister (char "") (line "c\n") == line "\nc\n" &&
+            Evil.appendRegister (line "a\r\n") (char "w") == line "a\r\nw\r\n" &&
+            Evil.appendRegister (char "w") (line "a\r\n") == line "w\r\na\r\n" &&
+            Evil.appendRegister (line "a") (line "b\n") == line "a\nb\n" },
     { name :=
         "Vim's numbering rule: a deletion is numbered when it is line-wise, holds a line feed or was made with one of the motions Vim lists, and small when it is within one line; a one-line deletion with a listed motion is both"
       run :=
@@ -317,25 +344,33 @@ def evilRegisterChecks : List Check :=
             Evil.deletionMade { text := "ab" } none == .small &&
             Evil.deletionMade { text := "ab" } (some "search-forward") == .numberedSmall &&
             Evil.deletionMade { text := "ab" } (some "matching-bracket") == .numberedSmall },
-    { name := "the names evil knows include \"0, \"1 to \"9 and \"-, and not \"10 or a letter"
+    { name :=
+        "the names evil knows include \"0, \"1 to \"9, \"-, the letters \"a to \"z and \"A to \"Z, an uppercase one naming its lowercase letter to append to, and not \"10, a letter outside ASCII, two letters or \"!"
       run :=
         pure <|
           Evil.named? "0" == some .lastYank && Evil.named? "1" == some (.numbered 1) &&
             Evil.named? "9" == some (.numbered 9) &&
             Evil.named? "-" == some .smallDelete &&
+            Evil.named? "a" == some (.letter 'a' false) &&
+            Evil.named? "z" == some (.letter 'z' false) &&
+            Evil.named? "A" == some (.letter 'a' true) &&
+            Evil.named? "Z" == some (.letter 'z' true) &&
             Evil.named? "10" == none &&
-            Evil.named? "a" == none },
+            Evil.named? "é" == none &&
+            Evil.named? "ab" == none &&
+            Evil.named? "!" == none },
     { name :=
-        "the registers read off the ring: \"1 to \"9 count only numbered deletions, newest first, skipping yanks, small deletions and labels that are not evil's; \"0 is the newest yank and \"- the newest small deletion"
+        "the registers read off the ring: \"1 to \"9 count only numbered deletions, newest first, skipping yanks, small deletions, named stores and labels that are not evil's; \"0 is the newest yank and \"- the newest small deletion, a named store being neither"
       run :=
         pure <|
           let ring : KillRing :=
             {
               entries :=
-                #[ringEntry "y2" Evil.Made.yank.tag, ringEntry "k" "kill",
-                  ringEntry "n2\n" Evil.Made.numbered.tag true, ringEntry "s" Evil.Made.small.tag,
-                  ringEntry "ns" Evil.Made.numberedSmall.tag, ringEntry "y1" Evil.Made.yank.tag,
-                  ringEntry "e" "", ringEntry "n1\n" Evil.Made.numbered.tag true] }
+                #[ringEntry "nm" Evil.Made.named.tag, ringEntry "y2" Evil.Made.yank.tag,
+                  ringEntry "k" "kill", ringEntry "n2\n" Evil.Made.numbered.tag true,
+                  ringEntry "s" Evil.Made.small.tag, ringEntry "ns" Evil.Made.numberedSmall.tag,
+                  ringEntry "y1" Evil.Made.yank.tag, ringEntry "e" "",
+                  ringEntry "n1\n" Evil.Made.numbered.tag true] }
           Evil.numberedEntry? 1 ring == some { text := "n2\n", linewise := true } &&
             Evil.numberedEntry? 2 ring == some { text := "ns" } &&
             Evil.numberedEntry? 3 ring == some { text := "n1\n", linewise := true } &&
@@ -407,11 +442,84 @@ def evilRegisterChecks : List Check :=
             evilGaveUp (evilEdited "a|b" "\" 1 p") "a|b" Evil.nothingToPut &&
             evilGaveUp (evilEdited "a|b" "\" - p") "a|b" Evil.nothingToPut },
     { name :=
-        "a deletion or a yank that does not name the clipboard leaves the clipboard model holding what it held: d d, x, d w, c w then <Escape>, y y and \" 1 d d"
+        "a deletion or a yank that does not name the clipboard leaves the clipboard model holding what it held: d d, x, d w, c w then <Escape>, y y, \" 1 d d, \" a y y, \" a d d and \" A y w"
       run :=
         pure <|
-          ["d d", "x", "d w", "c w <Escape>", "y y", "\" 1 d d"].all fun typed =>
+          ["d d", "x", "d w", "c w <Escape>", "y y", "\" 1 d d", "\" a y y", "\" a d d",
+                "\" A y w"].all
+            fun typed =>
             (evilClipped "ab |cd\nef" typed { held := some "held" }).map (·.2) ==
-              some (some "held") }]
+              some (some "held") },
+    { name := "after \" a y w, \" a p puts the yanked word"
+      run := pure <| evilPutsAfter "|one two" "\" a y w \" a p" == some "oone| ne two" },
+    { name :=
+        "\" a y w leaves the word in register a, in the unnamed register, and as the newest ring entry, labelled a named store"
+      run :=
+        pure <|
+          ((evilDriver "|one two").map fun driver =>
+              let state := (evilFed driver "\" a y w").loop.state
+              (state.register? Evil.unnamed, state.register? "a", state.kills.entries[0]?)) ==
+            some
+              (some { text := "one " }, some { text := "one " },
+                some (ringEntry "one " Evil.Made.named.tag)) },
+    { name :=
+        "\" A appends to register a: after \" a y y, j and \" A y y, \" a p and p put both lines, line-wise; the unnamed register holds both and the newest ring entry the line \" A y y took"
+      run :=
+        pure <|
+          evilPutsAfter "|ab\ncd\nef" "\" a y y j \" A y y \" a p" == some "ab\ncd\n|ab\ncd\nef" &&
+            evilPutsAfter "|ab\ncd\nef" "\" a y y j \" A y y p" == some "ab\ncd\n|ab\ncd\nef" &&
+            ((evilDriver "|ab\ncd\nef").map fun driver =>
+                let state := (evilFed driver "\" a y y j \" A y y").loop.state
+                (state.register? Evil.unnamed, state.register? "a", state.kills.entries[0]?)) ==
+              some
+                (some { text := "ab\ncd\n", linewise := true },
+                  some { text := "ab\ncd\n", linewise := true },
+                  some (ringEntry "cd\n" Evil.Made.named.tag true)) },
+    { name :=
+        "\" A appends a line to a word, a word to a line and a word to a word, as Vim does: a line-wise side makes the result line-wise, and two words join with nothing between"
+      run :=
+        pure <|
+          evilPutsAfter "|ab cd\nef" "\" a y w j \" A y y \" a p" == some "ab cd\nef\n|ab \nef" &&
+            evilPutsAfter "|ab cd\nef" "\" a y y w \" A y w \" a p" ==
+              some "ab cd\n|ab cd\ncd\nef" &&
+            evilPutsAfter "|ab cd ef" "\" a y w w \" A y w \" a p" == some "ab cab cd| d ef" },
+    { name :=
+        "a lowercase letter replaces what its register held, and an uppercase one onto a register never set sets it"
+      run :=
+        pure <|
+          evilPutsAfter "|ab cd ef" "\" a y w w \" a y w \" a p" == some "ab ccd| d ef" &&
+            evilPutsAfter "|one two" "\" A y w \" a p" == some "oone| ne two" },
+    { name :=
+        "a put from a letter register nothing was set in, or one holding the empty text, gives up with Vim's E353 sentence, naming the register as the call named it, and changes nothing"
+      run :=
+        pure <|
+          let gaveUp (fixture typed shown name : String) : Bool :=
+            (evilEdited fixture typed).any fun left =>
+              left.shown == shown && !left.insert &&
+                left.echo.endsWith (Evil.nothingInRegister name)
+          !(Evil.nothingInRegister "a").isEmpty &&
+            (Evil.nothingInRegister "a").startsWith "E353: " &&
+            evilGaveUp (evilEdited "a|b" "\" a p") "a|b" (Evil.nothingInRegister "a") &&
+            evilGaveUp (evilEdited "a|b" "\" A p") "a|b" (Evil.nothingInRegister "A") &&
+            evilGaveUp (evilEdited "a|b" "\" a P") "a|b" (Evil.nothingInRegister "a") &&
+            gaveUp "|ab" "\" a y h \" a p" "|ab" "a" },
+    { name :=
+        "a store under a letter keeps Vim's rule by key: a named yank is not \"0, a named line deletion is \"1, and a named one-character deletion is not \"- but is register a"
+      run :=
+        pure <|
+          let gaveUp (fixture typed shown : String) : Bool :=
+            (evilEdited fixture typed).any fun left =>
+              left.shown == shown && left.echo.endsWith Evil.nothingToPut
+          gaveUp "|ab cd" "\" a y w \" 0 p" "|ab cd" &&
+            evilPutsAfter "|ab\ncd" "\" a d d \" 1 p" == some "cd\n|ab" &&
+            gaveUp "|abc" "\" a x \" - p" "|bc" &&
+            evilPutsAfter "|abc" "\" a x \" a p" == some "b|ac" },
+    { name :=
+        "an append that gives up leaves the letter register as it was: after \" a y y on the last line, \" A 2 d d, with no line below, is cancelled"
+      run :=
+        pure <|
+          ((evilRegistered "ab\ncd\n|ef").map fun driver =>
+              (evilFed driver "\" a y y \" A 2 d d").loop.state.register? "a") ==
+            some (some { text := "ef\n", linewise := true }) }]
 
 end EvilTest

@@ -1,0 +1,25 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `named-expected`.
+
+# A line is typed, and `0` goes back to its start.
+key i KeyI -
+commit one two
+key <Escape> Escape -
+key 0 Digit0 -
+scene
+
+# `"ayw` yanks the first word into register `a`: the text is unchanged.
+key " Quote shift
+key a KeyA -
+key y KeyY -
+key w KeyW -
+scene
+
+# `"ap` puts register `a` after the cursor, the cursor on the space put.
+key " Quote shift
+key a KeyA -
+key p KeyP -
+scene

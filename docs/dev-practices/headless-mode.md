@@ -414,7 +414,7 @@ edits, undoes, repeats and scrolls with no config.
 | `visual`, `visual-line` | `v`, `V` | Run by its key, enters a visual state: a motion then extends the selection, by characters or by whole lines. Run by its name it enters none (below). |
 | `operate` | `d`, `c`, `y`, each with a motion (`d w`, `c 2 e`), typed twice (`d d`), or in a visual state | Deletes, changes or yanks what the motion, the lines or the selection covers, as Vim does, into the unnamed register and onto the kill ring, where `"0`, `"1` to `"9` and `"-` read it (below). `c` then begins an insert. An operator whose motion cannot be made (`d j` on the last line) gives up: nothing changes, and the echo area says `operate: down cannot move`. Where the motion moved before it failed (`d 3 b` that reaches an empty first line with a step left over) the cursor is left where the motion got to, nothing else changes, and the command is printed as having broken off. |
 | `delete-char` | `x` | Deletes the character under the cursor, or a count of them, into the unnamed register and onto the kill ring, as a small deletion (`"-`). |
-| `put-after`, `put-before` | `p`, `P` | Puts the register named (`"1p`), the unnamed one with none, after or before the cursor, or below or above the line when the register holds whole lines. With nothing to put it gives up. |
+| `put-after`, `put-before` | `p`, `P` | Puts the register named (`"1p`), the unnamed one with none, after or before the cursor, or below or above the line when the register holds whole lines. With nothing to put it gives up; an unset letter register says `E353: Nothing in register <name>`. |
 | `open-below`, `open-above` | `o`, `O` | Opens an empty line below or above the cursor's line and begins an insert on it. |
 | `undo`, `redo` | `u`, `C-r` | Undoes or redoes one step of the buffer's history, or a count of them, and puts the cursor where it was before the change, or where the change left it. |
 | `repeat` | `.` | Makes the last change again at the cursor, with the text typed in it. A count before `.` replaces the change's count. It runs the command that is registered under the change's name when `.` is pressed, so config's command of that name is what it replays. Run by its name, which hands it no change, it gives up. |
@@ -451,10 +451,16 @@ kill ring: `"0` the last yank, `"1` to `"9` the last deletions Vim
 numbers (of whole lines, of text holding a line break, or made with `%`,
 `(`, `)`, `` ` ``, `/`, `?`, `n`, `N`, `{` or `}`), newest first, and
 `"-` the last deletion within one line. A yank or a deletion that names
-one of them acts as one that names none. Any other register name gives
-the command up.
+one of them acts as one that names none. `"a` to `"z` and `"A` to `"Z`
+are built: a lowercase letter replaces its register, an uppercase one
+appends to the lowercase letter's (line-wise when either text is), the
+unnamed register then holds the whole letter register, and the kill ring
+gets what was taken; a named yank is not `"0` and a named deletion within
+one line not `"-`, but a named numbered deletion is still `"1`. A put
+from a letter never set says `E353: Nothing in register a` in the echo
+area and changes nothing. Any other register name gives the command up.
 
-The fixture `packages/evil/tests/headless/registers/` holds three scripts
+The fixture `packages/evil/tests/headless/registers/` holds six scripts
 on a config that registers nothing, run stepped by `mise run ffi-test`,
 each printing exactly the `<x>-expected` beside it.
 `numbered-script` types four lines, presses `dd` three times from the
@@ -465,6 +471,12 @@ and first lines deleted put below `end` in turn.
 and `"1p` the line. `small-delete-script` types `abc` and `line`,
 deletes the second line with `dd` and the first character with `x`, and
 shows `"-p` putting the character and `"1p` still putting the line.
+`named-script` types `one two`, yanks the first word with `"ayw` and
+shows `"ap` putting it after the cursor. `append-script` types `ab` and
+`cd`, yanks the first line with `"ayy`, appends the second with `"Ayy`,
+and shows `"ap` putting both lines below the last. `unset-script` types
+`ab` and shows `"ap` changing nothing, the echo area saying
+`put-after: E353: Nothing in register a`.
 
 **A Vim state is entered by a key, not by a command.** The Vim scheme
 enters the state when a key bound to it completes, and the command that

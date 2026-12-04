@@ -241,11 +241,12 @@ order:
   it leaves**, before that cursor is rested, in the shape of the call's
   report (`Target.replaceCarrying`).
 - **The register is set last** (`store`, `Evil/Registers.lean`), and the
-  store also pushes what it sets onto the kill ring, labelled a yank or, by
+  store also pushes what it took onto the kill ring, labelled a yank or, by
   Vim's numbering rule over the text and the motion the operand was taken
   by (`deletionMade`, `Vocabulary.Operand.motion`), a deletion that
-  `"1` to `"9` or `"-` read ("The numbered registers", in that module's
-  docs).
+  `"1` to `"9` or `"-` read, and under a letter register that label
+  filtered by `Made.forLetter` ("The numbered registers" and "The named
+  registers", in that module's docs).
 
 ## Joining lines
 

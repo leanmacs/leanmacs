@@ -1285,11 +1285,15 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     (`rotateKills`). It is editor state, so a command that does not run to
     its end leaves it as it was.
   - **Evil feeds the ring**: every yank and deletion it stores
-    (`Evil.store`) sets the unnamed register and pushes the same register
+    (`Evil.store`) sets the unnamed register and pushes what it took
     onto the ring, labelled by what made it (`Evil.Made`: a yank, a
-    numbered deletion, a small deletion, or a one-line deletion that is
-    both), an empty text included, so the unnamed register and the newest
-    entry always agree after a store. A put pushes nothing, and neither
+    numbered deletion, a small deletion, a one-line deletion that is
+    both, or a store naming a letter that none of `"0`, `"1` to `"9` and
+    `"-` read, `named`), an empty text included, so the unnamed register
+    and the newest entry agree after a store, but for one naming an
+    uppercase letter onto a register that held a text: the unnamed
+    register then holds the whole appended register and the newest entry
+    what was taken (below). A put pushes nothing, and neither
     does the visual Paste (`Evil.replace`). Labels that are not evil's (a
     kill another package pushes, the empty label) are read by none of the
     registers below.
@@ -1303,9 +1307,29 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     clipboard; the name a command names the clipboard by when it
     writes it itself (below); and, as built, `"0`, `"1` to `"9` and `"-`,
     read off the kill ring by label (`Evil.lastYank?`,
-    `Evil.numberedEntry?`, `Evil.smallDelete?`). Any other name, `"10`
-    and the letters among them, gives the command up (`Evil.noRegister`),
-    before anything is taken: named registers are not built.
+    `Evil.numberedEntry?`, `Evil.smallDelete?`), and the named registers
+    `"a` to `"z`, with `"A` to `"Z` appending (below). Any other name
+    (`"!`, `"*`, `"_`, `"=`, `"10`, a letter outside ASCII) gives the
+    command up (`Evil.noRegister`), before anything is taken.
+  - **`"a` to `"z` and `"A` to `"Z`** are built (`Evil.Named.letter`),
+    kept in the editor state under the lowercase letter
+    (`Evil.letterRegister`). A lowercase letter replaces its register; an
+    uppercase one appends to its lowercase letter's, and onto one never
+    set sets it, by Vim's rule (`Evil.appendRegister`): two
+    character-wise texts join with nothing between, and when either is
+    line-wise the result is line-wise, the old lines then the new, each
+    side taken as whole lines. The unnamed register holds the whole letter
+    register after the store, as Vim's points to the register last
+    written, so after `"ayy`, `j`, `"Ayy`, `p` puts both lines. The ring
+    gets what was taken, labelled by `Evil.Made.forLetter`: a named yank
+    is not `"0` and a named small deletion not `"-`, both `named`, and a
+    numbered deletion is still `"1` (`:help quote0`, `quote1`, `quote-`).
+    A put from a letter never set, or holding the empty text, gives up
+    with Vim's `E353: Nothing in register a` (`Evil.nothingInRegister`),
+    naming the register as typed. Naming a letter never writes the
+    clipboard. Pinned by `EvilTest.evilRegisterChecks` and the fixtures
+    `packages/evil/tests/headless/registers/named-script`,
+    `append-script` and `unset-script`.
   - **`"0` is the newest yank, `"1` to `"9` the newest numbered
     deletions, newest first, and `"-` the newest small deletion**, by
     Vim's numbering rule (`Evil.deletionMade`, `:help quote1`): a deletion
@@ -1318,7 +1342,10 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     `"1` to `"9` or `"-` acts as one naming no register (Vim writes the
     named register); a store naming `"+` is on the ring too, so `"+yw` is
     also `"0` and `"+dd` also `"1`; and a numbered register past the
-    ring's cap is gone. Dot repeat stepping `"1p` to `"2p` is not built.
+    ring's cap is gone; and only a letter register says E353 when it has
+    nothing to put, the unnamed register, `"0`, `"1` to `"9`, `"-` and
+    the clipboard saying `Evil.nothingToPut` (Vim says E353 for them too).
+    Dot repeat stepping `"1p` to `"2p` is not built.
   - **Every yank and every deletion sets the unnamed register**, whatever
     register was named, as Vim's does, and pushes onto the kill ring
     (above).
@@ -4420,7 +4447,7 @@ Which names have something behind them:
 | `increment-number`, `decrement-number` | Built and registered (the `evil` package, `packages/evil/Evil/Numbers.lean`; "Operators as built") |
 | `replace-state`, `replace-delete-backward`; `replace-self-insert`, which no table names: typed text in replace state | Built and registered (the `evil` package, `packages/evil/Evil/Replace.lean`; "Replace state") |
 | `repeat`, which no table names: the repeat key's invocation | Built and registered |
-| The register prefix's registers | The unnamed register and the clipboard's (`+`) are built; any other name gives the command up |
+| The register prefix's registers | The unnamed register, the clipboard's (`+`), `"0`, `"1` to `"9`, `"-`, and `"a` to `"z` with `"A` to `"Z` appending are built; any other name gives the command up |
 | `ex` | Built and registered (the `ex` package): `:` opens the ex command line ("The ex command line"). The key hands the command a count and a register, which it does not read |
 | `execute-command`, which no table names | Built and registered (the `execute-command` package; "Running a command by name"). The scheme binds no key to it (the owner, 2026-11-17); the default config binds `SPC :` |
 | `search-bindings`, which no table names | Built and registered (the `binding-search` package; "Searching the bindings"). The scheme binds no key to it, as for `execute-command`; the default config binds `SPC ?` |
@@ -8137,7 +8164,7 @@ the shared lemmas `Keymap.resolve_ne_unbound` and
   ([concurrency.md](concurrency.md), "Prompts"). No command that ships is
   one; a config that binds a store's command as changing text would need
   the replay to carry the write.
-- **`p` and `P` in a visual state and named registers** are not built.
+- **`p` and `P` in a visual state** are not built.
   Text objects are ("Text objects as built").
 - **A put that ends in a cell of more than one character** carries the
   start of its last character as the cursor after, and places the cursor

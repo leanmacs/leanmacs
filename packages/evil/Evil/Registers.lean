@@ -15,18 +15,50 @@ does not run to its end leaves the register it had.
   `agent-copy-code`).
 - **Every yank and every deletion sets the unnamed register** (`store`),
   whatever register the call named, as Vim's does, **and pushes what it
-  set onto the kill ring** (`Editor/KillRing.lean`), labelled by what made
+  took onto the kill ring** (`Editor/KillRing.lean`), labelled by what made
   it (`Made`): "The numbered registers", below.
 - **The names evil knows** (`named?`): the empty name, which is a call that
   named no register, and `"`, which are the unnamed register; and `+`, the
   system clipboard, reached through the clipboard port
   (`Editor/Clipboard.lean`); and the name a command names the clipboard by
   when it will write it itself (`clipboardLater`, "The clipboard is
-  written last"), which no key types; and `0`, `1` to `9` and `-`, read
-  off the kill ring ("The numbered registers"). Any other name, `10` and
-  the letters among them, gives the command up (`noRegister`): named
-  registers are not built. The table in the editor state is by name so
-  that one is another name and no new request.
+  written last"), which no key types; `0`, `1` to `9` and `-`, read
+  off the kill ring ("The numbered registers"); and the letters `a` to `z`
+  and `A` to `Z` ("The named registers"). Any other name (`!`, `*`, `_`,
+  `=`, `10`, a letter outside ASCII) gives the command up (`noRegister`).
+  The table in the editor state is by name, so a letter register is one
+  more name and no new request.
+
+## The named registers
+
+Vim's `"a` to `"z`, kept in the editor state under the lowercase letter
+(`letterRegister`), which both `"a` and `"A` read and write.
+
+- **A lowercase letter replaces** what its register held; **an uppercase
+  one appends** to its lowercase letter's register (`appendRegister`), and
+  onto a register never set it sets it. By Vim's rule (`op_yank`, with no
+  `>` in `cpoptions`): two character-wise texts join with nothing between;
+  when either is line-wise the result is line-wise, the old text's lines
+  then the new one's, each side taken as whole lines, so a character-wise
+  side gains a line break at its end (the carriage return and line feed a
+  line-wise side ends in, if one does, so a put in a buffer of such lines
+  keeps them).
+- **The unnamed register holds the whole letter register** after the
+  store, as Vim's points to the register last written: after `"ayy`,
+  `j` and `"Ayy`, `p` puts both lines.
+- **The ring gets what the command took**, never the appended whole, so
+  `"1` after `"Add` is the deleted line alone, as Vim's is. Its label is
+  the one the store would have had under no name filtered by
+  `Made.forLetter`: a named yank is kept out of `"0` (`:help quote0`) and
+  a named small deletion out of `"-` (`:help quote-`), both labelled
+  `Made.named`, and a numbered deletion is still `"1` "even when the
+  command specified another register" (`:help quote1`), though not `"-`.
+  `Made.named` entries are on the ring for the commands that cycle it.
+- **A put from a letter register that was never set, or holds the empty
+  text, gives up with Vim's E353 sentence** (`nothingInRegister`), naming
+  the register as the call did (`"Ap` says `register A`).
+- **Naming a letter never writes the clipboard.** In which registers a
+  letter store writes there is no departure from Vim.
 
 ## The numbered registers
 
@@ -38,8 +70,11 @@ never reads).
 
 - **Every store pushes**, an empty text included (`yh` at a line's start,
   `c$` on an empty line), so after any store the unnamed register and the
-  newest ring entry hold the same text and line-wise flag. A put, `replace`
-  (`Evil/Operators.lean`) among them, pushes nothing.
+  newest ring entry hold the same text and line-wise flag, but for one
+  store: one naming an uppercase letter onto a register that held a text,
+  after which the unnamed register holds the whole appended register and
+  the newest entry what the command took ("The named registers"). A put,
+  `replace` (`Evil/Operators.lean`) among them, pushes nothing.
 - **A yank is labelled `Made.yank`**; **a deletion or a change by Vim's
   numbering rule** (`deletionMade`, `:help quote1`): numbered when it is
   line-wise, holds a line feed, or was made with one of the motions Vim
@@ -47,6 +82,8 @@ never reads).
   `{`, `}`), which reaches the operator as `Vocabulary.Operand.motion`;
   small when it is within one line. A one-line deletion with a listed
   motion is both (`Made.numberedSmall`), as Vim puts it in `"1` and `"-`.
+  A store naming a letter is labelled by `Made.forLetter`, which gives
+  `Made.named` to what none of `"0`, `"1` to `"9` and `"-` read.
 - **`"0` is the newest yank** (`lastYank?`), **`"n` the `n`-th newest
   numbered deletion** (`numberedEntry?`), and **`"-` the newest small
   deletion** (`smallDelete?`). An entry of a label evil did not give (a
@@ -58,7 +95,10 @@ never reads).
   nothing more, where Vim writes the named register; a store naming `"+`
   (or `clipboardLater`) is on the ring too, so `"+yw` is also `"0` and
   `"+dd` also `"1`, where Vim keeps such stores out of them; and a
-  numbered register past the ring's cap (config's `killRingMax`) is gone.
+  numbered register past the ring's cap (config's `killRingMax`) is gone;
+  and only a letter register says Vim's E353 sentence when it has nothing
+  to put: the unnamed register, `"0`, `"1` to `"9`, `"-` and the clipboard
+  say `nothingToPut`, where Vim says E353 for them too.
 - **Deferred:** dot repeat stepping `"1p` to `"2p`, as Vim does.
 
 ## The clipboard is written last
@@ -112,8 +152,9 @@ it ends in a line feed.
   (`Target.replaceCarrying`), so a put is one step of the history.
 - **With nothing to put the command gives up** and changes nothing: a
   register nothing was set in or that holds the empty text, a clipboard
-  that holds no text (`nothingToPut`), and a clipboard that cannot be
-  reached (`clipboardUnavailable`).
+  that holds no text (`nothingToPut`), a letter register nothing was set in
+  or that holds the empty text (`nothingInRegister`, Vim's E353), and a
+  clipboard that cannot be reached (`clipboardUnavailable`).
 - **A put in place of a visual selection is the operator `replace`**
   (`Evil/Operators.lean`), which the Edit menu's Paste runs in a
   visual state (`Evil/Clipboard.lean`). It puts the register it
@@ -144,9 +185,16 @@ def clipboardLater : String :=
   "+ written later"
 
 /-- What a command gives up with when its call names the register `name`,
-which evil has none of. -/
+which evil has none of: a name that is none of `"`, `+`, `0`, `1` to `9`,
+`-` and the letters. -/
 def noRegister (name : String) : String :=
   s!"no register {name}"
+
+/-- What a put gives up with when the letter register it names, as the call
+named it (`a` or `A`), holds nothing to put: nothing was set in it, or it
+holds the empty text. Vim's E353 sentence. -/
+def nothingInRegister (name : String) : String :=
+  s!"E353: Nothing in register {name}"
 
 /-- What a command says in the echo area when the clipboard it was to write
 could not be reached, and what one gives up with when the clipboard it was
@@ -176,6 +224,10 @@ inductive Made where
   a deletion by (`numberingMotions`): both `"1` to `"9` and `"-` read
   it. -/
   | numberedSmall
+  /-- A yank or a deletion Vim does not number that named a letter
+  register: on the ring, and read by none of `"0`, `"1` to `"9` and
+  `"-`. -/
+  | named
   deriving DecidableEq, Repr
 
 /-- The label of an entry `made` made, as the kill ring keeps it. -/
@@ -184,11 +236,12 @@ def Made.tag : Made → String
   | .numbered => "evil.delete"
   | .small => "evil.small-delete"
   | .numberedSmall => "evil.small-delete.numbered"
+  | .named => "evil.named"
 
 /-- What made an entry of the label `tag`, if evil gave it; none for a
 label of another package's (a kill's) and for the empty label. -/
 def Made.ofTag? (tag : String) : Option Made :=
-  [Made.yank, .numbered, .small, .numberedSmall].find? (·.tag == tag)
+  [Made.yank, .numbered, .small, .numberedSmall, .named].find? (·.tag == tag)
 
 /-- Whether `"1` to `"9` read an entry `made` made. -/
 def Made.isNumbered : Made → Bool
@@ -199,6 +252,15 @@ def Made.isNumbered : Made → Bool
 def Made.isSmall : Made → Bool
   | .small | .numberedSmall => true
   | _ => false
+
+/-- What a store `made` made is, when its call named a letter register
+("The named registers", in the module docs): Vim keeps a named yank out of
+`"0` and a named small deletion out of `"-`, and writes `"1` for a numbered
+deletion "even when the command specified another register" (`:help
+quote1`). -/
+def Made.forLetter : Made → Made
+  | .numbered | .numberedSmall => .numbered
+  | .yank | .small | .named => .named
 
 /-- The motions a deletion within one line made with is numbered all the
 same, by the names `Evil/Vim/Default.lean` binds `%`, `(`, `)`, `` ` ``,
@@ -252,13 +314,43 @@ inductive Named where
   | numbered (n : Nat)
   /-- `"-`, the last small deletion, read off the kill ring. -/
   | smallDelete
+  /-- `"a` to `"z`, kept under `letterRegister lower`: `lower` is the
+  lowercase letter, and `append` is whether the name was the uppercase one,
+  which appends to the register instead of replacing it. -/
+  | letter (lower : Char) (append : Bool)
   deriving DecidableEq, Repr
+
+/-- The name the letter register `lower` is kept under in the editor state:
+the lowercase letter, Vim's name for it. -/
+def letterRegister (lower : Char) : String :=
+  lower.toString
+
+/-- `register` as whole lines, for an append that is line-wise
+(`appendRegister`): a line-wise text as it is when it ends in a line break,
+and any other with `sep` after it. -/
+def asLines (register : Register) (sep : String) : String :=
+  if register.linewise && register.text.endsWith "\n" then register.text else register.text ++ sep
+
+/-- What a letter register holds after `new` is appended to `old`, by Vim's
+rule ("The named registers", in the module docs): two character-wise texts
+joined with nothing between; otherwise line-wise, the old text's lines then
+the new one's (`asLines`), a side's missing last line break being the
+carriage return and line feed a line-wise side ends in, if one does, and a
+line feed otherwise. -/
+def appendRegister (old new : Register) : Register :=
+  if !old.linewise && !new.linewise then { text := old.text ++ new.text }
+  else
+    let crlf (register : Register) := register.linewise && register.text.endsWith "\r\n"
+    let sep := if crlf old || crlf new then "\r\n" else "\n"
+    { text := asLines old sep ++ asLines new sep, linewise := true }
 
 /-- The register the name `name` stands for: the unnamed one for the empty
 name, which is a call that named none, and for `"`; the clipboard for `+`,
 and for `clipboardLater`, the name of a command that will write it itself;
 the last yank for `0`, a numbered deletion for `1` to `9`, and the last
-small deletion for `-`; and none for any other name. -/
+small deletion for `-`; the letter register for `a` to `z`, and for `A` to
+`Z` its lowercase letter's, to append to, ASCII letters only; and none for
+any other name. -/
 def named? (name : String) : Option Named :=
   if name.isEmpty || name == unnamed then some .unnamed
   else
@@ -271,9 +363,11 @@ def named? (name : String) : Option Named :=
           if name == "-" then some .smallDelete
           else
             match name.toList with
-            | [digit] =>
-              if '1' ≤ digit && digit ≤ '9' then some (.numbered (digit.toNat - '0'.toNat))
-              else none
+            | [char] =>
+              if '1' ≤ char && char ≤ '9' then some (.numbered (char.toNat - '0'.toNat))
+              else
+                if 'a' ≤ char && char ≤ 'z' then some (.letter char false)
+                else if 'A' ≤ char && char ≤ 'Z' then some (.letter char.toLower true) else none
             | _ => none
 
 /-- The register `name` stands for, for a command that is about to act:
@@ -297,7 +391,8 @@ def writeClipboard (text : String) : EditorM Unit := do
       message clipboardUnavailable
 
 /-- Keeps `register` as what a yank or a deletion took, which `made` says,
-for a call that named the register `name`: the unnamed register holds it,
+for a call that named the register `name`: for a name that is not a
+letter, the unnamed register holds it,
 it is pushed on the kill ring with `made`'s label ("The numbered
 registers", in the module docs), and when the name
 is the clipboard's and the text is not empty the clipboard is written too
@@ -307,19 +402,30 @@ command calls it last ("The clipboard is written last", in the module
 docs). Under the name of a command that will write the clipboard itself
 (`clipboardLater`) nothing is written: the register is kept under that
 name too, for that command's `writeKept`. Under `"0`, `"1` to `"9` and
-`"-` it does what it does under no name. A name evil has no register of
-gives the command up. -/
+`"-` it does what it does under no name. Under a letter ("The named
+registers", in the module docs) the letter register holds `register`, or
+for an uppercase letter what it held with `register` appended
+(`appendRegister`), the unnamed register holds the same, and the ring gets
+`register` alone, labelled by `Made.forLetter`. A name evil has no
+register of gives the command up. -/
 def store (name : String) (register : Register) (made : Made) : EditorM Unit := do
-  let named ← registerNamed name
-  setRegister unnamed register
-  pushKill { toRegister := register, made := made.tag }
-  match named with
-  | .unnamed | .lastYank | .numbered _ | .smallDelete =>
-    pure ()
-  | .clipboard =>
-    writeClipboard register.text
-  | .clipboardLater =>
-    setRegister clipboardLater register
+  match ← registerNamed name with
+  | .letter lower append =>
+    let old := (← editorState).register? (letterRegister lower)
+    let kept := if append then (old.map (appendRegister · register)).getD register else register
+    setRegister (letterRegister lower) kept
+    setRegister unnamed kept
+    pushKill { toRegister := register, made := made.forLetter.tag }
+  | named =>
+    setRegister unnamed register
+    pushKill { toRegister := register, made := made.tag }
+    match named with
+    | .clipboard =>
+      writeClipboard register.text
+    | .clipboardLater =>
+      setRegister clipboardLater register
+    | _ =>
+      pure ()
 
 /-- Has nothing kept to be written to the clipboard later: what a command
 that names the clipboard by `clipboardLater` does before the change it
@@ -337,17 +443,27 @@ def writeKept : EditorM Unit := do
   writeClipboard kept.text
 
 /-- The register a put is to insert, for a call that named the register
-`name`: the unnamed register from the editor state, the one `"0`, `"1` to
-`"9` or `"-` reads off the kill ring, or the text the
+`name`: the unnamed register or a letter register from the editor state,
+the one `"0`, `"1` to `"9` or `"-` reads off the kill ring, or the text the
 clipboard holds, which is line-wise when it ends in a line feed, the
 clipboard holding a text and no flag. The command gives up when there is
-nothing to put (`nothingToPut`), when the clipboard cannot be reached
-(`clipboardUnavailable`), and for a name evil has no register of. -/
+nothing to put (`nothingToPut`, and for a letter register Vim's E353
+sentence, `nothingInRegister`, naming it as `name` does), when the
+clipboard cannot be reached (`clipboardUnavailable`), and for a name evil
+has no register of. -/
 def fetch (name : String) : EditorM Register := do
   let register ←
     match ← registerNamed name with
     | .unnamed =>
       pure ((← editorState).register? unnamed)
+    | .letter lower _ =>
+      match (← editorState).register? (letterRegister lower) with
+      | some register =>
+        if register.text.isEmpty then
+          giveUp (nothingInRegister name)
+        pure (some register)
+      | none =>
+        giveUp (nothingInRegister name)
     | .lastYank =>
       pure (lastYank? (← editorState).kills)
     | .numbered n =>

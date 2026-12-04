@@ -1,0 +1,26 @@
+key arrived: i KeyI -
+key arrived: <Enter> Enter -
+key arrived: <Escape> Escape -
+key arrived: g KeyG -
+key arrived: g KeyG -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "ab\ncd", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:1" +4, mode-line.secondary "Top" +4
+key arrived: " Quote shift
+key arrived: a KeyA -
+key arrived: y KeyY -
+key arrived: y KeyY -
+key arrived: j KeyJ -
+key arrived: " Quote shift
+key arrived: A KeyA shift
+key arrived: y KeyY -
+key arrived: y KeyY -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "ab\ncd", scroll 0, selections 3..3, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "2:1" +4, mode-line.secondary "Bot" +4
+key arrived: " Quote shift
+key arrived: a KeyA -
+key arrived: p KeyP -
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "ab\ncd\nab\ncd", scroll 0, selections 6..6, padding 8 8
+status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "3:1" +4, mode-line.secondary "75%" +4

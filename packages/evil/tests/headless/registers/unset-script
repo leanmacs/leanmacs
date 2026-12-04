@@ -1,0 +1,18 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `unset-expected`.
+
+# A line is typed.
+key i KeyI -
+commit ab
+key <Escape> Escape -
+scene
+
+# `"ap` with nothing set under `a` changes nothing, and the echo area says
+# Vim's E353 sentence.
+key " Quote shift
+key a KeyA -
+key p KeyP -
+scene

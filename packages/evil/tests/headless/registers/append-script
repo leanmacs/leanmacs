@@ -1,0 +1,35 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# nothing, and of which it loads nothing: there is no `reload`. What it
+# prints must be exactly `append-expected`.
+
+# Two lines are typed, and `gg` goes back to the first.
+key i KeyI -
+commit ab
+key <Enter> Enter -
+commit cd
+key <Escape> Escape -
+key g KeyG -
+key g KeyG -
+scene
+
+# `"ayy` yanks the first line into register `a`, `j` goes down, and `"Ayy`
+# appends the second line to register `a`: the text is unchanged.
+key " Quote shift
+key a KeyA -
+key y KeyY -
+key y KeyY -
+key j KeyJ -
+key " Quote shift
+key A KeyA shift
+key y KeyY -
+key y KeyY -
+scene
+
+# `"ap` puts both lines below the last, line-wise, the cursor at the start
+# of the first line put.
+key " Quote shift
+key a KeyA -
+key p KeyP -
+scene

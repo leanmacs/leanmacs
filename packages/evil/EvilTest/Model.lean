@@ -221,8 +221,11 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   clipboard register on the clipboard model (`evilClipped`), and `p` and
   `P`, by the same rows; the ring labels (`Evil.Made`), Vim's numbering
   rule (`Evil.deletionMade`), and the numbered registers `"0`, `"1` to
-  `"9` and `"-` read off the kill ring, pure and by key, a deletion that
-  names no clipboard leaving the clipboard model as it was;
+  `"9` and `"-` read off the kill ring, pure and by key, the named
+  registers `"a` to `"z` with `"A` to `"Z` appending (`Evil.appendRegister`,
+  the labels `Evil.Made.forLetter` gives, Vim's E353 for an unset one),
+  pure and by key, and a deletion that names no clipboard leaving the
+  clipboard model as it was;
 - `evilOpenChecks`: `o` and `O`, by the same rows, and their insert
   session;
 - `evilIndentChecks`: `=` by key in a JSON language whose model tree
