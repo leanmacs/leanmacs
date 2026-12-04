@@ -88,6 +88,7 @@ def said : AgentsApi.Event → String
   | .turnEnded turn stopReason => s!"turnEnded {turn} {stopReason}"
   | .ended (.exited code) => s!"ended exited {code}"
   | .ended how => s!"ended {repr how}"
+  | .settings _ => "settings"
 
 /-- Posts `word` to the record command. -/
 def record (word : String) : JobM Unit :=

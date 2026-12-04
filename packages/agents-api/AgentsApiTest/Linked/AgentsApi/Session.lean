@@ -86,6 +86,7 @@ def said : AgentsApi.Event → String
   | .mode id => s!"mode {id}"
   | .turnEnded turn stopReason => s!"turnEnded {turn} {stopReason}"
   | .ended _ => "ended"
+  | .settings _ => "settings"
 
 /-- The session's job: opens the session, prompts it `ask`, and loops on
 `next`, posting each event to the record command, until a refusal or the

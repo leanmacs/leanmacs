@@ -186,6 +186,60 @@ def Ending.take? : List Argument → Option (Ending × List Argument)
   | .str "protocolError" :: .str words :: rest => some (.protocolError words, rest)
   | _ => none
 
+/-- A setting's kind as arguments: its word. -/
+def SettingKind.toArguments : SettingKind → List Argument
+  | .model => [.str "model"]
+  | .effort => [.str "effort"]
+  | .mode => [.str "mode"]
+  | .other => [.str "other"]
+
+/-- A setting's kind off the front of `arguments`, and the rest. -/
+def SettingKind.take? : List Argument → Option (SettingKind × List Argument)
+  | .str "model" :: rest => some (.model, rest)
+  | .str "effort" :: rest => some (.effort, rest)
+  | .str "mode" :: rest => some (.mode, rest)
+  | .str "other" :: rest => some (.other, rest)
+  | _ => none
+
+/-- A setting's choice as arguments: its id and its name. -/
+def SettingChoice.toArguments (choice : SettingChoice) : List Argument :=
+  [.str choice.id, .str choice.name]
+
+/-- A setting's choice off the front of `arguments`, and the rest. -/
+def SettingChoice.take? : List Argument → Option (SettingChoice × List Argument)
+  | .str id :: .str name :: rest => some ({ id, name }, rest)
+  | _ => none
+
+/-- A setting as arguments: its id and name, its kind, its value, then the
+count of its choices and each. -/
+def Setting.toArguments (setting : Setting) : List Argument :=
+  [.str setting.id, .str setting.name] ++ setting.kind.toArguments ++
+    [.str setting.value, .nat setting.choices.size] ++
+    setting.choices.toList.flatMap SettingChoice.toArguments
+
+/-- A setting off the front of `arguments`, and the rest. -/
+def Setting.take? : List Argument → Option (Setting × List Argument)
+  | .str id :: .str name :: rest => do
+    let (kind, rest) ← SettingKind.take? rest
+    let .str value :: .nat count :: rest := rest | none
+    let (choices, rest) ← many SettingChoice.take? count rest #[]
+    return ({ id, name, kind, value, choices }, rest)
+  | _ => none
+
+namespace Arguments
+
+/-- A list of settings as arguments: its count, then each. -/
+def settings (list : Array Setting) : List Argument :=
+  .nat list.size :: list.toList.flatMap Setting.toArguments
+
+/-- A list of settings off the front of `arguments` (`settings`), and the
+rest. -/
+def settings? : List Argument → Option (Array Setting × List Argument)
+  | .nat count :: rest => many Setting.take? count rest #[]
+  | _ => none
+
+end Arguments
+
 /-- An event as arguments: its kind's word, then its fields. -/
 def Event.toArguments : Event → List Argument
   | .chunk messageId? text => .str "chunk" :: optionalString messageId? ++ [.str text]
@@ -199,6 +253,7 @@ def Event.toArguments : Event → List Argument
   | .mode id => [.str "mode", .str id]
   | .turnEnded turn stopReason => [.str "turnEnded", .nat turn, .str stopReason]
   | .ended how => .str "ended" :: how.toArguments
+  | .settings list => .str "settings" :: Arguments.settings list
 
 /-- An event off the front of `arguments`, and the rest. -/
 def Event.take? : List Argument → Option (Event × List Argument)
@@ -225,6 +280,9 @@ def Event.take? : List Argument → Option (Event × List Argument)
   | .str "ended" :: rest => do
     let (how, rest) ← Ending.take? rest
     return (.ended how, rest)
+  | .str "settings" :: rest => do
+    let (list, rest) ← settings? rest
+    return (.settings list, rest)
   | _ => none
 
 /-- The event `arguments` are, wholly (`Event.toArguments`). -/
@@ -259,12 +317,13 @@ def Mode.take? : List Argument → Option (Mode × List Argument)
   | _ => none
 
 /-- An opened session as arguments: the service's number, the agent's
-session id, the mode it is in, when it has one, then the count of its modes
-and each. -/
+session id, the mode it is in, when it has one, the count of its modes and
+each, then the count of its settings and each. -/
 def Opened.toArguments (opened : Opened) : List Argument :=
   [.nat opened.session, .str opened.sessionId] ++ optionalString opened.mode ++
     [.nat opened.modes.size] ++
-    opened.modes.toList.flatMap Mode.toArguments
+    opened.modes.toList.flatMap Mode.toArguments ++
+    Arguments.settings opened.settings
 
 /-- An opened session off the front of `arguments`, and the rest. -/
 def Opened.take? : List Argument → Option (Opened × List Argument)
@@ -272,7 +331,8 @@ def Opened.take? : List Argument → Option (Opened × List Argument)
     let (mode, rest) ← optionalString? rest
     let .nat count :: rest := rest | none
     let (modes, rest) ← many Mode.take? count rest #[]
-    return ({ session, sessionId, mode, modes }, rest)
+    let (settings, rest) ← Arguments.settings? rest
+    return ({ session, sessionId, mode, modes, settings }, rest)
   | _ => none
 
 /-- The opened session `arguments` are, wholly (`Opened.toArguments`). -/

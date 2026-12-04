@@ -7,8 +7,8 @@ The crate (`rust/src/event.rs`) hands Lean each reply as text that `acp`
 alone defines, and this module reads it into `agents-api`'s types: one
 event a line; a line a kind word, then tab-separated `name=value` fields,
 each value escaped (`\\`, `\t`, `\n`, `\r`); a list as its items' fields
-repeated in order, each item starting with the same field; an optional
-field left out when absent.
+repeated in order, each item starting with the same field, a setting's
+choices after its own fields; an optional field left out when absent.
 
 A line that does not read (a bad escape, an unknown kind, a field missing,
 out of order or left over, a number that is not one) is an error, which
@@ -186,6 +186,32 @@ def ending : Reader Ending := do
   | other =>
     throw s!"no such end: {other}"
 
+/-- A setting's kind, from its word. -/
+def settingKind : Reader SettingKind := do
+  match ← field "setting.kind" with
+  | "model" =>
+    return .model
+  | "effort" =>
+    return .effort
+  | "mode" =>
+    return .mode
+  | "other" =>
+    return .other
+  | other =>
+    throw s!"no such setting kind: {other}"
+
+/-- A setting's fields, its choices after them. -/
+def setting : Reader Setting := do
+  let id ← field "setting.id"
+  let name ← field "setting.name"
+  let kind ← settingKind
+  let value ← field "setting.value"
+  let choices ←
+    many ["choice.id"] do
+        let id ← field "choice.id"
+        return { id, name := ← field "choice.name" }
+  return { id, name, kind, value, choices }
+
 /-- The event a line of kind `kind` says. -/
 def eventOf (kind : String) : Reader Event := do
   match kind with
@@ -226,6 +252,8 @@ def eventOf (kind : String) : Reader Event := do
     return .turnEnded turn (← field "stopReason")
   | "ended" =>
     return .ended (← ending)
+  | "settings" =>
+    return .settings (← many ["setting.id"] setting)
   | other =>
     throw s!"no such event: {other}"
 
@@ -264,7 +292,7 @@ def opened? (line : String) : Except String Opened :=
           let id ← field "mode.id"
           let name ← field "mode.name"
           return { id, name, description := ← optional "mode.description" }
-    return { session, sessionId, mode, modes }
+    return { session, sessionId, mode, modes, settings := ← many ["setting.id"] setting }
 
 /-- What a `sent` line says. -/
 def sent? (line : String) : Except String Sent :=

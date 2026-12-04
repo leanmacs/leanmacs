@@ -7,7 +7,8 @@ protocol the implementation speaks: a chunk of the agent's reply or of the
 user's message, a tool
 call with its updates already merged, a permission request parked under a
 ticket, its withdrawal on a cancel, the session's usage, title and mode,
-the end of a prompt turn, and the session's own end.
+the end of a prompt turn, the agent's settings as it advertises them, and
+the session's own end.
 
 A tool call is posted whole each time it changes (`Event.toolCall`): an
 implementation merges each update into the call it holds, and an update's
@@ -15,10 +16,18 @@ content or locations replace the held ones, so a diff is replaced, never
 appended. Its raw input is kept as the compact JSON text the agent sent,
 shown as is.
 
-What an implementation drops, as no event of this phase: the agent's list
-of commands, its configuration options, every `_meta`, the agent's standard
-error, and the agent's own non-standard notifications, which it never
-formats or logs.
+The agent's settings (`Setting`) are the options it offers for the session,
+such as its model, its effort and its mode, in the agent's order, each with
+its current value and the values it offers. An opened session carries them
+(`Opened.settings`), and each later change is the whole new list
+(`Event.settings`), which replaces the one held: a change of model can add,
+remove or rebuild the effort setting. An option of a kind the editor has no
+word for is kept as `SettingKind.other`, so nothing has to change to show it
+later.
+
+What an implementation drops, as no event: the agent's list of commands,
+its thoughts and plans, every `_meta`, the agent's standard error, and the
+agent's own non-standard notifications, which it never formats or logs.
 -/
 
 namespace AgentsApi
@@ -61,6 +70,41 @@ structure PermissionOption where
   /-- Its kind, as the protocol names it (`allow_once`, `allow_always`,
   `reject_once`, `reject_always`). -/
   kind : String
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What a setting of the agent's is for, as the protocol's category says. -/
+inductive SettingKind where
+  /-- The model the agent runs. -/
+  | model
+  /-- How hard the model thinks (the protocol's `thought_level`). -/
+  | effort
+  /-- The session's mode, as a setting. -/
+  | mode
+  /-- Any other setting, or one with no category. -/
+  | other
+  deriving DecidableEq, Repr, Inhabited
+
+/-- One value a setting offers. -/
+structure SettingChoice where
+  /-- The id a choice of it names. -/
+  id : String
+  /-- What it is called, for people. -/
+  name : String
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A setting of the agent's for the session, as the agent advertises it. -/
+structure Setting where
+  /-- The agent's id for it, which a change of it names. -/
+  id : String
+  /-- What it is called, for people. -/
+  name : String
+  /-- What it is for. -/
+  kind : SettingKind := .other
+  /-- The id of its current value: one of `choices`, or `true` or `false`
+  for a setting that is on or off, which offers no choices. -/
+  value : String
+  /-- The values it offers, in the agent's order. -/
+  choices : Array SettingChoice := #[]
   deriving DecidableEq, Repr, Inhabited
 
 /-- How a session ended by itself. -/
@@ -120,6 +164,9 @@ inductive Event where
   | turnEnded (turn : Nat) (stopReason : String)
   /-- The session ended by itself: the last event it produces. -/
   | ended (how : Ending)
+  /-- The agent's settings changed: the whole new list, in the agent's order,
+  which replaces the one held. -/
+  | settings (list : Array Setting)
   deriving DecidableEq, Repr, Inhabited
 
 end AgentsApi

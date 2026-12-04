@@ -18,8 +18,11 @@ each thing that happens to it changes it, pure (`docs/design/agent-hosting.md`,
   twice; a tool call replaces the item of
   its id whole (an update's diff replaces the held one, never appends to
   it), a permission request is added pending, its withdrawal marks it
-  withdrawn, the usage, title and mode are kept, the end of a turn is added
-  and clears the turn in flight, and the session's end is kept.
+  withdrawn, the usage, title and mode are kept, the agent's settings are
+  replaced whole by each new list (`settings`; the open gives the first,
+  `Conversation.opened`), the end of a turn is added and clears the turn in
+  flight, and the session's end is kept. Nothing here sends a setting: the
+  conversation only keeps the latest list the agent advertised.
 - **The client's own steps**: a prompt is added when `agent-prompt` runs
   (`Conversation.prompted`), so a turn's events that come before the send's
   reply still follow it, and labelled with its turn by the reply
@@ -43,7 +46,7 @@ A conversation is kept in an unscoped store (`Acp.Conversation.store`,
 items' fields are written with `agents-api`'s argument encoding
 (`AgentsApi/Arguments.lean`), each argument a leaf of the tree. A tree
 written before a field was added reads as the field's default
-(`replaying` false, `whole` empty), and the `unfolded` field of a tree
+(`replaying` false, `whole` and `settings` empty), and the `unfolded` field of a tree
 written before folds were the core's is ignored.
 -/
 
@@ -101,6 +104,9 @@ structure Conversation where
   mode : Option String := none
   /-- The modes the agent offers. -/
   modes : Array Mode := #[]
+  /-- The agent's settings for the session, as it last advertised them, in
+  its order. -/
+  settings : Array Setting := #[]
   /-- The session's title, once the agent sets one. -/
   title : Option String := none
   /-- The usage the session last reported. -/
@@ -229,6 +235,7 @@ def apply (conversation : Conversation) : Event → Conversation
   | .ended how =>
     { conversation with
       ended := some how.describe, turn := none }
+  | .settings list => { conversation with settings := list }
 
 /-- `conversation` after each event of `batch`, in order. -/
 def applyBatch (conversation : Conversation) (batch : Batch) : Conversation :=
@@ -241,7 +248,7 @@ def opened (conversation : Conversation) (opened : Opened) (loaded : Bool := fal
     Conversation :=
   { conversation with
     session := some opened.session, sessionId := some opened.sessionId, mode := opened.mode
-    modes := opened.modes, replaying := loaded }
+    modes := opened.modes, settings := opened.settings, replaying := loaded }
 
 /-- `conversation` with the prompt `text` handed to the service: a replay
 of a loaded history is over. -/
@@ -421,6 +428,8 @@ def encode (conversation : Conversation) : Value :=
       ("sessionId", optional .str conversation.sessionId),
       ("mode", optional .str conversation.mode),
       ("modes", .list (conversation.modes.toList.map fun mode => leaves mode.toArguments)),
+      ("settings",
+        .list (conversation.settings.toList.map fun setting => leaves setting.toArguments)),
       ("title", optional .str conversation.title),
       ("usage", optional (fun usage => leaves usage.toArguments) conversation.usage),
       ("items", .list (conversation.items.toList.map fun item => leaves (itemArguments item))),
@@ -452,6 +461,16 @@ def decode : Value → Option Conversation
     let modes ←
       modes.toArray.mapM fun tree => do
           Arguments.whole Mode.take? (← ofLeaves? tree)
+    -- A tree written before the field was added holds none: no settings.
+    let settings ←
+      match field fields "settings" with
+      | .null =>
+        some #[]
+      | .list settings =>
+        settings.toArray.mapM fun tree => do
+            Arguments.whole Setting.take? (← ofLeaves? tree)
+      | _ =>
+        none
     let title ← optional? str? (field fields "title")
     let usage ←
       optional?
@@ -486,8 +505,8 @@ def decode : Value → Option Conversation
       | _ =>
         none
     return {
-        number, agent, location, buffer, session, sessionId, mode, modes, title, usage, items,
-        whole, turn, awaiting, ended, replaying }
+        number, agent, location, buffer, session, sessionId, mode, modes, settings, title, usage,
+        items, whole, turn, awaiting, ended, replaying }
   | _ => none
 
 end Conversation

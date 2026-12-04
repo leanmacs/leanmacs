@@ -8,9 +8,11 @@ import AgentsApiTest.Fake
 
 `stateChecks`: a conversation after each kind of event, and after the
 client's own steps, a tool call asked whole among them (agent-chat-interface
-phase 3's **criterion 4**, the state half); and its tree, read back as it
-was written, and a tree written before the calls shown whole were kept,
-holding the old fold field, read with none. The test driver's root,
+phase 3's **criterion 4**, the state half); the agent's settings, kept
+from the open and replaced whole by each settings event; and its tree,
+read back as it was written, and a tree written before the calls shown
+whole were kept, holding the old fold field, or before the settings were
+kept, read with none. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -150,12 +152,29 @@ def stateChecks : List Check :=
               ((whole.shownWhole "call-bash-1").whole == #["call-edit-1", "call-bash-1"]))
             s!"{repr ended.ended}" },
     { name :=
+        "the session's open keeps the agent's settings in its order, and a settings event replaces them whole, so a setting the new list leaves out is gone"
+      run := do
+        let opened :=
+          example1.opened
+            { session := 1, sessionId := Contract.sessionId, settings := Fake.openingSettings }
+        let noEffort := Fake.switchedSettings.filter (·.kind != .effort)
+        let switched := opened.apply (.settings Fake.switchedSettings)
+        let dropped := switched.apply (.settings noEffort)
+        let emptied := dropped.apply (.settings #[])
+        saw
+            (opened.settings == Fake.openingSettings &&
+              switched.settings == Fake.switchedSettings &&
+              dropped.settings == noEffort &&
+              emptied.settings.isEmpty &&
+              switched.items.isEmpty)
+            s!"{repr dropped.settings}" },
+    { name :=
         "a conversation holding every kind of item is read back from its tree as it was written"
       run := do
         let full : Acp.Conversation :=
           { example1 with
             session := some 1, sessionId := some Contract.sessionId, mode := some "mode-ask"
-            modes := Contract.modes, title := some "Example title"
+            modes := Contract.modes, settings := Fake.openingSettings, title := some "Example title"
             usage := some { used := 1200, size := 200000, cost := some ("0.01", "USD") }
             items :=
               #[.prompt "Read notes.txt." (some 1), .prompt "again" none,
@@ -186,6 +205,19 @@ def stateChecks : List Check :=
               ((fields.filter (·.1 != "whole")) ++ [("unfolded", .list [.str "call-edit-1"])])
           | tree => tree
         saw (Acp.Conversation.decode older == some { held with whole := #[] })
+            s!"{repr (Acp.Conversation.decode older)}" },
+    { name :=
+        "a tree written before the settings field decodes with no settings and every other field as it was"
+      run := do
+        let held : Acp.Conversation :=
+          { example1 with
+            mode := some "mode-ask", items := #[.toolCall Fake.editCompleted]
+            settings := Fake.openingSettings }
+        let older :=
+          match held.encode with
+          | .record fields => Editor.Value.record (fields.filter (·.1 != "settings"))
+          | tree => tree
+        saw (Acp.Conversation.decode older == some { held with settings := #[] })
             s!"{repr (Acp.Conversation.decode older)}" }]
 
 end AcpTest

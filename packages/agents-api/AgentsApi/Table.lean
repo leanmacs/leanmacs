@@ -267,7 +267,7 @@ def heardEvent (record : AgentRecord) (event : Event) : AgentRecord :=
   | .ended how =>
     { record.quiet with
       ended := some how.describe, unread := true }
-  | .chunk .. | .userChunk .. | .usage .. | .mode _ => record
+  | .chunk .. | .userChunk .. | .usage .. | .mode _ | .settings _ => record
 
 /-- `record` after `change` (the module docs). -/
 def apply (record : AgentRecord) : Change → AgentRecord

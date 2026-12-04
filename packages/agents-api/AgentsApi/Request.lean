@@ -17,11 +17,13 @@ can pass for one.
 - **`open`** hands the service a streaming child the job opened, with the
   session's working directory and MCP servers. It is answered once the
   agent has a session: the implementation's number for it (which `next` and
-  `send` name), the agent's session id, and the modes the agent reported.
+  `send` name), the agent's session id, the modes the agent reported, and
+  the agent's settings in its order (`Setting`).
 - **`load`** hands the service a streaming child as `open` does, and the
   agent's id of a session it holds in its own store: the agent replays the
   session's history as its first events, and the request is answered as
-  `open` is, with that session id, once the agent has loaded it. An agent
+  `open` is, with that session id and the settings the agent answered the
+  load with, once the agent has loaded it. An agent
   that offers no load, or holds no such session, refuses it.
 - **`next`** waits for the session's next events, a batch of at least one.
   It is a long poll: a flush of the service does not wait for it. A second
@@ -69,6 +71,8 @@ structure Opened where
   mode : Option String := none
   /-- The modes the agent offers. -/
   modes : Array Mode := #[]
+  /-- The agent's settings for the session, in its order. -/
+  settings : Array Setting := #[]
   deriving DecidableEq, Repr, Inhabited, TypeName
 
 /-- What `next` answers: the session's events since the last `next`, at

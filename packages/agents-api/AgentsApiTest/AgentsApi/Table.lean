@@ -8,7 +8,8 @@ import AgentsApiTest.Check
 (AC1 of acp-agents phase 7), an agent idle in the conversation with work
 in flight among them, an agent whose prompt was refused, which is idle
 and not watched, and a session opened or resumed again, whose new
-process numbers its turns from 1; the stall watchdog's verdict at its
+process numbers its turns from 1; an event of the agent's settings,
+which only counts as heard; the stall watchdog's verdict at its
 deadline; the list's order; the minted id; the display name; a record
 kept across a restart; and the table's tree, read back through the
 store's codec and refused when it is not one. The test driver's root,
@@ -195,6 +196,16 @@ def tableChecks : List Check :=
               (heardAt 1500).afterRestart.heardAt.isNone &&
               (after (heardAt 1500) [.resumed "sess-0001"]).heardAt.isNone)
             s!"{repr verdicts}" },
+    { name :=
+        "an event of the agent's settings counts as heard and changes nothing else of the record"
+      run := do
+        let before := after r0 rowG
+        let settings : Event :=
+          .settings
+            #[{ id := "model", name := "Model", kind := .model, value := "model-small"
+                choices := #[{ id := "model-small", name := "Small" }] }]
+        let heard := before.heardEvent settings
+        saw (heard == { before with heard := before.heard + 1 }) s!"{repr heard}" },
     { name := "the stall watchdog watches a record while it is working and has not stalled"
       run := do
         saw

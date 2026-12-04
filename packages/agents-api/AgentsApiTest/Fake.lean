@@ -23,7 +23,9 @@ the runner with no crate and no child.
   replaced by the whole file's, usage, a title and a mode;
   `permissionRequest`, a prompt that parks a permission request for an edit
   with its raw input and diff, offering the adapter's three options, whose
-  answer ends the turn; `burst`, a prompt's many chunks; and `table`
+  answer ends the turn; `burst`, a prompt's many chunks; `modelSwitch`,
+  which opens with its settings (`openingSettings`) and whose prompt gives
+  the whole new list (`switchedSettings`); and `table`
   and `resumable`, the agent table's agent, whose prompts' texts say what
   they give, or that the prompt is refused (`Script.refuses`), and whose
   store, in `resumable`, holds a session's history. Between orders the
@@ -59,7 +61,7 @@ open Editor (PackageError PackageReply PackageService HangGuard)
 /-- What a scripted agent does, in answer to an order. -/
 inductive Fake.Move where
   /-- Sends an event that needs no bookkeeping: a chunk, a tool call, usage,
-  a title, a mode. -/
+  a title, a mode, the agent's settings. -/
   | event (event : Event)
   /-- Asks permission for `call`, with `options`. -/
   | ask (call : ToolCall) (options : Array PermissionOption)
@@ -77,6 +79,8 @@ structure Fake.Script where
   mode : Option String
   /-- The modes it offers. -/
   modes : Array Mode
+  /-- The settings a session opens with, in the agent's order. -/
+  settings : Array Setting := #[]
   /-- What it does for a prompt of turn `turn` and text `text`. -/
   onPrompt : (turn : Nat) → (text : String) → List Fake.Move
   /-- What it does for the answer `optionId` to the ticket `ticket`. -/
@@ -309,6 +313,46 @@ of it is answered. -/
 def resumable : Script :=
   { table with history := fun id => if id == "sess-0001" then some resumedHistory else none }
 
+/-- The settings a `modelSwitch` session opens with: the model
+`model-large`, its effort `high`, the mode `auto`, and a setting of
+another kind that is on or off. -/
+def openingSettings : Array Setting :=
+  #[{ id := "model", name := "Model", kind := .model, value := "model-large"
+      choices :=
+        #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" }] },
+    { id := "effort", name := "Effort", kind := .effort, value := "high"
+      choices :=
+        #[{ id := "low", name := "Low" }, { id := "medium", name := "Medium" },
+          { id := "high", name := "High" }, { id := "max", name := "Max" }] },
+    { id := "mode", name := "Mode", kind := .mode, value := "auto"
+      choices := #[{ id := "default", name := "Manual" }, { id := "auto", name := "Auto" }] },
+    { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
+
+/-- The settings after `modelSwitch`'s switch to `model-small`: the whole
+list again, the effort rebuilt with that model's levels. -/
+def switchedSettings : Array Setting :=
+  #[{ id := "model", name := "Model", kind := .model, value := "model-small"
+      choices :=
+        #[{ id := "model-large", name := "Large" }, { id := "model-small", name := "Small" }] },
+    { id := "effort", name := "Effort", kind := .effort, value := "medium"
+      choices := #[{ id := "low", name := "Low" }, { id := "medium", name := "Medium" }] },
+    { id := "mode", name := "Mode", kind := .mode, value := "auto"
+      choices := #[{ id := "default", name := "Manual" }, { id := "auto", name := "Auto" }] },
+    { id := "fast", name := "Fast mode", kind := .other, value := "false" }]
+
+/-- An agent whose settings change: a session opens with
+`openingSettings`, and a prompt gives the whole new list,
+`switchedSettings`, then the turn's end, `end_turn`, as an agent does
+when the user switches its model in a prompt. -/
+def modelSwitch : Script where
+  sessionId := Contract.sessionId
+  mode := some "mode-auto"
+  modes := Contract.modes
+  settings := openingSettings
+  onPrompt _ _ := [.event (.settings switchedSettings), .endTurn "end_turn"]
+  onAnswer _ _ := []
+  onCancel := [.endTurn "cancelled"]
+
 /-- A fake over `script`, breaking the rules `flaws` names. -/
 def new (script : Script := canonical) (flaws : Flaws := .none) : BaseIO Fake :=
   return { script, flaws, state := ← IO.mkRef {}, waker := ← IO.mkRef fun _ => pure () }
@@ -432,7 +476,7 @@ def startIn (fake : Fake) (id : UInt64) (request : Request) (thread : UInt64) (s
     let opened : Opened :=
       { session := number,
         sessionId := (fake.script.sessionIds[number - 1]?).getD fake.script.sessionId
-        mode := fake.script.mode, modes := fake.script.modes }
+        mode := fake.script.mode, modes := fake.script.modes, settings := fake.script.settings }
     let state := arrived none
     (true, [id],
       { state with
@@ -449,7 +493,8 @@ def startIn (fake : Fake) (id : UInt64) (request : Request) (thread : UInt64) (s
     | some history =>
       let number := state.sessions.size + 1
       let opened : Opened :=
-        { session := number, sessionId, mode := fake.script.mode, modes := fake.script.modes }
+        { session := number, sessionId, mode := fake.script.mode, modes := fake.script.modes
+          settings := fake.script.settings }
       (true, [id],
         { state with
           sessions := state.sessions.push { number, queue := history }
