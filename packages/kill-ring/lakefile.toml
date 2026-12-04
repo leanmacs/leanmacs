@@ -1,0 +1,61 @@
+# The kill commands, after Emacs's: `kill-line`, `kill-region` and
+# `kill-ring-save`, which kill text and save it on the core's kill ring,
+# appending when one directly follows another
+# (docs/design/keymaps-and-modes.md, "Registers"). A default package, a
+# Lake package outside the core that the default package set requires
+# (../lakefile.toml; docs/design/packages.md, "The package set and its
+# build"). The gate's package steps build, test, lint, format-check and run
+# it headless through the fixture set, which requires the default set
+# (tools/package-set.sh), and review holds what it imports of the core to
+# the rule in `.agents/rules/structure.md`.
+#
+# - `KillRing` is the package's library: `KillRing.lean`, the commands;
+#   `KillRing/Compiled.lean`, the `Package` value; and its entry module
+#   `KillRing/EditorPackage.lean`, which the package-set build reads.
+# - `kill-ring-test` is its test driver (`lake test`): the tests that need
+#   no Rust library, rooted at `KillRingTest/Model.lean`. It is no default
+#   target, as the core's `model-test` is not: `mise run lean` links with
+#   the system compiler, which this executable has no flags for.
+# - `KillRingTest` holds the test modules.
+# - `tests/headless/` holds its headless fixture.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that. It
+# reaches no name of evil's, so it requires no `evil-api`.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/kill-ring update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "kill-ring"
+testDriver = "«kill-ring-test»"
+defaultTargets = ["KillRing", "KillRingTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one implements: it declares the names of the
+# commands and which of them count as a kill, and publishes the contract
+# check this package's tests run.
+[[require]]
+name = "kill-ring-api"
+path = "../kill-ring-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "KillRing"
+globs = ["KillRing.*"]
+
+[[lean_lib]]
+name = "KillRingTest"
+globs = ["KillRingTest.+"]
+
+[[lean_exe]]
+name = "kill-ring-test"
+root = "KillRingTest.Model"

@@ -42,7 +42,8 @@
 # (at-point/, with at-point-api/), the languages (languages/), then mise as
 # a child's directory environment source (mise/), then the login shell as
 # the base of a child's environment in the window mode (login-shell/). They
-# register in that order. The core's Lake package
+# register in that order. Last come the kill commands (kill-ring/, with its
+# interface package kill-ring-api/, which it and evil/ require). The core's Lake package
 # registers no package and has no entry module, since the ex line, the
 # last feature it held, moved out (features-as-packages phase 8). This is
 # also the lakefile a user's
@@ -392,3 +393,14 @@ path = "input-methods"
 [[require]]
 name = "lean-input"
 path = "lean-input"
+
+# The kill commands, after Emacs's: `kill-line`, `kill-region` and
+# `kill-ring-save` on the core's kill ring (kill-ring phase 4), over the
+# interface package kill-ring-api, which declares their names and which of
+# them count as a kill for appending. Evil requires that interface too, for
+# insert state's `C-k`, which runs `kill-line`. Leaving it out leaves `C-k`
+# saying there is no such command. It registers last, so no earlier
+# package's order moves.
+[[require]]
+name = "kill-ring"
+path = "kill-ring"

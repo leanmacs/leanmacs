@@ -710,7 +710,13 @@ and it is not routed through an extension point.**
   and `project-search-api` (`ProjectSearchApi.searchName`, `symbolName`:
   `SPC /`, `SPC s p`, `SPC *`), each with a fake and a contract check its
   implementation runs ([packages.md](packages.md), "The interface packages
-  `project-search-api` and `working-set-api`"). The magit porcelain's phase 3 built `transient-api`
+  `project-search-api` and `working-set-api`"). The kill-ring roadmap's
+  phase 4 built `kill-ring-api` (`KillRingApi.killLineName`,
+  `killRegionName`, `killRingSaveName`, and `kills`, the names that count
+  as a kill for appending), whose `kill-line` evil's insert state binds
+  `C-k` to, with a fake and a contract check the default package
+  `kill-ring` runs ([packages.md](packages.md), "The interface packages
+  `ex-api`, …"). The magit porcelain's phase 3 built `transient-api`
   (`packages/transient-api/`): it declares the point
   `TransientApi.Transient`, the point `TransientApi.Provider` of the part
   computed when a transient opens, and the names `transient-open`

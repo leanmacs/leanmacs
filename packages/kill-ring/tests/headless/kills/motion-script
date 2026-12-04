@@ -1,0 +1,23 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `motion-expected`.
+
+reload
+settle
+
+# One line is typed, and the bar is put after `ab`.
+key i KeyI -
+commit abcd
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+
+# `C-k` deletes `cd`, `<ArrowLeft>` moves the bar back over `b`, and the
+# second `C-k`, after a motion and not a kill, deletes `b` as a new entry:
+# two entries, newest first.
+key k KeyK control
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+scene
+run kills-shown
+scene

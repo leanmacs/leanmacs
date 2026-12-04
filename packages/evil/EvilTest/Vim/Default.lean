@@ -22,6 +22,8 @@ import EvilApi
 import EvilTest.Check
 import EvilTest.Support.Evil
 import EvilTest.Support.Vim
+import KillRingApi
+import KillRingApiTest.Fake
 import MinibufferApi
 import ShellApi
 import TabCommandsApi
@@ -396,24 +398,45 @@ def vimDefaultChecks : List Check :=
                 ("<Backspace>", MinibufferApi.deleteBackwardName), ("<ArrowLeft>", ""),
                 ("<ArrowRight>", ""), ("C-u", MinibufferApi.deleteToStartName)] },
     { name :=
-        "every command a key of insert state's table or of the minibuffer's state's table runs is registered under its name by evil's commands, the minibuffer's or completion at point's"
+        "insert state binds C-k to kill-line, kill-ring-api's name, changing no text for the grammar, entering no state and restarting the last change as i once something is typed after it"
+      run :=
+        pure <|
+          ((vimDefaultCommand "i C-k").any fun command =>
+              command.name == KillRingApi.killLineName && !command.changes &&
+                command.enters.isNone &&
+                command.typed.isNone &&
+                command.restarts == some "insert") &&
+            Vim.Default.insertCommands.any fun
+              | (text, .command command) =>
+                text == "C-k" && command.name == KillRingApi.killLineName
+              | _ => false },
+    { name :=
+        "C-k in a session keeps, for a repeat, what was typed after it, as the arrow keys do: c w x C-k y keeps y, and c w x C-k keeps x"
+      run :=
+        pure
+          ((vimDefault "c w x C-k y").1.inserted == some "y" &&
+            (vimDefault "c w x C-k").1.inserted == some "x") },
+    { name :=
+        "every command a key of insert state's table or of the minibuffer's state's table runs is registered under its name by evil's commands, the minibuffer's, completion at point's or the kill commands' fake"
       run :=
         let registered :=
           (Evil.package.registered.commands ++ Test.Minibuffer.package.registered.commands ++
-                Test.AtPoint.package.registered.commands).map
+                Test.AtPoint.package.registered.commands ++
+                KillRingApiTest.fake.registered.commands).map
             (·.name)
         pure
           ((Vim.Default.insertCommands ++ Vim.Default.minibufferCommands).all fun
             | (_, .command command) => registered.contains command.name
             | _ => true) },
     { name :=
-        "every command insert state's table runs that evil does not register, and the two the core runs by itself at a trigger and a pause, is one of the kit's at-point names, which are what its package registers, in order"
+        "every command insert state's table runs that evil does not register and kill-ring-api does not declare, and the two the core runs by itself at a trigger and a pause, is one of the kit's at-point names, which are what its package registers, in order"
       run :=
         let evil := Evil.package.registered.commands.map (·.name)
         let bound :=
           Vim.Default.insertCommands.filterMap fun
             | (_, .command command) =>
-              if evil.contains command.name then none else some command.name
+              if evil.contains command.name || KillRingApi.names.contains command.name then none
+              else some command.name
             | _ => none
         pure
           (bound.length == 7 &&

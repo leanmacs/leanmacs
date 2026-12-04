@@ -26,8 +26,9 @@
 #   package `evil-api`, and names the commands its tables run of the
 #   minibuffer and of completion at point by the constants of their interface
 #   packages, `minibuffer-api` and `at-point-api`, of the window and the tab
-#   commands by `window-commands-api`'s and `tab-commands-api`'s, and of the
-#   ex line and the shell by `ex-api`'s and `shell-api`'s; it requires each,
+#   commands by `window-commands-api`'s and `tab-commands-api`'s, of the
+#   ex line and the shell by `ex-api`'s and `shell-api`'s, and of the kill
+#   commands by `kill-ring-api`'s; it requires each,
 #   beside the core, and `buffers-api` for its tests' fake. Its tests use
 #   `shell-api`'s fake too (`ShellApiTest.fake`), so `!` reaches a
 #   `shell-filter` that says what it was handed.
@@ -109,6 +110,13 @@ path = "../ex-api"
 [[require]]
 name = "buffers-api"
 path = "../buffers-api"
+
+# The interface package of the kill commands: the name `kill-line`, which
+# insert state's `C-k` runs, and its fake, which this package's tests
+# check the binding against.
+[[require]]
+name = "kill-ring-api"
+path = "../kill-ring-api"
 
 # The interface package of the shell: the name `keyboard-quit`, which
 # `C-g` runs.

@@ -1,0 +1,47 @@
+# The interface package of the kill commands: the names of the commands
+# that kill and save text on the kill ring, after Emacs's `kill-line`,
+# `kill-region` and `kill-ring-save`, which the Vim scheme's insert state
+# binds `C-k` of (docs/design/extension-points.md, "Three layers";
+# docs/design/packages.md; docs/design/keymaps-and-modes.md, "Registers").
+# It declares the keyword `editor-interface`, so a package may import its
+# modules, and the three-layer rule (.agents/rules/structure.md) holds an
+# implementation package to importing interface packages and the core
+# alone. It registers nothing and has no entry
+# module, so a set that holds it gains no package from it.
+#
+# - `KillRingApi` is its library: `KillRingApi.lean`, the names, and which
+#   of them count as a kill for appending.
+# - `KillRingApiTest` holds its fake (`KillRingApiTest/Fake.lean`), the contract check every
+#   implementation runs (`KillRingApiTest/Contract.lean`) and its own tests.
+# - `kill-ring-api-test` is its test driver (`lake test`), rooted at
+#   `KillRingApiTest/Model.lean`.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/kill-ring-api update --keep-toolchain
+# then the same for every set that reaches this package, and commit each
+# lake-manifest.json.
+name = "kill-ring-api"
+keywords = ["editor-interface"]
+testDriver = "«kill-ring-api-test»"
+defaultTargets = ["KillRingApi", "KillRingApiTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "KillRingApi"
+
+[[lean_lib]]
+name = "KillRingApiTest"
+globs = ["KillRingApiTest.+"]
+
+[[lean_exe]]
+name = "kill-ring-api-test"
+root = "KillRingApiTest.Model"

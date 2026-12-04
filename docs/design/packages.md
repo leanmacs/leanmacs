@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and thirty-two default
+(`packages/lakefile.toml`) requires the core and thirty-three default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -58,7 +58,7 @@ packages, in this order, each with the interface packages it requires:
    own list held last, which phase 8 moved out;
 2. `evil` (`evil-api`, `minibuffer-api`, `at-point-api`,
    `window-commands-api`, `tab-commands-api`, `ex-api`, `buffers-api`,
-   `shell-api`) and `themes` (`themes-api`), phase 7's;
+   `shell-api`, `kill-ring-api`) and `themes` (`themes-api`), phase 7's;
 3. `files` (`buffers-api`), `buffers` (`buffers-api`), `workspace`
    (`project-api`, `vc-api`, `compile-api`), `project-search`
    (`project-search-api`), `working-set` (`working-set-api`, `vc-api`,
@@ -91,9 +91,12 @@ packages, in this order, each with the interface packages it requires:
 10. `lean-input` (`input-methods-api`), Lean's abbreviation table,
     vendored at a pinned commit and registered as the input method `lean`,
     that roadmap's phase 3, with the table's entry that turns it on in Lean
-    buffers, its phase 4.
+    buffers, its phase 4;
+11. `kill-ring` (`kill-ring-api`), Emacs's kill commands, `kill-line`,
+    `kill-region` and `kill-ring-save`, over the core's kill ring, the
+    kill-ring roadmap's phase 4.
 
-Each has a directory under `packages/`, as each of the twenty interface
+Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each
 registers at and reads.
 
@@ -2164,7 +2167,7 @@ only.
   is no longer refused, and the later is used, as at every choice point;
   and a package may give project commands, which only config could.
 
-#### The interface packages `ex-api`, `frame-commands-api`, `window-commands-api`, `tab-commands-api`, `compile-api`, `buffers-api` and `shell-api`
+#### The interface packages `ex-api`, `frame-commands-api`, `window-commands-api`, `tab-commands-api`, `kill-ring-api`, `compile-api`, `buffers-api` and `shell-api`
 
 | Interface package | Declares | Implemented by | Named by |
 |---|---|---|---|
@@ -2172,6 +2175,7 @@ only.
 | `frame-commands-api` (`FrameCommandsApi`) | `toggleFullscreenName`, `minimiseName`, `names` | `frame-commands` | `menu` (the Window menu) |
 | `window-commands-api` (`WindowCommandsApi`) | the thirty-three names, `names` | `window-commands` | `evil` (`C-w`) |
 | `tab-commands-api` (`TabCommandsApi`) | the eight names, `selectName`, `names` | `tab-commands` | `evil` (`C-w`) |
+| `kill-ring-api` (`KillRingApi`) | `killLineName`, `killRegionName`, `killRingSaveName`, `names`, and `kills`, the names that count as a kill for appending | `kill-ring` (the kill-ring roadmap's phase 4) | `evil` (insert state's `C-k`) |
 | `compile-api` (`CompileApi`, `CompileApi.Format`, `CompileApi.Listing`) | the points `Compile.Contribution` and `Compile.ProjectCommands`, the two setup operations, `Compile.hook`, the error formats as data, the listing and its job's name | `compile` reads; `compile` and config register | `workspace`, `project-api` |
 | `buffers-api` (`BuffersApi`), `shell-api` (`ShellApi`) | as they did while the core staged them ("The interface libraries of the features-as-packages roadmap's phase 5", below) | `buffers`, `shell` | as before, and `ex`; `shell-api` also by `ex-api` |
 
@@ -5006,7 +5010,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `package-set` | implementation | none | none | none | registers under names the core declares: the job `package-build` and the two commands it posts; its own `package-install`, `package-remove` and `package-update` |
 | `minibuffer-api` | interface | none | none | none | declares the minibuffer's nine commands' names and its mode's name |
 | `at-point-api` | interface | none | none | none | declares completion at point's nine commands' names |
-| `evil` | implementation | `evil-api`, `minibuffer-api`, `at-point-api`, `window-commands-api`, `tab-commands-api`, `ex-api`, `buffers-api`, `shell-api` | none | `Editor.Vocabulary.Motion` (`Extension.values`, in `move` and `operate`, over `Evil.withContributed`); `EvilApi.TextWidth` (`Extension.values`, in `format` and `format-keep`, through `Evil.Fill.width`) | registers `evil-api`'s names and the core's clipboard four; its Vim tables reach `minibuffer-api`'s, `at-point-api`'s, `window-commands-api`'s, `tab-commands-api`'s and `ex-api`'s names, `shell-api`'s `keyboard-quit` and the core's fold names (`Folds.names`) by their constants; supplies the input scheme |
+| `evil` | implementation | `evil-api`, `minibuffer-api`, `at-point-api`, `window-commands-api`, `tab-commands-api`, `ex-api`, `buffers-api`, `shell-api`, `kill-ring-api` | none | `Editor.Vocabulary.Motion` (`Extension.values`, in `move` and `operate`, over `Evil.withContributed`); `EvilApi.TextWidth` (`Extension.values`, in `format` and `format-keep`, through `Evil.Fill.width`) | registers `evil-api`'s names and the core's clipboard four; its Vim tables reach `minibuffer-api`'s, `at-point-api`'s, `window-commands-api`'s, `tab-commands-api`'s and `ex-api`'s names, `kill-ring-api`'s `kill-line`, `shell-api`'s `keyboard-quit` and the core's fold names (`Folds.names`) by their constants; supplies the input scheme |
 | `themes-api` | interface | none | none | none | declares `load-theme` |
 | `themes` | implementation | `themes-api` | none | none | registers `themes-api`'s name |
 | `files` | implementation | `buffers-api` | `FilesApi.Files` | `FilesApi.Opened`, `FilesApi.Saved` | registers `files-api`'s names (`open-file`, `save-buffer`, `edit-file`, `reload-buffer`, `auto-reload-mode`), an interface the core holds, and the jobs the loop starts under the core's names |
@@ -5042,6 +5046,8 @@ points it registers at and reads, and the names it declares or reaches.
 | `input-methods-api` | interface | none | none | none | declares the point `InputMethodsApi.Method`, a hook merged by name (`Method.resolve`, `Method.latest?`), each value's trie (`InputMethodsApi.Table`, of `Translation`s, the cursor marker read once), config's setup operation `inputMethodAbbrev`, and `toggle-input-method`; declares the point `InputMethodsApi.Activation`, the table of which buffers start with a method on, a hook where the latest match wins (`Activation.chosen`, the pure decision `Activation.decide`), and config's setup operations `inputMethodIn` and `noInputMethodIn`; names the core's `input-method-key` (`InputMethod.keyCommand`) |
 | `input-methods` | implementation | `input-methods-api` | `Mode.Entered` (the core's; deciding a buffer's method when its mode is entered) | `InputMethodsApi.Method`, `InputMethodsApi.Activation` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
 | `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`), `InputMethodsApi.Activation` (the language `lean` to `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\`, and the table's entry that turns it on in Lean buffers |
+| `kill-ring-api` | interface | none | none | none | declares `kill-line`, `kill-region` and `kill-ring-save`, and which of them count as a kill for appending (`KillRingApi.kills`) |
+| `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,
@@ -5218,7 +5224,8 @@ so it is part of what the fixtures pin:
   registration order: the core's, then the default packages' after
   version control's, the minibuffer's nine, `execute-command`,
   `search-bindings`, the compile package's nine and at-point's nine, then
-  config's.
+  those of the default packages after them, with `kill-ring`'s
+  `kill-line`, `kill-region` and `kill-ring-save` last, then config's.
 - **The ex candidates for `e`** in `tests/headless/ex/expected` are the ex
   names in the order they were first bound (`Registry.exNames`), which the
   fuzzy rank keeps among equal scores. The names are bound by `ex`, then

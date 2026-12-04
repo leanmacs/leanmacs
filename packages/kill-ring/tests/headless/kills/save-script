@@ -1,0 +1,23 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `save-expected`.
+
+reload
+settle
+
+# A line is typed, and the cursor is put back at its start in normal state.
+key i KeyI -
+commit abcdef
+key <Escape> Escape -
+key 0 Digit0 -
+
+# `v l l` selects `abc` in visual state, and `kill-ring-save`, run by name,
+# pushes it and leaves the text and the selection as they were.
+key v KeyV -
+key l KeyL -
+key l KeyL -
+run kill-ring-save
+scene
+run kills-shown
+scene

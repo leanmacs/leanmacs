@@ -1,0 +1,14 @@
+reload 1: installed, 1 files, 1 commands
+key arrived: i KeyI -
+key arrived: <ArrowLeft> ArrowLeft -
+key arrived: <ArrowLeft> ArrowLeft -
+key arrived: k KeyK control
+key arrived: <ArrowLeft> ArrowLeft -
+key arrived: k KeyK control
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "a", scroll 0, selections 1..1, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:2" +4, mode-line.secondary "All" +4
+run kills-shown: ok
+scene 0x0, focused 0, echo "kill-ring.kill \"b\" | kill-ring.kill \"cd\"", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "a", scroll 0, selections 1..1, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:2" +4, mode-line.secondary "All" +4

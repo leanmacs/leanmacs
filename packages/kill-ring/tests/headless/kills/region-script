@@ -1,0 +1,39 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `region-expected`.
+
+reload
+settle
+
+# A line is typed, and the cursor is put back at its start in normal state.
+key i KeyI -
+commit abcdefgh
+key <Escape> Escape -
+key 0 Digit0 -
+
+# `v l l` selects `abc` in visual state, and `kill-region`, run by name,
+# deletes it and pushes it. The view stays in visual state, on a collapsed
+# selection: a command cannot end a scheme's state.
+key v KeyV -
+key l KeyL -
+key l KeyL -
+run kill-region
+scene
+run kills-shown
+scene
+
+# `<Escape>` leaves visual state, and `v l l` selects `def` afresh. The
+# command prompt runs `kill-region` as a step of its own, which deletes it
+# and pushes it as a new entry: the prompt's own steps are the last
+# command, not a kill.
+key <Escape> Escape -
+key v KeyV -
+key l KeyL -
+key l KeyL -
+run execute-command
+commit kill-region
+key <Enter> Enter -
+scene
+run kills-shown
+scene

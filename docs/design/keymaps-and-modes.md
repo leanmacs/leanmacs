@@ -1297,6 +1297,27 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     does the visual Paste (`Evil.replace`). Labels that are not evil's (a
     kill another package pushes, the empty label) are read by none of the
     registers below.
+  - **The kill commands feed the ring too** (the default package
+    `kill-ring`, `packages/kill-ring/KillRing.lean`): `kill-line`,
+    `kill-region` and `kill-ring-save`, after Emacs's, under the names
+    `kill-ring-api` declares. A kill pushes an entry labelled
+    `kill-ring.kill`, which none of evil's registers reads, character-wise
+    unless it killed whole lines (a line-shaped region, whose text then
+    ends in a line feed). A kill that directly follows a kill, the last
+    command being one of `KillRingApi.kills`, adds to the newest entry
+    instead, as Emacs's `kill-append` does: at its end when it deleted
+    forward (`kill-line`, a region whose head is after its anchor), at its
+    start when it deleted backward. Only the last command's name is read,
+    so neither evil's own deletions nor a yank are kills, and a kill run
+    through the command prompt never appends, since the prompt's own steps
+    are the last command. `kill-region` and `kill-ring-save` read the
+    selection as the scheme reports it: in a visual state, or for a scheme
+    without states a non-empty exclusive range; anywhere else they give up
+    with `no region is selected`. A command cannot end a scheme's state,
+    so, run by name in a visual state, `kill-region` leaves the view in
+    that state on a collapsed selection, and `kill-ring-save` leaves it in
+    that state with the selection unchanged. None writes the clipboard
+    yet.
   - **The loop records the last command that ran to its end**
     (`EditorState.lastCommand`, its name and arguments; `Loop.run`), which
     yank-pop and appending kills read to know what ran just before. A
@@ -2447,10 +2468,12 @@ options:
 | `<ArrowRight>` | `insert-right` | One cell on, no further than where the line's content ends |
 | `<ArrowUp>` | `insert-up` | A line up, at the wanted column, clamped to a shorter line and kept through it; nothing on the first line |
 | `<ArrowDown>` | `insert-down` | A line down, the same; nothing on the last line |
+| `C-k` | `kill-line` (the default package `kill-ring`, by `kill-ring-api`'s name) | Emacs's `kill-line`, not Vim's (whose `i_CTRL-K` enters a digraph, not built): kills from the bar to the line's end, or, with only blanks left there, the blanks and the line break, a CRLF whole; at the text's end it gives up with `end of buffer`. Two in a row leave one ring entry, the line then its break ("Registers"). It restarts the last change as `i`, as the arrow keys do: a kill of the text after the bar cannot be replayed as typed text. Only the primary cursor's line is killed |
 
 - **Built: `<Backspace>`, `C-w`, `RET`, `TAB`, `<ArrowLeft>`,
   `<ArrowRight>`, `<ArrowUp>` and `<ArrowDown>` in insert state**, and
-  completion at point's `C-SPC`, `C-n`, `C-p`, `S-TAB` and `C-g`. With no
+  completion at point's `C-SPC`, `C-n`, `C-p`, `S-TAB` and `C-g`, and the
+  kill commands' `C-k`. With no
   session `RET` and `TAB` do what they did: their commands run
   `insert-newline` and `insert-tab` by name, so config's commands of those
   names stay reachable from them, and say what they typed (`retype`).
@@ -4474,7 +4497,7 @@ Which names have something behind them:
 | `operators` | `d` delete, `c` change (enters insert), `y` yank (changes no text), `=` indent, `g ~` invert-case, `g u` downcase, `g U` upcase, `>` shift-right, `<` shift-left, `g q` format, `g w` format-keep, `!` filter (changes no text); `q` after `g q` is `formatOperators`' (pending keymaps only) |
 | `caseOperators` | `~` invert-case, `u` downcase, `U` upcase, the same operators as `g ~`, `g u` and `g U`: in both visual states' keymaps, and in normal state's pending keymaps, where they are the second key of `g~~`, `guu` and `gUU`; not in normal state's own, where `~` is invert-char and `u` undo |
 | `normalCommands` | `i` insert, `a` append, `I` insert-line-start, `A` append-line-end, `o` open-below, `O` open-above (each enters insert and changes text); `x` delete-char, `p` put-after, `P` put-before, `~` invert-char, `C-a` increment-number, `C-x` decrement-number (each changes text); `r` replace-char, a command that takes the character the next key names (`Bound.charCommand`) and changes text; `R` replace-state (enters replace and changes text); `D`, `C`, `Y`, `S`, `s` and `X`, each an operator and its target bound to one key (`Bound.composed`): `d$`, `c$`, `yy`, `cc`, `cl` and `dh`; `J` join and `g J` join-raw, operators composed over lines like `Y` and `S`; `u` undo, `C-r` redo, `:` ex, `C-g` keyboard-quit, `C-o` jump-backward, `C-i` and `TAB` jump-forward; `m` set-mark, a command that takes the character the next key names (`Bound.charCommand`); `.` the repeat key, a part of speech of its own (`Bound.repeat`); `v` visual, `V` visual-line (each enters that state); `"` the register prefix; `<PrimaryPress>` pointer-set-cursor (enters no state) |
-| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down and `<WheelUp>` wheel-scroll-up, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
+| `insertCommands` | `<Escape>` normal (enters normal); `<Backspace>` insert-delete-backward, `C-w` insert-delete-word-backward, `RET` at-point-return, `TAB` at-point-tab, `<ArrowLeft>` insert-left, `<ArrowRight>` insert-right, `<ArrowUp>` insert-up, `<ArrowDown>` insert-down, `C-SPC` at-point-complete, `C-n` at-point-next, `C-p` at-point-previous, `S-TAB` at-point-backtab, `C-g` at-point-quit, `<PrimaryPress>` pointer-set-cursor, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up and `C-k` kill-line, each of which restarts the last change as `i` as the arrow keys do (each enters no state, and none is a change dot repeat replays) |
 | `replaceCommands` | `<Backspace>` replace-delete-backward (enters no state; adds the backspace character to the recording, as insert state's does). Replace state walks `insertCommands` after it, so every other key is insert state's |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |

@@ -1,0 +1,23 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`. What it prints must be exactly `append-expected`.
+
+reload
+settle
+
+# Two lines are typed, and `<ArrowUp>` puts the bar after `ab` on the
+# first, at the column it had after `ef`.
+key i KeyI -
+commit abcd
+key <Enter> Enter -
+commit ef
+key <ArrowUp> ArrowUp -
+
+# Two `C-k` in a row delete `cd` and then the line break, and leave one
+# entry: the line's text followed by its line break.
+key k KeyK control
+key k KeyK control
+scene
+run kills-shown
+scene
