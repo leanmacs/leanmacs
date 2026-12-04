@@ -208,6 +208,13 @@ over the core's clipboard port and its note of the editor's own requests
 - `yank` compares the clipboard's text with what the editor last wrote or
   took in, not with the ring: a text equal to an older entry is still taken
   in as a new one, as in Emacs.
+- A clipboard text another program wrote is taken in by `C-y` as the
+  newest entry even when an evil deletion or yank was pushed after it was
+  copied, because evil's `d`, `y`, `x` and `c` do not write the clipboard
+  unless they name `"+`: the editor cannot tell whether the foreign text
+  came before or after the push without watching the clipboard, and this
+  is what Emacs's own interprogram-paste rule gives when a push writes no
+  clipboard. `M-y` then reaches the deletion.
 - Only the primary range is yanked into, and only it is replaced.
 - The record of a yank does not follow an edit made between it and the
   `M-y`, as Emacs's markers would: `yank-pop` gives up with `lostYank`.

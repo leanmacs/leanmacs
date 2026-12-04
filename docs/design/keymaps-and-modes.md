@@ -1354,7 +1354,12 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     the one the clipboard note holds, what the editor last wrote there or
     took in, is pushed as a character-wise entry labelled
     `kill-ring.clipboard` and noted held, so it is inserted and never
-    taken in twice. `yank-pop` reads no clipboard. With a clipboard that
+    taken in twice. A clipboard text another program wrote is taken in on
+    `C-y` even when an evil deletion or yank was pushed after it was
+    copied, because evil's `d`, `y`, `x` and `c` do not write the
+    clipboard unless they name `"+`; `M-y` then reaches the deletion (a
+    departure, kept since the editor cannot tell which came first without
+    watching the clipboard). `yank-pop` reads no clipboard. With a clipboard that
     cannot be reached both go on with the ring alone, and the echo area
     says so once, until a noted request is answered again. The departures (no prefix
     argument, no following an edit between yank and pop, only the primary

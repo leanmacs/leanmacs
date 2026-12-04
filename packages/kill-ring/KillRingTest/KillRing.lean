@@ -580,6 +580,16 @@ def clipboardChecks : List Check :=
             let after := keysFed (clipped driver { held := some "foreign" }) "M-y"
             shownOf driver == "\nbb|" && shownOf after == "\naa|" && texts after == #["bb", "aa"] &&
               heldOf after == some "foreign" },
+    { name :=
+        "a foreign text on the clipboard is taken in by C-y even when another package pushed an entry after it was copied, with no clipboard write, as evil's d d does: C-y inserts the foreign text and M-y then reaches the pushed entry"
+      run :=
+        pure <|
+          (clipKeyed "x|" { held := some "URL" } "").any fun driver =>
+            let pushed := ran driver "t-push" [.str "line"]
+            let yanked := keysFed pushed "C-y"
+            let popped := keysFed yanked "M-y"
+            shownOf yanked == "xURL|" && texts yanked == #["URL", "line"] &&
+              shownOf popped == "xline|" },
     { name := "C-y with the empty text on the clipboard takes nothing in"
       run :=
         pure <|
