@@ -37,7 +37,10 @@ minibuffer's accept and `C-g` to its cancel:
 5. `C-t - o`, the answer `v` typed and accepted, then `x`, hands it
    `--option=v`;
 6. `C-t - s <Escape>` runs no recorder, leaves no capture, and gives the
-   focus back to the origin;
+   focus back to the origin; `C-t - s <Escape> C-t x` hands the recorder
+   nothing, and `C-t - s x C-t - o v C-y <Escape> C-t x` hands it what
+   `C-t - s x C-t x` does: the transient opened again after a quit starts
+   with the values it started with before that opening;
 7. `transient-open` of a name no transient is registered under captures
    nothing and says the name;
 8. after `a` is typed into the origin, `C-u` opens the probe's provided
@@ -439,12 +442,17 @@ def contractChecks (package : Package) : List (String × Bool) :=
         recordedAfter package "C-t - s x" "recorded [--switch] in 0"),
       (s!"`{package.name}`: an option answered through the prompt is handed to the suffix as its argument followed by the answer",
         recordedAfter package "C-t - o v C-y x" "recorded [--option=v] in 0"),
-      (s!"`{package.name}`: a quit key runs nothing, leaves no capture and gives the focus back to the window the transient was opened from",
-        match pressedOn package "C-t - s <Escape>" with
-        | some driver =>
-          !driver.loop.state.echo.startsWith "recorded" && !captured driver &&
-            driver.loop.state.frame.focused == ⟨0⟩
-        | none => false),
+      (s!"`{package.name}`: a quit key runs nothing, leaves no capture and gives the focus back to the window the transient was opened from, and the transient opened again starts with the values it started with before that opening",
+        recordedAfter package "C-t - s <Escape> C-t x" "recorded [] in 0" &&
+          match pressedOn package "C-t - s <Escape>",
+            pressedOn package "C-t - s x C-t - o v C-y <Escape> C-t x",
+            pressedOn package "C-t - s x C-t x" with
+          | some driver, some quit, some ran =>
+            !driver.loop.state.echo.startsWith "recorded" && !captured driver &&
+              driver.loop.state.frame.focused == ⟨0⟩ &&
+              quit.loop.state.echo.startsWith "recorded" &&
+              quit.loop.state.echo == ran.loop.state.echo
+          | _, _, _ => false),
       (s!"`{package.name}`: `{openName}` of a name no transient is registered under captures nothing and says the name",
         match contractDriver package with
         | some driver =>

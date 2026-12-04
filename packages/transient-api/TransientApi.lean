@@ -198,8 +198,13 @@ with `Chosen.ofCall`, `Chosen.switchOn` and `Chosen.optionValue?`.
 ## The reserved keys
 
 `<Escape>` and `q` close a transient without running anything
-(`quitKeys`), so no infix or suffix may use one. Keys are key strings
-(`Key.parse`): magit's `-s` is the two strokes `- s`.
+(`quitKeys`), so no infix or suffix may use one. `C-x C-s` (`saveKeys`,
+magit's) saves the values chosen; what saving keeps, and for how long, is
+the implementation's. No infix or suffix may use a save key, a prefix of
+one (`C-x`), or a key that begins with one (`C-x C-s a`): an
+implementation's key capture cannot hold both a key and a longer key it
+begins. Keys are key strings (`Key.parse`): magit's `-s` is the two
+strokes `- s`.
 
 ## The contract
 
@@ -211,7 +216,9 @@ nothing and keeps it open; a suffix runs its command with exactly the
 arguments chosen, in the window the transient was opened from, and leaves
 no capture with the focus back on that window; a switch toggled is handed
 as its argument, an option answered as `--option=<value>`; a quit key runs
-nothing, leaves no capture and gives the focus back; opening a name no
+nothing, leaves no capture and gives the focus back, and the transient
+opened again starts with the values it started with before that opening;
+opening a name no
 transient is registered under captures nothing and says so; a transient
 with a provider opens with the rows and initial values its provider
 computed from the origin window's state, one without opens as declared,
@@ -618,6 +625,12 @@ suffix may use one. -/
 def quitKeys : List String :=
   ["<Escape>", "q"]
 
+/-- The keys that save a transient's values ("The reserved keys", in the
+module docs): no infix or suffix may use one, a prefix of one, or one that
+begins with one. What saving does is the implementation's. -/
+def saveKeys : List String :=
+  ["C-x C-s"]
+
 /-- The keys `text` names, as chords; none when it is refused. -/
 def chordsOf (text : String) : List Key :=
   match Key.parse text with
@@ -637,7 +650,8 @@ def offeredTwice? : List String → Option String
 
 /-- What is wrong with `t`, if anything: the first of an empty name, a key
 that is not keys or names none, a key used twice, a key that is a strict
-prefix of another key, a quit key used as an infix or suffix key, an infix
+prefix of another key, a quit key used as an infix or suffix key, a save
+key, a prefix of one or a key that begins with one used as one, an infix
 that offers the empty value, which means unset, among its candidates, and
 one that offers a value twice; then, over the infixes in order and then
 the suffixes, a condition ("Conditional rows", in the module docs) on a
@@ -669,6 +683,11 @@ def Transient.problem? (t : Transient) : Option String :=
     for (key, keyChords) in chords do
       if quits.contains keyChords then
         return some s!"{t.name}: the key `{key}` closes a transient and cannot be bound in one"
+    let saves := saveKeys.map chordsOf
+    for (key, keyChords) in chords do
+      if saves.any fun save => keyChords.isPrefixOf save || save.isPrefixOf keyChords then
+        return some
+            s!"{t.name}: the key `{key}` saves a transient's values and cannot be bound in one"
     for declared in t.infixes do
       if declared.candidates.contains "" then
         return some s!"{t.name}: the infix `{declared.key}` offers an empty value"

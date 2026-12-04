@@ -39,8 +39,10 @@ passes):
 - **The values chosen** are kept, with the computed transient, in an
   unscoped store, `transient-fake`, from one key to the next, and start at
   the provider's initial values (`Provided.initial`), or empty, at each
-  open: the fake remembers nothing between openings. A consumer's test
-  reads the transient open with `openedTransient?`.
+  open: the fake remembers nothing between openings. It binds no save key
+  (`TransientApi.saveKeys`), which the core says as not bound in the
+  transient: saving, like remembering, is each implementation's. A
+  consumer's test reads the transient open with `openedTransient?`.
 - **A suffix** releases the capture and runs its command (`runCommand`) in
   the origin, with the arguments chosen of the infixes that apply
   (`Chosen.handed`); a quit key releases the capture and runs nothing.

@@ -219,6 +219,53 @@ def providing : Package :=
       Extension.add renamingProvider
       Extension.add doublingProvider }
 
+/-- The values `quitRemembering` kept when a quit key closed each
+transient, by name: unscoped, for the session. -/
+def quitRememberedStore : Store (Array (String × Array String)) :=
+  { name := "transient-quit-remembered", version := 1, initial := #[]
+    encode := fun entries =>
+      .list
+        (entries.toList.map fun (name, arguments) =>
+          .list [.str name, .list (arguments.toList.map Value.str)])
+    decode := fun
+      | .list entries =>
+        entries.toArray.mapM fun (entry : Value) =>
+          match entry with
+          | .list [.str name, .list arguments] =>
+            (arguments.toArray.mapM fun (argument : Value) =>
+                  match argument with
+                  | .str text => some text
+                  | _ => none).map
+              (name, ·)
+          | _ => none
+      | _ => none }
+
+/-- An implementation that remembers what the contract forbids: the fake,
+but its quit keys keep the values chosen for the transient's name
+(`quitRememberedStore`), and a transient opened again starts with them. -/
+def quitRemembering : Package :=
+  let remembered : EditorM (Array (String × Array String)) := do
+    return (← editorState).workspaces.getUnscoped quitRememberedStore
+  { name := "quit-remembering"
+    setup := do
+      commandWith openName fun call => do
+          fakeOpen call
+          let some opened := (← editorState).workspaces.getUnscoped fakeStore | return
+          if let some (_, arguments) := (← remembered).find? (·.1 == opened.name) then
+            Workspace.setUnscoped fakeStore (some { opened with chosen := { arguments } })
+      commandWith recomputeName fakeRecompute
+      commandWith fakeToggleName fakeToggle
+      commandWith fakeCycleName fakeCycle
+      commandWith fakeAskName fakeAsk
+      commandWith fakeSetName fakeSet
+      commandWith fakeRunName (fakeRunWith fun t chosen => (chosen.handed t).callArguments)
+      commandWith fakeQuitName fun call => do
+          if let some opened := (← editorState).workspaces.getUnscoped fakeStore then
+            Workspace.setUnscoped quitRememberedStore
+                (((← remembered).filter (·.1 != opened.name)).push
+                  (opened.name, opened.chosen.arguments))
+          fakeQuit call }
+
 /-- A call handed `arguments`. -/
 def callWith (arguments : List Argument) : Option Call :=
   (onTextModel (EditorState.initial ⟨640, 480⟩)).bind fun state =>
@@ -227,10 +274,11 @@ def callWith (arguments : List Argument) : Option Call :=
 /-- The checks of `transient-api`, each with what must hold as a sentence. -/
 def transientApiChecks : List (String × Bool) :=
   let empty : Chosen := {}
-  [("the names the interface declares are transient-open and transient-recompute, and the quit keys are Escape and q",
+  [("the names the interface declares are transient-open and transient-recompute, the quit keys are Escape and q, and the save key is C-x C-s",
       names == #["transient-open", "transient-recompute"] && openName == "transient-open" &&
         recomputeName == "transient-recompute" &&
-        quitKeys == ["<Escape>", "q"]),
+        quitKeys == ["<Escape>", "q"] &&
+        saveKeys == ["C-x C-s"]),
     ("a transient, its provider's name, its options' words and placeholders, its infixes' candidates, how a choice is picked and its rows' conditions, each test and each unmet, included, is the transient its tree decodes to; a tree of another shape decodes to none",
       [twoGroups, { twoGroups with provider := some "p" }, contractTransient, labelledGroups,
               choiceGroups, choiceOffering #[], conditionalGroups,
@@ -407,6 +455,12 @@ def transientApiChecks : List (String × Bool) :=
           some "two: the key `q` closes a transient and cannot be bound in one" &&
         (withSuffixKey "<Escape>").problem? ==
           some "two: the key `<Escape>` closes a transient and cannot be bound in one"),
+    ("a key that is a save key, a prefix of one or begins with one is refused, since it saves a transient's values; a key that only shares a save key's first stroke is not",
+      let refused (key : String) : Bool :=
+        (withSuffixKey key).problem? ==
+          some s!"two: the key `{key}` saves a transient's values and cannot be bound in one"
+      refused "C-x C-s" && refused "C-x" && refused "C-x C-s a" &&
+        (withSuffixKey "C-x a").problem? == none),
     ("the choice of a name is the latest transient of that name",
       let later := { twoGroups with title := "Later" }
       Transient.choose #[twoGroups, contractTransient, later] "two" == some later &&
@@ -516,6 +570,9 @@ def transientApiChecks : List (String × Bool) :=
       let argumentless := fakeWith "argumentless" fun _ _ => []
       (failing argumentless).length == 12 &&
         (failing argumentless).all fun sentence => (sentence.splitOn "handed to").length > 1),
+    ("a package that remembers the values chosen when a quit key closes the transient fails the contract, on the quit check alone",
+      (failing quitRemembering).length == 1 &&
+        (failing quitRemembering).all fun sentence => (sentence.splitOn "quit key").length > 1),
     ("a config that defines a transient under a package's name replaces it, provider included: the transient opened is config's, the provider's row is not bound and no read is started",
       match
         hostedDriver #[fake, probe] [("C-u", invoke providedName)] (config :=
