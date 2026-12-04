@@ -36,8 +36,10 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   side when the display lays those lines across the float unwrapped
   (`BufferId.fitsAtBottom`), and stacked otherwise. The layout and the
   height are chosen at the opening and at each recompute: a redraw for a
-  value keeps both, since the number of lines does not change with the
-  values. A value set later that is wider than the frame makes its row
+  value keeps both while the same rows are drawn (`Menu.drawnRows`); a
+  value that shows or hides a row lays the menu out again as a recompute
+  does, re-placing the float from the same origin, focused, when its
+  number of lines changed. A value set later that is wider than the frame makes its row
   wrap, and the menu's last row is then hidden until the menu is opened
   again. The float's size share is unused, so resizing it does nothing.
   It then captures the
@@ -67,7 +69,10 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   was answered or cancelled. So the menu is redrawn in the scene of the
   step that closed the prompt, before the answer's command runs, which
   names its option by key for that reason.
-- **`transient-infix`**, with an infix's index: a switch is toggled and the
+- **`transient-infix`**, with an infix's index: an infix that does not
+  apply (`Transient.infixApplies`) says
+  `transient-infix: <description> does not apply` and changes nothing, the
+  float kept and focused and its keys captured; a switch is toggled and the
   menu redrawn; a choice with no candidates says
   `transient-infix: <description> has no values to choose from` and
   changes nothing; a choice that cycles (`Infix.cycles` with `cycleLimit`,
@@ -83,15 +88,20 @@ the hook before each scene (`Editor/BeforeScene.lean`).
 - **`transient-option`**, with the answer and the option's key: the value
   of the option or choice of that key in the transient as it is now is
   set, the empty answer unsetting it, and the menu redrawn; an answer for a
-  key the transient no longer has changes nothing. An answer a choice does
+  key the transient no longer has changes nothing. An answer that lands
+  after its row stopped applying (a recompute under the prompt) is still
+  set: the prompt was asked while the row applied. An answer a choice does
   not offer (`Infix.accepts`) is said,
   `transient-option: <answer> is not one of <description>'s values`, and
   changes nothing; an option takes any text.
-- **`transient-suffix`**, with a suffix's index: the values chosen are
-  remembered for the transient's name, the float is closed, which drops the
+- **`transient-suffix`**, with a suffix's index: a suffix that does not
+  apply (`Transient.suffixApplies`) says
+  `transient-suffix: <description> does not apply` and changes nothing;
+  otherwise the values chosen, every one, are remembered for the
+  transient's name, the float is closed, which drops the
   capture with its view, the origin is focused, and the suffix's command
-  runs there (`runCommand`) with the values chosen as its call's arguments
-  (`Chosen.callArguments`); a command of no registered name is said,
+  runs there (`runCommand`) with the values chosen of the infixes that
+  apply as its call's arguments (`Chosen.handed`, `Chosen.callArguments`); a command of no registered name is said,
   `<command>: no such command`. It is one command, so a refusal rolls it
   back to the open menu.
 - **`transient-quit`**: the float is closed and the origin focused, nothing
@@ -105,8 +115,9 @@ open in the window it is called in, on the transient as computed, and says
 ## The record
 
 What the commands keep (`Record`), in an unscoped store with no codec
-(`recordStore`), so for the session alone: the values each transient's
-last suffix ran with (`remembered`), each transient's buffer (`buffers`),
+(`recordStore`), so for the session alone: the values chosen when each
+transient's last suffix ran, those of rows that did not apply included
+(`remembered`), each transient's buffer (`buffers`),
 and the menu open (`open?`): its name, its origin, its float, its buffer,
 the values chosen so far, whether its groups are side by side, the
 transient as computed (`Transient.encode`) and whether a recompute waits on
@@ -328,7 +339,9 @@ def place (name : String) (t : Transient) (chosen : Chosen) (origin : ViewId) (b
     EditorM (Except String Open) := do
   let columns ← layOut t chosen buffer
   match
-    ← BufferId.float buffer (.bottom (rowCount t columns)) (pinned := false) (focus := true) with
+    ←
+      BufferId.float buffer (.bottom (rowCount t chosen columns)) (pinned := false) (focus :=
+          true) with
   | .error refusal =>
     return .error refusal.describe
   | .ok float =>
@@ -399,6 +412,50 @@ def openCommand (call : Call) : EditorM Unit := do
           buffers := kept record.buffers name buffer, open? := some opened }
     declared.refreshIn call
 
+/-- Lays the menu open, `opened`, out again as `t` with `chosen` ("The
+commands", in the module docs): its layout chosen again, redrawn in place
+and its keys captured again while its number of lines is unchanged, and its
+float placed again from the same origin, focused, when it changed. A
+refusal to place it is said as `said` and the menu dropped. -/
+def relaid (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (said : String) :
+    EditorM Unit := do
+  let columns ← layOut t chosen opened.buffer
+  if rowCount t chosen columns == rowCount opened.transient opened.chosen opened.columns then
+    redraw t chosen columns opened.buffer opened.float
+    match ← captureKeys opened.float t with
+    | .error refusal =>
+      giveUp s!"{refusal.describe}"
+    | .ok () =>
+      keep
+          { record with
+            open? :=
+              some
+                { opened with
+                  transient := t, chosen, columns, stale := false } }
+  else
+    -- The core cannot resize a float: it is closed and the buffer floated
+    -- again, as tall as the new menu.
+    discard <| opened.float.close
+    match ← place opened.name t chosen opened.origin opened.buffer with
+    | .error refusal =>
+      keep { record with open? := none }
+      discard <| opened.origin.focus
+      message s!"{said}: {refusal}"
+    | .ok placed =>
+      keep { record with open? := some placed }
+
+/-- Shows the menu open, `opened`, with `chosen`, a value changed ("The
+commands", in the module docs): redrawn in place, its layout and height
+kept, while the same rows are drawn (`Menu.drawnRows`); laid out again
+(`relaid`) when the change shows or hides a row. -/
+def shown (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (said : String) :
+    EditorM Unit := do
+  if drawnRows t chosen == drawnRows t opened.chosen then
+    redraw t chosen opened.columns opened.buffer opened.float
+    keep { record with open? := some { opened with chosen } }
+  else
+    relaid record opened t chosen said
+
 /-- Computes the menu open, `opened`, again in its origin and redraws it
 ("The commands", in the module docs): the values chosen that it still
 declares kept, its layout chosen again, and its float placed again from the
@@ -413,31 +470,7 @@ def recomputeOpen (record : Record) (opened : Open) : EditorM Unit := do
     message s!"{recomputeName}: {problem}"
   | .ok provided =>
     let t := provided.transient
-    let chosen := opened.chosen.keptFor t
-    let columns ← layOut t chosen opened.buffer
-    if rowCount t columns == rowCount opened.transient opened.columns then
-      redraw t chosen columns opened.buffer opened.float
-      match ← captureKeys opened.float t with
-      | .error refusal =>
-        giveUp s!"{refusal.describe}"
-      | .ok () =>
-        keep
-            { record with
-              open? :=
-                some
-                  { opened with
-                    transient := t, chosen, columns, stale := false } }
-    else
-      -- The core cannot resize a float: it is closed and the buffer floated
-      -- again, as tall as the new menu.
-      discard <| opened.float.close
-      match ← place opened.name t chosen opened.origin opened.buffer with
-      | .error refusal =>
-        keep { record with open? := none }
-        discard <| opened.origin.focus
-        message s!"{recomputeName}: {refusal}"
-      | .ok placed =>
-        keep { record with open? := some placed }
+    relaid record opened t (opened.chosen.keptFor t) recomputeName
 
 /-- `transient-recompute` ("The commands", in the module docs). -/
 def recomputeCommand (call : Call) : EditorM Unit := do
@@ -474,15 +507,11 @@ def infixCommand (call : Call) : EditorM Unit := do
   if !t.infixApplies opened.chosen index then
     message s!"{infixName}: {declared.description} does not apply"
   else if declared.kind == .switch then
-    let chosen := opened.chosen.toggle t index
-    redraw t chosen opened.columns opened.buffer opened.float
-    keep { record with open? := some { opened with chosen } }
+    shown record opened t (opened.chosen.toggle t index) infixName
   else if declared.kind == .choice && declared.candidates.isEmpty then
     message s!"{infixName}: {declared.description} has no values to choose from"
   else if declared.cycles cycleLimit then
-    let chosen := opened.chosen.cycle t index
-    redraw t chosen opened.columns opened.buffer opened.float
-    keep { record with open? := some { opened with chosen } }
+    shown record opened t (opened.chosen.cycle t index) infixName
   else
     discard <|
         prompt s!"{declared.description}: "
@@ -498,9 +527,7 @@ def optionCommand (call : Call) : EditorM Unit := do
   unless declared.accepts answer do
     message s!"{optionName}: {answer} is not one of {declared.description}'s values"
     return
-  let chosen := opened.chosen.set t index answer
-  redraw t chosen opened.columns opened.buffer opened.float
-  keep { record with open? := some { opened with chosen } }
+  shown record opened t (opened.chosen.set t index answer) optionName
 
 /-- `transient-suffix` ("The commands", in the module docs). -/
 def suffixCommand (call : Call) : EditorM Unit := do

@@ -89,6 +89,39 @@ def lastOption : Transient :=
             #[{ key := "- o", description := "An option", argument := "--option=",
                 kind := .option }] }] }
 
+/-- A transient of two groups whose rows apply only while its switch `- s`
+is on, hidden otherwise: the option `- o` in the first, beside the switch,
+and the suffix `y`, the second group's only row. -/
+def conditionalMenu : Transient :=
+  { name := "conditional", title := "Conditional"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- s", description := "A switch", argument := "--switch", kind := .switch },
+              { key := "- o", description := "An option", argument := "--option=", kind := .option
+                condition := some { key := "- s" } }] },
+        { title := "Extra"
+          suffixes :=
+            #[{ key := "y", description := "Run", command := "run"
+                condition := some { key := "- s" } }] }] }
+
+/-- A transient whose rows after its switch `- w` apply only while it is
+on, and are drawn inactive otherwise: the switch `- f`, the option `- o`
+and the suffix `y`. -/
+def inactiveMenu : Transient :=
+  { name := "inactive", title := "Inactive"
+    groups :=
+      #[{ title := "Arguments"
+          infixes :=
+            #[{ key := "- w", description := "Where", argument := "--where", kind := .switch },
+              { key := "- f", description := "Fresh", argument := "--fresh", kind := .switch
+                condition := some { key := "- w", unmet := .inactive } },
+              { key := "- o", description := "An option", argument := "--option=", kind := .option
+                condition := some { key := "- w", unmet := .inactive } }]
+          suffixes :=
+            #[{ key := "y", description := "Run", command := "run"
+                condition := some { key := "- w", unmet := .inactive } }] }] }
+
 /-- The texts under the spans of `drawn` in the face `face`, in order, each
 cut from the text by its bytes. -/
 def faced (drawn : Drawn) (face : String) : List String :=
@@ -149,20 +182,20 @@ def menuChecks : List Check :=
           let set := (({} : Chosen).toggle twoGroups 0).set twoGroups 1 ("".pushn 'v' 300)
           let lines (text : String) : Nat :=
             (text.splitOn "\n").length - 1
-          rowCount twoGroups true == 5 && rowCount twoGroups false == 7 &&
+          rowCount twoGroups {} true == 5 && rowCount twoGroups {} false == 7 &&
             [({} : Chosen), set].all fun chosen =>
               [true, false].all fun columns =>
-                lines (render twoGroups chosen columns) == rowCount twoGroups columns },
+                lines (render twoGroups chosen columns) == rowCount twoGroups chosen columns },
     { name := "a transient of one group draws the same text in either layout, and so does one of none"
       run :=
         pure <|
           let empty : Transient := { name := "none", title := "None", groups := #[] }
           render TransientApiTest.contractTransient {} true ==
               render TransientApiTest.contractTransient {} false &&
-            rowCount TransientApiTest.contractTransient true ==
-              rowCount TransientApiTest.contractTransient false &&
+            rowCount TransientApiTest.contractTransient {} true ==
+              rowCount TransientApiTest.contractTransient {} false &&
             render empty {} true == "None\n" && render empty {} false == "None\n" &&
-            rowCount empty true == 1 && rowCount empty false == 1 },
+            rowCount empty {} true == 1 && rowCount empty {} false == 1 },
     { name := "the contract's transient, as its menu opens: its three rows"
       run :=
         pure <|
@@ -263,8 +296,8 @@ def menuChecks : List Check :=
             fun chosen =>
             [true, false].all fun columns =>
               wellFormed (draw labelled chosen columns) &&
-                lines (render labelled chosen columns) == rowCount labelled columns &&
-                rowCount labelled columns == rowCount twoGroups columns },
+                lines (render labelled chosen columns) == rowCount labelled chosen columns &&
+                rowCount labelled chosen columns == rowCount twoGroups {} columns },
     { name :=
         "a switch carrying labels and a placeholder shows neither: its row reads --switch in transient.inactive-argument when off and in transient.argument when on, in either layout"
       run :=
@@ -298,6 +331,55 @@ def menuChecks : List Check :=
               states.all fun chosen =>
                 infixRow t chosen 0 choice == infixRow (holding option) chosen 0 option &&
                   argumentPieces t chosen 0 choice ==
-                    argumentPieces (holding option) chosen 0 option }]
+                    argumentPieces (holding option) chosen 0 option },
+    { name :=
+        "criterion 1: a row whose condition does not hold and hides is not drawn, and a group whose rows are all hidden is not drawn, its title neither; the row count is the lines written and counts the rows drawn, in either layout; the keys and descriptions keep the widths of every row declared"
+      run :=
+        pure <|
+          let t := conditionalMenu
+          let on := ({} : Chosen).toggle t 0
+          let lines (text : String) : Nat :=
+            (text.splitOn "\n").length - 1
+          let has (chosen : Chosen) (columns : Bool) (part : String) : Bool :=
+            ((render t chosen columns).splitOn part).length > 1
+          [true, false].all (fun columns =>
+              !has {} columns "An option" && !has {} columns "Extra" &&
+                has on columns "An option" &&
+                has on columns "Extra" &&
+                rowCount t {} columns < rowCount t on columns &&
+                [({} : Chosen), on].all fun chosen =>
+                  lines (render t chosen columns) == rowCount t chosen columns &&
+                    wellFormed (draw t chosen columns)) &&
+            ((render t {}).splitOn "\n")[2]? == some "  - s  A switch   --switch" &&
+            ((render t on).splitOn "\n")[2]? == some "  - s  A switch   --switch" &&
+            rowCount t {} false == 3 &&
+            rowCount t on false == 6 },
+    { name :=
+        "criterion 1: an inactive row is drawn with the text it has when it applies, its key, description and argument (or value) in transient.inactive-argument and its padding unfaced; when it applies it is drawn in the usual faces"
+      run :=
+        pure <|
+          let t := inactiveMenu
+          let fresh : Chosen := { arguments := #["--fresh"] }
+          let set : Chosen := { arguments := #["--option=v"] }
+          let met (chosen : Chosen) : Chosen :=
+            chosen.toggle t 0
+          [true, false].all fun columns =>
+            faced (draw t {} columns) "transient.inactive-argument" ==
+                ["--where", "- f", "Fresh", "--fresh", "- o", "An option", "--option=", "y", "Run"] &&
+              faced (draw t {} columns) "transient.key" == ["- w"] &&
+              faced (draw t fresh columns) "transient.inactive-argument" ==
+                ["--where", "- f", "Fresh", "--fresh", "- o", "An option", "--option=", "y", "Run"] &&
+              faced (draw t fresh columns) "transient.argument" == [] &&
+              faced (draw t set columns) "transient.inactive-argument" ==
+                ["--where", "- f", "Fresh", "--fresh", "- o", "An option", "--option=", "v", "y",
+                  "Run"] &&
+              faced (draw t set columns) "transient.value" == [] &&
+              [({} : Chosen), fresh, set].all fun chosen =>
+                render t chosen columns == render t (met chosen) columns &&
+                  wellFormed (draw t chosen columns) &&
+                  faced (draw t (met chosen) columns) "transient.key" == ["- w", "- f", "- o", "y"] &&
+                  faced (draw t (met chosen) columns) "transient.inactive-argument" ==
+                    (if chosen == fresh then ["--option="]
+                    else if chosen == set then ["--fresh"] else ["--fresh", "--option="]) }]
 
 end TransientMenuTest

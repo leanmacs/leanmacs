@@ -16,7 +16,8 @@ Each test module mirrors the module it tests: the checks of
 and so on. They run on the core's test kit (`Editor.Test.…`) and on the
 interface's probe and contract (`TransientApiTest`).
 
-- `menuChecks`: the menu's text and spans, pure;
+- `menuChecks`: the menu's text and spans, pure, hidden and inactive rows
+  included;
 - `commandChecks`: the commands on the loop's driver over the editor's
   models: opening at the bottom edge, as columns or stacked, toggling, asking, running a suffix, Escape, a key the
   transient does not define, remembering and reopening, and a suffix whose
@@ -30,7 +31,10 @@ interface's probe and contract (`TransientApiTest`).
   completion (the cycle limit), completion offering exactly the candidates
   with their words and refusing an answer a choice does not offer, an
   option completing from its candidates and taking other text, a choice
-  with no candidates said, and a choice's value remembered;
+  with no candidates said, and a choice's value remembered; and
+  conditional rows: a row shown and hidden as a value changes, the float
+  re-placed, the key of a row that does not apply said, and a value on such
+  a row remembered but not handed on;
 - `compiledChecks`: the `Package` value, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/

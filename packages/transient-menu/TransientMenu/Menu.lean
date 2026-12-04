@@ -24,6 +24,19 @@ argument, its description padded to the widest infix description:
   placeholder (`Infix.Kind.valued`), not magit's inline `[a|b|c]`, so the
   rows and their count are those of an option.
 
+## Rows that do not apply
+
+A row whose condition does not hold (`TransientApi.Condition`, "Conditional
+rows" in the interface's module docs) is either not drawn or drawn
+inactive (`Transient.infixShown`, `Transient.suffixShown`). A group whose
+rows are all hidden is not drawn, its title neither (`drawnGroups`); a
+group that declares no rows is drawn as its title alone. An inactive row
+reads the text it has when it applies, its key, its description and its
+argument pieces (argument, value or words, placeholder) each in
+`transient.inactive-argument`, which says "not passed", and its padding
+unfaced. The widths of the keys and descriptions are those of every row
+declared, shown or not, so a row appearing moves no other.
+
 Whether an argument is passed is told by its face, as magit tells it, not
 by its text, so a switch's row's text stays the same when it is toggled.
 An option's row's text changes with its value, and with words or a
@@ -66,8 +79,10 @@ With one group the two are the same text. This module does not choose:
 it knows no column width, so the command that opens the menu asks the
 display whether the side-by-side lines fit the frame's width
 (`TransientMenu/Commands.lean`). Either layout writes as many lines as
-`rowCount` says, which depends on the groups and their rows alone, never on
-the values chosen, so a redraw keeps the float's height. A value wider than
+`rowCount` says, which counts the groups and rows drawn: it changes with
+the values chosen only when a value shows or hides a row, and then the
+commands lay the menu out again (`drawnRows`); otherwise a redraw keeps the
+float's height. A value wider than
 the frame can still make a row wrap, and the menu's last row is then hidden
 below the float until it is opened again.
 
@@ -161,41 +176,76 @@ def argumentPieces (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix
     | none => #[(declared.argument, some inactiveArgumentFace)]
 
 /-- The pieces that start the row of the key `key` of `t`: the indent, the
-key in the key's face, and its padding. -/
-def keyPieces (t : Transient) (key : String) : Array (String × Option FaceName) :=
+key in the key's face, or in the inactive face for a row that is
+`inactive`, and its padding. -/
+def keyPieces (t : Transient) (key : String) (inactive : Bool := false) :
+    Array (String × Option FaceName) :=
   let text := keyText key
-  #[("  ", none), (text, some keyFace), (padding (keyWidth t) text ++ "  ", none)]
+  #[("  ", none), (text, some (if inactive then inactiveArgumentFace else keyFace)),
+    (padding (keyWidth t) text ++ "  ", none)]
+
+/-- `pieces` of a row that is `inactive` ("Faces", in the module docs): each
+in the inactive face; as they are otherwise. -/
+def inactivePieces (inactive : Bool) (pieces : Array (String × Option FaceName)) :
+    Array (String × Option FaceName) :=
+  if inactive then pieces.map fun (text, _) => (text, some inactiveArgumentFace) else pieces
 
 /-- The row of the infix `i` of `t`, `declared`, with `chosen`: its key, its
-description and its argument, in columns, with their spans. -/
+description and its argument, in columns, with their spans. A row that does
+not apply (`Transient.infixApplies`) reads the same, its key, description
+and argument in the inactive face. -/
 def infixRow (t : Transient) (chosen : Chosen) (i : Nat) (declared : Infix) :
     String × Array Decoration :=
+  let inactive := !t.infixApplies chosen i
   pieced <|
-    keyPieces t declared.key ++
-      #[(padded (descriptionWidth t) declared.description ++ "  ", none)] ++
-      argumentPieces t chosen i declared
+    keyPieces t declared.key inactive ++ inactivePieces inactive #[(declared.description, none)] ++
+      #[(padding (descriptionWidth t) declared.description ++ "  ", none)] ++
+      inactivePieces inactive (argumentPieces t chosen i declared)
 
 /-- The row of `suffix` of `t`: its key and its description, with the key's
-span. -/
-def suffixRow (t : Transient) (suffix : Suffix) : String × Array Decoration :=
-  pieced <| keyPieces t suffix.key ++ #[(suffix.description, none)]
+span; a row that is `inactive` has its key and description in the inactive
+face. -/
+def suffixRow (t : Transient) (suffix : Suffix) (inactive : Bool := false) :
+    String × Array Decoration :=
+  pieced <| keyPieces t suffix.key inactive ++ inactivePieces inactive #[(suffix.description, none)]
 
-/-- The rows of each group of `t` with `chosen`, with their spans, in order:
-each infix's and then each suffix's, the infixes indexed across the groups
-in declaration order. -/
+/-- The rows of each group of `t` with `chosen` that are drawn
+(`Transient.infixShown`, `Transient.suffixShown`), with their spans, in
+order: each infix's and then each suffix's, the infixes and the suffixes
+indexed across the groups in declaration order. -/
 def groupRows (t : Transient) (chosen : Chosen) : Array (Array (String × Array Decoration)) :=
   Id.run do
     let mut groups := #[]
     let mut index := 0
+    let mut suffixIndex := 0
     for group in t.groups do
       let mut rows := #[]
       for declared in group.infixes do
-        rows := rows.push (infixRow t chosen index declared)
+        if t.infixShown chosen index then
+          rows := rows.push (infixRow t chosen index declared)
         index := index + 1
       for suffix in group.suffixes do
-        rows := rows.push (suffixRow t suffix)
+        if t.suffixShown chosen suffixIndex then
+          rows := rows.push (suffixRow t suffix !(t.suffixApplies chosen suffixIndex))
+        suffixIndex := suffixIndex + 1
       groups := groups.push rows
     return groups
+
+/-- The groups of `t` drawn with `chosen`, each its title and its rows drawn
+(`groupRows`), in order: a group whose rows are all hidden is not drawn,
+and one that declares no rows is, its title alone. -/
+def drawnGroups (t : Transient) (chosen : Chosen) :
+    Array (String × Array (String × Array Decoration)) :=
+  (t.groups.zip (groupRows t chosen)).filterMap fun (group, rows) =>
+    if rows.isEmpty && !(group.infixes.isEmpty && group.suffixes.isEmpty) then none
+    else some (group.title, rows)
+
+/-- Which rows of `t` are drawn with `chosen`: each infix's, then each
+suffix's, in declaration order. The commands compare it to tell a redraw in
+place from a re-layout. -/
+def drawnRows (t : Transient) (chosen : Chosen) : Array Bool :=
+  (Array.range t.infixes.size).map (t.infixShown chosen ·) ++
+    (Array.range t.suffixes.size).map (t.suffixShown chosen ·)
 
 /-- `text` without the spaces it ends with. -/
 def trimmedRight (text : String) : String :=
@@ -214,8 +264,8 @@ def trimmedLine (line : String × Array Decoration) : String × Array Decoration
 /-- The lines of `t`'s menu stacked, with their spans: its title, then each
 group's title and rows. -/
 def stackedLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
-  (t.groups.zip (groupRows t chosen)).foldl
-    (fun lines (group, rows) => lines.push (group.title, #[]) ++ rows) #[(t.title, #[])]
+  (drawnGroups t chosen).foldl (fun lines (title, rows) => lines.push (title, #[]) ++ rows)
+    #[(t.title, #[])]
 
 /-- The lines of `t`'s menu with its groups side by side (the module docs,
 "Two layouts"), with their spans: its title, the groups' titles on one
@@ -225,8 +275,7 @@ rows leaving its cell blank, and each line's trailing spaces trimmed. A
 cell's spans are moved on by the bytes of the cells before it, its padding
 counted in characters as its width is. -/
 def columnsLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
-  let cells :=
-    (t.groups.zip (groupRows t chosen)).map fun (group, rows) => #[(group.title, #[])] ++ rows
+  let cells := (drawnGroups t chosen).map fun (title, rows) => #[(title, #[])] ++ rows
   let tallest := cells.foldl (fun tallest cell => max tallest cell.size) 0
   let last := cells.size - 1
   let line (row : Nat) : String × Array Decoration :=
@@ -271,13 +320,15 @@ def render (t : Transient) (chosen : Chosen) (columns : Bool := false) : String 
 def spans (t : Transient) (chosen : Chosen) (columns : Bool := false) : Array Decoration :=
   (draw t chosen columns).spans
 
-/-- How many lines `render t chosen columns` writes, whatever `chosen`: the
-title and the groups' titles' line and the tallest group's rows side by
-side, the title alone for a transient of no group; the title and each
-group's title and rows stacked. -/
-def rowCount (t : Transient) (columns : Bool) : Nat :=
-  let sizes := t.groups.map fun group => group.infixes.size + group.suffixes.size
-  if columns then if t.groups.isEmpty then 1 else 2 + sizes.foldl max 0
+/-- How many lines `render t chosen columns` writes, counting the groups and
+rows drawn (`drawnGroups`): the title and the groups' titles' line and the
+tallest group's rows side by side, the title alone when no group is drawn;
+the title and each group's title and rows stacked. With no conditions it
+does not depend on `chosen`. -/
+def rowCount (t : Transient) (chosen : Chosen) (columns : Bool) : Nat :=
+  let drawn := drawnGroups t chosen
+  let sizes := drawn.map (·.2.size)
+  if columns then if drawn.isEmpty then 1 else 2 + sizes.foldl max 0
   else sizes.foldl (fun count size => count + 1 + size) 1
 
 end TransientMenu

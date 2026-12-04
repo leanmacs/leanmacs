@@ -37,7 +37,9 @@ probe's labelled transient, bound to `C-l`, from an origin whose text is
 written here (`choiceProbe`, `choiceAfter`), whose transient has a long,
 a short, a forced, an empty choice and an option with candidates, `C-t`
 opening it, `C-y` accepting a prompt and `C-n` choosing its next
-candidate. The test driver's root,
+candidate. The conditional rows' checks open the contract probe's
+`contract-conditional`, bound to `C-w`, and draw it with
+`TransientApiTest.conditionalTransient`. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -328,8 +330,8 @@ def commandChecks : List Check :=
             let float := state.frame.focused
             state.frame.floats.map
                   (fun floating => (floating.view, floating.anchor, floating.pinned)) ==
-                #[(float, .bottom (rowCount TransientApiTest.contractTransient false), false)] &&
-              rowCount TransientApiTest.contractTransient false == 5 &&
+                #[(float, .bottom (rowCount TransientApiTest.contractTransient {} false), false)] &&
+              rowCount TransientApiTest.contractTransient {} false == 5 &&
               focusedText driver == some (contractMenu {}) &&
               focusedSpans driver == some (contractSpans {}) &&
               ((state.target? float).map (·.buffer.readOnly)) == some true &&
@@ -343,12 +345,12 @@ def commandChecks : List Check :=
           match columnsAfter 640 "C-t", columnsAfter 30 "C-t", columnsAfter 0 "C-t" with
           | some wide, some narrow, some empty =>
             focusedText wide == some (render columnsTransient {} true) &&
-              anchorsOf wide == #[.bottom (rowCount columnsTransient true)] &&
-              rowCount columnsTransient true == 4 &&
+              anchorsOf wide == #[.bottom (rowCount columnsTransient {} true)] &&
+              rowCount columnsTransient {} true == 4 &&
               (recordOf wide).open?.map (·.columns) == some true &&
               [narrow, empty].all fun driver =>
                 focusedText driver == some (render columnsTransient {} false) &&
-                  anchorsOf driver == #[.bottom (rowCount columnsTransient false)] &&
+                  anchorsOf driver == #[.bottom (rowCount columnsTransient {} false)] &&
                   (recordOf driver).open?.map (·.columns) == some false
           | _, _, _ => false },
     { name :=
@@ -360,7 +362,7 @@ def commandChecks : List Check :=
           | some driver =>
             focusedText driver == some (render columnsTransient on true) &&
               focusedSpans driver == some (spans columnsTransient on true) &&
-              anchorsOf driver == #[.bottom (rowCount columnsTransient true)] &&
+              anchorsOf driver == #[.bottom (rowCount columnsTransient on true)] &&
               (recordOf driver).open?.map (·.columns) == some true
           | none => false },
     { name :=
@@ -492,7 +494,8 @@ def commandChecks : List Check :=
               let columns := columnsOf driver
               focusedText driver == some (render (providedComputed false) initial columns) &&
                 focusedSpans driver == some (spans (providedComputed false) initial columns) &&
-                anchorsOf driver == #[.bottom (rowCount (providedComputed false) columns)] &&
+                anchorsOf driver ==
+                  #[.bottom (rowCount (providedComputed false) initial columns)] &&
                 (recordOf driver).open?.map (·.transient) == some (providedComputed false)
           | _, _ => false },
     { name :=
@@ -505,9 +508,10 @@ def commandChecks : List Check :=
             let landed := hostedSettled opened
             let float := landed.loop.state.frame.focused
             let ran := pressedThen landed "w"
-            rowCount (providedComputed true) false > rowCount (providedComputed false) false &&
-              anchorsOf opened == #[.bottom (rowCount (providedComputed false) false)] &&
-              anchorsOf landed == #[.bottom (rowCount (providedComputed true) false)] &&
+            rowCount (providedComputed true) initial false >
+                rowCount (providedComputed false) initial false &&
+              anchorsOf opened == #[.bottom (rowCount (providedComputed false) initial false)] &&
+              anchorsOf landed == #[.bottom (rowCount (providedComputed true) initial false)] &&
               focusedText landed == some (render (providedComputed true) initial false) &&
               (recordOf landed).open?.map (fun opened => (opened.origin, opened.float)) ==
                 some (⟨0⟩, float) &&
@@ -529,7 +533,9 @@ def commandChecks : List Check :=
               (recordOf landed).open?.map (·.transient) == some (providedComputed false) &&
               focusedText answered ==
                 some (render (providedComputed true) { arguments := #["--option=ab"] } columns) &&
-              anchorsOf answered == #[.bottom (rowCount (providedComputed true) columns)] &&
+              anchorsOf answered ==
+                #[.bottom
+                    (rowCount (providedComputed true) { arguments := #["--option=ab"] } columns)] &&
               (recordOf answered).open?.map (·.transient) == some (providedComputed true)
           | none => false },
     { name :=
@@ -545,7 +551,7 @@ def commandChecks : List Check :=
             landed.loop.state.prompt.isSome && (recordOf landed).open?.map (·.stale) == some true &&
               cancelled.loop.state.prompt.isNone &&
               focusedText cancelled == some (render (providedComputed true) initial false) &&
-              anchorsOf cancelled == #[.bottom (rowCount (providedComputed true) false)] &&
+              anchorsOf cancelled == #[.bottom (rowCount (providedComputed true) initial false)] &&
               (recordOf cancelled).open?.map
                   (fun opened => (opened.origin, opened.float, opened.transient, opened.stale)) ==
                 some (⟨0⟩, float, providedComputed true, false) &&
@@ -709,6 +715,69 @@ def commandChecks : List Check :=
           | some driver =>
             floatText driver ==
               some (render choiceTestTransient { arguments := #["--short=b"] } (columnsOf driver))
-          | none => false }]
+          | none => false },
+    { name :=
+        "criterion 1: a row conditioned on another infix's value is drawn only while that infix has that value: the menu is redrawn when the value changes, the float re-placed as tall as the new menu from the same origin, focused, its keys captured; a value that makes an inactive row apply redraws it in place"
+      run :=
+        pure <|
+          let t := TransientApiTest.conditionalTransient
+          let here : Chosen := { arguments := #["--where=here"] }
+          let worktree : Chosen := { arguments := #["--where=worktree"] }
+          let branchDrawn (driver : TestDriver) : Bool :=
+            (((floatText driver).getD "").splitOn "A branch").length > 1
+          match menuAfter "C-w", menuAfter "C-w - w", menuAfter "C-w - w - w",
+            menuAfter "C-w - w - w - w" with
+          | some opened, some cycled, some shownAgain, some hidden =>
+            let cols := columnsOf opened
+            let float := shownAgain.loop.state.frame.focused
+            floatText opened == some (render t {} cols) && !branchDrawn opened &&
+              anchorsOf opened == #[.bottom (rowCount t {} cols)] &&
+              focusedSpans opened == some (spans t {} cols) &&
+              floatText cycled == some (render t here (columnsOf cycled)) &&
+              !branchDrawn cycled &&
+              anchorsOf cycled == anchorsOf opened &&
+              cycled.loop.state.frame.focused == opened.loop.state.frame.focused &&
+              focusedSpans cycled == some (spans t here (columnsOf cycled)) &&
+              spans t here cols != spans t {} cols &&
+              floatText shownAgain == some (render t worktree (columnsOf shownAgain)) &&
+              branchDrawn shownAgain &&
+              anchorsOf shownAgain == #[.bottom (rowCount t worktree (columnsOf shownAgain))] &&
+              rowCount t worktree cols > rowCount t {} cols &&
+              (recordOf shownAgain).open?.map (fun opened => (opened.origin, opened.float)) ==
+                some (⟨0⟩, float) &&
+              TransientApiTest.captureLabel shownAgain == some TransientApiTest.conditionalName &&
+              floatText hidden == some (render t {} (columnsOf hidden)) &&
+              !branchDrawn hidden &&
+              anchorsOf hidden == #[.bottom (rowCount t {} (columnsOf hidden))]
+          | _, _, _, _ => false },
+    { name :=
+        "criterion 2: the key of a row that does not apply says so and changes nothing: the float, its text and the record as they were"
+      run :=
+        pure <|
+          match menuAfter "C-w", menuAfter "C-w - b", menuAfter "C-w - f", menuAfter "C-w y" with
+          | some opened, some branch, some fresh, some run =>
+            branch.loop.state.echo == s!"{infixName}: A branch does not apply" &&
+              fresh.loop.state.echo == s!"{infixName}: Fresh does not apply" &&
+              run.loop.state.echo == s!"{suffixName}: Fresh run does not apply" &&
+              [branch, fresh, run].all fun driver =>
+                recordOf driver == recordOf opened && floatText driver == floatText opened &&
+                  driver.loop.state.frame.floats.size == 1 &&
+                  driver.loop.state.prompt.isNone
+          | _, _, _, _ => false },
+    { name :=
+        "criterion 3: a value set on a row that stops applying is not handed on but is remembered with the others, and shown again once the row applies"
+      run :=
+        pure <|
+          let t := TransientApiTest.conditionalTransient
+          match menuAfter "C-w - w - w - b m C-y - w x",
+            menuAfter "C-w - w - w - b m C-y - w x C-w - w - w" with
+          | some ran, some reopened =>
+            ran.loop.state.echo == "recorded [] in 0" &&
+              (recordOf ran).remembered == #[(TransientApiTest.conditionalName, #["--branch=m"])] &&
+              floatText reopened ==
+                some
+                  (render t { arguments := #["--where=worktree", "--branch=m"] }
+                    (columnsOf reopened))
+          | _, _ => false }]
 
 end TransientMenuTest
