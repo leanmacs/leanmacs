@@ -188,6 +188,23 @@ def packageSetFingerprintChecks : List Check :=
             Fingerprint.coreEntry? git == some (.git "file:///tmp/core" "0123abc" (some "lean")) &&
             Fingerprint.coreEntry? manifest == none &&
             Fingerprint.coreEntry? "not json" == none) },
+    { name :=
+        "a manifest's entry of any name is read as Lake writes it: agents-api cloned with its rev and subDir, the fixture's git x with no subDir and its path y; none for a name it does not hold"
+      run :=
+        let agents :=
+          "{\"version\": \"1.3.0\", \"packages\": [{\"url\": \"file:///tmp/published\", \"type\": \"git\", \"subDir\": \"packages/agents-api\", \"scope\": \"\", \"rev\": \"0123abc\", \"name\": \"«agents-api»\", \"manifestFile\": \"lake-manifest.json\", \"inputRev\": \"nightly-20000101000000\", \"inherited\": true, \"configFile\": \"lakefile.toml\"}, {\"type\": \"path\", \"name\": \"«editor-core»\", \"inherited\": false, \"dir\": \"/w/lean\"}], \"name\": \"config\"}"
+        pure
+          (Fingerprint.entry? "agents-api" agents ==
+              some (.git "file:///tmp/published" "0123abc" (some "packages/agents-api")) &&
+            Fingerprint.entry? "editor-core" agents == some (.path "/w/lean") &&
+            Fingerprint.coreEntry? agents == some (.path "/w/lean") &&
+            Fingerprint.entry? "x" manifest ==
+              some
+                (.git "file:///tmp/user-sets/repo" "6aed424a2714d1ff73c6335b847bd771b6054be3"
+                  none) &&
+            Fingerprint.entry? "y" manifest == some (.path "../local") &&
+            Fingerprint.entry? "agents-api" manifest == none &&
+            Fingerprint.entry? "x" "not json" == none) },
     { name := "a manifest's quoted names are read unquoted"
       run := pure (unquoted "«default-set»" == "default-set" && unquoted "plain" == "plain") }]
 

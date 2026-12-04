@@ -1325,7 +1325,9 @@ The config session's decisions are tested here too, with no elaborator:
   fingerprint, which a generated lakefile matches; a `lakefile.lean`
   known by its hash; and the root's own-core require left out, by any path
   that resolves to the running core against the config directory
-  (`namesCore`, which the edits and the build's core check share);
+  (`namesCore`, which the edits and the build's core check share); and a
+  manifest's entry of any name (`Fingerprint.entry?`), path or git with
+  its rev and subDir, which `coreEntry?` reads for `editor-core`;
 - `packageSetRunningChecks`: what the running editor knows of its own
   package set (`Editor/PackageSet/Running.lean`): the records beside it,
   or in an app bundle's `Contents/Resources`, the shipped fingerprint with no `.packages` record and the recorded one

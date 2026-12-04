@@ -157,8 +157,10 @@ def gitEntries (manifest : String) : Array Pin :=
         some { name := unquoted name, url, rev, inputRev }
     | _ => #[]
 
-/-- What a manifest resolves `editor-core` to. -/
-inductive CoreEntry where
+/-- What a manifest resolves a package's name to: `editor-core`, which the
+build's core check reads (`coreRefusal?`), or any other, as a linked check
+reads `agents-api`'s. -/
+inductive ManifestEntry where
   /-- A directory: a `path` entry, inherited or the root's, its `dir` as
   the manifest writes it. -/
   | path (directory : String)
@@ -166,16 +168,16 @@ inductive CoreEntry where
   | git (url : String) (rev : String) (subDir : Option String)
   deriving DecidableEq, Repr, BEq
 
-/-- The entry of `editor-core` in the manifest whose text is `manifest`
-(its name unquoted); none when it holds none, or is no manifest, or the
-entry is of another kind. -/
-def Fingerprint.coreEntry? (manifest : String) : Option CoreEntry := do
+/-- The entry of the package `name` in the manifest whose text is
+`manifest` (its name unquoted); none when it holds none, or is no
+manifest, or the entry is of another kind. -/
+def Fingerprint.entry? (name : String) (manifest : String) : Option ManifestEntry := do
   let .ok document := Json.parse manifest.toUTF8 | none
   let some (.array entries) := document.field? "packages" | none
   let entry ←
     entries.find? fun entry =>
         match entry.field? "name" with
-        | some (.string name) => unquoted name == "editor-core"
+        | some (.string written) => unquoted written == name
         | _ => false
   let string? (key : String) : Option String :=
     match entry.field? key with
@@ -188,6 +190,11 @@ def Fingerprint.coreEntry? (manifest : String) : Option CoreEntry := do
     return .git (← string? "url") (← string? "rev") (string? "subDir")
   | _ =>
     none
+
+/-- The entry of `editor-core` in the manifest whose text is `manifest`
+(`entry?`), which the build's core check reads (`coreRefusal?`). -/
+def Fingerprint.coreEntry? (manifest : String) : Option ManifestEntry :=
+  Fingerprint.entry? "editor-core" manifest
 
 /-- The pins of a manifest's text: `pin <name> <url> <rev>` for each git
 entry, in its order ("The parts", in the module docs). -/
