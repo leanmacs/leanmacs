@@ -11,7 +11,7 @@ import TransientMenu.Menu
 
 The implementation of `transient-api`: the commands `transient-open`
 (`TransientApi.openName`) and `transient-recompute`
-(`TransientApi.recomputeName`), the five the open menu's keys run, and a
+(`TransientApi.recomputeName`), the six the open menu's keys run, and a
 value before the scene (`staleScene`), over the editor API
 (`Editor/Api.lean`), the core's key capture (`Editor/KeyCapture.lean`) and
 the hook before each scene (`Editor/BeforeScene.lean`).
@@ -57,9 +57,10 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   float's keys (`ViewId.capture`, labelled with the transient's name): each
   infix's key runs `transient-infix` with its index, each suffix's
   `transient-suffix` with its index, the quit keys
-  (`TransientApi.quitKeys`) `transient-quit` and the save keys
-  (`TransientApi.saveKeys`, `C-x C-s`) `transient-save`. The menu draws
-  neither. Any other key is said by the
+  (`TransientApi.quitKeys`) `transient-quit`, the save keys
+  (`TransientApi.saveKeys`, `C-x C-s`) `transient-save` and the help keys
+  (`TransientApi.helpKeys`, `?`) `transient-help`. The menu draws none of
+  them. Any other key is said by the
   core as not bound in the transient, and the menu stays. Once the menu is
   kept, it runs the provider's refresh (`Transient.refreshIn`), which may
   start a read: the menu never waits for one.
@@ -149,6 +150,16 @@ the hook before each scene (`Editor/BeforeScene.lean`).
   removed, so they are what it opens with next until a suffix runs again;
   it says `transient-save: saved the values of <name> as its default`, and
   the menu stays open, focused and captured, as drawn.
+- **`transient-help`**: turns the menu's help mode on, or off when it is on
+  (`Open.help`), and lays the menu out again (`relaid`) with each drawn
+  row's long description as a line under it (`Menu.draw`, "Help lines"):
+  the float re-placed at the new height from the same origin, focused and
+  captured, when the number of lines changed, and redrawn in place
+  otherwise, help on or off either way. Help stays as it is through a value
+  changed, a recompute, one held under a prompt, and a stay-open suffix;
+  every opening starts with it off. Over a transient none of whose rows
+  has a long description it says
+  `transient-help: <name> describes no row further` and changes nothing.
 
 Each but `transient-open` and `transient-recompute` acts only on the menu
 open in the window it is called in, on the transient as computed, and says
@@ -160,8 +171,9 @@ What the commands keep for the session (`Record`), in an unscoped store
 with no codec (`recordStore`): each transient's buffer (`buffers`), and the
 menu open (`open?`): its name, its origin, its float, its buffer, the
 values chosen so far, whether its groups are side by side, the transient as
-computed (`Transient.encode`) and whether a recompute waits on a prompt.
-They hold buffer and view numbers, which mean nothing in a new process.
+computed (`Transient.encode`), whether a recompute waits on a prompt and
+whether help is shown (`Open.help`). They hold buffer and view numbers,
+which mean nothing in a new process.
 
 The values transients open with (`Remembered`) are in a store of their own,
 `transient-menu-remembered` (`rememberedStore`): per name, the values its
@@ -204,6 +216,10 @@ def quitName : String :=
 def saveName : String :=
   "transient-save"
 
+/-- The name of the command a help key runs. -/
+def helpName : String :=
+  "transient-help"
+
 /-- The most candidates a choice that leaves it to the implementation
 (`Infix.Pick.auto`) may have to cycle on its key: one with more is read with
 completion ("The commands", in the module docs). -/
@@ -212,7 +228,8 @@ def cycleLimit : Nat :=
 
 /-- The menu open: the transient's name, the window it was opened from,
 its float, its buffer, the values chosen so far, its layout, the transient
-as computed, and whether a recompute waits on a prompt. -/
+as computed, whether a recompute waits on a prompt, and whether help is
+shown. -/
 structure Open where
   /-- The transient's name. -/
   name : String
@@ -232,6 +249,8 @@ structure Open where
   /-- Whether a recompute landed while a prompt asked from the menu was
   open, and waits for the answer. -/
   stale : Bool := false
+  /-- Whether the rows' long descriptions are shown (`transient-help`). -/
+  help : Bool := false
   deriving DecidableEq, Repr
 
 /-- What the commands keep for the session ("The record", in the module
@@ -270,7 +289,7 @@ def encode (record : Record) : Value :=
           .list
             [.str opened.name, .nat opened.origin.index, .nat opened.float.index,
               .nat opened.buffer.index, strings opened.chosen.arguments, .bool opened.columns,
-              opened.transient.encode, .bool opened.stale])]
+              opened.transient.encode, .bool opened.stale, .bool opened.help])]
 
 /-- The record a tree stands for; `none` for a tree no record makes. -/
 def decode? : Value → Option Record
@@ -286,14 +305,14 @@ def decode? : Value → Option Record
       |
       .list
           [.str name, .nat origin, .nat float, .nat buffer, chosen, .bool columns, transient,
-            .bool stale] =>
+            .bool stale, .bool help] =>
         do
           let arguments ← stringsOf chosen
           let transient ← Transient.decode? transient
           pure <|
               some
                 { name, origin := ⟨origin⟩, float := ⟨float⟩, buffer := ⟨buffer⟩
-                  chosen := { arguments }, columns, transient, stale }
+                  chosen := { arguments }, columns, transient, stale, help }
       | _ =>
         none
     return { buffers, open? }
@@ -304,7 +323,7 @@ end Record
 /-- The store of the record: unscoped, with no codec, so it is kept for the
 session alone. -/
 def recordStore : Store Record :=
-  { name := "transient-menu", version := 7, initial := {}, encode := Record.encode
+  { name := "transient-menu", version := 8, initial := {}, encode := Record.encode
     decode := Record.decode? }
 
 /-- The values transients open with, by name, in one scope ("The record",
@@ -411,21 +430,23 @@ def kept {α : Type} (entries : Array (String × α)) (name : String) (value : �
   (entries.filter (·.1 != name)).push (name, value)
 
 /-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
-side by side when `columns` says, and sets its spans: a buffer's spans are
-its owner's and no edit moves them, so each write sets them again. -/
-def write (t : Transient) (chosen : Chosen) (columns : Bool) (buffer : BufferId) : EditorM Unit :=
-  do
+side by side when `columns` says and its help lines when `help` does, and
+sets its spans: a buffer's spans are its owner's and no edit moves them, so
+each write sets them again. -/
+def write (t : Transient) (chosen : Chosen) (columns help : Bool) (buffer : BufferId) :
+    EditorM Unit := do
   let .ok text ← buffer.text | return
-  let drawn := draw t chosen columns
+  let drawn := draw t chosen columns help
   buffer.writing do
       text.replaceRange 0 (← text.byteLength) drawn.text
   discard <| buffer.setSpans drawn.spans
 
 /-- Writes the menu of `t` with `chosen` into the buffer `buffer`, its groups
-side by side when `columns` says, its cursor at its start in `float`. -/
-def redraw (t : Transient) (chosen : Chosen) (columns : Bool) (buffer : BufferId) (float : ViewId) :
-    EditorM Unit := do
-  write t chosen columns buffer
+side by side when `columns` says and its help lines when `help` does, its
+cursor at its start in `float`. -/
+def redraw (t : Transient) (chosen : Chosen) (columns help : Bool) (buffer : BufferId)
+    (float : ViewId) : EditorM Unit := do
+  write t chosen columns help buffer
   discard <| float.select { ranges := #[⟨0, 0⟩] }
 
 /-- The menu open in the window `call` is called in, with the transient it
@@ -442,20 +463,20 @@ def openIn (name : String) (call : Call) : EditorM (Option (Record × Open × Tr
   message s!"{name}: no transient is open"
   return none
 
-/-- Writes the menu of `t` with `chosen` into `buffer`, its groups side by
-side when the display lays those lines across the frame unwrapped, else
-stacked; whether they are side by side. -/
-def layOut (t : Transient) (chosen : Chosen) (buffer : BufferId) : EditorM Bool := do
-  write t chosen true buffer
+/-- Writes the menu of `t` with `chosen` into `buffer`, with its help lines
+when `help` says, its groups side by side when the display lays those lines
+across the frame unwrapped, else stacked; whether they are side by side. -/
+def layOut (t : Transient) (chosen : Chosen) (help : Bool) (buffer : BufferId) : EditorM Bool := do
+  write t chosen true help buffer
   let columns ← buffer.fitsAtBottom
   unless columns do
-    write t chosen false buffer
+    write t chosen false help buffer
   return columns
 
 /-- Captures the keys of `float` for `t`, labelled with its name: each
 infix's runs `transient-infix` with its index, each suffix's
-`transient-suffix` with its index, the quit keys `transient-quit` and the
-save keys `transient-save`. -/
+`transient-suffix` with its index, the quit keys `transient-quit`, the
+save keys `transient-save` and the help keys `transient-help`. -/
 def captureKeys (float : ViewId) (t : Transient) : EditorM (Except CaptureRefusal Unit) := do
   let named (command : String) (index : Nat) : Invocation := { command, arguments := [.nat index] }
   let infixes :=
@@ -464,28 +485,29 @@ def captureKeys (float : ViewId) (t : Transient) : EditorM (Except CaptureRefusa
     t.suffixes.toList.zipIdx.map fun (suffix, index) => (suffix.key, named suffixName index)
   let quits := quitKeys.map fun key => (key, ({ command := quitName } : Invocation))
   let saves := saveKeys.map fun key => (key, ({ command := saveName } : Invocation))
-  float.capture t.name (infixes ++ suffixes ++ quits ++ saves)
+  let helps := helpKeys.map fun key => (key, ({ command := helpName } : Invocation))
+  float.capture t.name (infixes ++ suffixes ++ quits ++ saves ++ helps)
 
-/-- Places the menu of `t`, named `name`, with `chosen` from `origin`: writes
-it into `buffer`, chooses its layout, floats the buffer at the bottom edge
-as tall as the menu, focused, redraws it there and captures its keys. The
-menu open, or what refused it. -/
-def place (name : String) (t : Transient) (chosen : Chosen) (origin : ViewId) (buffer : BufferId) :
-    EditorM (Except String Open) := do
-  let columns ← layOut t chosen buffer
+/-- Places the menu of `t`, named `name`, with `chosen` from `origin`, its
+help lines when `help` says: writes it into `buffer`, chooses its layout,
+floats the buffer at the bottom edge as tall as the menu, focused, redraws
+it there and captures its keys. The menu open, or what refused it. -/
+def place (name : String) (t : Transient) (chosen : Chosen) (origin : ViewId) (buffer : BufferId)
+    (help : Bool := false) : EditorM (Except String Open) := do
+  let columns ← layOut t chosen help buffer
   match
     ←
-      BufferId.float buffer (.bottom (rowCount t chosen columns)) (pinned := false) (focus :=
+      BufferId.float buffer (.bottom (rowCount t chosen columns help)) (pinned := false) (focus :=
           true) with
   | .error refusal =>
     return .error refusal.describe
   | .ok float =>
-    redraw t chosen columns buffer float
+    redraw t chosen columns help buffer float
     match ← captureKeys float t with
     | .error refusal =>
       giveUp s!"{refusal.describe}"
     | .ok () =>
-      return .ok { name, origin, float, buffer, chosen, columns, transient := t }
+      return .ok { name, origin, float, buffer, chosen, columns, transient := t, help }
 
 /-- The index the first argument of `call` names. -/
 def indexOf (call : Call) : Option Nat :=
@@ -548,16 +570,20 @@ def openCommand (call : Call) : EditorM Unit := do
           buffers := kept record.buffers name buffer, open? := some opened }
     declared.refreshIn call
 
-/-- Lays the menu open, `opened`, out again as `t` with `chosen` ("The
-commands", in the module docs): its layout chosen again, redrawn in place
-and its keys captured again while its number of lines is unchanged, and its
-float placed again from the same origin, focused, when it changed. A
-refusal to place it is said as `said` and the menu dropped. -/
-def relaid (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (said : String) :
-    EditorM Unit := do
-  let columns ← layOut t chosen opened.buffer
-  if rowCount t chosen columns == rowCount opened.transient opened.chosen opened.columns then
-    redraw t chosen columns opened.buffer opened.float
+/-- Lays the menu open, `opened`, out again as `t` with `chosen`, its help
+lines when `help` says, `opened`'s by default ("The commands", in the
+module docs): its layout chosen again, redrawn in place and its keys
+captured again while its number of lines is unchanged, and its float placed
+again from the same origin, focused, when it changed. Either way the menu
+kept holds `help`. A refusal to place it is said as `said` and the menu
+dropped. -/
+def relaid (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (said : String)
+    (help : Bool := opened.help) : EditorM Unit := do
+  let columns ← layOut t chosen help opened.buffer
+  if
+      rowCount t chosen columns help ==
+        rowCount opened.transient opened.chosen opened.columns opened.help then
+    redraw t chosen columns help opened.buffer opened.float
     match ← captureKeys opened.float t with
     | .error refusal =>
       giveUp s!"{refusal.describe}"
@@ -567,12 +593,12 @@ def relaid (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (
             open? :=
               some
                 { opened with
-                  transient := t, chosen, columns, stale := false } }
+                  transient := t, chosen, columns, stale := false, help } }
   else
     -- The core cannot resize a float: it is closed and the buffer floated
     -- again, as tall as the new menu.
     discard <| opened.float.close
-    match ← place opened.name t chosen opened.origin opened.buffer with
+    match ← place opened.name t chosen opened.origin opened.buffer help with
     | .error refusal =>
       keep { record with open? := none }
       discard <| opened.origin.focus
@@ -587,7 +613,7 @@ kept, while the same rows are drawn (`Menu.drawnRows`); laid out again
 def shown (record : Record) (opened : Open) (t : Transient) (chosen : Chosen) (said : String) :
     EditorM Unit := do
   if drawnRows t chosen == drawnRows t opened.chosen then
-    redraw t chosen opened.columns opened.buffer opened.float
+    redraw t chosen opened.columns opened.help opened.buffer opened.float
     keep { record with open? := some { opened with chosen } }
   else
     relaid record opened t chosen said
@@ -716,6 +742,14 @@ def quitCommand (call : Call) : EditorM Unit := do
   keep { record with open? := none }
   discard <| opened.float.close
   discard <| opened.origin.focus
+
+/-- `transient-help` ("The commands", in the module docs). -/
+def helpCommand (call : Call) : EditorM Unit := do
+  let some (record, opened, t) ← openIn helpName call | return
+  if t.infixes.all (·.help.isNone) && t.suffixes.all (·.help.isNone) then
+    message s!"{helpName}: {opened.name} describes no row further"
+    return
+  relaid record opened t opened.chosen helpName (help := !opened.help)
 
 /-- `transient-save` ("The commands", in the module docs). -/
 def saveCommand (call : Call) : EditorM Unit := do

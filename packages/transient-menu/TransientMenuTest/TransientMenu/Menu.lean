@@ -122,6 +122,33 @@ def inactiveMenu : Transient :=
             #[{ key := "y", description := "Run", command := "run"
                 condition := some { key := "- w", unmet := .inactive } }] }] }
 
+/-- `twoGroups` with long descriptions: `Hands --switch on` on its switch
+`- s`, `Runs it` on its suffix `x`, and `Hidden` on a suffix `y` after it,
+which applies while `- s` is on and is hidden otherwise. -/
+def helped : Transient :=
+  { twoGroups with
+    groups :=
+      twoGroups.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 0 fun declared =>
+              { declared with help := some "Hands --switch on" }
+          suffixes :=
+            (group.suffixes.modify 0 fun suffix => { suffix with help := some "Runs it" }).push
+              { key := "y", description := "Why", command := "run", help := some "Hidden"
+                condition := some { key := "- s" } } } }
+
+/-- `inactiveMenu` with the long description `Starts afresh` on its
+inactive switch `- f`. -/
+def inactiveHelped : Transient :=
+  { inactiveMenu with
+    groups :=
+      inactiveMenu.groups.modify 0 fun group =>
+        { group with
+          infixes :=
+            group.infixes.modify 1 fun declared =>
+              { declared with help := some "Starts afresh" } } }
+
 /-- The texts under the spans of `drawn` in the face `face`, in order, each
 cut from the text by its bytes. -/
 def faced (drawn : Drawn) (face : String) : List String :=
@@ -220,16 +247,56 @@ def menuChecks : List Check :=
             faced drawn "transient.key" == ["- s", "<Tab>", "- o", "x"] &&
             faced drawn "transient.inactive-argument" == ["--switch", "--option="] },
     { name :=
-        "the spans are in text order, none overlapping, none empty, none past the text and none over a line break, in either layout, chosen or not"
+        "the spans are in text order, none overlapping, none empty, none past the text and none over a line break, in either layout, chosen or not, with help or without"
       run :=
         pure <|
           let chosen := (({} : Chosen).toggle twoGroups 0).set twoGroups 1 "vé"
-          [twoGroups, multibyte].all fun t =>
+          [twoGroups, multibyte, helped].all fun t =>
             [({} : Chosen), chosen].all fun chosen =>
               [true, false].all fun columns =>
-                wellFormed (draw t chosen columns) &&
-                  (draw t chosen columns).text == render t chosen columns &&
-                  (draw t chosen columns).spans == spans t chosen columns },
+                [true, false].all fun help =>
+                  wellFormed (draw t chosen columns help) &&
+                    (draw t chosen columns help).text == render t chosen columns help &&
+                    (draw t chosen columns help).spans == spans t chosen columns help },
+    { name :=
+        "criterion 3: with help, each drawn row that has a long description is followed by a line of it, indented under the descriptions and unfaced, in either layout; a hidden row and a row with none add no line; the row count is the lines written; without help the menu is what it was"
+      run :=
+        pure <|
+          let on := ({} : Chosen).toggle helped 0
+          let lines (text : String) : Nat :=
+            (text.splitOn "\n").length - 1
+          render helped {} false true ==
+              "Two groups\n" ++ "Arguments\n" ++ "  - s    A switch   --switch\n" ++
+                          "         Hands --switch on\n" ++
+                        "  - o    An option  --option=\n" ++
+                      "  x      Run\n" ++
+                    "         Runs it\n" ++
+                  "More\n" ++
+                "  <Tab>  Tab\n" &&
+            render helped {} true true ==
+              "Two groups\n" ++ "Arguments                      More\n" ++
+                      "  - s    A switch   --switch     <Tab>  Tab\n" ++
+                    "         Hands --switch on\n" ++
+                  "  - o    An option  --option=\n" ++
+                "  x      Run\n" ++
+              "         Runs it\n" &&
+            (((render helped on false true).splitOn "\n").drop 7).take 2 ==
+              ["  y      Why", "         Hidden"] &&
+            rowCount helped {} false true == 9 && rowCount helped {} true true == 7 &&
+            [({} : Chosen), on].all (fun chosen =>
+                [true, false].all fun columns =>
+                  lines (render helped chosen columns true) == rowCount helped chosen columns true &&
+                    lines (render helped chosen columns) == rowCount helped chosen columns &&
+                    ["transient.key", "transient.argument", "transient.inactive-argument"].all
+                      fun face =>
+                      faced (draw helped chosen columns true) face ==
+                        faced (draw helped chosen columns) face) &&
+            render helped {} false == render twoGroups {} false &&
+            render helped {} true == render twoGroups {} true &&
+            rowCount helped {} false == rowCount twoGroups {} false &&
+            ((render inactiveHelped {} false true).splitOn "\n").contains "       Starts afresh" &&
+            faced (draw inactiveHelped {} false true) "transient.inactive-argument" ==
+              faced (draw inactiveMenu {} false) "transient.inactive-argument" },
     { name :=
         "criterion 2: a switch that is off is drawn in transient.inactive-argument and one that is on in transient.argument, its row's text the same either way"
       run :=

@@ -86,6 +86,20 @@ float's height. A value wider than
 the frame can still make a row wrap, and the menu's last row is then hidden
 below the float until it is opened again.
 
+## Help lines
+
+With help on (`draw t chosen columns (help := true)`, the help key's mode,
+`TransientMenu/Commands.lean`), each drawn row, an infix's or a suffix's,
+whose long description (`Infix.help`, `Suffix.help`) is some text is
+followed by a line of that text (`helpLine`), indented under the rows'
+descriptions: two spaces, the widest key's width and two spaces. It has no
+face, an inactive row's too. A hidden row adds no line, and a row with no
+long description none. In either layout a help line is a line of its
+group's cell like a row, so `rowCount` counts it with no rule of its own.
+Help changes no row: which are drawn (`drawnRows`) is the same with it on or
+off, and with it off every text, span and count is what it was before help
+existed.
+
 Pinned by `TransientMenuTest.menuChecks`.
 -/
 
@@ -209,11 +223,27 @@ def suffixRow (t : Transient) (suffix : Suffix) (inactive : Bool := false) :
     String × Array Decoration :=
   pieced <| keyPieces t suffix.key inactive ++ inactivePieces inactive #[(suffix.description, none)]
 
+/-- The help line of a row of `t` whose long description is `text` ("Help
+lines", in the module docs): indented under the rows' descriptions, two
+spaces, the widest key's width and two spaces, then `text`, unfaced. -/
+def helpLine (t : Transient) (text : String) : String × Array Decoration :=
+  (padded (keyWidth t + 4) "" ++ text, #[])
+
+/-- `row`, then its help line when `help` is on and the row has a long
+description (`helpLine`). -/
+def withHelp (t : Transient) (help : Bool) (described : Option String)
+    (row : String × Array Decoration) : Array (String × Array Decoration) :=
+  match described with
+  | some text => if help then #[row, helpLine t text] else #[row]
+  | none => #[row]
+
 /-- The rows of each group of `t` with `chosen` that are drawn
 (`Transient.infixShown`, `Transient.suffixShown`), with their spans, in
 order: each infix's and then each suffix's, the infixes and the suffixes
-indexed across the groups in declaration order. -/
-def groupRows (t : Transient) (chosen : Chosen) : Array (Array (String × Array Decoration)) :=
+indexed across the groups in declaration order, each followed by its help
+line when `help` is on and it has a long description. -/
+def groupRows (t : Transient) (chosen : Chosen) (help : Bool := false) :
+    Array (Array (String × Array Decoration)) :=
   Id.run do
     let mut groups := #[]
     let mut index := 0
@@ -222,21 +252,24 @@ def groupRows (t : Transient) (chosen : Chosen) : Array (Array (String × Array 
       let mut rows := #[]
       for declared in group.infixes do
         if t.infixShown chosen index then
-          rows := rows.push (infixRow t chosen index declared)
+          rows := rows ++ withHelp t help declared.help (infixRow t chosen index declared)
         index := index + 1
       for suffix in group.suffixes do
         if t.suffixShown chosen suffixIndex then
-          rows := rows.push (suffixRow t suffix !(t.suffixApplies chosen suffixIndex))
+          rows :=
+            rows ++
+              withHelp t help suffix.help (suffixRow t suffix !(t.suffixApplies chosen suffixIndex))
         suffixIndex := suffixIndex + 1
       groups := groups.push rows
     return groups
 
-/-- The groups of `t` drawn with `chosen`, each its title and its rows drawn
-(`groupRows`), in order: a group whose rows are all hidden is not drawn,
-and one that declares no rows is, its title alone. -/
-def drawnGroups (t : Transient) (chosen : Chosen) :
+/-- The groups of `t` drawn with `chosen`, each its title and its lines drawn
+(`groupRows`, with help lines when `help` is on), in order: a group whose
+rows are all hidden is not drawn, and one that declares no rows is, its
+title alone. -/
+def drawnGroups (t : Transient) (chosen : Chosen) (help : Bool := false) :
     Array (String × Array (String × Array Decoration)) :=
-  (t.groups.zip (groupRows t chosen)).filterMap fun (group, rows) =>
+  (t.groups.zip (groupRows t chosen help)).filterMap fun (group, rows) =>
     if rows.isEmpty && !(group.infixes.isEmpty && group.suffixes.isEmpty) then none
     else some (group.title, rows)
 
@@ -262,9 +295,10 @@ def trimmedLine (line : String × Array Decoration) : String × Array Decoration
       if span.start < stop then some { span with stop } else none)
 
 /-- The lines of `t`'s menu stacked, with their spans: its title, then each
-group's title and rows. -/
-def stackedLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
-  (drawnGroups t chosen).foldl (fun lines (title, rows) => lines.push (title, #[]) ++ rows)
+group's title and rows, with help lines when `help` is on. -/
+def stackedLines (t : Transient) (chosen : Chosen) (help : Bool := false) :
+    Array (String × Array Decoration) :=
+  (drawnGroups t chosen help).foldl (fun lines (title, rows) => lines.push (title, #[]) ++ rows)
     #[(t.title, #[])]
 
 /-- The lines of `t`'s menu with its groups side by side (the module docs,
@@ -273,9 +307,11 @@ line, then row `i` of every group on line `i + 2`, each group's cell padded
 to its widest line and two spaces, the last unpadded, a group with fewer
 rows leaving its cell blank, and each line's trailing spaces trimmed. A
 cell's spans are moved on by the bytes of the cells before it, its padding
-counted in characters as its width is. -/
-def columnsLines (t : Transient) (chosen : Chosen) : Array (String × Array Decoration) :=
-  let cells := (drawnGroups t chosen).map fun (title, rows) => #[(title, #[])] ++ rows
+counted in characters as its width is. A help line, when `help` is on, is
+a line of its group's cell like a row. -/
+def columnsLines (t : Transient) (chosen : Chosen) (help : Bool := false) :
+    Array (String × Array Decoration) :=
+  let cells := (drawnGroups t chosen help).map fun (title, rows) => #[(title, #[])] ++ rows
   let tallest := cells.foldl (fun tallest cell => max tallest cell.size) 0
   let last := cells.size - 1
   let line (row : Nat) : String × Array Decoration :=
@@ -302,31 +338,35 @@ structure Drawn where
 
 /-- What the float of `t` shows with `chosen`, drawn: its lines, each ended
 by a line break, stacked by default, or with its groups side by side when
-`columns` says (the module docs, "Two layouts"), and their spans, each line's
-moved on by the bytes of the lines before it. -/
-def draw (t : Transient) (chosen : Chosen) (columns : Bool := false) : Drawn :=
-  let lines := if columns then columnsLines t chosen else stackedLines t chosen
+`columns` says (the module docs, "Two layouts"), with help lines when `help`
+is on ("Help lines"), and their spans, each line's moved on by the bytes of
+the lines before it. -/
+def draw (t : Transient) (chosen : Chosen) (columns : Bool := false) (help : Bool := false) :
+    Drawn :=
+  let lines := if columns then columnsLines t chosen help else stackedLines t chosen help
   lines.foldl
     (fun drawn (line, spans) =>
       { text := drawn.text ++ line ++ "\n"
         spans := drawn.spans ++ shifted drawn.text.utf8ByteSize spans })
     { text := "", spans := #[] }
 
-/-- The text of `draw t chosen columns`. -/
-def render (t : Transient) (chosen : Chosen) (columns : Bool := false) : String :=
-  (draw t chosen columns).text
+/-- The text of `draw t chosen columns help`. -/
+def render (t : Transient) (chosen : Chosen) (columns : Bool := false) (help : Bool := false) :
+    String :=
+  (draw t chosen columns help).text
 
-/-- The spans of `draw t chosen columns`. -/
-def spans (t : Transient) (chosen : Chosen) (columns : Bool := false) : Array Decoration :=
-  (draw t chosen columns).spans
+/-- The spans of `draw t chosen columns help`. -/
+def spans (t : Transient) (chosen : Chosen) (columns : Bool := false) (help : Bool := false) :
+    Array Decoration :=
+  (draw t chosen columns help).spans
 
-/-- How many lines `render t chosen columns` writes, counting the groups and
-rows drawn (`drawnGroups`): the title and the groups' titles' line and the
-tallest group's rows side by side, the title alone when no group is drawn;
-the title and each group's title and rows stacked. With no conditions it
-does not depend on `chosen`. -/
-def rowCount (t : Transient) (chosen : Chosen) (columns : Bool) : Nat :=
-  let drawn := drawnGroups t chosen
+/-- How many lines `render t chosen columns help` writes, counting the groups
+and the lines drawn (`drawnGroups`), help lines included: the title and the
+groups' titles' line and the tallest group's lines side by side, the title
+alone when no group is drawn; the title and each group's title and lines
+stacked. With no conditions it does not depend on `chosen`. -/
+def rowCount (t : Transient) (chosen : Chosen) (columns : Bool) (help : Bool := false) : Nat :=
+  let drawn := drawnGroups t chosen help
   let sizes := drawn.map (·.2.size)
   if columns then if drawn.isEmpty then 1 else 2 + sizes.foldl max 0
   else sizes.foldl (fun count size => count + 1 + size) 1

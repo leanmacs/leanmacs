@@ -6384,7 +6384,8 @@ with version control as its first user.
   (an empty name, a key that is not keys, a key used twice, a key that is
   a prefix of another, a quit key, the save key `C-x C-s`
   (`TransientApi.saveKeys`), a prefix of it (`C-x`) or a key beginning
-  with it, an infix offering the empty value or a
+  with it, the help key `?` (`TransientApi.helpKeys`) or a key beginning
+  with it (`? a`; `- ?` is allowed), an infix offering the empty value or a
   value twice, a row's condition on a key that is no infix's, on its own
   row, on an infix declared after it, on a switch having a value or on the
   empty value), registers `t` at the point and a
@@ -6575,11 +6576,31 @@ with version control as its first user.
   labelled with its description and completing from its candidates, the
   float kept and the focus back on it once answered. A suffix's key remembers the values, closes the float,
   focuses the window it was opened from and runs the command there with
-  the values. `<Escape>` and `q` (`TransientApi.quitKeys`, which no infix
-  or suffix may use) close it and run nothing. `C-x C-s`
-  (`TransientApi.saveKeys`, magit's) saves the values as the transient's
-  default and keeps the menu open; the menu draws neither, and the
-  in-menu help that lists the reserved keys is a later phase's. Any other key is said as
+  the values. A stay-open suffix (`Suffix.stayOpen`, off by default, so
+  every existing transient closes as before) remembers the values too, but
+  runs its command in the origin by its call's target and keeps the menu
+  open and focused: the core's focus rule closes a transient float the
+  focus leaves, so the menu cannot hand the focus to the origin and keep
+  its float. Once the command has run, the menu is computed again in its
+  origin and redrawn with the values kept, the float re-placed if its
+  height changed, and the provider's refresh runs again, so the rows show
+  what the command did, at once or once the read lands. A command that
+  moves the focus closes the float by that rule, and the menu is gone; one
+  that opens another transient replaces the menu with it, whose quit gives
+  the focus back to the first menu's origin; one that fails rolls the key
+  back, the menu as it was. A stay-open command that reads the focused
+  window, or asks a prompt, sees the menu, so such a suffix should close.
+  `<Escape>` and `q` close the menu and run nothing. `C-x C-s` saves the
+  values as the transient's default and keeps the menu open. `?` (magit's)
+  turns the help mode on and off: each drawn row with a long description
+  (`Infix.help`, `Suffix.help`) is followed by a line of it, indented under
+  the descriptions and unfaced, and the float is re-placed at the new
+  height; help stays on through a value changed, a recompute and a
+  stay-open suffix, and every opening starts with it off. The reserved
+  keys are `<Escape>` and `q` (`TransientApi.quitKeys`), `C-x C-s`
+  (`TransientApi.saveKeys`) and `?` (`TransientApi.helpKeys`); no row may
+  use one, and the menu draws none of them: the help mode shows the rows'
+  long descriptions, not the reserved keys. Any other key is said as
   `<keys>: not bound in <name>` and the menu stays, as magit's does. Keys
   are key strings: magit's `-s` is the two strokes `- s`.
 - **Remembered per project, across a restart.** The values chosen when a
@@ -6653,8 +6674,13 @@ its labels, placeholders and conditions included, which rows apply and are
 shown and what is handed on, the lookup of an option's words,
 `define` with and without a provider, computing a transient, config's
 replacement dropping the package's provider, the contract holding of
-the fake and failing where it must, and the fake's key of a row that does
-not apply saying so and changing nothing), `TransientApiTest.contractChecks` (a
+the fake and failing where it must, a package whose stay-open suffixes
+close among them, the reserved help key refused, and the fake's key of a
+row that does not apply saying so and changing nothing),
+`TransientApiTest.contractChecks` (a stay-open suffix run in the origin
+with the menu kept open and its values kept, a suffix, closing or
+stay-open, that opens another transient leaving only that one open and its
+quit focusing the first one's origin, a
 transient with a provider opening on its computed rows and initial values,
 the key of a row that does not apply running nothing and a suffix handed
 only the arguments of the rows that apply,
@@ -6666,8 +6692,14 @@ on and asked for as its value, over the
 fake and `transient-menu`),
 `TransientMenuTest.menuChecks` (the menu's text, stacked and as columns,
 a labelled value's words and an unset option's placeholder, a switch's
-labels and placeholder never shown, hidden and inactive rows, and its row
-count), `commandChecks` (opening at the bottom edge as tall as
+labels and placeholder never shown, hidden and inactive rows, help lines
+in either layout, and its row count), `commandChecks` (a stay-open
+suffix's menu showing the rows its provider computes from the state the
+command left, rolled back when the command fails, gone when it moves the
+focus, and its values opening next after a quit; the help key showing and
+hiding the long descriptions, the float re-placed or redrawn in place,
+help kept through a value change and a stay-open suffix and off at the
+next opening, and said over a transient with none; opening at the bottom edge as tall as
 the menu, as columns where they fit and stacked where they do not,
 toggling, asking, a suffix, Escape and `q`, an undefined key, remembering
 and reopening, per project and after a simulated restart through the

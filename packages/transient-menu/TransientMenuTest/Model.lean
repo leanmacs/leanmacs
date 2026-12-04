@@ -17,7 +17,7 @@ and so on. They run on the core's test kit (`Editor.Test.…`) and on the
 interface's probe and contract (`TransientApiTest`).
 
 - `menuChecks`: the menu's text and spans, pure, hidden and inactive rows
-  included;
+  and help lines included;
 - `commandChecks`: the commands on the loop's driver over the editor's
   models: opening at the bottom edge, as columns or stacked, toggling, asking, running a suffix, Escape, a key the
   transient does not define, remembering and reopening, and a suffix whose
@@ -38,7 +38,12 @@ interface's probe and contract (`TransientApiTest`).
   project, across a restart through the codec (a round trip and a
   simulated restart), a choice's value its provider no longer offers
   opened unset, and the save key storing a default that opens next when
-  nothing ran since;
+  nothing ran since; and stay-open suffixes: run in the origin, the menu
+  kept and recomputed from the state the command left, its refresh run
+  again, rolled back when the command fails, dropped when it moves the
+  focus; and the help key: showing and hiding the long descriptions, the
+  float re-placed, help kept through a value change and a stay-open suffix
+  and off at the next opening;
 - `compiledChecks`: the `Package` value, its codec included, and `transient-api`'s contract over
   it, each of the contract's checks one check here.
 -/

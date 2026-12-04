@@ -7,12 +7,12 @@ import TransientMenu.Commands
 # The `transient-menu` package
 
 What a host registers so that a transient opens (`TransientMenu.package`,
-`Editor/Package.lean`): the seven commands of `TransientMenu/Commands.lean`,
+`Editor/Package.lean`): the eight commands of `TransientMenu/Commands.lean`,
 in the order `transient-open` (`TransientApi.openName`) and
 `transient-recompute` (`TransientApi.recomputeName`), the names the
 interface package `transient-api` declares, `transient-infix`,
-`transient-option`, `transient-suffix`, `transient-quit` and
-`transient-save`; one value before the scene at `Editor.BeforeScene`,
+`transient-option`, `transient-suffix`, `transient-quit`,
+`transient-save` and `transient-help`; one value before the scene at `Editor.BeforeScene`,
 `transient-menu-stale` (`staleScene`), which recomputes a menu whose
 recompute waited on a prompt once the prompt has closed; and one codec,
 which keeps the remembered values' store, `transient-menu-remembered`
@@ -32,7 +32,7 @@ namespace TransientMenu
 
 open Editor
 
-/-- The package `transient-menu`: the seven commands, the value before the
+/-- The package `transient-menu`: the eight commands, the value before the
 scene and the remembered values' codec. -/
 def package : Package :=
   { name := "transient-menu"
@@ -44,6 +44,7 @@ def package : Package :=
       commandWith suffixName suffixCommand
       commandWith quitName quitCommand
       commandWith saveName saveCommand
+      commandWith helpName helpCommand
       Extension.add staleScene
       rememberedStore.keptAcrossRestart }
 

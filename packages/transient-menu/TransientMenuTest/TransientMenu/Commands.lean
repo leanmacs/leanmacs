@@ -56,7 +56,13 @@ from the origin's text. The check that a last run the filter empties does
 not fall through runs on a probe written here (`fallProbe`, `fallAfter`):
 that transient of choices under its own name, `C-t` opening it, with a
 provider that opens with `--switch` set, so a last run, a saved default and
-initial values are all there for one name. The test driver's root,
+initial values are all there for one name. The stay-open suffixes' and
+the help key's checks run on a probe written here (`stayProbe`,
+`stayAfter`), `C-t` opening its transient, whose provider titles its group
+with the origin's text and counts its refreshes, and whose stay-open
+suffixes append `a` to the origin and focus it; the help key's check where
+no drawn row has a long description runs on the gated probe, and the one
+where none has any on the contract probe. The test driver's root,
 `TransientMenuTest/Model.lean`, runs them.
 -/
 
@@ -406,7 +412,8 @@ def gatedName : String :=
 
 /-- The gated probe's transient: the switch `- s` (`--switch`), the option
 `- o` (`--option=`), the switch `- g` (`--gated`), which applies while `- s`
-is on and is hidden otherwise, and the suffixes `x`, which runs the contract
+is on and is hidden otherwise, its one row with a long description, and the
+suffixes `x`, which runs the contract
 probe's recorder, and `z`, which runs it too while `- o` is `v` and is
 hidden otherwise. -/
 def gatedTransient : Transient :=
@@ -418,7 +425,7 @@ def gatedTransient : Transient :=
               { key := "- o", description := "An option", argument := "--option=",
                 kind := .option },
               { key := "- g", description := "Gated", argument := "--gated", kind := .switch
-                condition := some { key := "- s" } }]
+                condition := some { key := "- s" }, help := some "Shown once --switch is on" }]
           suffixes :=
             #[{ key := "x", description := "Record", command := TransientApiTest.recorderName },
               { key := "z", description := "Answered", command := TransientApiTest.recorderName
@@ -589,16 +596,18 @@ def floatText (driver : TestDriver) : Option String :=
 def columnsOf (driver : TestDriver) : Bool :=
   ((recordOf driver).open?.map (·.columns)).getD false
 
-/-- Whether the menu open in `driver` is drawn as `t` with `chosen`: its
-float showing that menu, as tall as it, docked at the bottom, focused, the
-window it was opened from view 0, and its keys captured under the
-transient's name. -/
-def drawnAs (driver : TestDriver) (t : Transient) (chosen : Chosen) : Bool :=
+/-- Whether the menu open in `driver` is drawn as `t` with `chosen`, its
+help lines shown when `help` says: its float showing that menu, as tall as
+it, docked at the bottom, focused, the window it was opened from view 0, the
+record's help as `help`, and its keys captured under the transient's
+name. -/
+def drawnAs (driver : TestDriver) (t : Transient) (chosen : Chosen) (help : Bool := false) : Bool :=
   let cols := columnsOf driver
-  floatText driver == some (render t chosen cols) &&
-    anchorsOf driver == #[.bottom (rowCount t chosen cols)] &&
-    (recordOf driver).open?.map (fun opened => (opened.origin, opened.float, opened.chosen)) ==
-      some (⟨0⟩, driver.loop.state.frame.focused, chosen) &&
+  floatText driver == some (render t chosen cols help) &&
+    anchorsOf driver == #[.bottom (rowCount t chosen cols help)] &&
+    (recordOf driver).open?.map
+        (fun opened => (opened.origin, opened.float, opened.chosen, opened.help)) ==
+      some (⟨0⟩, driver.loop.state.frame.focused, chosen, help) &&
     TransientApiTest.captureLabel driver == some t.name
 
 /-- Whether `value` written as JSON, rendered, parsed and read back is
@@ -954,6 +963,49 @@ def commandChecks : List Check :=
             state.frame.floats.isEmpty && !TransientApiTest.captured driver &&
               (recordOf driver).open? == none &&
               state.frame.focused == ⟨0⟩
+          | none => false },
+    { name :=
+        "the help key draws each row's long description and the float grows to the new line count from the same origin, focused, captured; pressed again it hides them and the float is as tall as before; help stays on through a value change and a stay-open suffix's recompute; a menu opened again starts without it"
+      run :=
+        pure <|
+          let on : Chosen := { arguments := #["--switch"] }
+          match stayAfter "C-t", stayAfter "C-t ?", stayAfter "C-t ? ?", stayAfter "C-t ? - s",
+            stayAfter "C-t ? i", stayAfter "C-t ? <Escape> C-t" with
+          | some opened, some shown, some hidden, some toggled, some stayed, some reopened =>
+            rowCount (stayComputed "") {} (columnsOf shown) true >
+                rowCount (stayComputed "") {} (columnsOf opened) &&
+              (((floatText shown).getD "").splitOn "Appends a to the origin and stays").length >
+                1 &&
+              drawnAs opened (stayComputed "") {} &&
+              drawnAs shown (stayComputed "") {} (help := true) &&
+              drawnAs hidden (stayComputed "") {} &&
+              anchorsOf hidden == anchorsOf opened &&
+              drawnAs toggled (stayComputed "") on (help := true) &&
+              drawnAs stayed (stayComputed "a") {} (help := true) &&
+              drawnAs reopened (stayComputed "") {}
+          | _, _, _, _, _, _ => false },
+    { name :=
+        "the help key when no row drawn has a long description redraws the menu in place, as tall as before, with help on, so a row its switch then shows is drawn with its long description"
+      run :=
+        pure <|
+          let t := gatedTransient
+          let on : Chosen := { arguments := #["--switch"] }
+          match gatedAfter "C-t", gatedAfter "C-t ?", gatedAfter "C-t ? - s" with
+          | some opened, some shown, some toggled =>
+            anchorsOf shown == anchorsOf opened && floatText shown == floatText opened &&
+              drawnAs shown t {} (help := true) &&
+              drawnAs toggled t on (help := true) &&
+              (((floatText toggled).getD "").splitOn "Shown once --switch is on").length > 1
+          | _, _, _ => false },
+    { name :=
+        "the help key over a transient whose rows describe nothing further says so and changes nothing"
+      run :=
+        pure <|
+          match menuAfter "C-t ?" with
+          | some driver =>
+            driver.loop.state.echo ==
+                s!"{helpName}: {TransientApiTest.contractName} describes no row further" &&
+              drawnAs driver TransientApiTest.contractTransient {}
           | none => false },
     { name := "a quit after a stay-open suffix opens next with the values that suffix ran with"
       run :=
