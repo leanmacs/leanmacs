@@ -1,0 +1,26 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`, `clipboard-shown` and `clipboard-elsewhere`. What it prints
+# must be exactly `take-in-expected`.
+
+reload
+settle
+
+# `xy` is typed, and another program writes `copied elsewhere` to the
+# clipboard. `C-y` takes it in and inserts it, the bar after it.
+key i KeyI -
+commit xy
+run clipboard-elsewhere
+key y KeyY control
+scene
+
+# It is the newest entry, labelled as taken in from the clipboard.
+run kills-shown
+scene
+
+# A second `C-y` inserts it again and takes nothing in: the ring still holds
+# one entry.
+key y KeyY control
+run kills-shown
+scene

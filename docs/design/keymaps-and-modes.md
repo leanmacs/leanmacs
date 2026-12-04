@@ -1320,8 +1320,13 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     with `no region is selected`. A command cannot end a scheme's state,
     so, run by name in a visual state, `kill-region` leaves the view in
     that state on a collapsed selection, and `kill-ring-save` leaves it in
-    that state with the selection unchanged. None writes the clipboard
-    yet.
+    that state with the selection unchanged. A kill then writes the
+    newest entry to the clipboard, noted, as its last request
+    (`KillCommands.syncKill`): the whole entry after an append, so two
+    `C-k` in a row leave the line and its line break there. The edit
+    comes first, then the ring, then the clipboard, so a kill interrupted
+    or given up writes nothing, and one that wrote ran to its end, the
+    rule evil's clipboard writes follow (below).
   - **`yank` and `yank-pop` read it back** (the same package, under
     `kill-ring-api`'s names, which are no kills; evil's insert state binds
     `C-y` and `M-y`). `yank` inserts the entry yanking reads
@@ -1343,7 +1348,15 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     between two undo boundaries, so each `M-y` is an undo step of its own
     and one undo puts back the entry before. On an empty ring `yank` gives
     up with `kill ring is empty`. A line-wise entry is inserted as its
-    text at the bar, as Emacs inserts any text. The departures (no prefix
+    text at the bar, as Emacs inserts any text. Before it reads the
+    ring, `yank` takes in a foreign clipboard text (`KillCommands.takeIn`):
+    it reads the clipboard, noted, and a text that is not empty and is not
+    the one the clipboard note holds, what the editor last wrote there or
+    took in, is pushed as a character-wise entry labelled
+    `kill-ring.clipboard` and noted held, so it is inserted and never
+    taken in twice. `yank-pop` reads no clipboard. With a clipboard that
+    cannot be reached both go on with the ring alone, and the echo area
+    says so once, until a noted request is answered again. The departures (no prefix
     argument, no following an edit between yank and pop, only the primary
     range) are in the module docs of `packages/kill-ring/KillRing.lean`.
   - **The loop records the last command that ran to its end**
@@ -1407,6 +1420,17 @@ here (`packages/evil/Evil/Compiled.lean`), and all four are built.
     own, a cell of the process that answers with the model's rule
     (`lean/Editor/Clipboard/InProcess.lean`), as it has a display
     recorder.
+  - **The editor notes its own clipboard requests** (`ClipboardNote`,
+    `EditorState.Remembered.clipboard`; `lean/Editor/Api.lean`, "The
+    clipboard note"): the text the clipboard held when the editor last
+    wrote it or took it in, and whether the last noted request was
+    refused. The notes are state requests after the port request, so they
+    are rolled back with the command while the clipboard keeps what was
+    written, and the core reads them never. Evil's `"+` writes and reads
+    are noted (`Clipboard.writeNoted`, `readNoted`), so the kill
+    commands' `C-y` reads a text `"+y` wrote as the editor's own and does
+    not take it in; evil itself reads no note, and says a refused request
+    every time.
   - **A write of the clipboard is not rolled back, so evil writes last.**
     The clipboard is outside the editor. A command that names it edits,
     places its cursor, and then stores, and the write is its last

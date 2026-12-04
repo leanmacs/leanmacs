@@ -1,0 +1,16 @@
+reload 1: installed, 1 files, 3 commands
+key arrived: i KeyI -
+run clipboard-elsewhere: ok
+key arrived: y KeyY control
+scene 0x0, focused 0, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "xycopied elsewhere", scroll 0, selections 18..18, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:19" +4, mode-line.secondary "All" +4
+run kills-shown: ok
+scene 0x0, focused 0, echo "kill-ring.clipboard \"copied elsewhere\"", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "xycopied elsewhere", scroll 0, selections 18..18, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:19" +4, mode-line.secondary "All" +4
+key arrived: y KeyY control
+run kills-shown: ok
+scene 0x0, focused 0, echo "kill-ring.clipboard \"copied elsewhere\"", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "xycopied elsewherecopied elsewhere", scroll 0, selections 34..34, padding 8 8
+status 0 in mode-line.active: mode-line.state.insert "INSERT" +8, mode-line.buffer "scratch" +4, mode-line.modified "●" +4 | mode-line.secondary "1:35" +4, mode-line.secondary "All" +4

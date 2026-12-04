@@ -103,7 +103,8 @@ each `yank-pop` record where that text is.
   where it went. It does not move where yanking reads, so a `C-y` after
   `C-y M-y M-y` and no kill inserts the entry the pops left it at; a kill
   sets it back to the newest (the core's `push` and `extend`). It pushes
-  nothing, and it is no kill (`KillRingApi.kills`), so a kill right after
+  only a text taken in from the clipboard ("The clipboard"), and it is no
+  kill (`KillRingApi.kills`), so a kill right after
   it pushes a new entry.
 - **On an empty ring** it gives up with `kill ring is empty`
   (`emptyRing`): no edit and no record.
@@ -141,6 +142,48 @@ each `yank-pop` record where that text is.
 
 `popYanked` is steps 2 to 5, which `yank-pop` runs after its check.
 
+## The clipboard
+
+The kill commands keep the system clipboard in step with the ring, as
+Emacs's `interprogram-cut-function` and `interprogram-paste-function` do,
+over the core's clipboard port and its note of the editor's own requests
+(`ClipboardNote`; `Editor/Api.lean`, "The clipboard note").
+
+- **A kill writes the newest entry to the clipboard, last** (`syncKill`):
+  the entry after the push or the extension (`KillRing.entry? 0`), so a
+  kill that appends writes the whole entry, `"ab\n"` after `C-k C-k`, not
+  the piece just killed. The edit comes first, then the ring, then the
+  clipboard. `kill` is the last call of `kill-line`, `kill-region` and
+  `kill-ring-save`, so the write is each command's last request of a port,
+  under evil's rule "The clipboard is written last"
+  (`packages/evil/Evil/Registers.lean`): a command interrupted, or one that
+  gives up (`endOfBuffer`, `noRegion`), never writes, and one that wrote
+  ran to its end. A kill's text is never empty, since each command gives
+  up first when there is nothing to kill, so no empty text is written.
+- **`yank` takes in a foreign clipboard text first** (`takeIn`), before it
+  reads where yanking reads: it reads the clipboard, noted, and when it
+  holds a text that is not empty and is not the text the note holds, what
+  the editor last wrote there or took in, it pushes it as a new
+  character-wise entry labelled `kill-ring.clipboard` (`taken`) and notes
+  it held. So the editor's own kills, evil's `"+` writes, which evil notes,
+  and a text already taken in are never taken in twice, as Emacs's
+  `gui--last-selected-text-clipboard` keeps them. The label is no `evil.*`
+  label, so evil's `"0`, `"1` to `"9` and `"-` skip it. The push sets
+  yanking back to the newest entry, so `yank` then inserts the text. The
+  read is `yank`'s first request of a port; the push and the note are
+  state, rolled back if the yank is interrupted later or gives up.
+- **`yank-pop` reads no clipboard**: it rotates the ring only, as Emacs's
+  `current-kill` with a non-zero count consults no interprogram paste.
+- **A clipboard that cannot be reached leaves the ring alone in use.** A
+  kill still deletes and pushes its text, and a yank goes on with the ring.
+  The echo area says `clipboardUnreachable` once: only when the note did
+  not already have the clipboard refused (`sayUnreachable`). The note's
+  refusal is set at the first refused noted request and cleared at the
+  next one answered, a kill's write, evil's `"+`, or any noted read, so a
+  later refusal is said again. A command that gives up after a refusal,
+  such as `C-y` with no clipboard on an empty ring, rolls the note back
+  with the rest, so the next command may say it.
+
 ## Departures from Emacs
 
 - Only the primary range of several cursors is killed.
@@ -155,7 +198,16 @@ each `yank-pop` record where that text is.
   last command.
 - `kill-line` in a state whose cursor is on a cell (evil's normal state)
   can leave the cursor at the line's end. Only insert state binds it.
-- None writes the clipboard, and `yank` reads none.
+- Emacs's `save-interprogram-paste-before-kill` is not built. A foreign
+  clipboard text is taken in only by `yank`, so a kill made before a yank
+  replaces it on the clipboard without saving it to the ring.
+- A text taken in is character-wise even when it ends in a line break.
+  Evil's `"+p` reads such a text as line-wise.
+- A refusal of the clipboard is said once until the clipboard answers
+  again. Evil's `"+` keeps saying it every time.
+- `yank` compares the clipboard's text with what the editor last wrote or
+  took in, not with the ring: a text equal to an older entry is still taken
+  in as a new one, as in Emacs.
 - Only the primary range is yanked into, and only it is replaced.
 - The record of a yank does not follow an edit made between it and the
   `M-y`, as Emacs's markers would: `yank-pop` gives up with `lostYank`.
@@ -168,8 +220,9 @@ each `yank-pop` record where that text is.
 - `yank` run by name in a state whose cursor is on a cell (evil's normal
   state) inserts at the head. Only insert state binds it.
 
-Pinned by `KillRingTest.killRingChecks` and, for `yank` and `yank-pop`,
-`KillRingTest.yankChecks`.
+Pinned by `KillRingTest.killRingChecks`, for `yank` and `yank-pop` by
+`KillRingTest.yankChecks`, and for the clipboard by
+`KillRingTest.clipboardChecks`.
 -/
 
 namespace Editor.KillCommands
@@ -178,6 +231,17 @@ namespace Editor.KillCommands
 in the module docs). -/
 def made : String :=
   "kill-ring.kill"
+
+/-- The label of an entry `yank` took in from the clipboard ("The
+clipboard", in the module docs). -/
+def taken : String :=
+  "kill-ring.clipboard"
+
+/-- What a kill or a yank says in the echo area when the clipboard could not
+be reached and the note did not already say so ("The clipboard", in the
+module docs). -/
+def clipboardUnreachable : String :=
+  "the clipboard could not be reached; the kill ring is used alone"
 
 /-- What `kill-line` gives up with where there is nothing left to kill. -/
 def endOfBuffer : String :=
@@ -192,10 +256,29 @@ def noRegion : String :=
 private def isBlank (char : Char) : Bool :=
   char == ' ' || char == '\t'
 
+/-- Says `clipboardUnreachable` in the echo area unless `wasRefused`, the
+note's refusal before the request: a refusal is said once until the
+clipboard answers again ("The clipboard", in the module docs). -/
+def sayUnreachable (wasRefused : Bool) : EditorM Unit :=
+  unless wasRefused do
+    message clipboardUnreachable
+
+/-- Writes the kill ring's newest entry to the clipboard, noted, as a kill's
+last request ("The clipboard", in the module docs). -/
+def syncKill : EditorM Unit := do
+  let state ← editorState
+  let some newest := state.kills.entry? 0 | return
+  match ← Clipboard.writeNoted newest.text with
+  | .ok () =>
+    pure ()
+  | .error .unavailable =>
+    sayUnreachable state.clipboardNote.refused
+
 /-- Puts `text` on the kill ring: added to the newest entry, at its start
 when `backward` and at its end otherwise, when the last command was a kill
 (`KillRingApi.kills`), and pushed as a new entry labelled `made` otherwise
-("Pushing and appending", in the module docs). -/
+("Pushing and appending", in the module docs); then writes the newest entry
+to the clipboard (`syncKill`). -/
 def kill (text : String) (backward : Bool) (linewise : Bool := false) : EditorM Unit := do
   let follows :=
     match (← editorState).lastCommand with
@@ -205,6 +288,7 @@ def kill (text : String) (backward : Bool) (linewise : Bool := false) : EditorM 
     extendKill text (atStart := backward)
   else
     pushKill { text, linewise, made }
+  syncKill
 
 /-- The view's selection in `call`, and its primary range. -/
 private def primary (call : Call) : EditorM (Selection × SelectionRange) := do
@@ -362,10 +446,26 @@ private def keepYanked (call : Call) (start stop : Nat) : EditorM Unit := do
       call.target.window.buffer.setValue yankedLocal
         (Yanked.encode { view := call.target.window.id, revision, start, stop })
 
-/-- `yank`: inserts the kill ring's entry yanking reads at the head of the
-primary range, leaving a bar after it, and records where it went ("`yank`",
-in the module docs). -/
+/-- Takes in a text another program left on the clipboard: reads it, noted,
+and pushes it as a new entry labelled `taken` unless it is empty or the text
+the note holds ("The clipboard", in the module docs). -/
+def takeIn : EditorM Unit := do
+  let note := (← editorState).clipboardNote
+  match ← Clipboard.readNoted with
+  | .error .unavailable =>
+    sayUnreachable note.refused
+  | .ok none =>
+    pure ()
+  | .ok (some text) =>
+    unless text.isEmpty || note.held == some text do
+      pushKill { text, made := taken }
+      Clipboard.noteHeld text
+
+/-- `yank`: takes in a foreign clipboard text (`takeIn`), then inserts the
+kill ring's entry yanking reads at the head of the primary range, leaving a
+bar after it, and records where it went ("`yank`", in the module docs). -/
 def yank (call : Call) : EditorM Unit := do
+  takeIn
   let some entry := (← editorState).kills.yanked? | giveUp emptyRing
   let (selection, range) ← primary call
   let at_ := range.head

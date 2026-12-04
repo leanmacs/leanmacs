@@ -109,7 +109,16 @@ makes of a port, never after its last. So a command that names the
 clipboard edits, places its cursor, and then stores (`store`), whose write
 of the clipboard is the last request the command makes: a command that
 wrote the clipboard ran to its end. A write that is refused is said in the
-echo area, and the text is in the unnamed register.
+echo area, every time, and the text is in the unnamed register.
+
+**Evil's clipboard requests are noted** in the editor state's clipboard
+note (`Clipboard.writeNoted` and `readNoted`; `Editor/Api.lean`, "The
+clipboard note"): a write notes the text as held, and a read whether the
+clipboard answered. The notes are state requests after the port request,
+which are never guarded, so the write is still the command's last request
+of a port. Evil reads none of it; it is there so that the kill commands'
+`C-y` reads a text `"+` wrote as the editor's own and does not take it in
+again (`packages/kill-ring/KillRing.lean`, "The clipboard").
 
 A yank that took no cell empties the unnamed register and writes nothing
 to the clipboard.
@@ -378,13 +387,15 @@ def registerNamed (name : String) : EditorM Named := do
   let some named := named? name | giveUp (noRegister name)
   return named
 
-/-- Writes `text` to the clipboard, unless it is empty. A write that is
-refused is said in the echo area (`clipboardUnavailable`). The write is
-this operation's one request of a port, so a command calls it last ("The
-clipboard is written last", in the module docs). -/
+/-- Writes `text` to the clipboard, unless it is empty, and notes the write
+in the editor state (`Clipboard.writeNoted`). A write that is refused is
+said in the echo area (`clipboardUnavailable`), every time. The write is
+this operation's one request of a port, and the notes after it are state
+requests, so a command calls it last ("The clipboard is written last", in
+the module docs). -/
 def writeClipboard (text : String) : EditorM Unit := do
   unless text.isEmpty do
-    match ← Clipboard.write text with
+    match ← Clipboard.writeNoted text with
     | .ok () =>
       pure ()
     | .error .unavailable =>
@@ -446,7 +457,8 @@ def writeKept : EditorM Unit := do
 `name`: the unnamed register or a letter register from the editor state,
 the one `"0`, `"1` to `"9` or `"-` reads off the kill ring, or the text the
 clipboard holds, which is line-wise when it ends in a line feed, the
-clipboard holding a text and no flag. The command gives up when there is
+clipboard holding a text and no flag, the read noted in the editor state
+(`Clipboard.readNoted`). The command gives up when there is
 nothing to put (`nothingToPut`, and for a letter register Vim's E353
 sentence, `nothingInRegister`, naming it as `name` does), when the
 clipboard cannot be reached (`clipboardUnavailable`), and for a name evil
@@ -471,7 +483,7 @@ def fetch (name : String) : EditorM Register := do
     | .smallDelete =>
       pure (smallDelete? (← editorState).kills)
     | .clipboard | .clipboardLater =>
-      match ← Clipboard.read with
+      match ← Clipboard.readNoted with
       | .ok held =>
         pure (held.map fun text => { text, linewise := text.endsWith "\n" })
       | .error .unavailable =>

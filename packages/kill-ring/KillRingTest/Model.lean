@@ -15,6 +15,8 @@ in `KillRingTest/KillRing/Compiled.lean`.
 
 - `killRingChecks`: the kill commands on the kit's editing driver;
 - `yankChecks`: `yank` and `yank-pop` on the same driver;
+- `clipboardChecks`: the kill commands' clipboard sync on the same driver,
+  over its clipboard model;
 - `killRingPackageChecks`: the `Package` value against the contract check
   of `kill-ring-api`, each of the contract's checks one check here, and
   what else it registers.
@@ -22,7 +24,8 @@ in `KillRingTest/KillRing/Compiled.lean`.
 
 /-- Every check of the test driver, in the order they run. -/
 def KillRingTest.checks : List KillRingTest.Check :=
-  KillRingTest.killRingChecks ++ KillRingTest.yankChecks ++ KillRingTest.killRingPackageChecks
+  KillRingTest.killRingChecks ++ KillRingTest.yankChecks ++ KillRingTest.clipboardChecks ++
+    KillRingTest.killRingPackageChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

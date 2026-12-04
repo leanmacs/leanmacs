@@ -1,0 +1,40 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`, `clipboard-shown` and `clipboard-elsewhere`. What it prints
+# must be exactly `kill-expected`.
+
+reload
+settle
+
+# Two lines are typed, and `<ArrowUp>` puts the bar after `ab` on the
+# first. `C-k` kills `cd`, and writes it to the clipboard.
+key i KeyI -
+commit abcd
+key <Enter> Enter -
+commit ef
+key <ArrowUp> ArrowUp -
+key k KeyK control
+run clipboard-shown
+scene
+
+# `clipboard-shown` is the last command, so the next kill pushes a new
+# entry. The bar goes to the start of the line, and `C-k C-k` kills `ab` and
+# then its line break, one entry, which the second kill writes to the
+# clipboard whole.
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+key k KeyK control
+run clipboard-shown
+scene
+run kills-shown
+scene
+
+# Evil's `dd` deletes the line `ef`, which leaves the text empty, and does
+# not name the clipboard, so the clipboard still holds the last kill.
+key <Escape> Escape -
+key d KeyD -
+key d KeyD -
+run clipboard-shown
+scene

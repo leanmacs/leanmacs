@@ -1,4 +1,6 @@
 import Editor.Api
+import Editor.Clipboard
+import Editor.Clipboard.Model
 import Editor.Command.Call
 import Editor.InputScheme
 import Editor.Invocation
@@ -33,7 +35,17 @@ which binds `C-y` and `M-y` as evil's insert state does. `t-yank-popped`
 runs a yank, its pops and any text typed after them in one command, so the
 loop sets no undo boundary between them, standing in for an insert session; `t-push`, `t-push-lines`
 and `t-type-at` set up an entry or an edit that no key of the driver
-makes. The test driver's root, `KillRingTest/Model.lean`, runs them.
+makes.
+
+`clipboardChecks` are the checks of the clipboard sync on the same driver,
+over its clipboard model (`driver.model.clipboard`), which a check sets
+directly (`clipped`) where another program would write it with no request;
+`t-elsewhere` writes it with an unnoted request, standing in for another
+program, and `t-write-noted` with a noted one, standing in for another
+package's write, such as evil's `"+`. The interrupt sweeps place an
+interrupt key after each number of asks of the flag in turn, as
+`EvilTest/Evil/Clipboard.lean`'s sweep does. The test driver's root,
+`KillRingTest/Model.lean`, runs them.
 -/
 
 namespace KillRingTest
@@ -113,12 +125,28 @@ def typedAt : Dispatched := fun call => do
   call.target.replaceExtents (← call.target.selection) #[⟨offset, offset⟩] text
   return none
 
+/-- The command `t-write-noted text`: writes `text` to the clipboard and
+notes it (`Clipboard.writeNoted`), standing in for another package's noted
+write, such as evil's `"+`. -/
+def writtenNoted : Dispatched := fun call => do
+  let [.str text] := call.arguments | throw .badRange
+  discard <| Clipboard.writeNoted text
+  return none
+
+/-- The command `t-elsewhere text`: writes `text` to the clipboard and notes
+nothing, standing in for another program. -/
+def writtenElsewhere : Dispatched := fun call => do
+  let [.str text] := call.arguments | throw .badRange
+  discard <| Clipboard.write text
+  return none
+
 /-- A driver of the test scheme over `fixture` (`editingDriver`), with
 `C-k` bound to `kill-line`, `C-y` to `yank` and `M-y` to `yank-pop`, the
 five commands under their names, `kill-region` and `kill-ring-save`
 called with `report` when one is given, `t-over` (`over`),
-`t-yank-popped` (`yankPopped`), `t-push` and `t-push-lines` (`pushed`)
-and `t-type-at` (`typedAt`). -/
+`t-yank-popped` (`yankPopped`), `t-push` and `t-push-lines` (`pushed`),
+`t-type-at` (`typedAt`), `t-write-noted` (`writtenNoted`) and
+`t-elsewhere` (`writtenElsewhere`). -/
 def killDriver (fixture : String) (report : Option InputScheme.Report := none) :
     Option TestDriver :=
   editingDriver fixture
@@ -130,7 +158,7 @@ def killDriver (fixture : String) (report : Option InputScheme.Report := none) :
       (KillRingApi.yankName, called KillCommands.yank none),
       (KillRingApi.yankPopName, called KillCommands.yankPop none), ("t-over", over report),
       ("t-yank-popped", yankPopped), ("t-push", pushed false), ("t-push-lines", pushed true),
-      ("t-type-at", typedAt)]
+      ("t-type-at", typedAt), ("t-write-noted", writtenNoted), ("t-elsewhere", writtenElsewhere)]
 
 /-- `driver` with `invocation` as its state's last command, as a job's
 delivery, which sets none, leaves the one before it. -/
@@ -449,5 +477,171 @@ def yankChecks : List Check :=
           (keyed "ab|cd" "C-k").any fun driver =>
             let yanked := keysFed (ran driver "t-push" [.str ""]) "C-y"
             shownOf yanked == "ab|" && shownOf (keysFed yanked "M-y") == "abcd|" }]
+
+/-- `driver` with its clipboard model `clipboard`, set without a request,
+as another program would leave it. -/
+def clipped (driver : TestDriver) (clipboard : ClipboardModel) : TestDriver :=
+  { driver with model := { driver.model with clipboard } }
+
+/-- The text `driver`'s clipboard model holds. -/
+def heldOf (driver : TestDriver) : Option String :=
+  driver.model.clipboard.held
+
+/-- The clipboard note of `driver`'s state. -/
+def noteOf (driver : TestDriver) : ClipboardNote :=
+  driver.loop.state.clipboardNote
+
+/-- `killDriver fixture` on the clipboard model `clipboard`, fed the keys
+`keys` names. -/
+def clipKeyed (fixture : String) (clipboard : ClipboardModel) (keys : String) : Option TestDriver :=
+  (killDriver fixture).map fun driver => keysFed (clipped driver clipboard) keys
+
+/-- `driver` with an interrupt key placed to arrive after `asks` asks of the
+flag (`WatchModel.arrivesAfter`). -/
+def interruptedAfter (driver : TestDriver) (asks : Nat) : TestDriver :=
+  { driver with
+    model := { driver.model with watch := { driver.model.watch with arrivesAfter := some asks } } }
+
+/-- Whether every run of `keys` from `driver` with an interrupt placed after
+each of 0 to 79 asks is `stopped` or `whole`, more than one is `stopped`, and
+the last is `whole`. -/
+def sweeps (driver : TestDriver) (keys : String) (stopped whole : TestDriver → Bool) : Bool :=
+  let runs := (List.range 80).map fun asks => keysFed (interruptedAfter driver asks) keys
+  runs.all (fun run => stopped run || whole run) && (runs.filter stopped).length > 1 &&
+    (runs.getLast?.map whole).getD false
+
+/-- A character-wise entry of `text`, labelled as taken in from the
+clipboard. -/
+def takenIn (text : String) : KillRing.Entry :=
+  { text, made := KillCommands.taken }
+
+/-- The checks of the kill commands' clipboard sync (`KillRing.lean`, "The
+clipboard"). -/
+def clipboardChecks : List Check :=
+  [{  name :=
+        "C-k leaves the clipboard model holding the killed text, and the clipboard note holding it too"
+      run :=
+        pure <|
+          (keyed "ab|cd\nef" "C-k").any fun driver =>
+            heldOf driver == some "cd" && noteOf driver == { held := some "cd" } },
+    { name :=
+        "C-k C-k leaves the clipboard model holding the whole appended entry, the line and its line break"
+      run := pure <| (keyed "|ab\ncd" "C-k C-k").any fun driver => heldOf driver == some "ab\n" },
+    { name :=
+        "kill-ring-save and kill-region write the region's text; a backward kill-region appending to a kill writes the entry with the text added at its start"
+      run :=
+        pure <|
+          ([KillRingApi.killRingSaveName, KillRingApi.killRegionName].all fun name =>
+              (keyed "a|bcd" "S-<ArrowRight> S-<ArrowRight>").any fun driver =>
+                heldOf (ran driver name) == some "bc") &&
+            (keyed "ab|cd\nef" "C-k").any fun driver =>
+              heldOf (ran driver "t-over" [.nat 2, .nat 0, .str KillRingApi.killRegionName]) ==
+                some "abcd" },
+    { name :=
+        "a C-k at the end of the text and a kill-region with no region give up and leave the clipboard holding what it held"
+      run :=
+        pure <|
+          (clipKeyed "a|b" { held := some "before" } "<ArrowRight> C-k").any
+              (fun driver => heldOf driver == some "before" && noteOf driver == {}) &&
+            (clipKeyed "ab|cd" { held := some "before" } "").any fun driver =>
+              heldOf (ran driver KillRingApi.killRegionName) == some "before" },
+    { name :=
+        "C-y after another program wrote the clipboard inserts its text, takes it in as the newest entry, character-wise and labelled kill-ring.clipboard, and notes it held"
+      run :=
+        pure <|
+          (killDriver "x|").any fun driver =>
+            let after := keysFed (ran driver "t-elsewhere" [.str "copied"]) "C-y"
+            shownOf after == "xcopied|" && entries after == #[takenIn "copied"] &&
+              noteOf after == { held := some "copied" } },
+    { name := "a second C-y of the same foreign text inserts it again and takes nothing in"
+      run :=
+        pure <|
+          (killDriver "x|").any fun driver =>
+            let after := keysFed (ran driver "t-elsewhere" [.str "copied"]) "C-y z C-y"
+            shownOf after == "xcopiedzcopied|" && entries after == #[takenIn "copied"] },
+    { name :=
+        "C-y with the editor's own text on the clipboard takes nothing in: after a C-k, and after another package's noted write, whoever wrote it last"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k C-y").any
+              (fun driver => shownOf driver == "abcd|" && entries driver == #[killed "cd"]) &&
+            (killDriver "ab|cd").any fun driver =>
+              let noted :=
+                ran (keysFed (ran driver "t-write-noted" [.str "noted"]) "C-k") "t-write-noted"
+                  [.str "noted"]
+              let after := keysFed noted "C-y"
+              heldOf noted == some "noted" && shownOf after == "abcd|" &&
+                entries after == #[killed "cd"] },
+    { name :=
+        "M-y reads no clipboard: with a foreign text set on the clipboard after C-y, M-y replaces the yank with the older entry and takes nothing in"
+      run :=
+        pure <|
+          (keyed "|aa\nbb" "C-k <ArrowDown> C-k C-y").any fun driver =>
+            let after := keysFed (clipped driver { held := some "foreign" }) "M-y"
+            shownOf driver == "\nbb|" && shownOf after == "\naa|" && texts after == #["bb", "aa"] &&
+              heldOf after == some "foreign" },
+    { name := "C-y with the empty text on the clipboard takes nothing in"
+      run :=
+        pure <|
+          (keyed "ab|cd" "C-k").any fun driver =>
+            let after := keysFed (clipped driver { held := some "" }) "C-y"
+            shownOf after == "abcd|" && entries after == #[killed "cd"] },
+    { name :=
+        "with a clipboard that is not available, C-k deletes and pushes the text and says the clipboard could not be reached, and C-y then puts it back from the ring and says nothing: the refusal is said once"
+      run :=
+        pure <|
+          !KillCommands.clipboardUnreachable.isEmpty &&
+            (clipKeyed "ab|cd\nef" { available := false } "C-k").any fun killed' =>
+              let yanked := keysFed killed' "C-y"
+              shownOf killed' == "ab|\nef" && entries killed' == #[killed "cd"] &&
+                echoOf killed' == some KillCommands.clipboardUnreachable &&
+                noteOf killed' == { refused := true } &&
+                shownOf yanked == "abcd|\nef" &&
+                entries yanked == #[killed "cd"] &&
+                echoOf yanked == some "" },
+    { name :=
+        "once the clipboard answers a kill's write the refusal is no longer noted, and the next refused kill says it again"
+      run :=
+        pure <|
+          (clipKeyed "ab|cd\nef" { available := false } "C-k C-y").any fun driver =>
+            let answered := keysFed (clipped driver {}) "C-k"
+            let refused := keysFed (clipped answered { available := false }) "<ArrowDown> C-k"
+            heldOf answered == some "\n" && noteOf answered == { held := some "\n" } &&
+              echoOf refused == some KillCommands.clipboardUnreachable &&
+              noteOf refused == { held := some "\n", refused := true } },
+    { name :=
+        "C-y with no clipboard on an empty ring gives up with kill ring is empty, and the clipboard note is as it was"
+      run :=
+        pure <|
+          (clipKeyed "ab|cd" { available := false } "C-y").any fun driver =>
+            shownOf driver == "ab|cd" && echoOf driver == some "yank: kill ring is empty" &&
+              noteOf driver == {} },
+    { name :=
+        "a C-k stopped by the interrupt before any one of its requests leaves the text, the ring, the note and the clipboard as they were; one that wrote the clipboard ran to its end; and a stopped second C-k of C-k C-k leaves the clipboard holding the first kill, never a partial append"
+      run :=
+        pure <|
+          (killDriver "ab|cd\nef").any
+              (fun driver =>
+                sweeps (clipped driver { held := some "before" }) "C-k"
+                  (fun run =>
+                    shownOf run == "ab|cd\nef" && entries run == #[] && noteOf run == {} &&
+                      heldOf run == some "before" &&
+                      echoOf run == some "kill-line: interrupted")
+                  fun run => heldOf run == some "cd" && shownOf run == "ab|\nef") &&
+            (keyed "|ab\ncd" "C-k").any fun driver =>
+              sweeps driver "C-k"
+                (fun run =>
+                  shownOf run == "|\ncd" && entries run == #[killed "ab"] &&
+                    heldOf run == some "ab")
+                fun run => heldOf run == some "ab\n" && entries run == #[killed "ab\n"] },
+    { name :=
+        "a C-y of a foreign text stopped by the interrupt leaves the text, the ring and the note as they were; one that ran to its end took it in"
+      run :=
+        pure <|
+          (killDriver "x|").any fun driver =>
+            sweeps (clipped driver { held := some "copied" }) "C-y"
+              (fun run => shownOf run == "x|" && entries run == #[] && noteOf run == {}) fun run =>
+              shownOf run == "xcopied|" && entries run == #[takenIn "copied"] &&
+                noteOf run == { held := some "copied" } }]
 
 end KillRingTest

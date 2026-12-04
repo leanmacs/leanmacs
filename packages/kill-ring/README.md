@@ -24,13 +24,22 @@ another adds to the newest entry instead, at its end for a kill forward
 and at its start for one backward, as Emacs's `kill-append` does: two
 `C-k` in a row leave one entry, the line and then its line break.
 
+A kill then writes the newest entry to the system clipboard, as its last
+request, so two `C-k` in a row leave the whole appended text there. `yank`
+first reads the clipboard: a text another program left there, one the
+editor neither wrote nor took in already, is pushed as a new entry
+labelled `kill-ring.clipboard` and inserted. What the editor last wrote or
+took in is the core's clipboard note, which evil's `"+` writes too, so
+neither a kill's nor evil's own text is taken in twice. `yank-pop` reads
+no clipboard. With no clipboard the ring is used alone, and the echo area
+says so once until the clipboard answers again.
+
 It implements the interface package
 [`kill-ring-api`](../kill-ring-api/), which declares the five names and
 which of them count as a kill: the three kills, not `yank` or `yank-pop`.
 It binds no key: evil's insert state binds `C-k` to `kill-line`, `C-y` to
 `yank` and `M-y` to `yank-pop`, and `kill-region` and `kill-ring-save` are
-run by name, through the command prompt or a binding of config's. It does
-not read or write the clipboard. Its design record is in
+run by name, through the command prompt or a binding of config's. Its design record is in
 [keymaps-and-modes.md](../../docs/design/keymaps-and-modes.md),
 "Registers", and the departures from Emacs are in the module docs of
 `KillRing.lean`.
@@ -57,7 +66,8 @@ not read or write the clipboard. Its design record is in
 
 `lake test` runs `KillRingTest/Model.lean`: the kill commands on the kit's
 editing driver over the test scheme (`killRingChecks`), `yank` and
-`yank-pop` on the same driver (`yankChecks`), and the package against
+`yank-pop` on the same driver (`yankChecks`), the clipboard sync on the
+same driver's clipboard model (`clipboardChecks`), and the package against
 `kill-ring-api`'s contract (`killRingPackageChecks`). The headless
 fixtures under [`tests/headless/kills`](tests/headless/kills/) run the
 package with evil, the Vim scheme, on the set's harness: `C-k` in the
@@ -68,4 +78,10 @@ selection, `kill-region` also through the command prompt (`line`,
 killed with two `C-k` put back by `C-y` (`yank`); three kills, `C-y` and
 `M-y` until it wraps, and one undo after it (`pop`); a line deleted with
 `d d` reached by `M-y` after a kill (`deleted`); and `M-y` refused after a
-typed character and after a move (`refused`).
+typed character and after a move (`refused`). Those under
+[`tests/headless/clipboard`](tests/headless/clipboard/), on a config that
+also shows and writes the in-process clipboard, show a `C-k` and two
+`C-k` in a row leaving the clipboard holding the killed text, and a `d d`
+after them leaving it so (`kill`); a text another command wrote there
+unnoted taken in by `C-y` once and inserted twice (`take-in`); and `C-y`
+after a `C-k` taking nothing in (`own`).

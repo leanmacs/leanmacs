@@ -95,7 +95,8 @@ packages, in this order, each with the interface packages it requires:
 11. `kill-ring` (`kill-ring-api`), Emacs's kill commands, `kill-line`,
     `kill-region` and `kill-ring-save`, over the core's kill ring, the
     kill-ring roadmap's phase 4, and `yank` and `yank-pop`, which read it
-    back, its phase 5.
+    back, its phase 5; its kills write the clipboard and `yank` takes in a
+    foreign clipboard text, over the core's clipboard note, its phase 6.
 
 Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each
@@ -5048,7 +5049,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `input-methods` | implementation | `input-methods-api` | `Mode.Entered` (the core's; deciding a buffer's method when its mode is entered) | `InputMethodsApi.Method`, `InputMethodsApi.Activation` | registers `input-methods-api`'s names, the core's `input-method-key` and `toggle-input-method`, and the mode line's segment `input-method` |
 | `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`), `InputMethodsApi.Activation` (the language `lean` to `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\`, and the table's entry that turns it on in Lean buffers |
 | `kill-ring-api` | interface | none | none | none | declares five names, `kill-line`, `kill-region`, `kill-ring-save`, `yank` and `yank-pop`, and which of them count as a kill for appending (`KillRingApi.kills`, the first three) |
-| `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill; `yank` and `yank-pop` read the ring back, keeping where the yanked text is as the buffer value `kill-ring-yanked` |
+| `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill; `yank` and `yank-pop` read the ring back, keeping where the yanked text is as the buffer value `kill-ring-yanked`; a kill writes the newest entry to the clipboard and `yank` takes in a foreign clipboard text, keeping the core's clipboard note in step with the clipboard |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

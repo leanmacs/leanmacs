@@ -1,0 +1,24 @@
+# The script the set's fixture harness runs stepped (`fixture-test`, through
+# tools/package-set.sh; docs/dev-practices/headless-mode.md, "How the gate
+# runs a fixture") against the config in `config/`, which registers
+# `kills-shown`, `clipboard-shown` and `clipboard-elsewhere`. What it prints
+# must be exactly `own-expected`.
+
+reload
+settle
+
+# `abcd` is typed, and `C-k` two cells back kills `cd`, one entry, which it
+# writes to the clipboard.
+key i KeyI -
+commit abcd
+key <ArrowLeft> ArrowLeft -
+key <ArrowLeft> ArrowLeft -
+key k KeyK control
+run kills-shown
+scene
+
+# `C-y` finds the editor's own kill on the clipboard and takes nothing in:
+# it puts `cd` back, and the ring still holds one entry.
+key y KeyY control
+run kills-shown
+scene
