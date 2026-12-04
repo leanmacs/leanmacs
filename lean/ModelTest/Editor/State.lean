@@ -5101,6 +5101,28 @@ def killRingStateChecks : List Check :=
             let once := state.setLastCommand first
             let twice := once.setLastCommand second
             once.lastCommand == some first && twice.lastCommand == some second &&
-              { twice with remembered.lastCommand := none } == state }]
+              { twice with remembered.lastCommand := none } == state },
+    { name := "the initial state's clipboard note holds no text and is not refused"
+      run :=
+        pure <|
+          match onTextModel (EditorState.initial ⟨640, 480⟩) with
+          | none => false
+          | some state => state.clipboardNote == {} },
+    { name :=
+        "the clipboard note's held text and refusal are each set in place of what it had, and nothing else of the state changes"
+      run :=
+        pure <|
+          match onTextModel threeWindows with
+          | none => false
+          | some state =>
+            let held := state.clipboardHeld "one"
+            let again := held.clipboardHeld "two"
+            let refused := again.clipboardRefused true
+            let answered := refused.clipboardRefused false
+            held.clipboardNote == { held := some "one" } &&
+              again.clipboardNote == { held := some "two" } &&
+              refused.clipboardNote == { held := some "two", refused := true } &&
+              answered.clipboardNote == { held := some "two" } &&
+              { refused with remembered.clipboard := {} } == state }]
 
 end ModelTest

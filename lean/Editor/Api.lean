@@ -585,6 +585,32 @@ state (`(← editorState).kills`, with `KillRing.entry?` and
   `ModelTest.reloadChecks`, and the rollback by
   `ModelTest.dispatchRollbackChecks`.
 
+## The clipboard note
+
+What the editor knows of its own clipboard requests, a `ClipboardNote`
+(`Editor/Clipboard.lean`, "What the editor notes of its requests"), is
+noted by three operations, in namespace `Clipboard`. A command reads the
+note from the state (`(← editorState).clipboardNote`).
+
+- **`writeNoted text`** writes the clipboard (`Clipboard.write`) and then
+  notes the reply: on success `text` as held and the clipboard not
+  refused, on a refusal only that it was refused. It answers the write's
+  reply.
+- **`readNoted`** reads the clipboard (`Clipboard.read`) and then notes
+  whether it was refused. It leaves the held text as it was: a read is not
+  a write. It answers the read's reply.
+- **`noteHeld text`** notes `text` as held, for a command that took a text
+  in from the clipboard.
+- **The request comes first, then the notes.** The notes are state
+  requests, which are never guarded, so a request that was answered is
+  always noted, and a command whose last port request was the clipboard's
+  still runs to its end.
+- **The note is editor state**, so a command that does not run to its end
+  leaves it as it was, while the clipboard keeps what was written.
+- They decide no policy: what a caller does with the note is its own
+  rule. Pinned by `ModelTest.apiStateChecks`, and the rollback by
+  `ModelTest.dispatchRollbackChecks`.
+
 `setLastFind find` keeps the last character find, which `;` and `,` repeat
 (`Editor/State.lean`, "The last find"), in place of the one there was. It
 is set as a register is: never refused, editor state that a command which
@@ -1036,6 +1062,40 @@ a negative `steps`), wrapping ("The kill ring", in the module docs). It is
 never refused, and makes no request of the library. -/
 def rotateKills (steps : Int) : EditorM Unit :=
   EditorState.ask (.rotateKills steps)
+
+namespace Clipboard
+
+/-- Writes `text` to the clipboard and then notes the reply: `text` held and
+not refused on success, refused on a refusal ("The clipboard note", in the
+module docs). The write is its one port request. -/
+def writeNoted (text : String) : EditorM (Except ClipboardError Unit) := do
+  let reply ← Clipboard.write text
+  match reply with
+  | .ok () =>
+    EditorState.ask (.clipboardHeld text)
+    EditorState.ask (.clipboardRefused false)
+  | .error _ =>
+    EditorState.ask (.clipboardRefused true)
+  return reply
+
+/-- Reads the clipboard and then notes whether it was refused, leaving the
+held text noted as it was ("The clipboard note", in the module docs). The
+read is its one port request. -/
+def readNoted : EditorM (Except ClipboardError (Option String)) := do
+  let reply ← Clipboard.read
+  EditorState.ask
+      (.clipboardRefused
+        (match reply with
+        | .ok _ => false
+        | .error _ => true))
+  return reply
+
+/-- Notes `text` as what the clipboard held when it was taken in ("The
+clipboard note", in the module docs). It makes no port request. -/
+def noteHeld (text : String) : EditorM Unit :=
+  EditorState.ask (.clipboardHeld text)
+
+end Clipboard
 
 /-- Keeps `find` as the last character find, which `;` and `,` repeat
 (`Editor/State.lean`, "The last find"). It is never refused, and makes no

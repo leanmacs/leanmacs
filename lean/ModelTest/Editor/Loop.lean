@@ -1546,6 +1546,21 @@ def dispatchRollbackChecks : List Check :=
               ({}, { entries := #[{ text := "kept" }] }, { entries := #[{ text := "kept" }] },
                 "loses: refused: bad range") },
     { name :=
+        "a key's command that writes the clipboard, notes it and is then refused leaves the clipboard note as it was while the clipboard keeps what was written: the note is editor state and the clipboard is not"
+      run :=
+        pure <|
+          let loses : Dispatched := failingAfter fun _ => discard <| Clipboard.writeNoted "copied"
+          let keys := dispatchKeys [("C-c l", invoke "loses")] [("loses", loses)]
+          let program : EditorM (ClipboardNote × String) := do
+            let loop : TestLoop := { state := ← EditorState.initial ⟨640, 480⟩ }
+            let (failed, _) ← stepsWith keys loop (presses "C-c l")
+            return (failed.state.clipboardNote, failed.state.echo)
+          match program.runModel editorModel with
+          | (.ok (note, echo), model) =>
+            note == {} && echo == "loses: refused: bad range" &&
+              model.clipboard.held == some "copied"
+          | (.error _, _) => false },
+    { name :=
         "after a command that failed the scheme is as it was before the first key of the sequence, with what it keeps across a reset: the key that yielded the failed invocation is not counted, a key that yielded nothing before it still is, and nothing is pending"
       run :=
         pure <|

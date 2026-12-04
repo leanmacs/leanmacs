@@ -278,6 +278,45 @@ def apiStateChecks : List Check :=
               before > 0 &&
               after == before
           | _ => false },
+    { name :=
+        "writeNoted on a clipboard that answers writes the text and notes it held and not refused; on one that is not available it writes nothing, leaves the held text noted as it was, and notes the refusal"
+      run :=
+        pure <|
+          let run (clipboard : ClipboardModel) (start : ClipboardNote) :=
+            let program : EditorM _ := do
+              let two ← twoBuffers
+              let state := { two with remembered.clipboard := start }
+              EditorM.dispatched (Clipboard.writeNoted "w") {} state
+            match program.runModel { editorModel with clipboard } with
+            | (.ok (.finished reply, state), model) =>
+              some (reply matches .ok (), state.clipboardNote, model.clipboard)
+            | _ => none
+          let away : ClipboardModel := { held := some "x", available := false }
+          run { held := some "x" } { held := some "old", refused := true } ==
+              some (true, { held := some "w" }, { held := some "w" }) &&
+            run away { held := some "old" } ==
+              some (false, { held := some "old", refused := true }, away) },
+    { name :=
+        "readNoted answers what the clipboard holds and notes whether it was refused, leaving the held text noted as it was; noteHeld notes a held text"
+      run :=
+        pure <|
+          let run {α : Type} (clipboard : ClipboardModel) (start : ClipboardNote)
+            (command : EditorM α) : Option (α × ClipboardNote) :=
+            let program : EditorM _ := do
+              let two ← twoBuffers
+              EditorM.dispatched command {} { two with remembered.clipboard := start }
+            match program.runModel { editorModel with clipboard } with
+            | (.ok (.finished reply, state), _) => some (reply, state.clipboardNote)
+            | _ => none
+          let read (clipboard : ClipboardModel) (start : ClipboardNote) :=
+            (run clipboard start Clipboard.readNoted).map fun (reply, note) =>
+              (reply.toOption, note)
+          read { held := some "x" } { held := some "old", refused := true } ==
+              some (some (some "x"), { held := some "old" }) &&
+            read { available := false } { held := some "old" } ==
+              some (none, { held := some "old", refused := true }) &&
+            (run {} { refused := true } (Clipboard.noteHeld "took")).map (·.2) ==
+              some { held := some "took", refused := true } },
     { name := "pushKill puts the entry with its label first on the state's ring"
       run :=
         pure <|

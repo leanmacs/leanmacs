@@ -183,6 +183,11 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   refused. `pushKill` carries the cap and the entry, with the label its
   pusher gave it; a command reads the ring with a
   read of the state (`EditorState.kills`).
+- **The clipboard note is set by two requests**, `clipboardHeld` and
+  `clipboardRefused` (`Editor/State.lean`, "The clipboard note"), neither
+  ever refused. A command asks them after its own clipboard request
+  (`Editor/Api.lean`, "The clipboard note"), and reads the note with a read
+  of the state (`EditorState.clipboardNote`).
 - **The last command is set by no request** (`Editor/State.lean`, "The
   last command"): the loop sets it once a command has run to its end, so a
   command cannot change what the next one reads as last. A command reads
@@ -490,6 +495,11 @@ inductive StateRequest where
   /-- Move where yanking reads the kill ring `steps` entries older,
   wrapping. -/
   | rotateKills (steps : Int)
+  /-- Note `text` as what the clipboard held when the editor last wrote it
+  or took it in. -/
+  | clipboardHeld (text : String)
+  /-- Note whether the last clipboard request was refused. -/
+  | clipboardRefused (refused : Bool)
   /-- Keep `find` as the last character find. -/
   | setLastFind (find : Find)
   /-- Keep `search` as the last search. -/
@@ -611,6 +621,8 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .pushKill .. => Unit
   | .extendKill .. => Unit
   | .rotateKills _ => Unit
+  | .clipboardHeld _ => Unit
+  | .clipboardRefused _ => Unit
   | .setLastFind _ => Unit
   | .setLastSearch _ => Unit
   | .setScrollMargin _ => Unit
@@ -759,6 +771,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .pushKill max entry, state => ((), state.pushKill max entry)
   | .extendKill text atStart, state => ((), state.extendKill text atStart)
   | .rotateKills steps, state => ((), state.rotateKills steps)
+  | .clipboardHeld text, state => ((), state.clipboardHeld text)
+  | .clipboardRefused refused, state => ((), state.clipboardRefused refused)
   | .setLastFind find, state => ((), state.setLastFind find)
   | .setLastSearch search, state => ((), state.setLastSearch search)
   | .setScrollMargin rows, state => ((), state.setScrollMargin rows)

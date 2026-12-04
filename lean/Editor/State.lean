@@ -1,3 +1,4 @@
+import Editor.Clipboard
 import Editor.Completion.Candidate
 import Editor.Completion.Display
 import Editor.Display
@@ -531,8 +532,8 @@ crossing a shorter line (`Window.wanted`, a `Window.Wanted`;
 
 What the editor keeps from one command to the next, for commands to put
 back or repeat, is one field of the state (`EditorState.remembered`, an
-`EditorState.Remembered`): the registers, the kill ring, the last
-character find, the last search and the last command. Each part is set by
+`EditorState.Remembered`): the registers, the kill ring, the clipboard
+note, the last character find, the last search and the last command. Each part is set by
 its own operations and read by one, is never refused, and is rolled back
 with a command that does not run to its end, since it is a field of the
 state.
@@ -564,7 +565,8 @@ A register is a text a command set aside, to put back later
   empty.
 - **They are fields of the state, so a command that does not run to its
   end leaves them as they were.** The clipboard is not here: it is
-  outside the editor, behind a port of its own.
+  outside the editor, behind a port of its own. What the editor knows of
+  its own requests of it is ("The clipboard note", below).
 
 ### The kill ring
 
@@ -591,7 +593,27 @@ its operations; `EditorState.Remembered.kills`, read by
   leaves it as it was**, pushes, extensions and rotations alike.
 - **The core decides no policy**: which commands push, when they extend
   instead, and what yank-pop reads are the rule of the commands that call
-  these operations. The clipboard is not here either.
+  these operations. The clipboard is not here either, only the note of
+  the editor's own requests of it (below).
+
+### The clipboard note
+
+What the editor knows of its own requests of the clipboard
+(`ClipboardNote`, `Editor/Clipboard.lean`, "What the editor notes of its
+requests"; `EditorState.Remembered.clipboard`, read by
+`EditorState.clipboardNote`): the text the clipboard held when the editor
+last wrote it or took a text in from it, and whether the last request
+noted was refused. It is kept for the whole editor.
+
+- **Two operations set it**, each in place of what it had and never
+  refused: `clipboardHeld` the held text, `clipboardRefused` the refusal.
+- **The state starts with nothing held and nothing refused.**
+- **It is a field of the state, so a command that does not run to its end
+  leaves it as it was**, while the clipboard keeps what the command wrote:
+  the clipboard is outside the editor.
+- **The core never reads it.** Whether to compare the held text with what
+  the clipboard holds, and when to say a refusal, are the rules of the
+  commands that note their requests.
 
 ### The last command
 
@@ -1433,7 +1455,7 @@ and moving are `Editor/JumpList.lean`'s and `Editor/Jumps.lean`'s.
 | One view (a goal column, a scroll offset) | A field of `Window` |
 | A place in a text that is to follow its edits and outlive its buffer (a jump list's entry, a mark) | A `Place`, held in `Window.jumps`, `Buffer.marks` or `EditorState.Remembered.globalMarks`, or a new field beside them that `EditorState.placeMarkers` reads, so its markers are given up |
 | Something a command asks the loop to hand its host once it has run to its end (a job to start or cancel, an invocation to run next, a reload, a theme) | A field of `EditorState.Outbox` (`Editor/State/Outbox.lean`, "Where a new entry goes"), which the loop empties whole after each command |
-| What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the kill ring, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
+| What commands remember for the whole editor from one command to the next, to put back or repeat (a register, the kill ring, the clipboard note, the last find, the last search) | A field of `EditorState.Remembered` ("What commands remember"), set by an operation here and read through one |
 | What the host knew at start (the working directory, the home, the state directory, how the run was launched, its package set) | A field of `EditorState` beside `workingDirectory`, `home`, `stateDirectory`, `launch` and `packageSet`, set once by `hostedBy` |
 | The whole editor, set and read on its own (the scroll margin, the pending key prefix, the key capture, a command's choice of auto-reload, asked to quit, the order buffers were used in, how many times the workspace table changed) | A field of `EditorState` |
 | What the last publish was handed or measured, or drew itself (the row heights, the padding, when the tab bar shows, the tab bar's and the candidate list's views) | A field of `EditorState`, set by a publish (`Loop.publish`, `Editor/Loop.lean`) |
@@ -2518,8 +2540,8 @@ structure Find where
   deriving DecidableEq, Repr
 
 /-- What the editor remembers from one command to the next, for commands
-to put back or repeat: the registers, the kill ring, the last character
-find, the last search and the last command ("What commands remember", in
+to put back or repeat: the registers, the kill ring, the clipboard note,
+the last character find, the last search and the last command ("What commands remember", in
 the module docs). -/
 structure EditorState.Remembered where
   /-- The registers, each under its name, in the order each name was first
@@ -2527,6 +2549,9 @@ structure EditorState.Remembered where
   registers : Array (String × Register) := #[]
   /-- The kill ring ("The kill ring", in the module docs). -/
   kills : KillRing := {}
+  /-- What the editor knows of its own clipboard requests ("The clipboard
+  note", in the module docs). -/
+  clipboard : ClipboardNote := {}
   /-- The last invocation the loop ran to its end, its name and arguments,
   if any ("The last command", in the module docs). The loop sets it; no
   request does. -/
@@ -4575,6 +4600,22 @@ older, wrapping (`KillRing.rotate`). Nothing else changes, and it is never
 refused. -/
 def rotateKills (steps : Int) (state : EditorState) : EditorState :=
   { state with remembered.kills := state.remembered.kills.rotate steps }
+
+/-- What the editor knows of its own clipboard requests ("The clipboard
+note", in the module docs). -/
+def clipboardNote (state : EditorState) : ClipboardNote :=
+  state.remembered.clipboard
+
+/-- `state` with `text` noted as what the clipboard held when the editor
+last wrote it or took it in, in place of the text noted. Nothing else
+changes, and it is never refused. -/
+def clipboardHeld (text : String) (state : EditorState) : EditorState :=
+  { state with remembered.clipboard.held := some text }
+
+/-- `state` with whether the last clipboard request was refused noted as
+`refused`. Nothing else changes, and it is never refused. -/
+def clipboardRefused (refused : Bool) (state : EditorState) : EditorState :=
+  { state with remembered.clipboard.refused := refused }
 
 /-- The last invocation the loop ran to its end, if any ("The last
 command", in the module docs). -/

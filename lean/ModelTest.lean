@@ -438,12 +438,14 @@ direction property runs over states with none to two floats. The loop's
 placing of floats (`floatViewChecks`) is checked on its driver.
 `stateChecks` also checks a buffer marked as restored, and that every change
 of the workspace table bumps its revision, a restored table among them.
-The kill ring and the last command as fields of the state
-(`killRingStateChecks`): the initial state has an empty ring and no last
-command, pushing, extending and rotating the state's ring do what the
-ring's own operations do and change nothing else, a push past the cap it
-is handed keeps the newest, and a last command set replaces the one before
-and changes nothing else.
+The kill ring, the last command and the clipboard note as fields of the
+state (`killRingStateChecks`): the initial state has an empty ring, no
+last command and an empty clipboard note, pushing, extending and rotating
+the state's ring do what the ring's own operations do and change nothing
+else, a push past the cap it is handed keeps the newest, a last command set
+replaces the one before and changes nothing else, and the note's held
+text and refusal are each set in place of what they were and change
+nothing else.
 
 Display rules (`Editor/DisplayRules.lean`) are checked by
 `displayRuleChecks`: which rule a buffer's facts choose, which targets a
@@ -513,8 +515,9 @@ registered command:
   pending keys the scene shows, and the command a completed sequence runs,
   with its arguments and its keys;
 - `dispatchRollbackChecks`: a command that fails leaves the texts, the
-  windows' markers, the history, the kill ring and the scheme's state as
-  they were, what
+  windows' markers, the history, the kill ring, the clipboard note (while
+  the clipboard keeps what it wrote) and the scheme's state as they were,
+  what
   cannot be rolled back is said, a move in the history is not taken back,
   and a mark of the saved state is; and the recorded departure of task
   `places-restore-on-rollback`, a mark and a jump entry inside the deleted

@@ -51,10 +51,33 @@ because every scheme must answer these four items. Pinned by
 `ModelTest.menuChecks` (the menu's items and keys name them) and
 `EvilTest.clipboardCommandChecks` (evil registers them).
 
+## What the editor notes of its requests
+
+The clipboard is not editor state, but what the editor knows of its own
+requests of it is: a `ClipboardNote`, kept in
+`EditorState.Remembered.clipboard` (`Editor/State.lean`, "The clipboard
+note") and read by `EditorState.clipboardNote`.
+
+- **`held`** is the text the clipboard held when the editor last wrote
+  it, or last took a text in from it.
+- **`refused`** is whether the last request noted was refused.
+- **A command notes a request by asking the state**, after the request
+  (`Clipboard.writeNoted`, `readNoted` and `noteHeld`, `Editor/Api.lean`,
+  "The clipboard note"). The notes are state requests, which are never
+  guarded, so a request that was answered is always noted; and the note is
+  editor state, so a command that does not run to its end leaves it as it
+  was while the clipboard keeps what was written.
+- **The core never reads or compares it.** What to do with it is the
+  callers' rule: the kill commands compare `held` with what the clipboard
+  holds and say a refusal once (`packages/kill-ring/KillRing.lean`, "The
+  clipboard"), and evil notes its own requests so they read as the
+  editor's.
+
 ## Where an addition goes
 
 | Addition | Where |
 |---|---|
+| Something more the editor knows of its own clipboard requests | A field of `ClipboardNote`, a state request that sets it (`Editor/State/Request.lean`) and an operation of the API that asks it after its request (`Editor/Api.lean`, "The clipboard note") |
 | Something else asked of the clipboard | A constructor of `ClipboardRequest`, its case in `ClipboardRequest.Reply`, an operation here, its case in the model, and a property of the contract |
 | Another way a request is refused | A constructor of `ClipboardError` |
 | A binding to a system's clipboard | A handler of these requests over a clipboard of the Rust library's (`Editor/Clipboard/Real.lean`, `crates/editor-ffi/src/clipboard.rs`), held to the contract by `contract-test`; nothing here |
@@ -71,6 +94,17 @@ inductive ClipboardError where
   /-- The clipboard could not be reached: there is none, or it did not
   answer. Nothing was read and nothing written. -/
   | unavailable
+  deriving DecidableEq, Repr
+
+/-- What the editor knows of its own requests of the clipboard ("What the
+editor notes of its requests", in the module docs). It is editor state
+(`EditorState.Remembered.clipboard`); the clipboard itself is not. -/
+structure ClipboardNote where
+  /-- The text the clipboard held when the editor last wrote it, or last
+  took a text in from it; `none` before either. -/
+  held : Option String := none
+  /-- Whether the last clipboard request noted was refused. -/
+  refused : Bool := false
   deriving DecidableEq, Repr
 
 /-- What may be asked of the clipboard. -/
