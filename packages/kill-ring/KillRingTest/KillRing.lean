@@ -30,8 +30,8 @@ command, so the command before it is still the last command.
 
 `yankChecks` are the checks of `yank` and `yank-pop` on the same driver,
 which binds `C-y` and `M-y` as evil's insert state does. `t-yank-popped`
-runs a yank and its pops in one command, so the loop sets no undo boundary
-between them, standing in for an insert session; `t-push`, `t-push-lines`
+runs a yank, its pops and any text typed after them in one command, so the
+loop sets no undo boundary between them, standing in for an insert session; `t-push`, `t-push-lines`
 and `t-type-at` set up an entry or an edit that no key of the driver
 makes. The test driver's root, `KillRingTest/Model.lean`, runs them.
 -/
@@ -75,16 +75,28 @@ def over (report : Option InputScheme.Report) : Dispatched := fun call => do
     KillCommands.killRingSave call
   return none
 
-/-- The command `t-yank-popped n`: runs `yank` and then `yank-pop`'s steps
-after its check of the last command (`KillCommands.popYanked`) `n` times,
-all in one command, so the loop sets no boundary between them, as in an
-insert session. -/
+/-- The command `t-yank-popped n`, or `t-yank-popped n text`: runs `yank`
+and then `yank-pop`'s steps after its check of the last command
+(`KillCommands.popYanked`) `n` times, and then inserts `text`, when given,
+at the head of the primary range, as typing does, all in one command, so
+the loop sets no boundary between them, as in an insert session. -/
 def yankPopped : Dispatched := fun call => do
-  let [.nat times] := call.arguments | throw .badRange
+  let (times, typed) ←
+    match call.arguments with
+    | [.nat times] =>
+      pure (times, "")
+    | [.nat times, .str typed] =>
+      pure (times, typed)
+    | _ =>
+      throw .badRange
   let call := { call with arguments := [] }
   KillCommands.yank call
   for _ in [0:times] do
     KillCommands.popYanked call
+  unless typed.isEmpty do
+    let selection ← call.target.selection
+    let some range := selection.ranges[selection.primary]? | throw .badSelection
+    call.target.replaceExtents selection #[⟨range.head, range.head⟩] typed
   return none
 
 /-- The command `t-push text`, or `t-push-lines text` when `linewise`:
@@ -411,6 +423,15 @@ def yankChecks : List Check :=
                 shownOf popped == "\n\naa|" && driverText once == some "\n\nbb" &&
                   driverText (keysFed once "C-z") == some "\n\ncc") &&
             (afterThree "C-y M-y C-z").any fun driver => driverText driver == some "\n\ncc" },
+    { name :=
+        "text typed after a yank-pop in the same insert session is an undo step of its own: after a yank, a pop and typed text in one command, one C-z takes back only the typed text, leaving the popped entry, and another puts back the newest"
+      run :=
+        pure <|
+          (afterThree "").any fun driver =>
+            let typed := ran driver "t-yank-popped" [.nat 1, .str "xy"]
+            let once := keysFed typed "C-z"
+            driverText typed == some "\n\nbbxy" && driverText once == some "\n\nbb" &&
+              driverText (keysFed once "C-z") == some "\n\ncc" },
     { name :=
         "M-y after the text changed since the yank, with the yank still the last command as after a job's edit, gives up with the yanked text has changed since the yank and leaves the text as the edit did"
       run :=
