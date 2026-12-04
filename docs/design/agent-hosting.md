@@ -89,7 +89,8 @@ no Cargo; after updating the checkout, run it again. The fixture set
   input piped and each stream bounded at `AgentsApi.lineBound`) with the
   session's directory and MCP servers, and answers the session (`Opened`:
   the service's number for it, the agent's session id, the mode and the
-  modes); `load` (phase 7) does the same for a session the agent holds in
+  modes, and the agent's settings in its order, "The agent's settings, as
+  kept"); `load` (phase 7) does the same for a session the agent holds in
   its own store, named by its id, whose history the agent replays as its
   first events (`AgentsApi.Job.load`); `next` waits for the session's next
   events (`Batch`); `send` hands it an order from any job (`Sent`). `acp` registers the service
@@ -109,9 +110,10 @@ no Cargo; after updating the checkout, run it again. The fixture set
   held ones, so a diff is replaced, never appended); a permission request
   parked under a ticket in its turn, with the agent's options; a ticket
   withdrawn by a cancel; usage, with the cost's amount as decimal text;
-  the title; the mode; a turn's end with its stop reason; and the
-  session's end, its last event. Dropped: the commands list, the
-  configuration options, thought chunks, plans, every `_meta`, the agent's
+  the title; the mode; the agent's settings, each change the whole new
+  list (agent-model-control phase 1, "The agent's settings, as kept"); a
+  turn's end with its stop reason; and the session's end, its last event.
+  Dropped: the commands list, thought chunks, plans, every `_meta`, the agent's
   standard error, and `auth/status_update` and `_auth/status_update`,
   which the session registers no handler for, so the SDK ignores them and
   nothing formats them; the crate installs no logger.
@@ -128,8 +130,11 @@ no Cargo; after updating the checkout, run it again. The fixture set
   `terminal` (the SDK's defaults); nothing in the crate sends
   `session/set_mode`, `session/set_config_option` or `CLAUDE_CONFIG_DIR` by
   itself, and `AgentsApi.Agent` has no field for a mode or for Claude's
-  config. `setMode` exists because the protocol has it, and goes out only
-  when a caller orders it.
+  config. The editor sends no setting of its own: a setting goes out only
+  when a caller orders it, as `setMode` does, which exists because the
+  protocol has it (`docs/design/README.md`, "The user's Claude settings",
+  amended 2026-12-03). The order that sets a config option is
+  agent-model-control's phase 2; until then nothing sends one.
 - **Across the C boundary** the crate's replies are text that `acp` alone
   defines (`rust/src/event.rs`; one event a line, a kind word and
   tab-separated escaped `name=value` fields), which `Acp/Codec.lean` reads
@@ -171,7 +176,7 @@ no Cargo; after updating the checkout, run it again. The fixture set
   with the model's step, and the contract (`AgentsApiTest/Contract.lean`)
   holds the fake and the crate to the same properties.
 - **Tests**: the crate's session runs on a `LocalPool` its tests step over
-  a scripted transport; the replay of three hand-written fixtures
+  a scripted transport; the replay of the hand-written fixtures
   (`rust/tests/fixtures/`) pins what the client sends and the events it
   produces; a session over the fake runs on the stepped host
   (`AgentsApiTest/Linked/AgentsApi/Session.lean`); and `acp`'s linked test
@@ -224,9 +229,13 @@ service alone: its setup (`Acp.setup`) registers what follows.
   conversation and copy a code block ("Moving around a conversation",
   below). Each but `agent-activate`, `agent-follow-call`,
   `agent-show-output` and those five has an ex name. **No command, job or handler sends
-  `session/set_mode` or a configuration option**: the session keeps the
-  mode the user's Claude settings give it, and the buffer shows the mode
-  the session reports, from `session/new` and each `current_mode_update`.
+  `session/set_mode` or a configuration option by itself**: the session
+  keeps the mode the user's Claude settings give it, and the buffer shows
+  the mode the session reports, from `session/new` and each
+  `current_mode_update`. The conversation keeps the agent's latest list of
+  settings (`Conversation.settings`), from the open and each settings
+  event, replaced whole; nothing shows it yet, and nothing sends a setting
+  unless the user orders it.
 - **One post a batch.** The session job (`agent-session`, registered over
   `AgentsApi.Agent`) opens the session, posts it, and loops on `next`:
   each batch, everything the service held when it was taken, is **one**
@@ -1065,6 +1074,66 @@ first, and to a refused load. No test drives the built editor through a
 restart: the real journal and index are the core's to test, and acp's side
 of the restart is the stepped check above.
 
+### The agent's settings, as kept (agent-model-control phase 1)
+
+What the agent advertises about its settings is kept as `agents-api` data:
+a list of settings (`AgentsApi.Setting`) in the agent's order, each with
+its id, its name, its kind, its current value and the values it offers
+with their names. The protocol's types stay inside the crate
+(`rust/src/filter.rs`, `settings_of`, the one place they become the
+crate's own). `Opened` carries the list from `session/new` or
+`session/load`, and each `config_option_update` is posted as the settings
+event (`Event.settings`) with the whole new list, which replaces the held
+one: a change of model can add, remove or rebuild an option, so an update
+is never merged. The conversation keeps the latest list
+(`Conversation.settings`, in its store). Nothing sends a setting and
+nothing shows one yet: phase 2 adds the order that sets one and the mode
+line that shows them.
+
+- **The kind** comes from the protocol's category: `model` from `model`,
+  `effort` from `thought_level`, `mode` from `mode` (the category, not
+  the session's separate `modes` state, which is kept as before). Every
+  other category (`model_config`, and `speed`, which the SDK reads as an
+  unknown one with its `unstable_speed_config_category` feature off), an
+  unknown one and none are `other`, kept in place in the list, so nothing
+  has to change to show them later.
+- **A select** keeps its current value and its values in the agent's
+  order; a grouped one is flattened in order, its group names dropped. **A
+  boolean** is kept with the value `true` or `false` and no choices. An
+  option of any other type is dropped, having no reading in these terms;
+  the SDK already skips a malformed one. Descriptions and `_meta` are
+  dropped.
+
+**Claude Code's adapter, 0.114.0** (observed on 2026-12-04 in one local
+run through a minimal client, from a fresh temporary directory, with no
+prompt: `initialize`, `session/new`, then `session/set_config_option` of
+each listed model in turn; the rest read in the installed package's
+source, `session-config-options.js`):
+
+- **The options, in order**: `model` (category `model`), `effort`
+  (`thought_level`), `fast`, Fast mode (`speed`), `ultracode`
+  (`model_config`), `mode` (`mode`) and `agent`, the main-thread agent
+  persona (no category). All are selects for a client that does not offer
+  `session.configOptions.boolean`, as ours does not: Fast mode and
+  ultracode are then `off`/`on` selects, and booleans only for a client
+  that offers it. So they become `model`, `effort`, `other`, `other`,
+  `mode` and `other`.
+- **Which are present** depends on the model and the user: `effort` only
+  for a model that supports effort, with that model's levels (`default`
+  first, then from `low` up to `max`); Fast mode and ultracode only for a
+  model that supports them; the agent persona only when the user has
+  configured an agent of their own. A switch to a model without effort
+  support gave a list with no `effort` option, and a switch to a model
+  with fewer levels rebuilt the option without the missing ones.
+- **How a change is told**: a client's own `session/set_config_option` is
+  answered with the whole new list in its response, with no
+  `config_option_update` after it. The adapter sends a
+  `config_option_update`, the whole list, when a setting changes another
+  way: a model switch it makes itself (a `/model` in a prompt), a change
+  of Fast mode's state, the mode a plan's approval sets, and a mode the
+  switched-to model cannot keep, which came as `current_mode_update` and
+  then `config_option_update` before the switch's response.
+
 ### Upgrading the SDK
 
 The SDK is pinned exactly (`agent-client-protocol = "=5.5.1"`, which pins
@@ -1094,6 +1163,13 @@ of the schema for what that recording lacks (a cancel,
   answer (a user's chunk, a reply chunk, a completed tool call and the
   title), which the client posts before `opened`. The spike never ran a
   load, so its shapes are the schema's, not a recording's.
+- **`settings.jsonl`, `settings-load.jsonl` and `no-effort.jsonl`**
+  (agent-model-control phase 1) hold the adapter's settings in the shapes
+  of 0.114.0, with placeholder models: a new session's whole ordered
+  `configOptions` and the `config_option_update` after a switch to another
+  model, its effort rebuilt and Fast mode gone; the same opening as a
+  `session/load`; and an opening on a model without effort, whose list has
+  no effort option ("The agent's settings, as kept").
 - **What they do not catch**: a change in what the adapter sends. They are
   frozen at the adapter's shapes of 0.110.0 and, being hand-written, can be
   wrong where their author misread a shape. A new update kind, a renamed
@@ -1232,11 +1308,14 @@ script; the rest read in the installed package's source):
   subagents all come from the user's Claude settings, unless the client
   passes its own (`CLAUDE_CONFIG_DIR`, `session/set_mode`,
   `session/set_config_option`). The owner decided on 2026-11-23 that the
-  editor uses the host's Claude settings as they are: it sets no session
-  mode (no `session/set_mode`) and passes no Claude config of its own (no
-  `CLAUDE_CONFIG_DIR`, no `session/set_config_option`). A session whose
-  settings resolve permissions itself may never ask; the queue tolerates
-  that ("Permissions").
+  editor uses the host's Claude settings as they are, and amended it on
+  2026-12-03 (agent-model-control): the editor sends no setting of its
+  own, no session mode, no `CLAUDE_CONFIG_DIR`, and no
+  `session/set_config_option` unless the user orders it, exactly as
+  `setMode` goes out only on a caller's order. A session starts on the
+  host's Claude settings unless the user picks something, and a choice is
+  that session's alone. A session whose settings resolve permissions
+  itself may never ask; the queue tolerates that ("Permissions").
 
 ### Remote agents and sandboxes
 
@@ -1464,10 +1543,11 @@ pins that with the mode off no watch is open; the phase is
 - **The line bound** for an agent's stream: decided, sixteen mebibytes,
   and a line past it ends the session ("The ACP client, as built";
   [rust-library.md](rust-library.md), "The bound for ACP").
-- **The user's Claude settings**: decided 2026-11-23, no longer open. The
-  editor uses the host's Claude settings as they are, with no session mode
-  and no config of its own ("The ACP spike", "The user's environment leaks
-  in").
+- **The user's Claude settings**: decided 2026-11-23, amended 2026-12-03
+  (agent-model-control), no longer open. The editor sends no setting of
+  its own: a session starts on the host's Claude settings, and a mode or
+  config option goes out only when the user orders it, for that session
+  alone ("The ACP spike", "The user's environment leaks in").
 - **Non-standard notifications** (`auth/status_update`,
   `_auth/status_update`) carry account details: decided, the client drops
   them before anything formats them ("The ACP client, as built").

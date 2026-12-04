@@ -188,8 +188,10 @@ New agent session
   `addWorktree`, and the session's workspace is that worktree
   (agent-hosting.md, "Sessions and workspaces").
 - **Mode** is passed only when the agent advertised it; the editor still
-  sends no mode of its own by default (the 2026-11-23 decision on the
-  user's Claude settings stands: "agent's default" is the default).
+  sends no mode of its own by default (the decision on the user's Claude
+  settings, as amended 2026-12-03, stands: the editor sends no setting of
+  its own, a setting goes out only when the user orders it, and "agent's
+  default" is the default).
 - **It is built on the start API of rdm:roadmap/agents-for-packages
   phase 2** (a root, a first prompt and, later, an item), so a package's
   dispatch and the launcher start sessions the same way. If that phase
