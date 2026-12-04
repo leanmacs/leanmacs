@@ -6695,8 +6695,9 @@ a labelled value's words and an unset option's placeholder, a switch's
 labels and placeholder never shown, hidden and inactive rows, help lines
 in either layout, and its row count), `commandChecks` (a stay-open
 suffix's menu showing the rows its provider computes from the state the
-command left, rolled back when the command fails, gone when it moves the
-focus, marked stale under a prompt its command left open and recomputed
+command left and its float re-placed when their number of lines changed,
+said and kept open when its command is registered by no package, rolled
+back when the command fails, gone when it moves the focus, marked stale under a prompt its command left open and recomputed
 once that prompt is answered or cancelled, and its values opening next
 after a quit; the help key showing and
 hiding the long descriptions, the float re-placed or redrawn in place,

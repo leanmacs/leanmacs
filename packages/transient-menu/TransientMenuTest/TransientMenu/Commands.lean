@@ -23,8 +23,9 @@ beside the interface's probe and the kit's minibuffer as the contract does
 `contract-transient`, whose switch is `- s`, whose option is `- o` and whose
 suffix `x` runs the probe's recorder, and `C-y` accepts a prompt. The
 failing suffixes run on a probe written here instead (`failingProbe`,
-`failingAfter`): `C-t` opens its transient, whose suffixes name a command
-no package registers, one that gives up and one that throws. The layout
+`failingAfter`): `C-t` opens its transient, whose suffixes, closing or
+stay-open, name a command no package registers, one that gives up and one
+that throws. The layout
 checks run on a probe of two groups written here too (`columnsProbe`,
 `columnsAfter`), its frame resized to a width that holds its columns or
 does not. The provider checks open the probe's provided transient,
@@ -59,7 +60,8 @@ provider that opens with `--switch` set, so a last run, a saved default and
 initial values are all there for one name. The stay-open suffixes' and
 the help key's checks run on a probe written here (`stayProbe`,
 `stayAfter`), `C-t` opening its transient, whose provider titles its group
-with the origin's text and counts its refreshes, and whose stay-open
+with the origin's text, adds a row once the origin has text, so the menu
+grows by a line, and counts its refreshes, and whose stay-open
 suffixes append `a` to the origin, focus it, and append `b` to it and ask a
 prompt, which `C-y` answers and `C-g` cancels; the help key's check where
 no drawn row has a long description runs on the gated probe, and the one
@@ -94,8 +96,8 @@ def throwsName : String :=
 /-- The failing probe's transient: the switch `- s` (`--switch`), and the
 suffixes `x`, which runs the contract probe's recorder, `n`, which names a
 command no package registers, `g`, whose command gives up, `t`, whose
-command throws, and `k` and `j`, stay-open, whose commands give up and
-throw. -/
+command throws, and `k`, `j` and `u`, stay-open, whose commands give up,
+throw and are registered by no package. -/
 def failingTransient : Transient :=
   { name := failingName, title := "Failing"
     groups :=
@@ -110,6 +112,8 @@ def failingTransient : Transient :=
               { key := "k", description := "Gives up, staying", command := givesUpName
                 stayOpen := true },
               { key := "j", description := "Throws, staying", command := throwsName
+                stayOpen := true },
+              { key := "u", description := "Unregistered, staying", command := unregisteredName
                 stayOpen := true }] }] }
 
 /-- The failing probe: a package that defines `failingTransient` and
@@ -180,26 +184,36 @@ def stayTransient : Transient :=
               { key := "x", description := "Record",
                 command := TransientApiTest.recorderName }] }] }
 
-/-- What the stay probe's provider computes for the origin's text `text`:
-`stayTransient` with its group titled `Origin: <text>`, naming its provider
-as `define` registers it. -/
-def stayComputed (text : String) : Transient :=
-  { stayTransient with
-    provider := some stayTestName
-    groups :=
-      stayTransient.groups.modify 0 fun group => { group with title := s!"Origin: {text}" } }
+/-- The row the stay probe's provider adds once the origin has text: a
+suffix `r` that runs the contract probe's recorder and closes. -/
+def stayAddedRow : Suffix :=
+  { key := "r", description := "Record, once the origin has text",
+    command := TransientApiTest.recorderName }
 
-/-- The stay probe's provider: titles its group with the origin's text
-(`stayComputed`); its refresh counts its runs in `stayRefreshStore`. -/
+/-- The stay probe's provider's rows for the origin's text `text`: `t` with
+its group titled `Origin: <text>`, and `stayAddedRow` added to that group
+once `text` is not empty, so the menu grows by a line. -/
+def stayRows (t : Transient) (text : String) : Transient :=
+  { t with
+    groups :=
+      t.groups.modify 0 fun group =>
+        { group with
+          title := s!"Origin: {text}"
+          suffixes := if text.isEmpty then group.suffixes else group.suffixes.push stayAddedRow } }
+
+/-- What the stay probe's provider computes for the origin's text `text`
+(`stayRows`), naming its provider as `define` registers it. -/
+def stayComputed (text : String) : Transient :=
+  { stayRows stayTransient text with provider := some stayTestName }
+
+/-- The stay probe's provider: titles its group with the origin's text and
+adds a row once it has any (`stayRows`); its refresh counts its runs in
+`stayRefreshStore`. -/
 def stayProvider : Provider :=
   { name := "stay-provider"
     compute := fun call t => do
       let text ← call.target.buffer.text.read
-      return {
-          transient :=
-            { t with
-              groups :=
-                t.groups.modify 0 fun group => { group with title := s!"Origin: {text}" } } }
+      return { transient := stayRows t text }
     refresh := fun _ => do
       Workspace.setUnscoped stayRefreshStore
           ((← editorState).workspaces.getUnscoped stayRefreshStore + 1) }
@@ -938,6 +952,17 @@ def commandChecks : List Check :=
                   rememberedIn driver none == rememberedIn opened none
           | _, _, _ => false },
     { name :=
+        "a stay-open suffix naming a command no package registers says the command is no such command, and the menu stays open and focused from the same origin with its keys captured, the values chosen remembered as the name's last run"
+      run :=
+        pure <|
+          let on : Chosen := { arguments := #["--switch"] }
+          match failingAfter "C-t - s u" with
+          | some driver =>
+            driver.loop.state.echo == s!"{unregisteredName}: no such command" &&
+              drawnAs driver failingTransient on &&
+              (rememberedIn driver none).lastRun == #[(failingName, #["--switch"])]
+          | none => false },
+    { name :=
         "a stay-open suffix whose command gives up or throws is rolled back to the open menu as it was, nothing remembered"
       run :=
         pure <|
@@ -972,6 +997,19 @@ def commandChecks : List Check :=
               (rememberedIn twice none).lastRun == #[(stayTestName, #[])] &&
               stayRefreshes twice == 3
           | _, _, _ => false },
+    { name :=
+        "a stay-open suffix whose command changes the rows' number re-places the float at the new height from the same origin, focused, its keys captured"
+      run :=
+        pure <|
+          match stayAfter "C-t", stayAfter "C-t i" with
+          | some opened, some once =>
+            let cols := columnsOf once
+            rowCount (stayComputed "a") {} cols >
+                rowCount (stayComputed "") {} (columnsOf opened) &&
+              anchorsOf once == #[.bottom (rowCount (stayComputed "a") {} cols)] &&
+              anchorsOf once != anchorsOf opened &&
+              drawnAs once (stayComputed "a") {}
+          | _, _ => false },
     { name :=
         "a stay-open suffix whose command moves the focus leaves no menu: no float, no capture, the record holding none, the focus on the origin"
       run :=
