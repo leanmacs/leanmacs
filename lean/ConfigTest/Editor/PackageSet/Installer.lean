@@ -90,6 +90,21 @@ def packageSetInstallerChecks (_ : Unit) : List Check :=
                 names.map (fun name => some s!"{lakefile} already requires {name}") &&
               after == text },
     { name :=
+        "requirePackage reads a package given by a relative directory's own manifest against the config directory, as Lake resolves the path it writes, not against the working directory"
+      run :=
+        IO.FS.withTempDir fun tmp => do
+          let config := tmp / "config"
+          let core := tmp / "lean"
+          IO.FS.createDirAll config
+          IO.FS.createDirAll core
+          package (tmp / "agents-api") []
+          package (tmp / "acp") ["agents-api"]
+          IO.FS.writeFile (config / "lakefile.toml")
+              s!"name = \"config\"\n\n[[require]]\nname = \"agents-api\"\npath = \"{tmp}/agents-api\"\n\n[[require]]\nname = \"editor-core\"\npath = \"{core}\"\n"
+          let answer ← requirePackage config.toString core.toString "acp" "../acp"
+          return said? answer == some s!"{config / "lakefile.toml"} now requires acp from ../acp" &&
+              (← requiredNames config) == some ["acp", "agents-api", "editor-core"] },
+    { name :=
         "requirePackage refuses a lakefile that is not TOML, in one line, and leaves it as it is"
       run :=
         IO.FS.withTempDir fun tmp => do

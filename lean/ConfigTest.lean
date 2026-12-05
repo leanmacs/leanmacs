@@ -110,8 +110,10 @@ show:
   `require-package` mode) on real files in a temporary directory: the
   agents and language-session packages added to a lakefile holding a
   package that requires `agents-api` after that package, each ahead of the
-  API it requires, the core last, a second run changing nothing; and a
-  lakefile that is not TOML refused in one line;
+  API it requires, the core last, a second run changing nothing; a
+  package given by a relative directory, its manifest read against the
+  config directory and not the working directory; and a lakefile that is
+  not TOML refused in one line;
 - `directoryChecks`: the directory as a source of config files (the root, a
   config file by exactly its module name, also on a file system that
   ignores case, the stray files, and a root spelt `Init.lean` rejected as

@@ -16,7 +16,9 @@ decision is the core's, and the script only calls it.
 
 An IO adapter over the real filesystem: it reads `<config>/lakefile.toml`
 with Lake's TOML loader (`Config.Lakefile.Toml.requireEntries`) and the
-package's `<directory>/lake-manifest.json` if there is one. A name already
+package's `<directory>/lake-manifest.json` if there is one, a relative
+directory taken against the config directory, as `:package-install` and
+Lake take it (`Require.ownManifestPath?`). A name already
 required is left as it is and said (`<lakefile> already requires
 <name>`). Otherwise the edited text is written beside the lakefile and
 renamed over it, and said (`<lakefile> now requires <name> from
@@ -46,14 +48,19 @@ def requirePackage (config core name directory : String) : IO (Except String Str
         return .error s!"{lakefile} cannot be read: {oneLine how}"
     if required.any (·.name == name) then
       return .ok s!"{lakefile} already requires {name}"
-    let manifestPath : System.FilePath := s!"{directory}/lake-manifest.json"
+    let require : Require := { name, source := .path directory }
+    -- Read where `:package-install` reads it: a relative directory against
+    -- the config directory, as Lake resolves the path written.
     let manifest ←
-      if ← manifestPath.pathExists then
-        pure (some (← IO.FS.readFile manifestPath))
-      else
+      match require.ownManifestPath? config with
+      | some path =>
+        if ← System.FilePath.pathExists path then
+          pure (some (← IO.FS.readFile path))
+        else
+          pure none
+      | none =>
         pure none
-    match
-      installEdit config (some core) text required { name, source := .path directory } manifest with
+    match installEdit config (some core) text required require manifest with
     | .error why =>
       return .error s!"{lakefile} cannot require {name}: {why}"
     | .ok edited =>

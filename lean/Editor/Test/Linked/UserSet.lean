@@ -477,10 +477,12 @@ def installedConfigLakefile (config set core : System.FilePath)
       { name := "editor-core", source := .path core.toString }]
   for (name, directory) in added do
     let require : PackageSet.Require := { name, source := .path directory.toString }
+    -- Read where `:package-install` reads it (`Require.ownManifestPath?`).
     let manifest ←
-      if placed then
-        textIfAny (directory / "lake-manifest.json")
-      else
+      match placed, require.ownManifestPath? config.toString with
+      | true, some path =>
+        textIfAny path
+      | _, _ =>
         pure none
     match
       PackageSet.installEdit config.toString (some core.toString) text required require
