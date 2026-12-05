@@ -1715,7 +1715,8 @@ def searchCaseRows : List SearchRow :=
 phase 5, from Vim 9.1), as `evilRows` reads them: the searches typed share
 one history, which `<ArrowUp>` recalls from with the text before the bar as
 a prefix and `S-<ArrowUp>`, `<PageUp>` and `C-p` without; a line cancelled
-with `<Escape>` is added, and so is the pattern of `*`. -/
+with `<Escape>` is added, and so are the patterns of `*` and `#`; under an
+operator the line typed and their patterns are added too. -/
 def searchHistoryRows : List (String × String × String) :=
   let text := "|x fab far fob"
   let typed := "/ f a b RET / f a r RET g g"
@@ -1732,7 +1733,13 @@ def searchHistoryRows : List (String × String × String) :=
     ("/ f o b <Escape> / <ArrowUp> RET", text, "x fab far |fob"),
     ("? f o b RET g g / <ArrowUp> RET", text, "x fab far |fob"),
     -- `*` adds its pattern: two steps back is `\<fab\>`, the whole word.
-    ("* / f a b RET g g / <ArrowUp> <ArrowUp> RET", "|fab x fab_y fab", "fab x fab_y |fab")]
+    ("* / f a b RET g g / <ArrowUp> <ArrowUp> RET", "|fab x fab_y fab", "fab x fab_y |fab"),
+    -- Under an operator the line typed, `*`'s pattern and `#`'s are added
+    -- too: two steps back is the operator's search, where `fab` alone would
+    -- stop at `fab_`.
+    ("w d / f a b RET / f o b RET g g / <ArrowUp> <ArrowUp> RET", "|x fob fab fob", "x |fab fob"),
+    ("d * / f a b RET g g / <ArrowUp> <ArrowUp> RET", "x fab_z |fab y fab fab", "x fab_z |fab fab"),
+    ("y # / f a b RET g g / <ArrowUp> <ArrowUp> RET", "x fab_y fab |fab", "x fab_y |fab fab")]
 
 /-- The checks of evil's searches (`Evil/Motions.lean`), on the loop's
 driver over the editor's models, under the Vim scheme that ships with
@@ -1785,17 +1792,25 @@ def evilSearchChecks : List Check :=
         "/ and ? with an offset, and n and N after them, land as Vim 9.1's do: from the match's last character or its start, or a line's start, the offset first taken from the cursor and from outside the text where that runs off it; the empty pattern keeps the offset and // sets its own; a count and ; run each part from where the one before led, a part that fails or an E386 leaving the cursor where it was"
       run := searchRows searchOffsetRows },
     { name :=
-        "/ and ? share one history of the lines typed, as Vim 9.1's: <ArrowUp> and <ArrowDown> recall with the text before the bar as a prefix, S-<ArrowUp>, <PageUp> and C-p without, a line cancelled with <Escape> is added, and * and # add their pattern"
+        "/ and ? share one history of the lines typed, as Vim 9.1's: <ArrowUp> and <ArrowDown> recall with the text before the bar as a prefix, S-<ArrowUp>, <PageUp> and C-p without, a line cancelled with <Escape> is added, and * and # add their pattern, also under an operator"
       run := evilRows searchHistoryRows },
     { name :=
-        "the searches' history holds each line typed once, newest last, with the separator it was typed after, and * and # add their pattern as typed after / and ?; an empty line and n add nothing; a line typed after ? is recalled after / with its separators turned"
+        "the searches' history holds each line typed once, newest last, with the separator it was typed after, and * and # add their pattern as typed after / and ?, under an operator the entry they add alone; an empty line and n add nothing; a line typed after ? is recalled after / with its separators turned"
       run :=
-        let entries (typed : String) : Option (List (String × Option Char)) :=
-          (evilDriver "|x fab far fob").map fun driver =>
+        let entriesIn (text typed : String) : Option (List (String × Option Char)) :=
+          (evilDriver text).map fun driver =>
             ((evilFed driver typed).loop.state.history Prompt.searchHistory).entries.toList.map
               fun entry => (entry.text, entry.separator)
+        let entries := entriesIn "|x fab far fob"
+        -- A whole word `fab` after the cursor and before it, for `*` and `#`
+        -- to reach under an operator.
+        let words := "x fab_z |fab y fab fab"
         pure <|
-          entries "/ f a b RET / f a r RET / f a b RET n / RET" ==
+          entriesIn words "d *" == entriesIn words "*" &&
+            (entriesIn words "*").map (·.map (·.1)) == some ["\\<fab\\>"] &&
+            entriesIn words "y #" == entriesIn words "#" &&
+            (entriesIn words "#").map (·.map (·.1)) == some ["\\<fab\\>"] &&
+            entries "/ f a b RET / f a r RET / f a b RET n / RET" ==
               some [("far", some '/'), ("fab", some '/')] &&
             entries "w * #" == some [("\\<fab\\>", some '/'), ("\\<fab\\>", some '?')] &&
             ((evilDriver "|x q?e").map fun driver =>
