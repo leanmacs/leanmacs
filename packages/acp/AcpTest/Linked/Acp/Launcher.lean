@@ -29,6 +29,13 @@ the check's `test-agent` (`launcherPackage`).
 - **AC3**: `s` starts a session with no prompt and `visit` false, and the
   focused buffer and its cursor's row are as they were before `agent-new`
   opened.
+- **AC1, across projects**: with a workspace of another project also
+  held, `/work/other` (`otherFound`, opened by its marker first), in
+  which a session of `test-agent` was started through the launcher, so
+  that project's agent table holds the latest record, `agent-new` from
+  the main checkout offers neither that workspace's root nor opens on
+  that record's values: it offers the two checkouts and opens on
+  `claude-code` in the origin's own workspace.
 - **AC4**: a name given in the launcher is the session's name in the
   conversation's header and in `agent-list`'s row, also after the agent
   sets a title.
@@ -68,6 +75,26 @@ def launcherFound (directory : System.FilePath) : Option Workspace.Found :=
 /-- The stand-in for the workspace's attach over both checkouts. -/
 def launcherAttach : Package :=
   attachByPackage launcherFound
+
+/-- The root of a checkout of another project, which the cross-project
+check opens beside the two checkouts. -/
+def otherRoot : String :=
+  "/work/other"
+
+/-- The other project's marker, which the cross-project check opens. -/
+def otherMarker : String :=
+  "/work/other/lakefile.lean"
+
+/-- The workspace a directory is in, as `launcherFound` answers, or the
+checkout `/work/other` on `main` of another project, whose common
+directory is its own `.git`. -/
+def otherFound (directory : System.FilePath) : Option Workspace.Found :=
+  (launcherFound directory).orElse fun _ => checkoutFound otherRoot "main" (directory := directory)
+
+/-- The file fake's model of the cross-project check: the stage's
+(`files`) and the other project's checkout holding an empty marker. -/
+def otherFiles : FileModel :=
+  (files.withDirectory otherRoot).withFile otherMarker .empty
 
 /-- The name of the check's command that says the rows of the transient
 open under `transient-api`'s fake with their candidates:
@@ -125,6 +152,15 @@ def withLauncher (context : HostContext) (packages : Array Package)
   withConversation context packages Fake.conversation check (extra :=
     #[TransientApiTest.fake, launcherPackage]) (attach := launcherAttach) (children :=
     launcherChildren)
+
+/-- Runs `check` as `withLauncher` does, with the other project's
+checkout as well (`otherFound`, `otherFiles`) and `test-agent`'s child
+in it. -/
+def withOtherProject (context : HostContext) (packages : Array Package)
+    (check : Session → Fake → Stage.Fakes → IO Bool) : IO Bool :=
+  withConversation context packages Fake.conversation check (extra :=
+    #[TransientApiTest.fake, launcherPackage]) (attach := attachByPackage otherFound) (children :=
+    launcherChildren.push (pausedChild (testAgent.command otherRoot))) (model := otherFiles)
 
 /-- Opens the worktree's marker and then the main checkout's, so both
 workspaces are held and the focused buffer is in the main checkout, and
@@ -193,6 +229,34 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
                 says after
                   "transient: agent-new [a Agent=test-agent, w Where=example@feature, n Name=derived from the title]")
               s!"offered {offered}; before {before}; after {after}" },
+    { name :=
+        "AC1, across projects: agent-new offers no workspace of another project and opens on none of that project's sessions' values"
+      run :=
+        withOtherProject context packages fun session _ _ => do
+          session.ask [.reload]
+          session.ask [.open otherMarker]
+          session.step
+          unless ← openLauncher session do
+            return false
+          pressKeys session "a"
+          pressKeys session "RET"
+          let starts ← startsOf session
+          session.ask [.open worktreeMarker]
+          session.step
+          session.ask [.open opened]
+          session.step
+          unless ← openLauncher session do
+            return false
+          let offered ← launcherOf session
+          let opening ← transientOf session
+          quitTransient session
+          saw
+              (says starts s!"starts: [{otherRoot} test-agent prompt none name none visit true]" &&
+                says offered
+                  "launcher: [a claude-code test-agent, w /work/example-wt /work/example, n]" &&
+                says opening
+                  "transient: agent-new [a Agent=claude-code, w Where=example@main, n Name=derived from the title]")
+              s!"starts {starts}; offered {offered}; opening {opening}" },
     { name :=
         "AC2: RET starts a session in the chosen workspace through AgentsApi.start, with no prompt sent, the cursor at the start of the new conversation's input region and the menu closed"
       run :=

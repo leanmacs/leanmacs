@@ -62,7 +62,7 @@ pump, one pump a process, which only the wired groups use, and runs:
 - the launcher `agent-new` through the same stepped host over
   `transient-api`'s fake (`AcpTest.Linked.launcherChecks`,
   `AcpTest/Linked/Acp/Launcher.lean`): AC1 to AC4 of
-  agent-launcher-and-list phase 1, likewise handed `Acp.packages`;
+  agent-launcher-and-list phase 1, AC1 also across projects, likewise handed `Acp.packages`;
 
 - the load of acp's library through its glue and the core's loader
   (`AcpTest.Linked.acpLoadChecks`, `AcpTest/Linked/Acp/Real/Load.lean`, a

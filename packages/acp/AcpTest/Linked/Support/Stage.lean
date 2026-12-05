@@ -862,17 +862,19 @@ default, the real binding, registers no Markdown grammar, and every parse
 is refused. `check` is handed the session, the fake and the stage's
 fakes. `attach` stands in for the workspace's attach, and `children` are
 the scripts the process fake runs, `agentChild` alone unless a check
-gives others. -/
+gives others, and `model` the file fake's model, `files` unless a check
+gives another. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
     (extra : Array Package := #[]) (markdown : Bool := false)
     (attach : Package := attachPackage (Workspace.Found.ofMarker root))
-    (children : Array Process.StreamScript := #[agentChild]) : IO Bool := do
+    (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files) :
+    IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
         { packages := stagePackages packages extra attach }
-  let model := (state.map files.withDirectory).getD files
+  let model := (state.map model.withDirectory).getD model
   let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])
   let stage ←
     if markdown then
