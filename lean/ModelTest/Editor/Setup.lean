@@ -603,6 +603,28 @@ def setupChecks : List Check :=
             | .ok collected => collected.searchHighlight.isEmpty
             | .error _ => false) },
     { name :=
+        "a setup that sets ignorecase or smartcase twice is refused; once each is collected, and each is off when the setup says nothing"
+      run :=
+        let ignoredTwice : SetupM Unit := do
+          ignoreCase
+          ignoreCase false
+        let smartTwice : SetupM Unit := do
+          smartCase
+          smartCase
+        let once : SetupM Unit := do
+          ignoreCase
+          smartCase false
+        pure
+          (refusal ignoredTwice == some Config.Registrations.ignoreCaseTwice &&
+            refusal smartTwice == some Config.Registrations.smartCaseTwice &&
+            refusal once == none &&
+            (match Config.Registrations.ofSetup once with
+            | .ok collected => collected.ignoreCase == #[true] && collected.smartCase == #[false]
+            | .error _ => false) &&
+            match Config.Registrations.ofSetup (pure ()) with
+            | .ok collected => collected.ignoreCase.isEmpty && collected.smartCase.isEmpty
+            | .error _ => false) },
+    { name :=
         "a setup's themes are collected in the order it defined them, each with its definitions, with the theme it names; a setup that defines and names none has none"
       run :=
         let setup : SetupM Unit := do

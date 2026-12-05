@@ -855,6 +855,22 @@ def reloadChecks : List Check :=
         let told (state : ModelState) : Bool := state.registry.registered.searchHighlight
         pure (!told (reduce []).1 && told loaded && told kept && !told bare) },
     { name :=
+        "an installed reload puts config's ignorecase and smartcase settings in the registry, which tells the loop of them; a rejected reload leaves them, and a config that says nothing turns them off"
+      run :=
+        let both : SetupM Unit := do
+          ignoreCase
+          smartCase
+        let (loaded, _) := reduce [.requested, .finished (accepted ["a"] both)]
+        let (ignoring, _) := reduce [.requested, .finished (accepted ["a"] ignoreCase)]
+        let (kept, _) := reduceFrom loaded [.requested, .finished (rejected "a")]
+        let (bare, _) := reduceFrom kept [.requested, .finished (accepted ["a"] (greets "1"))]
+        let told (state : ModelState) : SearchCase := state.registry.registered.searchCase
+        pure
+          (told (reduce []).1 == {} && told loaded == { ignoreCase := true, smartCase := true } &&
+            told ignoring == { ignoreCase := true } &&
+            told kept == { ignoreCase := true, smartCase := true } &&
+            told bare == {}) },
+    { name :=
         "setting the kill ring's cap in config changes how many entries the ring keeps: a command dispatched under a reload that sets 2 keeps the newest two of three pushes, newest first; a rejected reload keeps the cap, and under a config that sets none it keeps all three"
       run :=
         let (loaded, _) := reduce [.requested, .finished (accepted ["a"] (killRingMax 2))]

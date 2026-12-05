@@ -164,6 +164,13 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
   does not change the direction kept, and keeping it shows its matches
   again after `:nohlsearch` (`Evil/SearchHighlight.lean`). A search that wraps says Vim's warning
   (`wrapWarning`), and one that fails says why (`Vocabulary.To.said`).
+- **A search folds case as the settings say when it runs**
+  (`searchCaseOf`, the core's `Editor/State.lean`, "The search's case"):
+  `ignorecase` and `smartcase` (`Evil/SearchOptions.lean`), and `\c` or
+  `\C` in the pattern over both. `*` and `#` hand back a search
+  `smartcase` does not apply to (`Search.smartCase`), as Vim keeps
+  `no_scs`, so `n`, `N` and an empty pattern after them fold by
+  `ignorecase` alone.
 - **`*` and `#` search from the word's start**, as Vim moves the cursor
   there first, and an operator still takes from the cursor. The word is
   the first of: the keyword under the cursor, the first keyword after it
@@ -740,18 +747,18 @@ def noStringUnderCursor : String :=
 
 /-- Where `search` leads in `text` from `start`, `count` times, each step from
 where the last one led: the start of each match the text port answers
-(`TextId.search`). Every step must find a match: one that finds none, or a
+(`TextId.search`), folding case as `case` says. Every step must find a match: one that finds none, or a
 pattern the syntax refuses, fails where the motion was, `head`, saying why
 (`patternNotFound`, or the syntax's sentence). A step that wraps still
 counts, and the warning is said (`wrapWarning`). It hands `kept` back, to
 be kept as the last search, also when it fails, as Vim keeps the
 pattern. -/
-def searchSteps (text : TextId) (search : Search) (count : Nat) (head start : Nat)
-    (kept : Option Search) : TextM Vocabulary.To := do
+def searchSteps (text : TextId) (search : Search) (case : SearchCase) (count : Nat)
+    (head start : Nat) (kept : Option Search) : TextM Vocabulary.To := do
   let mut reached := start
   let mut wrapped := false
   for _ in [0:count] do
-    match ← text.search search.pattern search.forward reached with
+    match ← text.search search.pattern search.forward reached case with
     | .found found _ wraps =>
       reached := found
       wrapped := wrapped || wraps
@@ -766,22 +773,28 @@ def searchSteps (text : TextId) (search : Search) (count : Nat) (head start : Na
 /-- The motion called `name` to the next match of the pattern its argument
 names, forward when `forward` and back otherwise, `count` times: Vim's `/`
 and `?`. An empty pattern, and none, is the last search's pattern, in this
-motion's direction (Vim's `:help last-pattern`); with no last search it
-fails where it is (`noPreviousPattern`). It hands back the search it made,
-pattern and direction, to be kept as the last search. -/
+motion's direction (Vim's `:help last-pattern`), `smartcase` applying to it
+as it did to the last; with no last search it fails where it is
+(`noPreviousPattern`). It hands back the search it made, pattern and
+direction, to be kept as the last search. -/
 def searchMotion (name : String) (forward : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
     target := fun text origin => do
-      let pattern? :=
+      let typed? :=
         match origin.argument with
         | some typed => if typed.isEmpty then none else some typed
         | none => none
-      let pattern? := pattern? <|> (← editorState).lastSearch.map (·.pattern)
-      let some pattern :=
-        pattern? | return { head := origin.head, failed := true, said := some noPreviousPattern }
-      let search := { pattern, forward }
-      searchSteps text search (origin.count.getD 1) origin.head origin.head (some search) }
+      let last? := (← editorState).lastSearch
+      let search? : Option Search :=
+        match typed?, last? with
+        | some pattern, _ => some { pattern, forward }
+        | none, some last => some { last with forward }
+        | none, none => none
+      let some search :=
+        search? | return { head := origin.head, failed := true, said := some noPreviousPattern }
+      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head origin.head
+          (some search) }
 
 /-- To the next match forward, Vim's `/`. -/
 def searchForward : Vocabulary.Motion :=
@@ -804,7 +817,8 @@ def searchAgain (name : String) (reverse : Bool) : Vocabulary.Motion :=
         (←
             editorState).lastSearch | return { head := origin.head, failed := true, said := some noPreviousPattern }
       let search := { last with forward := last.forward != reverse }
-      searchSteps text search (origin.count.getD 1) origin.head origin.head (some last) }
+      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head origin.head
+          (some last) }
 
 /-- Repeats the last search, Vim's `n`. -/
 def searchNext : Vocabulary.Motion :=
@@ -842,8 +856,8 @@ under the cursor (`starWord`), forward when `forward` and back otherwise,
 as Vim moves the cursor there first, so `*` passes over the word under the
 cursor and `#` finds the occurrence before it; an operator still takes what
 lies from the cursor. It hands back the pattern (`starPattern`) and the
-direction as the last search. With no word it fails where it is
-(`noStringUnderCursor`). -/
+direction as the last search, one `smartcase` does not apply to, as Vim's
+`no_scs`. With no word it fails where it is (`noStringUnderCursor`). -/
 def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
@@ -852,8 +866,9 @@ def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
       let some (start, word) :=
         starWord cells
           origin.head | return { head := origin.head, failed := true, said := some noStringUnderCursor }
-      let search := { pattern := starPattern word, forward }
-      searchSteps text search (origin.count.getD 1) origin.head start (some search) }
+      let search := { pattern := starPattern word, forward, smartCase := false }
+      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head start
+          (some search) }
 
 /-- To the next occurrence of the word under the cursor, Vim's `*`. -/
 def wordSearchForward : Vocabulary.Motion :=

@@ -235,6 +235,10 @@ from the next command.
     search's matches are drawn where no command chose
     (`packages/evil/Evil/SearchHighlight.lean`), a command's choice being
     the state's;
+  - config's `ignorecase` and `smartcase` settings (`searchCase`): how a
+    search folds case where no command chose
+    (`packages/evil/Evil/SearchOptions.lean`), a command's choice being the
+    state's;
   - the workspace settings (`workspaceSettings`, from
     `Loop.Registered.workspaceSettings`: config's workspace roots, the git
     program and config's workspace
@@ -607,6 +611,10 @@ structure Loop.Registered where
   (`searchHighlight`, `Editor/Setup.lean`): what decides while no command
   has chosen (`EditorState.searchMatchesShown`). -/
   searchHighlight : Bool := false
+  /-- Config's `ignorecase` and `smartcase` settings (`ignoreCase`,
+  `smartCase`, `Editor/Setup.lean`): what decides while no command has
+  chosen (`EditorState.searchCase`). -/
+  searchCase : SearchCase := {}
   /-- The workspace roots config declares (`workspace`, `Editor/Setup.lean`),
   which the finder is handed. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -775,6 +783,7 @@ def Loop.Registered.answer (registered : Loop.Registered) (state : EditorState) 
   | .keyBindings view => registered.keyBindings view
   | .autoReload => registered.autoReload
   | .searchHighlight => registered.searchHighlight
+  | .searchCase => registered.searchCase
   | .workspaceSettings => (registered.workspaceSettings, registered.generation)
   | .displayRules => registered.displayRules
   | .shellTimeLimit => registered.shellTimeLimit

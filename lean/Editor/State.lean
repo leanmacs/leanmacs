@@ -666,6 +666,27 @@ Both are whole-editor state set and read on their own, not remembered: a
 command does not put them back or repeat them. They last until the editor
 stops; a reload of config leaves them.
 
+### The search's case
+
+How a search folds case (Vim's `'ignorecase'` and `'smartcase'`) is decided
+by two choices of the state beside config's settings
+(`Loop.Registered.searchCase`), read together with the search by
+`EditorState.searchCase`, which gives the text port's `SearchCase`
+(`Editor/Text.lean`, "Search"):
+
+- **A command's choice of each**, `EditorState.ignoreCase` and
+  `EditorState.smartCase`: `none` until a command chooses
+  (`chooseIgnoreCase`, `chooseSmartCase`), and then config's setting no
+  longer decides, as the search highlight is chosen. With neither, each is
+  off, as Vim 9.1's defaults are.
+- **The search's own leave** (`Search.smartCase`): a search `*` or `#`
+  made does not apply `smartcase`, as Vim keeps `no_scs` with the pattern,
+  and so neither do `n`, `N` and an empty pattern after it.
+
+They are read when a search runs, not when its pattern was typed, so `n`
+after a change of setting uses the new one. Like the search highlight they
+are whole-editor state, not remembered, and last until the editor stops.
+
 ### The last find
 
 The last character find (`Find`, `EditorState.Remembered.lastFind`, read
@@ -2547,6 +2568,9 @@ structure Search where
   pattern : String
   /-- Whether it went forward, as `/` and `*` do. -/
   forward : Bool
+  /-- Whether `smartcase` applies to it: false for a search `*` or `#`
+  made, as Vim's `no_scs` ("The search's case", in the module docs). -/
+  smartCase : Bool := true
   deriving DecidableEq, Repr
 
 /-- A character find, as `;` and `,` repeat it ("The last find", in the
@@ -2686,6 +2710,14 @@ structure EditorState where
   kept search (Vim's `no_hlsearch`; "The search highlight", in the module
   docs). -/
   searchHighlightHidden : Bool := false
+  /-- Whether a command chose `ignorecase` on or off (`chooseIgnoreCase`):
+  `none` until one does, and then config's setting no longer decides ("The
+  search's case", in the module docs). -/
+  ignoreCase : Option Bool := none
+  /-- Whether a command chose `smartcase` on or off (`chooseSmartCase`):
+  `none` until one does, and then config's setting no longer decides ("The
+  search's case", in the module docs). -/
+  smartCase : Option Bool := none
   /-- The file buffers the loop follows for auto-reload, each with its path
   and whether its watch was refused (`Editor/Loop.lean`, "Auto-reload"). -/
   following : Array Following := #[]
@@ -4700,6 +4732,23 @@ config's setting: the command's choice, else `configured`, and not hidden
 ("The search highlight", in the module docs). -/
 def searchMatchesShown (state : EditorState) (configured : Bool) : Bool :=
   state.searchHighlight.getD configured && !state.searchHighlightHidden
+
+/-- `state` with `ignorecase` chosen `on`, deciding over config's setting
+("The search's case", in the module docs). -/
+def chooseIgnoreCase (on : Bool) (state : EditorState) : EditorState :=
+  { state with ignoreCase := some on }
+
+/-- `state` with `smartcase` chosen `on`, deciding over config's setting
+("The search's case", in the module docs). -/
+def chooseSmartCase (on : Bool) (state : EditorState) : EditorState :=
+  { state with smartCase := some on }
+
+/-- How `search` folds case, with `configured` as config's settings ("The
+search's case", in the module docs): each command's choice, else config's
+setting, and `smartcase` only where the search lets it apply. -/
+def searchCase (state : EditorState) (configured : SearchCase) (search : Search) : SearchCase :=
+  { ignoreCase := state.ignoreCase.getD configured.ignoreCase
+    smartCase := search.smartCase && state.smartCase.getD configured.smartCase }
 
 /-- The marker the buffer `id` holds its mark `char` by, if it has that
 mark ("The jump list and marks", in the module docs). -/

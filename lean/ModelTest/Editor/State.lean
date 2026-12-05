@@ -1908,6 +1908,33 @@ def stateChecks : List Check :=
                     start.searchMatchesShown true &&
                   !hidden.searchMatchesShown true },
           { name :=
+              "the search's case: a new state has no choice; chooseIgnoreCase and chooseSmartCase keep what they are handed and change nothing else; searchCase is each choice, else config's setting, and smartcase only for a search it applies to"
+            run :=
+              pure <|
+                let start := EditorState.none
+                let typed : Search := { pattern := "a", forward := true }
+                let starred : Search := { typed with smartCase := false }
+                let all : List SearchCase :=
+                  [{}, { ignoreCase := true }, { smartCase := true },
+                    { ignoreCase := true, smartCase := true }]
+                let choices : List (Option Bool) := [none, some true, some false]
+                start.ignoreCase == none && start.smartCase == none &&
+                  [true, false].all
+                    (fun on =>
+                      start.chooseIgnoreCase on == { start with ignoreCase := some on } &&
+                        start.chooseSmartCase on == { start with smartCase := some on }) &&
+                  choices.all fun ignore =>
+                    choices.all fun smart =>
+                      all.all fun configured =>
+                        let state :=
+                          { start with
+                            ignoreCase := ignore, smartCase := smart }
+                        state.searchCase configured typed ==
+                            { ignoreCase := ignore.getD configured.ignoreCase
+                              smartCase := smart.getD configured.smartCase } &&
+                          state.searchCase configured starred ==
+                            { ignoreCase := ignore.getD configured.ignoreCase } },
+          { name :=
               "a key capture is set on a view of the frame and released; it is refused noSuchWindow for a view that is no window, with the state as it was; captureFor? gives it for its own view only, and none once its float is closed or its window removed"
             run :=
               pure <|

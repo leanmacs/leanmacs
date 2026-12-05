@@ -70,7 +70,7 @@ def evilSearchHighlightChecks : List Check :=
       run :=
         pure <|
           ((highlightFed "|foo foo foo" "# n").map (·.loop.state.lastSearch) ==
-              some (some { pattern := "\\<foo\\>", forward := false })) &&
+              some (some { pattern := "\\<foo\\>", forward := false, smartCase := false })) &&
             (highlightFed "|foo foo foo" "/ f o o RET N").map (·.loop.state.lastSearch) ==
               some (some { pattern := "foo", forward := true }) },
     { name :=

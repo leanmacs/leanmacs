@@ -1253,8 +1253,11 @@ def evilSearchedBy (driver : EvilDriver) (name pattern : String) (count : Nat :=
 /-- One row of the search checks: the text before with the cursor as a bar,
 the keys pressed first, the searches run then by invocation (a motion's
 name, its pattern and a count), the keys pressed after them, and what is
-left: the text with a bar at the cursor, and what the echo area says. -/
+left: the text with a bar at the cursor, and what the echo area says; with
+config's case settings `case`, none by default. -/
 structure SearchRow where
+  /-- Config's case settings (`Loop.Registered.searchCase`). -/
+  case : SearchCase := {}
   /-- The text before, with the cursor as a bar. -/
   before : String
   /-- The keys pressed first. -/
@@ -1272,7 +1275,9 @@ structure SearchRow where
 def searchRows (rows : List SearchRow) : IO Bool := do
   let wrong :=
     rows.filterMap fun row =>
-      match evilDriver row.before with
+      let handed : Loop.Keys Vim.Default.scheme :=
+        { evilHanded with registered := { evilHanded.registered with searchCase := row.case } }
+      match evilDriver row.before handed with
       | none => some s!"no driver for {repr row.before}"
       | some driver =>
         let driver := evilFed driver row.first
@@ -1471,6 +1476,53 @@ def searchOperatorPairs : List (String × String) :=
       if asking.contains motion then some (operator, motion) else none
     | _ => none
 
+/-- The rows of Table C of the vim-search roadmap's phase 5, as moves: how
+`/`, `?`, `n`, `*` and `#` fold case under config's `ignorecase` and
+`smartcase` and a pattern's `\c` and `\C`, each written from Vim 9.1's
+answer on literal patterns. In `x Foo foo FOO` from the start, folding
+lands on `Foo` and keeping case on `foo`. -/
+def searchCaseRows : List SearchRow :=
+  let forward (pattern : String) := ("search-forward", pattern, 0)
+  let text := "|x Foo foo FOO"
+  let folded := "x |Foo foo FOO"
+  let kept := "x Foo |foo FOO"
+  let ic : SearchCase := { ignoreCase := true }
+  let icScs : SearchCase := { ignoreCase := true, smartCase := true }
+  [{ before := text, searches := [forward "foo"], after := kept },
+    -- `\c` anywhere folds, and wins over `\C`.
+    { before := text, searches := [forward "foo\\c"], after := folded },
+    { before := text, searches := [forward "\\cfoo"], after := folded },
+    { before := text, searches := [forward "f\\coo"], after := folded },
+    { before := text, searches := [forward "FOO\\c"], after := folded },
+    { before := text, searches := [forward "\\c\\CFOO"], after := folded },
+    { before := text, searches := [forward "\\C\\cFOO"], after := folded },
+    -- ignorecase folds, unless `\C` keeps case.
+    { case := ic, before := text, searches := [forward "foo"], after := folded },
+    { case := ic, before := text, searches := [forward "foo\\C"], after := kept },
+    { case := ic, before := text, searches := [forward "\\Cfoo"], after := kept },
+    { case := ic, before := text, searches := [forward "FOO"], after := folded },
+    -- smartcase keeps case for a pattern with a capital, and does nothing
+    -- without ignorecase.
+    { case := icScs, before := text, searches := [forward "foo"], after := folded },
+    { case := icScs, before := "x |Foo foo FOO", searches := [forward "FOO"],
+      after := "x Foo foo |FOO" },
+    { case := icScs, before := text, searches := [forward "Foo"], after := folded },
+    { case := icScs, before := text, searches := [forward "fOo\\c"], after := folded },
+    { case := { smartCase := true }, before := text, searches := [forward "fOO"], after := text,
+      echo := Evil.patternNotFound "fOO" },
+    -- By key, through the minibuffer.
+    { case := ic, before := text, keys := "/ f o o RET", after := folded },
+    { case := ic, before := "x Foo foo |FOO", keys := "? f o o RET", after := kept },
+    { case := icScs, before := text, keys := "/ F o o RET n", after := folded,
+      echo := Evil.wrapWarning true },
+    -- * and # fold by ignorecase and leave smartcase aside, as do n and an
+    -- empty pattern after them.
+    { case := icScs, before := "|Foo foo FOO", keys := "*", after := "Foo |foo FOO" },
+    { case := icScs, before := "|Foo foo FOO", keys := "* n", after := "Foo foo |FOO" },
+    { case := icScs, before := "Foo foo |FOO", keys := "#", after := "Foo |foo FOO" },
+    { case := icScs, before := "|Foo foo FOO", keys := "* / RET", after := "Foo foo |FOO" },
+    { before := "|Foo foo Foo", keys := "*", after := "Foo foo |Foo" }]
+
 /-- The checks of evil's searches (`Evil/Motions.lean`), on the loop's
 driver over the editor's models, under the Vim scheme that ships with
 evil's commands, the text model answering the searches of literal
@@ -1516,6 +1568,9 @@ def evilSearchChecks : List Check :=
         "/ and ? (by invocation and by key, through the minibuffer), n, N, * and # move as Vim 9.1 documents for a literal pattern: from before, at and inside a match, cpo-c, across lines, with counts, wrapping with Vim's warning, not found with E486, n with no last search with E35, N keeping the direction, the empty pattern the last one, whole words for * and #, from the word's start, and a visual selection extended"
       run := searchRows searchMoveRows },
     { name :=
+        "/, ?, n, * and # fold case as Vim 9.1 does under ignorecase and smartcase and a pattern's \\c and \\C: \\c anywhere folds and wins over \\C, smartcase keeps case for a capital and does nothing alone, and * and # leave smartcase aside, as n and an empty pattern after them do"
+      run := searchRows searchCaseRows },
+    { name :=
         "an operator over /, ?, n, N, * and # takes the range Vim 9.1 documents: exclusive, from the cursor to where the search leads, also back over a wrap, with the rules for an exclusive motion that ends in column 1, and a search with nowhere to go gives the operator up with E486, E35 or E348"
       run := do
         let rows ← operatorRows searchOperatorRows
@@ -1557,12 +1612,21 @@ def evilSearchChecks : List Check :=
           (evilDriver fixture).map fun driver => (evilFed driver typed).loop.state.lastSearch
         pure
           (last "|foo" "" == some none &&
-            last "|foo foo" "*" == some (some { pattern := "\\<foo\\>", forward := true }) &&
-            last "|foo foo" "#" == some (some { pattern := "\\<foo\\>", forward := false }) &&
-            last "|foo foo" "* N" == some (some { pattern := "\\<foo\\>", forward := true }) &&
-            last "|.* .*" "*" == some (some { pattern := "\\.\\*", forward := true }) &&
-            last "|a.b" "*" == some (some { pattern := "\\<a\\>", forward := true }) &&
-            last "|$^ $^" "*" == some (some { pattern := "\\$\\^", forward := true }) &&
+            last "|foo foo" "*" ==
+              some (some { pattern := "\\<foo\\>", forward := true, smartCase := false }) &&
+            last "|foo foo" "#" ==
+              some (some { pattern := "\\<foo\\>", forward := false, smartCase := false }) &&
+            last "|foo foo" "* N" ==
+              some (some { pattern := "\\<foo\\>", forward := true, smartCase := false }) &&
+            last "|.* .*" "*" ==
+              some (some { pattern := "\\.\\*", forward := true, smartCase := false }) &&
+            last "|a.b" "*" ==
+              some (some { pattern := "\\<a\\>", forward := true, smartCase := false }) &&
+            last "|$^ $^" "*" ==
+              some (some { pattern := "\\$\\^", forward := true, smartCase := false }) &&
+            -- An empty pattern after * keeps smartcase off for it.
+            last "|foo foo" "* / RET" ==
+              some (some { pattern := "\\<foo\\>", forward := true, smartCase := false }) &&
             last "a\n|  \nb" "d *" == some none &&
             -- A failed move keeps its pattern: the motion hands it back.
             last "|abc" "/ z RET" == some (some { pattern := "z", forward := true }) &&

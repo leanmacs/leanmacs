@@ -746,6 +746,12 @@ structure Registry where
   /-- Whether config turns the search highlight on (`searchHighlight`,
   `Editor/Setup.lean`): false when it says nothing. -/
   searchHighlight : Bool := false
+  /-- Whether config turns `ignorecase` on (`ignoreCase`, `Editor/Setup.lean`):
+  false when it says nothing. -/
+  ignoreCase : Bool := false
+  /-- Whether config turns `smartcase` on (`smartCase`, `Editor/Setup.lean`):
+  false when it says nothing. -/
+  smartCase : Bool := false
   /-- The workspace roots config declares (`workspace`, `Editor/Setup.lean`),
   in the order it declared them. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -1493,6 +1499,7 @@ def registered (registry : Registry) : Loop.Registered :=
     exNames := registry.exNames, themeNames := registry.themeNames
     commandNames := registry.names
     autoReload := registry.autoReload, searchHighlight := registry.searchHighlight
+    searchCase := { ignoreCase := registry.ignoreCase, smartCase := registry.smartCase }
     workspaceRoots := registry.workspaceRoots
     workspaceListers := registry.workspaceListers
     generation := registry.generation, displayRules := registry.displayRules
@@ -1589,6 +1596,10 @@ accepted names at most one (`theme`). -/
   autoReload : Array Bool := #[]
   /-- What each `searchHighlight` of the `setup` said, in order. -/
   searchHighlight : Array Bool := #[]
+  /-- What each `ignoreCase` of the `setup` said, in order. -/
+  ignoreCase : Array Bool := #[]
+  /-- What each `smartCase` of the `setup` said, in order. -/
+  smartCase : Array Bool := #[]
   /-- The workspace roots the `setup` declared, in order: a root once at
   most, in a `setup` that is not refused. -/
   workspaceRoots : Array Workspace.ConfigRoot := #[]
@@ -1844,6 +1855,8 @@ def collect : (request : SetupRequest) → Registrations → request.Reply × Re
   | .autoReload on, collected => ((), { collected with autoReload := collected.autoReload.push on })
   | .searchHighlight on, collected =>
     ((), { collected with searchHighlight := collected.searchHighlight.push on })
+  | .ignoreCase on, collected => ((), { collected with ignoreCase := collected.ignoreCase.push on })
+  | .smartCase on, collected => ((), { collected with smartCase := collected.smartCase.push on })
   | .workspace root project, collected =>
     ((), { collected with workspaceRoots := collected.workspaceRoots.push { root, project } })
   | .workspaceLister declared, collected =>
@@ -1902,6 +1915,14 @@ def autoReloadTwice : String :=
 /-- What a `setup` that sets the search highlight twice is refused with. -/
 def searchHighlightTwice : String :=
   "the search highlight is set twice"
+
+/-- What a `setup` that sets `ignorecase` twice is refused with. -/
+def ignoreCaseTwice : String :=
+  "ignorecase is set twice"
+
+/-- What a `setup` that sets `smartcase` twice is refused with. -/
+def smartCaseTwice : String :=
+  "smartcase is set twice"
 
 /-- What a `setup` that declares the workspace root `root` twice is refused
 with. -/
@@ -2045,6 +2066,10 @@ def problem? (collected : Registrations) : Option String := do
     return autoReloadTwice
   if collected.searchHighlight.size > 1 then
     return searchHighlightTwice
+  if collected.ignoreCase.size > 1 then
+    return ignoreCaseTwice
+  if collected.smartCase.size > 1 then
+    return smartCaseTwice
   if let some name := repeated? collected.settings then
     return settingTwice name
   if let some root := repeated? (collected.workspaceRoots.map (Process.trimmed ·.root)) then

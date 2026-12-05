@@ -65,6 +65,9 @@ request of the editor's port (`EditorRequest.registry`,
 - `searchHighlight` is answered config's setting alone, as `autoReload` is:
   a command's choice is state (`EditorState.searchHighlight`,
   `Editor/State.lean`, "The search highlight").
+- `searchCase` is answered config's `ignorecase` and `smartcase` settings
+  alone: a command's choice of each is state (`EditorState.ignoreCase`,
+  `EditorState.smartCase`; `Editor/State.lean`, "The search's case").
 - `workspaceSettings` is answered config's workspace roots and the config
   generation: what the finder is handed. Its settings carry config's
   workspace listers too, which choose what lists a workspace's files
@@ -155,6 +158,9 @@ inductive RegistryRequest where
   /-- Whether config's setting turns the search highlight on. A command's
   choice is the state's (`EditorState.searchHighlight`). -/
   | searchHighlight
+  /-- Config's `ignorecase` and `smartcase` settings. A command's choice of
+  each is the state's (`EditorState.ignoreCase`, `EditorState.smartCase`). -/
+  | searchCase
   /-- What the finder is to be handed, config's roots among it, and the
   config generation; config's workspace listers are among the settings
   too. -/
@@ -219,6 +225,7 @@ abbrev RegistryRequest.Reply : RegistryRequest → Type
   | .keyBindings _ => Array KeyBinding
   | .autoReload => Bool
   | .searchHighlight => Bool
+  | .searchCase => SearchCase
   | .workspaceSettings => Workspace.Settings × Nat
   | .displayRules => Array DisplayRule
   | .shellTimeLimit => Option Nat
@@ -247,6 +254,7 @@ def RegistryRequest.bare : (request : RegistryRequest) → request.Reply
   | .keyBindings _ => #[]
   | .autoReload => false
   | .searchHighlight => false
+  | .searchCase => {}
   | .workspaceSettings => ({}, 0)
   | .displayRules => #[]
   | .shellTimeLimit => none

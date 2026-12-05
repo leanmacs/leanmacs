@@ -650,7 +650,7 @@ for the same reasons. Two things differ, both said in
 - **A package may not set what only config chooses**: `useTheme`,
   `modeLine`, `framePadding`, `keyHintDelay`, `wheelRows`, `layout`,
   `tabBar`, `atPointPlacement`, `atPointDocumentation`, `titleBar`,
-  `autoReload`, `searchHighlight`, `workspace`,
+  `autoReload`, `searchHighlight`, `ignoreCase`, `smartCase`, `workspace`,
   `workspaceLister`, `projectLister`, `displayRule`, `shellTimeLimit`,
   `killRingMax`, `syntaxRefreshDelay`, `defaultIndentUnit`,
   `defaultTabWidth`, `leaderKey`, `localLeaderKey`, `useStyle`,
@@ -783,6 +783,10 @@ inductive SetupRequest where
   /-- Set the search highlight on or off (`Editor/State.lean`, "The search
   highlight"). -/
   | searchHighlight (on : Bool)
+  /-- Set `ignorecase` on or off (`Editor/State.lean`, "The search's case"). -/
+  | ignoreCase (on : Bool)
+  /-- Set `smartcase` on or off (`Editor/State.lean`, "The search's case"). -/
+  | smartCase (on : Bool)
   /-- Declare `root`, an absolute path, a workspace root, of the project
   called `project` when one is given (`Editor/Workspace.lean`). -/
   | workspace (root : System.FilePath) (project : Option String)
@@ -891,6 +895,8 @@ def SetupRequest.Reply : SetupRequest → Type
   | .environmentBase _ => Unit
   | .autoReload _ => Unit
   | .searchHighlight _ => Unit
+  | .ignoreCase _ => Unit
+  | .smartCase _ => Unit
   | .workspace .. => Unit
   | .workspaceLister _ => Unit
   | .displayRule _ => Unit
@@ -1497,6 +1503,24 @@ stops. A second call in one `setup` is refused, as a second auto-reload
 is. -/
 def searchHighlight (on : Bool := true) : SetupM Unit :=
   ExceptT.lift (Program.request (port := setupPort) (.searchHighlight on))
+
+/-- Turns `ignorecase` on, or with `false` off: with it on, a search folds
+case unless its pattern says `\C` (Vim's `'ignorecase'`; `Editor/State.lean`,
+"The search's case"). It is off when config says nothing, as Vim 9.1's is,
+and a command's choice (`ignore-case-mode`, the ex names `ignorecase`,
+`noignorecase` and `ignorecase!`) decides over it until the editor stops. A
+second call in one `setup` is refused, as a second auto-reload is. -/
+def ignoreCase (on : Bool := true) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.ignoreCase on))
+
+/-- Turns `smartcase` on, or with `false` off: with it and `ignorecase` on, a
+pattern with an upper-case letter keeps case (Vim's `'smartcase'`;
+`Editor/State.lean`, "The search's case"). It is off when config says
+nothing, as Vim 9.1's is, and a command's choice (`smart-case-mode`, the ex
+names `smartcase`, `nosmartcase` and `smartcase!`) decides over it until the
+editor stops. A second call in one `setup` is refused. -/
+def smartCase (on : Bool := true) : SetupM Unit :=
+  ExceptT.lift (Program.request (port := setupPort) (.smartCase on))
 
 /-- Sets how long a `:!` or a filter may run before its child is killed and
 the echo area says so, in milliseconds: 30 000 when config says nothing

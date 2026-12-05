@@ -2848,14 +2848,35 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   `'hlsearch'` does. Pinned by `ModelTest.searchDecorationChecks` (the
   drawing) and `EvilTest.evilSearchHighlightChecks` (the commands and
   searches).
-- **A recorded departure: the option's spelling.** Vim sets the option
-  with `:set hlsearch`, `:set nohlsearch` and `:set hlsearch!`; `:set` is
-  not built, so the ex names are `hlsearch` and `hlsearch!`. A plain
-  `nohlsearch` is Vim's `:noh`, so it cannot also turn the option off:
-  `hlsearch!` from on, or `search-highlight-mode` with `false`, does.
-- **Not built**: search offsets (`/foo/e`), search history, `incsearch`,
-  `ignorecase` and `smartcase`; `:set`; and `:s`, `:g` and `gn`, which in
-  Vim also show hidden matches again.
+- **Case** (`:help /\c`, `:help 'ignorecase'`, `:help 'smartcase'`;
+  `lean/Editor/State.lean`, "The search's case";
+  `packages/evil/Evil/SearchOptions.lean`). A search keeps case by
+  default, as Vim 9.1's `noignorecase` does. `\c` anywhere in the pattern
+  folds and `\C` keeps case, `\c` winning when both appear; otherwise
+  `ignorecase` folds, unless `smartcase` is on too and the pattern has an
+  upper-case letter (one after `\`, `\_` or `\%` does not count, as in
+  Vim's `pat_has_uppercase`). `smartcase` alone does nothing. Folding is
+  Unicode simple case folding ([rust-library.md](rust-library.md), "Search,
+  as built"). `*` and `#` fold by `ignorecase` and leave `smartcase` aside,
+  and so do `n`, `N` and an empty pattern after them, as Vim keeps
+  `no_scs` with the pattern. The settings are read when a search runs, so
+  `n` after a change uses the new one, and the matches drawn fold as the
+  search does. Config's `ignoreCase` and `smartCase` set them; a command's
+  choice (`ignore-case-mode`, `smart-case-mode`; the ex names `ignorecase`,
+  `noignorecase`, `ignorecase!`, `smartcase`, `nosmartcase`, `smartcase!`)
+  decides over config until the editor stops. Pinned by `searchCaseRows`
+  in `EvilTest.evilSearchChecks`, `EvilTest.evilSearchOptionsChecks` and
+  `ModelTest.searchDecorationChecks`.
+- **A recorded departure: the options' spelling.** Vim sets the options
+  with `:set hlsearch`, `:set nohlsearch`, `:set hlsearch!`, `:set ic` and
+  the like; `:set` is not built, so the ex names are `hlsearch`,
+  `hlsearch!`, `ignorecase`, `noignorecase`, `ignorecase!`, `smartcase`,
+  `nosmartcase` and `smartcase!`, with no short names (`ic`, `scs`). A
+  plain `nohlsearch` is Vim's `:noh`, so it cannot also turn the option
+  off: `hlsearch!` from on, or `search-highlight-mode` with `false`, does.
+- **Not built**: search offsets (`/foo/e`), search history, `incsearch`;
+  `:set`; and `:s`, `:g` and `gn`, which in Vim also show hidden matches
+  again.
 
 **The character finds** (`:help f`, `:help t`, `:help ;`):
 

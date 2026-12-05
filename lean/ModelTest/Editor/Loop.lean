@@ -6411,9 +6411,13 @@ and `longMatchPattern`. `ask`
 (`C-s a`) opens a prompt, so the next keys type in the minibuffer's
 view. `C-s h` hides the matches (`hideSearchHighlight`, as `:nohlsearch`
 does), and `C-s o` and `C-s n` choose the search highlight on and off
-(`chooseSearchHighlight`). With `configured`, config's setting turns the
-highlight on (`Loop.Registered.searchHighlight`). -/
-def decorationKeys (configured : Bool := false) : Loop.Keys TestScheme.scheme :=
+(`chooseSearchHighlight`). `C-s u` searches for `Foo` and `C-s c` for
+`Foo` with smartcase left aside, as a scheme's `*` keeps it. With
+`configured`, config's setting turns the highlight on
+(`Loop.Registered.searchHighlight`), and `case` is config's case settings
+(`Loop.Registered.searchCase`). -/
+def decorationKeys (configured : Bool := false) (case : SearchCase := {}) :
+    Loop.Keys TestScheme.scheme :=
   let search (pattern : String) : Invocation := { command := "search", arguments := [.str pattern] }
   let keys :=
     dispatchKeys
@@ -6422,7 +6426,8 @@ def decorationKeys (configured : Bool := false) : Loop.Keys TestScheme.scheme :=
           ("C-s x", search "xyz"), ("C-s r", search "\\("), ("C-s m", search "foo\\nbar"),
           ("C-s q", search "bar\\nbaz\\nqux"), ("C-s l", search (longMatchPattern)),
           ("C-s a", invoke "ask"), ("C-s h", invoke "hide"), ("C-s o", invoke "highlightOn"),
-          ("C-s n", invoke "highlightOff")])
+          ("C-s n", invoke "highlightOff"), ("C-s u", search "Foo"),
+          ("C-s c", { command := "starred", arguments := [.str "Foo"] })])
       (editingDispatched ++
         [("search", fun call => do
             if let [.str pattern] := call.arguments then
@@ -6439,15 +6444,22 @@ def decorationKeys (configured : Bool := false) : Loop.Keys TestScheme.scheme :=
             return none),
           ("highlightOff", fun _ => do
             chooseSearchHighlight false
+            return none),
+          ("starred", fun call => do
+            if let [.str pattern] := call.arguments then
+              setLastSearch { pattern, forward := true, smartCase := false }
             return none)])
-  { keys with registered := { keys.registered with searchHighlight := configured } }
+  { keys with
+    registered :=
+      { keys.registered with
+        searchHighlight := configured, searchCase := case } }
 
 /-- A driver of the decoration checks over the state `start` makes, by
 default `decorationState` of `contents`, each step handed
-`decorationKeys configured`. -/
+`decorationKeys configured case`. -/
 def decorationDriver (contents : String) (start : Option (TextM EditorState) := none)
-    (configured : Bool := false) : Option TestDriver :=
-  (Loop.Driver.over (decorationKeys configured) (fun _ => none)
+    (configured : Bool := false) (case : SearchCase := {}) : Option TestDriver :=
+  (Loop.Driver.over (decorationKeys configured case) (fun _ => none)
       (start.getD (decorationState contents)) editorModel).toOption
 
 /-- The matches of `needle` in `contents`, found by hand, row by row: from
@@ -6672,6 +6684,20 @@ def searchDecorationChecks : List Check :=
                 decorationsWrong again decoratedText "foo" == none &&
                 decorationsWrong other decoratedText "foo" == none
             | _, _, _, _ => false },
+    { name :=
+        "the matches fold case as the search does: with ignorecase foo draws Foo, foo and FOO, and without only foo; with smartcase too Foo draws only Foo, and a search smartcase is left aside for draws all three"
+      run :=
+        let text := "Foo foo FOO\n"
+        let drawn (case : SearchCase) (typed : String) : Option (List (Nat × Nat)) :=
+          (decorationDriver text (case := case)).bind fun driver =>
+            (decorationsOfScene (keysFed driver typed)).map fun found =>
+              found.toList.map fun decoration => (decoration.start, decoration.stop)
+        let icScs : SearchCase := { ignoreCase := true, smartCase := true }
+        pure
+          (drawn { ignoreCase := true } "C-s f" == some [(0, 3), (4, 7), (8, 11)] &&
+            drawn {} "C-s f" == some [(4, 7)] &&
+            drawn icScs "C-s u" == some [(0, 3)] &&
+            drawn icScs "C-s c" == some [(0, 3), (4, 7), (8, 11)]) },
     { name :=
         "choosing the search highlight shows the matches again, though they were hidden while it was off"
       run :=

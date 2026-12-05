@@ -14,6 +14,7 @@ import Evil.Repeat
 import Evil.Replace
 import Evil.Scroll
 import Evil.SearchHighlight
+import Evil.SearchOptions
 import Evil.TreeObjects
 import Evil.Undo
 import Evil.Vim
@@ -68,6 +69,8 @@ when config fails to load, and a reload does not replace them.
   | `pointer-set-cursor` (`Evil.pointerSetCursorName`) | `Evil.pointerSetCursor`: a click, which focuses the window under the pointer and rests its cursor at the position under it by the call's report (`Evil/Pointer.lean`) |
   | `search-highlight-mode` (`Evil.searchHighlightModeName`) | `Evil.searchHighlightModeCommand`: Vim's `'hlsearch'`, the search highlight chosen on or off by a leading bool argument, or toggled with none (`Evil/SearchHighlight.lean`) |
   | `hide-search-highlight` (`Evil.hideSearchHighlightName`) | `Evil.hideSearchHighlightCommand`: Vim's `:nohlsearch`, the last search's matches hidden until the next kept search |
+  | `ignore-case-mode` (`Evil.ignoreCaseModeName`) | `Evil.ignoreCaseModeCommand`: Vim's `'ignorecase'`, chosen on or off by a leading bool argument, or toggled with none (`Evil/SearchOptions.lean`) |
+  | `smart-case-mode` (`Evil.smartCaseModeName`) | `Evil.smartCaseModeCommand`: Vim's `'smartcase'`, the same way |
   | `wheel-scroll-down`, `wheel-scroll-up` (`Evil.wheelScrollDownName`, `Evil.wheelScrollUpName`) | `Evil.wheelScroll`, down and up: the view under the pointer by the rows the wheel turned (`Call.wheelRows`), its cursor pulled inside the scroll margin only where the scroll left it outside (`Evil/Scroll.lean`, "Scrolling by the wheel") |
 
   The seven of the second and third rows enter a state only when a key
@@ -80,7 +83,10 @@ when config fails to load, and a reload does not replace them.
   `nohlse`, `nohlsea`, `nohlsear`, `nohlsearc` and `nohlsearch` to
   `hide-search-highlight` (`hideSearchHighlightExNames`), `hlsearch` to
   `search-highlight-mode` with `true`, and `hlsearch!` to it with no
-  argument, which toggles.
+  argument, which toggles; `ignorecase` and `noignorecase` to
+  `ignore-case-mode` with `true` and `false`, and `ignorecase!` to it with
+  none; `smartcase`, `nosmartcase` and `smartcase!` to `smart-case-mode`
+  the same way.
 
 Four of the names are the interface package `evil-api`'s
 (`packages/evil-api/EvilApi.lean`), which declares what another package
@@ -192,7 +198,15 @@ def package : Package :=
       for name in hideSearchHighlightExNames do
         Editor.exCommand name hideSearchHighlightName
       Editor.exCommand "hlsearch" searchHighlightModeName (arguments := [.bool true])
-      Editor.exCommand "hlsearch!" searchHighlightModeName }
+      Editor.exCommand "hlsearch!" searchHighlightModeName
+      commandWith ignoreCaseModeName ignoreCaseModeCommand
+      commandWith smartCaseModeName smartCaseModeCommand
+      Editor.exCommand "ignorecase" ignoreCaseModeName (arguments := [.bool true])
+      Editor.exCommand "noignorecase" ignoreCaseModeName (arguments := [.bool false])
+      Editor.exCommand "ignorecase!" ignoreCaseModeName
+      Editor.exCommand "smartcase" smartCaseModeName (arguments := [.bool true])
+      Editor.exCommand "nosmartcase" smartCaseModeName (arguments := [.bool false])
+      Editor.exCommand "smartcase!" smartCaseModeName }
 
 /-- The input scheme evil supplies: the Vim scheme over its default states
 and bindings ("The scheme", in the module docs). -/

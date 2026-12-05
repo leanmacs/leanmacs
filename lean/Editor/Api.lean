@@ -624,6 +624,10 @@ by `EvilTest.evilSearchChecks`. `chooseSearchHighlight` and
 `hideSearchHighlight` set whether those matches are drawn
 (`Editor/State.lean`, "The search highlight"); pinned through evil's
 `:hlsearch` and `:nohlsearch` by `EvilTest.evilSearchHighlightChecks`.
+`chooseIgnoreCase` and `chooseSmartCase` set how a search folds case, and
+`searchCaseOf` reads it for a search (`Editor/State.lean`, "The search's
+case"); pinned through evil's `:ignorecase` and `:smartcase` by
+`EvilTest.evilSearchOptionsChecks`.
 
 ## Ex bindings
 
@@ -1123,6 +1127,22 @@ def chooseSearchHighlight (on : Bool) : EditorM Unit :=
 never refused. -/
 def hideSearchHighlight : EditorM Unit :=
   EditorState.ask .hideSearchHighlight
+
+/-- Chooses `ignorecase` `on` or off, over config's setting
+(`Editor/State.lean`, "The search's case"). It is never refused. -/
+def chooseIgnoreCase (on : Bool) : EditorM Unit :=
+  EditorState.ask (.chooseIgnoreCase on)
+
+/-- Chooses `smartcase` `on` or off, over config's setting
+(`Editor/State.lean`, "The search's case"). It is never refused. -/
+def chooseSmartCase (on : Bool) : EditorM Unit :=
+  EditorState.ask (.chooseSmartCase on)
+
+/-- How `search` folds case now: the state's choices over config's settings,
+asked of the registry (`EditorState.searchCase`; `Editor/State.lean`, "The
+search's case"). -/
+def searchCaseOf (search : Search) : EditorM SearchCase := do
+  return (← editorState).searchCase (← RegistryRequest.ask .searchCase) search
 
 /-- Has the window of `view` keep `jumps` as its jump list and
 previous-context mark (`Editor/State.lean`, "The jump list and marks"). It

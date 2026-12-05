@@ -9,7 +9,10 @@ registers, the marks, the jumps, undo and redo, dot repeat, the scroll
 commands, the Edit menu's clipboard commands, and the search highlight's
 (`search-highlight-mode` and `hide-search-highlight`, Vim's `'hlsearch'`
 and `:nohlsearch`, bound to the ex names `hlsearch`, `hlsearch!` and `noh`
-… `nohlsearch`).
+… `nohlsearch`) and the search's case (`ignore-case-mode` and
+`smart-case-mode`, Vim's `'ignorecase'` and `'smartcase'`, bound to the ex
+names `ignorecase`, `noignorecase`, `ignorecase!`, `smartcase`,
+`nosmartcase` and `smartcase!`).
 
 It supplies the editor's input scheme. Its lakefile declares the keyword
 `editor-input-scheme`, so the package-set build hands

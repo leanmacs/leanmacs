@@ -1499,7 +1499,9 @@ as built").
   choice, else config's `searchHighlight`
   (`Loop.Registered.searchHighlight`), else off, as Vim 9.1's default
   `nohlsearch` is; and not hidden by `:nohlsearch` since the last kept
-  search (`Editor/State.lean`, "The search highlight").
+  search (`Editor/State.lean`, "The search highlight"). They fold case as
+  the search does (`EditorState.searchCase`, with config's settings
+  `Loop.Registered.searchCase`; "The search's case").
 - **It is read after the follow** (step 3 of "After each event"), so the
   anchor is where the scene shows it from: `/` that moves the cursor off
   the view draws the matches round where it went.
@@ -2383,14 +2385,15 @@ layers' spans carried to the revision its snapshot shows
 (`Layer.spansOf`), then what is not examined of its tracked excerpts
 (`ExcerptView.unexaminedOf`), then, when there is a last search and its
 matches are shown (`EditorState.searchMatchesShown`, with `configured` as
-config's setting), each match of its pattern there that is not empty, in
-`searchMatchFace`, in order, clipped to the range (a match may span rows,
+config's setting), each match of its pattern there that is not empty,
+folding case as the search does (`EditorState.searchCase`, with `case` as
+config's settings), in `searchMatchFace`, in order, clipped to the range (a match may span rows,
 and one that starts above the range's first row is not drawn, as in Vim
 9.1's `hlsearch`), then the preview of a session at point in its
 buffer (`atPointPreviewOf`). A pattern the syntax refuses draws no match,
 and a text that refuses draws nothing. -/
-def decorationsOf (state : EditorState) (view : View) (configured : Bool := false) :
-    TextM (Array Decoration) := do
+def decorationsOf (state : EditorState) (view : View) (configured : Bool := false)
+    (case : SearchCase := {}) : TextM (Array Decoration) := do
   if state.prompt.map (·.view) == some view.id then
     return #[]
   let some target := state.target? view.id | return #[]
@@ -2419,7 +2422,7 @@ def decorationsOf (state : EditorState) (view : View) (configured : Bool := fals
       | none =>
         pure #[]
       | some search =>
-        match ← snapshot.matches search.pattern start stop with
+        match ← snapshot.matches search.pattern start stop (state.searchCase case search) with
         | .ranges all =>
           -- A match may run past the range's stop, across rows: clipped
           -- to it, as every other span is; an empty one is dropped.
@@ -2469,12 +2472,13 @@ def indentsOf (state : EditorState) (view : View) : TextM (Array WrapIndent) := 
 /-- `views` with their decorations (`decorationsOf`), their gutter marks
 (`marksOf`), their align-to stops (`stopsOf`) and their wrap indents
 (`indentsOf`), each read with its scroll anchor where the follow left it;
-`configured` is config's search highlight setting. -/
-def decorated (state : EditorState) (views : Array View) (configured : Bool := false) :
-    TextM (Array View) :=
+`configured` is config's search highlight setting and `case` its case
+settings. -/
+def decorated (state : EditorState) (views : Array View) (configured : Bool := false)
+    (case : SearchCase := {}) : TextM (Array View) :=
   views.mapM fun view =>
     return { view with
-        decorations := ← decorationsOf state view configured, marks := ← marksOf state view
+        decorations := ← decorationsOf state view configured case, marks := ← marksOf state view
         stops := ← stopsOf state view, indents := ← indentsOf state view }
 
 /-- The face the dividers between tiled windows are drawn in, Emacs's
@@ -3365,7 +3369,7 @@ def publish (loop : Loop scheme) (modeLine : ModeLine := ModeLine.standard) (pad
   -- left them: its list's float is placed there.
   let atPointAnchor ← atPointSpot placed views
   -- The matches are read from where each anchor now is.
-  let views ← decorated placed views registered.searchHighlight
+  let views ← decorated placed views registered.searchHighlight registered.searchCase
   -- What was viewed of tracked excerpts, once the decorations have read
   -- what was not examined: the last scene's time on screen is credited to
   -- what it showed, and what this scene's rows show is marked.

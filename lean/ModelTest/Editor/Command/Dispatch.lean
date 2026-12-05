@@ -766,7 +766,20 @@ def dispatchRegistryChecks : List Check :=
           match (program.runModel editorModel).1 with
           | .ok (.finished answer, _) => some answer
           | _ => none
-        pure (asks true == some true && asks false == some false) }]
+        pure (asks true == some true && asks false == some false) },
+    { name :=
+        "config's ignorecase and smartcase settings, asked of a dispatched command, are the registered settings"
+      run :=
+        let asks (config : SearchCase) : Option SearchCase :=
+          let program : EditorM (Guarded SearchCase × EditorState) :=
+            (RegistryRequest.ask .searchCase).dispatched { searchCase := config } EditorState.none
+          match (program.runModel editorModel).1 with
+          | .ok (.finished answer, _) => some answer
+          | _ => none
+        pure
+          ([{}, { ignoreCase := true }, { smartCase := true },
+                { ignoreCase := true, smartCase := true }].all
+            fun (config : SearchCase) => asks config == some config) }]
 
 /-- The checks of what an edit request reaches (`TextRequest.reach?`,
 `Editor/Command/Dispatch.lean`, "Read-only buffers and excerpt sources"),
