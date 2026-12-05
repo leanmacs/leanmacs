@@ -66,6 +66,11 @@ structure Running where
   commands edit the lakefile as it was read
   (the package `package-set`, `packages/package-set/`). -/
   facts : Facts := {}
+  /-- How many reloads have read the package set (`facts`), set again with
+  it: one more for each, whether it read the same text or not. What tells
+  a package command that a reload has read the lakefile since it last
+  looked, when the text alone cannot (`package-set`'s pending installs). -/
+  reads : Nat := 0
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- The record `<name>.<kind>` of the executable at `appPath`: beside it;

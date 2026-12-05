@@ -23,7 +23,8 @@ the core, and moved here with their sentences as they were.
   job, placed ahead of the require its own manifest shares, a git
   package's revision fetched into its scratch directory and the directory
   removed, two installs of different packages started back to back both
-  taking effect, git missing and a failed fetch said with nothing written, a
+  taking effect, a chain ended by a reload so a package put back out is
+  not brought back by the next install, git missing and a failed fetch said with nothing written, a
   Reservoir package edited at once, and a refusal said before anything is
   fetched; `:package-update` with no rev repairing a lakefile without the
   core's require at its root first, through the edit job, and starting the

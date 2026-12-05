@@ -1639,16 +1639,22 @@ def reduce (collaborators : Collaborators β σ scheme) (running : Running β σ
 
 /-- Sets what the last reload read of the package set
 (`Config.State.packageSet`) in the editor state (`PackageSet.Running.facts`),
+with the count of reloads that read it (`PackageSet.Running.reads`),
 when there is a frame: the frame takes it as it is made (`framed`). -/
 def withFacts (running : Running β σ scheme) : Running β σ scheme :=
   match running.frame with
   | some frame =>
     let facts := running.config.packageSet.facts
+    let reads := running.config.packageSet.reads
     { running with
       frame :=
         some
           { frame with
-            state := { frame.state with packageSet := { frame.state.packageSet with facts } } } }
+            state :=
+              { frame.state with
+                packageSet :=
+                  { frame.state.packageSet with
+                    facts, reads } } } }
   | none => running
 
 /-- Takes the finished reload job's outcome and feeds it to the reducer. This

@@ -897,8 +897,10 @@ globs = ["Config.+"]
   commands run on the system's git by contract-test's `fetchChecks`, in
   the package's job `package-install`, under a key of the package's name,
   so installs of different packages run side by side and each takes
-  effect; one made before a reload has read the text the previous wrote is
-  made against that text, `installedRequires` giving its requires). A
+  effect; one made before any reload since the previous (counted by
+  `PackageSet.Running.reads`, which the reload reducer bumps) is made
+  against the text the previous wrote, `installedRequires` giving its
+  requires, and any reload ends that chain). A
   Reservoir package keeps the last place: its URL is Reservoir's to
   choose, and only Lake resolves it.
   `mise run install` makes the same edit through the installed editor's

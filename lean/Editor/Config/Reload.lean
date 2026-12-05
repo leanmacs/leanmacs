@@ -604,10 +604,13 @@ def ask (state : State β σ) : State β σ × Array (Effect β σ) :=
 
 /-- The state once a reload that read `facts` of the package set has
 finished, and what to do about the set ("A reload decides about the
-package set", in the module docs): `PackageSet.decide` over what the running
+package set", in the module docs), `facts` kept with one more read counted
+(`PackageSet.Running.reads`): `PackageSet.decide` over what the running
 editor knows, now with `facts`, and whether a build is in flight. -/
 def packagesAfter (state : State β σ) (facts : PackageSet.Facts) : State β σ × Array (Effect β σ) :=
-  let packageSet := { state.packageSet with facts }
+  let packageSet :=
+    { state.packageSet with
+      facts, reads := state.packageSet.reads + 1 }
   let state := { state with packageSet }
   match PackageSet.decide packageSet facts state.packageBuilding with
   | .nothing => (state, #[])

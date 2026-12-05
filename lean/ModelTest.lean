@@ -1260,7 +1260,8 @@ The config session's decisions are tested here too, with no elaborator:
   editor's starts one build after its report and keeps what it read; none
   while a build is in flight, whoever started it, and one again once it
   ended; none for a reload that matches; and what it has to say instead
-  (no `lake`) is said once. An install puts config's grammar declarations
+  (no `lake`) is said once. Each finished reload counts one more read of
+  the package set, the same facts or not. An install puts config's grammar declarations
   in the registry, which tells the loop of them beside the languages that
   name them, and starts their registration for the new generation after
   cancelling config's jobs and before its report; an install that

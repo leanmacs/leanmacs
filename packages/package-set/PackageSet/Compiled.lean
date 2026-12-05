@@ -42,10 +42,14 @@ editor without this package builds no changed lakefile.
   the first, whose leftover scratch directory the second's removal before
   its fetch takes away. An install's edit is made against the lakefile as
   the last reload read it, or, when installs since have written it and no
-  reload has read it yet, against the last text they wrote, with the
-  requires that text has (`installBase`, over `pendingStore`, an unscoped
-  value; `installedRequires`). So its text holds every install of that
-  chain, and its edit job accepts the file holding the reload's text or
+  reload has read the package set since the first of them
+  (`PackageSet.Running.reads`, a count of the reloads, for the text alone
+  cannot tell a lakefile put back as it was and read again from one never
+  read), against the last text they wrote, with the requires that text has
+  (`installBase`, over `pendingStore`, an unscoped value;
+  `installedRequires`). Any reload ends the chain, so a package the user
+  took out again is never brought back by the next install. So its text
+  holds every install of that chain, and its edit job accepts the file holding the reload's text or
   any text the chain wrote; it cancels a chained edit not yet written,
   whose package it holds, and its line names every package of the chain:
   `package-install: added <a>, <b>; reloading`. An edit job is not
@@ -239,11 +243,18 @@ def installKey (name : String) : String :=
 
 /-- The installs made since the reload last read the lakefile ("The
 `package-set` package", in the module docs): the text the reload had read
-when the first was made (`base`), each text the installs wrote, in order,
-the requires of the last, and the packages they added. -/
+when the first was made (`base`) and how many reloads had read the package
+set then (`reads`), each text the installs wrote, in order, the requires of
+the last, and the packages they added. -/
 structure Pending where
   /-- The lakefile's text as the reload read it before the first. -/
   base : String
+  /-- How many reloads had read the package set when the first was made
+  (`PackageSet.Running.reads`): the chain is live only while no reload has
+  read since, for the text alone cannot tell a reload that read the
+  chain's text and then the lakefile put back as it was from one that read
+  nothing. -/
+  reads : Nat
   /-- Each text the installs wrote, in order. -/
   written : Array String
   /-- The requires of the last text written, as Lake's loader reads them
@@ -283,26 +294,27 @@ def pendingStore : Store (Option Pending) :=
       | none => .null
       | some pending =>
         .record
-          [("base", .str pending.base), ("written", .list (pending.written.toList.map .str)),
+          [("base", .str pending.base), ("reads", .nat pending.reads),
+            ("written", .list (pending.written.toList.map .str)),
             ("required", .list (pending.required.toList.map requireValue)),
             ("added", .list (pending.added.toList.map .str))]
     decode := fun
       | .null => some none
       |
       .record
-          [("base", .str base), ("written", written), ("required", .list required),
-            ("added", added)] =>
+          [("base", .str base), ("reads", .nat reads), ("written", written),
+            ("required", .list required), ("added", added)] =>
         do
         let written ← textsOf? written
         let added ← textsOf? added
         let required ← required.toArray.mapM ofRequireValue?
-        return some { base, written, required, added }
+        return some { base, reads, written, required, added }
       | _ => none }
 
 /-- What the next install is made against, given the lakefile `text` and
 requires `required` the last reload read: the last text the pending installs
-wrote and its requires, while the reload has not read anything since the
-first was made; else the reload's. With them, the texts an edit made
+wrote and its requires, while no reload has read the package set since the
+first was made (`Pending.reads`); else the reload's, the chain over. With them, the texts an edit made
 against them accepts in the file (the reload's and each written since, all
 of whose installs the new text holds), and the packages added so far. -/
 def installBase (text : String) (required : Array Require) :
@@ -311,7 +323,7 @@ def installBase (text : String) (required : Array Require) :
   | some pending =>
     match pending.written.back? with
     | some last =>
-      if pending.base == text then
+      if pending.reads == (← editorState).packageSet.reads && pending.base == text then
         return (last, pending.required, #[pending.base] ++ pending.written, pending.added)
       else
         return (text, required, #[text], #[])
@@ -335,7 +347,8 @@ def installed (require : Require) (manifest : Option String) : EditorM Unit := d
     let added := added.push require.name
     Workspace.setUnscoped pendingStore
         (some
-          { base := accepted[0]!, written := accepted.extract 1 accepted.size |>.push edited
+          { base := accepted[0]!, reads := packageSet.reads,
+            written := accepted.extract 1 accepted.size |>.push edited
             required := installedRequires core required require manifest, added })
     writeEdit installName accepted[0]! edited
         s!"{installName}: added {", ".intercalate added.toList}" (accepted.extract 1 accepted.size)

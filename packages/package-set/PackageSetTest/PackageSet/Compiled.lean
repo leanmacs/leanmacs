@@ -94,6 +94,19 @@ def shown : Array Process.Script :=
   ((gitManifestCommands "/c" dispatcher).getD #[]).extract 2 3 |>.map
     (Test.PackageSet.replied · 0 pinsG)
 
+/-- `driver` once a reload has read `facts` of the package set, as the host
+sets them (`PackageSet.Running.facts`, `reads`). -/
+def reloaded (driver : TestDriver) (facts : Facts) : TestDriver :=
+  let running := driver.loop.state.packageSet
+  { driver with
+    loop :=
+      { driver.loop with
+        state :=
+          { driver.loop.state with
+            packageSet :=
+              { running with
+                facts, reads := running.reads + 1 } } } }
+
 /-- Two answers of the install's parse are equal when both are the same
 require or the same refusal. -/
 instance : BEq (Except String Require) where
@@ -322,6 +335,27 @@ def packageSetCommandChecks : List Check :=
               expected.isSome &&
               bytesAt both "/c/lakefile.toml.leanmacs-edit" == expected &&
               both.loop.state.echo == s!"{installName}: added d, hello; reloading")
+        | none => pure false },
+    { name :=
+        "an install's chain ends once a reload has read what it wrote: installed, read, the lakefile put back as it was and read again, the next install is made against that text alone, and neither brings back the package nor names it"
+      run :=
+        let (facts, text, required) := sharing
+        let cat := replied (rootCommand "/bin/cat" #["/h/lake-manifest.json"]) 0 pinsG
+        let x : Require := { name := "x", source := .path "/x" }
+        let afterHello :=
+          (installEdit "/c" (some coreDirectory) text required hello (some pinsG)).toOption.getD ""
+        let withHello := installedRequires coreDirectory required hello (some pinsG)
+        let expected :=
+          (installEdit "/c" (some coreDirectory) text required x none).toOption.map (·.toUTF8)
+        match commandDriver (runningWith facts) (#[cat] ++ writes text) with
+        | some driver =>
+          let first := drained (invoked driver installName [.str "hello /h"])
+          let read := reloaded first { facts with lakefile := .toml afterHello withHello }
+          let restored := reloaded read facts
+          let done := drained (invoked restored installName [.str "x /x"])
+          pure
+            (expected.isSome && bytesAt done "/c/lakefile.toml.leanmacs-edit" == expected &&
+              done.loop.state.echo == s!"{installName}: added x; reloading")
         | none => pure false },
     { name :=
         ":package-install of a git package with no git that works says git is required, writes nothing and does not reload"

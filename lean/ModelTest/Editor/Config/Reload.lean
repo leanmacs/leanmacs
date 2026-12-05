@@ -1407,6 +1407,18 @@ def reloadChecks : List Check :=
             builds matchingEffects == #[] &&
             builds elsewhereEffects == #[]) },
     { name :=
+        "each finished reload counts one more read of the package set, whether it read the same facts or not, so the package commands can tell a text read again from one never left"
+      run :=
+        let facts := Test.PackageSet.lakefileWith
+        let start : ModelState := { packageSet := Test.PackageSet.runningWith facts }
+        let same : ModelOutcome := { accepted ["a"] (pure ()) with facts }
+        let (first, _) := reduceFrom start [.requested, .finished same]
+        let (second, _) := reduceFrom first [.requested, .finished same]
+        pure
+          (start.packageSet.reads == 0 && first.packageSet.reads == 1 &&
+            second.packageSet.reads == 2 &&
+            second.packageSet.facts == facts) },
+    { name :=
         "what a reload has to say of the package set instead of building it is said once, and starts no build"
       run :=
         let facts := Test.PackageSet.lakefileWith #[Test.PackageSet.hello]
