@@ -3,10 +3,13 @@ import Editor.File
 import Editor.InputScheme
 import Editor.Invocation
 import Editor.Job
+import Editor.Jumps
 import Editor.Language
 import Editor.Language.IndentUnit
 import Editor.Loop.Driver
+import Editor.Mode
 import Editor.Program
+import Editor.Role
 import Editor.Scene
 import Editor.State
 import Editor.SyntaxTree
@@ -56,6 +59,34 @@ def undeliveredDriver (fixture : String) : Option EvilDriver :=
 they left. -/
 def undeliveredEdited (fixture typed : String) : Option EvilEdited :=
   (undeliveredDriver fixture).map fun driver => evilLeft (evilFed driver typed)
+
+/-- The command the role-key checks' mode fills `next-item` and
+`previous-item` with: it puts the cursor at the byte offset `offset`, as a
+listing's item command puts it on the next item. The names are the checks'
+own. -/
+def rolePlacing (name : String) (offset : Nat) : Config.Registration :=
+  { name, action := .call fun _ => Jumps.placeCursor ⟨0⟩ offset }
+
+/-- A mode that fills `next-item` and `previous-item` with
+`role-next` and `role-previous`, as a listing buffer's mode does. -/
+def roleListing : Mode :=
+  { name := "role-listing"
+    roles := [(Role.nextItem, "role-next"), (Role.previousItem, "role-previous")] }
+
+/-- A driver of the evil checks over the state the fixture `fixture` says,
+its buffer read-only, with `roleListing`'s keymaps under the Vim scheme
+that ships active in every view, and its commands putting the cursor at
+`offset`; `none` if making the state was refused. -/
+def roleListingDriver (fixture : String) (offset : Nat) : Option EvilDriver :=
+  let (contents, head) := barred fixture
+  let handed : Loop.Keys Vim.Default.scheme :=
+    { evilHanded #[rolePlacing "role-next" offset, rolePlacing "role-previous" offset] with
+      maps := fun _ _ => roleListing.keymaps Vim.Default.scheme }
+  (Loop.Driver.over handed (fun _ => none)
+      (do
+        let state ← evilState contents head
+        return (state.setReadOnly ⟨0⟩ true).2)
+      editorModel).toOption
 
 /-- The text and the cursor of the oracle table's first two situations: a
 cursor in the middle of a line that has words, punctuation and an indent,
@@ -1389,6 +1420,26 @@ def evilSelectionChecks : List Check :=
             cursor "foo |bar baz qux" "v w U" 4 &&
             cursor "abc\nd|ef\nghi" "V >" 8 &&
             cursor "abc\n    d|ef\nghi" "V <" 4 },
+    { name :=
+        "in a read-only buffer whose mode fills next-item and previous-item, as a listing's does, j runs the mode's command in normal state, while v j y and V j y yank from the cursor down a line, charwise and line-wise, and leave the view in normal state"
+      run :=
+        pure <|
+          let fixture := "a\n    |let x = 1;\n    let y = 2;\n}\n"
+          let normal := (vimDefaultReport "").shape
+          let after (typed : String) : Option (String × Option Register × Option Shape) :=
+            (roleListingDriver fixture 32).map fun driver =>
+              let fed := evilFed driver typed
+              (evilShown fed, fed.loop.state.register? Evil.unnamed,
+                (evilSelection fed).map (·.shape))
+          (after "j").map (·.1) == some "a\n    let x = 1;\n    let y = 2;\n|}\n" &&
+            after "v j y" ==
+              some
+                ("a\n    |let x = 1;\n    let y = 2;\n}\n", charwise "let x = 1;\n    l",
+                  some normal) &&
+            after "V j y" ==
+              some
+                ("a\n|    let x = 1;\n    let y = 2;\n}\n",
+                  linewise "    let x = 1;\n    let y = 2;\n", some normal) },
     { name :=
         "V j y from the row above a folded range yanks that row and every row the range covers, whole"
       run :=

@@ -209,7 +209,10 @@ holds only there (`bindKey … (states := [.insert])`). The records of
 | `previous-link` | `[ l`, unimpaired's previous location |
 
 `j` and `k` replace the motions only in buffers whose modes fill those
-roles. A string `Key.parse` refuses puts its role on no key, which the
+roles, and only in normal state: a role's key holds neither where typing is
+text nor where a selection is extended (`Bound.role`), so in the visual
+states they are motions, and so are the other role keys the states' own
+keys. A string `Key.parse` refuses puts its role on no key, which the
 scheme contract reports.
 
 ## Where an addition goes

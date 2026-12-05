@@ -300,6 +300,24 @@ def vimRunStates : Vim.States :=
     { name := "visual-line", keymaps := visual.keymaps, operatesOnSelection := true, shape := .line
       runs }
 
+/-- What the role-key checks' normal, visual and visual-line states bind:
+normal's table, with the motion `down` on `j` and a command on `V` that
+enters `visual-line`. The names are the checks' own. -/
+def vimLineTable : List (String × Vim.Bound) :=
+  vimNormalTable ++
+    [("j", .motion "down"), ("V", .command { name := "visual-line", enters := some "visual-line" })]
+
+/-- `vimStates` with `vimLineTable` in normal and `visual`, and a
+`visual-line` state the checks register, where an operator acts on the
+selection, binding it too: the states a mode's role key on `j` is checked
+in. -/
+def vimLineStates : Vim.States :=
+  let visual := vimStates.get "visual"
+  ((vimStates.register { vimStates.initial with keymaps := [vimKeymap vimLineTable] }).register
+        { visual with keymaps := [vimKeymap vimEscapeTable, vimKeymap vimLineTable] }).register
+    { name := "visual-line", keymaps := [vimKeymap vimEscapeTable, vimKeymap vimLineTable],
+      operatesOnSelection := true, shape := .line }
+
 /-- `vimStates` with `I` bound in normal and `visual` to a line-wise text
 object, `inside` (`Bound.textObject` with `lines`), beside `t`, `thing`,
 which is not; `visual`'s record names `visual-line` for a line-wise object
@@ -1453,6 +1471,45 @@ def vimStateChecks : List Check :=
           ((vimFed "z" maps).2 == [some (vimRun "mode-thing")] &&
             (vimFedFrom inserting "z Z" maps).2 ==
               [some (Vim.selfInsert "z"), some (vimRun "global-thing")]) },
+    { name :=
+        "a key a mode fills a role on runs its command in normal state; while an operator waits there it is what a mode's key is, not the state's motion; in visual and visual-line state the state's own binding of the key is reached, so j extends the selection; and in insert state it is typed text"
+      run :=
+        let scheme := Vim.scheme vimLineStates
+        let maps (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [Keymap.ofList [(keys "j", scheme.roleCommand "next-thing")]]
+        let modeMaps (_ : ViewId) : List (Keymap Vim.Bound) :=
+          [Keymap.ofList [(keys "j", scheme.modeCommand "next-thing")]]
+        let (inserting, _) := vimFed "i" (states := vimLineStates)
+        pure
+          ((vimFed "j" maps (states := vimLineStates)).2 == [some (vimRun "next-thing")] &&
+            ((vimFed "v j" maps (states := vimLineStates)).2.getLast?).join ==
+              some (vimMove "down") &&
+            ((vimFed "V j" maps (states := vimLineStates)).2.getLast?).join ==
+              some (vimMove "down") &&
+            (vimFed "d j" maps (states := vimLineStates)).2 ==
+              (vimFed "d j" modeMaps (states := vimLineStates)).2 &&
+            (vimFed "d j" maps (states := vimLineStates)).2 !=
+              (vimFed "d j" (states := vimLineStates)).2 &&
+            (vimFedFrom inserting "j" maps (states := vimLineStates)).2 ==
+              [some (Vim.selfInsert "j")]) },
+    { name :=
+        "a mode's role, through the mode's keymaps under the Vim scheme, runs the mode's command in normal state, and in visual state the key is the state's motion; the mode's suffix under the localleader still runs in visual state"
+      run :=
+        let modeKeys : Vim.ModeKeys :=
+          { vimModeKeys with
+            roles :=
+              vimModeKeys.roles.map fun (role, roleKeys) =>
+                if role == Role.nextItem then (role, keys "w") else (role, roleKeys) }
+        let scheme := Vim.scheme vimStates modeKeys
+        let listing : Mode :=
+          { name := "listing"
+            roles := [(Role.nextItem, "listing-next")]
+            locals := [("x", "listing-x")] }
+        let maps (_ : ViewId) : List (Keymap Vim.Bound) := listing.keymaps scheme
+        pure
+          ((vimFed "w" maps).2 == [some (vimRun "listing-next")] &&
+            ((vimFed "v w" maps).2.getLast?).join == some (vimMove "word") &&
+            ((vimFed "v SPC m x" maps).2.getLast?).join == some (vimRun "listing-x")) },
     { name :=
         "a key bound to hold only in insert state is unbound in normal state, where it yields nothing and leaves nothing pending, and in insert state it runs its command and is not typed text"
       run :=

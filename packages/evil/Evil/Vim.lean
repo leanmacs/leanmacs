@@ -406,12 +406,16 @@ own; a mode's live beside the mode, in its package
 none of them: a mode's keys reach it as active keymaps. The tables that ship
 are data in `Evil/Vim/Default.lean`.
 
-A key a mode binds is bound to `Bound.mode` of what it runs
-(`InputScheme.modeCommand`: `.mode (.command { name })`), and so is a
-binding of config's under the leader or the localleader, which the registry
-binds with `modeCommand` (`Editor/Config/Registry.lean`). The grammar
-reaches a `.mode` binding as the binding it wraps, so a mode's motion is a
-move like any other.
+A key a mode binds under the localleader, or tunes for the scheme, is
+bound to `Bound.mode` of what it runs (`InputScheme.modeCommand`:
+`.mode (.command { name })`), and so is a binding of config's under the
+leader or the localleader, which the registry binds with `modeCommand`
+(`Editor/Config/Registry.lean`). A key a mode fills a role on is bound to
+`Bound.role` of what it runs (`InputScheme.roleCommand`:
+`.role (.command { name })`): a role's key is one the states bind too, as
+`j` and `k` are motions, so it must not replace the state's key where a
+selection is extended. The grammar reaches a `.mode` or a `.role` binding
+as the binding it wraps, so a mode's motion is a move like any other.
 
 A key bound to hold only in some Vim states is bound to `Bound.within` of
 those states' names and what it runs (`InputScheme.stateCommand`:
@@ -438,6 +442,13 @@ so the keys are walked on to the state's own keymaps:
   the field that already says a digit is not a count), so a key a mode
   binds, one under the leader, or a contributed motion's key bound with no
   states, is typed text where it is.
+- `.role` holds only where typing is not text and no selection is extended
+  (`StateRecord.operatesOnSelection`), so in visual and visual-line state a
+  mode's role key (`j`, `k`, `RET`, `TAB`) is the state's own key, and
+  `v j y` yanks the lines it reaches in a listing buffer too. An operator
+  waits in normal state, so `d j` still reaches the role there. A suffix
+  under the localleader is `.mode`, so `SPC m …` still runs in visual
+  state.
 - `.within names` holds only in a state whose name is one of `names`.
 - Every other binding, such as one from config's `bindKey` with no
   `states` and not under a leader, holds in every state.
@@ -568,6 +579,10 @@ inductive Bound where
   the localleader: the grammar reaches it as `bound`, and it does not hold
   where typing is text. -/
   | mode (bound : Bound)
+  /-- A key a mode fills a role on: the grammar reaches it as `bound`, and it
+  holds only where typing is not text and no selection is extended, so in
+  the visual states the state's own binding of the key is reached. -/
+  | role (bound : Bound)
   /-- A binding that holds only in the Vim states of these names: the
   grammar reaches it as `bound`. -/
   | within (states : List String) (bound : Bound)
@@ -713,10 +728,12 @@ structure StateRecord where
 
 /-- Whether the binding holds in a view whose Vim state has the record
 `record` ("Mode keys", in the module docs): a `.mode` binding only where
-typing is not text, a `.within` binding only in a state it names, and any
-other binding everywhere. -/
+typing is not text, a `.role` binding only where typing is not text and
+operators do not act on the selection, a `.within` binding only in a state
+it names, and any other binding everywhere. -/
 def Bound.holdsIn (record : StateRecord) : Bound → Bool
   | .mode _ => !record.insertsText
+  | .role _ => !record.insertsText && !record.operatesOnSelection
   | .within states _ => states.contains record.name
   | _ => true
 
@@ -728,6 +745,7 @@ give none. -/
 def Bound.commandName? : Bound → Option String
   | .command c => some c.name
   | .mode bound => bound.commandName?
+  | .role bound => bound.commandName?
   | .within _ bound => bound.commandName?
   | _ => none
 
@@ -1143,6 +1161,7 @@ private def State.reached (states : States) (view : ViewId) (state : State) (typ
       ({ next with lastChange := some change }, parsed)
     | _, _ => (state.reset, .nothing)
   | .mode bound => State.reached states view state typed bound
+  | .role bound => State.reached states view state typed bound
   | .within _ bound => State.reached states view state typed bound
 
 /-- The two tiers a key for `view` is walked through ("The grammar", in the
@@ -1339,7 +1358,8 @@ and localleader `modes`, named `EvilApi.schemeName`. Its bindings are parts of s
 and it reports every key of the edit begun as pending. A key bound to a
 command name is bound to the command of that name, which changes no text
 and enters no state: the grammar cannot look either up. A key a mode binds,
-its hand-tuned keys for the scheme among them, is marked as a mode's (`Bound.mode`), and a key bound
+its hand-tuned keys for the scheme among them, is marked as a mode's (`Bound.mode`), a key a
+mode fills a role on as a role's (`Bound.role`), and a key bound
 for some states holds only in those (`Bound.within`). A key bound to a
 vocabulary motion (`bindMotion`) is that motion, marked as a mode's, so it
 holds where typing is not text, or held in the states it names. Its own keymaps are
@@ -1365,6 +1385,7 @@ def scheme (states : States) (modes : ModeKeys := {}) : InputScheme :=
     leader := modes.leader
     localLeader := modes.localLeader
     modeCommand := fun name => .mode (.command { name })
+    roleCommand := fun name => .role (.command { name })
     stateCommand := fun states name => .within states (.command { name })
     motion := fun states name =>
       some (if states.isEmpty then .mode (.motion name) else .within states (.motion name))

@@ -316,6 +316,7 @@ structure InputScheme where
   leader       : List Key                        := []
   localLeader  : List Key.Stroke                 := []
   modeCommand  : String → Binding                := command
+  roleCommand  : String → Binding                := command
   stateCommand : List String → String → Binding  := fun _ name => command name
   defaults     : List (Keymap Binding)           := []
   -- what a scheme says of one view ("What a scheme reports of a view")
@@ -1684,7 +1685,8 @@ command.
   config defines, with no switch of its own.
 - **Consequence**: an active keymap's binding holds in every Vim state,
   insert included, except a mode's, one under the leader and one given
-  states (below). A binding meant for one state belongs in that state's
+  states (below); a mode's role key holds in neither insert nor the
+  visual states. A binding meant for one state belongs in that state's
   keymaps, or is bound with `states :=`.
 - **Where a binding holds is one predicate** (built), `Bound.holdsIn` of
   the record of the view's state. `Vim.parse` leaves the bindings that do
@@ -1703,6 +1705,23 @@ command.
   the field that already says "typing is text" (and "a digit is not a
   count"). A mode's hand-tuned keys for the scheme are bound with
   `modeCommand` too ("Hand-tuned keys"), so they follow the same rule.
+- **A mode's role keys hold only where typing is not text and no selection
+  is extended** (built; task agent-conversation-visual-selection). A role's
+  key is one a state binds too: the Vim table puts `next-item` and
+  `previous-item` on `j` and `k`, the line motions. Bound with
+  `modeCommand`, a list buffer's `j` ran its command in visual state too,
+  so `v j` moved the cursor to the next item and dropped the anchor, and
+  code could not be selected by lines in an agent conversation. A role is
+  bound to `InputScheme.roleCommand` (`command` by default; `Mode.keymaps`),
+  the Vim scheme's `Bound.role (.command { name })`, which holds only where
+  the state's record has neither `insertsText` nor `operatesOnSelection`.
+  In visual and visual-line, `j`, `k`, `RET`, `TAB`, `m`, `q` and `g r` are
+  the state's own keys, as evil-collection binds list-buffer keys in normal
+  state only. A suffix under the localleader and a hand-tuned key stay
+  `.mode`, so `SPC m …` still runs in visual state. An operator waits in
+  normal state, so after `d` a role's key is what a mode's command is
+  there (the edit is dropped), not the motion. The scheme contract holds
+  `roleCommand` to `roleCommandRuns`.
 - **Config's bindings under the leader follow the mode rule** (built). The
   registry binds a binding whose keys, once expanded, begin with the leader
   or the localleader in force to `modeCommand` (`Registry.keymap`), so
@@ -1724,8 +1743,8 @@ command.
 - **The bindings that run a command are listed from the same tiers**
   (built). `Vim.State.keyBindings` takes `Keymap.reachableOver` of
   `State.tiers` for the view's state with nothing pending, and keeps the
-  bindings `Bound.commandName?` names: `.command`, and a `.mode` or
-  `.within` binding of one. Motions, operators, text objects, the
+  bindings `Bound.commandName?` names: `.command`, and a `.mode`,
+  `.role` or `.within` binding of one. Motions, operators, text objects, the
   register prefix and the repeat key are parts of an edit and run no
   command alone, so they are left out, as is a sequence whose first key
   the state would read as a count digit, which typing cannot reach. A

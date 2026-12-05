@@ -78,7 +78,10 @@ scheme, with no model:
   tunes for it by its name runs the mode's command, over the state's
   binding of the key (`u` over undo), and is typed text in insert state,
   keys tuned for another scheme's name bind nothing, and `Mode.check`
-  reads every state's keymaps; and a command that takes a character
+  reads every state's keymaps; a key a mode fills a role on runs the mode's
+  command in normal state, and in the visual states is the state's own
+  key (`v j`, `V j` move), while a suffix under the localleader still runs
+  there; and a command that takes a character
   awaiting it, and never the last change;
 - `vimHintChecks`: what the Vim scheme lists as able to follow a keymap
   prefix (`Vim.State.continuations`): keys of both tiers, an active prefix
@@ -226,8 +229,10 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   order `withContributed` puts them in;
 - `evilSelectionChecks`: the operators over a `v` and a `V` selection, by
   the same rows, the case operators' one-key forms `U`, `u` and `~` and the
-  shift operators `>` and `<` among them, a count before one ignored, and
-  that the operator's key leaves one cursor;
+  shift operators `>` and `<` among them, a count before one ignored,
+  that the operator's key leaves one cursor, and that `v j y` and `V j y`
+  yank in a read-only buffer whose mode fills `next-item` and
+  `previous-item`, where `j` alone runs the mode's command;
 - `evilObjectChecks`: the text objects (`Evil/Objects.lean`), by key: what
   each operator takes over each object and what each object selects in a
   visual state, against Vim 9.1's rows, `%` under an operator, the tables'
