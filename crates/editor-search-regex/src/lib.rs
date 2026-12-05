@@ -29,8 +29,14 @@
 //!   `a\r\n`, and `.$` matches its `\r`.
 //! - **Alternation is leftmost-first**, the library's default, and a
 //!   repetition is greedy unless the tree says lazy (`\{-…}`).
-//! - **Case is kept**: no class is folded, and a character is its UTF-8
-//!   bytes.
+//! - **Case is folded only when the port asks** (`fold`): each character
+//!   is then the class of its simple case folding
+//!   (`ClassUnicode::case_fold_simple`, Vim's `utf_fold`: `k` finds `K`
+//!   and the Kelvin sign, `ß` finds `ẞ`, `s` finds `ſ`), and a collection
+//!   is folded before it is negated, so `[^a-c]` matches no `B`. `.`, `\n`
+//!   and the classes `\s \S \d \D \w \W` are as they are. Kept, a
+//!   character is its UTF-8 bytes. The walked NFA is built from the same
+//!   tree, so a pattern with `\<` or `\>` folds too.
 //! - **`\<` and `\>` are decided with the class the port hands in**,
 //!   anywhere in a sequence. The library's own word looks use a class it
 //!   fixes (ASCII, or Unicode `\w`), which is not the text's, so a sequence
@@ -99,7 +105,9 @@
 //! leftmost-first; `*` is greedy and `\{-}` lazy; a regex is matched
 //! across pieces, and how a text is cut changes no answer (a sweep from a
 //! fixed seed, for patterns with word boundaries too); a pattern too large
-//! is refused; the core's rule over this engine; and `\<` and `\>`
+//! is refused; the core's rule over this engine; case folded as in Vim
+//! 9.1, beyond ASCII and in a negated collection (`CASE_AS_IN_VIM`); and
+//! `\<` and `\>`
 //! anywhere in a pattern match as in Vim 9.1, on patterns probed in Vim,
 //! including a branch whose end backtracks to a word's end, and the jump
 //! between candidates loses no match, answers on rows longer than its
@@ -173,16 +181,16 @@ impl std::fmt::Debug for RegexMatcher {
 impl Engine for RegexEngine {
     type Compiled = RegexMatcher;
 
-    fn compile(&mut self, sequence: &Sequence) -> Result<RegexMatcher, Refusal> {
+    fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<RegexMatcher, Refusal> {
         let too_large = |_| Refusal::new(TOO_LARGE);
-        let relaxed = of_sequence(sequence, Boundaries::Empty);
+        let relaxed = of_sequence(sequence, Boundaries::Empty, fold);
         let regex = Regex::builder()
             .configure(Regex::config().nfa_size_limit(Some(NFA_LIMIT)))
             .build_from_hir::<PiecesCursor<'_>>(&relaxed)
             .map_err(too_large)?;
         let crosses = sequence.crosses_rows();
         let walked = if crosses || holds_a_boundary(sequence) {
-            let hir = of_sequence(sequence, Boundaries::Looks);
+            let hir = of_sequence(sequence, Boundaries::Looks, fold);
             Some(vm::PikeVm::new(&hir, NFA_LIMIT)?)
         } else {
             None
@@ -346,8 +354,9 @@ fn holds_a_boundary(sequence: &Sequence) -> bool {
 }
 
 /// The library's tree for `sequence`: its items in order, between the
-/// row's anchors it holds, with its word boundaries as `boundaries` says.
-fn of_sequence(sequence: &Sequence, boundaries: Boundaries) -> Hir {
+/// row's anchors it holds, with its word boundaries as `boundaries` says,
+/// folding case when `fold`.
+fn of_sequence(sequence: &Sequence, boundaries: Boundaries, fold: bool) -> Hir {
     let mut parts = Vec::with_capacity(sequence.items().len() + 2);
     if sequence.row_start() {
         parts.push(Hir::look(Look::StartLF));
@@ -356,7 +365,7 @@ fn of_sequence(sequence: &Sequence, boundaries: Boundaries) -> Hir {
         sequence
             .items()
             .iter()
-            .map(|item| of_item(item, boundaries)),
+            .map(|item| of_item(item, boundaries, fold)),
     );
     if sequence.row_end() {
         parts.push(Hir::look(Look::EndLF));
@@ -365,8 +374,8 @@ fn of_sequence(sequence: &Sequence, boundaries: Boundaries) -> Hir {
 }
 
 /// The library's tree for `item`: its atom, repeated as it says.
-fn of_item(item: &Item, boundaries: Boundaries) -> Hir {
-    let atom = of_atom(item.atom(), boundaries);
+fn of_item(item: &Item, boundaries: Boundaries, fold: bool) -> Hir {
+    let atom = of_atom(item.atom(), boundaries, fold);
     let repeat = item.repeat();
     if repeat == Repeat::ONCE {
         return atom;
@@ -379,31 +388,32 @@ fn of_item(item: &Item, boundaries: Boundaries) -> Hir {
     })
 }
 
-/// The library's tree for `atom`.
+/// The library's tree for `atom`, folding case when `fold`.
 ///
 /// The match is exhaustive: every kind of atom is something this engine
 /// must compile, and a new kind is a new thing to compile here.
-fn of_atom(atom: &Atom, boundaries: Boundaries) -> Hir {
+fn of_atom(atom: &Atom, boundaries: Boundaries, fold: bool) -> Hir {
     match atom {
+        Atom::Char(c) if fold => one_of(&[(*c, *c)], true),
         Atom::Char(c) => Hir::literal(c.encode_utf8(&mut [0; 4]).as_bytes()),
-        Atom::Any => all_but(&[]),
+        Atom::Any => all_but(&[], false),
         Atom::Class(class) => match class {
-            Class::Space => one_of(SPACE),
-            Class::NotSpace => all_but(SPACE),
-            Class::Digit => one_of(DIGIT),
-            Class::NotDigit => all_but(DIGIT),
-            Class::Word => one_of(WORD),
-            Class::NotWord => all_but(WORD),
+            Class::Space => one_of(SPACE, false),
+            Class::NotSpace => all_but(SPACE, false),
+            Class::Digit => one_of(DIGIT, false),
+            Class::NotDigit => all_but(DIGIT, false),
+            Class::Word => one_of(WORD, false),
+            Class::NotWord => all_but(WORD, false),
         },
-        Atom::Collection(collection) if collection.negated() => all_but(collection.ranges()),
-        Atom::Collection(collection) => one_of(collection.ranges()),
+        Atom::Collection(collection) if collection.negated() => all_but(collection.ranges(), fold),
+        Atom::Collection(collection) => one_of(collection.ranges(), fold),
         Atom::Group(alternatives) => Hir::alternation(
             alternatives
                 .iter()
-                .map(|alternative| of_sequence(alternative, boundaries))
+                .map(|alternative| of_sequence(alternative, boundaries, fold))
                 .collect(),
         ),
-        Atom::OrLineFeed(inner) => or_line_feed(of_atom(inner, boundaries)),
+        Atom::OrLineFeed(inner) => or_line_feed(of_atom(inner, boundaries, fold)),
         Atom::RowStart => Hir::look(Look::StartLF),
         Atom::RowEnd => Hir::look(Look::EndLF),
         Atom::WordStart | Atom::WordEnd if boundaries == Boundaries::Empty => Hir::empty(),
@@ -433,26 +443,32 @@ const DIGIT: &[(char, char)] = &[('0', '9')];
 /// `\w`: `[0-9A-Za-z_]`.
 const WORD: &[(char, char)] = &[('0', '9'), ('A', 'Z'), ('_', '_'), ('a', 'z')];
 
-/// The class of the characters of `ranges`.
-fn one_of(ranges: &[(char, char)]) -> Hir {
-    Hir::class(hir::Class::Unicode(class(ranges)))
+/// The class of the characters of `ranges`, case folded when `fold`.
+fn one_of(ranges: &[(char, char)], fold: bool) -> Hir {
+    Hir::class(hir::Class::Unicode(class(ranges, fold)))
 }
 
-/// The class of every character but those of `ranges` and a line feed.
-fn all_but(ranges: &[(char, char)]) -> Hir {
-    let mut class = class(ranges);
+/// The class of every character but those of `ranges`, case folded when
+/// `fold` before it is negated, and a line feed.
+fn all_but(ranges: &[(char, char)], fold: bool) -> Hir {
+    let mut class = class(ranges, fold);
     class.push(ClassUnicodeRange::new('\n', '\n'));
     class.negate();
     Hir::class(hir::Class::Unicode(class))
 }
 
-/// The library's class of `ranges`.
-fn class(ranges: &[(char, char)]) -> ClassUnicode {
-    ClassUnicode::new(
+/// The library's class of `ranges`, with every character of the same
+/// simple case folding as one of them added when `fold`.
+fn class(ranges: &[(char, char)], fold: bool) -> ClassUnicode {
+    let mut class = ClassUnicode::new(
         ranges
             .iter()
             .map(|&(low, high)| ClassUnicodeRange::new(low, high)),
-    )
+    );
+    if fold {
+        class.case_fold_simple();
+    }
+    class
 }
 
 /// The library's cursor over the pieces of a haystack, up to an end: one
@@ -547,7 +563,7 @@ impl Cursor for PiecesCursor<'_> {
 mod tests {
     use std::ops::Range;
 
-    use editor_search::{Compiled, Engine, Pattern, Pieces, Searched, matches, search};
+    use editor_search::{Case, Compiled, Engine, Pattern, Pieces, Searched, matches, search};
 
     use super::RegexEngine;
 
@@ -559,7 +575,7 @@ mod tests {
             panic!("{pattern:?} is not one branch");
         };
         let mut compiled = RegexEngine
-            .compile(branch.sequence())
+            .compile(branch.sequence(), false)
             .unwrap_or_else(|refusal| panic!("{pattern:?}: {}", refusal.reason()));
         compiled.find(&Pieces::new(pieces), &word, from, to)
     }
@@ -576,11 +592,19 @@ mod tests {
 
     /// Every match of `pattern` in `text`, by the core's rule.
     fn all(pattern: &str, text: &str) -> Vec<(usize, usize)> {
-        matches(&mut RegexEngine, pattern, &[text], &word, 0, text.len())
-            .unwrap()
-            .into_iter()
-            .map(|found| (found.start, found.end))
-            .collect()
+        matches(
+            &mut RegexEngine,
+            pattern,
+            Case::default(),
+            &[text],
+            &word,
+            0,
+            text.len(),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|found| (found.start, found.end))
+        .collect()
     }
 
     #[test]
@@ -649,7 +673,15 @@ mod tests {
             assert_eq!(all(pattern, text), [], "{pattern:?} in {text:?}");
             for (forward, at) in [(true, 0), (false, text.len())] {
                 assert_eq!(
-                    search(&mut RegexEngine, pattern, &[text], &word, forward, at),
+                    search(
+                        &mut RegexEngine,
+                        pattern,
+                        Case::default(),
+                        &[text],
+                        &word,
+                        forward,
+                        at
+                    ),
                     Ok(Searched::NotFound),
                     "{pattern:?} in {text:?}, forward {forward}"
                 );
@@ -660,7 +692,15 @@ mod tests {
         assert_eq!(all(r"a[\t-~]b", text), [(4, 7)]);
         for (forward, at) in [(true, 0), (false, text.len())] {
             assert_eq!(
-                search(&mut RegexEngine, r"a[\t-~]b", &[text], &word, forward, at),
+                search(
+                    &mut RegexEngine,
+                    r"a[\t-~]b",
+                    Case::default(),
+                    &[text],
+                    &word,
+                    forward,
+                    at
+                ),
                 Ok(Searched::Found {
                     start: 4,
                     stop: 7,
@@ -772,7 +812,7 @@ mod tests {
         .map(|pattern| {
             let parsed = Pattern::parse(pattern).unwrap();
             let compiled = RegexEngine
-                .compile(parsed.branches()[0].sequence())
+                .compile(parsed.branches()[0].sequence(), false)
                 .unwrap();
             (pattern, compiled)
         })
@@ -838,7 +878,7 @@ mod tests {
     fn a_pattern_too_large_to_compile_is_refused_with_vims_sentence() {
         let parsed = Pattern::parse(r"\(\(.\{1000}\)\{1000}\)\{1000}").unwrap();
         let refusal = RegexEngine
-            .compile(parsed.branches()[0].sequence())
+            .compile(parsed.branches()[0].sequence(), false)
             .err()
             .map(|refusal| refusal.reason().to_owned());
         assert_eq!(
@@ -850,7 +890,15 @@ mod tests {
     #[test]
     fn a_search_with_the_regex_engine_keeps_the_cores_rule() {
         let pieces = ["foo bar\n", "baz foo"];
-        let forward = search(&mut RegexEngine, r"ba.", &pieces, &word, true, 4);
+        let forward = search(
+            &mut RegexEngine,
+            r"ba.",
+            Case::default(),
+            &pieces,
+            &word,
+            true,
+            4,
+        );
         assert_eq!(
             forward,
             Ok(Searched::Found {
@@ -859,7 +907,15 @@ mod tests {
                 wrapped: false
             })
         );
-        let backward = search(&mut RegexEngine, r"^\w\+", &pieces, &word, false, 8);
+        let backward = search(
+            &mut RegexEngine,
+            r"^\w\+",
+            Case::default(),
+            &pieces,
+            &word,
+            false,
+            8,
+        );
         assert_eq!(
             backward,
             Ok(Searched::Found {
@@ -876,7 +932,16 @@ mod tests {
 
     /// A search of `pattern` in `text` from `offset`, forward or backward.
     fn searched(pattern: &str, text: &str, forward: bool, offset: usize) -> Searched {
-        search(&mut RegexEngine, pattern, &[text], &word, forward, offset).unwrap()
+        search(
+            &mut RegexEngine,
+            pattern,
+            Case::default(),
+            &[text],
+            &word,
+            forward,
+            offset,
+        )
+        .unwrap()
     }
 
     /// A match the search found without wrapping.
@@ -965,7 +1030,15 @@ mod tests {
             }
             // Forward from the text's end, nothing starts after it: the
             // search wraps to the text's first match.
-            let wrapped = search(&mut RegexEngine, pattern, &pieces, &word, true, text.len());
+            let wrapped = search(
+                &mut RegexEngine,
+                pattern,
+                Case::default(),
+                &pieces,
+                &word,
+                true,
+                text.len(),
+            );
             let answer = match expected {
                 Some((start, stop)) => Searched::Found {
                     start,
@@ -978,7 +1051,15 @@ mod tests {
             // Forward from 0, a first match after 0 is found unwrapped.
             if let Some((start, stop)) = expected.filter(|&(start, _)| start > 0) {
                 assert_eq!(
-                    search(&mut RegexEngine, pattern, &pieces, &word, true, 0),
+                    search(
+                        &mut RegexEngine,
+                        pattern,
+                        Case::default(),
+                        &pieces,
+                        &word,
+                        true,
+                        0
+                    ),
                     Ok(Searched::Found {
                         start,
                         stop,
@@ -1007,7 +1088,7 @@ mod tests {
             .map(|pattern| {
                 let parsed = Pattern::parse(pattern).unwrap();
                 let compiled = RegexEngine
-                    .compile(parsed.branches()[0].sequence())
+                    .compile(parsed.branches()[0].sequence(), false)
                     .unwrap();
                 (pattern, compiled)
             })
@@ -1077,7 +1158,7 @@ mod tests {
         for (pattern, end) in [(r"\<a.*", 30_003), (r"\<a\>", 30_001)] {
             let parsed = Pattern::parse(pattern).unwrap();
             let mut compiled = RegexEngine
-                .compile(parsed.branches()[0].sequence())
+                .compile(parsed.branches()[0].sequence(), false)
                 .unwrap();
             let found = compiled.find(&Pieces::new(&[&text]), &word, 0, text.len());
             assert_eq!(found, Some(30_000..end), "{pattern}");
@@ -1142,8 +1223,8 @@ mod tests {
                 for pattern in patterns {
                     let parsed = Pattern::parse(pattern).unwrap();
                     let sequence = parsed.branches()[0].sequence();
-                    let mut compiled = RegexEngine.compile(sequence).unwrap();
-                    let hir = super::of_sequence(sequence, super::Boundaries::Looks);
+                    let mut compiled = RegexEngine.compile(sequence, false).unwrap();
+                    let hir = super::of_sequence(sequence, super::Boundaries::Looks, false);
                     let mut each = super::vm::PikeVm::new(&hir, 1 << 20).unwrap();
                     for &to in &tos {
                         let end = if sequence.crosses_rows() {
@@ -1324,7 +1405,15 @@ mod tests {
             };
             for pieces in [vec![text], one_a_character(text)] {
                 assert_eq!(
-                    search(&mut RegexEngine, pattern, &pieces, &word, forward, offset),
+                    search(
+                        &mut RegexEngine,
+                        pattern,
+                        Case::default(),
+                        &pieces,
+                        &word,
+                        forward,
+                        offset
+                    ),
                     Ok(expected),
                     "{pattern:?} in {text:?}, forward {forward} from {offset}"
                 );
@@ -1369,12 +1458,19 @@ mod tests {
     fn the_matches_in_a_range_across_rows_are_those_vim_draws() {
         for &(pattern, text, start, stop, expected) in MATCHES_ACROSS_LINES_AS_IN_VIM {
             for pieces in [vec![text], one_a_character(text)] {
-                let found: Vec<(usize, usize)> =
-                    matches(&mut RegexEngine, pattern, &pieces, &word, start, stop)
-                        .unwrap()
-                        .into_iter()
-                        .map(|found| (found.start, found.end))
-                        .collect();
+                let found: Vec<(usize, usize)> = matches(
+                    &mut RegexEngine,
+                    pattern,
+                    Case::default(),
+                    &pieces,
+                    &word,
+                    start,
+                    stop,
+                )
+                .unwrap()
+                .into_iter()
+                .map(|found| (found.start, found.end))
+                .collect();
                 assert_eq!(found, expected, "{pattern:?} in {text:?} from {start}");
             }
         }
@@ -1389,7 +1485,7 @@ mod tests {
         let text = format!("foo\nbaz{}", "x\n".repeat(50_000));
         let parsed = Pattern::parse(r"fo*\nbar").unwrap();
         let mut compiled = RegexEngine
-            .compile(parsed.branches()[0].sequence())
+            .compile(parsed.branches()[0].sequence(), false)
             .unwrap();
         assert_eq!(compiled.find(&Pieces::new(&[&text]), &word, 0, 3), None);
         let stepped = compiled.walked.as_ref().map(|walked| walked.stepped);
@@ -1407,12 +1503,62 @@ mod tests {
     fn a_pattern_with_a_word_boundary_too_large_to_compile_is_refused() {
         let parsed = Pattern::parse(r"\<\(\(.\{1000}\)\{1000}\)\{1000}\>").unwrap();
         let refusal = RegexEngine
-            .compile(parsed.branches()[0].sequence())
+            .compile(parsed.branches()[0].sequence(), false)
             .err()
             .map(|refusal| refusal.reason().to_owned());
         assert_eq!(
             refusal.as_deref(),
             Some("E363: pattern uses more memory than 'maxmempattern'")
         );
+    }
+
+    /// A row of [`CASE_AS_IN_VIM`]: the pattern, the text, `ignorecase`,
+    /// `smartcase`, and the match's start and stop.
+    type CaseRow = (&'static str, &'static str, bool, bool, (usize, usize));
+
+    /// Vim 9.1's answers to searches that fold or keep case (Table C of the
+    /// phase's plan): the pattern, the text, whether `ignorecase` and
+    /// `smartcase` are on, and the match a forward search from 0 answers.
+    const CASE_AS_IN_VIM: &[CaseRow] = &[
+        // An upper-case letter counts for `smartcase` in a collection, and
+        // after `\_` a `[` does: the `F` after it is the pattern's.
+        ("[A-Z]oo", ". xoo Foo", true, true, (6, 9)),
+        (r"\_[F]oo", ". foo Foo", true, true, (6, 9)),
+        // The letter of `\S`, `\W` and `\<` is no upper case, but `A` is.
+        (r"\Soo", ". xOO Foo", true, true, (2, 5)),
+        (r"\Woo", ". -OO -oo", true, true, (2, 5)),
+        (r"\Woo", ". -OO -oo", false, false, (6, 9)),
+        (r"\<A", ". a A", true, true, (4, 5)),
+        // Beyond ASCII: a capital counts, and folding finds every case.
+        ("É", "é É", true, true, (3, 5)),
+        ("é", "xÉ é", true, true, (1, 3)),
+        // Unicode simple case folding: the Kelvin sign, the capital sharp
+        // s, the long s.
+        ("k", "x \u{212a} k", true, false, (2, 5)),
+        ("ß", "x \u{1e9e} ß", true, false, (2, 5)),
+        ("s", "x \u{17f} s", true, false, (2, 4)),
+        // A collection is folded, and before it is negated.
+        ("[a-c]", "x B", true, false, (2, 3)),
+        ("[^a-c]", "B x", true, false, (1, 2)),
+        // `\c` folds a pattern the walk searches, with its word boundaries.
+        (r"\<foo\>\c", "food FOO", false, false, (5, 8)),
+        (r"\<FOO\>", "food foo", true, false, (5, 8)),
+        (r"x\nY\c", "a x\ny", false, false, (2, 5)),
+    ];
+
+    #[test]
+    fn case_folds_as_in_vim() {
+        for &(pattern, text, ignore, smart, (start, stop)) in CASE_AS_IN_VIM {
+            let case = Case { ignore, smart };
+            let expected = Searched::Found {
+                start,
+                stop,
+                wrapped: false,
+            };
+            for pieces in [vec![text], one_a_character(text)] {
+                let answer = search(&mut RegexEngine, pattern, case, &pieces, &word, true, 0);
+                assert_eq!(answer, Ok(expected), "{pattern:?} in {text:?}");
+            }
+        }
     }
 }

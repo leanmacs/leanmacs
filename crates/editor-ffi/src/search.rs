@@ -1,13 +1,14 @@
 //! Search within a snapshot as it crosses the boundary: a pattern and an
 //! offset or a range in, a match or the matches out.
 //!
-//! - **A search** ([`editor_ffi_snapshot_search`]): the pattern, the
-//!   direction and the offset in; a [`RawWords`] out, whose words are a
-//!   presence (1 found, 0 not), the match's two offsets and whether the
-//!   search wrapped (1) or not (0).
+//! - **A search** ([`editor_ffi_snapshot_search`]): the pattern, its case
+//!   (Vim's `ignorecase` and `smartcase`, as two flags), the direction and
+//!   the offset in; a [`RawWords`] out, whose words are a presence (1
+//!   found, 0 not), the match's two offsets and whether the search wrapped
+//!   (1) or not (0).
 //! - **The matches in a range** ([`editor_ffi_snapshot_matches`]): the
-//!   pattern and the range in; words out, the count of matches and then
-//!   the two offsets of each.
+//!   pattern, its case and the range in; words out, the count of matches
+//!   and then the two offsets of each.
 //!
 //! Both answer one of three statuses ([`SearchStatus`]). For a pattern the
 //! syntax refuses, the record's bytes are the sentence that says why, in
@@ -25,7 +26,7 @@
 
 use std::ops::Range;
 
-use editor_search::{Refusal, Searched};
+use editor_search::{Case, Refusal, Searched};
 use editor_search_regex::RegexEngine;
 
 use crate::log::RawWords;
@@ -51,11 +52,12 @@ pub enum SearchStatus {
 pub type SearchAnswer = Result<Searched, (SearchStatus, String)>;
 
 /// The search of `snapshot` for `pattern` from `offset`, forward when
-/// `forward` and back otherwise, by the real engine and the text's word
-/// class.
+/// `forward` and back otherwise, with case as `case` says, by the real
+/// engine and the text's word class.
 pub fn search(
     snapshot: &editor_text::Snapshot,
     pattern: &str,
+    case: Case,
     forward: bool,
     offset: usize,
 ) -> SearchAnswer {
@@ -66,6 +68,7 @@ pub fn search(
     editor_search::search(
         &mut RegexEngine::new(),
         pattern,
+        case,
         &pieces,
         &editor_text::is_word_character,
         forward,
@@ -75,10 +78,12 @@ pub fn search(
 }
 
 /// The matches of `pattern` in `snapshot` that start from `start` up to
-/// `stop`, in order, by the real engine and the text's word class.
+/// `stop`, in order, with case as `case` says, by the real engine and the
+/// text's word class.
 pub fn matches(
     snapshot: &editor_text::Snapshot,
     pattern: &str,
+    case: Case,
     start: usize,
     stop: usize,
 ) -> Result<Vec<Range<usize>>, (SearchStatus, String)> {
@@ -89,6 +94,7 @@ pub fn matches(
     editor_search::matches(
         &mut RegexEngine::new(),
         pattern,
+        case,
         &pieces,
         &editor_text::is_word_character,
         start,
@@ -143,7 +149,8 @@ pub fn matches_words(all: &[Range<usize>]) -> Vec<u8> {
 
 /// [`search`] for C: fills `out` with the answer of a search of
 /// `snapshot` for the `pattern_len` bytes at `pattern` from `offset`,
-/// forward when `forward`, in the layout the module docs give. Bytes that
+/// forward when `forward`, folding case as `ignore_case` and `smart_case`
+/// say ([`Case`]), in the layout the module docs give. Bytes that
 /// are not UTF-8 are read as the document's text is, each as a replacement
 /// character.
 ///
@@ -157,6 +164,8 @@ pub unsafe extern "C" fn editor_ffi_snapshot_search(
     snapshot: *const Snapshot,
     pattern: *const u8,
     pattern_len: usize,
+    ignore_case: bool,
+    smart_case: bool,
     forward: bool,
     offset: usize,
     out: *mut RawWords,
@@ -165,7 +174,11 @@ pub unsafe extern "C" fn editor_ffi_snapshot_search(
     let pattern = String::from_utf8_lossy(unsafe { words::borrow(pattern, pattern_len) });
     // SAFETY: the caller guarantees `snapshot` points to a live snapshot.
     let text = unsafe { &*snapshot }.text();
-    let raw = match search(text, &pattern, forward, offset) {
+    let case = Case {
+        ignore: ignore_case,
+        smart: smart_case,
+    };
+    let raw = match search(text, &pattern, case, forward, offset) {
         Ok(searched) => {
             RawWords::with_status(SearchStatus::Answered as u64, searched_words(searched))
         }
@@ -177,7 +190,8 @@ pub unsafe extern "C" fn editor_ffi_snapshot_search(
 
 /// [`matches()`] for C: fills `out` with the matches of the `pattern_len`
 /// bytes at `pattern` in `snapshot` that start from `start` up to `stop`,
-/// in the layout the module docs give.
+/// with case as for [`editor_ffi_snapshot_search`], in the layout the
+/// module docs give.
 ///
 /// # Safety
 ///
@@ -187,6 +201,8 @@ pub unsafe extern "C" fn editor_ffi_snapshot_matches(
     snapshot: *const Snapshot,
     pattern: *const u8,
     pattern_len: usize,
+    ignore_case: bool,
+    smart_case: bool,
     start: usize,
     stop: usize,
     out: *mut RawWords,
@@ -195,7 +211,11 @@ pub unsafe extern "C" fn editor_ffi_snapshot_matches(
     let pattern = String::from_utf8_lossy(unsafe { words::borrow(pattern, pattern_len) });
     // SAFETY: the caller guarantees `snapshot` points to a live snapshot.
     let text = unsafe { &*snapshot }.text();
-    let raw = match matches(text, &pattern, start, stop) {
+    let case = Case {
+        ignore: ignore_case,
+        smart: smart_case,
+    };
+    let raw = match matches(text, &pattern, case, start, stop) {
         Ok(all) => RawWords::with_status(SearchStatus::Answered as u64, matches_words(&all)),
         Err(refusal) => refused(refusal),
     };

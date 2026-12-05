@@ -802,10 +802,11 @@ lean_obj_res editor_glue_document_drop_inverses(b_lean_obj_arg document,
 
 void editor_ffi_snapshot_search(const editor_ffi_snapshot *snapshot,
                                 const uint8_t *pattern, size_t pattern_len,
-                                bool forward, size_t offset,
-                                editor_ffi_raw_words *out);
+                                bool ignore_case, bool smart_case, bool forward,
+                                size_t offset, editor_ffi_raw_words *out);
 void editor_ffi_snapshot_matches(const editor_ffi_snapshot *snapshot,
                                  const uint8_t *pattern, size_t pattern_len,
+                                 bool ignore_case, bool smart_case,
                                  size_t start, size_t stop,
                                  editor_ffi_raw_words *out);
 
@@ -816,8 +817,8 @@ lean_obj_res editor_glue_snapshot_search(b_lean_obj_arg snapshot,
                                          uint8_t forward, size_t offset) {
   editor_ffi_raw_words raw;
   editor_ffi_snapshot_search(lean_get_external_data(snapshot),
-                             string_bytes(pattern), string_len(pattern),
-                             forward != 0, offset, &raw);
+                             string_bytes(pattern), string_len(pattern), false,
+                             false, forward != 0, offset, &raw);
   return lean_io_result_mk_ok(raw_words_take(raw));
 }
 
@@ -828,8 +829,8 @@ lean_obj_res editor_glue_snapshot_matches(b_lean_obj_arg snapshot,
                                           size_t stop) {
   editor_ffi_raw_words raw;
   editor_ffi_snapshot_matches(lean_get_external_data(snapshot),
-                              string_bytes(pattern), string_len(pattern), start,
-                              stop, &raw);
+                              string_bytes(pattern), string_len(pattern), false,
+                              false, start, stop, &raw);
   return lean_io_result_mk_ok(raw_words_take(raw));
 }
 

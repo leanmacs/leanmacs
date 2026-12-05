@@ -292,7 +292,7 @@ mod tests {
     /// to `to`, walked with no skip: each place is tried.
     fn find(pattern: &str, pieces: &[&str], from: usize, to: usize) -> Option<Range<usize>> {
         let parsed = Pattern::parse(pattern).unwrap();
-        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks, false);
         let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
         let haystack = Pieces::new(pieces);
         let end = if parsed.crosses_rows() {
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn an_nfa_larger_than_the_limit_is_refused_with_vims_sentence() {
         let parsed = Pattern::parse(r"\<foo\>").unwrap();
-        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks, false);
         let refusal = PikeVm::new(&hir, 16)
             .err()
             .map(|refusal| refusal.reason().to_owned());
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn a_skip_that_says_none_may_start_ends_the_walk() {
         let parsed = Pattern::parse(r"\<a").unwrap();
-        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks, false);
         let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
         let pieces = Pieces::new(&["a a"]);
         assert_eq!(vm.find(&pieces, &word, 0, 3, 3, &mut |_| None), None);
@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(find(r"\<a\nb\>", &["a\nbc a\nb"], 0, 7), Some(5..8));
         // Walked only to the end of `to`'s row, it is not seen.
         let parsed = Pattern::parse(r"a\nb").unwrap();
-        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks);
+        let hir = of_sequence(parsed.branches()[0].sequence(), Boundaries::Looks, false);
         let mut vm = PikeVm::new(&hir, 1 << 20).unwrap();
         let haystack = Pieces::new(&["a\nb"]);
         assert_eq!(vm.find(&haystack, &word, 0, 0, 1, &mut Some), None);

@@ -1922,8 +1922,7 @@ syntax with its default `magic` option, not the regex library's:
 
 The parse answers a tree of the crate's own (top-level branches, each a
 sequence of atoms with their repetition, `\<` and `\>` among them), so
-no pattern string in the library's syntax is ever made. The subset built,
-with case kept (`ignorecase` is off):
+no pattern string in the library's syntax is ever made. The subset built:
 
 | Typed | Means |
 |---|---|
@@ -1940,6 +1939,21 @@ with case kept (`ignorecase` is off):
 | `\(…\)`, `\|` | A group, and alternatives (leftmost-first) |
 | `\s \S \d \D \w \W \t` | A space or a tab; not one; `[0-9]`; not; `[0-9A-Za-z_]`; not; a tab. A negated class never matches a line feed |
 | `\<`, `\>`, anywhere in a branch or a group | A word starts there; a word ends there. Each is zero-width, and the word class is the text's |
+| `\c`, `\C`, anywhere, in a group too | Fold case, or keep it, for the whole pattern; `\c` wins when both are typed, as in Vim. Neither is an atom |
+
+**Case** is Vim 9.1's rule (`ignorecase_opt`): the pattern's `\c` or
+`\C` if it holds one (`Pattern::case_flag`); else the caller's `Case`,
+`ignore` (Vim's `ignorecase`) and `smart` (`smartcase`, which keeps case
+for a pattern that holds an upper-case letter as `pat_has_uppercase`
+counts one: not the character after `\`, `\_` or `\%`, and any other
+whose lower case differs from it, so `É` counts). `Pattern::folds` decides;
+`smart` alone does nothing. A pattern that folds is compiled with `fold`
+for each branch: each character matches every character of its simple
+case folding (Vim's `utf_fold`: `k` finds the Kelvin sign, `ß` finds `ẞ`,
+`s` finds `ſ`), a collection is folded before it is negated (`[^a-c]`
+matches no `B`), and `.`, `\n` and the backslash classes are as they are.
+`CompiledPattern::new` keeps case, unless the pattern says `\c`: project
+search compiles that way, so `ignorecase` does not reach it.
 
 **What is refused**, each with the sentence Vim gives where it has one:
 `E54: Unmatched \(`, `E55: Unmatched \)`, `E51: Too many \(` (nine groups
@@ -1953,7 +1967,7 @@ for `~`, Vim's answer while no `:s` has run, `E33: No previous substitute
 regular expression`. The empty pattern is refused (the editor never sends
 one). The rest are refused as `<atom> is not built in a pattern`: `\_x`
 for a class whose `\x` is not built (`\_i \_I \_k \_K \_f \_F \_p \_P
-\_x \_X \_o \_O \_h \_H \_a \_A \_l \_L \_u \_U`); `\%…`, `\@…`, `\z…` and the back-references `\1` to `\9`; `\c \C \v \m
+\_x \_X \_o \_O \_h \_H \_a \_A \_l \_L \_u \_U`); `\%…`, `\@…`, `\z…` and the back-references `\1` to `\9`; `\v \m
 \M \V`; `[:alpha:]`-style classes; and every other escape. A line feed
 typed in the pattern itself is refused as `a typed line feed is not built
 in a pattern` (Vim matches nothing with one). **A pattern matches a line
@@ -1962,7 +1976,7 @@ feed only through `\n` and the `\_` forms**, and `Sequence::crosses_rows` (and
 
 **The port is an engine** (`Engine::compile`, `Compiled::find`). The
 engine is asked to compile a branch's whole sequence, its `\<` and `\>`
-included. What it compiles answers `find(haystack, word, from, to)`: the
+included, folding case or keeping it as its `fold` says. What it compiles answers `find(haystack, word, from, to)`: the
 leftmost-first match that starts in `from..=to`, where `^`, `$`, `\<` and
 `\>` see the text outside the span. For a sequence that does not cross
 rows it may stop looking at the end of the row that holds `to`; for one
@@ -1975,10 +1989,13 @@ pieces it is held in, borrowed: a snapshot's chunks.
 **The fake and the contract.** `Literal` is the port's fake: it compiles
 a run of literal characters and word boundaries, deciding each boundary
 with the class it is handed, and refuses any other sequence with a
-refusal named for it; a run may hold `\n`. `contract::check` names each
+refusal named for it; a run may hold `\n`. Folded, it compares each
+character's lower case where that is one character. `contract::check` names each
 property an engine breaks, all on literal cases: found at its leftmost
 occurrence; across the pieces' boundaries; not found when absent; case
-kept; a scalar value is itself alone; an escaped special is a character; a
+kept; folded, every case of a letter, `É` and `é` too, and kept, not (an
+engine that ignores `fold`, or folds ASCII alone, breaks it); a scalar
+value is itself alone; an escaped special is a character; a
 match starts in `from..=to` and may end after `to`; a literal without `\n`
 holds no line feed; `\n` matches a line feed and a match that starts by
 `to` may run past its row (an engine that stops at the end of `to`'s row
@@ -2040,6 +2057,10 @@ version regex-cursor already brings, builds the Thompson NFA of a
 sequence that holds a word boundary. No type of any is public, and
 `deny.toml` lets no other crate depend on them.
 
+- With `fold`, each character is the class of its simple case folding
+  (`ClassUnicode::case_fold_simple`), and a collection is folded before
+  it is negated; the classes are not folded. The walked NFA is built from
+  the same tree, so `\<foo\>` folds too.
 - `\n` matches a line feed. `.`, a negated collection and `\S \D \W` are
   classes of every character but theirs and a line feed; `\s` is a space
   or a tab. `\_.`, the `\_` classes and collections, and a positive
@@ -2113,12 +2134,14 @@ sequence that holds a word boundary. No type of any is public, and
 - No compile cache: a search compiles its pattern for the call.
 
 Tests: the parser on the table and every refusal, `\<` and `\>` as atoms
-anywhere, the haystack and its word rule, the rule of which match on
+anywhere, `\c` and `\C` anywhere and what `smartcase` counts as upper
+case, the haystack and its word rule, the rule of which match on
 `Literal` (forward, backward, `cpo-c`, wrap, the word checks with a class
 beyond ASCII and in the middle of a pattern, rows and CRLF, ranges, empty
 matches, how many questions a long backward search asks, and the same
-with a pattern that crosses rows, and the patterns with `\n` of Vim's
-tables, search and range), and the contract on the fake and on engines
+with a pattern that crosses rows, the patterns with `\n` of Vim's
+tables, search and range, and the case rows of Vim's table with each
+`Case`), and the contract on the fake and on engines
 that break it, in `editor-search`;
 what only a regex shows, a sweep that how a text is cut changes no
 answer, for patterns with word boundaries too, `\<` and `\>` anywhere
@@ -2126,8 +2149,10 @@ matching as in Vim 9.1 on patterns probed in Vim, the walk's own rules,
 that the jump between candidates loses no match, the library's bug, `\n`
 across rows as in Vim 9.1 (first match, search and the matches in a range,
 cut one piece a character), a crossing question that reads past `to` only
-while a match may go on, and the port's contract on the adapter, in
-`editor-search-regex`.
+while a match may go on, case folded as in Vim 9.1 (`CASE_AS_IN_VIM`: the
+`smartcase` rows beyond literals, folding beyond ASCII, a folded
+collection negated, a folded `\<foo\>`), and the port's contract on the
+adapter, in `editor-search-regex`.
 
 ### Project search, as built
 

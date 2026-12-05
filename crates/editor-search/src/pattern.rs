@@ -27,6 +27,11 @@
 //! | `\(…\)`, `\|` | A group, and alternatives (leftmost-first) |
 //! | `\s \S \d \D \w \W \t` | A space or a tab; not one; `[0-9]`; not; `[0-9A-Za-z_]`; not; a tab. A negated class never matches a line feed |
 //! | `\<`, `\>`, anywhere in a branch or a group | A word starts there; a word ends there. Each is zero-width, and the word class is the one the engine is handed |
+//! | `\c`, `\C`, anywhere, in a group too | Fold case, or keep it, for the whole pattern ([`Pattern::case_flag`]); `\c` wins when both are typed. Neither is an atom: the tree is the pattern's without them |
+//!
+//! Whether a pattern with neither flag folds case is the caller's
+//! [`crate::Case`]: `ignorecase`, and `smartcase`, which keeps case for a
+//! pattern that holds an upper-case letter ([`has_uppercase`]).
 //!
 //! A sequence is a top-level branch or one alternative of a group: `^`
 //! after `\(` or `\|` is an anchor, as in Vim, and so is `$` before `\|`
@@ -50,8 +55,8 @@
 //! refused. The rest are refused as `<atom> is not built in a pattern`:
 //! `\_x` for a class whose `\x` is not built (`\_i \_I \_k \_K \_f \_F
 //! \_p \_P \_x \_X \_o \_O \_h \_H \_a \_A \_l \_L \_u \_U`), as its
-//! `\x` is; `\%`, `\@`, `\z` and the back-references `\1` to `\9`; `\c`,
-//! `\C`, `\v`, `\m`, `\M` and `\V`; `[:alpha:]`-style classes; and every
+//! `\x` is; `\%`, `\@`, `\z` and the back-references `\1` to `\9`; `\v`,
+//! `\m`, `\M` and `\V`; `[:alpha:]`-style classes; and every
 //! other escape. A line feed typed in the pattern itself (not `\n`) is
 //! refused as `a typed line feed is not built in a pattern`: Vim matches
 //! nothing with one.
@@ -67,6 +72,9 @@ use crate::Refusal;
 pub struct Pattern {
     /// The alternatives; never empty.
     branches: Vec<Branch>,
+    /// What `\c` and `\C` say of case: fold (`\c`, which wins), keep
+    /// (`\C`), or nothing when neither is typed.
+    case: Option<bool>,
 }
 
 /// One top-level alternative of a pattern.
@@ -185,6 +193,8 @@ impl Pattern {
             chars: text.chars().collect(),
             at: 0,
             groups: 0,
+            fold: false,
+            keep: false,
         };
         let mut branches = Vec::new();
         loop {
@@ -196,8 +206,32 @@ impl Pattern {
             if parser.at_escaped(')') {
                 return Err(Refusal::new(UNMATCHED_CLOSE));
             }
-            return Ok(Pattern { branches });
+            let case = if parser.fold {
+                Some(true)
+            } else if parser.keep {
+                Some(false)
+            } else {
+                None
+            };
+            return Ok(Pattern { branches, case });
         }
+    }
+
+    /// What `\c` and `\C` say of case: `Some(true)` to fold it (`\c`, which
+    /// wins when both are typed), `Some(false)` to keep it (`\C`), and
+    /// none when neither is typed, so the caller's [`crate::Case`] decides.
+    pub fn case_flag(&self) -> Option<bool> {
+        self.case
+    }
+
+    /// Whether a search for this pattern, typed as `text`, folds case under
+    /// `case`: what `\c` or `\C` says, if either is typed; else whether
+    /// `ignorecase` is on and `smartcase` does not keep case for an
+    /// upper-case letter in `text` ([`has_uppercase`]), Vim's
+    /// `ignorecase_opt`.
+    pub fn folds(&self, text: &str, case: crate::Case) -> bool {
+        self.case
+            .unwrap_or_else(|| case.ignore && !(case.smart && has_uppercase(text)))
     }
 
     /// The top-level alternatives, in the order typed; never empty.
@@ -212,6 +246,30 @@ impl Pattern {
             .iter()
             .any(|branch| branch.sequence.crosses_rows())
     }
+}
+
+/// Whether `text`, a pattern as typed, holds an upper-case letter as
+/// `smartcase` counts one: Vim 9.1's `pat_has_uppercase` under `magic`. The
+/// character after a `\` does not count, nor the one after `\_` or `\%`;
+/// any other counts when its lower case differs from it (Vim's
+/// `utf_isupper`), so a capital beyond ASCII counts too.
+pub fn has_uppercase(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = 0;
+    while let Some(&c) = chars.get(at) {
+        if c == '\\' {
+            at += match (chars.get(at + 1), chars.get(at + 2)) {
+                (Some('_' | '%'), Some(_)) => 3,
+                (Some(_), _) => 2,
+                (None, _) => 1,
+            };
+        } else if c.to_lowercase().ne([c]) {
+            return true;
+        } else {
+            at += 1;
+        }
+    }
+    false
 }
 
 /// The empty pattern's refusal.
@@ -252,6 +310,10 @@ struct Parser {
     at: usize,
     /// How many groups have been opened.
     groups: u32,
+    /// Whether `\c` has been read.
+    fold: bool,
+    /// Whether `\C` has been read.
+    keep: bool,
 }
 
 /// One element of a collection, as read.
@@ -389,6 +451,17 @@ impl Parser {
                         },
                     };
                     after_multi = true;
+                }
+                (Some('\\'), Some(flag @ ('c' | 'C'))) => {
+                    // A flag for the whole pattern, and no atom: what is
+                    // around it reads as if it were not typed.
+                    self.at += 2;
+                    if flag == 'c' {
+                        self.fold = true;
+                    } else {
+                        self.keep = true;
+                    }
+                    after_line_feed = line_feed_before;
                 }
                 _ => {
                     let atom = self.atom()?;
@@ -811,7 +884,8 @@ impl Repeat {
 
 #[cfg(test)]
 mod tests {
-    use super::{Atom, Branch, Class, Collection, Item, Pattern, Repeat, Sequence};
+    use super::{Atom, Branch, Class, Collection, Item, Pattern, Repeat, Sequence, has_uppercase};
+    use crate::Case;
 
     /// The reason `text` is refused, or a note that it parsed.
     fn refused(text: &str) -> String {
@@ -1304,8 +1378,6 @@ mod tests {
             (r"\z(", r"\z("),
             (r"\(a\)\1", r"\1"),
             (r"\9", r"\9"),
-            (r"\c", r"\c"),
-            (r"\C", r"\C"),
             (r"\v", r"\v"),
             (r"\m", r"\m"),
             (r"\M", r"\M"),
@@ -1500,5 +1572,75 @@ mod tests {
                 ))
             ]
         );
+    }
+
+    #[test]
+    fn a_case_flag_anywhere_parses_to_the_tree_without_it() {
+        let plain = Pattern::parse("foo").unwrap();
+        for (text, flag) in [
+            (r"\cfoo", Some(true)),
+            (r"foo\c", Some(true)),
+            (r"f\coo", Some(true)),
+            (r"\Cfoo", Some(false)),
+            (r"foo\C", Some(false)),
+            (r"fo\Co", Some(false)),
+            ("foo", None),
+        ] {
+            let pattern = Pattern::parse(text).unwrap();
+            assert_eq!(pattern.branches(), plain.branches(), "{text:?}");
+            assert_eq!(pattern.case_flag(), flag, "{text:?}");
+        }
+        // In a group, and in a later branch, it is the whole pattern's.
+        let grouped = Pattern::parse(r"x\(a\c\|b\)").unwrap();
+        assert_eq!(
+            grouped.branches(),
+            Pattern::parse(r"x\(a\|b\)").unwrap().branches()
+        );
+        assert_eq!(grouped.case_flag(), Some(true));
+        assert_eq!(Pattern::parse(r"a\|b\C").unwrap().case_flag(), Some(false));
+        // `\c` wins over `\C`, whichever comes first, as in Vim.
+        assert_eq!(Pattern::parse(r"\c\CFOO").unwrap().case_flag(), Some(true));
+        assert_eq!(Pattern::parse(r"\C\cFOO").unwrap().case_flag(), Some(true));
+        // The atom before it still takes a multi after it.
+        assert_eq!(items(r"a\c*"), items("a*"));
+        // Inside a collection it is no flag.
+        let collected = Pattern::parse(r"[\c]").unwrap();
+        assert_eq!(collected.case_flag(), None);
+    }
+
+    #[test]
+    fn smartcase_counts_an_upper_case_letter_as_vim_does() {
+        for text in ["Foo", "[A-Z]oo", r"\_[F]oo", r"\<A", "É", "fOo"] {
+            assert!(has_uppercase(text), "{text:?}");
+        }
+        // The character after `\`, `\_` or `\%` does not count.
+        for text in [
+            "foo", r"\Soo", r"\Woo", r"\Doo", r"\%V", r"\_S", r"a\C", "é", "",
+        ] {
+            assert!(!has_uppercase(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_pattern_folds_by_its_flag_else_by_the_case_it_is_searched_with() {
+        let folds = |text: &str, ignore: bool, smart: bool| {
+            Pattern::parse(text)
+                .unwrap()
+                .folds(text, Case { ignore, smart })
+        };
+        // Vim 9.1's answers (Table C of the phase's plan).
+        assert!(!folds("foo", false, false));
+        assert!(folds(r"foo\c", false, false));
+        assert!(folds("foo", true, false));
+        assert!(!folds(r"foo\C", true, false));
+        assert!(folds(r"\c\CFOO", false, false));
+        assert!(folds("FOO", true, false));
+        assert!(folds("foo", true, true));
+        assert!(!folds("FOO", true, true));
+        assert!(folds(r"fOo\c", true, true));
+        // `smartcase` alone does nothing.
+        assert!(!folds("fOO", false, true));
+        assert!(!folds("foo", false, true));
+        assert!(!Pattern::parse("foo").unwrap().folds("foo", Case::default()));
     }
 }

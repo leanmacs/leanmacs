@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::{Compiled, Engine, Pattern, Pieces, Refusal};
+use crate::{Case, Compiled, Engine, Pattern, Pieces, Refusal};
 
 /// What a search answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,8 @@ const NOT_A_POSITION: &str = "the offset is not a position in the text";
 const NOT_A_RANGE: &str = "the range is not two positions in order";
 
 /// The match of `pattern` that a search from `offset` answers in the text
-/// made of `pieces`, forward or backward: the crate docs' rule, with
+/// made of `pieces`, forward or backward: the crate docs' rule, with case
+/// as `case` and the pattern's `\c` or `\C` say ([`Pattern::folds`]), and
 /// `word` the text's word class, which the engine is handed for `\<` and
 /// `\>`.
 ///
@@ -39,12 +40,13 @@ const NOT_A_RANGE: &str = "the range is not two positions in order";
 pub fn search(
     engine: &mut impl Engine,
     pattern: &str,
+    case: Case,
     pieces: &[&str],
     word: &dyn Fn(char) -> bool,
     forward: bool,
     offset: usize,
 ) -> Result<Searched, Refusal> {
-    let mut compiled = CompiledPattern::new(engine, pattern)?;
+    let mut compiled = CompiledPattern::with_case(engine, pattern, case)?;
     let haystack = Pieces::new(pieces);
     let mut walk = Walk::new(&mut compiled.branches, &haystack, word);
     if !haystack.is_position(offset) {
@@ -67,8 +69,8 @@ pub fn search(
 
 /// The matches of `pattern` in the text made of `pieces` that start at or
 /// after `start` and before `stop`, in order: the crate docs' rule, with
-/// `word` the text's word class, which the engine is handed for `\<` and
-/// `\>`.
+/// case as `case` and the pattern say, as for [`search`], and `word` the
+/// text's word class, which the engine is handed for `\<` and `\>`.
 ///
 /// Refused when the pattern does not parse, when `engine` refuses one of
 /// its branches, or when `start` and `stop` are not two positions of the
@@ -76,12 +78,13 @@ pub fn search(
 pub fn matches(
     engine: &mut impl Engine,
     pattern: &str,
+    case: Case,
     pieces: &[&str],
     word: &dyn Fn(char) -> bool,
     start: usize,
     stop: usize,
 ) -> Result<Vec<Range<usize>>, Refusal> {
-    CompiledPattern::new(engine, pattern)?.matches(pieces, word, start, stop)
+    CompiledPattern::with_case(engine, pattern, case)?.matches(pieces, word, start, stop)
 }
 
 /// A pattern parsed and compiled once, to be asked of many texts: what a
@@ -96,16 +99,30 @@ pub struct CompiledPattern<C> {
 
 impl<C: Compiled> CompiledPattern<C> {
     /// `pattern` parsed, and each of its top-level branches compiled by
-    /// `engine`. Refused when the pattern does not parse, or when `engine`
-    /// refuses one of its branches.
+    /// `engine`, case kept unless the pattern says `\c`. Refused when the
+    /// pattern does not parse, or when `engine` refuses one of its
+    /// branches.
     pub fn new<E: Engine<Compiled = C>>(engine: &mut E, pattern: &str) -> Result<Self, Refusal> {
-        let pattern = Pattern::parse(pattern)?;
+        Self::with_case(engine, pattern, Case::default())
+    }
+
+    /// `pattern` parsed, and each of its top-level branches compiled by
+    /// `engine`, folding case when `case` and the pattern's `\c` or `\C`
+    /// say to ([`Pattern::folds`]). Refused as [`CompiledPattern::new`].
+    pub fn with_case<E: Engine<Compiled = C>>(
+        engine: &mut E,
+        pattern: &str,
+        case: Case,
+    ) -> Result<Self, Refusal> {
+        let typed = pattern;
+        let pattern = Pattern::parse(typed)?;
+        let fold = pattern.folds(typed, case);
         let branches = pattern
             .branches()
             .iter()
             .map(|branch| {
                 Ok(Branch {
-                    compiled: engine.compile(branch.sequence())?,
+                    compiled: engine.compile(branch.sequence(), fold)?,
                 })
             })
             .collect::<Result<_, Refusal>>()?;
@@ -371,7 +388,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{CompiledPattern, Searched, matches, search};
-    use crate::{Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
+    use crate::{Case, Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
 
     /// The text's word class, as `editor-text` states it: an ASCII letter
     /// or digit, `_`, or any character from U+0080 up.
@@ -382,21 +399,47 @@ mod tests {
     /// A search forward from `offset` in `text`, cut into `pieces` pieces
     /// of about equal length.
     fn forward(pattern: &str, text: &str, offset: usize) -> Searched {
-        search(&mut Literal, pattern, &cut(text, 3), &word, true, offset).unwrap()
+        search(
+            &mut Literal,
+            pattern,
+            Case::default(),
+            &cut(text, 3),
+            &word,
+            true,
+            offset,
+        )
+        .unwrap()
     }
 
     /// A search backward from `offset` in `text`.
     fn backward(pattern: &str, text: &str, offset: usize) -> Searched {
-        search(&mut Literal, pattern, &cut(text, 3), &word, false, offset).unwrap()
+        search(
+            &mut Literal,
+            pattern,
+            Case::default(),
+            &cut(text, 3),
+            &word,
+            false,
+            offset,
+        )
+        .unwrap()
     }
 
     /// The matches in `start..stop` of `text`.
     fn within(pattern: &str, text: &str, start: usize, stop: usize) -> Vec<(usize, usize)> {
-        matches(&mut Literal, pattern, &cut(text, 3), &word, start, stop)
-            .unwrap()
-            .into_iter()
-            .map(|found| (found.start, found.end))
-            .collect()
+        matches(
+            &mut Literal,
+            pattern,
+            Case::default(),
+            &cut(text, 3),
+            &word,
+            start,
+            stop,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|found| (found.start, found.end))
+        .collect()
     }
 
     /// `text` cut at character boundaries into `count` pieces or fewer.
@@ -696,10 +739,18 @@ mod tests {
     fn a_pattern_that_does_not_parse_or_compile_is_refused() {
         let pieces = ["a.b"];
         let refused = |pattern: &str| {
-            search(&mut Literal, pattern, &pieces, &word, true, 0)
-                .unwrap_err()
-                .reason()
-                .to_owned()
+            search(
+                &mut Literal,
+                pattern,
+                Case::default(),
+                &pieces,
+                &word,
+                true,
+                0,
+            )
+            .unwrap_err()
+            .reason()
+            .to_owned()
         };
         assert_eq!(refused(r"\("), r"E54: Unmatched \(");
         assert_eq!(
@@ -713,7 +764,7 @@ mod tests {
         assert_eq!(refused(r"a\_sb"), Literal::REFUSAL);
         assert_eq!(refused(r"a\_$"), Literal::REFUSAL);
         assert_eq!(
-            matches(&mut Literal, "a*", &pieces, &word, 0, 3)
+            matches(&mut Literal, "a*", Case::default(), &pieces, &word, 0, 3)
                 .unwrap_err()
                 .reason(),
             Literal::REFUSAL
@@ -725,19 +776,43 @@ mod tests {
         let pieces = ["é", "a"];
         let reason = |result: Result<Searched, Refusal>| result.unwrap_err().reason().to_owned();
         assert_eq!(
-            reason(search(&mut Literal, "a", &pieces, &word, true, 1)),
+            reason(search(
+                &mut Literal,
+                "a",
+                Case::default(),
+                &pieces,
+                &word,
+                true,
+                1
+            )),
             "the offset is not a position in the text"
         );
         assert_eq!(
-            reason(search(&mut Literal, "a", &pieces, &word, false, 4)),
+            reason(search(
+                &mut Literal,
+                "a",
+                Case::default(),
+                &pieces,
+                &word,
+                false,
+                4
+            )),
             "the offset is not a position in the text"
         );
-        assert!(search(&mut Literal, "a", &pieces, &word, true, 3).is_ok());
+        assert!(search(&mut Literal, "a", Case::default(), &pieces, &word, true, 3).is_ok());
         let range = |start, stop| {
-            matches(&mut Literal, "a", &pieces, &word, start, stop)
-                .unwrap_err()
-                .reason()
-                .to_owned()
+            matches(
+                &mut Literal,
+                "a",
+                Case::default(),
+                &pieces,
+                &word,
+                start,
+                stop,
+            )
+            .unwrap_err()
+            .reason()
+            .to_owned()
         };
         assert_eq!(range(2, 1), "the range is not two positions in order");
         assert_eq!(range(1, 3), "the range is not two positions in order");
@@ -756,8 +831,11 @@ mod tests {
     impl Engine for Recording {
         type Compiled = RecordingRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<RecordingRun, Refusal> {
-            Ok(RecordingRun(Literal.compile(sequence)?, Rc::clone(&self.0)))
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<RecordingRun, Refusal> {
+            Ok(RecordingRun(
+                Literal.compile(sequence, fold)?,
+                Rc::clone(&self.0),
+            ))
         }
     }
 
@@ -780,9 +858,9 @@ mod tests {
     impl Engine for Counting {
         type Compiled = LiteralRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<LiteralRun, Refusal> {
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<LiteralRun, Refusal> {
             *self.0.borrow_mut() += 1;
-            Literal.compile(sequence)
+            Literal.compile(sequence, fold)
         }
     }
 
@@ -831,7 +909,16 @@ mod tests {
         let asked = Asked::default();
         let mut engine = Recording(Rc::clone(&asked));
         let pieces = cut(&text, 7);
-        let answer = search(&mut engine, "foo", &pieces, &word, false, text.len()).unwrap();
+        let answer = search(
+            &mut engine,
+            "foo",
+            Case::default(),
+            &pieces,
+            &word,
+            false,
+            text.len(),
+        )
+        .unwrap();
         assert_eq!(answer, found(0, 3));
         let haystack = Pieces::new(&pieces);
         let asked = asked.borrow();
@@ -852,7 +939,16 @@ mod tests {
         let asked = Asked::default();
         let mut engine = Recording(Rc::clone(&asked));
         let pieces = cut(&text, 7);
-        let answer = search(&mut engine, r"foo\nx", &pieces, &word, false, text.len()).unwrap();
+        let answer = search(
+            &mut engine,
+            r"foo\nx",
+            Case::default(),
+            &pieces,
+            &word,
+            false,
+            text.len(),
+        )
+        .unwrap();
         assert_eq!(answer, found(0, 5));
         let haystack = Pieces::new(&pieces);
         let asked = asked.borrow();
@@ -872,7 +968,16 @@ mod tests {
         let asked = Asked::default();
         let mut engine = Recording(Rc::clone(&asked));
         let pieces = cut(&text, 7);
-        let answer = search(&mut engine, r"foo\nz", &pieces, &word, true, 0).unwrap();
+        let answer = search(
+            &mut engine,
+            r"foo\nz",
+            Case::default(),
+            &pieces,
+            &word,
+            true,
+            0,
+        )
+        .unwrap();
         assert_eq!(answer, found(text.len() - 5, text.len()));
         assert_eq!(asked.borrow().len(), 1);
     }
@@ -893,7 +998,16 @@ mod tests {
         let asked = Asked::default();
         let mut engine = Recording(Rc::clone(&asked));
         let pieces = cut(&text, 7);
-        let answer = search(&mut engine, "foo", &pieces, &word, false, 1).unwrap();
+        let answer = search(
+            &mut engine,
+            "foo",
+            Case::default(),
+            &pieces,
+            &word,
+            false,
+            1,
+        )
+        .unwrap();
         assert_eq!(answer, wrapped(2 * rows, 2 * rows + 3));
         assert!(asked.borrow().len() <= 2 * rows + 3);
     }
@@ -904,8 +1018,83 @@ mod tests {
         let asked = Asked::default();
         let mut engine = Recording(Rc::clone(&asked));
         let pieces = cut(&text, 7);
-        let answer = search(&mut engine, "foo", &pieces, &word, true, 0).unwrap();
+        let answer = search(&mut engine, "foo", Case::default(), &pieces, &word, true, 0).unwrap();
         assert_eq!(answer, found(text.len() - 3, text.len()));
         assert_eq!(asked.borrow().len(), 1);
+    }
+
+    /// A search forward from `offset` in `text` with `case`.
+    fn cased(pattern: &str, text: &str, offset: usize, ignore: bool, smart: bool) -> Searched {
+        search(
+            &mut Literal,
+            pattern,
+            Case { ignore, smart },
+            &cut(text, 3),
+            &word,
+            true,
+            offset,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn case_is_folded_as_the_pattern_and_the_case_say_as_in_vim() {
+        // Vim 9.1's answers (Table C of the phase's plan): in
+        // `x Foo foo FOO` from 0, folding finds `Foo` at 2, keeping `foo`
+        // at 6.
+        let text = "x Foo foo FOO";
+        let (fold, kept) = (found(2, 5), found(6, 9));
+        assert_eq!(cased("foo", text, 0, false, false), kept);
+        for pattern in [r"foo\c", r"\cfoo", r"f\coo", r"FOO\c"] {
+            assert_eq!(cased(pattern, text, 0, false, false), fold, "{pattern:?}");
+        }
+        assert_eq!(cased("foo", text, 0, true, false), fold);
+        assert_eq!(cased(r"foo\C", text, 0, true, false), kept);
+        assert_eq!(cased(r"\Cfoo", text, 0, true, false), kept);
+        assert_eq!(cased(r"\c\CFOO", text, 0, false, false), fold);
+        assert_eq!(cased(r"\C\cFOO", text, 0, false, false), fold);
+        assert_eq!(cased("FOO", text, 0, true, false), fold);
+        assert_eq!(cased("foo", text, 0, true, true), fold);
+        assert_eq!(cased("FOO", text, 2, true, true), found(10, 13));
+        assert_eq!(cased("Foo", text, 0, true, true), fold);
+        assert_eq!(cased(r"fOo\c", text, 0, true, true), fold);
+        // `smartcase` alone does nothing.
+        assert_eq!(cased("fOO", text, 0, false, true), Searched::NotFound);
+        // The matches in a range fold the same way.
+        let all = matches(
+            &mut Literal,
+            "foo",
+            Case {
+                ignore: true,
+                smart: false,
+            },
+            &cut(text, 3),
+            &word,
+            0,
+            text.len(),
+        )
+        .unwrap();
+        assert_eq!(all, [2..5, 6..9, 10..13]);
+        // A compiled pattern made by `new` keeps case, whatever it holds
+        // but `\c`.
+        let mut kept_case = CompiledPattern::new(&mut Literal, "foo").unwrap();
+        let kept_matches = kept_case.matches(&[text], &word, 0, text.len()).unwrap();
+        assert_eq!(kept_matches.first(), Some(&(6..9)));
+        assert_eq!(kept_matches.len(), 1);
+        let mut flagged = CompiledPattern::new(&mut Literal, r"\cfoo").unwrap();
+        assert_eq!(
+            flagged.matches(&[text], &word, 0, text.len()),
+            Ok(vec![2..5, 6..9, 10..13])
+        );
+    }
+
+    #[test]
+    fn folding_reaches_beyond_ascii_and_answers_the_texts_own_offsets() {
+        assert_eq!(cased("é", "xÉ é", 0, true, false), found(1, 3));
+        // `É` is upper case, so `smartcase` keeps it.
+        assert_eq!(cased("É", "é É", 0, true, true), found(3, 5));
+        // A match's end is the text's, whatever the pattern's characters
+        // take: `K` (U+212A, three bytes) folds to `k`.
+        assert_eq!(cased("k", "x \u{212a} k", 0, true, false), found(2, 5));
     }
 }

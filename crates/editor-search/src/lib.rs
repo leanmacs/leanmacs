@@ -16,7 +16,11 @@
 //! # The rule of which match
 //!
 //! It is Vim 9.1's under its default options: `cpoptions` holds `c`,
-//! `wrapscan` is on, `magic` is on, and case is kept.
+//! `wrapscan` is on, and `magic` is on. Case is the caller's [`Case`]
+//! (Vim's `ignorecase` and `smartcase`), unless the pattern says with `\c`
+//! or `\C` ([`Pattern::folds`]): a search that folds case hands its
+//! engine `fold` for each branch ([`Engine::compile`]), and the engine
+//! matches each letter in every case of its simple case folding.
 //!
 //! - **A search walks the text row by row.** Each row is walked from its
 //!   own start: the first match is the leftmost-first match from the
@@ -100,9 +104,22 @@ mod rule;
 
 use std::ops::Range;
 
-pub use pattern::{Pattern, Sequence};
+pub use pattern::{Pattern, Sequence, has_uppercase};
 pub use pieces::Pieces;
 pub use rule::{CompiledPattern, Searched, matches, search};
+
+/// How a search treats case when its pattern says nothing of it (no `\c`
+/// or `\C`): Vim's `ignorecase` and `smartcase`. The default keeps case,
+/// as Vim's default options do.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Case {
+    /// Whether case is folded: Vim's `ignorecase`.
+    pub ignore: bool,
+    /// Whether, with `ignore`, a pattern that holds an upper-case letter
+    /// keeps case ([`has_uppercase`]): Vim's `smartcase`. Alone it does
+    /// nothing.
+    pub smart: bool,
+}
 
 /// The port: what compiles a sequence of a pattern into something that
 /// finds it in a text.
@@ -111,8 +128,12 @@ pub trait Engine {
     type Compiled: Compiled;
 
     /// Compiles `sequence`, a whole top-level branch, its `\<` and `\>`
-    /// among its items, or refuses it with a sentence for the user.
-    fn compile(&mut self, sequence: &Sequence) -> Result<Self::Compiled, Refusal>;
+    /// among its items, or refuses it with a sentence for the user. With
+    /// `fold`, each character of it matches every character of the same
+    /// simple case folding (`a` and `A`, `é` and `É`), a collection is
+    /// folded before it is negated, and the classes (`.`, `\s`, `\d`,
+    /// `\w` and the rest) are as they are; without it, case is kept.
+    fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<Self::Compiled, Refusal>;
 }
 
 /// A compiled sequence: what finds it in a text.
@@ -147,7 +168,9 @@ pub trait Compiled {
 /// anchor, and refuses any other with [`Literal::REFUSAL`]. What it
 /// compiles finds the run where it occurs and every boundary holds, across
 /// the pieces' boundaries. A run may hold a line feed (`\n`), and a match
-/// of it then runs past its row.
+/// of it then runs past its row. Folded, it compares each character's
+/// lower case where that is one character ([`fold_char`]), and the
+/// character itself where it is not.
 ///
 /// It is public, not `cfg(test)`, so the tests of any crate above the port
 /// run on it.
@@ -163,31 +186,44 @@ impl Literal {
 /// [`Literal`].
 #[derive(Debug, Clone)]
 pub struct LiteralRun {
-    /// The characters.
-    text: String,
-    /// Each word boundary: the byte offset in `text` it sits at, and
-    /// whether it is a start (`\<`) or an end (`\>`).
+    /// The characters, folded when `fold`.
+    text: Vec<char>,
+    /// Each word boundary: the index in `text` of the character it sits
+    /// before, and whether it is a start (`\<`) or an end (`\>`).
     words: Vec<(usize, bool)>,
+    /// Whether case is folded.
+    fold: bool,
+}
+
+/// `c` as the fake folds it: its lower case where that is one character,
+/// and `c` itself where it is not.
+pub fn fold_char(c: char) -> char {
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
 }
 
 impl Engine for Literal {
     type Compiled = LiteralRun;
 
-    fn compile(&mut self, sequence: &Sequence) -> Result<LiteralRun, Refusal> {
+    fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<LiteralRun, Refusal> {
         let refused = || Refusal::new(Self::REFUSAL);
         if sequence.row_start() || sequence.row_end() {
             return Err(refused());
         }
         let mut run = LiteralRun {
-            text: String::new(),
+            text: Vec::new(),
             words: Vec::new(),
+            fold,
         };
         for item in sequence.items() {
             if item.repeat() != pattern::Repeat::ONCE {
                 return Err(refused());
             }
             match item.atom() {
-                pattern::Atom::Char(c) => run.text.push(*c),
+                pattern::Atom::Char(c) => run.text.push(if fold { fold_char(*c) } else { *c }),
                 pattern::Atom::WordStart => run.words.push((run.text.len(), true)),
                 pattern::Atom::WordEnd => run.words.push((run.text.len(), false)),
                 _ => return Err(refused()),
@@ -210,10 +246,10 @@ impl Compiled for LiteralRun {
         }
         // The characters from `from` to the end of the row that holds
         // `to` when the run holds no line feed, so no occurrence that
-        // starts by `to` goes further; when it holds one, to `to` and the
-        // run's length past it.
-        let end = if self.text.contains('\n') {
-            to.saturating_add(self.text.len()).min(haystack.len())
+        // starts by `to` goes further; when it holds one, to `to` and as
+        // many bytes past it as the run's characters can take.
+        let end = if self.text.contains(&'\n') {
+            to.saturating_add(4 * self.text.len()).min(haystack.len())
         } else {
             haystack.row_end(to)
         };
@@ -221,28 +257,30 @@ impl Compiled for LiteralRun {
             .chars_from(from)
             .take_while(|&(at, _)| at < end)
             .collect();
-        let wanted: Vec<char> = self.text.chars().collect();
+        // The place after each character of the window, and the window's
+        // end after the last.
+        let place = |index: usize| window.get(index).map_or(end, |&(at, _)| at);
+        let fold = self.fold;
         // Each place a match may start: every character's, and the row's
         // end, where an empty run may match.
-        let starts = window.iter().map(|&(at, _)| at).chain([end]);
-        starts
-            .enumerate()
-            .take_while(|&(_, at)| at <= to)
-            .find(|&(index, at)| {
-                window[index.min(window.len())..]
+        (0..=window.len())
+            .take_while(|&index| place(index) <= to)
+            .find(|&index| {
+                let have = window[index..]
                     .iter()
-                    .map(|&(_, c)| c)
-                    .take(wanted.len())
-                    .eq(wanted.iter().copied())
+                    .map(|&(_, c)| if fold { fold_char(c) } else { c })
+                    .take(self.text.len());
+                have.eq(self.text.iter().copied())
                     && self.words.iter().all(|&(offset, start)| {
+                        let at = place(index + offset);
                         if start {
-                            haystack.word_starts_at(word, at + offset)
+                            haystack.word_starts_at(word, at)
                         } else {
-                            haystack.word_ends_at(word, at + offset)
+                            haystack.word_ends_at(word, at)
                         }
                     })
             })
-            .map(|(_, at)| at..at + self.text.len())
+            .map(|index| place(index)..place(index + self.text.len()))
     }
 }
 

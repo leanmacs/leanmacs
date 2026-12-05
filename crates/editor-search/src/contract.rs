@@ -5,7 +5,8 @@
 //! properties that fail. Every case is a literal, since the port's fake
 //! answers nothing else: the rule is that a literal is found where it
 //! first occurs in `from..=to`, across the pieces' boundaries, with case
-//! kept and each scalar value itself alone; a literal may hold a line feed
+//! kept unless the engine is asked to fold it ([`FOLD`]) and each scalar
+//! value itself alone; a literal may hold a line feed
 //! (`\n`), and a match of it then runs past its row ([`LINE_FEED`]).
 //! [`SWEEP`] asks the rule of generated texts cut into generated pieces. Those cases are parsed from
 //! their escaped spelling. The word properties ([`WORD_START`] to
@@ -19,6 +20,10 @@
 use std::ops::Range;
 
 use crate::{Compiled, Engine, Pattern, Pieces};
+
+/// Folded, a literal matches every case of its letters; kept, it does not.
+pub const FOLD: &str =
+    "folded, a literal matches every case of its letters, É and é too; kept, it does not";
 
 /// A literal is found at its leftmost occurrence.
 pub const LEFTMOST: &str = "a literal is found at its leftmost occurrence";
@@ -61,11 +66,12 @@ pub const WORD_CLASS: &str = "a word boundary is decided by the class handed in"
 pub const WORD_ACROSS: &str = "a word boundary sees across the pieces' boundaries";
 
 /// Every property, by name.
-pub const PROPERTIES: [&str; 15] = [
+pub const PROPERTIES: [&str; 16] = [
     LEFTMOST,
     ACROSS,
     ABSENT,
     CASE,
+    FOLD,
     SCALARS,
     NO_SYNTAX,
     SPAN,
@@ -87,6 +93,7 @@ pub fn check(engine: &mut impl Engine) -> Vec<&'static str> {
         (ACROSS, holds(engine, ACROSS_CASES)),
         (ABSENT, holds(engine, ABSENT_CASES)),
         (CASE, holds(engine, CASE_CASES)),
+        (FOLD, folds_hold(engine)),
         (SCALARS, holds(engine, SCALARS_CASES)),
         (NO_SYNTAX, holds(engine, NO_SYNTAX_CASES)),
         (SPAN, holds(engine, SPAN_CASES)),
@@ -210,18 +217,74 @@ fn found(
     from: usize,
     to: usize,
 ) -> Option<Option<Range<usize>>> {
-    let mut compiled = compiled(engine, &escaped(literal))?;
+    found_as(engine, literal, false, haystack, from, to)
+}
+
+/// What `engine` answers for `literal`, compiled folding case when `fold`,
+/// in `haystack` from `from` to `to`; none when it refuses to compile it.
+fn found_as(
+    engine: &mut impl Engine,
+    literal: &str,
+    fold: bool,
+    haystack: &Pieces<'_>,
+    from: usize,
+    to: usize,
+) -> Option<Option<Range<usize>>> {
+    let mut compiled = compiled_as(engine, &escaped(literal), fold)?;
     Some(compiled.find(haystack, &text_words, from, to))
 }
 
-/// `pattern`, one branch, parsed as written and compiled by `engine`; none
-/// when it does not parse or the engine refuses it.
+/// `pattern`, one branch, parsed as written and compiled by `engine`,
+/// case kept; none when it does not parse or the engine refuses it.
 fn compiled<E: Engine>(engine: &mut E, pattern: &str) -> Option<E::Compiled> {
+    compiled_as(engine, pattern, false)
+}
+
+/// `pattern`, one branch, parsed as written and compiled by `engine`,
+/// folding case when `fold`; none when it does not parse or the engine
+/// refuses it.
+fn compiled_as<E: Engine>(engine: &mut E, pattern: &str, fold: bool) -> Option<E::Compiled> {
     let pattern = Pattern::parse(pattern).ok()?;
     let [branch] = pattern.branches() else {
         return None;
     };
-    engine.compile(branch.sequence()).ok()
+    engine.compile(branch.sequence(), fold).ok()
+}
+
+/// The pieces of a text, a literal, whether it is compiled folding case,
+/// `from` and `to`, and the match it answers there, or none.
+type FoldCase = (
+    &'static [&'static str],
+    &'static str,
+    bool,
+    usize,
+    usize,
+    Option<(usize, usize)>,
+);
+
+/// [`FOLD`]: folded, every case of an ASCII letter and of `É`, across the
+/// pieces' boundaries too; kept, neither.
+const FOLD_CASES: &[FoldCase] = &[
+    (&["x FOO"], "foo", true, 0, 5, Some((2, 5))),
+    (&["x foo"], "FOO", true, 0, 5, Some((2, 5))),
+    (&["x fOo"], "FoO", true, 0, 5, Some((2, 5))),
+    (&["x F", "oO"], "foo", true, 0, 5, Some((2, 5))),
+    (&["xÉ"], "é", true, 0, 3, Some((1, 3))),
+    (&["xé"], "É", true, 0, 3, Some((1, 3))),
+    (&["x FOO"], "foo", false, 0, 5, None),
+    (&["xÉ"], "é", false, 0, 3, None),
+];
+
+/// Whether [`FOLD`] holds of `engine`.
+fn folds_hold(engine: &mut impl Engine) -> bool {
+    FOLD_CASES
+        .iter()
+        .all(|&(pieces, literal, fold, from, to, expected)| {
+            let haystack = Pieces::new(pieces);
+            let expected = expected.map(|(start, end)| start..end);
+            found_as(engine, literal, fold, &haystack, from, to)
+                .is_some_and(|answer| answer == expected)
+        })
 }
 
 /// `literal` spelt as a pattern that matches it: each character the
@@ -445,11 +508,11 @@ mod tests {
     use std::ops::Range;
 
     use super::{
-        ACROSS, CASE, LEFTMOST, LINE_FEED, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS, SPAN,
-        SWEEP, WORD_ACROSS, WORD_CLASS, WORD_END, WORD_MID, WORD_START, check,
+        ACROSS, CASE, FOLD, LEFTMOST, LINE_FEED, NO_LINE_FEED, NO_SYNTAX, PROPERTIES, SCALARS,
+        SPAN, SWEEP, WORD_ACROSS, WORD_CLASS, WORD_END, WORD_MID, WORD_START, check,
     };
     use crate::pattern::Atom;
-    use crate::{Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
+    use crate::{Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence, fold_char};
 
     #[test]
     fn the_fake_keeps_the_contract() {
@@ -457,11 +520,17 @@ mod tests {
     }
 
     #[test]
-    fn the_properties_are_fifteen_and_each_is_named_once() {
+    fn the_properties_are_sixteen_and_each_is_named_once() {
         let mut names = PROPERTIES.to_vec();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 16);
+    }
+
+    /// `text` with each character folded as the fake folds it, which for
+    /// the contract's cases keeps every character's length.
+    fn folded(text: &str) -> String {
+        text.chars().map(fold_char).collect()
     }
 
     /// The rule of a finder: the text as one string, the literal, `from`
@@ -469,16 +538,17 @@ mod tests {
     type Finder = fn(&str, &str, usize, usize) -> Option<Range<usize>>;
 
     /// An engine that compiles a literal run and answers what its finder
-    /// says, over the text made one string. A run with a word boundary in
-    /// it is the fake's to compile and answer, so each finder bends the
-    /// literal rule alone and the word properties hold.
+    /// says, over the text made one string, both folded when it is asked
+    /// to fold. A run with a word boundary in it is the fake's to compile
+    /// and answer, so each finder bends the literal rule alone and the word
+    /// properties hold.
     struct By(Finder);
 
     /// A sequence compiled by [`By`]: a literal and its finder, or the
     /// fake's run of literal characters and word boundaries.
     enum ByRun {
-        /// A literal run, answered by the finder.
-        Finder(Finder, String),
+        /// A literal run, answered by the finder, and whether it folds.
+        Finder(Finder, String, bool),
         /// A run with a word boundary, answered by the fake.
         Words(LiteralRun),
     }
@@ -486,10 +556,10 @@ mod tests {
     impl Engine for By {
         type Compiled = ByRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<ByRun, Refusal> {
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<ByRun, Refusal> {
             match sequence.literal() {
-                Some(literal) => Ok(ByRun::Finder(self.0, literal)),
-                None => Ok(ByRun::Words(Literal.compile(sequence)?)),
+                Some(literal) => Ok(ByRun::Finder(self.0, literal, fold)),
+                None => Ok(ByRun::Words(Literal.compile(sequence, fold)?)),
             }
         }
     }
@@ -503,9 +573,13 @@ mod tests {
             to: usize,
         ) -> Option<Range<usize>> {
             match self {
-                ByRun::Finder(finder, literal) => {
+                ByRun::Finder(finder, literal, fold) => {
                     let text: String = haystack.pieces().concat();
-                    finder(&text, literal, from, to)
+                    if *fold {
+                        finder(&folded(&text), &folded(literal), from, to)
+                    } else {
+                        finder(&text, literal, from, to)
+                    }
                 }
                 ByRun::Words(run) => run.find(haystack, word, from, to),
             }
@@ -533,6 +607,7 @@ mod tests {
                 LEFTMOST,
                 ACROSS,
                 CASE,
+                FOLD,
                 SCALARS,
                 NO_SYNTAX,
                 SPAN,
@@ -562,18 +637,20 @@ mod tests {
     impl Engine for OnePiece {
         type Compiled = OnePieceRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<OnePieceRun, Refusal> {
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<OnePieceRun, Refusal> {
             match sequence.literal() {
-                Some(literal) => Ok(OnePieceRun::Literal(literal)),
-                None => Ok(OnePieceRun::Words(Literal.compile(sequence)?)),
+                Some(literal) if fold => Ok(OnePieceRun::Literal(folded(&literal), true)),
+                Some(literal) => Ok(OnePieceRun::Literal(literal, false)),
+                None => Ok(OnePieceRun::Words(Literal.compile(sequence, fold)?)),
             }
         }
     }
 
     /// A sequence compiled by [`OnePiece`].
     enum OnePieceRun {
-        /// A literal run, looked for in one piece.
-        Literal(String),
+        /// A literal run, looked for in one piece, folded when the flag
+        /// says.
+        Literal(String, bool),
         /// A run with a word boundary, answered by the fake.
         Words(LiteralRun),
     }
@@ -586,14 +663,19 @@ mod tests {
             from: usize,
             to: usize,
         ) -> Option<Range<usize>> {
-            let literal = match self {
-                OnePieceRun::Literal(literal) => literal,
+            let (literal, fold) = match self {
+                OnePieceRun::Literal(literal, fold) => (literal, *fold),
                 OnePieceRun::Words(run) => return run.find(haystack, word, from, to),
             };
             let index = haystack.piece_holding(from);
             let piece = haystack.pieces().get(index)?;
+            let piece = if fold {
+                folded(piece)
+            } else {
+                (*piece).to_owned()
+            };
             let start = haystack.start_of(index);
-            let found = first(piece, literal, from - start, (to - start).min(piece.len()))?;
+            let found = first(&piece, literal, from - start, (to - start).min(piece.len()))?;
             Some(found.start + start..found.end + start)
         }
     }
@@ -605,7 +687,7 @@ mod tests {
     impl Engine for IgnoresWords {
         type Compiled = ByRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<ByRun, Refusal> {
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<ByRun, Refusal> {
             let literal = sequence
                 .items()
                 .iter()
@@ -616,7 +698,7 @@ mod tests {
                 })
                 .collect::<Option<String>>()
                 .ok_or(Refusal::new("not literal"))?;
-            Ok(ByRun::Finder(first, literal))
+            Ok(ByRun::Finder(first, literal, fold))
         }
     }
 
@@ -638,8 +720,8 @@ mod tests {
     impl Engine for AsciiWords {
         type Compiled = AsciiWordsRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<AsciiWordsRun, Refusal> {
-            Ok(AsciiWordsRun(Literal.compile(sequence)?))
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<AsciiWordsRun, Refusal> {
+            Ok(AsciiWordsRun(Literal.compile(sequence, fold)?))
         }
     }
 
@@ -665,7 +747,7 @@ mod tests {
     fn an_engine_that_does_not_cross_a_pieces_boundary_is_reported() {
         assert_eq!(
             check(&mut OnePiece),
-            [ACROSS, SPAN, NO_LINE_FEED, LINE_FEED, SWEEP]
+            [ACROSS, FOLD, SPAN, NO_LINE_FEED, LINE_FEED, SWEEP]
         );
     }
 
@@ -679,7 +761,7 @@ mod tests {
                 to,
             )
         };
-        assert_eq!(check(&mut By(folded)), [CASE, SWEEP]);
+        assert_eq!(check(&mut By(folded)), [CASE, FOLD, SWEEP]);
     }
 
     #[test]
@@ -778,11 +860,50 @@ mod tests {
         impl Engine for Refuses {
             type Compiled = ByRun;
 
-            fn compile(&mut self, _: &Sequence) -> Result<ByRun, Refusal> {
+            fn compile(&mut self, _: &Sequence, _: bool) -> Result<ByRun, Refusal> {
                 Err(Refusal::new("no"))
             }
         }
 
         assert_eq!(check(&mut Refuses), PROPERTIES);
+    }
+
+    /// The fake, keeping case when asked to fold it.
+    struct IgnoresFold;
+
+    impl Engine for IgnoresFold {
+        type Compiled = LiteralRun;
+
+        fn compile(&mut self, sequence: &Sequence, _fold: bool) -> Result<LiteralRun, Refusal> {
+            Literal.compile(sequence, false)
+        }
+    }
+
+    /// The fake, folding ASCII letters alone when asked to fold.
+    struct AsciiFold;
+
+    impl Engine for AsciiFold {
+        type Compiled = ByRun;
+
+        fn compile(&mut self, sequence: &Sequence, fold: bool) -> Result<ByRun, Refusal> {
+            let ascii = |text: &str, literal: &str, from: usize, to: usize| {
+                first(
+                    &text.to_ascii_lowercase(),
+                    &literal.to_ascii_lowercase(),
+                    from,
+                    to,
+                )
+            };
+            match sequence.literal() {
+                Some(literal) if fold => Ok(ByRun::Finder(ascii, literal, false)),
+                _ => By(first).compile(sequence, fold),
+            }
+        }
+    }
+
+    #[test]
+    fn an_engine_that_does_not_fold_when_asked_is_reported() {
+        assert_eq!(check(&mut IgnoresFold), [FOLD]);
+        assert_eq!(check(&mut AsciiFold), [FOLD]);
     }
 }

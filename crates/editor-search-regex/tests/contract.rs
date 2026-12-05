@@ -19,10 +19,14 @@ fn an_engine_that_has_compiled_other_patterns_keeps_the_contract() {
 
     let mut engine = RegexEngine::new();
     let pattern = Pattern::parse(r"^\(a\|b\)*.$").unwrap();
-    let mut compiled = engine.compile(pattern.branches()[0].sequence()).unwrap();
+    let mut compiled = engine
+        .compile(pattern.branches()[0].sequence(), false)
+        .unwrap();
     compiled.find(&Pieces::new(&["ab", "c\nd"]), &|c| c == 'a', 0, 5);
     let pattern = Pattern::parse(r"\<a.*\>").unwrap();
-    let mut compiled = engine.compile(pattern.branches()[0].sequence()).unwrap();
+    let mut compiled = engine
+        .compile(pattern.branches()[0].sequence(), false)
+        .unwrap();
     compiled.find(&Pieces::new(&["ab", "c\nd"]), &|c| c == 'a', 0, 5);
 
     assert_eq!(contract::check(&mut engine), [""; 0]);

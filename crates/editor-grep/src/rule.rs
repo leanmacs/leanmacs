@@ -656,9 +656,13 @@ mod tests {
     impl Engine for Counting {
         type Compiled = LiteralRun;
 
-        fn compile(&mut self, sequence: &Sequence) -> Result<LiteralRun, PatternRefusal> {
+        fn compile(
+            &mut self,
+            sequence: &Sequence,
+            fold: bool,
+        ) -> Result<LiteralRun, PatternRefusal> {
             *self.0.borrow_mut() += 1;
-            Literal.compile(sequence)
+            Literal.compile(sequence, fold)
         }
     }
 
